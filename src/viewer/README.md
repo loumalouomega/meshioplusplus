@@ -71,6 +71,7 @@ which wipes `node_modules` first.
 - `features/` — the panels, each an `init…(options)` with its DOM ids: `selection`, `groups`, `view`, `analysis`, `prefs`, `shell` (menus, sidebar, sash), `statusbar`.
 - `selection/`, `groups/`, `analysis/`, `state/` — pure modules (typed arrays in, typed arrays out) with unit tests in `tests/viewer/unit/`: cell topology and masks, screen-space box/lasso tests, region-to-surface mapping, table sorting and CSV, histograms, preference validation.
 - `render/` — the only code that touches vtk.js: `renderer.ts` (surface, colouring, camera, lighting, deformation, clip), `legend.ts`, `pick.ts`, `measure.ts`, plus pure `camera.ts`, `scale.ts`, `colormaps.ts`.
+- `tiles/` — streaming of OGC 3D Tiles (`doc/viewer_3d_tiles_plan.md`): `glb.ts`, `tileset.ts`, `matrix.ts` and `traversal.ts` are pure, with unit tests; `layer.ts` owns the actors, the requests and the memory budget; `features/tiles.ts` is its panel. Loaded on demand, and not part of the embed build.
 - `worker/` — the meshio++ worker. Region reading (`regions.ts`) and operation id-preservation (`opsIds.ts`) live here; `client.embedded.ts` stubs the client for the offline page.
 - `ui/` — design tokens helpers, theme, icons, menus, collapsible sections.
 

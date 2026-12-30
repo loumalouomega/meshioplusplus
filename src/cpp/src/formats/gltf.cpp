@@ -39,7 +39,7 @@
 // Project includes
 #include "meshioplusplus/formats/gltf.hpp"
 #include "../detail/text_utils.hpp"
-#include "meshioplusplus/cell_type.hpp"
+#include "gltf_common.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/colormap.hpp"
@@ -50,7 +50,6 @@
 #include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/detail/surface_normals.hpp"
-#include "meshioplusplus/detail/ragged_csr.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
@@ -58,17 +57,18 @@
 #include "../detail/hex_color.hpp"
 #include "../detail/typed_view.hpp"
 #include "meshioplusplus/ndarray.hpp"
-#include "meshioplusplus/operations/surface.hpp"
-#include "meshioplusplus/region.hpp"
-#include "meshioplusplus/skin.hpp"
 
 namespace meshioplusplus {
 namespace {
 
+using detail::gltf_assign_nodes;
+using detail::gltf_attr_name;
+using detail::gltf_collect;
+using detail::GltfNodes;
+using detail::GltfSurface;
 using detail::Vec3;
 
 constexpr const char* kGltfPrefix = "meshio++: gltf: ";
-constexpr const char* kGltfSourcePoint = "gltf:source_point";
 constexpr double kGltfHalfSqrt2 = 0.70710678118654757;
 
 constexpr int kGltfComponentUInt32 = 5125;
@@ -79,10 +79,6 @@ constexpr int kGltfTargetElementArray = 34963;
 constexpr int kGltfModePoints = 0;
 constexpr int kGltfModeLines = 1;
 constexpr int kGltfModeTriangles = 4;
-
-bool gltf_starts_with(const std::string& rText, const char* pPrefix) {
-    return std::string_view(rText).starts_with(pPrefix);
-}
 
 // --------------------------------------------------------------------------- //
 // The JSON writer: a fixed key order, no whitespace, %.17g numbers.
@@ -255,297 +251,6 @@ public:
 private:
     std::string mBytes;
 };
-
-// --------------------------------------------------------------------------- //
-// Collecting the surface.
-// --------------------------------------------------------------------------- //
-
-// What the writer exports, before any grouping or numbering: triangles with the
-// facet they were fanned from (the unit a smooth fan may not cross) and the
-// input cell that owns them (regions and cell-data colours), line segments, and
-// vertex cells. Every id is an input point id.
-struct GltfSurface {
-    std::vector<std::array<std::int64_t, 3>> mTriVertices;
-    std::vector<std::int64_t> mTriFacet;
-    std::vector<std::int64_t> mTriCell;
-    std::vector<std::array<std::int64_t, 2>> mLineVertices;
-    std::vector<std::int64_t> mLineCell;
-    std::vector<std::int64_t> mVertexPoint;
-    std::vector<std::int64_t> mVertexCell;
-};
-
-// The ids of one cell, ragged or rectangular.
-void gltf_cell_ids(const Mesh::CellView& rBlock, std::size_t Cell,
-                   std::vector<std::int64_t>& rIds) {
-    if (rBlock.IsRagged()) {
-        const std::int64_t* pRow = rBlock.Row(Cell);
-        rIds.assign(pRow, pRow + rBlock.RowSize(Cell));
-        return;
-    }
-    const NDArray& conn = rBlock.Conn();
-    const std::size_t npc = rBlock.NodesPerCell();
-    rIds.resize(npc);
-    for (std::size_t k = 0; k < npc; ++k)
-        rIds[k] = detail::read_int(conn, Cell * npc + k);
-}
-
-using GltfKey4 = std::array<std::int64_t, 4>;
-
-GltfKey4 gltf_sorted_key(const std::int64_t* pIds, std::size_t Count) {
-    GltfKey4 key{-1, -1, -1, -1};
-    for (std::size_t k = 0; k < Count && k < 4; ++k)
-        key[k] = pIds[k];
-    std::sort(key.begin(),
-              key.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(Count, 4)));
-    return key;
-}
-
-// A copy of the geometry of @p rMesh -- points and every cell block -- without
-// its regions, which `surface_extract` would only warn about dropping.
-Mesh gltf_geometry_copy(const Mesh& rMesh) {
-    Mesh out;
-    out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
-    for (const auto cb : rMesh.CellRange()) {
-        if (cb.IsRagged()) {
-            detail::append_ragged_copy(cb, out);
-        } else {
-            out.AddCellBlock(std::string(cb.Type()), detail::data_owned_copy(cb.Conn()));
-        }
-    }
-    return out;
-}
-
-// The surface of @p rMesh: the skin of its volume blocks, its 2-D cells, its
-// lines and its vertex cells. A 2-D cell that coincides with a skin facet wins,
-// so a boundary patch keeps its own cells instead of z-fighting with the skin.
-GltfSurface gltf_collect(const Mesh& rMesh, const std::vector<std::int64_t>& rBases) {
-    GltfSurface out;
-
-    struct Flat2D {
-        std::int64_t mCell;
-        std::size_t mBegin;
-        std::size_t mCount;
-    };
-    std::vector<Flat2D> flat;
-    std::vector<std::int64_t> flat_ids;
-    std::vector<GltfKey4> keys2d;
-    std::vector<std::string> skipped;
-    std::vector<std::int64_t> ids;
-    bool has_volume = false;
-
-    std::size_t bi = 0;
-    for (const auto cb : rMesh.CellRange()) {
-        const std::int64_t base = rBases[bi++];
-        const std::string type(cb.Type());
-        const std::size_t ncells = cb.NumCells();
-        const CellType ct = cell_type_from_name(type);
-        if (cb.IsPolyhedron() || cell_type_dimension(ct) == 3) {
-            has_volume = true;
-            continue;
-        }
-        int kind = 0;  // 0 surface, 1 line, 2 vertex
-        std::size_t corners = 0;
-        if (gltf_starts_with(type, "triangle")) {
-            corners = 3;
-        } else if (gltf_starts_with(type, "quad")) {
-            corners = 4;
-        } else if (gltf_starts_with(type, "polygon")) {
-            corners = 0;
-        } else if (gltf_starts_with(type, "line")) {
-            kind = 1;
-        } else if (type == "vertex") {
-            kind = 2;
-        } else {
-            skipped.push_back(type);
-            continue;
-        }
-        for (std::size_t c = 0; c < ncells; ++c) {
-            gltf_cell_ids(cb, c, ids);
-            const std::int64_t cell = base + static_cast<std::int64_t>(c);
-            if (kind == 0) {
-                std::size_t k = corners == 0 ? ids.size() : std::min(corners, ids.size());
-                if (k < 3)
-                    continue;
-                flat.push_back({cell, flat_ids.size(), k});
-                flat_ids.insert(flat_ids.end(), ids.begin(),
-                                ids.begin() + static_cast<std::ptrdiff_t>(k));
-                if (k == 3 || k == 4)
-                    keys2d.push_back(gltf_sorted_key(ids.data(), k));
-            } else if (kind == 1) {
-                if (ids.size() < 2 || ids[0] == ids[1])
-                    continue;
-                out.mLineVertices.push_back({ids[0], ids[1]});
-                out.mLineCell.push_back(cell);
-            } else {
-                if (ids.empty())
-                    continue;
-                out.mVertexPoint.push_back(ids[0]);
-                out.mVertexCell.push_back(cell);
-            }
-        }
-    }
-    if (!skipped.empty()) {
-        std::string joined;
-        for (std::size_t i = 0; i < skipped.size(); ++i)
-            joined += (i ? ", " : "") + skipped[i];
-        log::warn("gltf: cell block(s) of type {} have no glTF equivalent; skipping.", joined);
-        detail::provenance_note("cells-dropped",
-                                "cell block(s) of type " + joined + " have no glTF equivalent");
-    }
-    std::sort(keys2d.begin(), keys2d.end());
-
-    // The skin of the volume blocks.
-    std::int64_t facet = 0;
-    if (has_volume) {
-        if (has_skinnable_cells(rMesh)) {
-            Mesh vol = gltf_geometry_copy(rMesh);
-            NDArray source = NDArray::Uninit(DType::Int64, {rMesh.NumPoints()});
-            for (std::size_t i = 0; i < rMesh.NumPoints(); ++i)
-                source.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
-            vol.AddPointData(kGltfSourcePoint, std::move(source));
-            const Mesh skin = detail::surface_extract(vol, true, true, true, "gltf");
-            const detail::Int64View src(skin.PointData(kGltfSourcePoint));
-
-            std::vector<std::int64_t> parents;
-            const std::string parent_key = "surface:parent_cell";
-            for (std::size_t b = 0; b < skin.CellDataNumBlocks(parent_key); ++b) {
-                const detail::Int64View parent_ids(skin.CellData(parent_key, b));
-                for (std::size_t r = 0; r < skin.Cells(b).NumCells(); ++r)
-                    parents.push_back(parent_ids[r]);
-            }
-
-            std::size_t cell_index = 0;
-            for (const auto cb : skin.CellRange()) {
-                const std::string type(cb.Type());
-                const std::size_t ncells = cb.NumCells();
-                if (type != "triangle" && type != "quad") {
-                    cell_index += ncells;
-                    facet += static_cast<std::int64_t>(ncells);
-                    continue;
-                }
-                const std::size_t npc = type == "quad" ? 4 : 3;
-                const detail::Int64View conn(cb.Conn());
-                std::array<std::int64_t, 4> corner{};
-                for (std::size_t c = 0; c < ncells; ++c) {
-                    for (std::size_t k = 0; k < npc; ++k)
-                        corner[k] = src[static_cast<std::size_t>(conn[c * npc + k])];
-                    const std::int64_t parent = parents[cell_index++];
-                    const std::int64_t this_facet = facet++;
-                    const GltfKey4 key = gltf_sorted_key(corner.data(), npc);
-                    if (std::binary_search(keys2d.begin(), keys2d.end(), key))
-                        continue;
-                    for (std::size_t k = 1; k + 1 < npc; ++k) {
-                        const std::array<std::int64_t, 3> tri{corner[0], corner[k], corner[k + 1]};
-                        if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
-                            continue;
-                        out.mTriVertices.push_back(tri);
-                        out.mTriFacet.push_back(this_facet);
-                        out.mTriCell.push_back(parent);
-                    }
-                }
-            }
-        } else {
-            log::warn(
-                "gltf: the volume cell blocks are not supported by the skin extractor; skipping.");
-        }
-    }
-
-    // The 2-D cells, fanned like convert_cells(simplexify).
-    for (std::size_t f = 0; f < flat.size(); ++f) {
-        const std::int64_t* p = flat_ids.data() + flat[f].mBegin;
-        const std::size_t k = flat[f].mCount;
-        const std::int64_t this_facet = facet + static_cast<std::int64_t>(f);
-        for (std::size_t j = 1; j + 1 < k; ++j) {
-            const std::array<std::int64_t, 3> tri{p[0], p[j], p[j + 1]};
-            if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
-                continue;
-            out.mTriVertices.push_back(tri);
-            out.mTriFacet.push_back(this_facet);
-            out.mTriCell.push_back(flat[f].mCell);
-        }
-    }
-    return out;
-}
-
-// --------------------------------------------------------------------------- //
-// One glTF node per cell region.
-// --------------------------------------------------------------------------- //
-struct GltfNodes {
-    std::vector<std::string> mNames;
-    std::vector<std::int32_t> mCellNode;  // per global cell
-};
-
-// Each cell goes to the smallest cell region that contains it (ties: the first in
-// the canonical (kind, name, dim, tag) order), regions of one name share a node,
-// and a cell in no region goes to "unassigned".
-GltfNodes gltf_assign_nodes(const Mesh& rMesh, std::size_t TotalCells, bool ByRegion) {
-    GltfNodes out;
-    out.mCellNode.assign(TotalCells, 0);
-    std::vector<std::size_t> regions;
-    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
-        const meshioplusplus::Region& r = rMesh.Region(i);
-        if (r.mKind == RegionKind::Cell && r.NumEntries() > 0)
-            regions.push_back(i);
-    }
-    if (!ByRegion || regions.empty()) {
-        out.mNames = {"mesh"};
-        return out;
-    }
-
-    std::vector<std::int32_t> region_node(regions.size());
-    for (std::size_t r = 0; r < regions.size(); ++r) {
-        const std::string& name = rMesh.Region(regions[r]).mName;
-        auto it = std::find(out.mNames.begin(), out.mNames.end(), name);
-        if (it == out.mNames.end()) {
-            out.mNames.push_back(name);
-            it = out.mNames.end() - 1;
-        }
-        region_node[r] = static_cast<std::int32_t>(it - out.mNames.begin());
-    }
-
-    std::vector<std::int32_t> best(TotalCells, -1);
-    std::vector<std::size_t> best_size(TotalCells, 0);
-    std::vector<std::uint8_t> members(TotalCells, 0);
-    for (std::size_t r = 0; r < regions.size(); ++r) {
-        const meshioplusplus::Region& reg = rMesh.Region(regions[r]);
-        const std::size_t size = reg.NumEntries();
-        const detail::Int64View entries(reg.mEntries);
-        for (std::size_t e = 0; e < size; ++e) {
-            const std::int64_t g = entries[e];
-            if (g < 0 || static_cast<std::size_t>(g) >= TotalCells)
-                continue;
-            const std::size_t gi = static_cast<std::size_t>(g);
-            if (members[gi] < 255)
-                ++members[gi];
-            if (best[gi] < 0 || size < best_size[gi]) {
-                best[gi] = static_cast<std::int32_t>(r);
-                best_size[gi] = size;
-            }
-        }
-    }
-    std::int64_t overlapping = 0;
-    bool any_unassigned = false;
-    for (std::size_t g = 0; g < TotalCells; ++g) {
-        if (members[g] > 1)
-            ++overlapping;
-        if (best[g] < 0)
-            any_unassigned = true;
-    }
-    if (any_unassigned)
-        out.mNames.push_back("unassigned");
-    for (std::size_t g = 0; g < TotalCells; ++g)
-        out.mCellNode[g] = best[g] < 0 ? static_cast<std::int32_t>(out.mNames.size() - 1)
-                                       : region_node[static_cast<std::size_t>(best[g])];
-    if (overlapping > 0) {
-        log::debug("gltf: {} cell(s) belong to more than one region; each goes to the smallest.",
-                   overlapping);
-        detail::provenance_note("regions-overlap",
-                                std::to_string(overlapping) +
-                                    " cell(s) are in more than one region and were exported "
-                                    "under the smallest");
-    }
-    return out;
-}
 
 // --------------------------------------------------------------------------- //
 // Primitives.
@@ -769,24 +474,6 @@ struct GltfField {
     std::vector<float> mData;  // one row per input point
 };
 
-// `temperature` -> `_TEMPERATURE`: upper-cased ASCII, anything else `_`, and a
-// numeric suffix when two names collapse onto one.
-std::string gltf_attr_name(const std::string& rName, std::vector<std::string>& rTaken) {
-    std::string base = "_";
-    for (const char raw_char : rName) {
-        unsigned char c = static_cast<unsigned char>(raw_char);
-        if (c >= 'a' && c <= 'z')
-            c = static_cast<unsigned char>(c - 'a' + 'A');
-        const bool ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-        base += ok ? static_cast<char>(c) : '_';
-    }
-    std::string attr = base;
-    for (int suffix = 2; std::find(rTaken.begin(), rTaken.end(), attr) != rTaken.end(); ++suffix)
-        attr = base + "_" + std::to_string(suffix);
-    rTaken.push_back(attr);
-    return attr;
-}
-
 const char* gltf_type_name(std::size_t NumComp) {
     switch (NumComp) {
         case 1:
@@ -860,8 +547,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
                 return false;
         return true;
     };
-    const bool color_point = color_active && (color_rgb ? has_rgb(true)
-                                                        : rMesh.HasPointData(rOpt.mColorBy));
+    const bool color_point =
+        color_active && (color_rgb ? has_rgb(true) : rMesh.HasPointData(rOpt.mColorBy));
     const bool color_cell = color_active && !color_point &&
                             (color_rgb ? has_rgb(false) : rMesh.HasCellData(rOpt.mColorBy));
     if (color_rgb && !color_point && !color_cell)
@@ -968,8 +655,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         if (color_rgb) {
             auto chan = [](const NDArray& rA, std::size_t I) {
                 const double v = detail::read_double(rA, I);
-                return static_cast<std::uint8_t>(std::isfinite(v) ? std::max(0.0, std::min(255.0, v))
-                                                                  : 0.0);
+                return static_cast<std::uint8_t>(
+                    std::isfinite(v) ? std::max(0.0, std::min(255.0, v)) : 0.0);
             };
             if (color_point) {
                 const NDArray& r = rMesh.PointData("red");
@@ -1668,11 +1355,6 @@ std::string gltf_bin_uri(const std::string& rBinPath) {
     return out;
 }
 
-void gltf_put_u32(std::string& rOut, std::uint32_t Value) {
-    for (int k = 0; k < 4; ++k)
-        rOut += static_cast<char>((Value >> (8 * k)) & 0xFFu);
-}
-
 }  // namespace
 
 GltfContainer gltf_container_from_name(const std::string& rName) {
@@ -1711,30 +1393,7 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
         gltf_render(rMesh, rOptions, binary, binary ? "" : gltf_bin_uri(bin_path));
 
     if (binary) {
-        std::string json = r.mJson;
-        while (json.size() % 4 != 0)
-            json += ' ';
-        std::string bin = r.mBin;
-        while (bin.size() % 4 != 0)
-            bin += '\0';
-        const std::uint64_t total =
-            12ull + 8ull + json.size() + (bin.empty() ? 0ull : 8ull + bin.size());
-        if (total > std::numeric_limits<std::uint32_t>::max())
-            throw WriteError(std::string(kGltfPrefix) +
-                             "the file is larger than a GLB can hold (4 GiB)");
-        std::string out;
-        out.reserve(static_cast<std::size_t>(total));
-        gltf_put_u32(out, 0x46546C67u);
-        gltf_put_u32(out, 2u);
-        gltf_put_u32(out, static_cast<std::uint32_t>(total));
-        gltf_put_u32(out, static_cast<std::uint32_t>(json.size()));
-        gltf_put_u32(out, 0x4E4F534Au);
-        out += json;
-        if (!bin.empty()) {
-            gltf_put_u32(out, static_cast<std::uint32_t>(bin.size()));
-            gltf_put_u32(out, 0x004E4942u);
-            out += bin;
-        }
+        const std::string out = detail::glb_container(r.mJson, r.mBin);
         auto f = detail::make_classic_ofstream(rPath, std::ios::out | std::ios::binary);
         if (!f)
             throw WriteError(std::string(kGltfPrefix) + "cannot open '" + rPath + "' for writing");

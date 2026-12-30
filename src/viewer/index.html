@@ -38,6 +38,7 @@
 
       <div id="menu-file" class="menu" role="menu" hidden>
         <button type="button" role="menuitem" data-action="file.open">Open mesh…</button>
+        <button type="button" role="menuitem" data-action="file.tiles">Open 3D Tiles folder…</button>
         <button type="button" role="menuitem" data-action="file.screenshot">Save screenshot (PNG)</button>
         <button type="button" role="menuitem" data-action="file.convert">Convert to another format…</button>
       </div>
@@ -59,6 +60,7 @@
         <section id="load-section">
           <label class="button" for="file">Open a mesh…</label>
           <input id="file" type="file" hidden />
+          <input id="tiles-folder" type="file" webkitdirectory hidden />
           <p class="hint">…or drop one anywhere on this page. Everything runs in your browser; no file is uploaded.</p>
           <div id="samples"></div>
         </section>
@@ -66,6 +68,20 @@
         <section class="sb-section" id="info-section" hidden>
           <h2 id="h-mesh">Mesh</h2>
           <dl id="info"></dl>
+        </section>
+
+        <section class="sb-section" id="tiles-section" hidden>
+          <h2 id="h-tiles">Streaming</h2>
+          <label class="row">
+            <span>Detail</span>
+            <select id="tiles-detail" title="The largest error allowed on screen, in pixels">
+              <option value="1">Fine (1 px)</option>
+              <option value="4" selected>Normal (4 px)</option>
+              <option value="16">Coarse (16 px)</option>
+            </select>
+          </label>
+          <dl id="tiles-info"></dl>
+          <p class="hint">Only the tiles this view needs are loaded. Tools that need the whole surface are off: open the mesh itself for those.</p>
         </section>
 
         <section class="sb-section" id="color-section" hidden>

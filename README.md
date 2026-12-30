@@ -208,6 +208,7 @@ meshioplusplus parameterize bunny.stl bunny.obj             # a UV atlas, writte
 meshioplusplus parameterize scan.stl scan.obj --method slim --pack-method skyline  # fewer charts, less stretch
 meshioplusplus eigenmodes skin.stl modes.vtu -k 16         # lowest Laplace-Beltrami eigenpairs
 meshioplusplus morph      duct.vtu moved.vtu --array d     # move the boundary, carry it into the mesh
+meshioplusplus tile       terrain.ply terrain_tiles/          # 3D Tiles: stream a huge surface
 meshioplusplus deform-arap skin.vtu bent.vtu --handles "12,0,0,1" --fixed-region clamp  # drag points, the rest turns
 meshioplusplus deform-cage part.vtu cage.stl moved.stl bent.vtu  # carry a mesh along with a coarse cage
 meshioplusplus untangle   deformed.vtu fixed.vtu          # repair inverted volume cells
@@ -969,6 +970,8 @@ print(report["num_failed"], report["num_open_edges"], report["min_angle_deg"])
 
 **`meshioplusplus.extrude`** and **`meshioplusplus.revolve`** sweep a surface into a volume, or a curve into a surface, along a vector (graded layers) or around an axis (the cells on the axis collapsing into pyramids, tetrahedra and wedges): the swept cells only, with `bottom`/`top` (`start`/`end`) and `side` regions, the input's regions and data carried; extruding `rectangle` gives `box` exactly. See `doc/extrude.md`.
 
+**`meshioplusplus.tile`** writes a surface as an OGC 3D Tiles 1.1 directory, a level-of-detail pyramid of `.glb` tiles that meet without cracks and carry the fields and regions as numbers. The [browser viewer](https://loumalouomega.github.io/meshioplusplus/viewer/) and CesiumJS stream it, so tens of millions of triangles open at once. See `doc/tile.md`.
+
 **`meshioplusplus.sweep_path`** carries a surface along a curved rail in frames that do not twist, open or closed, and **`meshioplusplus.loft`** joins sections of the same connectivity through linear, Catmull-Rom or spline paths. **`meshioplusplus.sweep_hex`** fills a solid between two caps with hexahedra and wedges, holes included, from a skin whose wall is layers of quads. See `doc/sweep_path.md` and `doc/sweep_hex.md`.
 
 **`meshioplusplus.check_curved_jacobian`** proves the sign of the Jacobian over the whole of every curved cell of orders 1 to 4, and **`meshioplusplus.untangle_curved`** moves nodes until the cells are proved valid. **`meshioplusplus.clean_quads`** removes doublets and irregular points of a quad surface, and **`meshioplusplus.pillow_hex`** puts a sheet of hexahedra under a skin, so that none is flattened by two of its faces. See `doc/untangle_curved.md`, `doc/clean_quads.md` and `doc/pillow_hex.md`.
@@ -1539,7 +1542,7 @@ pip install "meshioplusplus[mcp]"     # the mcp SDK needs Python >= 3.10
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
-Then ask the agent to convert, inspect, slice, partition, … and it drives the 272 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+Then ask the agent to convert, inspect, slice, partition, … and it drives the 273 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
 
 </details>
 

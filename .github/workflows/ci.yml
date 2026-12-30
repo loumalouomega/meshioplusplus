@@ -1306,7 +1306,7 @@ jobs:
         run: |
           pip uninstall -y meshioplusplus
           pip install .
-          # <3.27: that wheel crashes at import (SIGILL) on the hosted runners; roadmap 3.22.
+          # <3.27: later wheels need AVX-512 (SIGILL on import elsewhere); roadmap 3.22.
           pip install "kahip<3.27"
           python -c "from meshioplusplus import _core; assert not _core.__has_kahip__"
           python -m pytest tests/python/test_partition.py -v
@@ -2937,6 +2937,16 @@ jobs:
           MESHIOPLUSPLUS_GLTF_VALIDATOR: ${{ runner.temp }}/gltf-validator
           MESHIOPLUSPLUS_REQUIRE_GLTF_VALIDATOR: "1"
         run: python -m pytest tests/python/test_gltf.py -v
+
+      # A 10^6-triangle pyramid, and small ones with every feature (roadmap 4.22).
+      - name: Install the 3D Tiles validator
+        run: npm install --prefix "$RUNNER_TEMP/tiles-validator" 3d-tiles-validator@0.6.1
+
+      - name: 3D Tiles tests, validator required
+        env:
+          MESHIOPLUSPLUS_TILES_VALIDATOR: ${{ runner.temp }}/tiles-validator
+          MESHIOPLUSPLUS_REQUIRE_TILES_VALIDATOR: "1"
+        run: python -m pytest tests/python/test_tile.py -v
 
   # --------------------------------------------------------------------------
   # CalculiX .frd output against ccx2paraview, an independent open reader of

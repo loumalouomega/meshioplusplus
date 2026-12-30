@@ -106,6 +106,7 @@ Jupyter notebooks demonstrating meshio++'s Python bindings on the bundled
 | [`106_math_on_meshes.ipynb`](106_math_on_meshes.ipynb) | Map the vortices, wall shear and stagnation points of a flow, split a transient into its modes, compare two error estimates with the true error, draw the cells a front asks for, carry a field between cylinders that do not match and separate the parts of a field on a torus. |
 | [`107_curved_swept_meshes.ipynb`](107_curved_swept_meshes.ipynb) | Unreleased: sweep a pipe along a trefoil, loft a duct through four sections, fill a twisted channel with hexahedra from its skin, merge doublets, put a sheet of hexahedra under a stepped wall and untangle curved cells until they are proved valid. |
 | [`108_reconstruct_deform_uv.ipynb`](108_reconstruct_deform_uv.ipynb) | Unreleased: close a noisy scan with a missing side by screened Poisson, tangent planes and ball pivoting, bend a bar by a right angle without crushing it, twist a torus with its cage, and unfold a head with long ears into one chart. |
+| [`109_3d_tiles.ipynb`](109_3d_tiles.ipynb) | Unreleased: cut a terrain of half a million triangles into a 3D Tiles pyramid, look at its levels, choose tiles for a camera by their error on screen, check that tiles of different levels meet without a crack, and colour them by a field |
 
 See [`../cpp/`](../cpp/) for the same tour written directly against the **C++ core** (no Python), running on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) Jupyter kernel.
 

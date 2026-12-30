@@ -3392,6 +3392,19 @@ contains
         call check(ierr == 0, 'fit_primitives succeeded')
         call check(nplane == 6_int64, 'every cube face fits a plane')
         block
+            type(mio_tile_report) :: trep
+            call mio_tile(sq, prefix//'_tiles', max_triangles=4_int64, up_axis='y', &
+                          overwrite=.true., report=trep, stat=ierr)
+            call check(ierr == 0 .and. trep%num_triangles == 12_int64 .and. &
+                       trep%num_tiles > 1_int64, 'tile writes the cube as a tileset')
+            call mio_tile(sq, prefix//'_tiles', stat=ierr)
+            call check(ierr /= 0, 'tile refuses a directory that is not empty')
+            call mio_tile(sq, prefix//'_tiles', up_axis='up', overwrite=.true., stat=ierr)
+            call check(ierr /= 0, 'tile refuses an unknown up axis')
+            call mio_tile(sq, prefix//'_tiles', arrays=['nope'], overwrite=.true., stat=ierr)
+            call check(ierr /= 0, 'tile refuses an unknown array')
+        end block
+        block
             type(mio_step_elements_report) :: erep
             call mio_write_step_elements(prefix//'_elements.step', fitted, report=erep, stat=ierr)
             call check(ierr == 0 .and. erep%num_planes == 6_int64, &

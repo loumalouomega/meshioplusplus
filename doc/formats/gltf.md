@@ -130,4 +130,4 @@ The output passes the Khronos [glTF-Validator](https://github.com/KhronosGroup/g
 
 ## Not supported
 
-Writing Draco or meshopt compression (both are read, see above); textures other than one base-colour PNG; writing `EXT_mesh_features` or `EXT_structural_metadata`; point and side regions.
+Writing Draco or meshopt compression (both are read, see above); textures other than one base-colour PNG; writing `EXT_mesh_features` or `EXT_structural_metadata` (the tiles of [`tile`](../tile.md) carry both); point and side regions.

@@ -124,6 +124,7 @@
 #include "meshioplusplus/operations/check_tetrahedra.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
+#include "meshioplusplus/operations/tile.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
 #include "meshioplusplus/operations/colorize.hpp"
 #include "meshioplusplus/operations/feature_edges.hpp"
@@ -519,6 +520,7 @@ int cmd_fit_cad_iterate(const std::vector<std::string>& rArgs);
 int cmd_measure(const std::vector<std::string>& rArgs);
 int cmd_align_datums(const std::vector<std::string>& rArgs);
 int cmd_step_elements(const std::vector<std::string>& rArgs);
+int cmd_tile(const std::vector<std::string>& rArgs);
 int cmd_silhouette(const std::vector<std::string>& rArgs);
 int cmd_fit_curves(const std::vector<std::string>& rArgs);
 int cmd_sections(const std::vector<std::string>& rArgs);

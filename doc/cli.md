@@ -174,6 +174,7 @@ Every verb that prints a report takes `--json`: `info` (with or without `--fast`
 | `sweep-hex` | `output`, `num_layers`, `num_loops`, `num_hexahedra`, `num_wedges`, `num_new_points`, `num_inverted_placed`, `num_inverted`, `min_scaled_jacobian`, `target_copied`, `warnings` |
 | `clean-quads` | `output`, `num_doublets`, `num_flat_corners`, `num_collapsed`, `num_opened`, `num_swapped`, `num_doublets_left`, `num_irregular_before`, `num_irregular_after`, `defect_before`, `defect_after`, `iterations`, `min_quality_before`, `min_quality_after`, `warnings` |
 | `pillow-hex` | `output`, `num_pillows`, `num_new_points`, `num_added`, `num_multi_face_before`, `num_multi_face_after`, `min_scaled_jacobian_before`, `min_scaled_jacobian_after`, `warnings` |
+| `tile` | `num_tiles`, `num_leaves`, `num_levels`, `num_triangles`, `num_tile_triangles`, `num_root_triangles`, `num_oversized`, `num_bytes`, `root_error`, `warnings` |
 | `parameterize` | `output`, `num_charts`, `num_flipped`, `stretch`, `packing_efficiency`, `num_seam_points`, `distortion` |
 | `deform-arap` | `output`, `num_nodes_moved`, `max_displacement`, `num_inverted`, `num_handles`, `num_fixed`, `num_free`, `iterations`, `converged`, `energy` |
 | `deform-cage` | `output`, `num_nodes_moved`, `max_displacement`, `num_inverted`, `num_outside` |
@@ -4178,6 +4179,32 @@ meshioplusplus sweep-hex INFILE OUTFILE [options]
 
 ```sh
 meshioplusplus sweep-hex skin.inp solid.vtu --source inlet --target outlet
+```
+
+## `tile`
+
+Write a surface, or the skin of a volume, as an OGC 3D Tiles 1.1 directory: a level-of-detail pyramid of `.glb` files and a `tileset.json`, for viewers that stream (see [3D Tiles](/tile)). Both CLIs.
+
+```
+meshioplusplus tile INFILE OUTDIR [options]
+```
+
+| Option | Description |
+|--------|-------------|
+| `--max-triangles N` | no tile holds more triangles, where the decimation can reach it (65536) |
+| `--max-depth N` | the octree is not split beyond this level (20) |
+| `--feature-angle DEG` | edges sharper than this are creases (30) |
+| `--scale S` | source unit to metres; `0.001` for a model in millimetres (1) |
+| `--up-axis z\|y\|x` | the source axis that points up (z) |
+| `--array NAME` | point or cell data to export; repeatable (all) |
+| `--no-fields` | leave out the data and the regions |
+| `--no-normals` | leave out the vertex normals |
+| `--overwrite` | replace an earlier tileset in the directory, and nothing else |
+| `--json` | the report as JSON |
+| `-i/--input-format` | force the input format |
+
+```sh
+meshioplusplus tile terrain.ply terrain_tiles/ --max-triangles 32768 --array "height (m)"
 ```
 
 ## `clean-quads`

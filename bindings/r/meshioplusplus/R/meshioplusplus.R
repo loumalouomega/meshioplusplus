@@ -2541,6 +2541,42 @@ mio_write_step_elements <- function(path, mesh, patches = numeric(0), segments =
   res
 }
 
+#' A surface as OGC 3D Tiles
+#'
+#' Write the surface of a mesh (a volume's skin) as an OGC 3D Tiles 1.1 tileset:
+#' `tileset.json` and a level-of-detail pyramid of `.glb` tiles, for viewers
+#' that stream (roadmap 4.22). See `doc/tile.md`.
+#'
+#' @param mesh A mesh.
+#' @param directory The directory to create the tileset in. One that is not
+#'   empty is refused without `overwrite`.
+#' @param max_triangles No tile holds more, where it can be helped; 4 to 2^24.
+#' @param max_depth The octree is not split beyond this level; 1 to 21.
+#' @param feature_angle Degrees above which an edge is a crease.
+#' @param scale Source unit to metres, carried by the root transform.
+#' @param up_axis The source axis that points up: `"z"`, `"y"` or `"x"`.
+#' @param fields Export the point and cell data and the regions.
+#' @param normals Write vertex normals.
+#' @param arrays Names of the data arrays to export; empty exports all.
+#' @param overwrite Replace an earlier tileset in the directory, and nothing else.
+#' @return A list: `num_tiles`, `num_leaves`, `num_levels`, `num_triangles`,
+#'   `num_tile_triangles`, `num_root_triangles`, `num_oversized`, `num_bytes`,
+#'   `root_error` and `warnings`.
+#' @export
+mio_tile <- function(mesh, directory, max_triangles = 65536, max_depth = 20,
+                     feature_angle = 30, scale = 1, up_axis = c("z", "y", "x"), fields = TRUE,
+                     normals = TRUE, arrays = character(0), overwrite = FALSE) {
+  up_axis <- match.arg(up_axis)
+  res <- .Call(
+    R_mio_tile, mesh, as.character(directory), as.numeric(max_triangles),
+    as.numeric(max_depth), as.numeric(feature_angle), as.numeric(scale),
+    match(up_axis, c("z", "y", "x")) - 1, as.logical(fields), as.logical(normals),
+    as.character(arrays), as.logical(overwrite)
+  )
+  res$warnings <- mio_split_warnings_(res$warnings)
+  res
+}
+
 #' The outline of a part along a direction
 #'
 #' The surface (or a volume mesh's skin) projected onto the plane normal to

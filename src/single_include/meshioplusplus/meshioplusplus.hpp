@@ -49558,6 +49558,133 @@ MESHIOPLUSPLUS_API ThicknessResult thickness(const Mesh& rMesh, const Mesh& rTar
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/operations/thickness.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/operations/tile.hpp =====
+/**
+ * @file operations/tile.hpp
+ * @brief A surface as OGC 3D Tiles 1.1: a level-of-detail pyramid of `.glb`
+ * tiles and the `tileset.json` that describes it, for viewers that stream.
+ *
+ * The triangles are sorted into an octree by their centroids until no leaf
+ * holds more than `mMaxTriangles`; none is cut. A leaf holds the source
+ * triangles as they are, in the source's order. A parent holds its children merged and decimated to
+ * a quarter of their triangles (`decimate`), at most `mMaxTriangles`.
+ *
+ * ### No cracks
+ *
+ * A vertex a tile shares with a tile outside its own subtree never moves, so
+ * the border between two tiles is the source's own polyline at every level, and
+ * every tile stores its positions about one centre, so the two sides of a
+ * border hold the same `float32` bits. Any mixture of levels meets exactly.
+ *
+ * ### Geometric error
+ *
+ * A leaf's is 0. A parent's is the largest of its children's plus its sampled
+ * Hausdorff distance to them merged, which bounds its distance to the source by
+ * the triangle inequality (up to the sampling). Where the tiles carry data it
+ * is at least half the tile's mean edge length: a flat surface is reproduced by
+ * two triangles, its field is not.
+ *
+ * ### Data
+ *
+ * Point data of one to four components is stored raw as `_NAME` vertex
+ * attributes. The cells' data and region are the rows of an
+ * `EXT_structural_metadata` property table, one per distinct combination in the
+ * tile, which an `EXT_mesh_features` feature ID per vertex points into; vertices
+ * are split where it changes. `tileset.json` holds the schema and the range of
+ * every array over the whole surface.
+ *
+ * Deterministic: the same bytes on every backend and thread count.
+ *
+ * @see doc/tile.md, doc/viewer_3d_tiles_plan.md
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Which source axis points up in the world of the tileset (whose own is z).
+enum class TileUpAxis : std::uint8_t { Z = 0, Y = 1, X = 2 };
+
+/// Parse an up-axis name: `x`, `y`, `z`.
+MESHIOPLUSPLUS_API TileUpAxis tile_up_axis_from_name(const std::string& rName);
+
+/// Options for `tile`.
+struct TileOptions {
+    /// No tile holds more triangles than this, where decimation can reach it
+    /// and `mMaxDepth` allows; 4 to 2^24.
+    std::int64_t mMaxTriangles = 65536;
+    /// The octree is not split beyond this level (1 to 21).
+    std::int64_t mMaxDepth = 20;
+    /// The dihedral angle, in degrees, above which an edge is a crease: kept by
+    /// the decimation while it reaches its target without it, and split in the
+    /// normals. `[0, 180]`.
+    double mFeatureAngle = 30.0;
+    /// Source unit -> metres, carried by the root transform.
+    double mScale = 1.0;
+    /// Which source axis points up.
+    TileUpAxis mUpAxis = TileUpAxis::Z;
+    /// Export the point and cell data and the regions.
+    bool mFields = true;
+    /// Write vertex normals.
+    bool mNormals = true;
+    /// Replace the tiles an earlier run left in the directory.
+    bool mOverwrite = false;
+    /// The point and cell data arrays to export; empty exports all.
+    std::vector<std::string> mArrays;
+};
+
+/// What `tile` wrote.
+struct TileReport {
+    std::int64_t mNumTiles = 0;          ///< Tiles written.
+    std::int64_t mNumLeaves = 0;         ///< Those without children.
+    std::int64_t mNumLevels = 0;         ///< Tiles on the longest path from the root.
+    std::int64_t mNumTriangles = 0;      ///< Triangles of the source surface.
+    std::int64_t mNumTileTriangles = 0;  ///< Triangles of all tiles together.
+    std::int64_t mNumRootTriangles = 0;  ///< Triangles of the root tile.
+    std::int64_t mNumOversized = 0;      ///< Tiles above `mMaxTriangles`.
+    std::int64_t mNumBytes = 0;          ///< Bytes of all files.
+    double mRootError = 0.0;             ///< The root's geometric error, in source units.
+    std::vector<std::string> mWarnings;  ///< What was left out or fell short.
+};
+
+/// One file of a tileset: its path relative to the directory, and its bytes.
+struct TileFile {
+    std::string mPath;
+    std::string mBytes;
+};
+
+/// The files of a tileset, `tileset.json` first, then the tiles by path.
+struct TileFiles {
+    std::vector<TileFile> mFiles;
+    TileReport mReport;
+};
+
+/**
+ * @brief Write the surface of @p rMesh as a 3D Tiles 1.1 tileset.
+ *
+ * A volume mesh is tiled by its skin, higher-order cells by their corners, as
+ * `write_gltf` exports them; `line` and `vertex` cells are left out with a
+ * warning. Writes `<rDirectory>/tileset.json` (last, so a directory without one
+ * is an unfinished run) and `<rDirectory>/tiles/<level>/<x>_<y>_<z>.glb`.
+ *
+ * @throws std::invalid_argument on a bad option, a mesh with no surface, or a
+ *         directory that is not empty (without `mOverwrite`, which removes the
+ *         files of an earlier tileset and nothing else).
+ * @throws WriteError on a non-finite coordinate or a file that cannot be written.
+ */
+MESHIOPLUSPLUS_API TileReport tile(const Mesh& rMesh, const std::string& rDirectory,
+                                   const TileOptions& rOptions = {});
+
+/// The same tileset, returned instead of written (`mOverwrite` is ignored).
+MESHIOPLUSPLUS_API TileFiles tile_files(const Mesh& rMesh, const TileOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/operations/tile.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/operations/transfer_operator.hpp =====
 /**
  * @file operations/transfer_operator.hpp
@@ -60425,6 +60552,10 @@ inline NDArray stack_padded_rows(const std::vector<NDArray>& rBlocks, std::size_
 namespace meshioplusplus {
 namespace detail {
 
+/// `decimate` without the warning when pinning stops a run short of its
+/// target: `tile` runs one per tile and counts those itself.
+DecimateResult decimate_quiet(const Mesh& rMesh, const DecimateOptions& rOptions);
+
 /// The resolved stopping criterion of either decimation. `mTarget` (a face
 /// or cell count) only means something when `mUseTarget` is set; a ratio is
 /// turned into a count (`decim_ratio_target`) once the count is known.
@@ -70534,6 +70665,39 @@ private:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/library_lock.hpp =====
+// ===== begin src/cpp/src/detail/little_endian.hpp =====
+/**
+ * @file detail/little_endian.hpp
+ * @brief Numbers appended to a byte string in little-endian order whatever the
+ * host is, for the binary writers that build their output in memory.
+ *
+ * A **core-private** header (not installed). Whole arrays go through
+ * `detail/byteswap.hpp` instead.
+ */
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstring>
+#include <string>
+#include <type_traits>
+
+namespace meshioplusplus::detail {
+
+/// Append the bytes of @p Value, least significant first.
+template <class T>
+inline void append_le(std::string& rOut, T Value) {
+    static_assert(std::is_arithmetic_v<T>);
+    std::array<unsigned char, sizeof(T)> bytes{};
+    std::memcpy(bytes.data(), &Value, sizeof(T));
+    if constexpr (std::endian::native == std::endian::big)
+        std::reverse(bytes.begin(), bytes.end());
+    rOut.append(reinterpret_cast<const char*>(bytes.data()), sizeof(T));
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/little_endian.hpp =====
 // ===== begin src/cpp/src/detail/loop_strip.hpp =====
 /**
  * @file detail/loop_strip.hpp
@@ -83202,6 +83366,70 @@ inline std::string gid_gauss_coords_key(const std::string& rMeshioName, std::siz
 }  // namespace gid_detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/gid_common.hpp =====
+// ===== begin src/cpp/src/formats/gltf_common.hpp =====
+/**
+ * @file formats/gltf_common.hpp
+ * @brief What the glTF writer shares with `tile`, whose content is glTF too:
+ * the surface a mesh is exported as, the region each cell goes to, the custom
+ * attribute names and the binary container.
+ *
+ * A **core-private** header: no installed header names it.
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+// What the writer exports, before any grouping or numbering: triangles with the
+// facet they were fanned from (the unit a smooth fan may not cross) and the
+// input cell that owns them (regions and cell-data colours), line segments, and
+// vertex cells. Every id is an input point id.
+struct GltfSurface {
+    std::vector<std::array<std::int64_t, 3>> mTriVertices;
+    std::vector<std::int64_t> mTriFacet;
+    std::vector<std::int64_t> mTriCell;
+    std::vector<std::array<std::int64_t, 2>> mLineVertices;
+    std::vector<std::int64_t> mLineCell;
+    std::vector<std::int64_t> mVertexPoint;
+    std::vector<std::int64_t> mVertexCell;
+};
+
+/// The surface of @p rMesh: the skin of its volume blocks, its 2-D cells, its
+/// lines and its vertex cells. A 2-D cell that coincides with a skin facet wins,
+/// so a boundary patch keeps its own cells instead of z-fighting with the skin.
+/// @p rBases is `block_bases(rMesh)`.
+GltfSurface gltf_collect(const Mesh& rMesh, const std::vector<std::int64_t>& rBases);
+
+/// The glTF node (the region) of every cell.
+struct GltfNodes {
+    std::vector<std::string> mNames;
+    std::vector<std::int32_t> mCellNode;  // per global cell
+};
+
+/// Each cell goes to the smallest cell region that contains it (ties: the first
+/// in the canonical (kind, name, dim, tag) order), regions of one name share a
+/// node, and a cell in no region goes to "unassigned". One node named "mesh"
+/// without regions or @p ByRegion.
+GltfNodes gltf_assign_nodes(const Mesh& rMesh, std::size_t TotalCells, bool ByRegion);
+
+/// `temperature` -> `_TEMPERATURE`: upper-cased ASCII, anything else `_`, and a
+/// numeric suffix when two names collapse onto one (@p rTaken holds the names
+/// given so far, and gains the result).
+std::string gltf_attr_name(const std::string& rName, std::vector<std::string>& rTaken);
+
+/// A GLB file: the header, the JSON chunk padded with spaces and the BIN chunk
+/// (left out when empty) padded with zeros. Throws `WriteError` beyond 4 GiB.
+std::string glb_container(const std::string& rJson, const std::string& rBin);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/formats/gltf_common.hpp =====
 // ===== begin src/cpp/src/formats/library_preflight.hpp =====
 /**
  * @file library_preflight.hpp
@@ -86560,6 +86788,111 @@ std::int64_t smooth_odt_pass(std::vector<double>& rXyz,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/smooth_odt.hpp =====
+// ===== begin src/cpp/src/operations/tile_content.hpp =====
+/**
+ * @file operations/tile_content.hpp
+ * @brief What `tile` stores in a tile: the data arrays it exports, their
+ * `EXT_structural_metadata` schema and ranges, and the bytes of one `.glb`.
+ *
+ * A **core-private** header: no installed header names it.
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The range of an exported array over the source surface.
+struct TileRange {
+    std::vector<double> mMin;  ///< Per component; empty when nothing is finite.
+    std::vector<double> mMax;
+    double mMagnitudeMin = 0.0;  ///< Of the Euclidean norm, for 2+ components.
+    double mMagnitudeMax = 0.0;
+    bool mSeen = false;
+
+    void Add(const double* pRow, std::size_t NumComp);
+};
+
+/// A `point_data` array, stored as a `float32` vertex attribute.
+struct TilePointField {
+    std::string mName;
+    std::string mId;    ///< Its property id in the schema.
+    std::string mAttr;  ///< `_NAME`.
+    std::size_t mNumComp = 1;
+    bool mInteger = false;  ///< Not blended by decimation.
+    TileRange mRange;
+};
+
+/// A `cell_data` array, stored as a property table column.
+struct TileCellColumn {
+    enum class Type : std::uint8_t { Int32, Int64, Float32, Float64 };
+    std::string mName;
+    std::string mId;
+    std::size_t mNumComp = 1;
+    Type mType = Type::Float64;
+    TileRange mRange;
+};
+
+/// The arrays of a tileset and how a tile's triangle finds its row in them.
+struct TileSchema {
+    std::vector<TilePointField> mPoint;
+    std::vector<TileCellColumn> mCell;
+    /// Names of the regions (glTF nodes); empty when the mesh has none.
+    std::vector<std::string> mRegions;
+    std::vector<std::int32_t> mCellRegion;    ///< Per global cell.
+    std::vector<std::int64_t> mRegionCount;   ///< Source triangles per region.
+    std::vector<std::int64_t> mBases;         ///< `block_bases` of the source.
+    JsonValue mSchema = JsonValue::Object();  ///< The `schema` object.
+    std::int64_t mNumTriangles = 0;
+
+    bool HasCells() const { return !mCell.empty() || !mRegions.empty(); }
+    bool HasAny() const { return HasCells() || !mPoint.empty(); }
+    /// The `statistics` object of `tileset.json`.
+    JsonValue Statistics() const;
+};
+
+/// The arrays @p rOptions selects, with their ranges over @p rSurface.
+TileSchema tile_schema(const Mesh& rMesh, const GltfSurface& rSurface,
+                       const std::vector<std::int64_t>& rBases, const TileOptions& rOptions,
+                       std::vector<std::string>& rWarnings);
+
+/// One tile's triangles on their own points.
+struct TileMesh {
+    std::vector<Vec3> mPoints;
+    std::vector<std::int64_t> mSource;  ///< Per point, a source point.
+    std::vector<std::array<std::int32_t, 3>> mTriangles;
+    std::vector<std::int64_t> mCell;           ///< Per triangle, its source cell.
+    std::vector<std::int64_t> mFacet;          ///< Per triangle, the facet it was fanned from.
+    std::vector<std::vector<double>> mFields;  ///< Per `TileSchema::mPoint` entry.
+};
+
+/// Unit normals fixed from outside: the smooth fans around a point of the
+/// source, for the points tiles share.
+struct TileBorderNormals {
+    /// Per source point, its row in `mBegin`, or -1.
+    std::vector<std::int32_t> mRow;
+    std::vector<std::size_t> mBegin;
+    std::vector<Vec3> mNormal;
+};
+
+/// The smooth fans of @p rTile's corners, over its own points.
+VertexNormalGroups tile_normal_groups(const TileMesh& rTile, double SplitAngle);
+
+/// The `.glb` of a tile. Points whose @p rLocked is set take the fan of
+/// @p rBorder nearest to their own normal, so both sides of a border agree.
+std::string tile_glb(const Mesh& rSource, const TileSchema& rSchema, const TileMesh& rTile,
+                     const std::vector<std::uint8_t>& rLocked, const TileBorderNormals& rBorder,
+                     const Vec3& rCentre, const TileOptions& rOptions);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/operations/tile_content.hpp =====
 // ===== begin src/cpp/third_party/pugixml/pugixml.cpp =====
 /**
  * pugixml parser - version 1.14
@@ -210109,10 +210442,14 @@ void write_gifti(const std::string& rPath, const Mesh& rMesh) {
 namespace meshioplusplus {
 namespace {
 
+using detail::gltf_assign_nodes;
+using detail::gltf_attr_name;
+using detail::gltf_collect;
+using detail::GltfNodes;
+using detail::GltfSurface;
 using detail::Vec3;
 
 constexpr const char* kGltfPrefix = "meshio++: gltf: ";
-constexpr const char* kGltfSourcePoint = "gltf:source_point";
 constexpr double kGltfHalfSqrt2 = 0.70710678118654757;
 
 constexpr int kGltfComponentUInt32 = 5125;
@@ -210123,10 +210460,6 @@ constexpr int kGltfTargetElementArray = 34963;
 constexpr int kGltfModePoints = 0;
 constexpr int kGltfModeLines = 1;
 constexpr int kGltfModeTriangles = 4;
-
-bool gltf_starts_with(const std::string& rText, const char* pPrefix) {
-    return std::string_view(rText).starts_with(pPrefix);
-}
 
 // --------------------------------------------------------------------------- //
 // The JSON writer: a fixed key order, no whitespace, %.17g numbers.
@@ -210299,297 +210632,6 @@ public:
 private:
     std::string mBytes;
 };
-
-// --------------------------------------------------------------------------- //
-// Collecting the surface.
-// --------------------------------------------------------------------------- //
-
-// What the writer exports, before any grouping or numbering: triangles with the
-// facet they were fanned from (the unit a smooth fan may not cross) and the
-// input cell that owns them (regions and cell-data colours), line segments, and
-// vertex cells. Every id is an input point id.
-struct GltfSurface {
-    std::vector<std::array<std::int64_t, 3>> mTriVertices;
-    std::vector<std::int64_t> mTriFacet;
-    std::vector<std::int64_t> mTriCell;
-    std::vector<std::array<std::int64_t, 2>> mLineVertices;
-    std::vector<std::int64_t> mLineCell;
-    std::vector<std::int64_t> mVertexPoint;
-    std::vector<std::int64_t> mVertexCell;
-};
-
-// The ids of one cell, ragged or rectangular.
-void gltf_cell_ids(const Mesh::CellView& rBlock, std::size_t Cell,
-                   std::vector<std::int64_t>& rIds) {
-    if (rBlock.IsRagged()) {
-        const std::int64_t* pRow = rBlock.Row(Cell);
-        rIds.assign(pRow, pRow + rBlock.RowSize(Cell));
-        return;
-    }
-    const NDArray& conn = rBlock.Conn();
-    const std::size_t npc = rBlock.NodesPerCell();
-    rIds.resize(npc);
-    for (std::size_t k = 0; k < npc; ++k)
-        rIds[k] = detail::read_int(conn, Cell * npc + k);
-}
-
-using GltfKey4 = std::array<std::int64_t, 4>;
-
-GltfKey4 gltf_sorted_key(const std::int64_t* pIds, std::size_t Count) {
-    GltfKey4 key{-1, -1, -1, -1};
-    for (std::size_t k = 0; k < Count && k < 4; ++k)
-        key[k] = pIds[k];
-    std::sort(key.begin(),
-              key.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(Count, 4)));
-    return key;
-}
-
-// A copy of the geometry of @p rMesh -- points and every cell block -- without
-// its regions, which `surface_extract` would only warn about dropping.
-Mesh gltf_geometry_copy(const Mesh& rMesh) {
-    Mesh out;
-    out.AssignPoints(detail::data_owned_copy(rMesh.Points()));
-    for (const auto cb : rMesh.CellRange()) {
-        if (cb.IsRagged()) {
-            detail::append_ragged_copy(cb, out);
-        } else {
-            out.AddCellBlock(std::string(cb.Type()), detail::data_owned_copy(cb.Conn()));
-        }
-    }
-    return out;
-}
-
-// The surface of @p rMesh: the skin of its volume blocks, its 2-D cells, its
-// lines and its vertex cells. A 2-D cell that coincides with a skin facet wins,
-// so a boundary patch keeps its own cells instead of z-fighting with the skin.
-GltfSurface gltf_collect(const Mesh& rMesh, const std::vector<std::int64_t>& rBases) {
-    GltfSurface out;
-
-    struct Flat2D {
-        std::int64_t mCell;
-        std::size_t mBegin;
-        std::size_t mCount;
-    };
-    std::vector<Flat2D> flat;
-    std::vector<std::int64_t> flat_ids;
-    std::vector<GltfKey4> keys2d;
-    std::vector<std::string> skipped;
-    std::vector<std::int64_t> ids;
-    bool has_volume = false;
-
-    std::size_t bi = 0;
-    for (const auto cb : rMesh.CellRange()) {
-        const std::int64_t base = rBases[bi++];
-        const std::string type(cb.Type());
-        const std::size_t ncells = cb.NumCells();
-        const CellType ct = cell_type_from_name(type);
-        if (cb.IsPolyhedron() || cell_type_dimension(ct) == 3) {
-            has_volume = true;
-            continue;
-        }
-        int kind = 0;  // 0 surface, 1 line, 2 vertex
-        std::size_t corners = 0;
-        if (gltf_starts_with(type, "triangle")) {
-            corners = 3;
-        } else if (gltf_starts_with(type, "quad")) {
-            corners = 4;
-        } else if (gltf_starts_with(type, "polygon")) {
-            corners = 0;
-        } else if (gltf_starts_with(type, "line")) {
-            kind = 1;
-        } else if (type == "vertex") {
-            kind = 2;
-        } else {
-            skipped.push_back(type);
-            continue;
-        }
-        for (std::size_t c = 0; c < ncells; ++c) {
-            gltf_cell_ids(cb, c, ids);
-            const std::int64_t cell = base + static_cast<std::int64_t>(c);
-            if (kind == 0) {
-                std::size_t k = corners == 0 ? ids.size() : std::min(corners, ids.size());
-                if (k < 3)
-                    continue;
-                flat.push_back({cell, flat_ids.size(), k});
-                flat_ids.insert(flat_ids.end(), ids.begin(),
-                                ids.begin() + static_cast<std::ptrdiff_t>(k));
-                if (k == 3 || k == 4)
-                    keys2d.push_back(gltf_sorted_key(ids.data(), k));
-            } else if (kind == 1) {
-                if (ids.size() < 2 || ids[0] == ids[1])
-                    continue;
-                out.mLineVertices.push_back({ids[0], ids[1]});
-                out.mLineCell.push_back(cell);
-            } else {
-                if (ids.empty())
-                    continue;
-                out.mVertexPoint.push_back(ids[0]);
-                out.mVertexCell.push_back(cell);
-            }
-        }
-    }
-    if (!skipped.empty()) {
-        std::string joined;
-        for (std::size_t i = 0; i < skipped.size(); ++i)
-            joined += (i ? ", " : "") + skipped[i];
-        log::warn("gltf: cell block(s) of type {} have no glTF equivalent; skipping.", joined);
-        detail::provenance_note("cells-dropped",
-                                "cell block(s) of type " + joined + " have no glTF equivalent");
-    }
-    std::sort(keys2d.begin(), keys2d.end());
-
-    // The skin of the volume blocks.
-    std::int64_t facet = 0;
-    if (has_volume) {
-        if (has_skinnable_cells(rMesh)) {
-            Mesh vol = gltf_geometry_copy(rMesh);
-            NDArray source = NDArray::Uninit(DType::Int64, {rMesh.NumPoints()});
-            for (std::size_t i = 0; i < rMesh.NumPoints(); ++i)
-                source.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
-            vol.AddPointData(kGltfSourcePoint, std::move(source));
-            const Mesh skin = detail::surface_extract(vol, true, true, true, "gltf");
-            const detail::Int64View src(skin.PointData(kGltfSourcePoint));
-
-            std::vector<std::int64_t> parents;
-            const std::string parent_key = "surface:parent_cell";
-            for (std::size_t b = 0; b < skin.CellDataNumBlocks(parent_key); ++b) {
-                const detail::Int64View parent_ids(skin.CellData(parent_key, b));
-                for (std::size_t r = 0; r < skin.Cells(b).NumCells(); ++r)
-                    parents.push_back(parent_ids[r]);
-            }
-
-            std::size_t cell_index = 0;
-            for (const auto cb : skin.CellRange()) {
-                const std::string type(cb.Type());
-                const std::size_t ncells = cb.NumCells();
-                if (type != "triangle" && type != "quad") {
-                    cell_index += ncells;
-                    facet += static_cast<std::int64_t>(ncells);
-                    continue;
-                }
-                const std::size_t npc = type == "quad" ? 4 : 3;
-                const detail::Int64View conn(cb.Conn());
-                std::array<std::int64_t, 4> corner{};
-                for (std::size_t c = 0; c < ncells; ++c) {
-                    for (std::size_t k = 0; k < npc; ++k)
-                        corner[k] = src[static_cast<std::size_t>(conn[c * npc + k])];
-                    const std::int64_t parent = parents[cell_index++];
-                    const std::int64_t this_facet = facet++;
-                    const GltfKey4 key = gltf_sorted_key(corner.data(), npc);
-                    if (std::binary_search(keys2d.begin(), keys2d.end(), key))
-                        continue;
-                    for (std::size_t k = 1; k + 1 < npc; ++k) {
-                        const std::array<std::int64_t, 3> tri{corner[0], corner[k], corner[k + 1]};
-                        if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
-                            continue;
-                        out.mTriVertices.push_back(tri);
-                        out.mTriFacet.push_back(this_facet);
-                        out.mTriCell.push_back(parent);
-                    }
-                }
-            }
-        } else {
-            log::warn(
-                "gltf: the volume cell blocks are not supported by the skin extractor; skipping.");
-        }
-    }
-
-    // The 2-D cells, fanned like convert_cells(simplexify).
-    for (std::size_t f = 0; f < flat.size(); ++f) {
-        const std::int64_t* p = flat_ids.data() + flat[f].mBegin;
-        const std::size_t k = flat[f].mCount;
-        const std::int64_t this_facet = facet + static_cast<std::int64_t>(f);
-        for (std::size_t j = 1; j + 1 < k; ++j) {
-            const std::array<std::int64_t, 3> tri{p[0], p[j], p[j + 1]};
-            if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
-                continue;
-            out.mTriVertices.push_back(tri);
-            out.mTriFacet.push_back(this_facet);
-            out.mTriCell.push_back(flat[f].mCell);
-        }
-    }
-    return out;
-}
-
-// --------------------------------------------------------------------------- //
-// One glTF node per cell region.
-// --------------------------------------------------------------------------- //
-struct GltfNodes {
-    std::vector<std::string> mNames;
-    std::vector<std::int32_t> mCellNode;  // per global cell
-};
-
-// Each cell goes to the smallest cell region that contains it (ties: the first in
-// the canonical (kind, name, dim, tag) order), regions of one name share a node,
-// and a cell in no region goes to "unassigned".
-GltfNodes gltf_assign_nodes(const Mesh& rMesh, std::size_t TotalCells, bool ByRegion) {
-    GltfNodes out;
-    out.mCellNode.assign(TotalCells, 0);
-    std::vector<std::size_t> regions;
-    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
-        const meshioplusplus::Region& r = rMesh.Region(i);
-        if (r.mKind == RegionKind::Cell && r.NumEntries() > 0)
-            regions.push_back(i);
-    }
-    if (!ByRegion || regions.empty()) {
-        out.mNames = {"mesh"};
-        return out;
-    }
-
-    std::vector<std::int32_t> region_node(regions.size());
-    for (std::size_t r = 0; r < regions.size(); ++r) {
-        const std::string& name = rMesh.Region(regions[r]).mName;
-        auto it = std::find(out.mNames.begin(), out.mNames.end(), name);
-        if (it == out.mNames.end()) {
-            out.mNames.push_back(name);
-            it = out.mNames.end() - 1;
-        }
-        region_node[r] = static_cast<std::int32_t>(it - out.mNames.begin());
-    }
-
-    std::vector<std::int32_t> best(TotalCells, -1);
-    std::vector<std::size_t> best_size(TotalCells, 0);
-    std::vector<std::uint8_t> members(TotalCells, 0);
-    for (std::size_t r = 0; r < regions.size(); ++r) {
-        const meshioplusplus::Region& reg = rMesh.Region(regions[r]);
-        const std::size_t size = reg.NumEntries();
-        const detail::Int64View entries(reg.mEntries);
-        for (std::size_t e = 0; e < size; ++e) {
-            const std::int64_t g = entries[e];
-            if (g < 0 || static_cast<std::size_t>(g) >= TotalCells)
-                continue;
-            const std::size_t gi = static_cast<std::size_t>(g);
-            if (members[gi] < 255)
-                ++members[gi];
-            if (best[gi] < 0 || size < best_size[gi]) {
-                best[gi] = static_cast<std::int32_t>(r);
-                best_size[gi] = size;
-            }
-        }
-    }
-    std::int64_t overlapping = 0;
-    bool any_unassigned = false;
-    for (std::size_t g = 0; g < TotalCells; ++g) {
-        if (members[g] > 1)
-            ++overlapping;
-        if (best[g] < 0)
-            any_unassigned = true;
-    }
-    if (any_unassigned)
-        out.mNames.push_back("unassigned");
-    for (std::size_t g = 0; g < TotalCells; ++g)
-        out.mCellNode[g] = best[g] < 0 ? static_cast<std::int32_t>(out.mNames.size() - 1)
-                                       : region_node[static_cast<std::size_t>(best[g])];
-    if (overlapping > 0) {
-        log::debug("gltf: {} cell(s) belong to more than one region; each goes to the smallest.",
-                   overlapping);
-        detail::provenance_note("regions-overlap",
-                                std::to_string(overlapping) +
-                                    " cell(s) are in more than one region and were exported "
-                                    "under the smallest");
-    }
-    return out;
-}
 
 // --------------------------------------------------------------------------- //
 // Primitives.
@@ -210813,24 +210855,6 @@ struct GltfField {
     std::vector<float> mData;  // one row per input point
 };
 
-// `temperature` -> `_TEMPERATURE`: upper-cased ASCII, anything else `_`, and a
-// numeric suffix when two names collapse onto one.
-std::string gltf_attr_name(const std::string& rName, std::vector<std::string>& rTaken) {
-    std::string base = "_";
-    for (const char raw_char : rName) {
-        unsigned char c = static_cast<unsigned char>(raw_char);
-        if (c >= 'a' && c <= 'z')
-            c = static_cast<unsigned char>(c - 'a' + 'A');
-        const bool ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
-        base += ok ? static_cast<char>(c) : '_';
-    }
-    std::string attr = base;
-    for (int suffix = 2; std::find(rTaken.begin(), rTaken.end(), attr) != rTaken.end(); ++suffix)
-        attr = base + "_" + std::to_string(suffix);
-    rTaken.push_back(attr);
-    return attr;
-}
-
 const char* gltf_type_name(std::size_t NumComp) {
     switch (NumComp) {
         case 1:
@@ -210904,8 +210928,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
                 return false;
         return true;
     };
-    const bool color_point = color_active && (color_rgb ? has_rgb(true)
-                                                        : rMesh.HasPointData(rOpt.mColorBy));
+    const bool color_point =
+        color_active && (color_rgb ? has_rgb(true) : rMesh.HasPointData(rOpt.mColorBy));
     const bool color_cell = color_active && !color_point &&
                             (color_rgb ? has_rgb(false) : rMesh.HasCellData(rOpt.mColorBy));
     if (color_rgb && !color_point && !color_cell)
@@ -211012,8 +211036,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
         if (color_rgb) {
             auto chan = [](const NDArray& rA, std::size_t I) {
                 const double v = detail::read_double(rA, I);
-                return static_cast<std::uint8_t>(std::isfinite(v) ? std::max(0.0, std::min(255.0, v))
-                                                                  : 0.0);
+                return static_cast<std::uint8_t>(
+                    std::isfinite(v) ? std::max(0.0, std::min(255.0, v)) : 0.0);
             };
             if (color_point) {
                 const NDArray& r = rMesh.PointData("red");
@@ -211712,11 +211736,6 @@ std::string gltf_bin_uri(const std::string& rBinPath) {
     return out;
 }
 
-void gltf_put_u32(std::string& rOut, std::uint32_t Value) {
-    for (int k = 0; k < 4; ++k)
-        rOut += static_cast<char>((Value >> (8 * k)) & 0xFFu);
-}
-
 }  // namespace
 
 GltfContainer gltf_container_from_name(const std::string& rName) {
@@ -211755,30 +211774,7 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
         gltf_render(rMesh, rOptions, binary, binary ? "" : gltf_bin_uri(bin_path));
 
     if (binary) {
-        std::string json = r.mJson;
-        while (json.size() % 4 != 0)
-            json += ' ';
-        std::string bin = r.mBin;
-        while (bin.size() % 4 != 0)
-            bin += '\0';
-        const std::uint64_t total =
-            12ull + 8ull + json.size() + (bin.empty() ? 0ull : 8ull + bin.size());
-        if (total > std::numeric_limits<std::uint32_t>::max())
-            throw WriteError(std::string(kGltfPrefix) +
-                             "the file is larger than a GLB can hold (4 GiB)");
-        std::string out;
-        out.reserve(static_cast<std::size_t>(total));
-        gltf_put_u32(out, 0x46546C67u);
-        gltf_put_u32(out, 2u);
-        gltf_put_u32(out, static_cast<std::uint32_t>(total));
-        gltf_put_u32(out, static_cast<std::uint32_t>(json.size()));
-        gltf_put_u32(out, 0x4E4F534Au);
-        out += json;
-        if (!bin.empty()) {
-            gltf_put_u32(out, static_cast<std::uint32_t>(bin.size()));
-            gltf_put_u32(out, 0x004E4942u);
-            out += bin;
-        }
+        const std::string out = detail::glb_container(r.mJson, r.mBin);
         auto f = detail::make_classic_ofstream(rPath, std::ios::out | std::ios::binary);
         if (!f)
             throw WriteError(std::string(kGltfPrefix) + "cannot open '" + rPath + "' for writing");
@@ -211909,6 +211905,333 @@ void GltfSeriesWriter::Finalize() {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/gltf.cpp =====
+// ===== begin src/cpp/src/formats/gltf_common.cpp =====
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+namespace {
+
+constexpr const char* kGltfSourcePoint = "gltf:source_point";
+
+bool gltf_starts_with(const std::string& rText, const char* pPrefix) {
+    return std::string_view(rText).starts_with(pPrefix);
+}
+
+// The ids of one cell, ragged or rectangular.
+void gltf_cell_ids(const Mesh::CellView& rBlock, std::size_t Cell,
+                   std::vector<std::int64_t>& rIds) {
+    if (rBlock.IsRagged()) {
+        const std::int64_t* row = rBlock.Row(Cell);
+        rIds.assign(row, row + rBlock.RowSize(Cell));
+        return;
+    }
+    const NDArray& conn = rBlock.Conn();
+    const std::size_t npc = rBlock.NodesPerCell();
+    rIds.resize(npc);
+    for (std::size_t k = 0; k < npc; ++k)
+        rIds[k] = read_int(conn, Cell * npc + k);
+}
+
+using GltfKey4 = std::array<std::int64_t, 4>;
+
+GltfKey4 gltf_sorted_key(const std::int64_t* pIds, std::size_t Count) {
+    GltfKey4 key{-1, -1, -1, -1};
+    for (std::size_t k = 0; k < Count && k < 4; ++k)
+        key[k] = pIds[k];
+    std::sort(key.begin(),
+              key.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(Count, 4)));
+    return key;
+}
+
+// A copy of the geometry of @p rMesh -- points and every cell block -- without
+// its regions, which `surface_extract` would only warn about dropping.
+Mesh gltf_geometry_copy(const Mesh& rMesh) {
+    Mesh out;
+    out.AssignPoints(data_owned_copy(rMesh.Points()));
+    for (const auto cb : rMesh.CellRange()) {
+        if (cb.IsRagged()) {
+            append_ragged_copy(cb, out);
+        } else {
+            out.AddCellBlock(std::string(cb.Type()), data_owned_copy(cb.Conn()));
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+GltfSurface gltf_collect(const Mesh& rMesh, const std::vector<std::int64_t>& rBases) {
+    GltfSurface out;
+
+    struct Flat2D {
+        std::int64_t mCell;
+        std::size_t mBegin;
+        std::size_t mCount;
+    };
+    std::vector<Flat2D> flat;
+    std::vector<std::int64_t> flat_ids;
+    std::vector<GltfKey4> keys2d;
+    std::vector<std::string> skipped;
+    std::vector<std::int64_t> ids;
+    // The 2-D cells' keys are only needed to win over a skin facet.
+    bool has_volume = false;
+    for (const auto cb : rMesh.CellRange())
+        has_volume = has_volume || cb.IsPolyhedron() ||
+                     cell_type_dimension(cell_type_from_name(std::string(cb.Type()))) == 3;
+
+    std::size_t bi = 0;
+    for (const auto cb : rMesh.CellRange()) {
+        const std::int64_t base = rBases[bi++];
+        const std::string& type = cb.Type();
+        const std::size_t ncells = cb.NumCells();
+        const CellType ct = cell_type_from_name(type);
+        if (cb.IsPolyhedron() || cell_type_dimension(ct) == 3)
+            continue;
+        int kind = 0;  // 0 surface, 1 line, 2 vertex
+        std::size_t corners = 0;
+        if (gltf_starts_with(type, "triangle")) {
+            corners = 3;
+        } else if (gltf_starts_with(type, "quad")) {
+            corners = 4;
+        } else if (gltf_starts_with(type, "polygon")) {
+            corners = 0;
+        } else if (gltf_starts_with(type, "line")) {
+            kind = 1;
+        } else if (type == "vertex") {
+            kind = 2;
+        } else {
+            skipped.push_back(type);
+            continue;
+        }
+        for (std::size_t c = 0; c < ncells; ++c) {
+            gltf_cell_ids(cb, c, ids);
+            const std::int64_t cell = base + static_cast<std::int64_t>(c);
+            if (kind == 0) {
+                std::size_t k = corners == 0 ? ids.size() : std::min(corners, ids.size());
+                if (k < 3)
+                    continue;
+                flat.push_back({cell, flat_ids.size(), k});
+                flat_ids.insert(flat_ids.end(), ids.begin(),
+                                ids.begin() + static_cast<std::ptrdiff_t>(k));
+                if (has_volume && (k == 3 || k == 4))
+                    keys2d.push_back(gltf_sorted_key(ids.data(), k));
+            } else if (kind == 1) {
+                if (ids.size() < 2 || ids[0] == ids[1])
+                    continue;
+                out.mLineVertices.push_back({ids[0], ids[1]});
+                out.mLineCell.push_back(cell);
+            } else {
+                if (ids.empty())
+                    continue;
+                out.mVertexPoint.push_back(ids[0]);
+                out.mVertexCell.push_back(cell);
+            }
+        }
+    }
+    if (!skipped.empty()) {
+        std::string joined;
+        for (std::size_t i = 0; i < skipped.size(); ++i)
+            joined += (i ? ", " : "") + skipped[i];
+        log::warn("gltf: cell block(s) of type {} have no glTF equivalent; skipping.", joined);
+        provenance_note("cells-dropped",
+                        "cell block(s) of type " + joined + " have no glTF equivalent");
+    }
+    std::sort(keys2d.begin(), keys2d.end());
+
+    // The skin of the volume blocks.
+    std::int64_t facet = 0;
+    if (has_volume) {
+        if (has_skinnable_cells(rMesh)) {
+            Mesh vol = gltf_geometry_copy(rMesh);
+            NDArray source = NDArray::Uninit(DType::Int64, {rMesh.NumPoints()});
+            for (std::size_t i = 0; i < rMesh.NumPoints(); ++i)
+                source.As<std::int64_t>()[i] = static_cast<std::int64_t>(i);
+            vol.AddPointData(kGltfSourcePoint, std::move(source));
+            const Mesh skin = surface_extract(vol, true, true, true, "gltf");
+            const Int64View src(skin.PointData(kGltfSourcePoint));
+
+            std::vector<std::int64_t> parents;
+            const std::string parent_key = "surface:parent_cell";
+            for (std::size_t b = 0; b < skin.CellDataNumBlocks(parent_key); ++b) {
+                const Int64View parent_ids(skin.CellData(parent_key, b));
+                for (std::size_t r = 0; r < skin.Cells(b).NumCells(); ++r)
+                    parents.push_back(parent_ids[r]);
+            }
+
+            std::size_t cell_index = 0;
+            for (const auto cb : skin.CellRange()) {
+                const std::string& type = cb.Type();
+                const std::size_t ncells = cb.NumCells();
+                if (type != "triangle" && type != "quad") {
+                    cell_index += ncells;
+                    facet += static_cast<std::int64_t>(ncells);
+                    continue;
+                }
+                const std::size_t npc = type == "quad" ? 4 : 3;
+                const Int64View conn(cb.Conn());
+                std::array<std::int64_t, 4> corner{};
+                for (std::size_t c = 0; c < ncells; ++c) {
+                    for (std::size_t k = 0; k < npc; ++k)
+                        corner[k] = src[static_cast<std::size_t>(conn[c * npc + k])];
+                    const std::int64_t parent = parents[cell_index++];
+                    const std::int64_t this_facet = facet++;
+                    const GltfKey4 key = gltf_sorted_key(corner.data(), npc);
+                    if (std::binary_search(keys2d.begin(), keys2d.end(), key))
+                        continue;
+                    for (std::size_t k = 1; k + 1 < npc; ++k) {
+                        const std::array<std::int64_t, 3> tri{corner[0], corner[k], corner[k + 1]};
+                        if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
+                            continue;
+                        out.mTriVertices.push_back(tri);
+                        out.mTriFacet.push_back(this_facet);
+                        out.mTriCell.push_back(parent);
+                    }
+                }
+            }
+        } else {
+            log::warn(
+                "gltf: the volume cell blocks are not supported by the skin extractor; skipping.");
+        }
+    }
+
+    // The 2-D cells, fanned like convert_cells(simplexify).
+    for (std::size_t f = 0; f < flat.size(); ++f) {
+        const std::int64_t* p = flat_ids.data() + flat[f].mBegin;
+        const std::size_t k = flat[f].mCount;
+        const std::int64_t this_facet = facet + static_cast<std::int64_t>(f);
+        for (std::size_t j = 1; j + 1 < k; ++j) {
+            const std::array<std::int64_t, 3> tri{p[0], p[j], p[j + 1]};
+            if (tri[0] == tri[1] || tri[1] == tri[2] || tri[0] == tri[2])
+                continue;
+            out.mTriVertices.push_back(tri);
+            out.mTriFacet.push_back(this_facet);
+            out.mTriCell.push_back(flat[f].mCell);
+        }
+    }
+    return out;
+}
+
+GltfNodes gltf_assign_nodes(const Mesh& rMesh, std::size_t TotalCells, bool ByRegion) {
+    GltfNodes out;
+    out.mCellNode.assign(TotalCells, 0);
+    std::vector<std::size_t> regions;
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
+        const meshioplusplus::Region& r = rMesh.Region(i);
+        if (r.mKind == RegionKind::Cell && r.NumEntries() > 0)
+            regions.push_back(i);
+    }
+    if (!ByRegion || regions.empty()) {
+        out.mNames = {"mesh"};
+        return out;
+    }
+
+    std::vector<std::int32_t> region_node(regions.size());
+    for (std::size_t r = 0; r < regions.size(); ++r) {
+        const std::string& name = rMesh.Region(regions[r]).mName;
+        auto it = std::find(out.mNames.begin(), out.mNames.end(), name);
+        if (it == out.mNames.end()) {
+            out.mNames.push_back(name);
+            it = out.mNames.end() - 1;
+        }
+        region_node[r] = static_cast<std::int32_t>(it - out.mNames.begin());
+    }
+
+    std::vector<std::int32_t> best(TotalCells, -1);
+    std::vector<std::size_t> best_size(TotalCells, 0);
+    std::vector<std::uint8_t> members(TotalCells, 0);
+    for (std::size_t r = 0; r < regions.size(); ++r) {
+        const meshioplusplus::Region& reg = rMesh.Region(regions[r]);
+        const std::size_t size = reg.NumEntries();
+        const Int64View entries(reg.mEntries);
+        for (std::size_t e = 0; e < size; ++e) {
+            const std::int64_t g = entries[e];
+            if (g < 0 || static_cast<std::size_t>(g) >= TotalCells)
+                continue;
+            const std::size_t gi = static_cast<std::size_t>(g);
+            if (members[gi] < 255)
+                ++members[gi];
+            if (best[gi] < 0 || size < best_size[gi]) {
+                best[gi] = static_cast<std::int32_t>(r);
+                best_size[gi] = size;
+            }
+        }
+    }
+    std::int64_t overlapping = 0;
+    bool any_unassigned = false;
+    for (std::size_t g = 0; g < TotalCells; ++g) {
+        if (members[g] > 1)
+            ++overlapping;
+        if (best[g] < 0)
+            any_unassigned = true;
+    }
+    if (any_unassigned)
+        out.mNames.emplace_back("unassigned");
+    for (std::size_t g = 0; g < TotalCells; ++g)
+        out.mCellNode[g] = best[g] < 0 ? static_cast<std::int32_t>(out.mNames.size() - 1)
+                                       : region_node[static_cast<std::size_t>(best[g])];
+    if (overlapping > 0) {
+        log::debug("gltf: {} cell(s) belong to more than one region; each goes to the smallest.",
+                   overlapping);
+        provenance_note("regions-overlap",
+                        std::to_string(overlapping) +
+                            " cell(s) are in more than one region and were exported "
+                            "under the smallest");
+    }
+    return out;
+}
+
+std::string gltf_attr_name(const std::string& rName, std::vector<std::string>& rTaken) {
+    std::string base = "_";
+    for (const char raw_char : rName) {
+        unsigned char c = static_cast<unsigned char>(raw_char);
+        if (c >= 'a' && c <= 'z')
+            c = static_cast<unsigned char>(c - 'a' + 'A');
+        const bool ok = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        base += ok ? static_cast<char>(c) : '_';
+    }
+    std::string attr = base;
+    for (int suffix = 2; std::find(rTaken.begin(), rTaken.end(), attr) != rTaken.end(); ++suffix)
+        attr = base + "_" + std::to_string(suffix);
+    rTaken.push_back(attr);
+    return attr;
+}
+
+std::string glb_container(const std::string& rJson, const std::string& rBin) {
+    const std::uint64_t json_size = (rJson.size() + 3) / 4 * 4;
+    const std::uint64_t bin_size = (rBin.size() + 3) / 4 * 4;
+    const std::uint64_t total = 12ull + 8ull + json_size + (bin_size == 0 ? 0ull : 8ull + bin_size);
+    if (total > std::numeric_limits<std::uint32_t>::max())
+        throw WriteError("meshio++: gltf: the file is larger than a GLB can hold (4 GiB)");
+    std::string out;
+    out.reserve(static_cast<std::size_t>(total));
+    detail::append_le<std::uint32_t>(out, 0x46546C67u);
+    detail::append_le<std::uint32_t>(out, 2u);
+    detail::append_le(out, static_cast<std::uint32_t>(total));
+    detail::append_le(out, static_cast<std::uint32_t>(json_size));
+    detail::append_le<std::uint32_t>(out, 0x4E4F534Au);
+    out += rJson;
+    out.append(static_cast<std::size_t>(json_size - rJson.size()), ' ');
+    if (bin_size > 0) {
+        detail::append_le(out, static_cast<std::uint32_t>(bin_size));
+        detail::append_le<std::uint32_t>(out, 0x004E4942u);
+        out += rBin;
+        out.append(static_cast<std::size_t>(bin_size - rBin.size()), '\0');
+    }
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/formats/gltf_common.cpp =====
 // ===== begin src/cpp/src/formats/gltf_read.cpp =====
 #include <algorithm>
 #include <array>
@@ -218519,15 +218842,6 @@ T las_get(std::string_view Data, std::size_t At) {
     return v;
 }
 
-template <class T>
-void las_put(std::string& rOut, T Value) {
-    std::array<unsigned char, sizeof(T)> b{};
-    std::memcpy(b.data(), &Value, sizeof(T));
-    if constexpr (std::endian::native == std::endian::big)
-        std::reverse(b.begin(), b.end());
-    rOut.append(reinterpret_cast<const char*>(b.data()), sizeof(T));
-}
-
 // The georeferencing VLRs (roadmap 9.10.2): `LASF_Projection` record 2112 holds
 // OGC WKT, 34735 the GeoTIFF key directory of LAS <= 1.3.
 constexpr std::string_view kLasProjectionUser = "LASF_Projection";
@@ -218614,12 +218928,12 @@ std::string las_vlrs_for_crs(const std::string& rVlrs, const std::string& rCrs) 
     body += '\0';
     if (body.size() > 65535)
         throw WriteError("meshio++: las: meshio:crs is longer than a VLR can hold");
-    las_put<std::uint16_t>(out, 0);  // reserved
+    detail::append_le<std::uint16_t>(out, 0);  // reserved
     std::string user(kLasProjectionUser);
     user.resize(16, '\0');
     out += user;
-    las_put<std::uint16_t>(out, 2112);
-    las_put<std::uint16_t>(out, static_cast<std::uint16_t>(body.size()));
+    detail::append_le<std::uint16_t>(out, 2112);
+    detail::append_le<std::uint16_t>(out, static_cast<std::uint16_t>(body.size()));
     std::string desc = "OGC WKT";
     desc.resize(32, '\0');
     out += desc;
@@ -218951,9 +219265,9 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
                 throw WriteError(
                     "meshio++: las: a coordinate does not fit the int32 grid of "
                     "las:scale and las:offset");
-            las_put(points, static_cast<std::int32_t>(q));
+            detail::append_le(points, static_cast<std::int32_t>(q));
         }
-        las_put(points, static_cast<std::uint16_t>(field("intensity", 0, i)));
+        detail::append_le(points, static_cast<std::uint16_t>(field("intensity", 0, i)));
         const auto ret = static_cast<unsigned>(field("return_number", 1, i)) & 15u;
         const auto nret = static_cast<unsigned>(field("number_of_returns", 1, i)) & 15u;
         if (ret >= 1)
@@ -218970,20 +219284,20 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
         points += static_cast<char>(static_cast<unsigned>(field("user_data", 0, i)) & 255u);
         const double angle = has("scan_angle") ? field("scan_angle", 0, i)
                                                : std::round(field("scan_angle_rank", 0, i) / 0.006);
-        las_put(points, static_cast<std::int16_t>(angle));
-        las_put(points, static_cast<std::uint16_t>(field("point_source_id", 0, i)));
-        las_put(points, field("gps_time", 0, i));
+        detail::append_le(points, static_cast<std::int16_t>(angle));
+        detail::append_le(points, static_cast<std::uint16_t>(field("point_source_id", 0, i)));
+        detail::append_le(points, field("gps_time", 0, i));
         if (format >= 7) {
-            las_put(points, static_cast<std::uint16_t>(field("red", 0, i)));
-            las_put(points, static_cast<std::uint16_t>(field("green", 0, i)));
-            las_put(points, static_cast<std::uint16_t>(field("blue", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("red", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("green", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("blue", 0, i)));
         }
         if (format == 8)
-            las_put(points, static_cast<std::uint16_t>(field("nir", 0, i)));
+            detail::append_le(points, static_cast<std::uint16_t>(field("nir", 0, i)));
     }
     std::string out = "LASF";
-    las_put<std::uint16_t>(out, 0);  // file source id
-    las_put<std::uint16_t>(out, encoding);
+    detail::append_le<std::uint16_t>(out, 0);  // file source id
+    detail::append_le<std::uint16_t>(out, encoding);
     out.append(16, '\0');  // GUID
     out += '\1';
     out += '\4';
@@ -218991,23 +219305,23 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     ident.resize(32, '\0');
     out += ident;                    // system identifier
     out += ident;                    // generating software
-    las_put<std::uint16_t>(out, 0);  // creation day
-    las_put<std::uint16_t>(out, 0);  // creation year
-    las_put<std::uint16_t>(out, 375);
-    las_put<std::uint32_t>(out, static_cast<std::uint32_t>(375 + vlrs.size()));
-    las_put<std::uint32_t>(out, static_cast<std::uint32_t>(nvlr));
+    detail::append_le<std::uint16_t>(out, 0);  // creation day
+    detail::append_le<std::uint16_t>(out, 0);  // creation year
+    detail::append_le<std::uint16_t>(out, 375);
+    detail::append_le<std::uint32_t>(out, static_cast<std::uint32_t>(375 + vlrs.size()));
+    detail::append_le<std::uint32_t>(out, static_cast<std::uint32_t>(nvlr));
     out += static_cast<char>(format);
-    las_put<std::uint16_t>(out, static_cast<std::uint16_t>(record));
-    las_put<std::uint32_t>(out, 0);  // legacy count: 0 for formats 6 to 10
+    detail::append_le<std::uint16_t>(out, static_cast<std::uint16_t>(record));
+    detail::append_le<std::uint32_t>(out, 0);  // legacy count: 0 for formats 6 to 10
     for (int k = 0; k < 5; ++k)
-        las_put<std::uint32_t>(out, 0);
+        detail::append_le<std::uint32_t>(out, 0);
     for (const double s : scale)
-        las_put(out, s);
+        detail::append_le(out, s);
     for (const double o : origin)
-        las_put(out, o);
+        detail::append_le(out, o);
     for (std::size_t c = 0; c < 3; ++c) {
-        las_put(out, hi[c]);
-        las_put(out, lo[c]);
+        detail::append_le(out, hi[c]);
+        detail::append_le(out, lo[c]);
     }
     std::string evlrs;
     std::uint32_t nevlr = 0;
@@ -219025,12 +219339,12 @@ void write_las(const std::string& rPath, const Mesh& rMesh) {
     }
     const std::uint64_t evlr_off =
         nevlr > 0 ? static_cast<std::uint64_t>(375 + vlrs.size() + points.size()) : 0;
-    las_put<std::uint64_t>(out, 0);         // waveform data
-    las_put<std::uint64_t>(out, evlr_off);  // first EVLR
-    las_put<std::uint32_t>(out, nevlr);     // EVLR count
-    las_put<std::uint64_t>(out, n);
+    detail::append_le<std::uint64_t>(out, 0);         // waveform data
+    detail::append_le<std::uint64_t>(out, evlr_off);  // first EVLR
+    detail::append_le<std::uint32_t>(out, nevlr);     // EVLR count
+    detail::append_le<std::uint64_t>(out, n);
     for (const std::uint64_t c : by_return)
-        las_put(out, c);
+        detail::append_le(out, c);
     out += vlrs;
     out += points;
     out += evlrs;
@@ -315517,7 +315831,7 @@ DecimatePlacement decimate_placement_from_name(const std::string& rName) {
 
 namespace {
 
-DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions) {
+DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions, bool Quiet = false) {
     detail::DecimStop stop =
         detail::decim_resolve_stop(rOptions.mTargetRatio, rOptions.mTargetFaces, rOptions.mMaxError,
                                    kDecimPrefix, "target_faces");
@@ -315623,7 +315937,7 @@ DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions) {
         if (stop.mUseTarget && alive_faces <= stop.mTarget)
             break;
         if (heap.empty()) {
-            if (stop.mUseTarget && alive_faces > stop.mTarget)
+            if (stop.mUseTarget && alive_faces > stop.mTarget && !Quiet)
                 log::warn(
                     "decimate: queue exhausted at {} faces before reaching the target of {} "
                     "(pinning and the validity guards left no collapsible edge)",
@@ -315911,6 +316225,10 @@ DecimateResult decim_bounded(const Mesh& rMesh, const DecimateOptions& rOptions)
 }
 
 }  // namespace
+
+DecimateResult detail::decimate_quiet(const Mesh& rMesh, const DecimateOptions& rOptions) {
+    return decim_core(rMesh, rOptions, true);
+}
 
 DecimateResult decimate(const Mesh& rMesh, const DecimateOptions& rOptions) {
     if (rOptions.mMaxDeviation < 0.0 && rOptions.mMaxFaces < 0)
@@ -401121,6 +401439,1643 @@ ThicknessResult thickness(const Mesh& rMesh, const Mesh& rTarget,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/thickness.cpp =====
+// ===== begin src/cpp/src/operations/tile.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <limits>
+#include <numeric>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace {
+
+namespace fs = std::filesystem;
+using detail::GltfSurface;
+using detail::JsonValue;
+using detail::TileMesh;
+using detail::TileSchema;
+using detail::Vec3;
+
+constexpr const char* kTilePrefix = "meshio++: tile: ";
+constexpr const char* kTileSourceName = "tile:source";
+constexpr const char* kTileCellName = "tile:cell";
+constexpr const char* kTileFieldName = "tile:field:";
+/// Bits per axis of a triangle's position in the octree.
+constexpr int kTileBits = 21;
+
+struct TileBox {
+    Vec3 mLo{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+             std::numeric_limits<double>::infinity()};
+    Vec3 mHi{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+             -std::numeric_limits<double>::infinity()};
+
+    void Add(const Vec3& rPoint) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            mLo[k] = std::min(mLo[k], rPoint[k]);
+            mHi[k] = std::max(mHi[k], rPoint[k]);
+        }
+    }
+};
+
+// A tile. Nodes are numbered breadth first, so a parent precedes its children,
+// which are consecutive.
+struct TileNode {
+    int mDepth = 0;
+    std::array<std::uint32_t, 3> mCoords{};
+    std::int32_t mParent = -1;
+    std::int32_t mFirstChild = 0;
+    std::int32_t mNumChildren = 0;
+    std::int32_t mLevel = 0;  // tiles above it
+    std::size_t mBegin = 0;   // into the octree's order
+    std::size_t mEnd = 0;
+    double mError = 0.0;
+    TileBox mBox;  // relative to the centre
+    std::int64_t mNumTriangles = 0;
+    std::int64_t mNumBytes = 0;
+
+    bool IsLeaf() const { return mNumChildren == 0; }
+    std::string Path() const {
+        return "tiles/" + std::to_string(mDepth) + "/" + std::to_string(mCoords[0]) + "_" +
+               std::to_string(mCoords[1]) + "_" + std::to_string(mCoords[2]) + ".glb";
+    }
+};
+
+struct TileTree {
+    std::vector<TileNode> mNodes;
+    std::vector<std::int64_t> mOrder;  // triangles, a leaf's in source order
+    std::int32_t mNumLevels = 0;
+};
+
+// The source as every stage reads it.
+struct TileSource {
+    const Mesh& mMesh;
+    const TileOptions& mOptions;
+    GltfSurface mSurface;
+    std::vector<Vec3> mPoints;
+    Vec3 mCentre{};
+    TileSchema mSchema;
+    TileTree mTree;
+    /// Per point, the deepest tile that holds every triangle around it; -1 for
+    /// a point no triangle uses.
+    std::vector<std::int32_t> mTop;
+    detail::TileBorderNormals mBorder;
+};
+
+using TileSink = std::function<void(const TileNode&, const std::string&)>;
+
+// Spread the low 21 bits of @p Value to every third bit.
+std::uint64_t tile_spread(std::uint64_t Value) {
+    Value &= 0x1fffffULL;
+    Value = (Value | (Value << 32)) & 0x1f00000000ffffULL;
+    Value = (Value | (Value << 16)) & 0x1f0000ff0000ffULL;
+    Value = (Value | (Value << 8)) & 0x100f00f00f00f00fULL;
+    Value = (Value | (Value << 4)) & 0x10c30c30c30c30c3ULL;
+    return (Value | (Value << 2)) & 0x1249249249249249ULL;
+}
+
+// Per triangle, the octants its centroid falls in from the root down, three
+// bits each (x, y, z from the lowest), in the cube around the used points.
+std::vector<std::uint64_t> tile_codes(const TileSource& rSource, const TileBox& rBox) {
+    double size = 0.0;
+    for (std::size_t k = 0; k < 3; ++k)
+        size = std::max(size, rBox.mHi[k] - rBox.mLo[k]);
+    const auto& tris = rSource.mSurface.mTriVertices;
+    std::vector<std::uint64_t> codes(tris.size(), 0);
+    if (!(size > 0.0))
+        return codes;
+    const double cells = static_cast<double>(std::int64_t{1} << kTileBits);
+    parallel_for(tris.size(), [&](std::size_t t) {
+        std::uint64_t code = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            double c = 0.0;
+            for (const std::int64_t v : tris[t])
+                c += rSource.mPoints[static_cast<std::size_t>(v)][k];
+            const double at = ((c / 3.0 - rSource.mCentre[k]) / size + 0.5) * cells;
+            code |= tile_spread(static_cast<std::uint64_t>(std::clamp(at, 0.0, cells - 1.0))) << k;
+        }
+        codes[t] = code;
+    });
+    return codes;
+}
+
+unsigned tile_octant(std::uint64_t Code, int Depth) {
+    return static_cast<unsigned>((Code >> (3 * (kTileBits - 1 - Depth))) & 7U);
+}
+
+TileTree tile_tree(const std::vector<std::uint64_t>& rCodes, const TileOptions& rOptions) {
+    TileTree tree;
+    tree.mOrder.resize(rCodes.size());
+    std::iota(tree.mOrder.begin(), tree.mOrder.end(), std::int64_t{0});
+    std::vector<std::int64_t> scratch;
+    TileNode root;
+    root.mEnd = rCodes.size();
+    tree.mNodes.push_back(root);
+    const auto cap = static_cast<std::size_t>(rOptions.mMaxTriangles);
+    for (std::size_t n = 0; n < tree.mNodes.size(); ++n) {
+        const TileNode node = tree.mNodes[n];
+        tree.mNumLevels = std::max(tree.mNumLevels, node.mLevel + 1);
+        int depth = node.mDepth;
+        std::array<std::uint32_t, 3> coords = node.mCoords;
+        std::array<std::size_t, 8> count{};
+        // While all of it falls in one octant there is nothing to refine.
+        while (node.mEnd - node.mBegin > cap && depth < rOptions.mMaxDepth) {
+            count.fill(0);
+            for (std::size_t i = node.mBegin; i < node.mEnd; ++i)
+                ++count[tile_octant(rCodes[static_cast<std::size_t>(tree.mOrder[i])], depth)];
+            const auto occupied =
+                std::count_if(count.begin(), count.end(), [](std::size_t c) { return c > 0; });
+            if (occupied > 1)
+                break;
+            const unsigned only =
+                tile_octant(rCodes[static_cast<std::size_t>(tree.mOrder[node.mBegin])], depth);
+            for (std::size_t k = 0; k < 3; ++k)
+                coords[k] = 2 * coords[k] + ((only >> k) & 1U);
+            ++depth;
+        }
+        if (node.mEnd - node.mBegin <= cap || depth >= rOptions.mMaxDepth)
+            continue;
+        scratch.assign(tree.mOrder.begin() + static_cast<std::ptrdiff_t>(node.mBegin),
+                       tree.mOrder.begin() + static_cast<std::ptrdiff_t>(node.mEnd));
+        std::array<std::size_t, 8> at{};
+        std::size_t next = node.mBegin;
+        tree.mNodes[n].mFirstChild = static_cast<std::int32_t>(tree.mNodes.size());
+        for (unsigned o = 0; o < 8; ++o) {
+            at[o] = next;
+            if (count[o] == 0)
+                continue;
+            TileNode child;
+            child.mDepth = depth + 1;
+            for (std::size_t k = 0; k < 3; ++k)
+                child.mCoords[k] = 2 * coords[k] + ((o >> k) & 1U);
+            child.mParent = static_cast<std::int32_t>(n);
+            child.mLevel = node.mLevel + 1;
+            child.mBegin = next;
+            next += count[o];
+            child.mEnd = next;
+            tree.mNodes.push_back(child);
+            ++tree.mNodes[n].mNumChildren;
+        }
+        for (const std::int64_t t : scratch)
+            tree.mOrder[at[tile_octant(rCodes[static_cast<std::size_t>(t)], depth)]++] = t;
+    }
+    return tree;
+}
+
+std::vector<std::int32_t> tile_tops(const TileSource& rSource) {
+    const std::vector<TileNode>& nodes = rSource.mTree.mNodes;
+    std::vector<std::int32_t> top(rSource.mPoints.size(), -1);
+    for (std::size_t n = 0; n < nodes.size(); ++n) {
+        if (!nodes[n].IsLeaf())
+            continue;
+        const auto leaf = static_cast<std::int32_t>(n);
+        for (std::size_t i = nodes[n].mBegin; i < nodes[n].mEnd; ++i)
+            for (const std::int64_t v :
+                 rSource.mSurface.mTriVertices[static_cast<std::size_t>(rSource.mTree.mOrder[i])]) {
+                std::int32_t& r_top = top[static_cast<std::size_t>(v)];
+                if (r_top < 0)
+                    r_top = leaf;
+                // The deepest common ancestor: a parent's number is the smaller.
+                for (std::int32_t other = leaf; r_top != other;) {
+                    std::int32_t& r_larger = r_top > other ? r_top : other;
+                    r_larger = nodes[static_cast<std::size_t>(r_larger)].mParent;
+                }
+            }
+    }
+    return top;
+}
+
+// Triangles @p rTriangles of the source on their own points, numbered by first use.
+TileMesh tile_gather(const TileSource& rSource, const std::vector<std::int64_t>& rTriangles,
+                     bool Fields) {
+    TileMesh out;
+    std::unordered_map<std::int64_t, std::int32_t> local;
+    local.reserve(rTriangles.size());
+    out.mTriangles.reserve(rTriangles.size());
+    out.mCell.reserve(rTriangles.size());
+    out.mFacet.reserve(rTriangles.size());
+    for (const std::int64_t t : rTriangles) {
+        const auto ti = static_cast<std::size_t>(t);
+        std::array<std::int32_t, 3> tri{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::int64_t v = rSource.mSurface.mTriVertices[ti][k];
+            const auto [it, inserted] =
+                local.emplace(v, static_cast<std::int32_t>(out.mSource.size()));
+            if (inserted) {
+                out.mSource.push_back(v);
+                out.mPoints.push_back(rSource.mPoints[static_cast<std::size_t>(v)]);
+            }
+            tri[k] = it->second;
+        }
+        out.mTriangles.push_back(tri);
+        out.mCell.push_back(rSource.mSurface.mTriCell[ti]);
+        out.mFacet.push_back(rSource.mSurface.mTriFacet[ti]);
+    }
+    if (!Fields)
+        return out;
+    for (const detail::TilePointField& r_f : rSource.mSchema.mPoint) {
+        const NDArray& arr = rSource.mMesh.PointData(r_f.mName);
+        std::vector<double> values(out.mSource.size() * r_f.mNumComp);
+        for (std::size_t p = 0; p < out.mSource.size(); ++p)
+            for (std::size_t c = 0; c < r_f.mNumComp; ++c)
+                values[p * r_f.mNumComp + c] = detail::read_double(
+                    arr, static_cast<std::size_t>(out.mSource[p]) * r_f.mNumComp + c);
+        out.mFields.push_back(std::move(values));
+    }
+    return out;
+}
+
+TileMesh tile_leaf(const TileSource& rSource, const TileNode& rNode) {
+    const auto at = rSource.mTree.mOrder.begin();
+    return tile_gather(rSource,
+                       {at + static_cast<std::ptrdiff_t>(rNode.mBegin),
+                        at + static_cast<std::ptrdiff_t>(rNode.mEnd)},
+                       true);
+}
+
+// The points of @p rTile a tile outside the subtree of node @p Node uses too.
+std::vector<std::uint8_t> tile_locked(const TileSource& rSource, const TileMesh& rTile,
+                                      std::int32_t Node) {
+    std::vector<std::uint8_t> locked(rTile.mSource.size());
+    for (std::size_t p = 0; p < locked.size(); ++p)
+        locked[p] = rSource.mTop[static_cast<std::size_t>(rTile.mSource[p])] < Node ? 1 : 0;
+    return locked;
+}
+
+// The normals of the smooth fans around every point several tiles use, from all
+// of the source's triangles there.
+detail::TileBorderNormals tile_border_normals(const TileSource& rSource) {
+    detail::TileBorderNormals out;
+    const std::vector<TileNode>& nodes = rSource.mTree.mNodes;
+    if (!rSource.mOptions.mNormals || nodes.size() == 1)
+        return out;
+    const auto shared = [&](std::int64_t Point) {
+        return !nodes[static_cast<std::size_t>(rSource.mTop[static_cast<std::size_t>(Point)])]
+                    .IsLeaf();
+    };
+    std::vector<std::int64_t> around;
+    for (std::size_t t = 0; t < rSource.mSurface.mTriVertices.size(); ++t) {
+        const auto& tri = rSource.mSurface.mTriVertices[t];
+        if (shared(tri[0]) || shared(tri[1]) || shared(tri[2]))
+            around.push_back(static_cast<std::int64_t>(t));
+    }
+    const TileMesh part = tile_gather(rSource, around, false);
+    const detail::VertexNormalGroups groups =
+        detail::tile_normal_groups(part, rSource.mOptions.mFeatureAngle);
+    std::vector<std::int32_t> row(part.mSource.size(), -1);
+    std::int32_t rows = 0;
+    for (std::size_t p = 0; p < row.size(); ++p)
+        if (shared(part.mSource[p]))
+            row[p] = rows++;
+    out.mBegin.assign(static_cast<std::size_t>(rows) + 1, 0);
+    for (const std::int64_t p : groups.mGroupPoint)
+        if (row[static_cast<std::size_t>(p)] >= 0)
+            ++out.mBegin[static_cast<std::size_t>(row[static_cast<std::size_t>(p)]) + 1];
+    for (std::size_t r = 1; r < out.mBegin.size(); ++r)
+        out.mBegin[r] += out.mBegin[r - 1];
+    out.mNormal.resize(out.mBegin.back());
+    std::vector<std::size_t> at(out.mBegin.begin(), out.mBegin.end() - 1);
+    for (std::size_t g = 0; g < groups.NumGroups(); ++g) {
+        const std::int32_t r = row[static_cast<std::size_t>(groups.mGroupPoint[g])];
+        if (r >= 0)
+            out.mNormal[at[static_cast<std::size_t>(r)]++] = groups.mGroupNormal[g];
+    }
+    out.mRow.assign(rSource.mPoints.size(), -1);
+    for (std::size_t p = 0; p < row.size(); ++p)
+        out.mRow[static_cast<std::size_t>(part.mSource[p])] = row[p];
+    return out;
+}
+
+void tile_append_row(std::vector<double>& rTo, const std::vector<double>& rFrom, std::size_t Row,
+                     std::size_t NumComp) {
+    const auto at = rFrom.begin() + static_cast<std::ptrdiff_t>(Row * NumComp);
+    rTo.insert(rTo.end(), at, at + static_cast<std::ptrdiff_t>(NumComp));
+}
+
+// The children as one mesh: they meet at their locked points, which are welded.
+TileMesh tile_merge(const TileSource& rSource, std::vector<TileMesh>& rChildren,
+                    std::int32_t FirstChild) {
+    TileMesh out;
+    out.mFields.resize(rSource.mSchema.mPoint.size());
+    std::unordered_map<std::int64_t, std::int32_t> welded;
+    std::vector<std::int32_t> map;
+    for (std::size_t c = 0; c < rChildren.size(); ++c) {
+        TileMesh child = std::move(rChildren[c]);
+        const std::vector<std::uint8_t> locked =
+            tile_locked(rSource, child, FirstChild + static_cast<std::int32_t>(c));
+        map.assign(child.mSource.size(), 0);
+        for (std::size_t p = 0; p < map.size(); ++p) {
+            map[p] = static_cast<std::int32_t>(out.mSource.size());
+            if (locked[p]) {
+                const auto [it, inserted] = welded.emplace(child.mSource[p], map[p]);
+                map[p] = it->second;
+                if (!inserted)
+                    continue;
+            }
+            out.mSource.push_back(child.mSource[p]);
+            out.mPoints.push_back(child.mPoints[p]);
+            for (std::size_t f = 0; f < out.mFields.size(); ++f)
+                tile_append_row(out.mFields[f], child.mFields[f], p,
+                                rSource.mSchema.mPoint[f].mNumComp);
+        }
+        for (const auto& tri : child.mTriangles)
+            out.mTriangles.push_back({map[static_cast<std::size_t>(tri[0])],
+                                      map[static_cast<std::size_t>(tri[1])],
+                                      map[static_cast<std::size_t>(tri[2])]});
+        out.mCell.insert(out.mCell.end(), child.mCell.begin(), child.mCell.end());
+    }
+    out.mFacet.resize(out.mTriangles.size());
+    std::iota(out.mFacet.begin(), out.mFacet.end(), std::int64_t{0});
+    return out;
+}
+
+// @p rTile as the operations take it; what has to survive decimation travels as
+// integer data, which is never blended.
+Mesh tile_to_mesh(const TileSource& rSource, const TileMesh& rTile, bool Data) {
+    Mesh out;
+    NDArray points = NDArray::Uninit(DType::Float64, {rTile.mPoints.size(), 3});
+    for (std::size_t p = 0; p < rTile.mPoints.size(); ++p)
+        std::copy(rTile.mPoints[p].begin(), rTile.mPoints[p].end(), points.As<double>() + 3 * p);
+    out.AssignPoints(std::move(points));
+    NDArray conn = NDArray::Uninit(DType::Int64, {rTile.mTriangles.size(), 3});
+    for (std::size_t t = 0; t < rTile.mTriangles.size(); ++t)
+        std::copy(rTile.mTriangles[t].begin(), rTile.mTriangles[t].end(),
+                  conn.As<std::int64_t>() + 3 * t);
+    out.AddCellBlock("triangle", std::move(conn));
+    if (!Data)
+        return out;
+    out.AddPointData(kTileSourceName, detail::NDArrayUtils::Int64Vector(rTile.mSource));
+    out.AddCellData(kTileCellName, {detail::NDArrayUtils::Int64Vector(rTile.mCell)});
+    for (std::size_t f = 0; f < rTile.mFields.size(); ++f) {
+        const detail::TilePointField& r_field = rSource.mSchema.mPoint[f];
+        const std::vector<double>& r_values = rTile.mFields[f];
+        NDArray arr = NDArray::Uninit(r_field.mInteger ? DType::Int64 : DType::Float64,
+                                      {rTile.mPoints.size(), r_field.mNumComp});
+        for (std::size_t i = 0; i < r_values.size(); ++i)
+            if (r_field.mInteger)
+                arr.As<std::int64_t>()[i] = static_cast<std::int64_t>(r_values[i]);
+            else
+                arr.As<double>()[i] = r_values[i];
+        out.AddPointData(kTileFieldName + std::to_string(f), std::move(arr));
+    }
+    return out;
+}
+
+TileMesh tile_from_mesh(const TileSource& rSource, const Mesh& rMesh) {
+    TileMesh out;
+    const std::size_t n = rMesh.NumPoints();
+    const detail::DoubleView points(rMesh.Points());
+    out.mPoints.resize(n);
+    for (std::size_t p = 0; p < n; ++p)
+        out.mPoints[p] = {points[3 * p], points[3 * p + 1], points[3 * p + 2]};
+    const detail::Int64View source(rMesh.PointData(kTileSourceName));
+    out.mSource.resize(n);
+    for (std::size_t p = 0; p < n; ++p)
+        out.mSource[p] = source[p];
+    for (std::size_t f = 0; f < rSource.mSchema.mPoint.size(); ++f) {
+        const detail::DoubleView values(rMesh.PointData(kTileFieldName + std::to_string(f)));
+        const std::size_t count = n * rSource.mSchema.mPoint[f].mNumComp;
+        out.mFields.emplace_back(values.Data(), values.Data() + count);
+    }
+    const detail::Int64View conn(rMesh.Cells(0).Conn());
+    const detail::Int64View cell(rMesh.CellData(kTileCellName, 0));
+    const std::size_t nt = rMesh.Cells(0).NumCells();
+    out.mTriangles.resize(nt);
+    out.mCell.resize(nt);
+    out.mFacet.resize(nt);
+    for (std::size_t t = 0; t < nt; ++t) {
+        for (std::size_t k = 0; k < 3; ++k)
+            out.mTriangles[t][k] = static_cast<std::int32_t>(conn[3 * t + k]);
+        out.mCell[t] = cell[t];
+        out.mFacet[t] = static_cast<std::int64_t>(t);
+    }
+    return out;
+}
+
+// @p rMerged with a quarter of its triangles, at most the cap; the locked points
+// stay. Creases are kept while that reaches the target.
+TileMesh tile_simplify(const TileSource& rSource, const TileMesh& rMerged, const Mesh& rMesh,
+                       std::int32_t Node) {
+    const auto count = static_cast<std::int64_t>(rMerged.mTriangles.size());
+    DecimateOptions options;
+    options.mTargetFaces =
+        std::max<std::int64_t>(1, std::min(rSource.mOptions.mMaxTriangles, count / 4));
+    options.mFeatureAngleDeg = rSource.mOptions.mFeatureAngle;
+    options.mFrozen = tile_locked(rSource, rMerged, Node);
+    TileMesh out = tile_from_mesh(rSource, detail::decimate_quiet(rMesh, options).mMesh);
+    if (static_cast<std::int64_t>(out.mTriangles.size()) > options.mTargetFaces * 3 / 2) {
+        options.mPreserveFeatures = false;
+        options.mFrozen = tile_locked(rSource, out, Node);
+        const Mesh coarse = tile_to_mesh(rSource, out, true);
+        out = tile_from_mesh(rSource, detail::decimate_quiet(coarse, options).mMesh);
+    }
+    return out;
+}
+
+double tile_mean_edge(const TileMesh& rTile) {
+    double sum = 0.0;
+    for (const auto& tri : rTile.mTriangles)
+        for (std::size_t k = 0; k < 3; ++k)
+            sum += detail::vec3_norm(
+                detail::vec3_sub(rTile.mPoints[static_cast<std::size_t>(tri[(k + 1) % 3])],
+                                 rTile.mPoints[static_cast<std::size_t>(tri[k])]));
+    return rTile.mTriangles.empty() ? 0.0
+                                    : sum / (3.0 * static_cast<double>(rTile.mTriangles.size()));
+}
+
+void tile_emit(const TileSource& rSource, const TileMesh& rTile, std::int32_t Index,
+               TileNode& rNode, const TileSink& rSink) {
+    const std::string bytes =
+        detail::tile_glb(rSource.mMesh, rSource.mSchema, rTile, tile_locked(rSource, rTile, Index),
+                         rSource.mBorder, rSource.mCentre, rSource.mOptions);
+    rNode.mNumTriangles = static_cast<std::int64_t>(rTile.mTriangles.size());
+    rNode.mNumBytes = static_cast<std::int64_t>(bytes.size());
+    // As the vertices are stored, so that the box holds them.
+    for (const Vec3& r_p : rTile.mPoints)
+        rNode.mBox.Add({static_cast<double>(static_cast<float>(r_p[0] - rSource.mCentre[0])),
+                        static_cast<double>(static_cast<float>(r_p[1] - rSource.mCentre[1])),
+                        static_cast<double>(static_cast<float>(r_p[2] - rSource.mCentre[2]))});
+    rSink(rNode, bytes);
+}
+
+// One parent tile, after its children; the leaves among those are built here,
+// so only the simplified tiles of one level are held at a time.
+TileMesh tile_parent(const TileSource& rSource, std::vector<TileNode>& rNodes, std::int32_t Index,
+                     std::vector<TileMesh>& rTiles, const TileSink& rSink) {
+    TileNode& r_node = rNodes[static_cast<std::size_t>(Index)];
+    std::vector<TileMesh> children(static_cast<std::size_t>(r_node.mNumChildren));
+    for (std::size_t c = 0; c < children.size(); ++c) {
+        const std::int32_t index = r_node.mFirstChild + static_cast<std::int32_t>(c);
+        TileNode& r_child = rNodes[static_cast<std::size_t>(index)];
+        if (r_child.IsLeaf()) {
+            children[c] = tile_leaf(rSource, r_child);
+            tile_emit(rSource, children[c], index, r_child, rSink);
+        } else {
+            children[c] = std::move(rTiles[static_cast<std::size_t>(index)]);
+        }
+        r_node.mError = std::max(r_node.mError, r_child.mError);
+        r_node.mBox.Add(r_child.mBox.mLo);
+        r_node.mBox.Add(r_child.mBox.mHi);
+    }
+    TileMesh merged = tile_merge(rSource, children, r_node.mFirstChild);
+    TileMesh out;
+    {
+        const Mesh mesh = tile_to_mesh(rSource, merged, true);
+        out = tile_simplify(rSource, merged, mesh, Index);
+        if (out.mTriangles.empty())
+            out = std::move(merged);
+        else
+            r_node.mError +=
+                detail::hausdorff_max_distance(tile_to_mesh(rSource, out, false), mesh, 1);
+    }
+    if (rSource.mSchema.HasAny())
+        r_node.mError = std::max(r_node.mError, 0.5 * tile_mean_edge(out));
+    tile_emit(rSource, out, Index, r_node, rSink);
+    return out;
+}
+
+void tile_pyramid(TileSource& rSource, const TileSink& rSink) {
+    std::vector<TileNode>& nodes = rSource.mTree.mNodes;
+    if (nodes.size() == 1) {
+        tile_emit(rSource, tile_leaf(rSource, nodes[0]), 0, nodes[0], rSink);
+        return;
+    }
+    std::vector<TileMesh> tiles(nodes.size());
+    std::vector<std::int32_t> parents;
+    // The operations a tile runs are parallel themselves; every backend but
+    // Kokkos lets them be.
+    const bool nested = std::string_view(parallel_backend_name()) != "kokkos";
+    const std::int32_t levels = rSource.mTree.mNumLevels;
+    for (std::int32_t level = levels - 2; level >= 0; --level) {
+        progress_checkpoint(static_cast<double>(levels - 2 - level) / (levels - 1), "tile");
+        parents.clear();
+        for (std::size_t n = 0; n < nodes.size(); ++n)
+            if (nodes[n].mLevel == level && !nodes[n].IsLeaf())
+                parents.push_back(static_cast<std::int32_t>(n));
+        const auto build = [&](std::size_t i) {
+            tiles[static_cast<std::size_t>(parents[i])] =
+                tile_parent(rSource, nodes, parents[i], tiles, rSink);
+        };
+        if (nested) {
+            parallel_for(parents.size(), build, 1);
+        } else {
+            for (std::size_t i = 0; i < parents.size(); ++i)
+                build(i);
+        }
+    }
+    progress_checkpoint(1.0, "tile");
+}
+
+JsonValue tile_node_json(const std::vector<TileNode>& rNodes, std::size_t Index) {
+    const TileNode& r_node = rNodes[Index];
+    JsonValue box = JsonValue::Array();
+    for (std::size_t k = 0; k < 3; ++k)
+        box.Push(JsonValue::Number(0.5 * (r_node.mBox.mLo[k] + r_node.mBox.mHi[k])));
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        for (std::size_t k = 0; k < 3; ++k)
+            box.Push(JsonValue::Number(k == axis ? 0.5 * (r_node.mBox.mHi[k] - r_node.mBox.mLo[k])
+                                                 : 0.0));
+    JsonValue volume = JsonValue::Object();
+    volume.Add("box", std::move(box));
+    JsonValue content = JsonValue::Object();
+    content.Add("uri", JsonValue::String(r_node.Path()));
+    JsonValue out = JsonValue::Object();
+    out.Add("boundingVolume", std::move(volume));
+    out.Add("geometricError", JsonValue::Number(r_node.mError));
+    if (Index == 0)
+        out.Add("refine", JsonValue::String("REPLACE"));
+    out.Add("content", std::move(content));
+    if (!r_node.IsLeaf()) {
+        JsonValue children = JsonValue::Array();
+        for (std::int32_t c = 0; c < r_node.mNumChildren; ++c)
+            children.Push(tile_node_json(rNodes, static_cast<std::size_t>(r_node.mFirstChild + c)));
+        out.Add("children", std::move(children));
+    }
+    return out;
+}
+
+// Column-major: up axis to z, scaled, about the source's own origin.
+JsonValue tile_transform(const Vec3& rCentre, const TileOptions& rOptions) {
+    // Per world axis, the source axis and its sign.
+    std::array<std::pair<std::size_t, double>, 3> axes{{{0, 1.0}, {1, 1.0}, {2, 1.0}}};
+    if (rOptions.mUpAxis == TileUpAxis::Y)
+        axes = {{{0, 1.0}, {2, -1.0}, {1, 1.0}}};
+    else if (rOptions.mUpAxis == TileUpAxis::X)
+        axes = {{{1, -1.0}, {2, -1.0}, {0, 1.0}}};
+    std::array<double, 16> m{};
+    for (std::size_t row = 0; row < 3; ++row) {
+        const auto [source, sign] = axes[row];
+        m[4 * source + row] = sign * rOptions.mScale;
+        m[12 + row] = sign * rOptions.mScale * rCentre[source];
+    }
+    m[15] = 1.0;
+    JsonValue out = JsonValue::Array();
+    for (const double v : m)
+        out.Push(JsonValue::Number(v + 0.0));
+    return out;
+}
+
+const char* tile_up_name(TileUpAxis Axis) {
+    if (Axis == TileUpAxis::Y)
+        return "y";
+    return Axis == TileUpAxis::X ? "x" : "z";
+}
+
+std::string tile_tileset_json(const TileSource& rSource, const TileReport& rReport) {
+    const TileNode& r_root = rSource.mTree.mNodes[0];
+    JsonValue root = JsonValue::Object();
+    JsonValue asset = JsonValue::Object();
+    asset.Add("version", JsonValue::String("1.1"));
+    JsonValue extras = JsonValue::Object();
+    JsonValue generator = JsonValue::Array();
+    for (const std::string& line : detail::provenance_lines(detail::SlotTier::Block))
+        generator.Push(JsonValue::String(line));
+    extras.Add("generator", std::move(generator));
+    asset.Add("extras", std::move(extras));
+    root.Add("asset", std::move(asset));
+    if (rSource.mSchema.HasAny()) {
+        root.Add("schema", rSource.mSchema.mSchema);
+        root.Add("statistics", rSource.mSchema.Statistics());
+    }
+    // The error of showing nothing at all.
+    const double diagonal = detail::vec3_norm(detail::vec3_sub(r_root.mBox.mHi, r_root.mBox.mLo));
+    root.Add("geometricError",
+             JsonValue::Number(std::max(diagonal, r_root.mError) * rSource.mOptions.mScale));
+    JsonValue tile = tile_node_json(rSource.mTree.mNodes, 0);
+    tile.Add("transform", tile_transform(rSource.mCentre, rSource.mOptions));
+    root.Add("root", std::move(tile));
+    JsonValue about = JsonValue::Object();
+    about.Add("triangles", JsonValue::Integer(rReport.mNumTriangles));
+    about.Add("tiles", JsonValue::Integer(rReport.mNumTiles));
+    about.Add("levels", JsonValue::Integer(rReport.mNumLevels));
+    about.Add("upAxis", JsonValue::String(tile_up_name(rSource.mOptions.mUpAxis)));
+    about.Add("scale", JsonValue::Number(rSource.mOptions.mScale));
+    JsonValue top = JsonValue::Object();
+    top.Add("meshioplusplus", std::move(about));
+    root.Add("extras", std::move(top));
+    return detail::write_json(root, 0) + "\n";
+}
+
+void tile_check_options(const Mesh& rMesh, const TileOptions& rOptions) {
+    if (rOptions.mMaxTriangles < 4 || rOptions.mMaxTriangles > (std::int64_t{1} << 24))
+        throw std::invalid_argument(std::string(kTilePrefix) +
+                                    "max_triangles must be between 4 and 16777216");
+    if (rOptions.mMaxDepth < 1 || rOptions.mMaxDepth > kTileBits)
+        throw std::invalid_argument(std::string(kTilePrefix) +
+                                    "max_depth must be between 1 and 21");
+    if (!(rOptions.mFeatureAngle >= 0.0 && rOptions.mFeatureAngle <= 180.0))
+        throw std::invalid_argument(std::string(kTilePrefix) +
+                                    "feature_angle must be between 0 and 180 degrees");
+    if (!(std::isfinite(rOptions.mScale) && rOptions.mScale > 0.0))
+        throw std::invalid_argument(std::string(kTilePrefix) + "scale must be positive and finite");
+    const std::vector<std::string> point_names = rMesh.PointDataNames();
+    const std::vector<std::string> cell_names = rMesh.CellDataNames();
+    for (const std::string& r_name : rOptions.mArrays)
+        if (std::find(point_names.begin(), point_names.end(), r_name) == point_names.end() &&
+            std::find(cell_names.begin(), cell_names.end(), r_name) == cell_names.end())
+            throw std::invalid_argument(std::string(kTilePrefix) +
+                                        "no point_data or cell_data array is named '" + r_name +
+                                        "'");
+}
+
+// The points as 3-vectors; the box of those the triangles use.
+TileBox tile_load_points(TileSource& rSource) {
+    const std::size_t n = rSource.mMesh.NumPoints();
+    const std::size_t dim = n > 0 ? rSource.mMesh.Points().Size() / n : 3;
+    const detail::DoubleView values(rSource.mMesh.Points());
+    rSource.mPoints.resize(n);
+    parallel_for_bw(n, [&](std::size_t p) {
+        Vec3 at{0.0, 0.0, 0.0};
+        for (std::size_t k = 0; k < std::min<std::size_t>(dim, 3); ++k)
+            at[k] = values[p * dim + k];
+        rSource.mPoints[p] = at;
+    });
+    TileBox box;
+    for (const auto& tri : rSource.mSurface.mTriVertices)
+        for (const std::int64_t v : tri) {
+            if (v < 0 || static_cast<std::size_t>(v) >= n)
+                throw std::invalid_argument(std::string(kTilePrefix) +
+                                            "a cell refers to a point that does not exist");
+            const Vec3& r_p = rSource.mPoints[static_cast<std::size_t>(v)];
+            if (!(std::isfinite(r_p[0]) && std::isfinite(r_p[1]) && std::isfinite(r_p[2])))
+                throw WriteError(std::string(kTilePrefix) + "point " + std::to_string(v) +
+                                 " has a non-finite coordinate, which glTF cannot hold");
+            box.Add(r_p);
+        }
+    return box;
+}
+
+// The tileset without its tileset.json, which @p rSink never sees.
+TileReport tile_run(const Mesh& rMesh, const TileOptions& rOptions, const TileSink& rSink,
+                    const std::function<void(const TileTree&)>& rPrepare, std::string& rTileset) {
+    tile_check_options(rMesh, rOptions);
+    TileReport report;
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    TileSource source{rMesh, rOptions, detail::gltf_collect(rMesh, bases), {}, {}, {}, {}, {}, {}};
+    if (source.mSurface.mTriVertices.empty())
+        throw std::invalid_argument(std::string(kTilePrefix) +
+                                    "the mesh has no surface to tile (2-D cells, or volume cells "
+                                    "whose skin can be extracted)");
+    const std::size_t dropped =
+        source.mSurface.mLineCell.size() + source.mSurface.mVertexCell.size();
+    if (dropped > 0)
+        report.mWarnings.push_back(std::to_string(dropped) +
+                                   " line and vertex cells are not part of the tileset");
+    const TileBox box = tile_load_points(source);
+    for (std::size_t k = 0; k < 3; ++k)
+        source.mCentre[k] = 0.5 * (box.mLo[k] + box.mHi[k]);
+    source.mSchema = detail::tile_schema(rMesh, source.mSurface, bases, rOptions, report.mWarnings);
+    source.mTree = tile_tree(tile_codes(source, box), rOptions);
+    source.mTop = tile_tops(source);
+    source.mBorder = tile_border_normals(source);
+    rPrepare(source.mTree);
+    tile_pyramid(source, rSink);
+
+    report.mNumTriangles = static_cast<std::int64_t>(source.mSurface.mTriVertices.size());
+    report.mNumTiles = static_cast<std::int64_t>(source.mTree.mNodes.size());
+    report.mNumLevels = source.mTree.mNumLevels;
+    report.mNumRootTriangles = source.mTree.mNodes[0].mNumTriangles;
+    report.mRootError = source.mTree.mNodes[0].mError;
+    std::int64_t full_leaves = 0;
+    for (const TileNode& r_node : source.mTree.mNodes) {
+        report.mNumLeaves += r_node.IsLeaf() ? 1 : 0;
+        report.mNumTileTriangles += r_node.mNumTriangles;
+        report.mNumBytes += r_node.mNumBytes;
+        if (r_node.mNumTriangles > rOptions.mMaxTriangles) {
+            ++report.mNumOversized;
+            full_leaves += r_node.IsLeaf() ? 1 : 0;
+        }
+    }
+    if (full_leaves > 0)
+        report.mWarnings.push_back(std::to_string(full_leaves) +
+                                   " leaf tiles hold more than max_triangles because the octree "
+                                   "reached max_depth");
+    if (report.mNumOversized > full_leaves)
+        report.mWarnings.push_back(
+            std::to_string(report.mNumOversized - full_leaves) +
+            " simplified tiles hold more than max_triangles: open or non-manifold edges cannot be "
+            "simplified away (points that coincide but are not merged make every edge open; "
+            "`clean` merges them)");
+    for (const std::string& r_warning : report.mWarnings)
+        log::warn("tile: {}.", r_warning);
+    rTileset = tile_tileset_json(source, report);
+    report.mNumBytes += static_cast<std::int64_t>(rTileset.size());
+    return report;
+}
+
+void tile_write_file(const fs::path& rPath, const std::string& rBytes) {
+    auto out = detail::make_classic_ofstream(rPath, std::ios::binary);
+    out.write(rBytes.data(), static_cast<std::streamsize>(rBytes.size()));
+    out.close();
+    if (!out)
+        throw WriteError(std::string(kTilePrefix) + "cannot write " + rPath.string());
+}
+
+// Whether @p rName is digits `Count` times, joined by '_'.
+bool tile_is_numbers(const std::string& rName, int Count) {
+    int numbers = 1;
+    bool digit = false;
+    for (const char c : rName) {
+        if (c == '_') {
+            if (!digit)
+                return false;
+            ++numbers;
+            digit = false;
+        } else if (c >= '0' && c <= '9') {
+            digit = true;
+        } else {
+            return false;
+        }
+    }
+    return digit && numbers == Count;
+}
+
+// Remove the files a tileset of ours consists of, and the directories that
+// leaves empty. Anything else, and anything behind a link, stays.
+void tile_clear(const fs::path& rDirectory) {
+    fs::remove(rDirectory / "tileset.json");
+    const fs::path tiles = rDirectory / "tiles";
+    if (fs::symlink_status(tiles).type() != fs::file_type::directory)
+        return;
+    std::vector<fs::path> levels;
+    for (const fs::directory_entry& r_entry : fs::directory_iterator(tiles))
+        if (r_entry.symlink_status().type() == fs::file_type::directory &&
+            tile_is_numbers(r_entry.path().filename().string(), 1))
+            levels.push_back(r_entry.path());
+    for (const fs::path& r_level : levels) {
+        std::vector<fs::path> files;
+        for (const fs::directory_entry& r_entry : fs::directory_iterator(r_level))
+            if (r_entry.symlink_status().type() == fs::file_type::regular &&
+                r_entry.path().extension() == ".glb" &&
+                tile_is_numbers(r_entry.path().stem().string(), 3))
+                files.push_back(r_entry.path());
+        for (const fs::path& r_file : files)
+            fs::remove(r_file);
+        if (fs::is_empty(r_level))
+            fs::remove(r_level);
+    }
+    if (fs::is_empty(tiles))
+        fs::remove(tiles);
+}
+
+void tile_prepare_directory(const fs::path& rDirectory, const TileTree& rTree, bool Overwrite) {
+    if (fs::exists(rDirectory)) {
+        if (!fs::is_directory(rDirectory))
+            throw std::invalid_argument(std::string(kTilePrefix) + rDirectory.string() +
+                                        " is not a directory");
+        if (!fs::is_empty(rDirectory)) {
+            if (!Overwrite)
+                throw std::invalid_argument(std::string(kTilePrefix) + rDirectory.string() +
+                                            " is not empty (pass overwrite to replace the tileset "
+                                            "in it)");
+            tile_clear(rDirectory);
+        }
+    }
+    int last = -1;
+    for (const TileNode& r_node : rTree.mNodes)
+        if (r_node.mDepth != last) {
+            last = r_node.mDepth;
+            fs::create_directories(rDirectory / "tiles" / std::to_string(last));
+        }
+}
+
+}  // namespace
+
+TileUpAxis tile_up_axis_from_name(const std::string& rName) {
+    if (rName == "z")
+        return TileUpAxis::Z;
+    if (rName == "y")
+        return TileUpAxis::Y;
+    if (rName == "x")
+        return TileUpAxis::X;
+    throw std::invalid_argument(std::string(kTilePrefix) + "unknown up axis '" + rName +
+                                "' (expected x, y or z)");
+}
+
+TileReport tile(const Mesh& rMesh, const std::string& rDirectory, const TileOptions& rOptions) {
+    if (rDirectory.empty())
+        throw std::invalid_argument(std::string(kTilePrefix) + "the output directory has no name");
+    const fs::path directory(rDirectory);
+    std::string tileset;
+    TileReport report;
+    try {
+        report = tile_run(
+            rMesh, rOptions,
+            [&](const TileNode& rNode, const std::string& rBytes) {
+                tile_write_file(directory / fs::path(rNode.Path()), rBytes);
+            },
+            [&](const TileTree& rTree) {
+                tile_prepare_directory(directory, rTree, rOptions.mOverwrite);
+            },
+            tileset);
+    } catch (const fs::filesystem_error& r_error) {
+        throw WriteError(std::string(kTilePrefix) + r_error.what());
+    }
+    tile_write_file(directory / "tileset.json", tileset);
+    return report;
+}
+
+TileFiles tile_files(const Mesh& rMesh, const TileOptions& rOptions) {
+    TileFiles out;
+    std::string tileset;
+    std::vector<TileFile> tiles;
+    const TileNode* p_first = nullptr;
+    out.mReport = tile_run(
+        rMesh, rOptions,
+        [&](const TileNode& rNode, const std::string& rBytes) {
+            tiles[static_cast<std::size_t>(&rNode - p_first)] = {rNode.Path(), rBytes};
+        },
+        [&](const TileTree& rTree) {
+            p_first = rTree.mNodes.data();
+            tiles.resize(rTree.mNodes.size());
+        },
+        tileset);
+    std::sort(tiles.begin(), tiles.end(),
+              [](const TileFile& rA, const TileFile& rB) { return rA.mPath < rB.mPath; });
+    out.mFiles.reserve(tiles.size() + 1);
+    out.mFiles.push_back({"tileset.json", std::move(tileset)});
+    for (TileFile& r_file : tiles)
+        out.mFiles.push_back(std::move(r_file));
+    return out;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/operations/tile.cpp =====
+// ===== begin src/cpp/src/operations/tile_content.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+namespace {
+
+constexpr int kTileUInt16 = 5123;
+constexpr int kTileUInt32 = 5125;
+constexpr int kTileFloat32 = 5126;
+constexpr int kTileArrayBuffer = 34962;
+constexpr int kTileElementBuffer = 34963;
+constexpr double kTileHalfSqrt2 = 0.70710678118654757;
+/// A `float32` feature ID is exact up to here.
+constexpr std::size_t kTileMaxFeatures = std::size_t{1} << 24;
+
+bool tile_dtype_integer(DType Type) {
+    return Type != DType::Float32 && Type != DType::Float64;
+}
+
+// A property id: `[A-Za-z_][A-Za-z0-9_]*`, with a suffix when it is taken.
+std::string tile_property_id(const std::string& rName, std::vector<std::string>& rTaken) {
+    std::string base;
+    for (const char c : rName) {
+        const bool ok =
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+        base += ok ? c : '_';
+    }
+    if (base.empty() || (base[0] >= '0' && base[0] <= '9'))
+        base.insert(base.begin(), '_');
+    std::string id = base;
+    for (int suffix = 2; std::find(rTaken.begin(), rTaken.end(), id) != rTaken.end(); ++suffix)
+        id = base + "_" + std::to_string(suffix);
+    rTaken.push_back(id);
+    return id;
+}
+
+const char* tile_component_name(TileCellColumn::Type Type) {
+    switch (Type) {
+        case TileCellColumn::Type::Int32:
+            return "INT32";
+        case TileCellColumn::Type::Int64:
+            return "INT64";
+        case TileCellColumn::Type::Float32:
+            return "FLOAT32";
+        default:
+            return "FLOAT64";
+    }
+}
+
+// `SCALAR` or `VECn` of a property; more components than four are an array.
+JsonValue tile_property(const std::string& rName, std::size_t NumComp, const char* pComponent) {
+    JsonValue p = JsonValue::Object();
+    p.Add("name", JsonValue::String(rName));
+    const bool vec = NumComp >= 2 && NumComp <= 4;
+    p.Add("type", JsonValue::String(vec ? "VEC" + std::to_string(NumComp) : "SCALAR"));
+    p.Add("componentType", JsonValue::String(pComponent));
+    if (NumComp > 4) {
+        p.Add("array", JsonValue::Boolean(true));
+        p.Add("count", JsonValue::Integer(static_cast<std::int64_t>(NumComp)));
+    }
+    p.Add("required", JsonValue::Boolean(true));
+    return p;
+}
+
+JsonValue tile_numbers(const std::vector<double>& rValues) {
+    if (rValues.size() == 1)
+        return JsonValue::Number(rValues[0]);
+    JsonValue a = JsonValue::Array();
+    for (const double v : rValues)
+        a.Push(JsonValue::Number(v));
+    return a;
+}
+
+JsonValue tile_range_json(const TileRange& rRange) {
+    JsonValue o = JsonValue::Object();
+    if (!rRange.mSeen)
+        return o;
+    o.Add("min", tile_numbers(rRange.mMin));
+    o.Add("max", tile_numbers(rRange.mMax));
+    if (rRange.mMin.size() > 1) {
+        JsonValue extras = JsonValue::Object();
+        JsonValue magnitude = JsonValue::Array();
+        magnitude.Push(JsonValue::Number(rRange.mMagnitudeMin));
+        magnitude.Push(JsonValue::Number(rRange.mMagnitudeMax));
+        extras.Add("magnitude", std::move(magnitude));
+        o.Add("extras", std::move(extras));
+    }
+    return o;
+}
+
+// One element of a column in its stored type.
+void tile_put_cell(std::string& rOut, const NDArray& rArray, std::size_t At,
+                   TileCellColumn::Type Type) {
+    switch (Type) {
+        case TileCellColumn::Type::Int32:
+            detail::append_le(rOut, static_cast<std::int32_t>(read_int(rArray, At)));
+            return;
+        case TileCellColumn::Type::Int64:
+            detail::append_le(rOut, read_int(rArray, At));
+            return;
+        case TileCellColumn::Type::Float32:
+            detail::append_le(rOut, static_cast<float>(read_double(rArray, At)));
+            return;
+        default:
+            detail::append_le(rOut, read_double(rArray, At));
+    }
+}
+
+std::size_t tile_component_size(TileCellColumn::Type Type) {
+    return Type == TileCellColumn::Type::Int32 || Type == TileCellColumn::Type::Float32 ? 4 : 8;
+}
+
+bool tile_wanted(const TileOptions& rOptions, const std::string& rName) {
+    return rOptions.mArrays.empty() || std::find(rOptions.mArrays.begin(), rOptions.mArrays.end(),
+                                                 rName) != rOptions.mArrays.end();
+}
+
+void tile_point_fields(const Mesh& rMesh, const GltfSurface& rSurface, const TileOptions& rOptions,
+                       TileSchema& rOut, std::vector<std::string>& rWarnings) {
+    const std::size_t n = rMesh.NumPoints();
+    std::vector<std::uint8_t> used(n, 0);
+    for (const auto& tri : rSurface.mTriVertices)
+        for (const std::int64_t v : tri)
+            used[static_cast<std::size_t>(v)] = 1;
+    std::vector<std::string> attrs{"_FEATURE_ID_0"};
+    std::vector<std::string> ids;
+    for (const std::string& name : rMesh.PointDataNames()) {
+        if (!tile_wanted(rOptions, name) || name == "normals")
+            continue;
+        const NDArray& arr = rMesh.PointData(name);
+        const std::vector<std::size_t>& shape = arr.Shape();
+        std::size_t ncomp = 0;
+        if (n > 0 && !shape.empty() && shape[0] == n)
+            ncomp = arr.Size() / n;
+        if (ncomp < 1 || ncomp > 4) {
+            rWarnings.push_back("point_data '" + name +
+                                "' has no vertex attribute type (1 to 4 components per point) and "
+                                "was left out");
+            continue;
+        }
+        TilePointField f;
+        f.mName = name;
+        f.mNumComp = ncomp;
+        f.mInteger = tile_dtype_integer(arr.Dtype());
+        bool finite = true;
+        const DoubleView values(arr);
+        std::array<double, 4> row{};
+        for (std::size_t p = 0; p < n && finite; ++p) {
+            if (!used[p])
+                continue;
+            for (std::size_t c = 0; c < ncomp; ++c) {
+                row[c] = values[p * ncomp + c];
+                finite = finite && std::isfinite(static_cast<float>(row[c]));
+            }
+            f.mRange.Add(row.data(), ncomp);
+        }
+        if (!finite) {
+            rWarnings.push_back("point_data '" + name +
+                                "' has values glTF cannot hold (not finite as float32) and was "
+                                "left out");
+            continue;
+        }
+        f.mAttr = gltf_attr_name(name, attrs);
+        f.mId = tile_property_id(name, ids);
+        rOut.mPoint.push_back(std::move(f));
+    }
+}
+
+void tile_cell_columns(const Mesh& rMesh, const GltfSurface& rSurface, const TileOptions& rOptions,
+                       TileSchema& rOut, std::vector<std::string>& rWarnings) {
+    const std::size_t blocks = rMesh.NumCellBlocks();
+    std::vector<std::string> ids{"region"};
+    // The cells that own a triangle, each once.
+    std::vector<std::uint8_t> used(static_cast<std::size_t>(total_cells(rOut.mBases)), 0);
+    for (const std::int64_t c : rSurface.mTriCell)
+        used[static_cast<std::size_t>(c)] = 1;
+    std::vector<std::uint8_t> block_used(blocks, 0);
+    for (std::size_t b = 0; b < blocks; ++b) {
+        const std::size_t base = static_cast<std::size_t>(rOut.mBases[b]);
+        for (std::size_t c = 0; c < rMesh.Cells(b).NumCells() && !block_used[b]; ++c)
+            block_used[b] = used[base + c];
+    }
+    for (const std::string& name : rMesh.CellDataNames()) {
+        if (!tile_wanted(rOptions, name))
+            continue;
+        TileCellColumn col;
+        col.mName = name;
+        col.mNumComp = 0;
+        bool consistent = rMesh.CellDataNumBlocks(name) == blocks;
+        bool integer = true;
+        bool single = true;
+        for (std::size_t b = 0; b < blocks && consistent; ++b) {
+            if (!block_used[b])
+                continue;
+            const NDArray& arr = rMesh.CellData(name, b);
+            const std::size_t nc = rMesh.Cells(b).NumCells();
+            const std::size_t ncomp = arr.Size() / nc;
+            consistent = ncomp > 0 && arr.Size() == nc * ncomp &&
+                         (col.mNumComp == 0 || col.mNumComp == ncomp);
+            col.mNumComp = ncomp;
+            integer = integer && tile_dtype_integer(arr.Dtype());
+            single = single && arr.Dtype() == DType::Float32;
+        }
+        if (!consistent || col.mNumComp == 0) {
+            rWarnings.push_back("cell_data '" + name +
+                                "' does not hold the same number of values for every cell and was "
+                                "left out");
+            continue;
+        }
+        bool small = true;
+        std::vector<double> row(col.mNumComp);
+        for (std::size_t b = 0; b < blocks; ++b) {
+            if (!block_used[b])
+                continue;
+            const NDArray& arr = rMesh.CellData(name, b);
+            const std::size_t base = static_cast<std::size_t>(rOut.mBases[b]);
+            for (std::size_t c = 0; c < rMesh.Cells(b).NumCells(); ++c) {
+                if (!used[base + c])
+                    continue;
+                for (std::size_t k = 0; k < col.mNumComp; ++k) {
+                    row[k] = read_double(arr, c * col.mNumComp + k);
+                    if (integer) {
+                        const std::int64_t v = read_int(arr, c * col.mNumComp + k);
+                        small = small && v >= std::numeric_limits<std::int32_t>::min() &&
+                                v <= std::numeric_limits<std::int32_t>::max();
+                    }
+                }
+                col.mRange.Add(row.data(), col.mNumComp);
+            }
+        }
+        if (integer)
+            col.mType = small ? TileCellColumn::Type::Int32 : TileCellColumn::Type::Int64;
+        else
+            col.mType = single ? TileCellColumn::Type::Float32 : TileCellColumn::Type::Float64;
+        col.mId = tile_property_id(name, ids);
+        rOut.mCell.push_back(std::move(col));
+    }
+}
+
+void tile_regions(const Mesh& rMesh, const GltfSurface& rSurface, TileSchema& rOut) {
+    const std::size_t cells = static_cast<std::size_t>(total_cells(rOut.mBases));
+    GltfNodes nodes = gltf_assign_nodes(rMesh, cells, true);
+    bool any = false;
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r)
+        any =
+            any || (rMesh.Region(r).mKind == RegionKind::Cell && rMesh.Region(r).NumEntries() > 0);
+    if (!any)
+        return;
+    rOut.mCellRegion = std::move(nodes.mCellNode);
+    // "unassigned" is appended even when a region has that name; enum values
+    // need distinct ones.
+    for (std::string& r_name : nodes.mNames) {
+        std::string name = r_name;
+        for (int suffix = 2;
+             std::find(rOut.mRegions.begin(), rOut.mRegions.end(), name) != rOut.mRegions.end();
+             ++suffix)
+            name = r_name + "_" + std::to_string(suffix);
+        rOut.mRegions.push_back(std::move(name));
+    }
+    rOut.mRegionCount.assign(rOut.mRegions.size(), 0);
+    for (const std::int64_t c : rSurface.mTriCell)
+        ++rOut.mRegionCount[static_cast<std::size_t>(
+            rOut.mCellRegion[static_cast<std::size_t>(c)])];
+}
+
+JsonValue tile_schema_json(const TileSchema& rSchema) {
+    JsonValue classes = JsonValue::Object();
+    if (!rSchema.mPoint.empty()) {
+        JsonValue props = JsonValue::Object();
+        for (const TilePointField& r_f : rSchema.mPoint)
+            props.Add(r_f.mId, tile_property(r_f.mName, r_f.mNumComp, "FLOAT32"));
+        JsonValue cls = JsonValue::Object();
+        cls.Add("name", JsonValue::String("point"));
+        cls.Add("properties", std::move(props));
+        classes.Add("point", std::move(cls));
+    }
+    JsonValue schema = JsonValue::Object();
+    schema.Add("id", JsonValue::String("meshioplusplus"));
+    if (rSchema.HasCells()) {
+        JsonValue props = JsonValue::Object();
+        if (!rSchema.mRegions.empty()) {
+            JsonValue p = JsonValue::Object();
+            p.Add("name", JsonValue::String("region"));
+            p.Add("type", JsonValue::String("ENUM"));
+            p.Add("enumType", JsonValue::String("region"));
+            p.Add("required", JsonValue::Boolean(true));
+            props.Add("region", std::move(p));
+        }
+        for (const TileCellColumn& r_c : rSchema.mCell)
+            props.Add(r_c.mId,
+                      tile_property(r_c.mName, r_c.mNumComp, tile_component_name(r_c.mType)));
+        JsonValue cls = JsonValue::Object();
+        cls.Add("name", JsonValue::String("cell"));
+        cls.Add("properties", std::move(props));
+        classes.Add("cell", std::move(cls));
+    }
+    schema.Add("classes", std::move(classes));
+    if (!rSchema.mRegions.empty()) {
+        JsonValue values = JsonValue::Array();
+        for (std::size_t r = 0; r < rSchema.mRegions.size(); ++r) {
+            JsonValue v = JsonValue::Object();
+            v.Add("name", JsonValue::String(rSchema.mRegions[r]));
+            v.Add("value", JsonValue::Integer(static_cast<std::int64_t>(r)));
+            values.Push(std::move(v));
+        }
+        JsonValue e = JsonValue::Object();
+        e.Add("name", JsonValue::String("region"));
+        e.Add("valueType", JsonValue::String("UINT32"));
+        e.Add("values", std::move(values));
+        JsonValue enums = JsonValue::Object();
+        enums.Add("region", std::move(e));
+        schema.Add("enums", std::move(enums));
+    }
+    return schema;
+}
+
+// A vertex of a tile: a point, a smooth fan and a property table row.
+using TileVertexKey = std::array<std::int64_t, 3>;
+
+// The BIN chunk with its buffer views and accessors.
+class TileBuffers {
+public:
+    // Every view starts on 8 bytes, which the property tables require.
+    std::int64_t View(const std::string& rBytes, int Target) {
+        mBin.append((8 - mBin.size() % 8) % 8, '\0');
+        JsonValue v = JsonValue::Object();
+        v.Add("buffer", JsonValue::Integer(0));
+        v.Add("byteOffset", JsonValue::Integer(static_cast<std::int64_t>(mBin.size())));
+        v.Add("byteLength", JsonValue::Integer(static_cast<std::int64_t>(rBytes.size())));
+        if (Target != 0)
+            v.Add("target", JsonValue::Integer(Target));
+        mBin += rBytes;
+        mViews.Push(std::move(v));
+        return static_cast<std::int64_t>(mViews.mItems.size()) - 1;
+    }
+
+    std::int64_t Accessor(const std::string& rBytes, int Component, std::size_t Count,
+                          std::size_t NumComp, int Target, const std::string& rName) {
+        JsonValue a = JsonValue::Object();
+        a.Add("bufferView", JsonValue::Integer(View(rBytes, Target)));
+        a.Add("componentType", JsonValue::Integer(Component));
+        a.Add("count", JsonValue::Integer(static_cast<std::int64_t>(Count)));
+        a.Add("type", JsonValue::String(NumComp == 1 ? "SCALAR" : "VEC" + std::to_string(NumComp)));
+        if (!rName.empty())
+            a.Add("name", JsonValue::String(rName));
+        mAccessors.Push(std::move(a));
+        return static_cast<std::int64_t>(mAccessors.mItems.size()) - 1;
+    }
+
+    std::int64_t Floats(const std::vector<float>& rData, std::size_t NumComp,
+                        const std::string& rName) {
+        std::string bytes;
+        bytes.reserve(rData.size() * 4);
+        for (const float f : rData)
+            detail::append_le(bytes, f);
+        return Accessor(bytes, kTileFloat32, rData.size() / NumComp, NumComp, kTileArrayBuffer,
+                        rName);
+    }
+
+    std::string mBin;
+    JsonValue mViews = JsonValue::Array();
+    JsonValue mAccessors = JsonValue::Array();
+};
+
+// The property table: per triangle its row, and the columns' bytes.
+struct TileTable {
+    std::vector<std::int32_t> mRowOfTriangle;
+    std::size_t mNumRows = 0;
+    std::string mRegion;
+    std::vector<std::string> mColumns;
+};
+
+TileTable tile_table(const Mesh& rSource, const TileSchema& rSchema, const TileMesh& rTile) {
+    TileTable out;
+    out.mRowOfTriangle.assign(rTile.mTriangles.size(), 0);
+    if (!rSchema.HasCells())
+        return out;
+    out.mColumns.resize(rSchema.mCell.size());
+    std::unordered_map<std::int64_t, std::int32_t> row_of_cell;
+    std::unordered_map<std::string, std::int32_t> row_of_key;
+    std::string key;
+    for (std::size_t t = 0; t < rTile.mTriangles.size(); ++t) {
+        const std::int64_t cell = rTile.mCell[t];
+        const auto [cell_it, new_cell] = row_of_cell.emplace(cell, 0);
+        if (new_cell) {
+            const auto [block, local] = global_to_block_row(rSchema.mBases, cell);
+            const std::int32_t region =
+                rSchema.mRegions.empty() ? 0 : rSchema.mCellRegion[static_cast<std::size_t>(cell)];
+            key.clear();
+            detail::append_le(key, static_cast<std::uint32_t>(region));
+            for (const TileCellColumn& r_c : rSchema.mCell)
+                for (std::size_t k = 0; k < r_c.mNumComp; ++k)
+                    tile_put_cell(key, rSource.CellData(r_c.mName, block),
+                                  static_cast<std::size_t>(local) * r_c.mNumComp + k, r_c.mType);
+            const auto [row_it, new_row] =
+                row_of_key.emplace(key, static_cast<std::int32_t>(out.mNumRows));
+            if (new_row) {
+                ++out.mNumRows;
+                std::size_t at = 4;
+                if (!rSchema.mRegions.empty())
+                    out.mRegion.append(key, 0, 4);
+                for (std::size_t c = 0; c < rSchema.mCell.size(); ++c) {
+                    const std::size_t bytes =
+                        rSchema.mCell[c].mNumComp * tile_component_size(rSchema.mCell[c].mType);
+                    out.mColumns[c].append(key, at, bytes);
+                    at += bytes;
+                }
+            }
+            cell_it->second = row_it->second;
+        }
+        out.mRowOfTriangle[t] = cell_it->second;
+    }
+    if (out.mNumRows > kTileMaxFeatures)
+        throw WriteError(
+            "meshio++: tile: a tile has more distinct cells than a feature ID can count");
+    return out;
+}
+
+// The unit normal of every (point, fan), the border's own where it is locked.
+std::vector<Vec3> tile_fan_normals(const TileMesh& rTile, const std::vector<std::uint8_t>& rLocked,
+                                   const TileBorderNormals& rBorder,
+                                   const VertexNormalGroups& rGroups) {
+    std::vector<Vec3> out = rGroups.mGroupNormal;
+    for (std::size_t g = 0; g < out.size(); ++g) {
+        const std::size_t p = static_cast<std::size_t>(rGroups.mGroupPoint[g]);
+        if (rLocked[p]) {
+            const std::int32_t row = rBorder.mRow[static_cast<std::size_t>(rTile.mSource[p])];
+            double best = -std::numeric_limits<double>::infinity();
+            Vec3 pick = out[g];
+            for (std::size_t i = rBorder.mBegin[static_cast<std::size_t>(row)];
+                 i < rBorder.mBegin[static_cast<std::size_t>(row) + 1]; ++i) {
+                const double d = vec3_dot(rBorder.mNormal[i], out[g]);
+                if (d > best) {
+                    best = d;
+                    pick = rBorder.mNormal[i];
+                }
+            }
+            out[g] = pick;
+        }
+        if (out[g][0] == 0.0 && out[g][1] == 0.0 && out[g][2] == 0.0)
+            out[g] = {0.0, 0.0, 1.0};
+    }
+    return out;
+}
+
+}  // namespace
+
+VertexNormalGroups tile_normal_groups(const TileMesh& rTile, double SplitAngle) {
+    TriangleSoup soup;
+    soup.mPoints = rTile.mPoints;
+    soup.mSourceCell = rTile.mFacet;
+    soup.mVertices.reserve(rTile.mTriangles.size());
+    soup.mCorners.reserve(3 * rTile.mTriangles.size());
+    for (const auto& tri : rTile.mTriangles) {
+        soup.mVertices.push_back({tri[0], tri[1], tri[2]});
+        for (const std::int32_t v : tri)
+            soup.mCorners.push_back(rTile.mPoints[static_cast<std::size_t>(v)]);
+    }
+    return vertex_normal_groups(soup, SdfPseudonormalWeight::Angle, SplitAngle);
+}
+
+void TileRange::Add(const double* pRow, std::size_t NumComp) {
+    double sum = 0.0;
+    for (std::size_t c = 0; c < NumComp; ++c) {
+        if (!std::isfinite(pRow[c]))
+            return;
+        sum += pRow[c] * pRow[c];
+    }
+    const double magnitude = std::sqrt(sum);
+    if (!mSeen) {
+        mMin.assign(pRow, pRow + NumComp);
+        mMax = mMin;
+        mMagnitudeMin = mMagnitudeMax = magnitude;
+        mSeen = true;
+        return;
+    }
+    for (std::size_t c = 0; c < NumComp; ++c) {
+        mMin[c] = std::min(mMin[c], pRow[c]);
+        mMax[c] = std::max(mMax[c], pRow[c]);
+    }
+    mMagnitudeMin = std::min(mMagnitudeMin, magnitude);
+    mMagnitudeMax = std::max(mMagnitudeMax, magnitude);
+}
+
+TileSchema tile_schema(const Mesh& rMesh, const GltfSurface& rSurface,
+                       const std::vector<std::int64_t>& rBases, const TileOptions& rOptions,
+                       std::vector<std::string>& rWarnings) {
+    TileSchema out;
+    out.mBases = rBases;
+    out.mNumTriangles = static_cast<std::int64_t>(rSurface.mTriVertices.size());
+    if (!rOptions.mFields)
+        return out;
+    tile_point_fields(rMesh, rSurface, rOptions, out, rWarnings);
+    tile_cell_columns(rMesh, rSurface, rOptions, out, rWarnings);
+    tile_regions(rMesh, rSurface, out);
+    if (out.HasAny())
+        out.mSchema = tile_schema_json(out);
+    return out;
+}
+
+JsonValue TileSchema::Statistics() const {
+    JsonValue classes = JsonValue::Object();
+    if (!mPoint.empty()) {
+        JsonValue props = JsonValue::Object();
+        for (const TilePointField& r_f : mPoint)
+            props.Add(r_f.mId, tile_range_json(r_f.mRange));
+        JsonValue cls = JsonValue::Object();
+        cls.Add("properties", std::move(props));
+        classes.Add("point", std::move(cls));
+    }
+    if (HasCells()) {
+        JsonValue props = JsonValue::Object();
+        if (!mRegions.empty()) {
+            JsonValue counts = JsonValue::Object();
+            for (std::size_t r = 0; r < mRegions.size(); ++r)
+                counts.Add(mRegions[r], JsonValue::Integer(mRegionCount[r]));
+            JsonValue p = JsonValue::Object();
+            p.Add("occurrences", std::move(counts));
+            props.Add("region", std::move(p));
+        }
+        for (const TileCellColumn& r_c : mCell)
+            props.Add(r_c.mId, tile_range_json(r_c.mRange));
+        JsonValue cls = JsonValue::Object();
+        cls.Add("properties", std::move(props));
+        classes.Add("cell", std::move(cls));
+    }
+    JsonValue out = JsonValue::Object();
+    out.Add("classes", std::move(classes));
+    return out;
+}
+
+std::string tile_glb(const Mesh& rSource, const TileSchema& rSchema, const TileMesh& rTile,
+                     const std::vector<std::uint8_t>& rLocked, const TileBorderNormals& rBorder,
+                     const Vec3& rCentre, const TileOptions& rOptions) {
+    const std::size_t nt = rTile.mTriangles.size();
+    const TileTable table = tile_table(rSource, rSchema, rTile);
+    VertexNormalGroups groups;
+    std::vector<Vec3> normals;
+    if (rOptions.mNormals) {
+        groups = tile_normal_groups(rTile, rOptions.mFeatureAngle);
+        normals = tile_fan_normals(rTile, rLocked, rBorder, groups);
+    }
+
+    // Vertices numbered by first use, so the output does not depend on hashing.
+    std::unordered_map<TileVertexKey, std::uint32_t, ArrayHash<3>> lookup;
+    lookup.reserve(rTile.mPoints.size() * 2);
+    std::vector<TileVertexKey> vertices;
+    std::vector<std::uint32_t> indices(nt * 3);
+    for (std::size_t t = 0; t < nt; ++t)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const TileVertexKey key{rTile.mTriangles[t][k],
+                                    rOptions.mNormals ? groups.mCornerGroup[3 * t + k] : -1,
+                                    table.mRowOfTriangle[t]};
+            const auto [it, inserted] =
+                lookup.emplace(key, static_cast<std::uint32_t>(vertices.size()));
+            if (inserted)
+                vertices.push_back(key);
+            indices[3 * t + k] = it->second;
+        }
+    const std::size_t nv = vertices.size();
+
+    TileBuffers buffers;
+    JsonValue primitive = JsonValue::Object();
+    JsonValue attributes = JsonValue::Object();
+
+    // 65535 restarts a primitive, so it is not an index.
+    const bool narrow = nv <= 65535;
+    std::string index_bytes;
+    index_bytes.reserve(indices.size() * (narrow ? 2 : 4));
+    for (const std::uint32_t i : indices)
+        if (narrow)
+            detail::append_le(index_bytes, static_cast<std::uint16_t>(i));
+        else
+            detail::append_le(index_bytes, i);
+    const std::int64_t index_accessor = buffers.Accessor(
+        index_bytes, narrow ? kTileUInt16 : kTileUInt32, indices.size(), 1, kTileElementBuffer, "");
+
+    std::vector<float> data(nv * 3);
+    std::array<float, 3> lo{};
+    std::array<float, 3> hi{};
+    for (std::size_t v = 0; v < nv; ++v) {
+        const Vec3& p = rTile.mPoints[static_cast<std::size_t>(vertices[v][0])];
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float x = static_cast<float>(p[k] - rCentre[k]);
+            data[v * 3 + k] = x;
+            lo[k] = v == 0 ? x : std::min(lo[k], x);
+            hi[k] = v == 0 ? x : std::max(hi[k], x);
+        }
+    }
+    const std::int64_t position = buffers.Floats(data, 3, "");
+    JsonValue min = JsonValue::Array();
+    JsonValue max = JsonValue::Array();
+    for (std::size_t k = 0; k < 3; ++k) {
+        min.Push(JsonValue::Number(static_cast<double>(lo[k])));
+        max.Push(JsonValue::Number(static_cast<double>(hi[k])));
+    }
+    buffers.mAccessors.mItems.back().Add("min", std::move(min));
+    buffers.mAccessors.mItems.back().Add("max", std::move(max));
+    attributes.Add("POSITION", JsonValue::Integer(position));
+
+    if (rOptions.mNormals) {
+        for (std::size_t v = 0; v < nv; ++v)
+            for (std::size_t k = 0; k < 3; ++k)
+                data[v * 3 + k] =
+                    static_cast<float>(normals[static_cast<std::size_t>(vertices[v][1])][k]);
+        attributes.Add("NORMAL", JsonValue::Integer(buffers.Floats(data, 3, "")));
+    }
+    if (rSchema.HasCells()) {
+        data.resize(nv);
+        for (std::size_t v = 0; v < nv; ++v)
+            data[v] = static_cast<float>(vertices[v][2]);
+        attributes.Add("_FEATURE_ID_0", JsonValue::Integer(buffers.Floats(data, 1, "")));
+    }
+    for (std::size_t f = 0; f < rSchema.mPoint.size(); ++f) {
+        const std::size_t ncomp = rSchema.mPoint[f].mNumComp;
+        data.resize(nv * ncomp);
+        for (std::size_t v = 0; v < nv; ++v)
+            for (std::size_t c = 0; c < ncomp; ++c)
+                data[v * ncomp + c] = static_cast<float>(
+                    rTile.mFields[f][static_cast<std::size_t>(vertices[v][0]) * ncomp + c]);
+        attributes.Add(rSchema.mPoint[f].mAttr,
+                       JsonValue::Integer(buffers.Floats(data, ncomp, rSchema.mPoint[f].mName)));
+    }
+
+    // --- the metadata ---
+    JsonValue primitive_extensions = JsonValue::Object();
+    JsonValue metadata = JsonValue::Object();
+    if (rSchema.HasAny())
+        metadata.Add("schema", rSchema.mSchema);
+    if (rSchema.HasCells()) {
+        JsonValue columns = JsonValue::Object();
+        const auto add_column = [&](const std::string& rId, const std::string& rBytes) {
+            JsonValue p = JsonValue::Object();
+            p.Add("values", JsonValue::Integer(buffers.View(rBytes, 0)));
+            columns.Add(rId, std::move(p));
+        };
+        if (!rSchema.mRegions.empty())
+            add_column("region", table.mRegion);
+        for (std::size_t c = 0; c < rSchema.mCell.size(); ++c)
+            add_column(rSchema.mCell[c].mId, table.mColumns[c]);
+        JsonValue t = JsonValue::Object();
+        t.Add("name", JsonValue::String("cell"));
+        t.Add("class", JsonValue::String("cell"));
+        t.Add("count", JsonValue::Integer(static_cast<std::int64_t>(table.mNumRows)));
+        t.Add("properties", std::move(columns));
+        JsonValue tables = JsonValue::Array();
+        tables.Push(std::move(t));
+        metadata.Add("propertyTables", std::move(tables));
+
+        JsonValue id = JsonValue::Object();
+        id.Add("featureCount", JsonValue::Integer(static_cast<std::int64_t>(table.mNumRows)));
+        id.Add("attribute", JsonValue::Integer(0));
+        id.Add("label", JsonValue::String("cell"));
+        id.Add("propertyTable", JsonValue::Integer(0));
+        JsonValue feature_ids = JsonValue::Array();
+        feature_ids.Push(std::move(id));
+        JsonValue features = JsonValue::Object();
+        features.Add("featureIds", std::move(feature_ids));
+        primitive_extensions.Add("EXT_mesh_features", std::move(features));
+    }
+    if (!rSchema.mPoint.empty()) {
+        JsonValue props = JsonValue::Object();
+        for (const TilePointField& r_f : rSchema.mPoint) {
+            JsonValue p = JsonValue::Object();
+            p.Add("attribute", JsonValue::String(r_f.mAttr));
+            props.Add(r_f.mId, std::move(p));
+        }
+        JsonValue a = JsonValue::Object();
+        a.Add("class", JsonValue::String("point"));
+        a.Add("properties", std::move(props));
+        JsonValue list = JsonValue::Array();
+        list.Push(std::move(a));
+        metadata.Add("propertyAttributes", std::move(list));
+
+        JsonValue used = JsonValue::Array();
+        used.Push(JsonValue::Integer(0));
+        JsonValue p = JsonValue::Object();
+        p.Add("propertyAttributes", std::move(used));
+        primitive_extensions.Add("EXT_structural_metadata", std::move(p));
+    }
+
+    // --- the document ---
+    primitive.Add("attributes", std::move(attributes));
+    primitive.Add("indices", JsonValue::Integer(index_accessor));
+    primitive.Add("material", JsonValue::Integer(0));
+    primitive.Add("mode", JsonValue::Integer(4));
+    if (!primitive_extensions.mMembers.empty())
+        primitive.Add("extensions", std::move(primitive_extensions));
+
+    const auto one = [](JsonValue Item) {
+        JsonValue a = JsonValue::Array();
+        a.Push(std::move(Item));
+        return a;
+    };
+    JsonValue root = JsonValue::Object();
+    JsonValue asset = JsonValue::Object();
+    asset.Add("generator", JsonValue::String(kProvenanceTag));
+    asset.Add("version", JsonValue::String("2.0"));
+    root.Add("asset", std::move(asset));
+    if (rSchema.HasAny()) {
+        JsonValue used = JsonValue::Array();
+        if (rSchema.HasCells())
+            used.Push(JsonValue::String("EXT_mesh_features"));
+        used.Push(JsonValue::String("EXT_structural_metadata"));
+        root.Add("extensionsUsed", std::move(used));
+        JsonValue extensions = JsonValue::Object();
+        extensions.Add("EXT_structural_metadata", std::move(metadata));
+        root.Add("extensions", std::move(extensions));
+    }
+    root.Add("scene", JsonValue::Integer(0));
+    JsonValue scene = JsonValue::Object();
+    scene.Add("nodes", one(JsonValue::Integer(0)));
+    root.Add("scenes", one(std::move(scene)));
+    // glTF is y-up, 3D Tiles z-up: a client turns glTF content by +90 degrees
+    // about x, so -90 degrees here leaves a tile in the source's own axes.
+    JsonValue rotation = JsonValue::Array();
+    for (const double q : {-kTileHalfSqrt2, 0.0, 0.0, kTileHalfSqrt2})
+        rotation.Push(JsonValue::Number(q));
+    JsonValue node = JsonValue::Object();
+    node.Add("name", JsonValue::String("meshio++"));
+    node.Add("children", one(JsonValue::Integer(1)));
+    node.Add("rotation", std::move(rotation));
+    JsonValue child = JsonValue::Object();
+    child.Add("name", JsonValue::String("mesh"));
+    child.Add("mesh", JsonValue::Integer(0));
+    JsonValue nodes = one(std::move(node));
+    nodes.Push(std::move(child));
+    root.Add("nodes", std::move(nodes));
+    JsonValue mesh = JsonValue::Object();
+    mesh.Add("primitives", one(std::move(primitive)));
+    root.Add("meshes", one(std::move(mesh)));
+    JsonValue grey = JsonValue::Array();
+    for (const double c : {0.8, 0.8, 0.8, 1.0})
+        grey.Push(JsonValue::Number(c));
+    JsonValue pbr = JsonValue::Object();
+    pbr.Add("baseColorFactor", std::move(grey));
+    pbr.Add("metallicFactor", JsonValue::Integer(0));
+    pbr.Add("roughnessFactor", JsonValue::Number(0.5));
+    JsonValue material = JsonValue::Object();
+    material.Add("pbrMetallicRoughness", std::move(pbr));
+    material.Add("doubleSided", JsonValue::Boolean(true));
+    root.Add("materials", one(std::move(material)));
+    root.Add("accessors", std::move(buffers.mAccessors));
+    root.Add("bufferViews", std::move(buffers.mViews));
+    JsonValue buffer = JsonValue::Object();
+    buffer.Add("byteLength", JsonValue::Integer(static_cast<std::int64_t>(buffers.mBin.size())));
+    root.Add("buffers", one(std::move(buffer)));
+    return glb_container(write_json(root, 0), buffers.mBin);
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/operations/tile_content.cpp =====
 // ===== begin src/cpp/src/operations/transfer_operator.cpp =====
 
 #include <algorithm>

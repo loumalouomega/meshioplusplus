@@ -258,6 +258,7 @@
 #include "meshioplusplus/operations/mirror.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
+#include "meshioplusplus/operations/tile.hpp"
 #include "meshioplusplus/operations/deviation.hpp"
 #include "meshioplusplus/operations/bake_texture.hpp"
 #include "meshioplusplus/operations/colorize.hpp"
@@ -4754,6 +4755,66 @@ val write_step_elements_js(const std::string& rPath, const val& rMeshObj, const 
         out.set("numSkipped", static_cast<double>(r.mNumSkipped));
         val warnings = val::array();
         for (const std::string& w : r.mWarnings)
+            warnings.call<void>("push", w);
+        out.set("warnings", warnings);
+        return out;
+    });
+}
+
+/**
+ * @brief A surface as OGC 3D Tiles (roadmap 4.22), returned as its files rather
+ * than written. @p rOptions is `{maxTriangles, maxDepth, featureAngle, scale,
+ * upAxis, fields, normals, arrays}`.
+ */
+val tile_js(const val& rMeshObj, const val& rOptions) {
+    return with_js_errors([&]() -> val {
+        meshioplusplus::TileOptions o;
+        if (!rOptions.isUndefined() && !rOptions.isNull()) {
+            check_settings_keys(rOptions, "the tile options",
+                                {"maxTriangles", "maxDepth", "featureAngle", "scale", "upAxis",
+                                 "fields", "normals", "arrays"});
+            if (rOptions.hasOwnProperty("maxTriangles"))
+                o.mMaxTriangles = static_cast<std::int64_t>(rOptions["maxTriangles"].as<double>());
+            if (rOptions.hasOwnProperty("maxDepth"))
+                o.mMaxDepth = static_cast<std::int64_t>(rOptions["maxDepth"].as<double>());
+            if (rOptions.hasOwnProperty("featureAngle"))
+                o.mFeatureAngle = rOptions["featureAngle"].as<double>();
+            if (rOptions.hasOwnProperty("scale"))
+                o.mScale = rOptions["scale"].as<double>();
+            if (rOptions.hasOwnProperty("upAxis"))
+                o.mUpAxis =
+                    meshioplusplus::tile_up_axis_from_name(rOptions["upAxis"].as<std::string>());
+            if (rOptions.hasOwnProperty("fields"))
+                o.mFields = rOptions["fields"].as<bool>();
+            if (rOptions.hasOwnProperty("normals"))
+                o.mNormals = rOptions["normals"].as<bool>();
+            if (rOptions.hasOwnProperty("arrays"))
+                o.mArrays = emscripten::vecFromJSArray<std::string>(rOptions["arrays"]);
+        }
+        const meshioplusplus::TileFiles r = meshioplusplus::tile_files(val_to_mesh(rMeshObj), o);
+        val files = val::array();
+        for (const meshioplusplus::TileFile& f : r.mFiles) {
+            val entry = val::object();
+            entry.set("path", f.mPath);
+            entry.set("bytes", val(emscripten::typed_memory_view(
+                                       f.mBytes.size(),
+                                       reinterpret_cast<const std::uint8_t*>(f.mBytes.data())))
+                                   .call<val>("slice"));
+            files.call<void>("push", entry);
+        }
+        val out = val::object();
+        out.set("files", files);
+        out.set("numTiles", static_cast<double>(r.mReport.mNumTiles));
+        out.set("numLeaves", static_cast<double>(r.mReport.mNumLeaves));
+        out.set("numLevels", static_cast<double>(r.mReport.mNumLevels));
+        out.set("numTriangles", static_cast<double>(r.mReport.mNumTriangles));
+        out.set("numTileTriangles", static_cast<double>(r.mReport.mNumTileTriangles));
+        out.set("numRootTriangles", static_cast<double>(r.mReport.mNumRootTriangles));
+        out.set("numOversized", static_cast<double>(r.mReport.mNumOversized));
+        out.set("numBytes", static_cast<double>(r.mReport.mNumBytes));
+        out.set("rootError", r.mReport.mRootError);
+        val warnings = val::array();
+        for (const std::string& w : r.mReport.mWarnings)
             warnings.call<void>("push", w);
         out.set("warnings", warnings);
         return out;
@@ -13784,6 +13845,7 @@ EMSCRIPTEN_BINDINGS(meshioplusplus_wasm) {
     emscripten::function("fitCurves", &fit_curves_js);
     emscripten::function("silhouette", &silhouette_js);
     emscripten::function("writeStepElements", &write_step_elements_js);
+    emscripten::function("tile", &tile_js);
     emscripten::function("measure", &measure_js);
     emscripten::function("removeIslands", &remove_islands_js);
     emscripten::function("flipNormals", &flip_normals_js);

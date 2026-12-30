@@ -734,6 +734,10 @@ Options are an object with the camel-case names of the pages, and each returns `
 
 A rail is a mesh of lines or an array of `[x, y, z]` points, `sections` an array of meshes, and `frozen` a list of 0-based point ids.
 
+## 3D Tiles
+
+`tile(mesh, { maxTriangles, maxDepth, featureAngle, scale, upAxis, fields, normals, arrays })` makes an [OGC 3D Tiles](/tile) pyramid of a surface, or of a volume's skin. There is no directory to write to, so it returns the files: `{ files: [{ path, bytes }], numTiles, numLeaves, numLevels, numTriangles, numTileTriangles, numRootTriangles, numOversized, numBytes, rootError, warnings }`, `tileset.json` first and every `bytes` a `Uint8Array`. The viewer streams such a set without WebAssembly.
+
 ## Reconstruction, deformation and UV methods
 
 [As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.

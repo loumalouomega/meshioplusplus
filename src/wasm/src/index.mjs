@@ -324,6 +324,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   alignDatums: (mesh: Mesh, primary: string, secondary: string, origin?: string) => {mesh: Mesh, matrix: Float64Array},
  *   measureElementPrimitive: (mesh: Mesh, name: string) => {type: number, params: Float64Array},
  *   writeStepElements: (path: string, mesh: Mesh, options?: {patches?: number[], segments?: number}) => {numPlanes: number, numSpheres: number, numCylinders: number, numCones: number, numTori: number, numSkipped: number, warnings: string[]},
+ *   tile: (mesh: Mesh, options?: {maxTriangles?: number, maxDepth?: number, featureAngle?: number, scale?: number, upAxis?: 'z' | 'y' | 'x', fields?: boolean, normals?: boolean, arrays?: string[]}) => {files: {path: string, bytes: Uint8Array}[], numTiles: number, numLeaves: number, numLevels: number, numTriangles: number, numTileTriangles: number, numRootTriangles: number, numOversized: number, numBytes: number, rootError: number, warnings: string[]},
  *   silhouette: (mesh: Mesh, options?: {normal?: number[], clearance?: number, roundAngle?: number, arcSegments?: number, extrude?: boolean, region?: string, mergeTolerance?: number}) => {mesh: Mesh, numLoops: number, numOuter: number, numHoles: number, numTriangles: number, area: number, perimeter: number, minHeight: number, maxHeight: number, warnings: string[]},
  *   fitCurves: (sections: Mesh, options?: {tolerance?: number, snapAngle?: number, normal?: number[], minArcPoints?: number, minArcSweep?: number}) => {mesh: Mesh, pieces: Array<{type: string, start: number[], end: number[], centre: number[], radius: number, sweep: number, residual: number, numPoints: number, chain: number, frame: number}>, frames: Float64Array[], numLines: number, numArcs: number, numCircles: number, maxResidual: number, tolerance: number, warnings: string[]},
  *   sections: (mesh: Mesh, direction: number[], offsets: ArrayLike<number>, options?: {minLength?: number, recordParentIds?: boolean}) => Mesh,
@@ -998,6 +999,11 @@ export async function loadMeshioPlusPlus(
             const o = { ...options };
             if (o.patches !== undefined) o.patches = Array.from(o.patches, Number);
             return Module.writeStepElements(path, mesh, o);
+        },
+        tile: (mesh, options = {}) => {
+            const o = { ...options };
+            if (o.arrays !== undefined) o.arrays = Array.from(o.arrays, String);
+            return Module.tile(mesh, o);
         },
         silhouette: (mesh, options = {}) => {
             const o = { ...options };

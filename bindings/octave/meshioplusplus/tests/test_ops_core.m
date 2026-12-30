@@ -453,6 +453,16 @@ function t_feature_segment()
     el = mio.write_step_elements(step_path, fp.mesh, 'patches', 0);
     expect_equal(el.num_planes, 1);
     expect_error(@() mio.write_step_elements(step_path, fp.mesh, 'patches', 99), 'patch');
+    tiles_dir = tempname();
+    tl = mio.tile(m, tiles_dir, 'max_triangles', 4, 'up_axis', 'y');
+    expect_equal(tl.num_triangles, 12);
+    assert(tl.num_tiles > 1);
+    assert(isempty(tl.warnings));
+    assert(exist(fullfile(tiles_dir, 'tileset.json'), 'file') == 2);
+    expect_error(@() mio.tile(m, tiles_dir), 'overwrite');
+    tl = mio.tile(m, tiles_dir, 'overwrite', true);
+    expect_equal(tl.num_tiles, 1);
+    expect_error(@() mio.tile(m, tiles_dir, 'overwrite', true, 'arrays', {'nope'}), 'nope');
     cl = mio.clip(m, [0 0 0.5], [0 0 1]);
     expect_equal(cl.num_loops, 1);
     fl = mio.flip_normals(m);

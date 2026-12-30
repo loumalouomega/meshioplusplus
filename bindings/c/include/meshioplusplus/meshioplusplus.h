@@ -1950,6 +1950,57 @@ MIO_API mio_status mio_write_step_elements(const char* path, const mio_mesh* mes
 MIO_API int64_t mio_write_step_elements_warnings(char* buf, int64_t buflen);
 
 /**
+ * Options for mio_tile (doc/tile.md; unreleased, after v23.1.1). 96 bytes;
+ * initialize through mio_tile_opts_init().
+ */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_tile_opts {
+    int64_t max_triangles;     /**< no tile holds more, where it can be helped; 4 to 2^24 */
+    int64_t max_depth;         /**< the octree is not split beyond this level; 1 to 21 */
+    double feature_angle;      /**< degrees above which an edge is a crease; 0 to 180 */
+    double scale;              /**< source unit -> metres, carried by the root transform */
+    int32_t up_axis;           /**< the source axis that points up: 0 z, 1 y, 2 x */
+    int32_t fields;            /**< nonzero exports point and cell data and the regions */
+    int32_t normals;           /**< nonzero writes vertex normals */
+    int32_t overwrite;         /**< nonzero replaces an earlier tileset in the directory */
+    const char* const* arrays; /**< the data arrays to export; NULL for all (borrowed) */
+    int64_t num_arrays;
+    int64_t reserved[4]; /**< must be zero; room for additive growth */
+} mio_tile_opts;
+
+/** Initialize tiling options: 65536 triangles, depth 20, 30 degrees, scale 1, z
+ *  up, every array, normals, no overwriting. */
+MIO_API void mio_tile_opts_init(mio_tile_opts* opts);
+
+/** What mio_tile wrote. 112 bytes. */
+// NOLINTNEXTLINE(modernize-use-using): a C header
+typedef struct mio_tile_report {
+    int64_t num_tiles;
+    int64_t num_leaves;         /**< tiles without children */
+    int64_t num_levels;         /**< tiles on the longest path from the root */
+    int64_t num_triangles;      /**< of the source surface */
+    int64_t num_tile_triangles; /**< of all tiles together */
+    int64_t num_root_triangles;
+    int64_t num_oversized; /**< tiles above max_triangles */
+    int64_t num_bytes;     /**< of all files */
+    double root_error;     /**< the root's geometric error, in source units */
+    int64_t num_warnings;  /**< see mio_tile_warnings() */
+    int64_t reserved[4];
+} mio_tile_report;
+
+/**
+ * Write the surface of a mesh (a volume's skin) as an OGC 3D Tiles 1.1 tileset:
+ * `directory`/tileset.json and a level-of-detail pyramid of .glb tiles, for
+ * viewers that stream (roadmap 4.22, doc/tile.md). A directory that is not
+ * empty is refused without `overwrite`, which removes the files of an earlier
+ * tileset and nothing else. `opts` NULL uses the defaults; `report` may be NULL.
+ */
+MIO_API mio_status mio_tile(const mio_mesh* mesh, const char* directory, const mio_tile_opts* opts,
+                            mio_tile_report* report);
+/** The warnings of this thread's last mio_tile call; string rule 5. */
+MIO_API int64_t mio_tile_warnings(char* buf, int64_t buflen);
+
+/**
  * Chained sections of a surface at `n_offsets` parallel planes `n . x =
  * offsets[k]` (`n` the unit `direction`), merged into one line mesh with the
  * Float64 cell data "section:offset" and the chains numbered across planes

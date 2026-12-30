@@ -11,11 +11,11 @@
 import type vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import type vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
 import type vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
-import type vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
+import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import { ColorMode, ScalarMode } from '@kitware/vtk.js/Rendering/Core/Mapper/Constants';
 import { VectorMode } from '@kitware/vtk.js/Common/Core/ScalarsToColors/Constants';
 
-import type { ArrayEntry, ScalarRange } from '../types';
+import type { ArrayEntry, DataLocation, ScalarRange, Vector3 } from '../types';
 
 /** The "no data, just show the shape" entry of the colour-by menu. */
 export const SOLID_COLOR = '';
@@ -31,6 +31,15 @@ export const INTERNAL_PREFIXES = ['surface:', 'viewer:'];
 /** Stable identifier for one colour-by choice. */
 export function colorKey(entry: ArrayEntry): string {
     return `${entry.location}:${entry.name}:${entry.component}`;
+}
+
+/** The colour-by choices of one array: a magnitude entry plus one per component, or just itself. */
+export function listComponents(location: DataLocation, name: string, components: number): ArrayEntry[] {
+    if (components === 1) return [{ location, name, component: -1, label: name }];
+    return [
+        { location, name, component: -1, label: `${name} (magnitude)` },
+        ...Array.from({ length: components }, (_, c) => ({ location, name, component: c, label: `${name}[${c}]` })),
+    ];
 }
 
 /**
@@ -54,15 +63,7 @@ export function listArrays(polydata: vtkPolyData | null): ArrayEntry[] {
             if (!array) continue;
             const name = array.getName();
             if (INTERNAL_PREFIXES.some((p) => name.startsWith(p))) continue;
-            const n = array.getNumberOfComponents();
-            if (n === 1) {
-                out.push({ location, name, component: -1, label: name });
-                continue;
-            }
-            out.push({ location, name, component: -1, label: `${name} (magnitude)` });
-            for (let c = 0; c < n; c++) {
-                out.push({ location, name, component: c, label: `${name}[${c}]` });
-            }
+            out.push(...listComponents(location, name, array.getNumberOfComponents()));
         }
     }
     return out;
@@ -152,6 +153,19 @@ export function configureScalarMapper(
     lut.setVectorMode(
         entry.component < 0 ? VectorMode.MAGNITUDE : VectorMode.COMPONENT
     );
+}
+
+/** A step function over integer labels: label `i` owns [i-0.5, i+0.5], anything else is grey. */
+export function makeLabelLut(colors: Vector3[]): vtkColorTransferFunction {
+    const lut = vtkColorTransferFunction.newInstance();
+    colors.forEach(([r, g, b], i) => {
+        lut.addRGBPoint(i - 0.4999, r, g, b);
+        lut.addRGBPoint(i + 0.4999, r, g, b);
+    });
+    lut.setNanColor(0.55, 0.55, 0.55, 1);
+    lut.setMappingRange(-0.5, Math.max(0.5, colors.length - 0.5));
+    lut.updateRange();
+    return lut;
 }
 
 /** The array behind an entry, or null if it is gone (e.g. after an operation). */

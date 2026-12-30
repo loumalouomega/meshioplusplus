@@ -26,7 +26,7 @@ import vtkXMLPolyDataReader from '@kitware/vtk.js/IO/XML/XMLPolyDataReader';
 
 import type { SurfaceBuffers } from '@meshioplusplus/wasm';
 
-import type { ArrayEntry, ScalarRange, Vector3 } from '../types';
+import type { ArrayEntry, PickInfo, ScalarRange, Vector3 } from '../types';
 import type { CellTopology, PointCells } from '../selection/topology';
 import {
     buildCellTopology,
@@ -45,6 +45,7 @@ import {
     computeRange,
     configureScalarMapper,
     listArrays,
+    makeLabelLut,
 } from './scalars';
 
 export { SOLID_COLOR, colorKey };
@@ -93,6 +94,31 @@ export interface SurfaceGeometry {
     pointCells: PointCells;
 }
 
+/** How a streamed surface is coloured: the shared table and the field behind it. */
+export interface SurfaceColoring {
+    lut: vtkColorTransferFunction;
+    entry: ArrayEntry;
+    /** For an enumeration: the table's label of each value. */
+    index?: Map<number, number>;
+}
+
+/**
+ * A surface drawn as many actors instead of the one polydata (`tiles/layer.ts`).
+ * While one is attached the renderer asks it for what it would otherwise read
+ * from the polydata.
+ */
+export interface TileScene {
+    /** xmin, xmax, ymin, ymax, zmin, zmax of the whole surface, loaded or not. */
+    bounds(): [number, number, number, number, number, number];
+    arrays(): ArrayEntry[];
+    rangeOf(entry: ArrayEntry): ScalarRange | null;
+    setColoring(coloring: SurfaceColoring | null): void;
+    setEdgeVisibility(visible: boolean): void;
+    /** Drop the mapped colours: the table's range or scale changed. */
+    touch(): void;
+    describePick(actor: vtkActor, cellId: number, local: Vector3): { info: PickInfo; corners: Vector3[] } | null;
+}
+
 export interface LoadResult {
     numPoints: number;
     numCells: number;
@@ -124,10 +150,12 @@ export class Renderer {
     private colormapName = DEFAULT_COLORMAP;
     /** The full surface. Ranges, picking ids and exports always refer to this. */
     private polydata: vtkPolyData | null = null;
+    private tiles: TileScene | null = null;
     /** What the mappers draw: `polydata`, or a subset of it while cells are hidden. */
     private shown: vtkPolyData | null = null;
     private cellMap: Uint32Array | null = null;
     private visibleMask: Uint8Array | null = null;
+    private edgesOn = false;
     private scaleLog = false;
     private scaleBands = 0;
     /** Original point coordinates while a deformation is applied. */
@@ -162,13 +190,7 @@ export class Renderer {
         this.bodyActor.getProperty().setColor(...this.bodyColor);
         this.renderer.addActor(this.bodyActor);
 
-        this.edgeMapper = vtkMapper.newInstance({ scalarVisibility: false });
-        // The edges lie exactly on the surface, so without an offset they
-        // z-fight into a dashed mess. A *negative* offset moves toward the
-        // viewer, so it belongs on the edges -- putting it on the body instead
-        // pulls the surface in front of its own wireframe and hides it.
-        this.edgeMapper.setResolveCoincidentTopologyToPolygonOffset();
-        this.edgeMapper.setRelativeCoincidentTopologyLineOffsetParameters(-4, -4);
+        this.edgeMapper = this.newEdgeMapper();
         this.edgeActor = vtkActor.newInstance({ mapper: this.edgeMapper });
         this.edgeActor.getProperty().setRepresentation(Representation.WIREFRAME);
         this.edgeActor.getProperty().setLineWidth(1);
@@ -181,6 +203,80 @@ export class Renderer {
 
         this.window.resize();
         window.addEventListener('resize', () => this.window.resize());
+    }
+
+    /** A mapper for edges drawn over the surface they belong to. */
+    newEdgeMapper(): vtkMapper {
+        const mapper = vtkMapper.newInstance({ scalarVisibility: false });
+        // The edges lie exactly on the surface, so without an offset they
+        // z-fight into a dashed mess. A *negative* offset moves toward the
+        // viewer, so it belongs on the edges -- putting it on the body instead
+        // pulls the surface in front of its own wireframe and hides it.
+        mapper.setResolveCoincidentTopologyToPolygonOffset();
+        mapper.setRelativeCoincidentTopologyLineOffsetParameters(-4, -4);
+        return mapper;
+    }
+
+    /** Colour, opacity, representation and lighting of the surface; tiles share it. */
+    get surfaceProperty() {
+        return this.bodyActor.getProperty();
+    }
+
+    get edgeProperty() {
+        return this.edgeActor.getProperty();
+    }
+
+    get tileScene(): TileScene | null {
+        return this.tiles;
+    }
+
+    /**
+     * Show a streamed surface instead of the polydata, or nothing (`null`).
+     * The display settings carry over; the colouring starts solid.
+     */
+    showTiles(tiles: TileScene | null): void {
+        this.polydata = null;
+        this.shown = null;
+        this.cellMap = null;
+        this.visibleMask = null;
+        this.geometry = null;
+        this.restPoints = null;
+        this.currentEntry = null;
+        this.currentRange = null;
+        this.tiles = tiles;
+        this.bodyActor.setVisibility(false);
+        this.edgeActor.setVisibility(false);
+        tiles?.setEdgeVisibility(this.edgesOn);
+        // A tile can be seen from far closer than the whole model's size suggests.
+        this.renderer.setNearClippingPlaneTolerance(tiles ? 0.0005 : 0);
+        this.render();
+    }
+
+    /** Called whenever the camera moves, turns or changes projection, and after a resize. */
+    onCameraChanged(listener: () => void): () => void {
+        const camera = this.renderer.getActiveCamera().onModified(listener);
+        const resize = this.view.onModified(listener);
+        return () => {
+            camera?.unsubscribe();
+            resize?.unsubscribe();
+        };
+    }
+
+    /** The camera and the viewport in CSS pixels, or null while there is none. */
+    cameraPose(): { camera: Required<CameraState>; width: number; height: number } | null {
+        const canvas = this.view.getCanvas();
+        if (!canvas || canvas.clientWidth <= 0 || canvas.clientHeight <= 0) return null;
+        const c = this.renderer.getActiveCamera();
+        return {
+            camera: { ...this.getCameraState(), parallelScale: c.getParallelScale(), viewAngle: c.getViewAngle() },
+            width: canvas.clientWidth,
+            height: canvas.clientHeight,
+        };
+    }
+
+    /** Fit the near and far planes to what is drawn. */
+    refreshClippingRange(): void {
+        this.renderer.resetCameraClippingRange();
     }
 
     /** The render window vtk.js talks to WebGL through (for screenshots). */
@@ -210,8 +306,7 @@ export class Renderer {
      * bounding box -- which VTU's does not.
      */
     bounds(): { min: Vector3; max: Vector3 } | null {
-        if (!this.polydata) return null;
-        const b = this.polydata.getBounds();
+        const b = this.tiles?.bounds() ?? this.polydata?.getBounds();
         if (!b || b.length < 6 || !Number.isFinite(b[0]) || b[0] > b[1]) return null;
         return { min: [b[0], b[2], b[4]], max: [b[1], b[3], b[5]] };
     }
@@ -248,6 +343,9 @@ export class Renderer {
     }
 
     private show(polydata: vtkPolyData): LoadResult {
+        if (this.tiles) this.showTiles(null);
+        this.bodyActor.setVisibility(true);
+        this.edgeActor.setVisibility(this.edgesOn);
         this.polydata = polydata;
         this.shown = polydata;
         this.cellMap = null;
@@ -395,7 +493,7 @@ export class Renderer {
     }
 
     arrays(): ArrayEntry[] {
-        return listArrays(this.polydata);
+        return this.tiles?.arrays() ?? listArrays(this.polydata);
     }
 
     /**
@@ -411,8 +509,17 @@ export class Renderer {
         if (!entry) {
             this.currentRange = null;
             this.bodyMapper.setScalarVisibility(false);
+            this.tiles?.setColoring(null);
             this.render();
             return null;
+        }
+        if (this.tiles) {
+            const range = this.tiles.rangeOf(entry) ?? { min: 0, max: 0, nanCount: 0 };
+            this.currentRange = range;
+            this.setLutRange(range.min, range.max);
+            this.tiles.setColoring({ lut: this.lut, entry });
+            this.render();
+            return range;
         }
 
         const array = arrayOf(this.polydata, entry);
@@ -452,15 +559,7 @@ export class Renderer {
         // Rebuild what is drawn so the subset (if any) carries the new array.
         this.setVisibleMask(this.visibleMask);
 
-        // A step function over integer labels: each label owns [i-0.5, i+0.5].
-        const lut = vtkColorTransferFunction.newInstance();
-        colors.forEach(([r, g, b], i) => {
-            lut.addRGBPoint(i - 0.4999, r, g, b);
-            lut.addRGBPoint(i + 0.4999, r, g, b);
-        });
-        lut.setNanColor(0.55, 0.55, 0.55, 1);
-        lut.setMappingRange(-0.5, Math.max(0.5, colors.length - 0.5));
-        lut.updateRange();
+        const lut = makeLabelLut(colors);
         this.bodyMapper.setLookupTable(lut);
         configureScalarMapper(this.bodyMapper, lut, {
             location: 'cell',
@@ -474,12 +573,21 @@ export class Renderer {
         this.render();
     }
 
+    /** Colour the tiles by an enumeration field, one colour per value in `values`. */
+    setTileCategories(entry: ArrayEntry, values: number[], colors: Vector3[]): void {
+        this.currentEntry = null;
+        this.currentRange = null;
+        this.tiles?.setColoring({ lut: makeLabelLut(colors), entry, index: new Map(values.map((v, i) => [v, i])) });
+        this.render();
+    }
+
     /** Narrow or widen the colour range without changing the array. */
     applyRange(min: number, max: number): void {
         this.setLutRange(min, max);
         // The cached colour array is keyed on the mapper, not the LUT, so it
         // has to be invalidated explicitly when only the range changes.
         this.bodyMapper.modified();
+        this.tiles?.touch();
         this.render();
     }
 
@@ -493,15 +601,14 @@ export class Renderer {
 
     /** The data range of any colourable array, without colouring by it. */
     rangeOf(entry: ArrayEntry): ScalarRange | null {
+        if (this.tiles) return this.tiles.rangeOf(entry);
         const array = arrayOf(this.polydata, entry);
         return array ? computeRange(array, entry.component) : null;
     }
 
     /** The full data range of the current array, for "rescale to data". */
     dataRange(): ScalarRange | null {
-        if (!this.currentEntry) return null;
-        const array = arrayOf(this.polydata, this.currentEntry);
-        return array ? computeRange(array, this.currentEntry.component) : null;
+        return this.currentEntry ? this.rangeOf(this.currentEntry) : null;
     }
 
     get range(): ScalarRange | null {
@@ -523,6 +630,7 @@ export class Renderer {
         }
         this.lut.setMappingRange(previous[0], previous[1]);
         this.lut.updateRange();
+        if (this.currentEntry) this.tiles?.setColoring({ lut: this.lut, entry: this.currentEntry });
         this.render();
     }
 
@@ -531,7 +639,9 @@ export class Renderer {
     }
 
     setEdgeVisibility(visible: boolean): void {
-        this.edgeActor.setVisibility(visible);
+        this.edgesOn = visible;
+        this.edgeActor.setVisibility(visible && !this.tiles);
+        this.tiles?.setEdgeVisibility(visible);
         this.render();
     }
 
@@ -576,7 +686,7 @@ export class Renderer {
         camera.setPosition(...pose.direction);
         camera.setFocalPoint(0, 0, 0);
         camera.setViewUp(...pose.up);
-        this.renderer.resetCamera();
+        this.renderer.resetCamera(this.tiles?.bounds());
         this.renderer.resetCameraClippingRange();
         this.render();
     }
@@ -634,6 +744,7 @@ export class Renderer {
         this.scaleBands = options.bands;
         this.applyScalarOptions();
         this.bodyMapper.modified();
+        this.tiles?.touch();
         this.render();
     }
 
@@ -757,7 +868,7 @@ export class Renderer {
         const wasOn = this.clip !== null;
         this.clip = spec;
         if (spec) {
-            const b = this.polydata?.getBounds() ?? [0, 1, 0, 1, 0, 1];
+            const b = this.tiles?.bounds() ?? this.polydata?.getBounds() ?? [0, 1, 0, 1, 0, 1];
             const lo = b[spec.axis * 2];
             const hi = b[spec.axis * 2 + 1];
             const origin: [number, number, number] = [0, 0, 0];

@@ -129,6 +129,15 @@ let (duct, _, _) = ops::loft(&[&a, &b], &ops::LoftOptions::default())?;
 
 `ops::check_curved_jacobian`, `ops::untangle_curved` (`frozen: &[bool]`, one entry per point), `ops::clean_quads` and `ops::pillow_hex` follow the first. A rail that is not a mesh goes in `rail_points`, three numbers a point.
 
+## 3D Tiles
+
+`tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
+
+```rust
+let options = ops::TileOptions { scale: 0.001, arrays: &["pressure"], ..Default::default() };
+let (report, warnings) = ops::tile(&mesh, "wing_tiles", &options)?;
+```
+
 ## Reconstruction, deformation and UV methods
 
 [As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.

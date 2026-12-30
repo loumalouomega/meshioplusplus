@@ -479,6 +479,64 @@ int cmd_align_datums(const std::vector<std::string>& rArgs) {
     return 0;
 }
 
+// tile: a surface as an OGC 3D Tiles tileset (roadmap 4.22).
+int cmd_tile(const std::vector<std::string>& rArgs) {
+    auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
+                                         {{"max-triangles", {}, true},
+                                          {"max-depth", {}, true},
+                                          {"feature-angle", {}, true},
+                                          {"scale", {}, true},
+                                          {"up-axis", {}, true},
+                                          {"array", {}, true},
+                                          {"no-fields", {}, false},
+                                          {"no-normals", {}, false},
+                                          {"overwrite", {}, false},
+                                          {"json", {}, false}}}));
+    if (p.positionals.size() != 2)
+        throw std::runtime_error("tile requires INFILE and OUTDIR");
+    meshioplusplus::TileOptions o;
+    cli_opt_int64(p, "max-triangles", o.mMaxTriangles);
+    cli_opt_int64(p, "max-depth", o.mMaxDepth);
+    cli_opt_double(p, "feature-angle", o.mFeatureAngle);
+    cli_opt_double(p, "scale", o.mScale);
+    if (has_opt(p, "up-axis"))
+        o.mUpAxis = meshioplusplus::tile_up_axis_from_name(opt_value(p, "up-axis"));
+    o.mArrays = opt_values(p, "array");
+    o.mFields = !has_flag(p, "no-fields");
+    o.mNormals = !has_flag(p, "no-normals");
+    o.mOverwrite = has_flag(p, "overwrite");
+    const meshioplusplus::TileReport r = meshioplusplus::tile(
+        read_mesh_cli(p.positionals[0], opt_value(p, "input-format")), p.positionals[1], o);
+    if (has_flag(p, "json")) {
+        meshioplusplus::cli::JsonOut json(std::cout);
+        json.BeginObject();
+        json.Field("num_tiles", r.mNumTiles);
+        json.Field("num_leaves", r.mNumLeaves);
+        json.Field("num_levels", r.mNumLevels);
+        json.Field("num_triangles", r.mNumTriangles);
+        json.Field("num_tile_triangles", r.mNumTileTriangles);
+        json.Field("num_root_triangles", r.mNumRootTriangles);
+        json.Field("num_oversized", r.mNumOversized);
+        json.Field("num_bytes", r.mNumBytes);
+        json.Field("root_error", r.mRootError);
+        cli_names_json(json, "warnings", r.mWarnings);
+        json.EndObject();
+        return 0;
+    }
+    char line[256];
+    meshioplusplus::detail::snprintf_c(
+        line, sizeof(line),
+        "%lld triangle(s) in %lld tile(s) on %lld level(s), %lld bytes; the root holds %lld "
+        "within %.6g\n",
+        static_cast<long long>(r.mNumTriangles), static_cast<long long>(r.mNumTiles),
+        static_cast<long long>(r.mNumLevels), static_cast<long long>(r.mNumBytes),
+        static_cast<long long>(r.mNumRootTriangles), r.mRootError);
+    std::cout << line;
+    for (const std::string& w : r.mWarnings)
+        std::cout << "warning: " << w << "\n";
+    return 0;
+}
+
 // step-elements: fitted primitives as exact STEP geometry (roadmap 7.6.5).
 int cmd_step_elements(const std::vector<std::string>& rArgs) {
     auto p = cli_parse(

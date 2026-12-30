@@ -255,6 +255,12 @@ Options are name and value pairs, and each call returns a struct of `mesh` and t
 
 A rail is a mesh of lines or a matrix with one row per point, `sections` a cell array of meshes, and `frozen` one entry per point.
 
+## 3D Tiles
+
+`tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
+
+- `mio.tile(mesh, directory, 'max_triangles', 65536, 'up_axis', 'z', 'arrays', {}, 'overwrite', false)` — a struct of the report and `warnings`; the other options are `'max_depth'`, `'feature_angle'`, `'scale'`, `'fields'` and `'normals'`.
+
 ## Reconstruction, deformation and UV methods
 
 [As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.

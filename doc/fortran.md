@@ -306,6 +306,14 @@ The operations of [curved cells](/untangle_curved), [sweeps along a rail and lof
 
 The options are optional arguments named as on the pages, and the reports are `type(mio_<op>_report)`. A rail is a mesh of lines or `rail_points(3, n)`; `frozen` is a logical array with one entry per point.
 
+## 3D Tiles
+
+`tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
+
+| Call | |
+| --- | --- |
+| `call mio_tile(mesh, directory [, max_triangles, max_depth, feature_angle, scale, up_axis, fields, normals, arrays, overwrite, report, stat, errmsg])` | `max_triangles` is `integer(int64)`, `up_axis` `'z'`, `'y'` or `'x'`, `arrays` a character array and `report` a `type(mio_tile_report)` |
+
 ## Reconstruction, deformation and UV methods
 
 [As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.

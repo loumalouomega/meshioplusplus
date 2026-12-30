@@ -885,6 +885,10 @@ WRITING = [
         ],
     ),
     (
+        "tile",
+        lambda f, out: ["tile", f["grid"], out + "_tiles", "--overwrite", "--json"],
+    ),
+    (
         "step_elements",
         lambda f, out: ["step-elements", f["fitted"], out + ".step", "--json"],
     ),

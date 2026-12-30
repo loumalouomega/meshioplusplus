@@ -942,6 +942,94 @@ pub fn deform_arap(
     Ok((out, report))
 }
 
+/// The source axis that points up in the world of a tileset.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TileUpAxis {
+    /// As in 3D Tiles itself.
+    #[default]
+    Z = 0,
+    /// As in glTF.
+    Y = 1,
+    /// See `Z`.
+    X = 2,
+}
+
+/// Options of [`tile`].
+#[derive(Clone, Debug)]
+pub struct TileOptions<'a> {
+    /// No tile holds more triangles, where it can be helped; 4 to 2^24.
+    pub max_triangles: i64,
+    /// The octree is not split beyond this level; 1 to 21.
+    pub max_depth: i64,
+    /// Degrees above which an edge is a crease.
+    pub feature_angle: f64,
+    /// Source unit to metres, carried by the root transform.
+    pub scale: f64,
+    /// The source axis that points up.
+    pub up_axis: TileUpAxis,
+    /// Export the point and cell data and the regions.
+    pub fields: bool,
+    /// Write vertex normals.
+    pub normals: bool,
+    /// The data arrays to export; empty exports all.
+    pub arrays: &'a [&'a str],
+    /// Replace an earlier tileset in the directory, and nothing else.
+    pub overwrite: bool,
+}
+
+impl Default for TileOptions<'_> {
+    fn default() -> Self {
+        Self {
+            max_triangles: 65536,
+            max_depth: 20,
+            feature_angle: 30.0,
+            scale: 1.0,
+            up_axis: TileUpAxis::Z,
+            fields: true,
+            normals: true,
+            arrays: &[],
+            overwrite: false,
+        }
+    }
+}
+
+/// Write the surface of a mesh (a volume's skin) as an OGC 3D Tiles 1.1 tileset in
+/// `directory`: `tileset.json` and a level-of-detail pyramid of `.glb` tiles, for viewers
+/// that stream. Returns the report and the warnings. `mio_tile`; see `doc/tile.md`.
+pub fn tile(
+    mesh: &Mesh,
+    directory: &str,
+    options: &TileOptions,
+) -> Result<(sys::mio_tile_report, Vec<String>)> {
+    let directory = to_cstring(directory)?;
+    let names = options
+        .arrays
+        .iter()
+        .map(|name| to_cstring(name))
+        .collect::<Result<Vec<_>>>()?;
+    let pointers: Vec<_> = names.iter().map(|name| name.as_ptr()).collect();
+    let mut report = sys::mio_tile_report::default();
+    let mut opts = sys::mio_tile_opts::default();
+    unsafe { sys::mio_tile_opts_init(&mut opts) };
+    opts.max_triangles = options.max_triangles;
+    opts.max_depth = options.max_depth;
+    opts.feature_angle = options.feature_angle;
+    opts.scale = options.scale;
+    opts.up_axis = options.up_axis as i32;
+    opts.fields = options.fields as i32;
+    opts.normals = options.normals as i32;
+    opts.overwrite = options.overwrite as i32;
+    if !pointers.is_empty() {
+        opts.arrays = pointers.as_ptr();
+        opts.num_arrays = pointers.len() as i64;
+    }
+    check_status(unsafe {
+        sys::mio_tile(mesh.as_ptr(), directory.as_ptr(), &opts, &mut report)
+    })?;
+    let text = read_c_string(|buf, len| unsafe { sys::mio_tile_warnings(buf, len) })?;
+    Ok((report, text.lines().map(str::to_owned).collect()))
+}
+
 /// The coordinates [`deform_cage`] writes the points in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CageCoordinates {

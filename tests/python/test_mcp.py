@@ -2712,6 +2712,19 @@ def test_deform_arap_and_cage_tools(tmp_path):
         np.testing.assert_allclose(back.points, points + [1.0, 0.0, 0.0], atol=1e-3)
 
 
+def test_tile_tool(tmp_path):
+    src = str(tmp_path / "s.vtu")
+    meshioplusplus.write(src, meshioplusplus.icosa_sphere(subdivisions=2))
+    out_dir = tmp_path / "tiles"
+    out = _dump(_tools.tool_tile(src, str(out_dir), max_triangles=100, up_axis="y"))
+    assert out["num_triangles"] == 320 and out["num_tiles"] > 1
+    assert out["output_path"] == str(out_dir)
+    assert (out_dir / "tileset.json").is_file()
+    with pytest.raises(ValueError, match="overwrite"):
+        _tools.tool_tile(src, str(out_dir))
+    assert _dump(_tools.tool_tile(src, str(out_dir), overwrite=True))["num_tiles"] == 1
+
+
 def test_graph_tool(tmp_path):
     src = str(tmp_path / "in.vtu")
     pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], dtype=float)

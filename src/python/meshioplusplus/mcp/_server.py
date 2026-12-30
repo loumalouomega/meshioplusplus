@@ -1252,6 +1252,36 @@ def _register_operations(server: FastMCP) -> None:
         output_path."""
 
     @server.tool()
+    @_forward(_tools.tool_tile)
+    def tile(
+        input_path: str,
+        output_path: str,
+        input_format: Optional[str] = None,
+        max_triangles: int = 65536,
+        max_depth: int = 20,
+        feature_angle: float = 30.0,
+        scale: float = 1.0,
+        up_axis: str = "z",
+        fields: bool = True,
+        normals: bool = True,
+        arrays: Optional[List[str]] = None,
+        overwrite: bool = False,
+    ) -> dict:
+        """Write a surface (a volume's skin) as an OGC 3D Tiles 1.1 tileset in
+        the directory output_path: tileset.json and a level-of-detail pyramid of
+        .glb tiles, which viewers stream (meshio++'s own, CesiumJS, deck.gl,
+        Unreal). An octree sorts the triangles into tiles of at most
+        max_triangles; a parent holds its children merged and decimated to a
+        quarter, and tiles of any levels meet without cracks. Point data become
+        vertex attributes, cell data and regions a property table; arrays picks
+        some of them, fields false leaves all out. up_axis (z, y or x) and scale
+        (source unit to metres) go into the root transform. A directory that is
+        not empty is refused without overwrite, which removes an earlier tileset
+        and nothing else. Reports num_tiles, num_leaves, num_levels,
+        num_triangles, num_tile_triangles, num_root_triangles, num_oversized,
+        num_bytes, root_error (in source units), warnings and output_path."""
+
+    @server.tool()
     @_forward(_tools.tool_silhouette)
     def silhouette(
         input_path: str,

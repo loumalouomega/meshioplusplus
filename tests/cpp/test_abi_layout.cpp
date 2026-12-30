@@ -216,6 +216,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/resolve_self_intersections.hpp"
 #include "meshioplusplus/operations/split_non_manifold.hpp"
 #include "meshioplusplus/operations/stitch.hpp"
+#include "meshioplusplus/operations/tile.hpp"
 #include "meshioplusplus/operations/wrap.hpp"
 #include "meshioplusplus/operations/repair_step.hpp"
 
@@ -1041,6 +1042,10 @@ MIO_ABI_LAYOUT(meshioplusplus::SectionsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::FitCurvesOptions, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SilhouetteOptions, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::StepElementsOptions, 32, 8);
+MIO_ABI_LAYOUT(meshioplusplus::TileOptions, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::TileReport, 96, 8);
+MIO_ABI_LAYOUT(meshioplusplus::TileFile, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::TileFiles, 120, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SketchPiece, 104, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SymmetryPlaneResult, 128, 8);
 MIO_ABI_LAYOUT(meshioplusplus::LandmarkResult, 160, 8);

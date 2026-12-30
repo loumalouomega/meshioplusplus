@@ -416,6 +416,10 @@ const CliVerb kCliVerbs[] = {
      "  step-elements           Fitted primitives as exact STEP planes, balls, cylinders, cones, "
      "tori\n",
      &cmd_step_elements},
+    {"tile", nullptr,
+     "  tile                    A surface as OGC 3D Tiles: a level-of-detail pyramid for "
+     "streaming viewers\n",
+     &cmd_tile},
     {"silhouette", nullptr,
      "  silhouette              The outline of a part along a direction, optionally offset or a "
      "prism\n",
