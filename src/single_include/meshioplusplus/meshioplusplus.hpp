@@ -164876,6 +164876,7 @@ std::vector<std::array<std::int64_t, 2>> tet_crossings(const std::vector<Vec3>& 
     options.mMaxPairs = Most;
     const FindIntersectionsResult found = find_intersections(mesh, options);
     std::vector<std::array<std::int64_t, 2>> out;
+    out.reserve(found.mPairs.size());
     for (const auto& r_pair : found.mPairs)
         out.push_back({r_pair[0], r_pair[1]});
     return out;
