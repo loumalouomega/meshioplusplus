@@ -928,8 +928,9 @@ TetNativeRun tet_native_run(const std::vector<Vec3>& rPoints,
 
 // Where flat tetrahedra are left that the surface does not force, puts caps on the
 // triangles there (`tet_peel`), meshes what is left of the surface, and keeps that
-// with the caps when it has fewer. @p rCounts then become that run's.
-void tet_native_peel(TetNativeRun& rRun, const std::vector<Vec3>& rPoints,
+// with the caps when it has fewer. @p rCounts then become that run's. Whether some may be
+// left.
+bool tet_native_peel(TetNativeRun& rRun, const std::vector<Vec3>& rPoints,
                      const std::vector<std::array<std::int64_t, 3>>& rTriangles,
                      const TetNativeOptions& rOptions, TetPlc::Counts& rCounts) {
     TetPlc::Result& r_cells = rRun.mCells;
@@ -942,7 +943,7 @@ void tet_native_peel(TetNativeRun& rRun, const std::vector<Vec3>& rPoints,
     const std::vector<std::uint8_t> flat = flat_of(r_cells);
     auto fewest = count(flat);
     if (fewest == 0)
-        return;
+        return false;
     // Each triangle once, on the first of the points at one place, and wound with its
     // normal away from the inside where it has one side there alone.
     std::vector<std::array<std::int64_t, 3>> surface;
@@ -1051,6 +1052,7 @@ void tet_native_peel(TetNativeRun& rRun, const std::vector<Vec3>& rPoints,
     }
     if (better && !clean && fewest > 0)
         tet_native_clear(r_cells, rPoints.size(), rOptions.mMaxCells);
+    return fewest > 0;
 }
 
 // The tetrahedra around the flat ones that `tet_native_renew` works on, with points of
@@ -1402,8 +1404,8 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     TetNativeResult out;
     out.mCounts = plc.GetCounts();
     if (rOptions.mOptimizeSteps > 0 && !tet_native_keep) {
-        tet_native_peel(run, x, triangles, rOptions, out.mCounts);
-        tet_native_renew(run.mCells, x.size(), rOptions);
+        if (tet_native_peel(run, x, triangles, rOptions, out.mCounts))
+            tet_native_renew(run.mCells, x.size(), rOptions);
     }
     out.mCells = std::move(run.mCells);
     TetPlc::Result& r_cells = out.mCells;
