@@ -63,11 +63,13 @@ namespace meshioplusplus::detail {
  * left on are dropped, but for the first @p NumKept. @p Effort scales the work
  * that the search over several cavities may take; with 0 there is none. Nothing
  * changes when that would end in more than @p MaxCells tetrahedra (0: any number).
+ * @p pJudged, when given, gets the tetrahedra judged in that search. Its end depends on
+ * them, so they are the same for every number of threads.
  *
  * @return whether anything changed.
  */
 bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort = 1.0,
-                   std::size_t MaxCells = 0);
+                   std::size_t MaxCells = 0, std::int64_t* pJudged = nullptr);
 
 /**
  * @brief Raises the angles of the tetrahedra with a dihedral angle under 5 degrees, by the

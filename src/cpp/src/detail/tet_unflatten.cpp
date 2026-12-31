@@ -21,6 +21,7 @@
 // Project includes (private, not installed)
 #include "tet_unflatten.hpp"
 #include "fem_kernels.hpp"
+#include "hash_utils.hpp"
 #include "parallel_workers.hpp"
 #include "predicates.hpp"
 #include "splitmix.hpp"
@@ -31,6 +32,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <tuple>
@@ -89,10 +91,12 @@ constexpr int kTufChainDry = 4;
 // `kTufWorkFull` each counts less, in proportion, or the chains would take many times
 // what the rest of a small mesh does. Not a time, so that the result is the same on
 // any machine.
-constexpr double kTufWork = 2.5e5;
+constexpr double kTufWork = 2.75e5;
 constexpr double kTufWorkPerCell = 5e3;
 constexpr double kTufWorkFull = 1e4;
-constexpr double kTufWorkMost = 3.5e8;
+// So many signs count as one tetrahedron judged.
+constexpr std::int64_t kTufSigns = 4;
+constexpr double kTufWorkMost = 5e8;
 // Splitting the surface starts with more, whatever the size: it is asked for, and one
 // flat cell can take many places and up to 16 points.
 constexpr double kTufWorkSplit = 5e7;
@@ -106,9 +110,8 @@ constexpr double kTufSplitEnd = 0.02;
 constexpr double kTufSettle = 1e-4;
 constexpr double kTufSettleChain = 1e-3;
 
-// How many flat cells are looked at, and chains tried, at a time, for each thread.
+// How many flat cells are looked at at a time, for each thread.
 constexpr std::size_t kTufTogether = 8;
-constexpr std::size_t kTufChainsTogether = 64;
 // For one flat cell, several threads dig from this many points on, in a patch of so many
 // cells: that takes microseconds, which a small mesh does not get back.
 constexpr std::size_t kTufShared = 8;
@@ -132,6 +135,7 @@ public:
     std::vector<std::uint8_t> mWhole;  // every cell around the point is in the patch
     // The surface's edges that were split, in that order: their ends, the point.
     std::vector<Tri> mSplits;
+    std::int64_t mJudged = 0;  // the work of all chains
 
     // Whether anything changed.
     bool Run(double Effort, bool Split) {
@@ -289,9 +293,13 @@ private:
                    bc = vec3_sub(rC, rB), bd = vec3_sub(rD, rB), cd = vec3_sub(rD, rC);
         const double a = vec3_norm_sq(vec3_cross(bc, bd)), b = vec3_norm_sq(vec3_cross(ac, ad)),
                      c = vec3_norm_sq(vec3_cross(ab, ad)), d = vec3_norm_sq(vec3_cross(ab, ac));
-        const double least = std::min({vec3_norm_sq(ab) / (c * d), vec3_norm_sq(ac) / (b * d),
-                                       vec3_norm_sq(ad) / (b * c), vec3_norm_sq(bc) / (a * d),
-                                       vec3_norm_sq(bd) / (a * c), vec3_norm_sq(cd) / (a * b)});
+        // One after another: from a list of them it takes several times as long.
+        double least = vec3_norm_sq(ab) / (c * d);
+        least = std::min(least, vec3_norm_sq(ac) / (b * d));
+        least = std::min(least, vec3_norm_sq(ad) / (b * c));
+        least = std::min(least, vec3_norm_sq(bc) / (a * d));
+        least = std::min(least, vec3_norm_sq(bd) / (a * c));
+        least = std::min(least, vec3_norm_sq(cd) / (a * b));
         return Volume * Volume * least;
     }
     static double SquaredSineOf(double Deg) {
@@ -411,15 +419,56 @@ private:
                 }
     }
 
+    // Whether the point sees all facets of some cavity around the seed. A cell behind a facet
+    // turned over at the point must go too, in whatever order they are looked at, and where
+    // the surface or the patch ends there is none: nine in ten end there, most of them soon.
+    bool Sees(const Ask& rAsk, Eye& rEye, std::size_t Most) const {
+        std::vector<std::uint32_t>& r_mark = rEye.mMark;
+        std::vector<std::int32_t>& r_cells = rEye.mCells;
+        r_cells = rAsk.mSeed;
+        ++rEye.mRound;
+        for (const std::int32_t c : r_cells)
+            r_mark[At(c)] = rEye.mRound;
+        std::int64_t signs = 0;
+        bool sees = true;
+        const auto turned = [&](std::int32_t C, int K) {
+            const Tri f = Facet(C, K);
+            if (Has(f, rAsk.mApex))
+                return false;
+            ++signs;
+            return !(orient3d(P(f[0]).data(), P(f[1]).data(), P(f[2]).data(), rAsk.mWhere.data()) <
+                     0.0);
+        };
+        for (std::size_t i = 0; i < r_cells.size() && sees; ++i) {
+            const std::int32_t c = r_cells[i];
+            Note(rEye, c);
+            for (int k = 0; k < 4 && sees; ++k)
+                sees = mMate[4 * At(c) + At(k)] >= 0 || !turned(c, k);
+            for (int k = 0; k < 4 && sees; ++k) {
+                const std::int64_t mate = mMate[4 * At(c) + At(k)];
+                if (mate < 0 || r_mark[At(mate / 4)] == rEye.mRound || !turned(c, k))
+                    continue;
+                r_mark[At(mate / 4)] = rEye.mRound;
+                r_cells.push_back(static_cast<std::int32_t>(mate / 4));
+                sees = r_cells.size() <= Most;
+            }
+        }
+        rEye.mWork += signs / kTufSigns;
+        return sees;
+    }
+
     Dug DigOne(const Ask& rAsk, Eye& rEye) const {
         Dug out;
         out.mAny.mGain = -std::numeric_limits<double>::infinity();
+        const std::size_t most = mWide ? kTufCavityWide : kTufCavity;
+        if (rEye.mMark.size() < mTets.size())
+            rEye.mMark.resize(mTets.size(), 0);
+        if (!Sees(rAsk, rEye, most))
+            return out;
         std::vector<std::uint32_t>& r_mark = rEye.mMark;
         std::vector<std::int32_t>& r_cells = rEye.mCells;
         std::vector<std::int64_t>& r_front = rEye.mFront;
         std::vector<double>& r_costs = rEye.mCosts;
-        if (r_mark.size() < mTets.size())
-            r_mark.resize(mTets.size(), 0);
         ++rEye.mRound;
         r_cells.clear();
         r_front.clear();
@@ -463,7 +512,6 @@ private:
         };
         for (const std::int32_t c : rAsk.mSeed)
             take(c);
-        const std::size_t most = mWide ? kTufCavityWide : kTufCavity;
         std::size_t num_best = 0, num_any = 0;  // of the cells, the first so many
         while (!r_front.empty()) {
             const auto better = [&](Cavity& rThan, std::size_t& rNum) {
@@ -926,6 +974,7 @@ private:
         const auto cells = static_cast<double>(mTets.size());
         const std::int64_t most = WorkEnd(Effort, kTufWork, std::min(1.0, cells / kTufWorkFull));
         const double before = mTotal;
+        std::vector<std::uint64_t> settled;  // of each point: `HashAround` before it was
         for (int dry = 0; dry <= kTufChainDry && mEye.mWork < most && AnyFlat(); ++mSeed) {
             const double start = mTotal;
             const std::size_t n = mTets.size();
@@ -937,9 +986,15 @@ private:
                             near.insert(near.end(), mTets[At(c)].begin(), mTets[At(c)].end());
             std::sort(near.begin(), near.end());
             near.erase(std::unique(near.begin(), near.end()), near.end());
+            settled.resize(std::max(settled.size(), mPoints.size()), 0);
             for (const std::int32_t v : near)
-                if (mFixed[At(v)] == 0)
-                    Settle(v);
+                if (mFixed[At(v)] == 0) {
+                    // Once more only where something moved, itself included.
+                    const std::uint64_t now = HashAround(v);
+                    if (settled[At(v)] != now)
+                        Settle(v);
+                    settled[At(v)] = now;
+                }
             ChainAll(n, most, dry > 0);
             dry = mTotal < start - 1e-3 ? 0 : dry + 1;
         }
@@ -948,45 +1003,72 @@ private:
 
     // A chain for each flat cell of the first @p Num, while the work is less than
     // @p Most. Most chains gain nothing and are taken back, which leaves the patch as it
-    // was. So the next ones are tried at the same time, each thread on a patch of its
-    // own, and count in their order up to the first that gains; every patch then gets
-    // that one's cavities, and the rest is tried anew. That gives what one after another
-    // does, the work included. Those after one that gains, or after the end of the work,
-    // are given up.
+    // was. So those of the next cells, as many as there are threads, are tried at the same
+    // time, from every start of theirs, each thread on a patch of its own. They count in
+    // their order up to the first that gains; every patch then gets that one's cavities, and
+    // the rest is tried anew. That gives what one after another does, the work included.
+    // Those after one that gains, or after the end of the work, are given up. Only the
+    // chains themselves are shared: the rest takes less than a thread needs to start, and
+    // on a busy machine each time the threads wait for each other costs milliseconds.
     void ChainAll(std::size_t Num, std::int64_t Most, bool Wide) {
         std::vector<TufPatch> others;
         const std::size_t workers = parallel_workers();
         const auto patch = [&](std::size_t K) -> TufPatch& {
             return K == 0 ? *this : others[K - 1];
         };
-        const std::size_t most = workers > 1 ? kTufChainsTogether * workers : 1;
+        struct Start {
+            std::size_t mOf = 0;  // the cell, of the next ones
+            Cavity mCavity;
+            std::int64_t mWork = 0;
+            std::size_t mBy = 0;  // the patch it was tried on
+        };
         std::vector<std::int32_t> next;
-        std::vector<std::int64_t> work(most);
-        std::vector<std::size_t> by(most);  // the patch each was tried on
+        std::vector<Start> starts;
         for (std::size_t t = 0; t < Num && mEye.mWork < Most;) {
             next.clear();
-            for (; t < Num && next.size() < most; ++t)
+            for (; t < Num && next.size() < workers; ++t)
                 if (Bad(t))
                     next.push_back(static_cast<std::int32_t>(t));
-            if (next.size() > 1 && others.empty())
+            if (next.empty())
+                break;
+            mWide = false;  // on every patch: only `Starts` looks that far
+            if (workers > 1 && others.empty())
                 others.assign(workers - 1, *this);
             const std::int64_t before = mEye.mWork;
-            std::atomic<std::size_t> now{0}, first{next.size()};  // the first that gains
-            std::atomic<std::int64_t> spent{before};  // all of it on chains before the next one
+            const std::size_t first_cell = mTets.size();
+            std::vector<std::int64_t> looked(next.size());             // the work of the starts
+            std::vector<std::atomic<std::int64_t>> work(next.size());  // of each one's chain
+            starts.clear();
+            for (std::size_t k = 0; k < next.size(); ++k) {
+                const std::int64_t start = mEye.mWork;
+                for (Cavity& r_cavity : Starts(next[k], Wide))
+                    starts.push_back({k, std::move(r_cavity)});
+                looked[k] = mEye.mWork - start;
+                work[k] = looked[k];
+            }
+            std::atomic<std::size_t> now{0}, first{starts.size()};  // the first that gains
+            // Whether the work ends with the cells before this one, so far as it is known.
+            const auto ended = [&](std::size_t Of) {
+                std::int64_t sum = before;
+                for (std::size_t k = 0; k < Of; ++k)
+                    sum += work[k];
+                return sum >= Most;
+            };
             parallel_for(
                 1 + others.size(),
                 [&](std::size_t W) {
                     TufPatch& r_patch = patch(W);
                     r_patch.mEye.mpFirst = &first;
-                    for (std::size_t k = now++; k < first && spent < Most; k = now++) {
+                    for (std::size_t k = now++; k < first && !ended(starts[k].mOf); k = now++) {
                         const std::int64_t start = r_patch.mEye.mWork;
                         r_patch.mEye.mMine = k;
-                        const bool gains = r_patch.Chain(next[k], Wide);
-                        work[k] = r_patch.mEye.mWork - start;
-                        by[k] = W;
-                        spent += work[k];
-                        if (!gains)
+                        const bool gains = r_patch.Chain(starts[k].mCavity, first_cell);
+                        starts[k].mWork = r_patch.mEye.mWork - start;
+                        starts[k].mBy = W;
+                        if (!gains) {
+                            work[starts[k].mOf] += starts[k].mWork;
                             continue;
+                        }
                         for (std::size_t was = first; k < was;)
                             if (first.compare_exchange_weak(was, k))
                                 break;
@@ -995,35 +1077,37 @@ private:
                     r_patch.mEye.mpFirst = nullptr;
                 },
                 1);
-            mEye.mWork = before;
+            // They count up to the cell with the one that gains, and to that one there.
+            const std::size_t gains = first;
+            const std::size_t last = gains < starts.size() ? starts[gains].mOf : next.size();
+            std::int64_t done = before;
             std::size_t k = 0;
-            while (k < first && mEye.mWork < Most)
-                mEye.mWork += work[k++];
-            const bool any = k < next.size() && mEye.mWork < Most;
+            while (k < last && done < Most)
+                done += work[k++];
+            const bool any = k < next.size() && done < Most;
             if (any) {
-                mEye.mWork += work[k];
+                done += looked[k];
+                for (std::size_t i = 0; i <= gains; ++i)
+                    done += starts[i].mOf == k ? starts[i].mWork : 0;
                 t = At(next[k]) + 1;
             }
-            const std::vector<Cavity> path = any ? patch(by[k]).mPath : std::vector<Cavity>{};
-            const std::int64_t done = mEye.mWork;
-            parallel_for(
-                1 + others.size(),
-                [&](std::size_t K) {
-                    TufPatch& r_patch = patch(K);
-                    if (any && K == by[k]) {
-                        r_patch.mLog.clear();
-                        return;
-                    }
+            const std::vector<Cavity> path =
+                any ? patch(starts[gains].mBy).mPath : std::vector<Cavity>{};
+            // In turn: less than what a thread needs to start.
+            for (std::size_t w = 0; w <= others.size(); ++w) {
+                TufPatch& r_patch = patch(w);
+                if (!any || w != starts[gains].mBy) {
                     while (!r_patch.mLog.empty())
                         r_patch.TakeBack();
                     r_patch.mLogging = true;
                     for (const Cavity& r_cavity : path)
                         r_patch.Fill(r_cavity);
                     r_patch.mLogging = false;
-                    r_patch.mLog.clear();
-                },
-                1);
+                }
+                r_patch.mLog.clear();
+            }
             mEye.mWork = done;
+            mJudged += done - before;
         }
     }
 
@@ -1041,10 +1125,8 @@ private:
         }
     }
 
-    // Fills the cavities that lose the least first, each followed by what clears the
-    // flat ones it leaves, until all of it together gains. Then that is left in `mLog`
-    // and `mPath`; false when nothing does.
-    bool Chain(std::int32_t C, bool Wide) {
+    // The cavities a chain for this cell starts with, those that lose the least first.
+    std::vector<Cavity> Starts(std::int32_t C, bool Wide) {
         std::vector<Cavity> all;
         Cavity any;
         mEye.mpAll = &all;
@@ -1060,22 +1142,23 @@ private:
                               }),
                   all.end());
         all.resize(std::min(all.size(), static_cast<std::size_t>(kTufChainStarts)));
+        return all;
+    }
+
+    // Fills a cavity, and then what clears the flat ones it leaves, those from cell @p First
+    // on, until all of it together gains. Then that is left in `mLog` and `mPath`; false when
+    // it does not, and all is as it was.
+    bool Chain(const Cavity& rStart, std::size_t First) {
         const double enough = mTotal - kGain;
-        const std::size_t first = mTets.size();
         mLogging = true;
-        for (const Cavity& r_start : all) {
-            if (mEye.GivenUp())
-                break;
-            mPath.assign(1, r_start);
-            Fill(r_start);
-            Follow(first, enough);
-            if (mTotal < enough)
-                break;
-            while (!mLog.empty())
-                TakeBack();
-        }
+        mPath.assign(1, rStart);
+        Fill(rStart);
+        Follow(First, enough);
+        const bool gains = mTotal < enough;
+        while (!gains && !mLog.empty())
+            TakeBack();
         mLogging = false;
-        return !mLog.empty();
+        return gains;
     }
 
     // The surface's edges near the flat cells get points where that clears them.
@@ -1225,17 +1308,40 @@ private:
     }
 
     // What the cells around a point count when it is at `rWhere`, if less than `Least`.
-    double Around(std::int32_t V, const Vec3& rWhere, double Least) const {
+    // It looks first at the cell `rWorst` of them, and leaves there the one it ended with:
+    // the next place is most often too bad for that one as well.
+    double Around(std::int32_t V, const Vec3& rWhere, double Least, std::size_t& rWorst) const {
+        const std::vector<std::int32_t>& r_star = mStar[At(V)];
+        const auto cost = [&](std::size_t I) {
+            const Tet& t = mTets[At(r_star[I])];
+            const auto at = [&](std::size_t K) -> const Vec3& {
+                return t[K] == V ? rWhere : P(t[K]);
+            };
+            return Cost(at(0), at(1), at(2), at(3));
+        };
+        if (const double worst = cost(rWorst); worst >= Least)
+            return worst;
         double sum = 0.0;
-        for (const std::int32_t c : mStar[At(V)]) {
-            std::array<Vec3, 4> p{};
-            for (std::size_t k = 0; k < 4; ++k)
-                p[k] = mTets[At(c)][k] == V ? rWhere : P(mTets[At(c)][k]);
-            sum += Cost(p[0], p[1], p[2], p[3]);
-            if (sum >= Least)
+        for (std::size_t i = 0; i < r_star.size(); ++i) {
+            sum += cost(i);
+            if (sum >= Least) {
+                rWorst = i;
                 break;
+            }
         }
         return sum;
+    }
+
+    // What `Settle` comes to at a point depends on this alone: its cells and their corners.
+    std::uint64_t HashAround(std::int32_t V) const {
+        std::uint64_t h = 1;  // 0 is for none
+        for (const std::int32_t c : mStar[At(V)])
+            for (const std::int32_t w : mTets[At(c)]) {
+                h = HashUtils::Combine(h, static_cast<std::uint64_t>(w));
+                for (const double x : P(w))
+                    h = HashUtils::Combine(h, std::bit_cast<std::uint64_t>(x));
+            }
+        return h;
     }
 
     // Moves a point to where the cells around it count less, by trying places
@@ -1244,7 +1350,8 @@ private:
         if (mStar[At(V)].empty())
             return;
         const Vec3 from = P(V);
-        double least = Around(V, from, 1e300);
+        std::size_t worst = 0;
+        double least = Around(V, from, 1e300, worst);
         const double before = least;
         double reach = 0.0;
         for (const std::int32_t c : mStar[At(V)])
@@ -1266,7 +1373,7 @@ private:
                 else
                     for (int k = 0; k < 3; ++k)
                         to[At(k)] += ((way - 6) >> k & 1) == 0 ? diagonal : -diagonal;
-                if (const double here = Around(V, to, least); here < least) {
+                if (const double here = Around(V, to, least, worst); here < least) {
                     least = here;
                     at = to;
                     moved = true;
@@ -1330,9 +1437,10 @@ void tuf_split_triangles(TetPlc::Result& rCells, std::int64_t A, std::int64_t B,
 // How `tuf_clear` goes about it.
 struct TufHow {
     double mEffort = 0.0;
-    double mChained = kTufFlat;  // what counts so much is cleared by chains too
-    bool mRaise = false;         // `TufPatch::Raise`
-    std::size_t mMaxCells = 0;   // nothing is changed that ends in more (0: any number)
+    double mChained = kTufFlat;        // what counts so much is cleared by chains too
+    bool mRaise = false;               // `TufPatch::Raise`
+    std::size_t mMaxCells = 0;         // nothing is changed that ends in more (0: any number)
+    std::int64_t* mpJudged = nullptr;  // gets `TufPatch::mJudged`
 };
 
 // Clears the cells of `rCells` marked 1 in `rBad`; those marked 2 stay as they
@@ -1387,7 +1495,10 @@ bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<st
         if (const std::int64_t o = patch.mMate[s];
             o >= 0 && patch.mComponent[static_cast<std::size_t>(o / 4)] != patch.mComponent[s / 4])
             patch.mMate[s] = -1;
-    if (!(rHow.mRaise ? patch.Raise() : patch.Run(rHow.mEffort, split)))
+    const bool any = rHow.mRaise ? patch.Raise() : patch.Run(rHow.mEffort, split);
+    if (rHow.mpJudged != nullptr)
+        *rHow.mpJudged = patch.mJudged;
+    if (!any)
         return false;
     const auto alive = std::count(patch.mAlive.begin(), patch.mAlive.end(), std::uint8_t{1});
     if (rHow.mMaxCells > 0 &&
@@ -1468,12 +1579,12 @@ void tet_drop_unused(TetPlc::Result& rCells, std::size_t NumKept) {
             r_v = index[static_cast<std::size_t>(r_v)];
 }
 
-bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort,
-                   std::size_t MaxCells) {
+bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort, std::size_t MaxCells,
+                   std::int64_t* pJudged) {
     return tuf_clear(
         rCells, NumKept,
         tet_flat_cells(rCells.mPoints, rCells.mTets, rCells.mComponent, rCells.mTriangles),
-        {.mEffort = Effort, .mMaxCells = MaxCells});
+        {.mEffort = Effort, .mMaxCells = MaxCells, .mpJudged = pJudged});
 }
 
 bool tet_raise_angles(TetPlc::Result& rCells, std::size_t NumKept, std::size_t MaxCells) {

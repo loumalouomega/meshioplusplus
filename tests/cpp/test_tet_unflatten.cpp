@@ -26,6 +26,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <numbers>
 #include <random>
@@ -48,6 +49,7 @@
 #include "../../src/cpp/src/detail/tet_unflatten.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
+#include "meshioplusplus/operations/optimize_volume.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 
 namespace {
@@ -139,16 +141,19 @@ d::TetPlc::Result tuf_cube(int Random, int Row, double Off) {
     return m;
 }
 
-mio::Mesh tuf_mesh(const std::vector<d::Vec3>& rX, const std::vector<TufTri>& rT) {
+// Points and cells of `K` corners each.
+template <std::size_t K>
+mio::Mesh tuf_mesh(const std::vector<d::Vec3>& rX,
+                   const std::vector<std::array<std::int64_t, K>>& rCells) {
     mio::Mesh m;
     mio::NDArray x = mio::NDArray::Uninit(mio::DType::Float64, {rX.size(), std::size_t{3}});
     for (std::size_t i = 0; i < rX.size(); ++i)
         std::copy(rX[i].begin(), rX[i].end(), x.As<double>() + 3 * i);
     m.AssignPoints(std::move(x));
-    mio::NDArray c = mio::NDArray::Uninit(mio::DType::Int64, {rT.size(), std::size_t{3}});
-    for (std::size_t i = 0; i < rT.size(); ++i)
-        std::copy(rT[i].begin(), rT[i].end(), c.As<std::int64_t>() + 3 * i);
-    m.AddCellBlock("triangle", std::move(c));
+    mio::NDArray c = mio::NDArray::Uninit(mio::DType::Int64, {rCells.size(), K});
+    for (std::size_t i = 0; i < rCells.size(); ++i)
+        std::copy(rCells[i].begin(), rCells[i].end(), c.As<std::int64_t>() + K * i);
+    m.AddCellBlock(K == 3 ? "triangle" : "tetra", std::move(c));
     return m;
 }
 
@@ -261,6 +266,16 @@ d::TetPlc::Result tuf_result(const mio::Mesh& rSurface, int Steps = 0) {
     o.mBackend = mio::TetrahedralizeBackend::Native;
     o.mOptimizeSteps = Steps;
     return tuf_cells(mio::tetrahedralize(rSurface, o).mMesh);
+}
+
+// The cells with points put in where they are flat.
+d::TetPlc::Result tuf_finer(const d::TetPlc::Result& rM) {
+    mio::OptimizeVolumeOptions o;
+    o.mObjective = mio::OptimizeVolumeObjective::Worst;
+    o.mInsertVertices = true;
+    o.mImproveBelow = 2.0;
+    o.mMaxIterations = 1;
+    return tuf_cells(mio::optimize_volume(tuf_mesh(rM.mPoints, rM.mTets), o).mMesh);
 }
 
 // The cells fill what they did, and have its surface and no other free facet.
@@ -442,22 +457,32 @@ TEST(TetUnflatten, NoStepGoesPastTheMostCells) {
 // they find counts in the order of one thread: the same points and cells to the bit.
 TEST(TetUnflatten, TheNumberOfThreadsChangesNothing) {
     const int threads = omp_get_max_threads();
-    const auto expect_same = [](const auto& rRun) {
+    std::int64_t judged = 0;  // where the search ends depends on that
+    const auto expect_same = [&](const auto& rRun, std::initializer_list<int> Threads = {2, 4}) {
         omp_set_num_threads(1);
         const d::TetPlc::Result one = rRun();
-        for (const int n : {2, 4}) {
+        const std::int64_t by_one = judged;
+        for (const int n : Threads) {
             omp_set_num_threads(n);
             const d::TetPlc::Result many = rRun();
             EXPECT_EQ(many.mPoints, one.mPoints) << n;
             EXPECT_EQ(many.mTets, one.mTets) << n;
+            EXPECT_EQ(judged, by_one) << n;
         }
     };
-    const d::TetPlc::Result prism = tuf_result(tuf_prism(96, 0.03, 48));
-    expect_same([&]() {
-        d::TetPlc::Result m = prism;
-        d::tet_unflatten(m, 192);
+    const auto unflatten = [&](const d::TetPlc::Result& rStart, std::size_t Kept) {
+        d::TetPlc::Result m = rStart;
+        d::tet_unflatten(m, Kept, 1.0, 0, &judged);
+        EXPECT_GT(judged, 0);
         return m;
-    });
+    };
+    const d::TetPlc::Result prism = tuf_result(tuf_prism(96, 0.03, 48));
+    expect_same([&]() { return unflatten(prism, 192); });
+    // Many small cells, and at last fewer flat ones than there are threads.
+    for (const auto& [high, turn] : {std::pair{0.025, 5}, std::pair{0.02, 8}}) {
+        const d::TetPlc::Result fine = tuf_finer(tuf_result(tuf_prism(16, high, turn)));
+        expect_same([&]() { return unflatten(fine, 32); }, {2, 4, 8, 16});
+    }
     // Points that settle make cells bad that were not when the threads looked.
     d::TetPlc::Result shaken = tuf_cube(300, 20, 1e-2);
     std::mt19937 rng(3);
