@@ -93,16 +93,6 @@ Reopened from the [non-goal](#non-goals-and-decisions-taken) that keeps `pmsh`, 
 - **Probe.** `meshioplusplus info store.zarr` in the native CLI, and the dataset manager opening a `.pmsh` entry.
 - **Done when.** `meshioplusplus info store.zarr` and `meshioplusplus info store.pmsh` answer in the native CLI, the dataset manager opens a `.pmsh` entry, and a store `write_dataset` wrote reads identically through the Python twin and the core under `MESHIOPLUSPLUS_STRICT_CORE=1`.
 
-### 4.17 A nanobind spike {#nanobind-spike}
-
-*Spike.* pybind11 is the Python binding layer (13 `bindings/python/_core*.cpp` units, 14,000 lines, `bindings/python/np_conversions.hpp`, and the five `packages/python/meshioplusplus-*/` add-on modules). Measure before deciding: (1) cold `python -c "import meshioplusplus._core"` wall time and resident memory, (2) stripped `.so`/`.pyd` binary size (`-Os` / visibility hidden, nanobind's shared type table vs pybind11's per-TU templates), (3) per-call dispatch latency on a tiny metadata getter (`10^5` calls), (4) zero-copy `nb::ndarray<nb::numpy>` capsule lifetime parity with `np_conversions.hpp` (including rank-0 scalars and writable owned buffers), and (5) free-threaded `cp314t` (`PYTHON_GIL=0`, 3.15.1) multi-thread contention across 8 Python threads, on a prototype branch porting one `_core_*.cpp` unit. Record all five measurements in [spikes](../spikes.md) and either close into Non-goals or open a phased migration (note: split add-on wheels cross Python/C++ type boundaries, so `NB_DOMAIN` ABI rules between base and add-on wheels must be verified too†). **M, spike**
-- **State today.** pybind11 is the only binding layer: the 13 `bindings/python/_core*.cpp` units (14,000 lines), `bindings/python/np_conversions.hpp` and the five add-on modules under `packages/python/`. No nanobind prototype or measurement exists, and [spikes](../spikes.md) holds no entry for it.
-- **Steps.**
-  - **4.17.1 Measure the baseline.** Record the five measurements of the paragraph above for the pybind11 build on `ubuntu-24.04`, with `python -X importtime`, `size` on the stripped extension, `timeit` on a metadata getter and a 8-thread loop on `cp314t`.
-  - **4.17.2 Port one slice.** Port one `_core_*.cpp` unit to nanobind on a branch and repeat the five measurements, including the capsule lifetime tests of `np_conversions.hpp` (rank-0 scalars, writable owned buffers). Build the slice twice. The [packaging guide](https://nanobind.readthedocs.io/en/latest/packaging.html) lets a linked-mode `STABLE_ABI` build target Python 3.12 and later (`wheel.py-api = "cp312"`), and a split-mode build start at 3.10 for a run-time dependency on `nanobind-backend`; only [split mode](https://nanobind.readthedocs.io/en/latest/split_mode.html) can target `abi3t` ([PEP 803](https://peps.python.org/pep-0803/)) for free-threaded 3.15 and later. Record for each the number of wheels a release would need, against today's one per Python version, and the effect on the [ABI tiers](../abi.md).
-  - **4.17.3 Decide.** Write the numbers into [spikes](../spikes.md) and either add a *Non-goals* entry or open a phased migration with the `NB_DOMAIN` question answered.
-- **Done when.** [Spikes](../spikes.md) has an entry with the five before-and-after numbers and a decision, and the branch is deleted or merged by it.
-
 ### 4.18 Hosted MCP: registries, a container and a public endpoint {#hosted-mcp}
 
 The [MCP server](../mcp.md) runs from an install, from `uvx`, from a container or from a desktop extension, each of them local to the user. What remains is the release that publishes the last three, the directories that list them, and serving strangers, which needs more, because every tool takes file paths a remote caller does not have: that one is a design pass. **S each, calendar-bound for the listings; 4.18.7 L, design first**
@@ -147,6 +137,17 @@ The declarative pipeline runner ([pipeline](../pipeline.md)) already publishes a
 - **Steps.**
   - **4.25.1 SchemaStore submission.** Open a PR to `SchemaStore/schemastore` registering `https://loumalouomega.github.io/meshioplusplus/pipeline.schema.json` (and/or `https://meshioplusplus.org/pipeline.schema.json`) for `*.meshioplusplus.json` and `*.pipeline.json` file globs, with positive and negative test fixtures from `tests/python/test_pipeline_spec.py`.
 - **Done when.** Opening a `*.pipeline.json` file in VS Code or JetBrains automatically fetches the schema from SchemaStore, autocompletes step names and parameters with hover descriptions, and flags unknown keys or wrong types inline.
+
+### 4.26 One add-on wheel per platform **S** {#addon-wheels}
+
+Found by the [nanobind spike](../spikes.md#nanobind-formerly-roadmap-4-17) while counting wheels. An add-on (`meshioplusplus-occt`, `-netgen`, `-mmg`, `-manifold`, `-openvdb`) exposes no class and takes no argument: its module calls `register_<provider>()` and sets `__version__` and the library's version. Everything else in the wheel is the same bytes for every Python version.
+
+- **State today.** `src/cpp/providers/*/addon/module_*.cpp` (five files of about 40 lines) use `PYBIND11_MODULE`, so `wheels.yml` builds each add-on for `cp311` to `cp315` and `cp314t`. On PyPI, v23.1.1 of `meshioplusplus-occt` is 35 files and 0.92 GB, and the project's releases together 4.2 GB, where PyPI's default limit is 10 GB for a project.
+- **Key files.** `src/cpp/providers/*/addon/module_*.cpp`, `cmake/addon_common.cmake` and `cmake/addon_*.cmake`, `packages/python/meshioplusplus-*/pyproject.toml`, the `build_*_addon` jobs of `.github/workflows/wheels.yml`, `src/paraview/build_bundle.py` (its `--addon-wheel` patterns name the Python version).
+- **Steps.**
+  - **4.26.1 A module on the limited API.** One private header under `src/cpp/providers/` with the module definition (multi-phase initialization, the free-threading slot, C++ exceptions turned into `ImportError`), used by the five modules; `python_add_library(... USE_SABI 3.11 WITH_SOABI)` in place of `pybind11_add_module`, and `wheel.py-api = "cp311"` in scikit-build-core. pybind11 leaves the add-ons' build requirements.
+  - **4.26.2 Build and test it.** `CIBW_BUILD` keeps `cp311-*` and the free-threaded versions (their stable ABI starts with 3.15), and a step installs the one `abi3` wheel beside the base wheel of the newest Python and runs its smoke test. The bundle script accepts the new tag.
+- **Done when.** A release builds at most three wheels per add-on and platform, and each add-on's smoke test (`tests/wheel_*_smoke.py`) passes with the same file on Python 3.11 and 3.15.
 
 ---
 

@@ -1,6 +1,6 @@
 # Long-run spikes: findings
 
-The [roadmap](./roadmap.md)'s long-run section (§6) admitted work whose shape was unknown until an investigation wrote it down: findings before code. This page is that write-up for its three groups — scale, NURBS, and skin to CAD — as of October 2026. The new-capabilities section (§7) admitted one more spike, surface booleans, written up [at the end](#surface-booleans-formerly-roadmap-7-8) in November 2026. Each finding ended in a decision, the roadmap was narrowed to match, and the section closed that month once the last of its items landed; what was decided against is in its [non-goals](./roadmap.md#non-goals-and-decisions-taken).
+The [roadmap](./roadmap.md)'s long-run section (§6) admitted work whose shape was unknown until an investigation wrote it down: findings before code. This page is that write-up for its three groups — scale, NURBS, and skin to CAD — as of October 2026. The new-capabilities section (§7) admitted one more spike, surface booleans, written up [near the end](#surface-booleans-formerly-roadmap-7-8) in November 2026, and the ecosystem section (§4) one on [nanobind](#nanobind-formerly-roadmap-4-17) in December 2026. Each finding ended in a decision, the roadmap was narrowed to match, and the section closed that month once the last of its items landed; what was decided against is in its [non-goals](./roadmap.md#non-goals-and-decisions-taken).
 
 ## Scale at 10M cells
 
@@ -284,3 +284,30 @@ Manifold passes every case the spike failed: the coplanar contacts (boxes sharin
 
 **Decision: no public DEC operator API is queued.** Keep `mesh_operator` focused on vertex-indexed operators across triangle surfaces and tetrahedral volumes, exposed uniformly through `mio_sparse_operator` in the C API and flat bindings. Reopen DEC only if a concrete curl/div 1-form or 2-form consumer (such as Helmholtz–Hodge decomposition or electromagnetic edge-element export) needs public edge-indexed cochains.
 
+## nanobind (formerly roadmap 4.17)
+
+**The question.** pybind11 is the only binding layer: 13 `bindings/python/_core*.cpp` units (14,000 lines), `np_conversions.hpp`, and the module of each add-on wheel. nanobind promises smaller extensions, faster calls, scaling without the GIL, and a stable-ABI build that needs fewer wheels. Roadmap 4.17 asked for five numbers on one ported unit before deciding.
+
+**The prototype.** `_core_ops_data.cpp` (17 functions, 543 lines) and the part of `np_conversions.hpp` it needs were ported to nanobind 3.1.0 outside the repository, and built against the same shared core as the pybind11 3.1.0 original: once linked, once with the stable ABI, once in split mode (the `nanobind-backend` package supplies the runtime), on Python 3.12 and free-threaded 3.14. The machine was a 4-core x86-64 Linux container, so read the ratios rather than the times.
+
+| Measurement | pybind11 | nanobind |
+| --- | ---: | ---: |
+| Import of the ported unit (loading the core alone is 8 ms of it) | 12.7 ms | 12.5 linked, 12.7 stable ABI, 13.2 split |
+| Memory the import adds | 9.6 MB | 9.7 MB |
+| Stripped size of the unit | 418 KB | 280 KB linked, 272 KB stable ABI, 172 KB split plus a 230 KB backend |
+| Getter without arguments | 39 ns | 21 ns |
+| Function of two strings | 92 to 97 ns | 92 ns |
+| Small mesh, there and back | 7.0 to 7.1 µs | 7.8 to 8.2 µs |
+| 1,000 ragged polygons, there and back | 155 µs | 672 µs |
+| Getter from 1 / 4 / 8 threads, no GIL (million calls a second) | 15 / 5 / 7 | 51 / 190 / 167 |
+| Small mesh from 1 / 4 / 8 threads, no GIL (thousand calls a second) | 126 / 114 / 126 | 117 / 208 / 187 |
+
+Array behaviour matched in every case tried: rank-0 scalars, empty, boolean, big-endian, Fortran-ordered, strided, string and ragged arrays, regions, writable owned arrays that outlive their mesh, and exceptions. The ragged case is slower because `nb::ndarray` goes through DLPack for each row, where pybind11 reads the NumPy struct; a port would have to read that struct itself.
+
+**What it would save.** Little of the download. All 13 units together are 3.6 MB of the 41 MB extension of a monolithic build; the rest is the core, which no binding library touches, so nanobind would remove 1 to 2 MB. The import time is the core's and NumPy's. The number of wheels is the larger gain: a release builds one per Python version, seven per platform; a linked stable-ABI build needs four (3.11, 3.12 and later, and one for each free-threaded version, since only split mode can target `abi3t`), and split mode three. Split mode adds a run-time dependency without an upper bound, which had no wheel for free-threaded 3.14 or for musl when this was written, and meshio++ ships both.
+
+**`NB_DOMAIN` does not matter here.** The add-on wheels register a C++ provider when they are imported and expose no Python class, so no bound type crosses from one wheel to another; the C++ types meet in the shared core. A domain would only serve to isolate meshio++ from other nanobind extensions.
+
+**What the wheels do carry too much of.** Counting wheels led to opening one: a wheel is a zip that stores no symbolic links, so `libmeshioplusplus_core_meshio.so`, `.so.51` and `.so.23.1.1` were three full copies, 40 of the 65.6 MB of each Linux wheel of v23.1.1 and 27.5 of the 46.3 MB of the macOS arm64 one. From v24.0.0 the wheels carry one unversioned file ([the ABI check](./abi.md) does not depend on its name). The second finding is queued as roadmap 4.26: the five add-on modules only register a provider, so they can use Python's limited API without any binding library and need one wheel per platform instead of one per Python version.
+
+**Decision: stay on pybind11.** Porting about 31 classes and every array helper would leave size and import time as they are and make mesh crossings slightly slower, in exchange for fewer wheels and faster tiny calls without the GIL. Reopen it when split mode has backend wheels for every platform meshio++ ships, when free-threaded 3.14 is dropped (two wheels per platform would then do), or when a user's free-threaded program is limited by the crossing rather than by the operation behind it.

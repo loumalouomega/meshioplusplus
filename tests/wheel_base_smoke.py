@@ -55,6 +55,23 @@ plane = [((0.3, 0.0, 0.0), (1.0, 0.0, 0.0))]
 _, report = mp.cut_level_set(mp.box((2, 2, 2)), planes=plane, return_report=True)
 assert abs(report["measure"] - 0.3) < 1e-12, report
 
+# A wheel stores no symbolic links: a versioned library would be packed once per
+# name, which cost 40 MB in every Linux and macOS wheel up to v23.1.1.
+_lib_dir = os.path.join(os.path.dirname(mp.__file__), "lib")
+_cores = [
+    f
+    for f in os.listdir(_lib_dir)
+    if "meshioplusplus_core" in f and (".so" in f or f.endswith((".dylib", ".dll")))
+]
+assert len(_cores) == 1, f"the wheel carries the core more than once: {_cores}"
+
+# The include directory of the wheel's pkg-config file, relative to its own place.
+_pc = os.path.join(_lib_dir, "pkgconfig", "meshioplusplus-cxx.pc")
+with open(_pc, encoding="utf-8") as _f:
+    _include = re.search(r"^includedir=\$\{prefix\}/(.*)$", _f.read(), re.M).group(1)
+_header = os.path.join(_lib_dir, "..", _include.strip(), "meshioplusplus", "mesh.hpp")
+assert os.path.isfile(_header), f"{_pc} names a missing include directory"
+
 # --- the permissive libraries (roadmap 4.7.2): Linux and macOS wheels ------------
 # Windows keeps HDF5, netCDF and the codecs on h5py, netCDF4 and the stdlib.
 if sys.platform != "win32":

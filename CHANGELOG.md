@@ -174,6 +174,8 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Fixed: MFEM attribute sets held cells of other regions.** Cells of no region were given attribute 1 even where a region had it, and overlapping regions shared their attributes, so a set came back with cells it never had. The cells common to several regions now have an attribute of their own.
 - The MFEM writer takes the fixed Lagrange cell types beyond order 2 (`triangle10`, `quad16`, `tetra20`, `hexahedron64`, ...), which `convert_cells` makes at `order=3` and above.
 - **Fixed:** the Python MDPA writer dropped `cell_data` in the library's own layout, one array per block, and with it its preserved ids and property ids.
+- **Fixed: smaller Linux and macOS wheels.** They carried the core library three times, once per versioned name, because a wheel stores no symbolic links: 40 of the 65.6 MB of a v23.1.1 Linux wheel. They now hold one file, `libmeshioplusplus_core_meshio.so` (`.dylib`), without a version in its name; `find_package` and pkg-config find it as before, and the ABI check does not depend on the name. The pkg-config file of a wheel named an include directory that does not exist, which is fixed too.
+- **Decided: the Python bindings stay on pybind11.** One binding unit was ported to nanobind and measured ([findings](doc/spikes.md#nanobind-formerly-roadmap-4-17), roadmap 4.17).
 
 ## v23.1.1 (2026-12-27)
 

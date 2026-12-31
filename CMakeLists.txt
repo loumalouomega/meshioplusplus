@@ -1941,6 +1941,13 @@ function(meshioplusplus_add_core_variant backend)
     target_link_options(${_lib} PRIVATE "LINKER:--exclude-libs,${_mio_hidden_archives}")
   endif()
   if(MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
+    # One unversioned file. A wheel is a zip that stores no symbolic links, so
+    # the .so, .so.<abi> and .so.<version> of a versioned library each become a
+    # full copy: 40 MB of every Linux wheel up to v23.1.1. The ABI stays
+    # enforced without the SONAME, by the abi_version_is_<N> symbol every
+    # consumer refers to (detail/abi_version_check.hpp) and by the add-ons' pin.
+    set_property(TARGET ${_lib} PROPERTY VERSION)
+    set_property(TARGET ${_lib} PROPERTY SOVERSION)
     set_target_properties(${_lib} PROPERTIES
       CXX_VISIBILITY_PRESET default C_VISIBILITY_PRESET default
       VISIBILITY_INLINES_HIDDEN OFF
@@ -2437,6 +2444,12 @@ if(MESHIOPLUSPLUS_INSTALL_CPP AND _mio_default_backend_lc)
   set(MIO_CXX_PC_CFLAGS_EXTRA "")
   if(MESHIOPLUSPLUS_NO_STD_SPAN)
     string(APPEND MIO_CXX_PC_CFLAGS_EXTRA " -DMESHIOPLUSPLUS_NO_STD_SPAN")
+  endif()
+  # The .pc file's prefix is two directories above it: in a wheel that is the
+  # package directory, which CMAKE_INSTALL_INCLUDEDIR names once more.
+  set(MIO_CXX_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+  if(MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
+    set(MIO_CXX_PC_INCLUDEDIR include)
   endif()
   configure_file(cmake/meshioplusplus-cxx.pc.in
                  ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplus-cxx.pc @ONLY)

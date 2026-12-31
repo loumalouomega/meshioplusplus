@@ -114,7 +114,7 @@ Same-toolchain is a **precondition**, not something meshio++ can check. A consum
 It reaches consumers three ways:
 
 1. **The CMake package** — `MESHIOPLUSPLUS_ABI_VERSION` is set by `meshioplusplusConfig.cmake` beside the existing `MESHIOPLUSPLUS_MESH_BACKEND` / `MESHIOPLUSPLUS_WITH_*` introspection.
-2. **`SOVERSION`** — the C++ variants install as `libmeshioplusplus_core_<backend>.so.<abi>`, so the *dynamic linker* refuses to load an incompatible library into an already-linked binary, with no cooperation from anyone's build system. (The C library keeps `SOVERSION 0`; its contract is unchanged.)
+2. **`SOVERSION`** — the C++ variants install as `libmeshioplusplus_core_<backend>.so.<abi>`, so the *dynamic linker* refuses to load an incompatible library into an already-linked binary, with no cooperation from anyone's build system. (The C library keeps `SOVERSION 0`; its contract is unchanged.) The Python wheels are the exception: a wheel stores no symbolic links, so theirs is one unversioned file, and the first check and the add-ons' exact version pin guard it.
 3. **A link-time sentinel** — see below.
 
 ## The guard: a mismatch fails at link time
