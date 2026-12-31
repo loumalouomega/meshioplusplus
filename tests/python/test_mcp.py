@@ -2856,6 +2856,10 @@ _NOT_TOOLS = {
     # An in-memory handoff to a live Blender datablock: there is no
     # path-in/path-out form, and `convert` already covers the file case.
     "to_blender",
+    "to_open3d",
+    "from_open3d",
+    "to_dolfinx",
+    "from_dolfinx",
     "from_blender",
     "has_blender",
     "to_arrow",

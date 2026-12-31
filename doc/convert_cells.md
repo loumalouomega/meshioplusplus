@@ -46,10 +46,9 @@ Type mappings:
 
 All three modes are **idempotent on cells they do not apply to** — a linear block passes through `linearize` unchanged, an already-simplex block through `simplexify`, an already-quadratic block through `elevate` — so they are safe on a mixed-order mesh. Under `simplexify`, higher-order input is linearized first.
 
-Two constructs raise rather than guess:
+`elevate` with `order=2, full=True` gives the full-Lagrange types (`quad9`, `hexahedron27`, `wedge18`), and `order=3` and up gives the higher families; `reduce` goes the other way. Order-2 cells are in meshio++'s own node order (VTK's), order 3 and up in gmsh's. `pyramid` and the serendipity types have no such elevation: they pass through with a warning. These two need the compiled core; without it they raise `NotImplementedError`.
 
-- a **polyhedron** block under `simplexify` (a 2-level ragged block has no simplex template);
-- the **full-Lagrange** targets `quad9`/`hexahedron27` under `elevate` — they need face- and body-centre nodes, which this version deliberately does not produce.
+One construct raises rather than guesses: a **polyhedron** block under `simplexify` (a 2-level ragged block has no simplex template).
 
 ## What changes
 

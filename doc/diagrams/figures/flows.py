@@ -461,8 +461,8 @@ def interop_layers():
         c.arrow(px[src] + 98, 184, x + 68, 238, stroke=colour, sw=1.2)
     for k, (name, note) in enumerate(
         [
-            ("Open3D", "copying API, ~400 MB wheel"),
-            ("DOLFINx", "one cell type, MPI, basix order"),
+            ("Open3D", "surface, points or tetrahedra"),
+            ("DOLFINx", "regions as tags, data as functions"),
         ]
     ):
         c.box(
@@ -471,16 +471,15 @@ def interop_layers():
             166,
             40,
             name,
-            color=P.MUTED,
+            color=P.FORMATS,
             sub=note,
             size=P.SIZE_SMALL,
             sub_size=8.5,
-            dash="4 3",
         )
     c.label(
         384,
         346,
-        "Phase 2 stubs: they raise NotImplementedError by name; the constraints are recorded on the page",
+        "to_open3d (tensor classes, shared buffers) and to_dolfinx (one cell type, basix node order, MPI)",
         anchor="start",
     )
     c.text(
@@ -1101,7 +1100,6 @@ def roadmap_map():
         (
             "§4 interop and apps",
             [
-                ("4.3 Open3D · DOLFINx", "S"),
                 ("4.16 solver adapters (design first)", "L"),
                 ("4.20 Arrow C Data", "M"),
                 ("4.21 multiscale graph", "M"),

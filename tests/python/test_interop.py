@@ -478,18 +478,10 @@ def test_predicates_are_booleans():
         _interop.has_arrow,
         _interop.has_pandas,
         _interop.has_polars,
-        _interop.has_open3d,
-        _interop.has_dolfinx,
+        meshioplusplus.has_open3d,
+        meshioplusplus.has_dolfinx,
     ):
         assert isinstance(predicate(), bool)
-
-
-def test_phase_two_targets_are_not_implemented():
-    assert _interop.has_open3d() is False
-    assert _interop.has_dolfinx() is False
-    for fn in (_interop.to_open3d, _interop.to_dolfinx):
-        with pytest.raises(NotImplementedError, match="Phase 2"):
-            fn(_triangle_mesh())
 
 
 def test_public_api_is_exported():
@@ -498,6 +490,10 @@ def test_public_api_is_exported():
         "from_pyvista",
         "to_trimesh",
         "from_trimesh",
+        "to_open3d",
+        "from_open3d",
+        "to_dolfinx",
+        "from_dolfinx",
         "to_arrow",
         "from_arrow",
         "write_parquet",

@@ -357,7 +357,14 @@ def _elevate_py(mesh, record_parent_ids):
     return out, np.arange(n, dtype=np.int64), cell_maps
 
 
-def _convert_cells_py(mesh, mode, record_parent_ids):
+def _convert_cells_py(mesh, mode, record_parent_ids, order=2, full=False):
+    if mode == "reduce" or (mode == "elevate" and (order != 2 or full)):
+        # Never a plain order-2 elevation in place of what was asked.
+        raise NotImplementedError(
+            f"meshio++: convert_cells: {mode!r} with order={order}, full={full} needs "
+            "the compiled core; numpy alone elevates to order 2 without face and "
+            "body nodes"
+        )
     if mode == "linearize":
         return _linearize_py(mesh, record_parent_ids)
     if mode == "simplexify":
@@ -430,7 +437,9 @@ def convert_cells(
         out = None
     used_cpp = out is not None
     if out is None:
-        out, point_map, cell_maps = _convert_cells_py(mesh, mode, record_parent_ids)
+        out, point_map, cell_maps = _convert_cells_py(
+            mesh, mode, record_parent_ids, int(order), bool(full)
+        )
 
     # The C++ core carries named regions across itself (and therefore
     # `point_sets`/`cell_sets`, which are views over them), so remapping again

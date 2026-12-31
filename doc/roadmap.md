@@ -404,14 +404,6 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 
 Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#41-registration-and-distribution).
 
-### 4.3 Interop phase 2: Open3D and DOLFINx **S**
-
-- **State today.** `src/python/meshioplusplus/_interop.py`: `to_open3d` (lines 1662–1668) and `to_dolfinx` (1671–1678) call `_phase_two`, which raises `NotImplementedError`; neither is in `__all__`; `has_open3d` and `has_dolfinx` (1025–1032) return a hard-coded `False`.
-- **Steps.**
-  - **4.3.1 Open3D.** `to_open3d(mesh, kind="auto")` from `_to_triangles_payload` to `o3d.geometry.TriangleMesh` (or `PointCloud` for a vertex-only mesh, `TetraMesh` through a new `_to_tetra_payload`), using the tensor API (`o3d.t.geometry`, which takes numpy without the `Vector3dVector` copy the stub's message cites) where present; `from_open3d`; colours and normals as point data.
-  - **4.3.2 DOLFINx.** `to_dolfinx(mesh, comm=MPI.COMM_SELF)`: one cell type only (refuse a mixed mesh by name), the coordinate element from `basix.ufl.element("Lagrange", cell, degree, shape=(gdim,))`, connectivity permuted from VTK to DOLFINx order with `dolfinx.io.utils.cell_perm_vtk`, `dolfinx.mesh.create_mesh`; cell regions to `meshtags`.
-- **Done when.** `test_phase_two_targets_are_not_implemented` (line 481) is deleted because both are. ([Details →](./roadmap_details/04_ecosystem_reach.md#43-interop-phase-2-open3d-and-dolfinx))
-
 ### 4.4 A CLI chatbot **S–M**
 
 - **State today.** `TOOL_REGISTRY` (`src/python/meshioplusplus/mcp/_tools.py` line 7665) maps 203 names to `{"fn", "wraps", "gated"}` with no schemas; `call_tool(name, kwargs)` (8517) dispatches and `guard` (8507) turns exceptions into `{"error", "error_type"}`; the sandbox is `_resolve` (325–349) under `_ROOT` (`set_root`, 269); results pass `_sanitize`/`_json_safe` (352–391).
@@ -471,7 +463,7 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 
 ### 4.16 Solver adapters beyond DOLFINx **L, design pass first** {#solver-adapters}
 
-- **State today.** Open3D and DOLFINx are 4.3; scikit-fem and xarray have landed ([interop](./interop.md)); deal.II is a [non-goal](#format-reach) (it reads and writes formats meshio++ reads).
+- **State today.** Open3D, DOLFINx, scikit-fem and xarray have landed ([interop](./interop.md)); deal.II is a [non-goal](#format-reach) (it reads and writes formats meshio++ reads).
 - **Steps.**
   - **PETSc DMPlex (`to_petsc_dmplex` / `from_petsc_dmplex`)**: pure payload `_to_dmplex_payload` permuting VTK hexahedron/prism/tet corner ordering into PETSc's…
   - **4.16.1 PETSc DMPlex first.** `to_petsc_dmplex` and `from_petsc_dmplex` in `_interop.py` with the corner-ordering permutation tested as a pure payload function, then the gated…
@@ -579,7 +571,7 @@ Full context, code anchors, and probes: [13_manim.md](./roadmap_details/13_manim
 - **State today.** Nothing of the manim work exists: there is no `example/manim/`, no `doc/manim.md`, no `manim` extra in `pyproject.toml` and no `to_manim` in `_interop.py`.
 - **Steps.**
   - **13.1.1 Which manim.** ManimCommunity, because it is what `pip install manim` installs, it is documented, and its Cairo renderer works headless.
-  - **13.1.2 Where each piece lives.** The payload and `to_manim` in meshio++ (`_interop.py`, Python-only, lazy, in the pattern of 4.3), because they are mesh code and the payload tests with no manim installed; `to_manim` returns a plain `manim.VGroup` of `Polygon`s, so the library defines no manim subclass and pins no private manim API.
+  - **13.1.2 Where each piece lives.** The payload and `to_manim` in meshio++ (a module beside `_interop.py`, Python-only, lazy, in the pattern of `_open3d.py`), because they are mesh code and the payload tests with no manim installed; `to_manim` returns a plain `manim.VGroup` of `Polygon`s, so the library defines no manim subclass and pins no private manim API.
   - **13.1.3 Installation.** `pip install "meshioplusplus[manim]"`, a new extra left out of `all` as the other interop-sized extras are (the rule is in the comments of `pyproject.toml` lines 67 to 140), and the hint of `_require` (`_interop.py` line 1035) names it.
   - **13.1.4 Where videos live.** Never in git, and not in LFS (a re-render replaces every byte).
   - **13.1.5 Sound and language.** Recommended for v1: no voice, on-screen captions in English drawn by the scene and a WebVTT file generated from the same strings, so a translation is a string table and not a re-render of the picture.
@@ -740,7 +732,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), and IDE pipeline schema registration (4.25).
+7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then solver adapters (4.16), the Jupyter widget (4.12), and IDE pipeline schema registration (4.25).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes on a `master` scan (7.1), make the quality and duplication gates required (7.4), and complete the per-reader resource-limit table and decompression-ratio guards (12.4).
 10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
@@ -757,7 +749,6 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
 4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
-4.3 DOLFINx ──► 4.16 solver adapters
 13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
 14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
 4.1.8 container image ──► 14.4.5 (the reviewer's container)

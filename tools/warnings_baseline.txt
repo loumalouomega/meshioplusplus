@@ -272,6 +272,7 @@ src/cpp/src/operations/check_conformity.cpp	push_warning	the mesh has no 2-D or 
 src/cpp/src/operations/check_tetrahedra.cpp	push_warning	the mesh has no tetrahedra; nothing was examined
 src/cpp/src/operations/clip.cpp	push_warning	the cap's triangulation added points; not capped
 src/cpp/src/operations/conservative_interpolate.cpp	log::warn	meshio++: conservative_interpolate
+src/cpp/src/operations/convert_cells.cpp	log::warn	convert_cells: '
 src/cpp/src/operations/convert_cells.cpp	log::warn	convert_cells: cell block '
 src/cpp/src/operations/data_average.cpp	log::warn	data_average: cell measure unavailable for some cells (ragged or
 src/cpp/src/operations/data_condition.cpp	log::warn	data_condition: '

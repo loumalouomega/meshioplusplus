@@ -2882,6 +2882,42 @@ jobs:
         run: xvfb-run -a python -m pytest tests/python/test_paraview_plugin.py tests/python/test_pvd_paraview.py tests/python/test_paraview_payload.py tests/python/test_paraview_plugin_algorithms.py tests/python/test_lagrange_gmsh_order.py -v
 
   # --------------------------------------------------------------------------
+  # The DOLFINx and Open3D bridges (roadmap 4.3). DOLFINx is not on PyPI, so the
+  # environment is conda-forge's; Open3D's CPU wheel goes on top of it. Both
+  # modules are pure Python, but their tests run operations that need the core.
+  # The REQUIRE step fails the job if either library is missing, which the tests
+  # would skip on.
+  # --------------------------------------------------------------------------
+  dolfinx-open3d:
+    name: DOLFINx and Open3D bridges
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: fem
+          create-args: >-
+            -c conda-forge python=3.12 fenics-dolfinx cxx-compiler cmake ninja pybind11 scikit-build-core numpy rich pytest pip
+      - name: Build meshio++ and install Open3D
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+        run: |
+          python -m pip install --no-build-isolation .
+          python -m pip install open3d-cpu
+      - name: Both libraries are here
+        run: python -c "import dolfinx, open3d; print(dolfinx.__version__, open3d.__version__)"
+      - name: Bridge tests, on one rank and two
+        run: python -m pytest tests/python/test_dolfinx.py tests/python/test_open3d.py -v
+
+  # --------------------------------------------------------------------------
   # The Conduit Mesh Blueprint adapter (roadmap 10.1) against LLNL Conduit
   # itself: Conduit's Python module is not on PyPI, so it comes from
   # conda-forge. to_conduit/from_conduit are pure Python, so the source tree is

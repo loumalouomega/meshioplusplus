@@ -76,6 +76,9 @@ gui = ["meshioplusplus-gui==23.1.1"]
 # and the interop extras stand apart.
 pyvista = ["pyvista>=0.44"]
 trimesh = ["trimesh>=4.0"]
+# Not in `interop`: the Linux wheel bundles CUDA at 400 MB (open3d-cpu, a quarter
+# of it, does as well). DOLFINx has no extra because it is not on PyPI.
+open3d = ["open3d>=0.18"]
 arrow = ["pyarrow>=14"]
 # The pure payload layer works without pandas; only the frame entry points
 # need the extra.

@@ -180,6 +180,43 @@ def test_elevate_full_lagrange_target_raises():
         convert_cells(mesh, mode="elevate")
 
 
+@pytest.mark.parametrize(
+    "cell_type", ["triangle", "quad", "tetra", "hexahedron", "wedge"]
+)
+def test_full_elevation_is_in_the_same_order_as_the_plain_one(cell_type):
+    """tetra10, hexahedron27 and wedge18 came out in gmsh's node order."""
+    pytest.importorskip("meshioplusplus._core")
+    mesh = meshioplusplus.reference_cells([cell_type])
+    plain, full = convert_cells(mesh, "elevate"), convert_cells(
+        mesh, "elevate", full=True
+    )
+    a = plain.points[plain.cells[0].data[0]]
+    b = full.points[full.cells[0].data[0]]
+    np.testing.assert_allclose(b[: len(a)], a, atol=1e-15)
+    # ...and is read in that order: a quadratic survives the way up and down.
+    full.point_data["f"] = (full.points @ [1.0, -2.0, 0.5]) ** 2
+    up = convert_cells(full, "elevate", order=3)
+    np.testing.assert_allclose(
+        up.point_data["f"], (up.points @ [1.0, -2.0, 0.5]) ** 2, atol=1e-13
+    )
+    down = convert_cells(up, "reduce", order=2)
+    np.testing.assert_allclose(down.points[down.cells[0].data[0]], b, atol=1e-15)
+
+
+def test_the_numpy_twin_refuses_what_it_cannot_do():
+    """It elevated to plain order 2 whatever was asked."""
+    from meshioplusplus._convert_cells import _convert_cells_py
+
+    mesh = meshioplusplus.reference_cells(["hexahedron"])
+    for mode, order, full in (
+        ("elevate", 3, False),
+        ("elevate", 2, True),
+        ("reduce", 1, False),
+    ):
+        with pytest.raises(NotImplementedError, match="compiled core"):
+            _convert_cells_py(mesh, mode, False, order, full)
+
+
 # --------------------------------------------------------------------------- #
 # round-trip identities                                                        #
 # --------------------------------------------------------------------------- #

@@ -45,6 +45,7 @@
 #include "meshioplusplus/detail/region_remap.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_subdivision.hpp"
+#include "meshioplusplus/detail/node_order.hpp"
 #include "meshioplusplus/detail/polyhedron.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -1112,8 +1113,20 @@ std::string ccells_target_lagrange_type(lagrange::Shape s, int q, bool& rUseVtkO
     return "";
 }
 
-std::vector<std::array<int, 3>> ccells_lattice_ijk(lagrange::Shape s, int p, bool vtk_order) {
-    return vtk_order ? lagrange::vtk_lattice(s, p) : lagrange::gmsh_lattice(s, p);
+// The lattice node of each slot of `rType`. A named type of order 3 and up is in
+// gmsh's order (doc/mesh_data_model.md); order 2 is in meshio++'s own, VTK's.
+std::vector<std::array<int, 3>> ccells_lattice_ijk(const std::string& rType, lagrange::Shape s,
+                                                   int p, bool vtk_order) {
+    if (vtk_order)
+        return lagrange::vtk_lattice(s, p);
+    const auto gmsh = lagrange::gmsh_lattice(s, p);
+    const detail::NodeOrder* order = p == 2 ? detail::node_order("gmsh", rType) : nullptr;
+    if (order == nullptr)
+        return gmsh;
+    std::vector<std::array<int, 3>> out(gmsh.size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = gmsh[static_cast<std::size_t>(order->mToMeshio[i])];
+    return out;
 }
 
 std::vector<std::array<double, 3>> ccells_ijk_to_coords(const std::vector<std::array<int, 3>>& rIjk,
@@ -1265,6 +1278,11 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
         const bool should_convert = known && ((Elevate && meta.mOrder < TargetOrder) ||
                                               (!Elevate && meta.mOrder > TargetOrder));
 
+        if (Elevate && !known && cell_type_dimension(cell_type_from_name(btype)) >= 2)
+            log::warn(
+                "convert_cells: '{}' cells have no Lagrange elevation and keep their nodes: the "
+                "mesh does not conform where they meet elevated ones",
+                btype);
         if (!should_convert) {
             NDArray conn = NDArray::Uninit(DType::Int64, {ncells, src_nn});
             auto* dst = conn.As<std::int64_t>();
@@ -1279,8 +1297,8 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
 
         bool dst_vtk = false;
         const std::string dst_type = ccells_target_lagrange_type(meta.mShape, TargetOrder, dst_vtk);
-        const auto src_ijk = ccells_lattice_ijk(meta.mShape, meta.mOrder, meta.mIsVtkOrder);
-        const auto dst_ijk = ccells_lattice_ijk(meta.mShape, TargetOrder, dst_vtk);
+        const auto src_ijk = ccells_lattice_ijk(btype, meta.mShape, meta.mOrder, meta.mIsVtkOrder);
+        const auto dst_ijk = ccells_lattice_ijk(dst_type, meta.mShape, TargetOrder, dst_vtk);
         const auto src_coords = ccells_ijk_to_coords(src_ijk, meta.mOrder);
         const auto dst_coords = ccells_ijk_to_coords(dst_ijk, TargetOrder);
         const std::vector<double> interp =

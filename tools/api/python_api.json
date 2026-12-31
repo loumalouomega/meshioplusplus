@@ -7504,6 +7504,37 @@
     ]
    }
   },
+  "from_dolfinx": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obj"
+     },
+     {
+      "default": "()",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "functions"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cell_tags"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "facet_tags"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "names"
+     }
+    ]
+   }
+  },
   "from_grid": {
    "kind": "function",
    "signature": {
@@ -7511,6 +7542,17 @@
      {
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "grid_array"
+     }
+    ]
+   }
+  },
+  "from_open3d": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "geometry"
      }
     ]
    }
@@ -14719,6 +14761,32 @@
     ]
    }
   },
+  "to_dolfinx": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "comm"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "gdim"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
   "to_grid": {
    "kind": "function",
    "signature": {
@@ -14752,6 +14820,27 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "int32"
+     }
+    ]
+   }
+  },
+  "to_open3d": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "'auto'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "kind"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "zero_copy_only"
      }
     ]
    }

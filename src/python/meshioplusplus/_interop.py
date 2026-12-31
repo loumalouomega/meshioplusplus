@@ -695,7 +695,9 @@ def _triangulate(mesh, notes, ops):
     return mesh
 
 
-def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayload:
+def _to_triangles_payload(
+    mesh, zero_copy_only: bool = False, op: str = "to_trimesh", target: str = "trimesh"
+) -> TrianglesPayload:
     """Map a mesh onto vertices + triangle faces.
 
     Pure: imports no third-party library and does not modify ``mesh``. It does
@@ -725,8 +727,8 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
         notes.append(f"non-triangle cell blocks were dropped: {', '.join(other)}")
     if not kept:
         raise ValueError(
-            "meshio++: to_trimesh: the mesh has no triangles after "
-            f"{' -> '.join(ops) if ops else 'no conversion'}; trimesh holds triangles only"
+            f"meshio++: {op}: the mesh has no triangles after "
+            f"{' -> '.join(ops) if ops else 'no conversion'}; {target} holds triangles only"
         )
 
     face_parts, global_parts = [], []
@@ -745,7 +747,7 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
         faces = face_parts[0]
         shared["faces"] = True
     elif len(face_parts) == 1:
-        _copy_note("to_trimesh", "faces", face_reason, notes, shared, zero_copy_only)
+        _copy_note(op, "faces", face_reason, notes, shared, zero_copy_only)
         faces = face_parts[0]
     else:
         _derived_note(
@@ -764,11 +766,11 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
         shared["vertices"] = True
     else:
         reason = (
-            f"points are {dim}D and trimesh needs 3 columns"
+            f"points are {dim}D and {target} needs 3 columns"
             if dim != 3
             else f"dtype {pts.dtype} is not float64"
         )
-        _copy_note("to_trimesh", "vertices", reason, notes, shared, zero_copy_only)
+        _copy_note(op, "vertices", reason, notes, shared, zero_copy_only)
         vertices = np.zeros((n, 3), dtype=np.float64)
         keep = min(dim, 3)
         vertices[:, :keep] = pts[:, :keep]
@@ -776,7 +778,7 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
     vertex_data = {}
     for name in sorted(tri.point_data):
         got = _prepare_data_array(
-            "to_trimesh",
+            op,
             f"point_data:{name}",
             tri.point_data[name],
             notes,
@@ -798,9 +800,7 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
             shared[label] = False
             face_data[name] = np.ascontiguousarray(flat)
             continue
-        got = _prepare_data_array(
-            "to_trimesh", label, flat, notes, shared, zero_copy_only
-        )
+        got = _prepare_data_array(op, label, flat, notes, shared, zero_copy_only)
         if got is not None:
             face_data[name] = got
 
@@ -1020,16 +1020,6 @@ def has_pandas() -> bool:
 def has_polars() -> bool:
     """Whether polars is installed (``pip install meshioplusplus[polars]``)."""
     return _importable("polars")
-
-
-def has_open3d() -> bool:
-    """Always ``False``: the Open3D bridge is Phase 2. See ``doc/interop.md``."""
-    return False
-
-
-def has_dolfinx() -> bool:
-    """Always ``False``: the DOLFINx bridge is Phase 2. See ``doc/interop.md``."""
-    return False
 
 
 def _require(module: str, extra: str, op: str):
@@ -1647,35 +1637,6 @@ def to_polars(mesh, location: str = "point"):
             series.append(pl.Series(column.name, column.values))
     _emit("to_polars", payload.notes)
     return pl.DataFrame(series)
-
-
-# --------------------------------------------------------------------------- #
-# Phase 2                                                                     #
-# --------------------------------------------------------------------------- #
-def _phase_two(name: str, reason: str):
-    raise NotImplementedError(
-        f"meshio++: {name} is Phase 2 and not implemented yet: {reason}. "
-        "See doc/interop.md."
-    )
-
-
-def to_open3d(mesh, zero_copy_only: bool = False):
-    """Phase 2. See ``doc/interop.md`` for the design and its constraints."""
-    _phase_two(
-        "to_open3d",
-        "Open3D's Vector3dVector typically copies, so the zero-copy contract "
-        "differs per structure, and the wheel is ~400 MB",
-    )
-
-
-def to_dolfinx(mesh, **kwargs):
-    """Phase 2. See ``doc/interop.md`` for the design and its constraints."""
-    _phase_two(
-        "to_dolfinx",
-        "DOLFINx needs a single-cell-type mesh, a ufl/basix domain, an MPI "
-        "communicator and a VTK->basix node-ordering permutation, and is "
-        "conda/apt-only so it can never be a pip extra",
-    )
 
 
 # --------------------------------------------------------------------------- #

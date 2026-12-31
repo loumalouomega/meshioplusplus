@@ -10,7 +10,7 @@ grid = mio.to_pyvista(mesh)          # a pyvista.UnstructuredGrid, buffers share
 grid.plot(scalars="T")
 ```
 
-Five targets ship today: **PyVista**, **trimesh**, **Apache Arrow / Parquet**, **pandas** and **polars**. Open3D and DOLFINx are [Phase 2](#phase-2-open3d-and-dolfinx). The same story continues on the [GPU handoff page](./gpu) — DLPack export and CuPy transfer — and the [ML data handling page](./ml) — graphs, feature matrices, dataset export and PyTorch/JAX tensors — both built on this module's payload conventions.
+The targets are **PyVista**, **trimesh**, [**Open3D**](#open3d), [**DOLFINx**](#dolfinx), **Apache Arrow / Parquet**, **pandas**, **polars** and [**Conduit**](#conduit-mesh-blueprint). The same story continues on the [GPU handoff page](./gpu) — DLPack export and CuPy transfer — and the [ML data handling page](./ml) — graphs, feature matrices, dataset export and PyTorch/JAX tensors — both built on this module's payload conventions.
 
 Nothing here is part of the C++ core, which stays dependency-free. This is pure Python over the numpy the readers already return: no format is added, no binding is touched, and every third-party import is lazy.
 
@@ -23,7 +23,9 @@ Nothing here is part of the C++ core, which stays dependency-free. This is pure 
 | `meshioplusplus[arrow]` | [pyarrow](https://arrow.apache.org/) (Apache-2.0) | `to_arrow` / `write_parquet` / … |
 | `meshioplusplus[pandas]` | [pandas](https://pandas.pydata.org/) (BSD-3-Clause) | `to_pandas` |
 | `meshioplusplus[polars]` | [polars](https://pola.rs/) (MIT) | `to_polars` |
-| `meshioplusplus[interop]` | all five | everything on this page |
+| `meshioplusplus[open3d]` | [Open3D](https://www.open3d.org/) (MIT) | `to_open3d` / `from_open3d` |
+| `meshioplusplus[interop]` | all but Open3D | everything else on this page |
+| — (conda-forge or apt) | [DOLFINx](https://github.com/FEniCS/dolfinx) (LGPL-3.0-or-later) | `to_dolfinx` / `from_dolfinx` |
 
 These are **not** in `meshioplusplus[all]`. `[all]` means "the optional dependencies the *formats* need" — h5py and netCDF4 — and quietly adding a PyVista-sized dependency there would surprise anyone who installs it to read an XDMF file. `[viewer]`, `[kahip]` and `[codecs]` stand apart for the same reason.
 
@@ -306,10 +308,59 @@ meshioplusplus::Mesh back = meshioplusplus::from_blueprint(node);
 
 The writer reads the mesh through [`MeshView`](/cpp_api#views-and-user-meshes) on any backend, keeps each field's element type, and writes `float` coordinates as `float64`. The reader takes the `explicit` coordset and the `unstructured` topology of every shape the writer emits (one shape, `mixed`, `polygonal`, `polyhedral`), canonicalizing field values to Float64 or Int64 by kind; a `uniform`, `rectilinear` or `structured` coordset or topology throws `Unsupported` naming the Python reader, which expands them, and a malformed node (an out-of-range connectivity entry, a missing path) throws `ReadError`. `tests/cpp/conduit/test_conduit_blueprint.cpp` verifies every node it writes with `conduit::blueprint::mesh::verify`, round-trips each topology and reads Conduit's own `braid` examples; it is built when CMake finds Conduit (`Conduit_DIR` or `CMAKE_PREFIX_PATH`), and the `conduit` CI job builds and runs it on the NATIVE backend against conda-forge's Conduit.
 
-## Phase 2: Open3D and DOLFINx
+## Open3D
 
-`has_open3d()` and `has_dolfinx()` return `False`, and `to_open3d` / `to_dolfinx` raise `NotImplementedError` naming the phase. Both slot into the same pure-payload seam; the constraints are recorded here so the design does not have to be rediscovered.
+```python
+surface = mio.to_open3d(mesh)                  # open3d.t.geometry.TriangleMesh
+cloud = mio.to_open3d(mesh, kind="points")     # open3d.t.geometry.PointCloud
+solid = mio.to_open3d(mesh, kind="tetra")      # open3d.geometry.TetraMesh
+mesh2 = mio.from_open3d(surface)
+```
 
-**Open3D** holds a `TriangleMesh` (surface) or a `TetraMesh` (tets), so `_to_triangles_payload` covers the first and a `_to_tetra_payload` would cover the second. Two things make it unlike the targets above: `Vector3dVector` typically **copies**, so the zero-copy contract has to be stated per structure rather than globally, and the wheel is ~400 MB, which is a lot to put behind an extra people might install by reflex.
+A surface and a point set become Open3D's **tensor** classes, `open3d.t.geometry`, which take a numpy buffer as it is and hold any number of named attributes. The legacy `open3d.geometry` classes copy into their own vectors and hold one colour and one normal; `.to_legacy()` on the result gives those. `kind="auto"` is `"points"` for a mesh with no cell of dimension 2 or 3 and `"triangles"` for the rest, and a non-triangle mesh is brought to triangles by the operations [`to_trimesh`](#trimesh) uses.
 
-**DOLFINx** is the harder one. It accepts **single-cell-type meshes only**, needs a `ufl`/`basix` domain object alongside the arrays, is built around an MPI communicator rather than a process-local object, and — the actual work — requires a **node-ordering permutation** from VTK/gmsh ordering to DOLFINx/basix ordering. `dolfinx.io.gmshio`'s `cell_perm_gmsh` is the reference implementation. A `_to_dolfinx_payload` would own that permutation, keeping it testable without DOLFINx installed, exactly as the VTK payload is testable without VTK. DOLFINx is conda/apt-only, so it can never be a pip extra and its CI leg cannot be a plain `pip install`.
+| meshio++ | Open3D | Notes |
+|---|---|---|
+| `points` | `vertex.positions` / `point.positions` | shared for `float32` or `float64` `(P, 3)` |
+| triangle blocks | `triangle.indices` | shared for a single `int64` block |
+| `point_data`, `cell_data` | an attribute of the same name | shared; a cloud has no cells, so it drops `cell_data` |
+| an array called `normals` (any case) | also `normals` | three columns; Open3D's renderer and its algorithms read this name |
+| the first array with a colour's name | also `colors` | matched as [`view`](./viewer) matches it, by name |
+| `Point` / `Cell` regions | a `region:<name>` mask | tags are not kept: an Open3D attribute is an array per element |
+
+A `TetraMesh` exists in the legacy API only: it always copies, so `zero_copy_only=True` refuses it, and it holds coordinates and cells and nothing else. Volume cells that are not tetrahedra are split first. `from_open3d` takes the tensor `TriangleMesh`, `PointCloud` and `LineSet` and the legacy `TriangleMesh`, `PointCloud`, `LineSet` and `TetraMesh`; the arrays of a tensor geometry on the CPU are shared.
+
+`[open3d]` is not in `[interop]`: the wheel is 400 MB on Linux, where it bundles CUDA (`open3d-cpu`, 100 MB, is the same library without it and works as well here).
+
+## DOLFINx
+
+```python
+domain, cell_tags, facet_tags, names, functions = mio.to_dolfinx(mesh)
+inlet = facet_tags.find(names["inlet"][1])     # facets of the side region "inlet"
+T = functions["T"]                             # a dolfinx.fem.Function
+```
+
+`to_dolfinx` builds a `dolfinx.mesh.Mesh` with what FEniCSx needs beside it: the regions as `MeshTags` and the floating-point arrays as functions. DOLFINx is on conda-forge (`fenics-dolfinx`), in Debian and Ubuntu (`python3-dolfinx`) and in Docker images but **not on PyPI**, so there is no extra for it. Releases 0.9, 0.10 and 0.11 are tested.
+
+| meshio++ | DOLFINx | Notes |
+|---|---|---|
+| cells of the highest dimension | the topology | one cell type; lower-dimensional blocks give facet tags (below) and are otherwise dropped with a note |
+| `points` | the geometry | trailing columns that are all zero are dropped down to the cells' dimension; `gdim=3` keeps them |
+| `Cell` regions | `cell_tags` | |
+| `Side` regions, and `Cell` regions of boundary cells (a gmsh physical curve or surface) | `facet_tags` | |
+| `Point` regions | — | dropped with a note: a point is not an entity DOLFINx tags with the mesh |
+| `point_data` | a function in the mesh's own Lagrange space | floating-point arrays only |
+| `cell_data` | a DG0 function | floating-point arrays only; named `<name>_cell` where a point array has the name |
+
+`names` maps each region to `(dimension, tag)`. The tag is the region's own where it has one no other region of that dimension took, and the next free number otherwise. A `MeshTags` holds **one** tag per entity, so a cell or facet in two regions keeps the first and the loss is a note.
+
+Cells may be of order 1 or 2: `line`, `triangle`, `quad`, `tetra`, `hexahedron`, `wedge`, `pyramid` and their full second-order forms `line3`, `triangle6`, `quad9`, `tetra10`, `hexahedron27`, `wedge18` and `pyramid14`. The nodes are renumbered from VTK's order to basix's. A mesh of mixed cell types is refused with the types it has, and a serendipity type (`quad8`, `hexahedron20`) with the call that completes it. DOLFINx before 0.11 crashes on `wedge18`, so that pair is refused by name.
+
+In parallel, give the mesh on rank 0 and `None` elsewhere:
+
+```python
+out = mio.to_dolfinx(mesh if comm.rank == 0 else None, comm)
+piece = mio.from_dolfinx(out)                  # this rank's cells
+```
+
+`from_dolfinx` takes what `to_dolfinx` returned, or any `dolfinx.mesh.Mesh` with its `functions=`, `cell_tags=`, `facet_tags=` and `names=`. Each rank gets the cells it owns; tags without a name become the regions `cell_<tag>` and `facet_<tag>`. A function in the mesh's Lagrange space becomes `point_data` and one in DG0 `cell_data`; another space is interpolated onto the mesh's nodes.

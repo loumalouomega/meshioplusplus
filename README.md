@@ -1432,9 +1432,11 @@ mesh = meshioplusplus.read("bracket.msh")
 
 grid = meshioplusplus.to_pyvista(mesh)      # a pyvista.UnstructuredGrid
 tm = meshioplusplus.to_trimesh(mesh)        # a trimesh.Trimesh (triangles only)
+surface = meshioplusplus.to_open3d(mesh)    # an open3d.t.geometry.TriangleMesh
+fem = meshioplusplus.to_dolfinx(mesh)       # a dolfinx mesh, its tags and functions
 ```
 
-Both directions exist (`from_pyvista`, `from_trimesh`). [Which cell types survive the PyVista round trip](https://loumalouomega.github.io/meshioplusplus/interop#cell-types) is a generated, tested table. Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
+Both directions exist (`from_pyvista`, `from_trimesh`, `from_open3d`, `from_dolfinx`). [Which cell types survive the PyVista round trip](https://loumalouomega.github.io/meshioplusplus/interop#cell-types) is a generated, tested table. Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
 
 Data arrays also export to Apache Arrow and Parquet for the analytics stack, or straight to a pandas / polars frame with no Parquet detour:
 
@@ -1487,7 +1489,7 @@ t = meshioplusplus.to_torch(mesh)                     # torch tensors, adopted z
 
 A *collection* of solution outputs is catalogued by a hand-editable [dataset manifest](https://loumalouomega.github.io/meshioplusplus/datasets.html) (`DatasetManifest` — sources, train/valid/test splits, tags, groups, notes; curated in Python, by the `meshioplusplus dataset` CLI group, over MCP, or with a text editor, all against the same JSON; `dataset add --stats --resume` records each file's counts, bounds and digest from its header and resumes an interrupted run), a written file's provenance exports as W3C PROV-JSON or an RO-Crate (`provenance_to_prov`, `write_ro_crate`), and the [PhysicsNeMo adapter](https://loumalouomega.github.io/meshioplusplus/physicsnemo.html) (`meshioplusplus.physicsnemo`) trains straight off it: `graph_sample` builds the MeshGraphNet tensor set per mesh, `field_stats`/`edge_stats` stream normalization stats in PhysicsNeMo's own convention, `make_dataset` yields a PyTorch Geometric dataset and `make_reader` a Gen-2 `Reader`, and `run_training`/`predict` (also `python -m meshioplusplus.physicsnemo.train --spec`, and the dashboard's *Start training*) run the loop and write predictions back onto the mesh — for five model families (MeshGraphNet on the mesh graph; SRResNet, FNO and AFNO on [regular grids](https://loumalouomega.github.io/meshioplusplus/grids.html), the operators 2-D through a thin-axis squeeze; and DeepONet for parameters-in/field-out over each entry's `Metadata`) — with worked, GPU-executed end-to-end examples in [`example/physicsnemo/`](example/physicsnemo/).
 
-See [the interoperability docs](https://loumalouomega.github.io/meshioplusplus/interop.html) for the full mapping tables, the zero-copy contract, and the Open3D/DOLFINx design sketch, and [the GPU docs](https://loumalouomega.github.io/meshioplusplus/gpu.html) for the device handoff.
+See [the interoperability docs](https://loumalouomega.github.io/meshioplusplus/interop.html) for the full mapping tables, the zero-copy contract, and the Open3D and DOLFINx bridges, and [the GPU docs](https://loumalouomega.github.io/meshioplusplus/gpu.html) for the device handoff.
 
 For a **grid-shaped** model — a 3-D CNN, or a superresolution network taking a coarse grid to a fine one — the shape a mesh has to become is a dense array, and `sample_grid` is that step:
 
@@ -1927,6 +1929,8 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | [Polyscope](https://polyscope.run/) | `[viewer]`, `[all]` | the desktop viewer and `screenshot()` | MIT |
 | [PyVista](https://pyvista.org/) | `[pyvista]` / `[interop]` | `to_pyvista()` / `from_pyvista()` | BSD-3-Clause |
 | [trimesh](https://trimesh.org/) | `[trimesh]` / `[interop]` | `to_trimesh()` / `from_trimesh()` | MIT |
+| [Open3D](https://www.open3d.org/) | `[open3d]` | `to_open3d()` / `from_open3d()` | MIT |
+| [DOLFINx](https://github.com/FEniCS/dolfinx) | — (conda-forge `fenics-dolfinx`, or apt) | `to_dolfinx()` / `from_dolfinx()` | LGPL-3.0-or-later |
 | [pyarrow](https://arrow.apache.org/) | `[arrow]` / `[interop]` | the Arrow/Parquet data export | Apache-2.0 |
 | [pandas](https://pandas.pydata.org/) | `[pandas]` / `[interop]` | `to_pandas()` | BSD-3-Clause |
 | [polars](https://pola.rs/) | `[polars]` / `[interop]` | `to_polars()` | MIT |

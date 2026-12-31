@@ -167,6 +167,7 @@ if TYPE_CHECKING:
     from ._deviation import deviation, deviation_regions, exaggerate
     from ._diagnose import diagnose
     from ._diff import diff, meshes_equal
+    from ._dolfinx import from_dolfinx, has_dolfinx, to_dolfinx
     from ._eigenmodes import laplacian_eigenmodes
     from ._error import estimate_error
     from ._error_metric import error_metric
@@ -236,8 +237,6 @@ if TYPE_CHECKING:
         from_skfem,
         from_trimesh,
         has_arrow,
-        has_dolfinx,
-        has_open3d,
         has_pandas,
         has_polars,
         has_pyvista,
@@ -285,6 +284,7 @@ if TYPE_CHECKING:
     from ._octree import octree
     from ._octree_mesh import octree_mesh
     from ._offset_surface import hollow, offset_surface, thicken
+    from ._open3d import from_open3d, has_open3d, to_open3d
     from ._optimize_volume import optimize_volume
     from ._parameterize import parameterize
     from ._partition import graph_partitioner_names, partition, partition_labels
@@ -471,6 +471,12 @@ _LAZY_ATTRS = {
     "from_blender": "_blender",
     "has_blender": "_blender",
     "to_blender": "_blender",
+    "from_dolfinx": "_dolfinx",
+    "has_dolfinx": "_dolfinx",
+    "to_dolfinx": "_dolfinx",
+    "from_open3d": "_open3d",
+    "has_open3d": "_open3d",
+    "to_open3d": "_open3d",
     "adjacency": "_adjacency",
     "geodesic_distance": "_geodesic",
     "streamlines": "_streamlines",
@@ -668,8 +674,6 @@ _LAZY_ATTRS = {
     "from_trimesh": "_interop",
     "from_skfem": "_interop",
     "has_arrow": "_interop",
-    "has_dolfinx": "_interop",
-    "has_open3d": "_interop",
     "has_pandas": "_interop",
     "has_polars": "_interop",
     "has_pyvista": "_interop",
@@ -1210,6 +1214,10 @@ __all__ = [
     "to_trimesh",
     "from_trimesh",
     "to_blender",
+    "to_open3d",
+    "from_open3d",
+    "to_dolfinx",
+    "from_dolfinx",
     "from_blender",
     "has_blender",
     "to_arrow",
