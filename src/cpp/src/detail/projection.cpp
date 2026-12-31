@@ -25,8 +25,7 @@
 #include "meshioplusplus/detail/projection.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 CameraBasis camera_basis(double azimuth, double elevation, double roll) {
     constexpr double deg = 3.141592653589793 / 180.0;
@@ -144,5 +143,4 @@ ProjectedSurface project_surface(const Mesh& rMesh, double azimuth, double eleva
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

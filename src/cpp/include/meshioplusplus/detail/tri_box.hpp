@@ -58,8 +58,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace tri_box_impl {
 
@@ -155,5 +154,4 @@ inline bool tri_box_overlap(const Vec3& rCentre, const Vec3& rHalf, const Vec3& 
     return plane_box_overlap(vec3_cross(e0, e1), v0, rHalf);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

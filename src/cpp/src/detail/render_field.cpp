@@ -30,8 +30,7 @@
 #include "render_field.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 double render_scale_forward(RenderScale Scale, double Threshold, double v) {
     if (!std::isfinite(v))
@@ -151,5 +150,4 @@ bool render_triangle_contour(const double* pXyz, const double* pValue, double Le
     return n == 2;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

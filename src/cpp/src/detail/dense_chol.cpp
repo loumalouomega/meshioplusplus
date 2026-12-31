@@ -24,8 +24,7 @@
 // Project includes (private, not installed)
 #include "dense_chol.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 bool chol_factor(std::vector<double>& rA, std::size_t N) {
     for (std::size_t j = 0; j < N; ++j) {
@@ -165,5 +164,4 @@ void skyline_solve(const SkylineMatrix& rLd, double* pB) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

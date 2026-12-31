@@ -48,8 +48,7 @@
 #include <vector>
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace face_cells {
+namespace meshioplusplus::face_cells {
 
 using Face = std::vector<std::int64_t>;
 using P3 = std::vector<std::array<double, 3>>;
@@ -410,5 +409,4 @@ inline Face polygon_from_edges(const std::vector<std::array<std::int64_t, 2>>& r
     return ring;
 }
 
-}  // namespace face_cells
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::face_cells

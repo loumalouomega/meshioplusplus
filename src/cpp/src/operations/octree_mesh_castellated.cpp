@@ -37,8 +37,7 @@
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -261,5 +260,4 @@ void octree_mesh_castellated(OctreeMeshSetup& rS, const OctreeMeshOptions& rO,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

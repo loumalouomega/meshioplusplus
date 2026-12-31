@@ -40,8 +40,7 @@
 #include "meshioplusplus/detail/file_source.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The whole file at @p rPath, or `ReadError(rMessage)` when it cannot be read.
 inline FileSource open_source(const std::string& rPath, const std::string& rMessage) {
@@ -52,5 +51,4 @@ inline FileSource open_source(const std::string& rPath, const std::string& rMess
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

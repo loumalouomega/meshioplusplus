@@ -29,8 +29,7 @@
 #include "lsq_fit.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 void lsq_sym3_eigen(const double* pA, double* pW, double* pV) {
     double a[3][3];
@@ -291,5 +290,4 @@ bool lsq_circle_geometric(const std::vector<double>& rX, const std::vector<doubl
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

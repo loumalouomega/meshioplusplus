@@ -57,8 +57,7 @@
 
 #include "thread_annotations.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The signals MMG's entry points take over.
 inline constexpr int kMmgSignals[] = {SIGABRT, SIGFPE, SIGILL, SIGSEGV, SIGTERM, SIGINT};
@@ -105,5 +104,4 @@ private:
  */
 void mmg_check_index_range(std::size_t Count, bool Int64, const char* pWhat, const char* pOp);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

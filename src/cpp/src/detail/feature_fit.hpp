@@ -44,8 +44,7 @@
 // Project includes
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief The distance from a point to a fitted primitive.
@@ -446,5 +445,4 @@ JunctionPoint junction_closest(const std::vector<ClosestPoint>& rSurfaces,
                                const std::vector<NormalAt>& rNormals, const PatchVec& rStart,
                                double Scale, int MaxIterations = 50);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

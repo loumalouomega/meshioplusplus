@@ -52,8 +52,7 @@
 #include "primitive_geom.hpp"
 #include "surface_rings.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The largest RMS of a grown region, as a share of the tolerance.
 inline constexpr double kPrimitiveGrowExactShare = 0.02;
@@ -185,5 +184,4 @@ PrimitiveGrowRegion primitive_grow_from_seed(const PrimitiveGrowInput& rIn, std:
 /// index), or -1 for none: `select`'s seed lookup.
 std::int64_t nearest_centroid_face(const std::vector<double>& rCentroid, const double* pPoint);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

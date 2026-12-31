@@ -64,8 +64,7 @@
 // Project includes
 #include "meshioplusplus/read_options.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Read-only whole-file access: mapped when worthwhile, copied otherwise.
@@ -163,5 +162,4 @@ private:
 #endif
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -61,8 +61,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/cell_type.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief One boundary face of a volume cell: its meshio face type and the
@@ -97,5 +96,4 @@ inline bool skin_supported(CellType Type) {
     return !cell_faces(Type).empty();
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

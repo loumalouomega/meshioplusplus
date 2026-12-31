@@ -28,8 +28,7 @@
 // Project includes
 #include "meshioplusplus/detail/node_order.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -318,5 +317,4 @@ std::vector<std::pair<std::string_view, std::string_view>> node_order_keys() {
     return keys;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

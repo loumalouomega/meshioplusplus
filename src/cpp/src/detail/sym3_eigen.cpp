@@ -25,8 +25,7 @@
 // Project includes
 #include "meshioplusplus/detail/sym3_eigen.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 double sym3_mises(const double* pT) {
     const double xx = pT[0], yy = pT[1], zz = pT[2], xy = pT[3], yz = pT[4], xz = pT[5];
@@ -130,5 +129,4 @@ void sym3_eigen(const double* pT, double* pValues, double* pVectors) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

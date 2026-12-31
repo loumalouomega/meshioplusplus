@@ -33,8 +33,7 @@
 #include "keyword_card_view.hpp"
 #include "text_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -501,5 +500,4 @@ std::string format_real_short(double Value) {
     return (neg ? "-" : "") + body;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

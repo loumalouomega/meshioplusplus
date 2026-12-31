@@ -36,8 +36,7 @@
 // System includes
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 using Expansion = std::vector<double>;
 
@@ -57,5 +56,4 @@ double exp_estimate(const Expansion& rE);
 /// The exact sign: -1, 0 or 1.
 int exp_sign(const Expansion& rE);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

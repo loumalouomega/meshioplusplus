@@ -42,8 +42,7 @@
 #include "surface_rings.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 constexpr const char* kPcPrefix = "fit_cad: ";
@@ -820,5 +819,4 @@ PrimitiveConstraintReport constrain_primitives(Mesh& rMesh, double FaceTolerance
     return report;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

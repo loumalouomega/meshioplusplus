@@ -33,8 +33,7 @@
 // Project includes
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The workers `parallel_for` runs on: 1 on SEQ.
 inline std::size_t parallel_workers() {
@@ -55,5 +54,4 @@ inline std::size_t parallel_workers() {
 #endif
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -39,8 +39,7 @@
 #include <numeric>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Quantization width per axis: 3 * 21 = 63 bits fit in a uint64 key.
 inline constexpr int sfc_bits = 21;
@@ -137,5 +136,4 @@ inline std::vector<std::int64_t> sfc_stable_argsort(const std::vector<std::uint6
     return order;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

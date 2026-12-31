@@ -43,8 +43,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A whole-file compression wrapper.
 enum class Compression : std::int32_t {
@@ -112,5 +111,4 @@ private:
     std::string mPath;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

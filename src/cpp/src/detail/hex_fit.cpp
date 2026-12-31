@@ -33,8 +33,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -760,5 +759,4 @@ HexUntangleReport hex_untangle(std::vector<Vec3>& rPoints,
     return rep;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -106,8 +106,7 @@ using locale_t = _locale_t;
 #define MESHIOPLUSPLUS_PRINTF_LIKE(fmt_idx, first_arg_idx)
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 #ifdef MESHIOPLUSPLUS_HAS_LOCALE_T
 
@@ -386,5 +385,4 @@ inline int snprintf_c(char* pBuf, std::size_t cap, const char* pFmt, ...) {
     return n;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

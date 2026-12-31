@@ -34,8 +34,7 @@
 #include <string>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A STEP REAL: `%.17g`, with the decimal point the grammar requires and an
 /// upper-case exponent ("3" -> "3.", "1e-05" -> "1.E-05").
@@ -94,5 +93,4 @@ private:
     std::int64_t mOrigin = 0;   // the world AXIS2_PLACEMENT_3D
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

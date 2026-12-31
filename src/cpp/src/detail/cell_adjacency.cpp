@@ -23,8 +23,7 @@
 #include "meshioplusplus/detail/cell_adjacency.hpp"
 #include "meshioplusplus/detail/node_adjacency.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 CellIncidence build_cell_node_incidence(const Mesh& rMesh, std::size_t NumPoints) {
     CellIncidence csr;
@@ -91,5 +90,4 @@ void cell_node_neighbors(const CellIncidence& rCellNodes, const CellIncidence& r
     rOut.erase(std::unique(rOut.begin(), rOut.end()), rOut.end());
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

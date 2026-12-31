@@ -34,8 +34,7 @@
 // Project includes (private, not installed)
 #include "step_stream.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 std::string ss_basename(const std::string& rPath) {
@@ -210,5 +209,4 @@ void StepStream::Write() {
     os << mOut;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

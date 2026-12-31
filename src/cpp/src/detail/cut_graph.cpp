@@ -31,8 +31,7 @@
 #include "param_disc.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -364,5 +363,4 @@ std::vector<std::int64_t> patch_split_to_discs(const std::vector<PatchVec>& rPts
     return label;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

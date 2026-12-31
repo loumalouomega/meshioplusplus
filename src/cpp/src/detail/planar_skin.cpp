@@ -35,8 +35,7 @@
 #include "meshioplusplus/detail/planar_skin.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 PlanarPlane planar_plane_from_name(const std::string& rName) {
     if (rName == "auto" || rName.empty())
@@ -275,5 +274,4 @@ double polyline_signed_distance_2d(const PlanarSkin& rSkin, const Vec3& rP, bool
     return inside ? -best : best;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

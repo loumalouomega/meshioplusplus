@@ -47,8 +47,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// One element as `read_int` converts it.
 template <class T>
@@ -182,5 +181,4 @@ private:
     std::vector<double> mOwned;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

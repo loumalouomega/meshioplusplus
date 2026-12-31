@@ -41,8 +41,7 @@
 #include <string>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 struct SynthOptions {
     /// Picks the chord progression and its variation.
@@ -72,5 +71,4 @@ std::vector<std::int16_t> synth_synthwave(const SynthOptions& rOptions);
 /// A RIFF/WAVE file (PCM, mono, 16-bit, little-endian) around the samples.
 std::string synth_wav(const std::vector<std::int16_t>& rSamples, int SampleRate);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -41,8 +41,7 @@
 // Project includes (private, not installed)
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief The boundary loops of a triangle patch, each a vertex cycle in the
@@ -146,5 +145,4 @@ enum class ParamLadder : int {
 DiscParam param_ladder(const std::vector<PatchVec>& rPts, const std::vector<PatchTri>& rTris,
                        ParamLadder Which);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

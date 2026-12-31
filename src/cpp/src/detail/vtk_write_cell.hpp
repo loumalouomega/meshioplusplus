@@ -43,8 +43,7 @@
 #include "../detail/reference_element.hpp"
 #include "meshioplusplus/vtk_common.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Whether `rType` is `polygon<N>`: polygons of one size, a VTK_POLYGON like any other.
 inline bool vtk_is_sized_polygon(const std::string& rType) {
@@ -79,5 +78,4 @@ inline std::vector<int> vtk_order_for_write(const std::string& rType) {
     return meshio_to_vtk_order(rType);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

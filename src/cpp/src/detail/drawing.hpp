@@ -78,8 +78,7 @@
 #include "text_cursor.hpp"
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The prefix of the marker line, shared by both drawings.
 inline constexpr const char* kDrawingMarkerPrefix = "Drawing: ";
@@ -638,5 +637,4 @@ void drawing_write(const Mesh& rMesh, const DrawingView& rView, const ColorSpec&
             pFormat, drawing_join_types(skipped));
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

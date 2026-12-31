@@ -90,8 +90,7 @@
 // Project includes (private, not installed)
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `quad_layout` aims for.
 struct QuadLayoutOptions {
@@ -188,5 +187,4 @@ QuadLayout quad_layout(const std::vector<PatchVec>& rPts, const std::vector<Patc
 /// what `quad_layout` checks before it sets `mOk`.
 QuadLayoutFailure quad_layout_check(const QuadLayout& rLayout, const std::vector<PatchTri>& rTris);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

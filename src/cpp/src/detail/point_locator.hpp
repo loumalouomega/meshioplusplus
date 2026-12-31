@@ -60,8 +60,7 @@
 #include "typed_view.hpp"
 #include "geometry_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The default barycentric containment tolerance: dimensionless (the weights
 /// are volume ratios), hence scale-invariant. The numpy twin of `interpolate`
@@ -256,5 +255,4 @@ private:
     BucketTable mTable;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

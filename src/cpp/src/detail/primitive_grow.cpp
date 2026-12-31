@@ -32,8 +32,7 @@
 #include "primitive_grow.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 constexpr double kPgrPi = 3.14159265358979323846;
@@ -485,5 +484,4 @@ std::int64_t nearest_centroid_face(const std::vector<double>& rCentroid, const d
     return best;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

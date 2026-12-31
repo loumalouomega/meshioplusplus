@@ -54,8 +54,7 @@
 #include "slot_runs.hpp"
 #include "surface_edge_runs.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -926,5 +925,4 @@ void query_closest_points_within(const DistanceQuery& rQuery, const Vec3* pPoint
     });
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

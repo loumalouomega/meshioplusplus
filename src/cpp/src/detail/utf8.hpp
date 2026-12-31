@@ -33,8 +33,7 @@
 #include <string>
 #include <string_view>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Append the UTF-8 encoding of a code point (1 to 4 bytes).
@@ -118,5 +117,4 @@ inline std::string utf8_or_latin1(std::string_view Text) {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

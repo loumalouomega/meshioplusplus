@@ -26,8 +26,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -89,5 +88,4 @@ void warn_integer_precision(const std::string& rFormat, const Mesh& rMesh) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

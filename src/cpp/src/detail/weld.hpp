@@ -49,8 +49,7 @@
 #include "meshioplusplus/detail/spatial_hash.hpp"
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `weld_keep_first` returns.
 struct WeldMap {
@@ -178,5 +177,4 @@ inline WeldMap weld_keep_first(const std::vector<double>& rXyz, std::size_t N, s
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

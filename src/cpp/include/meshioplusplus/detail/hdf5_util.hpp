@@ -60,8 +60,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace h5 {
+namespace meshioplusplus::h5 {
 
 /**
  * @brief RAII wrapper for an HDF5 `hid_t` handle, paired with the `H5*Close`
@@ -594,7 +593,6 @@ struct SilenceErrors {
     void* mOldData = nullptr;
 };
 
-}  // namespace h5
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::h5
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

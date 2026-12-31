@@ -42,8 +42,7 @@
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -614,5 +613,4 @@ AnsysElementTypes ansys_element_types(const Mesh& rMesh, std::string_view What) 
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

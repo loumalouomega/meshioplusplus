@@ -49,8 +49,7 @@
 #include <unistd.h>
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 FileSource::FileSource(const std::string& rPath, Mode mode) {
     if (mode != Mode::Buffered && TryMap(rPath, mode == Mode::Mmap))
@@ -245,5 +244,4 @@ void FileSource::MoveFrom(FileSource&& rOther) noexcept {
     rOther.mMapped = false;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

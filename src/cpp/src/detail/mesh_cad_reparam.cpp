@@ -32,8 +32,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "geometry_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -503,5 +502,4 @@ std::string mcad_build_disc(const McadCoarseMesh& rCoarse,
     return {};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

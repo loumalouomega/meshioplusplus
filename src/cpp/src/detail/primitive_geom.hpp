@@ -36,8 +36,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The `fit:patch_params` row length.
 inline constexpr int kPrimitiveParams = 10;
@@ -119,5 +118,4 @@ PrimitiveFit fit_primitive_samples(const std::vector<double>& rPts,
                                    const std::vector<double>& rCentres, double Tol,
                                    std::uint32_t Types, double MinInlierFraction, int MaxIt);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

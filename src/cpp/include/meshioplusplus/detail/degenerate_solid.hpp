@@ -37,8 +37,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A brick's cell after collapsing repeated nodes.
 struct CollapsedBrick {
@@ -69,5 +68,4 @@ MESHIOPLUSPLUS_API CollapsedBrick collapse_brick(const std::array<std::int64_t, 
 MESHIOPLUSPLUS_API std::array<std::int64_t, 8> expand_brick(std::string_view Type,
                                                             const std::int64_t* pRow);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

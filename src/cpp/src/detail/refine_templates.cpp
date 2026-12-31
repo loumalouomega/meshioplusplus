@@ -46,8 +46,7 @@
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_subdivision.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -458,5 +457,4 @@ const RefineMaskTemplate& refine_mask_template(CellType Type, std::uint16_t Mask
     return t->mMasks[Mask];
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

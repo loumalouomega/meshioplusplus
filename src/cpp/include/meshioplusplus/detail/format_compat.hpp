@@ -48,8 +48,7 @@
 #include <format>
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 #ifdef MESHIOPLUSPLUS_HAS_STD_FORMAT
 
@@ -82,5 +81,4 @@ std::string format_compat(std::string_view rFmt, const T& rValue, const Rest&...
 
 #endif
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

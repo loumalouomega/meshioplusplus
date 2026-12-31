@@ -68,8 +68,7 @@
 #include "bspline_lsq.hpp"
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A rational quadratic arc of the unit circle from angle `mA0` to `mA1`, in
 /// equal segments of at most 90 degrees; its parameter runs over the angles,
@@ -184,5 +183,4 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
                      const std::vector<std::vector<BrepNurbsTrim>>& rLoops, bool Sense, double Tol,
                      BrepNurbsFace& rOut, std::string& rWhy);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

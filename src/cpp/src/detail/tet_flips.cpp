@@ -38,8 +38,7 @@
 #include "vertex_cell_csr.hpp"
 #include "visit_levels.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 void tet_flip_fill_q(const std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
                      double eps_vol6, TetFlipQ& rQ) {
@@ -1377,5 +1376,4 @@ std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
     return on;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -34,8 +34,7 @@
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "text_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -475,5 +474,4 @@ ProvenanceReadResult read_provenance_lines(const std::string& rPath, std::size_t
     return scan_provenance_text(head);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

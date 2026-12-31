@@ -40,8 +40,7 @@
 #include "meshioplusplus/operations/data_average.hpp"
 #include "meshioplusplus/operations/gradient.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 struct GradientArrayResult {
     std::vector<NDArray> mBlocks;
@@ -86,5 +85,4 @@ NDArray cell_to_point_array(const Mesh& rMesh, const std::vector<NDArray>& rBloc
 std::vector<NDArray> point_to_cell_array(const Mesh& rMesh, const NDArray& rSrc,
                                          const std::string& rName, const DataAverageOptions& rOpts);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

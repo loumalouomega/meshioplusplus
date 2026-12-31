@@ -38,8 +38,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 struct SketchWorldPiece {
     std::int64_t mType = 0;  ///< 1 line, 2 arc, 3 circle (`SketchPieceType`)
@@ -59,5 +58,4 @@ bool has_sketch(const Mesh& rMesh);
  */
 std::vector<SketchWorldPiece> sketch_world_pieces(const Mesh& rMesh, const char* pPrefix);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

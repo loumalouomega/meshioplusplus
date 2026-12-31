@@ -37,8 +37,7 @@
 #include "meshioplusplus/operations/surface.hpp"
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -400,5 +399,4 @@ void MeshCadMetricField::At(const Vec3& rX, double Size, std::array<double, 9>& 
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

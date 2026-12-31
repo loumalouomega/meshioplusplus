@@ -49,8 +49,7 @@
 #include <cstdint>
 #include <string>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 enum class ZoneCriterion : int {
     MinimumZone = 1,
@@ -79,5 +78,4 @@ struct ZoneFitResult {
 ZoneFitResult zone_fit(std::int64_t Type, const double* pStart, const double* pPts, std::size_t N,
                        ZoneCriterion Criterion);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

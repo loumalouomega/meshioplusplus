@@ -64,8 +64,7 @@
 #include "bspline_lsq.hpp"
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `bspline_fit_patch` aims for and may spend.
 struct BsplineFitOptions {
@@ -160,5 +159,4 @@ BsplineFitResult bspline_fit_patch(const std::vector<PatchVec>& rPts,
                                    const std::vector<double>& rU, const std::vector<double>& rV,
                                    const BsplineFitOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

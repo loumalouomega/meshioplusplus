@@ -33,8 +33,7 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "read_limits.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 bool zlib_available() {
 #ifdef MESHIOPLUSPLUS_HAS_ZLIB
@@ -85,5 +84,4 @@ std::string zlib_inflate(std::string_view In, int WindowBits, std::size_t* pCons
 #endif
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

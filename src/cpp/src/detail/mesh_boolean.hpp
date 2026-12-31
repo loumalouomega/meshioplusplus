@@ -62,8 +62,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 enum class BooleanOp { Union, Intersection, Difference };
 
@@ -108,5 +107,4 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op);
 /// its centroid), the spike's oracle.
 double closed_surface_volume(const Mesh& rSurface);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

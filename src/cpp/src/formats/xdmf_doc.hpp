@@ -55,8 +55,7 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 
-namespace meshioplusplus {
-namespace xdmfdetail {
+namespace meshioplusplus::xdmfdetail {
 
 // Helpers here are `xdmf_`-prefixed because the single-header amalgamation
 // concatenates every src/cpp/src/**.cpp into one translation unit.
@@ -220,5 +219,4 @@ inline XdmfGridCounts xdmf_grid_counts(const pugi::xml_node& rMeshGrid) {
     return out;
 }
 
-}  // namespace xdmfdetail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::xdmfdetail

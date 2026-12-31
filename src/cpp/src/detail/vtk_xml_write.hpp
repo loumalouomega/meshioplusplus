@@ -51,8 +51,7 @@
 #include "text_utils.hpp"
 #include "vtu_decode.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The binary size-header width: UInt64 size headers only where an
 /// uncompressed array could pass 4 GiB (compressed ones count 32 KiB
@@ -265,5 +264,4 @@ void vtk_xml_write_structured_dims(const std::string& rPath, const Mesh& rMesh,
     os << "</Piece>\n</" << pGrid << ">\n</VTKFile>\n";
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

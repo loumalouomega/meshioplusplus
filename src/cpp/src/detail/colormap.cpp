@@ -30,8 +30,7 @@
 // Project includes
 #include "meshioplusplus/detail/colormap.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -1220,5 +1219,4 @@ Rgb colormap_lookup(const std::uint8_t* pTable, double t) {
     return Rgb{pTable[i * 3], pTable[i * 3 + 1], pTable[i * 3 + 2]};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

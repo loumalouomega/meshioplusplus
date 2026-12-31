@@ -34,8 +34,7 @@
 #include "sparse_solve.hpp"
 #include "surface_validate.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -1483,5 +1482,4 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

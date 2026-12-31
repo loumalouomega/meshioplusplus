@@ -61,8 +61,7 @@
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The skin as welded triangles.
 struct OctreeSkin {
@@ -192,5 +191,4 @@ void octree_adaptive_refresh(AdaptiveOctree& rOctree, const OctreeFrame& rFrame,
 bool octree_prim_hits(const OctreeFrame& rFrame, const SizedPrim& rPrim,
                       const std::array<std::int64_t, 3>& rLo, std::int64_t Span);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

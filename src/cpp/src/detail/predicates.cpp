@@ -49,8 +49,7 @@
 #define MESHIOPLUSPLUS_PRED_NO_CONTRACT
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -1041,8 +1040,7 @@ int insphere_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC
     return det > bound ? 1 : (det < -bound ? -1 : 0);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options

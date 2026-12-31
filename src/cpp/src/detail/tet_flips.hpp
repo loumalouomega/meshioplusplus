@@ -55,8 +55,7 @@
 #include "predicates.hpp"
 #include "slot_runs.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 // True when no parallel backend is compiled in (`parallel_for` is a plain
 // loop). The flip passes then skip their speculative parallel phase, which
@@ -492,5 +491,4 @@ bool tet_flip_smooth_one(std::vector<double>& rXyz, const std::vector<TetFlipTet
 std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
                                                  const std::vector<TetFlipTet>& rTets);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

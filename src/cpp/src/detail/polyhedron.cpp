@@ -28,8 +28,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/cell_type.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -421,5 +420,4 @@ std::size_t FacetKeyHash::operator()(const FacetKey& rKey) const {
     return h;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

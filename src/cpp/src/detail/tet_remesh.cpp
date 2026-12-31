@@ -33,8 +33,7 @@
 #include "predicates.hpp"
 #include "surface_classify.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -548,5 +547,4 @@ bool TetRemeshStore::CheckInvariants(std::string& rWhy,
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

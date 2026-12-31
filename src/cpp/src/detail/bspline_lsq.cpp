@@ -30,8 +30,7 @@
 #include "math_utils.hpp"
 #include "nurbs_eval.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -407,5 +406,4 @@ bool bspline_principal_curvatures(const BsplineEval& rE, BsplineCurvature& rOut)
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

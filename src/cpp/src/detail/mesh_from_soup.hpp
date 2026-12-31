@@ -37,8 +37,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A mesh of the 3-D points `rPoints` (any indexable `[p][k]` rows) and one
 /// `rType` block of the `K`-corner cells `rCells`, through the uniform mesh API.
@@ -60,5 +59,4 @@ inline Mesh mesh_from_soup(const TPoints& rPoints,
     return m;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

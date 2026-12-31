@@ -32,8 +32,7 @@
 #include "lsq_fit.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -326,5 +325,4 @@ ZoneFitResult zone_fit(std::int64_t Type, const double* pStart, const double* pP
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

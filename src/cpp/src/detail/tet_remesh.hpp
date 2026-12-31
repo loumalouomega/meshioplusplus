@@ -46,8 +46,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What a vertex may do: lower kinds are more constrained.
 enum class TetVertexKind : std::uint8_t {
@@ -239,5 +238,4 @@ private:
     void BuildVertexTets();
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

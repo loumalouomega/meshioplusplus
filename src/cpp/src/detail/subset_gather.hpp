@@ -46,8 +46,7 @@
 
 #include "always_inline.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Assigns @p rOut the points of @p rMesh gathered by @p rPointSrc (output
@@ -86,5 +85,4 @@ MIO_ALWAYS_INLINE void subset_gather_points(const Mesh& rMesh,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

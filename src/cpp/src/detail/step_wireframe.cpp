@@ -36,8 +36,7 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -166,5 +165,4 @@ void step_write_wireframe(const std::string& rPath, const Mesh& rMesh) {
     st.FinishMixed({}, {}, {set});
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

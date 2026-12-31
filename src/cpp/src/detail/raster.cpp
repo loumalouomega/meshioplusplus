@@ -34,8 +34,7 @@
 #include "always_inline.hpp"
 #include "raster.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 using RstColor = std::array<std::uint8_t, 4>;
@@ -628,5 +627,4 @@ void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std:
         1);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

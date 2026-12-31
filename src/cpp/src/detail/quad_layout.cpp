@@ -39,8 +39,7 @@
 #include "quad_layout.hpp"
 #include "union_find.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -1762,5 +1761,4 @@ QuadLayoutFailure quad_layout_check(const QuadLayout& rLayout, const std::vector
     return QuadLayoutFailure::None;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

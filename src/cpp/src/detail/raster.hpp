@@ -56,8 +56,7 @@
 // Project includes
 #include "meshioplusplus/operations/render.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 inline constexpr int kRasterSubBits = 8;
 inline constexpr int kRasterTile = 32;
@@ -155,5 +154,4 @@ void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std:
  */
 void render_view_angles(const RenderOptions& rOpt, double& rAzimuth, double& rElevation);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -40,8 +40,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/data_common.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Store `v` at flat element index `flat` of `rOut`, casting to `rOut`'s dtype
 /// with a plain `static_cast` (truncating, unlike `value_io.hpp`'s rounding,
@@ -146,5 +145,4 @@ TConflict transfer_conflict_from_name(const char* pOpName, const std::string& rN
                                 rName + "' (expected 'error', 'overwrite' or 'suffix')");
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

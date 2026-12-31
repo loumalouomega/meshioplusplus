@@ -63,8 +63,7 @@
 #include "meshioplusplus/region.hpp"
 #include "../detail/ghost_names.hpp"
 
-namespace meshioplusplus {
-namespace pidx {
+namespace meshioplusplus::pidx {
 
 namespace fs = std::filesystem;
 
@@ -453,5 +452,4 @@ inline MeshMetadata aggregate_metadata(const std::vector<MeshMetadata>& rParts,
     return meta;
 }
 
-}  // namespace pidx
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::pidx

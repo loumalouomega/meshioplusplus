@@ -39,8 +39,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Static helpers over an isotropic size field (Kratos-style utility class).
 struct SizeFieldUtils {
@@ -68,5 +67,4 @@ struct SizeFieldUtils {
                               std::vector<double>& rSize);
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

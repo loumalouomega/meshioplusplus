@@ -41,8 +41,7 @@
 #include <string_view>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 class CowSource {
 public:
@@ -77,5 +76,4 @@ private:
     void* mpWinMapping = nullptr;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

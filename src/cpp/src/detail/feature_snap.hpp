@@ -55,8 +55,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The corners and chains of a skin's feature graph.
 struct FeatureGraph {
@@ -109,5 +108,4 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
                                double MinVolume, std::vector<std::uint8_t>& rPinned,
                                std::vector<std::uint8_t>& rFeature);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -39,8 +39,7 @@
 #include "meshioplusplus/region.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -702,5 +701,4 @@ bool nastran_rotate_to_basic(const NastranCoordSystems& rSystems, std::int64_t C
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -36,8 +36,7 @@
 // Project includes
 #include "meshioplusplus/operations/render.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief A value on a colormap's scale: `v` itself, its base-10 logarithm, or a
@@ -79,5 +78,4 @@ const std::array<std::array<std::uint8_t, 4>, 10>& render_category_palette();
  */
 bool render_triangle_contour(const double* pXyz, const double* pValue, double Level, double* pOut);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

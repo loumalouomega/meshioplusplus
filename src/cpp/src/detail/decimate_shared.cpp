@@ -36,8 +36,7 @@
 #include "decimate_shared.hpp"
 #include "ndarray_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 DecimStop decim_resolve_stop(double TargetRatio, std::int64_t TargetCount, double MaxError,
                              const std::string& rPrefix, const char* pCountName) {
@@ -381,5 +380,4 @@ void decim_remap_regions(const Mesh& rIn, Mesh& rOut, const NDArray& rPointMap,
     remap_regions(rIn, rOut, rmap);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

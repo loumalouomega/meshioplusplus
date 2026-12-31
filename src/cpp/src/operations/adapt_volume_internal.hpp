@@ -32,8 +32,7 @@
 // Project includes
 #include "meshioplusplus/operations/adapt_volume.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief The guard that refuses the half-edge collapse of point @p A onto
@@ -44,5 +43,4 @@ namespace detail {
 std::string adapt_volume_probe_collapse(const Mesh& rMesh, const AdaptVolumeOptions& rOptions,
                                         std::int64_t A, std::int64_t B);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

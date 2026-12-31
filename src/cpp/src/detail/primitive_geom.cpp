@@ -31,8 +31,7 @@
 #include "lsq_fit.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 constexpr double kPgPi = 3.14159265358979323846;
@@ -337,5 +336,4 @@ PrimitiveFormMetrics primitive_form_metrics(std::int64_t Type, const double* pPa
     return m;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

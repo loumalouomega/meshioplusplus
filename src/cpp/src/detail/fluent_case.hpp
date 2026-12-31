@@ -44,8 +44,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 constexpr std::int64_t kFluentInterior = 2;   ///< Face-zone type: between two cells.
 constexpr std::int64_t kFluentRefined = 31;   ///< Face-zone type: refined into smaller faces.
@@ -203,5 +202,4 @@ std::string fluent_data_beside(const std::string& rCase, const std::string& rSuf
 /// Warns when a case is written without data beside the data file of an older one.
 void fluent_out_stale(const std::string& rData);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

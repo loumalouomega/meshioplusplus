@@ -46,8 +46,7 @@
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// `decimate` without the warning when pinning stops a run short of its
 /// target: `tile` runs one per tile and counts those itself.
@@ -266,5 +265,4 @@ std::size_t decim_compact_points(const std::vector<std::uint8_t>& rAlive,
     return num_used;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

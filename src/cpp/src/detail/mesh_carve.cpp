@@ -35,8 +35,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 std::vector<MeshPart> carve_by_region(const Mesh& rMesh, const std::string& rCaller,
                                       bool StrictNames, bool RejectSlash) {
@@ -120,5 +119,4 @@ std::vector<MeshPart> carve_by_region(const Mesh& rMesh, const std::string& rCal
     return parts;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

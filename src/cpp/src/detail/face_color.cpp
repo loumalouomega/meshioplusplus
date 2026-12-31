@@ -7,8 +7,7 @@
 
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -250,5 +249,4 @@ FaceColors resolve_face_colors(const ColorSpec& rSpec, const Mesh& rSource, cons
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

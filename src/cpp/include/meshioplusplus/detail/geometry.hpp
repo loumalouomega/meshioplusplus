@@ -49,8 +49,7 @@
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A point/vector in 3D. 2D meshes are padded with z = 0 on read.
 using Vec3 = std::array<double, 3>;
@@ -148,5 +147,4 @@ MESHIOPLUSPLUS_API void read_corner_coords(const NDArray& rPoints, std::size_t p
  */
 MESHIOPLUSPLUS_API int cell_corner_count(CellType type);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

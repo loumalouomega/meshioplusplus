@@ -36,8 +36,7 @@
 // Project includes (private, not installed)
 #include "surface_rings.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
                            const std::string& rErrorPrefix, VolumeBlocks Volumes) {
@@ -109,5 +108,4 @@ std::vector<double> surface_xyz(const Mesh& rMesh) {
     return xyz;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

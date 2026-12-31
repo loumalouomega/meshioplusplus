@@ -34,8 +34,7 @@
 #include <algorithm>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Collect a map's keys in sorted order.
@@ -53,5 +52,4 @@ std::vector<typename Map::key_type> sorted_keys(const Map& rM) {
     return keys;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

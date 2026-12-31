@@ -33,8 +33,7 @@
 #include "bounding_box_utils.hpp"
 #include "nurbs_eval.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -976,5 +975,4 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -38,8 +38,7 @@
 #include "nurbs_eval.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -725,5 +724,4 @@ EdgeProjection edge_project(const TrimTrace& rOther, const EdgeSamples& rMaster,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

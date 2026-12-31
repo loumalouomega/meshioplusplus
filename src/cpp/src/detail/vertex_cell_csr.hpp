@@ -31,8 +31,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The cells of `rCells` (`K` vertex ids each) around each of `NumPoints`
 /// vertices: those of vertex `v` are `rAt[rStart[v] .. rStart[v + 1])`,
@@ -58,5 +57,4 @@ inline void vertex_cell_csr(const std::vector<std::array<std::int64_t, K>>& rCel
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

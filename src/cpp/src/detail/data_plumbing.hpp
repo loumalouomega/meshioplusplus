@@ -50,8 +50,7 @@
 
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Assigns @p rOut the points of @p rMesh whose @p rUsed flag is set, in
@@ -218,5 +217,4 @@ inline NDArray stack_padded_rows(const std::vector<NDArray>& rBlocks, std::size_
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

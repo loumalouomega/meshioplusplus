@@ -27,8 +27,7 @@
 
 #include "subset_gather.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 NDArray subset_gather_rows(const NDArray& rSrc, const std::vector<std::int64_t>& rIdx) {
     const std::vector<std::size_t>& shp = rSrc.Shape();
@@ -261,5 +260,4 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
     return res;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

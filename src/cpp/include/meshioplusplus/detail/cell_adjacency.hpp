@@ -55,8 +55,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief A ragged incidence relation in compressed-sparse-row form.
@@ -114,5 +113,4 @@ MESHIOPLUSPLUS_API void cell_node_neighbors(const CellIncidence& rCellNodes,
                                             const CellIncidence& rNodeCells, std::size_t Cell,
                                             std::vector<std::int64_t>& rOut);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -64,8 +64,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A flat triangle mesh's connectivity: 3 corners per face, block-major, plus
 /// each "block"'s first global face id (a single-entry `{0}` when the caller
@@ -196,5 +195,4 @@ MESHIOPLUSPLUS_API void decim_sorted_erase(std::vector<std::int64_t>& rVec, std:
 /// Insert one value into a sorted vector, keeping it sorted.
 MESHIOPLUSPLUS_API void decim_sorted_insert(std::vector<std::int64_t>& rVec, std::int64_t Value);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

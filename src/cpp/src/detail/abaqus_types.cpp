@@ -29,8 +29,7 @@
 #include "text_utils.hpp"
 #include "meshioplusplus/cell_type.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 // (abaqus type, meshio type) in source order; the meshio->abaqus inverse keeps
 // the last entry per meshio type (matching the Python dict comprehension).
@@ -183,5 +182,4 @@ std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount) {
     return {};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -53,8 +53,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /** @brief Orthonormal camera basis: screen-right `u`, screen-up `v`, and the
  * view direction `w` (scene toward camera). */
@@ -117,5 +116,4 @@ struct ProjectedSurface {
  */
 MESHIOPLUSPLUS_API ProjectedSurface project_surface(const Mesh& rMesh, double azimuth, double elevation, double roll);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

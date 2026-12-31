@@ -38,8 +38,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Whether @p rMesh has line cells and no cell of two or three dimensions.
 bool step_is_wireframe(const Mesh& rMesh);
@@ -48,5 +47,4 @@ bool step_is_wireframe(const Mesh& rMesh);
 /// @throws WriteError on a mesh with no curve to write, or a file that cannot be written.
 void step_write_wireframe(const std::string& rPath, const Mesh& rMesh);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

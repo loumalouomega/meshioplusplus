@@ -44,8 +44,7 @@
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// HDF5's eight-byte magic starting every HDF5 container (including netCDF-4).
 inline constexpr char kLibraryPreflightHdf5Magic[] = "\x89HDF\r\n\x1a\n";
@@ -113,5 +112,4 @@ inline void library_preflight_netcdf(const std::string& rPath) {
         library_preflight_hdf5(rPath, "exodus");
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

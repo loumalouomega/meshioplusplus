@@ -52,8 +52,7 @@
 #include "zip_archive.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -390,5 +389,4 @@ DecompressedFile::~DecompressedFile() {
         std::filesystem::remove_all(mDir, ec);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -57,8 +57,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /** @brief An 8-bit-per-channel RGB color. */
 struct Rgb {
@@ -108,5 +107,4 @@ MESHIOPLUSPLUS_API Rgb colormap_lookup(const std::uint8_t* pTable, double t);
 MESHIOPLUSPLUS_API const std::uint32_t* srgb_to_linear_bits();
 // END srgb_linear
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

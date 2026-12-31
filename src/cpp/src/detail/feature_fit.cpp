@@ -36,8 +36,7 @@
 #include "math_utils.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -1934,5 +1933,4 @@ JunctionPoint junction_closest(const std::vector<ClosestPoint>& rSurfaces,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

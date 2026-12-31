@@ -32,8 +32,7 @@
 #include "meshioplusplus/types.hpp"
 #include "meshioplusplus/vtk_common.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 void parallel_copy_i64(std::int64_t* pDst, const std::int64_t* pSrc, std::size_t n) {
     if (n == 0)
@@ -488,5 +487,4 @@ std::size_t vtk_xml_header_bytes(const BlockShell& rShell) {
     return vtk_xml_header_bytes_of(rShell);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

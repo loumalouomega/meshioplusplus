@@ -41,8 +41,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Face rings in CSR form, one per kept surface cell.
 struct SurfaceRings {
@@ -73,5 +72,4 @@ SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& r
 /// The mesh's points as a flat `n * 3` array, padded with zeros below 3-D.
 std::vector<double> surface_xyz(const Mesh& rMesh);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

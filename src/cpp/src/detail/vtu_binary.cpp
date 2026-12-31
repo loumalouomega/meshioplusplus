@@ -47,8 +47,7 @@
 #include "read_limits.hpp"
 #include "vtu_decode.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 const char* b64_table() {
     return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1151,5 +1150,4 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
 #endif
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

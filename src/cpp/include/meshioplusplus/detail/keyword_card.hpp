@@ -43,8 +43,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How a card's fixed columns are laid out.
 enum class CardMode { Standard, Long, I10 };
@@ -129,5 +128,4 @@ MESHIOPLUSPLUS_API std::string format_real_fit(double Value, int Width);
  */
 MESHIOPLUSPLUS_API std::string format_real_short(double Value);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

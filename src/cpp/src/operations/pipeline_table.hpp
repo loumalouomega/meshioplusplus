@@ -13,8 +13,7 @@
 #include <utility>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 struct PipeOpSpec {
     const char* mName;
@@ -415,5 +414,4 @@ inline const PipeExtraKeys& pipe_v2_extra_keys() {
     return table;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

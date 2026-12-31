@@ -35,8 +35,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `farthest_point_order` returns.
 struct FarthestPoints {
@@ -55,5 +54,4 @@ struct FarthestPoints {
 FarthestPoints farthest_point_order(const double* pXyz, std::size_t N, std::size_t Count,
                                     std::size_t First);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

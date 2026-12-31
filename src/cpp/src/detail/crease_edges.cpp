@@ -33,8 +33,7 @@
 // Project includes (private, not installed)
 #include "crease_edges.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -178,5 +177,4 @@ void pin_crease_endpoints(const std::vector<CreaseEdge>& rEdges,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

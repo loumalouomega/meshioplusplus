@@ -67,8 +67,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/surface_distance.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// One node in preorder: the left child is the next node, the right child is
 /// `mRight` (-1 for a leaf, whose triangles are `mOrder[mBegin, mBegin + mCount)`).
@@ -168,5 +167,4 @@ void tri_bvh_segment_hits_into(const TriBvh& rTree, const Vec3& rA, const Vec3& 
 std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3& rA,
                                                 const Vec3& rB);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

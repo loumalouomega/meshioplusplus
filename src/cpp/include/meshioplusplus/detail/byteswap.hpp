@@ -38,8 +38,7 @@
 #include <stdlib.h>
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Reverses the byte order of a 16-bit value.
@@ -142,5 +141,4 @@ inline void bswap_inplace(char* pP, int n) {
     bswap_copy(pP, pP, n);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

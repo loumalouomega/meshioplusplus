@@ -28,8 +28,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 bool has_sketch(const Mesh& rMesh) {
     return rMesh.HasFieldData("sketch:type") && rMesh.HasFieldData("sketch:params") &&
@@ -81,5 +80,4 @@ std::vector<SketchWorldPiece> sketch_world_pieces(const Mesh& rMesh, const char*
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

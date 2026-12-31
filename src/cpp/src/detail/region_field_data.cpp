@@ -36,8 +36,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -266,5 +265,4 @@ void write_field_data_section(std::ostream& rOs, const Mesh& rMesh, const char* 
     rOs << "</FieldData>\n";
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

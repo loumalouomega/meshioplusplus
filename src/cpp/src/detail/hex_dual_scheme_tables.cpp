@@ -45,8 +45,7 @@
 // Project includes
 #include "hex_dual_schemes.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -470,5 +469,4 @@ const HexDualScheme& hex_dual_scheme(HexTransition Type) {
     return kTable[static_cast<std::size_t>(Type)];
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

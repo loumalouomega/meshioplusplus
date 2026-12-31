@@ -46,8 +46,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 enum class DenseLpStatus : int {
     Optimal = 0,
@@ -78,5 +77,4 @@ DenseLpResult dense_lp_equality(const std::vector<double>& rC, const std::vector
 DenseLpResult dense_lp_inequality(const std::vector<double>& rC, const std::vector<double>& rA,
                                   const std::vector<double>& rB, std::int64_t MaxPivots = 1000000);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

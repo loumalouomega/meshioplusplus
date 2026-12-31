@@ -64,8 +64,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// One reported edge of a surface.
 struct CreaseEdge {
@@ -135,5 +134,4 @@ void pin_crease_endpoints(const std::vector<CreaseEdge>& rEdges,
 void ring_unit_normal(const double* pXyz, const std::int64_t* pRing, std::size_t Size,
                       double* pOut);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

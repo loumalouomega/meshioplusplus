@@ -39,8 +39,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The result of `build_cell_subset`: the pruned submesh plus the index maps.
 struct SubsetResult {
@@ -80,5 +79,4 @@ MESHIOPLUSPLUS_API SubsetResult build_cell_subset(const Mesh& rMesh,
                                bool drop_empty_blocks = false,
                                const std::string& rOpName = "");
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

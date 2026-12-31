@@ -94,8 +94,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How an operation's cell map describes the input -> output correspondence.
 enum class CellMapKind {
@@ -215,5 +214,4 @@ MESHIOPLUSPLUS_API void carry_regions_to_facet_mesh(const Mesh& rIn, Mesh& rOut,
  */
 MESHIOPLUSPLUS_API void warn_regions_dropped(const Mesh& rIn, const std::string& rOpName);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -34,8 +34,7 @@
 #include "sparse_solve.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -642,5 +641,4 @@ DiscParam param_ladder(const std::vector<PatchVec>& rPts, const std::vector<Patc
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

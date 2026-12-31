@@ -25,8 +25,7 @@
 // Project includes
 #include "size_field_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -119,5 +118,4 @@ std::int64_t SizeFieldUtils::Grade(const std::vector<double>& rXyz,
     return count;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

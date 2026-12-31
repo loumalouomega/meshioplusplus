@@ -53,8 +53,7 @@
 #include "parallel_workers.hpp"
 #include "text_cursor.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Below this many values a reader parses serially: the dispatch would not pay.
 inline constexpr std::size_t chunked_parse_min_tokens = std::size_t{1} << 15;
@@ -229,5 +228,4 @@ inline std::size_t count_tokens(std::string_view Text) {
         [](std::size_t a, std::size_t p) { return a + p; });
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

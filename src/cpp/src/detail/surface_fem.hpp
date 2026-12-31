@@ -44,8 +44,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "sparse_solve.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// One surface triangle and its cotangents (at corners 0, 1, 2).
 struct SurfaceFemTriangle {
@@ -86,5 +85,4 @@ SurfaceFem build_surface_fem(const Mesh& rMesh, const std::string& rOp);
 void surface_fem_assemble(const SurfaceFem& rFem, std::vector<double>& rMass,
                           std::vector<SparseTriplet>& rStiffness);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

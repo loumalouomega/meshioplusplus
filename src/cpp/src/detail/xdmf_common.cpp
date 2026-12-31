@@ -44,8 +44,7 @@
 // Project includes (private, not installed)
 #include "dtype_table.hpp"
 
-namespace meshioplusplus {
-namespace xdmfcommon {
+namespace meshioplusplus::xdmfcommon {
 
 const char* meshio_to_xdmf(const std::string& rT) {
     static const std::unordered_map<std::string, const char*> m = {
@@ -412,5 +411,4 @@ std::string DataItemStore::Store(const NDArray& rArr) {
     return text;
 }
 
-}  // namespace xdmfcommon
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::xdmfcommon

@@ -38,8 +38,7 @@
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Per global cell, whether the region `rRegion` selects it (all cells when
 /// unnamed). An unknown name throws `std::invalid_argument`, its message
@@ -66,5 +65,4 @@ inline std::vector<std::uint8_t> cell_region_mask(const Mesh& rMesh, const std::
     return selected;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

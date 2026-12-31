@@ -40,8 +40,7 @@
 #include "streamlines.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 // How a cell of a given type name is cut into simplices, as corner indices into
@@ -800,5 +799,4 @@ StreamlineTraces trace_streamlines_timed(const Mesh& rMesh, const double* pXyz, 
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

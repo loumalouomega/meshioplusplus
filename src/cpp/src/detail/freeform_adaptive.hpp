@@ -74,8 +74,7 @@
 #include "param_disc.hpp"
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `freeform_adaptive_fit` aims for and may spend.
 struct FreeformAdaptiveOptions {
@@ -173,5 +172,4 @@ FreeformAdaptiveResult freeform_adaptive_fit(const std::vector<PatchVec>& rPts,
                                              const std::vector<PatchTri>& rTris,
                                              const FreeformAdaptiveOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

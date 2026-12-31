@@ -59,8 +59,7 @@
 #include "../detail/text_utils.hpp"
 #include "meshioplusplus/detail/node_order.hpp"
 
-namespace meshioplusplus {
-namespace gid_detail {
+namespace meshioplusplus::gid_detail {
 
 /// True when @p rS ends with @p rSuffix.
 inline bool gid_has_suffix(const std::string& rS, const std::string& rSuffix) {
@@ -351,5 +350,4 @@ inline std::string gid_gauss_coords_key(const std::string& rMeshioName, std::siz
     return std::string(kGidGaussCoordsPrefix) + rMeshioName + ":" + std::to_string(g);
 }
 
-}  // namespace gid_detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::gid_detail

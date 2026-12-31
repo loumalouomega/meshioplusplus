@@ -44,8 +44,7 @@
 #include "typed_view.hpp"
 #include "dtype_table.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -381,5 +380,4 @@ std::vector<std::int64_t> vtu_to_int64(const NDArray& rA) {
     return std::vector<std::int64_t>(view.Data(), view.Data() + rA.Size());
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

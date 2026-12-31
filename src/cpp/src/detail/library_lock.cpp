@@ -18,8 +18,7 @@
 
 #include "library_lock.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 // Recursive because entry points nest (library_lock.hpp): read_exodus(path,
 // opts) locks and calls read_exodus(path, info, opts), which locks again, and
@@ -34,5 +33,4 @@ int& library_lock_depth() {
     return tDepth;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

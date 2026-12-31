@@ -36,8 +36,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 Mesh build_fluent_mesh(FluentCase&& rCase, FluentIds& rIds) {
     const std::size_t npoints = rCase.mPoints.Shape()[0], nd = rCase.mPoints.Shape()[1];
@@ -292,5 +291,4 @@ void add_fluent_fields(Mesh& rMesh, const FluentIds& rIds,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

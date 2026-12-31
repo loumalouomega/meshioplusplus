@@ -32,8 +32,7 @@
 #include <cstdint>
 #include <string>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// CRC-32 (the IEEE polynomial, reflected, as PNG and zlib use), continuing
 /// from @p Crc (start at 0).
@@ -50,5 +49,4 @@ std::uint32_t png_adler32(std::uint32_t Adler, const unsigned char* pData, std::
 std::string png_encode_rgba(const unsigned char* pRgba, std::size_t Width, std::size_t Height,
                             int CompressLevel);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

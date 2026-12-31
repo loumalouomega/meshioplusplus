@@ -27,8 +27,7 @@
 #include "bucket_build.hpp"
 #include "splitmix.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 // One serial sweep over the (id, z, y, x) pairs -- the serial `InsertBox`
 // loop's order -- numbering each cell the first time it is met through a flat
@@ -125,5 +124,4 @@ BucketTable build_bucket_table(double Cell, const std::vector<GridKey>& rLo,
                        std::move(bucket_ids), lo, hi);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

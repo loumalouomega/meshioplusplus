@@ -30,8 +30,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -205,5 +204,4 @@ NodeAdjacency build_node_adjacency(const Mesh& rMesh, std::size_t NumPoints,
     return nodeadj_build<std::int64_t>(rMesh, NumPoints, Kind);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

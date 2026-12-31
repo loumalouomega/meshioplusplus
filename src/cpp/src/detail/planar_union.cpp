@@ -36,8 +36,7 @@
 #include "meshioplusplus/detail/bucket_table.hpp"
 #include "meshioplusplus/detail/spatial_hash.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -489,5 +488,4 @@ PlanarRegion planar_region(const PlanarSoup& rAdd, const PlanarSoup& rSubtract,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

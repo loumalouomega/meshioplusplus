@@ -45,8 +45,7 @@
 #include "typed_view.hpp"
 #include "fem_kernels.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -536,5 +535,4 @@ Mesh marching_cut(const MarchingInput& rInput, const std::vector<double>& rNodeV
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

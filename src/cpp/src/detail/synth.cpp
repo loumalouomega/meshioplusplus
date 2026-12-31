@@ -29,8 +29,7 @@
 // Project includes (private, not installed)
 #include "synth.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 // --- Fixed-point oscillators: a 32-bit phase, waveforms from its top bits ---
@@ -262,5 +261,4 @@ std::string synth_wav(const std::vector<std::int16_t>& rSamples, int SampleRate)
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

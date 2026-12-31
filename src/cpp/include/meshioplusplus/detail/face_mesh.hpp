@@ -78,8 +78,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/detail/polyhedron.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief A mesh's volume cells as a deduplicated face list plus the pairing
@@ -208,5 +207,4 @@ private:
     std::vector<std::pair<FacetKey, std::int64_t>> mSorted;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

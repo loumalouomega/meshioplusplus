@@ -46,8 +46,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/detail/polyhedron.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Which facets a `FacetIndex` holds.
 struct FacetIndexOptions {
@@ -119,5 +118,4 @@ private:
 MESHIOPLUSPLUS_API bool facet_nodes(const Mesh& rMesh, std::int64_t Cell, std::int64_t Facet,
                                     CellType& rType, std::vector<std::int64_t>& rNodes);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

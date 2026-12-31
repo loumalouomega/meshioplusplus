@@ -42,8 +42,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Both directions of one (format, cell type) node permutation.
 struct NodeOrder {
@@ -66,5 +65,4 @@ MESHIOPLUSPLUS_API const NodeOrder* node_order(std::string_view Format, std::str
  */
 MESHIOPLUSPLUS_API std::vector<std::pair<std::string_view, std::string_view>> node_order_keys();
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

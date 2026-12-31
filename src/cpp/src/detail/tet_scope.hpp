@@ -28,8 +28,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Throw `std::invalid_argument`, its message starting with @p pPrefix,
@@ -40,5 +39,4 @@ namespace detail {
  */
 void require_tet_only_blocks(const Mesh& rMesh, const char* pPrefix);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

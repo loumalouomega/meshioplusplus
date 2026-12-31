@@ -34,8 +34,7 @@
 // Project includes (private, not installed)
 #include "slot_runs.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 FacetIndex::FacetIndex(const Mesh& rMesh, const FacetIndexOptions& rOptions) {
     // Every facet occurrence, in block-major (cell, local facet) order -- the
@@ -184,5 +183,4 @@ bool facet_nodes(const Mesh& rMesh, std::int64_t Cell, std::int64_t Facet, CellT
     return false;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

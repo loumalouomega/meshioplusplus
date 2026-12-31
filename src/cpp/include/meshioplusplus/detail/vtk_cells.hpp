@@ -54,8 +54,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/read_options.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Copies `n` `int64_t` elements from `src` to `dst`, splitting the
@@ -245,5 +244,4 @@ MESHIOPLUSPLUS_API void reconstruct_cells(
  */
 MESHIOPLUSPLUS_API std::size_t vtk_xml_header_bytes(const Mesh& rMesh);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

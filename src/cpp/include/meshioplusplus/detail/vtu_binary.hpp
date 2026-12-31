@@ -60,8 +60,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /** @brief The standard base64 alphabet (RFC 4648), indexed by 6-bit value. */
 MESHIOPLUSPLUS_API const char* b64_table();
@@ -260,5 +259,4 @@ MESHIOPLUSPLUS_API std::string vtu_encode_binary(const unsigned char* pData, std
  */
 MESHIOPLUSPLUS_API std::size_t vtu_header_bytes_for(std::uint64_t maxArrayBytes);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

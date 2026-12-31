@@ -30,8 +30,7 @@
 #include "nastran_write_common.hpp"
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 std::string nastran_card_name(std::int64_t Code) {
     static const std::pair<const char*, std::int64_t> kTypes[] = {
@@ -304,5 +303,4 @@ std::vector<std::vector<NastranWriteRow>> nastran_rows_by_card(
     return rows;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

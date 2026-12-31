@@ -59,8 +59,7 @@
 #include "bspline_fit.hpp"
 #include "bspline_lsq.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A THB hierarchy on the unit square and its truncated basis.
 struct ThbBasis {
@@ -112,5 +111,4 @@ BsplineFitResult thb_fit_patch(const std::vector<PatchVec>& rPts,
                                const std::vector<double>& rV, const BsplineFitOptions& rOptions,
                                ThbFitInfo* pInfo = nullptr);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

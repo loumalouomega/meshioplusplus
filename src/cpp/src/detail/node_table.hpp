@@ -40,8 +40,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Write a marker/ref value: integral values as integers, else `%.16e`.
@@ -119,5 +118,4 @@ void node_table_write_rows(std::ostream& rOs, const Mesh& rMesh,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

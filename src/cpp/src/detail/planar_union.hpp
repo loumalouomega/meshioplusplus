@@ -61,8 +61,7 @@
 #include <string>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Planar triangles over shared points, in any orientation.
 struct PlanarSoup {
@@ -92,5 +91,4 @@ PlanarRegion planar_region(const PlanarSoup& rAdd, const PlanarSoup& rSubtract,
 double planar_loop_twice_area(const std::vector<std::array<double, 2>>& rPoints,
                               const std::vector<std::int64_t>& rLoop);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

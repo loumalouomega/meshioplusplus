@@ -53,8 +53,7 @@
 // Project includes
 #include "meshioplusplus/detail/spatial_hash.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The ids of one bucket: a borrowed, ascending range inside a `BucketTable`.
 class BucketView {
@@ -209,5 +208,4 @@ private:
     GridKey mHi{0, 0, 0};
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

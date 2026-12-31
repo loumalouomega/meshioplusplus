@@ -65,8 +65,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/constrain_primitives.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `constrain_primitives` changed.
 struct PrimitiveConstraintReport {
@@ -105,5 +104,4 @@ struct PrimitiveConstraintControl {
 PrimitiveConstraintReport constrain_primitives(Mesh& rMesh, double FaceTolerance,
                                                const PrimitiveConstraintControl& rControl = {});
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

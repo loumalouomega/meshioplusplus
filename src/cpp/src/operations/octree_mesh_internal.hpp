@@ -42,8 +42,7 @@
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/operations/octree_mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The prefix of every `octree_mesh` message.
 inline constexpr const char* kOctreeMeshPrefix = "meshio++: octree_mesh: ";
@@ -265,5 +264,4 @@ FeatureGraph octree_mesh_drop_short_chains(const OctreeMeshSetup& rSetup,
 void octree_mesh_emit_tets(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                            OctreeMeshResult& rResult, const OctreeMeshTets& rIn);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

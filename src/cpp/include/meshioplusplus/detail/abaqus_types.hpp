@@ -43,8 +43,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The `(Abaqus element type, meshio++ cell type)` rows of the `.inp` format.
 MESHIOPLUSPLUS_API const std::vector<std::pair<std::string, std::string>>& abaqus_type_table();
@@ -64,5 +63,4 @@ MESHIOPLUSPLUS_API const std::vector<std::pair<std::string, std::string>>& abaqu
  */
 MESHIOPLUSPLUS_API std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

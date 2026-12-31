@@ -59,8 +59,7 @@
 // Project includes (private, not installed)
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `cross_field` aligns with.
 struct CrossFieldOptions {
@@ -105,5 +104,4 @@ inline int cross_valence(const CrossField& rField, std::size_t V) {
     return 4 - rField.mIndex[V];
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

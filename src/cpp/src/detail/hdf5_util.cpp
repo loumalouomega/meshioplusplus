@@ -42,8 +42,7 @@
 #include "read_limits.hpp"
 #include "dtype_table.hpp"
 
-namespace meshioplusplus {
-namespace h5 {
+namespace meshioplusplus::h5 {
 
 namespace {
 
@@ -1441,7 +1440,6 @@ NDArray read_compound_member(hid_t loc, const std::string& rName, const std::str
     return out;
 }
 
-}  // namespace h5
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::h5
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

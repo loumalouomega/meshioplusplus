@@ -30,8 +30,7 @@
 #include "math_utils.hpp"
 #include "slot_runs.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 DecimCsr decim_vertex_faces_csr(const DecimFaces& rFaces, std::size_t n) {
     // A stable counting sort of the corners by vertex (chunked in parallel
@@ -265,5 +264,4 @@ void decim_sorted_insert(std::vector<std::int64_t>& rVec, std::int64_t Value) {
     rVec.insert(std::lower_bound(rVec.begin(), rVec.end(), Value), Value);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -23,8 +23,7 @@
 #include "meshioplusplus/cell_type.hpp"
 #include "tet_scope.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 void require_tet_only_blocks(const Mesh& rMesh, const char* pPrefix) {
     const std::string prefix(pPrefix);
@@ -59,5 +58,4 @@ void require_tet_only_blocks(const Mesh& rMesh, const char* pPrefix) {
         throw std::invalid_argument(prefix + "requires at least one tetra cell block");
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

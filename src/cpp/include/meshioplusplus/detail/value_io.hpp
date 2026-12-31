@@ -42,8 +42,7 @@
 // Project includes
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Whether a dtype is one of the two floating-point kinds.
@@ -258,5 +257,4 @@ inline void write_int(NDArray& rA, std::size_t i, std::int64_t v) {
     });
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

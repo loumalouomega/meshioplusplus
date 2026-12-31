@@ -32,8 +32,7 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "mmg_guard.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -125,5 +124,4 @@ void mmg_check_index_range(std::size_t Count, bool Int64, const char* pWhat, con
                       " overflow MMG's 32-bit MMG5_int; rebuild MMG with -DMMG5_INT=int64_t");
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -41,8 +41,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -634,5 +633,4 @@ void warn_regions_dropped(const Mesh& rIn, const std::string& rOpName) {
                         "newly created and have no correspondence with the input's");
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

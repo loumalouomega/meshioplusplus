@@ -47,8 +47,7 @@
 #include <unistd.h>
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -189,5 +188,4 @@ void CowSource::MoveFrom(CowSource&& rOther) noexcept {
     rOther.mSize = 0;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -32,8 +32,7 @@
 // Project includes (private, not installed)
 #include "data_plumbing.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 NDArray data_owned_copy(const NDArray& rArray) {
     NDArray c = rArray;
@@ -145,5 +144,4 @@ double cell_measure(const NDArray& rPoints, std::size_t PointDim, const Mesh::Ce
     return std::nan("");
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

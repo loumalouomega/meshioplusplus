@@ -30,8 +30,7 @@
 #include "param_disc.hpp"
 #include "surface_validate.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -265,5 +264,4 @@ double surface_normal_deviation_deg(const BsplineSurface& rS, const std::vector<
     return worst;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

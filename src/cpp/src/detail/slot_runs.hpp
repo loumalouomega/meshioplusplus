@@ -65,8 +65,7 @@
 // Project includes (private, not installed)
 #include "parallel_workers.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Runs of equal keys, each holding its slots in ascending order.
 struct SlotRuns {
@@ -575,5 +574,4 @@ inline std::vector<std::uint32_t> slot_multiplicity(const SlotRuns& rRuns, std::
     return count;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

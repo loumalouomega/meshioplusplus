@@ -43,8 +43,7 @@
 
 #include "thread_annotations.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The process-wide mutex; prefer `LibraryLock`. Recursive: see above.
 AnnotatedRecursiveMutex& library_mutex();  // NOSONAR(cpp:S8462): entry points nest
@@ -98,5 +97,4 @@ private:
     int mDepth;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

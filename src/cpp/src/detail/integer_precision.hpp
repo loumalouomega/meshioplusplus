@@ -34,8 +34,7 @@
 
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The largest magnitude every integer up to which a float32 holds exactly.
 inline constexpr long long kExactFloatInteger = 1LL << 24;
@@ -45,7 +44,6 @@ inline constexpr long long kExactFloatInteger = 1LL << 24;
 /// that stores integers as integers, for float arrays and for small values.
 void warn_integer_precision(const std::string& rFormat, const Mesh& rMesh);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 
 #endif  // MESHIOPLUSPLUS_DETAIL_INTEGER_PRECISION_HPP

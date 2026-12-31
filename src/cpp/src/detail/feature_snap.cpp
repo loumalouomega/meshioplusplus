@@ -40,8 +40,7 @@
 #include "fem_kernels.hpp"
 #include "meshioplusplus/log.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -604,5 +603,4 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
     return report;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

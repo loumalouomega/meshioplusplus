@@ -64,8 +64,7 @@
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "always_inline.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Whether `c` separates tokens: `std::isspace` in the classic locale.
 inline bool text_is_blank(char c) {
@@ -613,5 +612,4 @@ private:
     bool mFail = false;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

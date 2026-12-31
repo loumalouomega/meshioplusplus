@@ -19,8 +19,7 @@
 // Project includes
 #include "meshioplusplus/detail/cell_faces.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 const std::vector<CellFaceDef>& cell_faces(CellType VolumeType) {
     using CT = CellType;
@@ -142,5 +141,4 @@ const std::vector<CellFaceDef>& cell_faces(CellType VolumeType) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

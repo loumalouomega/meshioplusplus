@@ -33,8 +33,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The `field_data` key storing a mesh's CRS as UTF-8 UInt8 bytes (e.g. `"EPSG:4326"` or WKT2).
 inline constexpr const char* kCrsName = "meshio:crs";
@@ -65,5 +64,4 @@ inline void set_mesh_crs(Mesh& rMesh, const std::string& rCrs) {
     rMesh.AddFieldData(kCrsName, std::move(a));
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

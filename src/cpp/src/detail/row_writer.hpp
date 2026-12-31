@@ -66,8 +66,7 @@
 #define MESHIOPLUSPLUS_ROW_WRITER_TO_CHARS 0
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// `snprintf_c` with the decimal point resolved once (construct it outside
 /// the parallel loop): the same bytes, with no `localeconv()` per value.
@@ -208,5 +207,4 @@ void append_row_chunks(std::string& rOut, std::size_t NumRows, F&& rFormat,
     row_chunks(NumRows, rFormat, [&](const std::string& rBuf) { rOut += rBuf; }, RowsPerChunk);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -40,8 +40,7 @@
 #include <source_location>
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 #ifdef MESHIOPLUSPLUS_HAS_STD_SOURCE_LOCATION
 
@@ -75,5 +74,4 @@ private:
 
 #endif
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

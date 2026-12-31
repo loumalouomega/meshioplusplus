@@ -41,8 +41,7 @@
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "slot_runs.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Every corner's undirected edge key and the runs of equal keys, in
 /// ascending key order (bucketed by the lower endpoint).
@@ -64,5 +63,4 @@ DistanceQuery build_distance_query_from_runs(const TriangleSoup& rSoup,
                                              const SurfaceDistanceOptions& rOptions,
                                              const SurfaceEdgeRuns& rRuns);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

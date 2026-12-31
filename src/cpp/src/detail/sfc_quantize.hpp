@@ -30,8 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Per axis `d < Dim`, the scale mapping `[pLo[d], pHi[d]]` onto
 /// `[0, 2^Bits - 1]`; 0 on a flat axis. `pScale` holds three values, the
@@ -57,5 +56,4 @@ inline std::uint32_t sfc_quantize(double T, int Bits) {
     return static_cast<std::uint32_t>(qi);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

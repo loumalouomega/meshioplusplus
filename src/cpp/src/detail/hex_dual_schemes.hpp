@@ -37,8 +37,7 @@
 #include "linear_octree.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The schemes for strongly balanced grids in CinoLib's order, then the five a
 /// weakly balanced one adds.
@@ -102,5 +101,4 @@ constexpr std::int64_t kHexDualUnit = 20;
  */
 HexDualMesh hex_dual_mesh(const LinearOctree& rTree, OctreeAdjacency Kind = OctreeAdjacency::Full);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

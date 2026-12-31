@@ -48,8 +48,7 @@
 #include "math_utils.hpp"
 #include "union_find.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 constexpr const char* kSbPrefix = "meshio++: step: ";
@@ -1652,5 +1651,4 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

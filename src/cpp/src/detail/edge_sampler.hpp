@@ -73,8 +73,7 @@
 #include "iga_kernels.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 using EdgeVec3 = Vec3;
 using EdgeVec2 = std::array<double, 2>;
@@ -240,5 +239,4 @@ struct EdgeProjection {
 EdgeProjection edge_project(const TrimTrace& rOther, const EdgeSamples& rMaster, bool SameDirection,
                             double StartLength = -1.0);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -36,8 +36,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Factor a dense symmetric positive definite `N x N` matrix as `L Lᵀ`.
@@ -122,5 +121,4 @@ bool skyline_ldlt(SkylineMatrix& rA, double Shift = 0.0);
 /// Solve `L D Lᵀ x = b` in place with the factor `skyline_ldlt` left.
 void skyline_solve(const SkylineMatrix& rLd, double* pB);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
