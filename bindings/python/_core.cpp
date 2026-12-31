@@ -46,6 +46,7 @@
 #include "../../src/cpp/src/detail/farthest_points.hpp"
 #include "../../src/cpp/cli/tui/series.hpp"
 #include "meshioplusplus/formats/abaqus.hpp"
+#include "meshioplusplus/formats/amrex.hpp"
 #include "meshioplusplus/formats/cad_json.hpp"
 #include <chrono>
 #include "meshioplusplus/progress.hpp"
@@ -12122,6 +12123,20 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                      }),
           py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
           py::arg("piece") = py::none(), py::arg("lenient") = false);
+
+    // AMReX plotfile (a directory) writer / reader.
+    core_def_write(m, "amrex_write", &meshioplusplus::write_amrex);
+    m.def("amrex_read",
+          guard_read("amrex",
+                     [](const std::string& path, bool points_only, py::object arrays,
+                        int time_step) {
+                         return meshioplusplus_py::mesh_to_py(core_nogil(
+                             [&, opts = core_read_options(points_only, arrays, time_step)] {
+                                 return meshioplusplus::read_amrex(path, opts);
+                             }));
+                     }),
+          py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
+          py::arg("time_step") = 0);
 
     // FEBio input (.feb) writer / reader: the mesh only.
     core_def_write(m, "febio_write", &meshioplusplus::write_febio);

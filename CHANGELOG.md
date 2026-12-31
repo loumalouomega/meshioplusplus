@@ -128,6 +128,8 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Breaking:** `pyfr` writes the layout of PyFR 3, which PyFR 3 runs on, instead of that of PyFR 1 and 2. PyFR names every boundary side, so those in no region become the boundary `boundary`; `quad8`, `hexahedron20`, `wedge15` and `pyramid13`, which PyFR does not have, are refused.
 - **Added:** `pyfr` reads the files of PyFR 3, periodic pairs (`periodic_<name>_l`, `_r`) and solutions of part of the elements, and with `discontinuous=True` (`PyfrReadOptions::mDiscontinuous`) gives the solution's polynomials as point data on elements with nodes of their own.
 - **Improved:** `pyfr`: a solution's cell values are the means of its polynomials rather than of its values at the solution points (PyFR 3), and the solution of another mesh is refused.
+- **Added:** the format `amrex`, AMReX plotfiles: both engines read and write the directories (`plt00100/`) that AMReX and BoxLib codes write, every level with its values, covered cells flagged as in VTKHDF's `OverlappingAMR` (to which they convert, and back), nodal multifabs as point data. A sequence over `plt*` takes its times from the files. See [the format page](doc/formats/amrex.md).
+- **Fixed:** sequences: a directory given by a pattern now has the times of its format in Python as in C++, and the C++ engine takes the steps of a Selafin file, as Python did.
 
 ## v23.1.1 (2026-12-27)
 

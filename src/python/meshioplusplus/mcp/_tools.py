@@ -442,6 +442,7 @@ _CACHE_UNSAFE_FORMATS = frozenset(
         "triangle",
         "dolfin",
         "elmer",
+        "amrex",
         "febio",
         "libmesh",
         "marc",

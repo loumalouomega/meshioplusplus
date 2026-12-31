@@ -20,7 +20,8 @@
 
 /**
  * @file detail/utf8.hpp
- * @brief Append one code point to a string as UTF-8, and check a text for UTF-8.
+ * @brief Append one code point to a string as UTF-8, check a text for UTF-8, and make
+ * UTF-8 of one that may be Latin-1.
  *
  * A **core-private** header: no installed header names it, and it adds
  * nothing to the API or the ABI.
@@ -100,6 +101,21 @@ inline std::size_t utf8_invalid_at(std::string_view Text) noexcept {
         i += len;
     }
     return std::string_view::npos;
+}
+
+/**
+ * @brief A text of a file that does not say its encoding: as it is when that is UTF-8,
+ * else taken as Latin-1.
+ * @param Text The bytes.
+ * @return The text as UTF-8.
+ */
+inline std::string utf8_or_latin1(std::string_view Text) {
+    if (utf8_invalid_at(Text) == std::string_view::npos)
+        return std::string(Text);
+    std::string out;
+    for (const char c : Text)
+        utf8_append(out, static_cast<unsigned char>(c));
+    return out;
 }
 
 }  // namespace detail

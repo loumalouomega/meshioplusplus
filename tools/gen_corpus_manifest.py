@@ -151,6 +151,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "tests/python/meshes/nek5000/README.md",
         "third_party": True,
     },
+    "tests/python/meshes/amrex": {
+        "producer": "AMReX 26.12, run by gen.cpp there",
+        "licence": "MIT",
+        "source": "tests/python/meshes/amrex/README.md",
+        "third_party": False,
+    },
     "tests/python/meshes/pyfr": {
         "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
         "licence": "MIT",

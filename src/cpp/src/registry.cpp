@@ -42,6 +42,7 @@
 #include "meshioplusplus/detail/read_guard.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/abaqus.hpp"
+#include "meshioplusplus/formats/amrex.hpp"
 #include "meshioplusplus/formats/abaqus_fil.hpp"
 #include "meshioplusplus/formats/cad_json.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
@@ -179,7 +180,7 @@ detail::Compression registry_compression(const std::string& rPath) {
 bool registry_is_multi_file(const std::string& rFormat) {
     static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
                                          "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
-                                         "pvti",   "pvtr",     "pvts"};
+                                         "pvti",   "pvtr",     "pvts",    "amrex"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -363,6 +364,12 @@ const std::vector<RegistryRow>& registry_rows() {
          // Elmer honours mPiece/mPieceSet (one part of a partitioned mesh) and
          // mLenient (skip element types with no meshio++ cell type).
          .mReadEx = meshioplusplus::read_elmer},
+        // A directory too (an AMReX plotfile, plt00000).
+        {.mName = "amrex",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_amrex(path); },
+         .mWrite = meshioplusplus::write_amrex,
+         .mReadEx = meshioplusplus::read_amrex,
+         .mMetadata = meshioplusplus::read_amrex_metadata},
         {.mName = "febio",
          .mRead = [](const std::string& path) { return meshioplusplus::read_febio(path); },
          .mWrite = meshioplusplus::write_febio,

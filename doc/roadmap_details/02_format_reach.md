@@ -173,7 +173,7 @@ Modern MBE (Model-Based Engineering) CAD workflows export ISO 10303-242 (`AP242`
 
 Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](#landing-checklists).
 
-Items 2.4.2–2.4.7 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; 2.4.9 waits for one file; items 2.4.11 and 2.4.12 are new high-value interchange formats for subsurface energy/reservoir simulation, and block-structured AMR solvers.
+Items 2.4.2–2.4.7 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; 2.4.9 waits for one file; item 2.4.11 is a new high-value interchange format for subsurface energy/reservoir simulation.
 
 #### 2.4.2 PLOT3D: verify
 
@@ -221,17 +221,6 @@ Subsurface CO₂ storage, geothermal energy, hydrogen storage, hydrogeology, and
   - **2.4.11.2 Binary `.egrid` + `.init`/`.unrst` properties.** Parse Eclipse binary Fortran-record `.EGRID` (`FILEHEAD`, `GRIDHEAD`, `MAPAXES`, `COORD`, `ZCORN`, `ACTNUM`, `NNC1`/`NNC2` fault pairs stored in `field_data["eclipse:nnc"]`), optionally attaching static `.INIT` and transient `.X000n`/`.UNRST` step fields (`PRESSURE`, `SWAT`, `SGAS`, `RS`) through the sequence reader. Cross-check against `opm-common` / ResInsight (`GPL-3.0`: black-box CLI/output comparison on public Norne / SPE9 / SPE10 benchmark decks only, never reading GPL code). **M**
 - **Fixtures.** Synthetic faulted-anticline `.grdecl`/`.egrid` generators in `tests/python/` plus public open-benchmark SPE1 / SPE9 / OPM-tests permissive decks (verifying licence before committing any third-party deck).
 - **Done when.** A faulted 3-layer corner-point grid with `MAPAXES`, `ACTNUM` pinch-outs, `PORO`/`PERMX`, and fault `NNC`s round-trips `.grdecl ↔ .egrid` and converts to `.vtu` with positive cell volumes matching analytical pillar integrals in both engines.
-
-#### 2.4.12 Block-structured AMR plotfiles (AMReX / BoxLib directories) {#amrex-plotfile}
-
-Exascale combustion, astrophysics, plasma/accelerator, atmospheric, and multiphase CFD codes built on **AMReX** (PeleC, PeleLMeX, Castro, Nyx, WarpX, ERF, INCFLO, MFIX-Exa; `BSD-3-Clause`) write native multi-level `plt00000/` directories (`Header` + `Level_<k>/Cell_H` + `Level_<k>/Cell_D_xxxxx` binary FAB files) that downstream users currently need VisIt, ParaView's AMReX reader, or `yt` to inspect or convert for ML training. **M**
-
-- **State today.** No AMReX reader exists: `ls src/cpp/src/formats | grep -i amrex` is empty and `registry.cpp` has no directory sniff for `Header` files. The AMR conventions it would target are shipped: `vtkhdf:amr:level` and `vtkhdf:amr:blanked` (2.3.7.2).
-- **Reuse.** Directory-format sniffing in `registry.cpp` (detecting `<dir>/Header` starting with `HyperCLaw-V1.1` / `NavierStokes-V1.1` + `Level_0/`), `detail/text_cursor.hpp` and `detail/fast_number.hpp`, `detail/byteswap.hpp` (parsing AMReX's `FAB ((8, ...))` IEEE floating-point descriptor header for 32/64-bit little/big-endian payloads), `detail/lattice_cells.hpp`, and `2.3.7.2`'s `vtkhdf:amr:level` + `vtkhdf:amr:blanked` convention.
-- **Steps.**
-  - **2.4.12.1 Multi-level reader (`formats/amrex.{hpp,cpp}`, `amrex/_amrex.py`).** Parse `Header` (variable names, spatial dimension `2` or `3`, `time` → `field_data["meshio:time"]`, `finest_level`, domain `[prob_lo, prob_hi]`, refinement ratios `r_l`, per-level box index bounds, and relative `Level_<l>/Cell` paths), read each `Level_<l>/Cell_H` (`VisMF` box array + byte offsets into `Cell_D_%05d` multi-FAB files), emit one `quad`/`hexahedron` cell block per AMR box (or per level, tagging `amrex:level`, `amrex:box_id`, and `vtkhdf:amr:blanked = 1` on coarse cells covered by refined level l+1 boxes via integer box-intersection arithmetic), and read Fortran column-major `(nx, ny, nz, ncomp)` FAB slabs into `cell_data` in `parallel_for`. Support sequence globbing over `plt*/` directories automatically.
-  - **2.4.12.2 Writer.** Emit `HyperCLaw-V1.1` `Header` + `Level_<l>/Cell_H` + `Cell_D_00000` from any single-level uniform grid (`grid` / `voxelize` / `meshio:structured:0`) or multi-level AMR mesh (`vtkhdf:amr:level`), enabling direct `VTKHDF OverlappingAMR ↔ AMReX` conversion.
-- **Done when.** Upstream AMReX `BSD-3-Clause` 2-D/3-D multi-level plotfile fixtures read in both engines to the exact cell counts, `vtkhdf:amr:blanked` coarse-fine masks, and conserved field integrals `∑ |K| u_K` over unblanked cells K reported by ParaView / `yt`, and round-trip cleanly.
 
 ---
 

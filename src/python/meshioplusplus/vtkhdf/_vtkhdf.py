@@ -32,6 +32,7 @@ from __future__ import annotations
 import numpy as np
 
 from .. import _provenance
+from .._amr import AMR_BLANKED, AMR_LEVEL, build, recover
 from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._files import is_buffer
@@ -69,8 +70,6 @@ RECTILINEAR_GRID = "RectilinearGrid"
 _LATTICE_TYPES = (IMAGE_DATA, STRUCTURED_GRID, RECTILINEAR_GRID)
 OVERLAPPING_AMR = "OverlappingAMR"
 TABLE = "Table"
-AMR_LEVEL = "vtkhdf:amr:level"
-AMR_BLANKED = "vtkhdf:amr:blanked"
 _COMPOSITE_TYPES = (PDC, MULTIBLOCK)
 _CATEGORIES = ("Vertices", "Lines", "Polygons", "Strips")
 
@@ -912,8 +911,6 @@ def _read_amr(g, time_step, points_only, arrays):
     fastest within a box), as vtkHDFReader reads them. One block per level;
     ``vtkhdf:amr:level`` names each cell's level and ``vtkhdf:amr:blanked`` (uint8)
     flags a cell a finer level's box covers. Twin of ``vtkhdf_read_amr``."""
-    from .._grid import lattice_cells
-
     if "Steps" in g:
         raise ReadError("meshio++: vtkhdf: a transient OverlappingAMR file is not read")
     if time_step not in (0, -1):
@@ -942,52 +939,20 @@ def _read_amr(g, time_step, points_only, arrays):
     if not levels or origin.size != 3:
         raise ReadError("meshio++: vtkhdf: OverlappingAMR has no Level0 or no Origin")
 
-    all_points, blocks, level_of, blanked = [], [], [], []
-    point_arrays, cell_arrays, offset = {}, {}, 0
-    for lv, (lg, boxes, spacing) in enumerate(levels):
-        conns, cell_type, covered = [], None, []
-        finer = levels[lv + 1] if lv + 1 < len(levels) else None
-        if finer is not None:
-            ratio = np.maximum(np.rint(spacing / finer[2]).astype(np.int64), 1)
-            coarse = [
-                (b[0::2] // ratio, b[1::2] // ratio) for b in finer[1]
-            ]  # finer boxes in this level's cell indices
-        for box in boxes:
-            lo, hi = box[0::2], box[1::2]
-            cells = np.maximum(hi - lo + 1, 0)
-            nodes = cells + 1
-            k, j, i = np.meshgrid(*(np.arange(n) for n in nodes[::-1]), indexing="ij")
-            index = np.stack([i.ravel(), j.ravel(), k.ravel()], 1) + lo
-            all_points.append(origin + index * spacing)
-            ctype, conn = lattice_cells(*nodes)
-            cell_type = cell_type or ctype
-            if ctype != cell_type:
-                raise ReadError(
-                    f"meshio++: vtkhdf: Level{lv} mixes boxes of different dimensions"
-                )
-            conns.append(conn + offset)
-            offset += int(np.prod(nodes))
-            ck, cj, ci = np.meshgrid(
-                *(np.arange(n) for n in np.maximum(cells, 1)[::-1]), indexing="ij"
-            )
-            cidx = np.stack([ci.ravel(), cj.ravel(), ck.ravel()], 1) + lo
-            mask = np.zeros(len(cidx), dtype=bool)
-            if finer is not None:
-                for clo, chi in coarse:
-                    mask |= np.all((cidx >= clo) & (cidx <= chi), axis=1)
-            covered.append(mask)
-        conn = np.concatenate(conns) if conns else np.zeros((0, 8), np.int64)
-        blocks.append((cell_type or "hexahedron", conn))
-        level_of.append(np.full(len(conn), lv, dtype=np.int64))
-        blanked.append(
-            np.concatenate(covered).astype(np.uint8) if covered else conn[:0, 0]
+    tables = [
+        ([(b[0::2], b[1::2]) for b in boxes], spacing) for _, boxes, spacing in levels
+    ]
+    points, blocks, blanked, num_nodes = build(origin, tables)
+    if len(blocks) < len(levels):
+        raise ReadError(
+            f"meshio++: vtkhdf: Level{len(blocks)} mixes boxes of different dimensions"
         )
-        nodes_here = sum(
-            int(np.prod(np.maximum(b[1::2] - b[0::2] + 1, 0) + 1)) for b in boxes
-        )
+    level_of = [np.full(len(c), lv, dtype=np.int64) for lv, (_, c) in enumerate(blocks)]
+    point_arrays, cell_arrays = {}, {}
+    for lv, (lg, _, _) in enumerate(levels):
         for group, store, rows in (
-            ("PointData", point_arrays, nodes_here),
-            ("CellData", cell_arrays, len(conn)),
+            ("PointData", point_arrays, num_nodes[lv]),
+            ("CellData", cell_arrays, len(blocks[lv][1])),
         ):
             if group not in lg:
                 continue
@@ -999,12 +964,6 @@ def _read_amr(g, time_step, points_only, arrays):
                         f"values, not the {rows} of its boxes"
                     )
                 store.setdefault(name, {})[lv] = data
-    points = np.concatenate(all_points) if all_points else np.zeros((0, 3))
-    nodes_per_level = []
-    for _lg, boxes, _sp in levels:
-        nodes_per_level.append(
-            sum(int(np.prod(np.maximum(b[1::2] - b[0::2] + 1, 0) + 1)) for b in boxes)
-        )
 
     def fill(per_level, lv, rows):
         if lv in per_level:
@@ -1013,7 +972,7 @@ def _read_amr(g, time_step, points_only, arrays):
         return np.zeros((rows,) + like.shape[1:], like.dtype)
 
     point_data = {
-        name: np.concatenate([fill(per, lv, n) for lv, n in enumerate(nodes_per_level)])
+        name: np.concatenate([fill(per, lv, n) for lv, n in enumerate(num_nodes)])
         for name, per in point_arrays.items()
     }
     cell_data = {
@@ -1613,122 +1572,28 @@ def _write_image(grp, mesh, gzip, version):
     _write_lattice_data(grp, mesh, dims, gzip)
 
 
-def _amr_level_boxes(conn, points, start, level):
-    """The boxes one level's hexahedra are made of, as the reader lays them out:
-    each a lattice with nodes of its own, x fastest, box after box from node
-    ``start``. ``[(first point, spacing, cells per axis)]`` and the next free node.
-    Twin of ``vtkhdf_amr_level_boxes``."""
-    from .._grid import lattice_cells
-
-    def refuse(why):
-        raise WriteError(
-            f"meshio++: vtkhdf: OverlappingAMR level {level} is no list of boxes: "
-            f"{why}; write the mesh as an UnstructuredGrid instead"
-        )
-
-    boxes, at = [], 0
-    while at < len(conn):
-        row = conn[at] - start
-        ni, nij = int(row[3]), int(row[4])
-        if row[0] != 0 or ni < 2 or nij < 2 * ni or nij % ni:
-            refuse(f"cell {at} starts no box with nodes of its own")
-        nj = nij // ni
-        layer = (ni - 1) * (nj - 1)
-        nk = 1
-        while (
-            at + nk * layer <= len(conn)
-            and at + (nk - 1) * layer < len(conn)
-            and conn[at + (nk - 1) * layer, 0] == start + (nk - 1) * nij
-        ):
-            nk += 1
-        count = (nk - 1) * layer
-        if nk < 2 or not np.array_equal(
-            conn[at : at + count] - start, lattice_cells(ni, nj, nk)[1]
-        ):
-            refuse(f"the cells from {at} on are not ordered as a lattice")
-        nodes = points[start : start + nij * nk]
-        if len(nodes) != nij * nk:
-            refuse("it names points the mesh does not have")
-        cells = np.array([ni - 1, nj - 1, nk - 1])
-        spacing = (nodes[-1] - nodes[0]) / cells
-        k, j, i = np.meshgrid(*(np.arange(n) for n in (nk, nj, ni)), indexing="ij")
-        index = np.stack([i.ravel(), j.ravel(), k.ravel()], 1)
-        if np.any(spacing <= 0) or np.any(
-            np.abs(nodes - (nodes[0] + index * spacing)) > 1e-6 * np.abs(spacing)
-        ):
-            refuse("a box is not an axis-aligned lattice of uniform spacing")
-        boxes.append((nodes[0], spacing, cells))
-        at += count
-        start += nij * nk
-    return boxes, start
-
-
 def _write_amr(grp, mesh, gzip, version):
     """An ``OverlappingAMR`` group from the mesh :func:`_read_amr` makes: one block of
     hexahedra per level, finer level after coarser one, each made of boxes that keep
     their own nodes. The blanking is not stored, a reader derives it from the boxes.
     Twin of ``vtkhdf_write_amr_group``."""
-    points = _points3(mesh).astype(np.float64)
-    if not mesh.cells or any(b.type != "hexahedron" for b in mesh.cells):
-        raise WriteError(
-            "meshio++: vtkhdf: OverlappingAMR needs one block of hexahedra per level"
-        )
-    named = mesh.cell_data.get(AMR_LEVEL)
-    levels, start = [], 0
-    for lv, block in enumerate(mesh.cells):
-        if named is not None and np.any(np.asarray(named[lv]) != lv):
-            raise WriteError(
-                f"meshio++: vtkhdf: '{AMR_LEVEL}' of cell block {lv} is not {lv}; "
-                "OverlappingAMR needs one block per level, the coarsest first"
-            )
-        first = start
-        boxes, start = _amr_level_boxes(
-            np.asarray(block.data, dtype=np.int64), points, start, lv
-        )
-        if not boxes:
-            raise WriteError(f"meshio++: vtkhdf: OverlappingAMR level {lv} is empty")
-        levels.append((boxes, first, start))
-    if start != len(points):
-        raise WriteError(
-            "meshio++: vtkhdf: OverlappingAMR has points that belong to no box"
-        )
-    origin = np.min([b[0] for b in levels[0][0]], axis=0)
-    rows = []
-    for lv, (boxes, _first, _end) in enumerate(levels):
-        spacing = boxes[0][1]
-        table = []
-        for corner, step, cells in boxes:
-            lo = (corner - origin) / spacing
-            if np.any(np.abs(step - spacing) > 1e-6 * spacing) or np.any(
-                np.abs(lo - np.rint(lo)) > 1e-3
-            ):
-                raise WriteError(
-                    f"meshio++: vtkhdf: the boxes of OverlappingAMR level {lv} do not "
-                    "lie on one grid"
-                )
-            lo = np.rint(lo).astype(np.int64)
-            table.append(np.stack([lo, lo + cells - 1], 1).ravel())
-        if lv:
-            ratio = levels[lv - 1][0][0][1] / spacing
-            if np.any(ratio < 1 - 1e-6) or np.any(
-                np.abs(ratio - np.rint(ratio)) > 1e-3
-            ):
-                raise WriteError(
-                    f"meshio++: vtkhdf: OverlappingAMR level {lv} does not refine level "
-                    f"{lv - 1} by a whole number"
-                )
-        rows.append((spacing, np.array(table, dtype=np.int32)))
-
+    origin, levels, first_node = recover(
+        mesh,
+        False,
+        "meshio++: vtkhdf: OverlappingAMR",
+        "; write the mesh as an UnstructuredGrid instead",
+    )
     grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
     _write_type_attr(grp, OVERLAPPING_AMR)
     grp.attrs.create("Origin", np.asarray(origin, dtype="<f8"))
-    for lv, (spacing, table) in enumerate(rows):
+    for lv, (boxes, spacing) in enumerate(levels):
+        table = np.array([np.stack(box, 1).ravel() for box in boxes], dtype=np.int32)
         lg = grp.create_group(f"Level{lv}")
         lg.attrs.create("Spacing", np.asarray(spacing, dtype="<f8"))
         _ds(lg, "AMRBox", table, gzip)
         pd = lg.create_group("PointData")
         for name, arr in mesh.point_data.items():
-            part = np.asarray(arr)[levels[lv][1] : levels[lv][2]]
+            part = np.asarray(arr)[first_node[lv] : first_node[lv + 1]]
             _ds(pd, name, _data_array(name, part, "point_data"), gzip)
         cd = lg.create_group("CellData")
         for name, arrs in mesh.cell_data.items():

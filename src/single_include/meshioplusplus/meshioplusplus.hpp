@@ -17375,6 +17375,73 @@ MESHIOPLUSPLUS_API void write_adcirc(const std::string& rPath, const Mesh& rMesh
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/adcirc.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/amrex.hpp =====
+/**
+ * @file formats/amrex.hpp
+ * @brief AMReX (BoxLib) plotfiles: directories of block-structured AMR data.
+ *
+ * A plotfile holds a `Header`, and per level a `Level_<l>` directory whose `Cell_H`
+ * lists the level's boxes and whose `Cell_D_<n>` files hold their values, x fastest and
+ * component after component.
+ *
+ * Reading:
+ *  - One cell block per level, the coarsest first: hexahedra, quads or lines by the
+ *    plotfile's dimension, box after box, each box with nodes of its own. Points have
+ *    three coordinates.
+ *  - `cell_data["vtkhdf:amr:level"]` and `cell_data["vtkhdf:amr:blanked"]` (1 where a
+ *    finer level covers the cell) are what `read_vtkhdf` makes of an `OverlappingAMR`.
+ *  - Variables keep their names; `amrexvec_<name>_x`, `_y` (and `_z`) become the vector
+ *    `<name>`. Nodal multifabs become point data.
+ *  - Every multifab header version (1 to 4), 32- and 64-bit reals of either byte order.
+ *  - Particles are not read.
+ *
+ * Writing: a mesh of one block of hexahedra or quads per level laid out as above (a
+ * single uniform grid is one level), as AMReX writes 64-bit plotfiles.
+ * See doc/formats/amrex.md.
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief Read an AMReX plotfile.
+ * @param rPath The plotfile directory, or its `Header`.
+ * @param rOptions `mPointsOnly` and `mDataArrays` narrow what is read; `mTimeStep` can
+ *        only name the one step there is.
+ * @return The mesh, one block per level.
+ * @throws ReadError if it is no plotfile, a file of it is missing or damaged, or its reals
+ *         are neither 32- nor 64-bit.
+ */
+MESHIOPLUSPLUS_API Mesh read_amrex(const std::string& rPath, const ReadOptions& rOptions = {});
+
+/**
+ * @brief Summarize a plotfile from its headers.
+ * @param rPath The plotfile directory, or its `Header`.
+ * @param rOptions Unused.
+ * @return The summary, with the plotfile's time.
+ * @throws ReadError as `read_amrex` does for the headers.
+ */
+MESHIOPLUSPLUS_API MeshMetadata read_amrex_metadata(const std::string& rPath,
+                                                    const ReadOptions& rOptions);
+
+/**
+ * @brief Write a mesh of lattices as an AMReX plotfile.
+ *
+ * Cell data become the variables and point data a nodal multifab, all as 64-bit reals;
+ * `field_data["meshio:time"]` is the time.
+ * @param rPath The directory to write, created if absent.
+ * @param rMesh The mesh: one block of hexahedra or quads per level, the coarsest first.
+ * @throws WriteError if a block is no list of boxes, or a level does not refine the one
+ *         above by one whole number.
+ */
+MESHIOPLUSPLUS_API void write_amrex(const std::string& rPath, const Mesh& rMesh);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/amrex.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/ansys.hpp =====
 /**
  * @file ansys.hpp
@@ -53372,6 +53439,106 @@ inline bool abaqus_ip_rule(std::string_view Name, CellType Type, QuadratureRule&
 #endif
 #endif
 // ===== end src/cpp/src/detail/always_inline.hpp =====
+// ===== begin src/cpp/src/detail/amr_boxes.hpp =====
+/**
+ * @file detail/amr_boxes.hpp
+ * @brief Block-structured AMR as a mesh and back: levels of index boxes, each box a
+ * lattice with nodes of its own.
+ *
+ * `vtkhdf` (`OverlappingAMR`) and `amrex` share the layout: one block of hexahedra
+ * (quads, lines) per level, the coarsest first, box after box, x fastest within a box.
+ * The Python twin is `meshioplusplus/_amr.py`. Core-private (not installed).
+ */
+
+// System includes
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The cell data that names each cell's level.
+inline constexpr const char* kAmrLevel = "vtkhdf:amr:level";
+/// The cell data (`uint8`) that flags the cells a finer level's box covers.
+inline constexpr const char* kAmrBlanked = "vtkhdf:amr:blanked";
+
+/// A box of cells, by its first and last one in its level's indices. An axis whose last
+/// is before its first has no cells and one node.
+struct AmrBox {
+    std::array<std::int64_t, 3> mLo{}, mHi{};
+
+    /// Cells along an axis.
+    std::int64_t Cells(std::size_t Axis) const {
+        return mHi[Axis] < mLo[Axis] ? 0 : mHi[Axis] - mLo[Axis] + 1;
+    }
+    /// Nodes of the box.
+    std::size_t NumNodes() const {
+        return static_cast<std::size_t>((Cells(0) + 1) * (Cells(1) + 1) * (Cells(2) + 1));
+    }
+    /// Cells of the box, those of the axes that have some.
+    std::size_t NumCells() const {
+        std::size_t n = 1;
+        for (std::size_t a = 0; a < 3; ++a)
+            n *= Cells(a) > 0 ? static_cast<std::size_t>(Cells(a)) : 1;
+        return n;
+    }
+};
+
+/// The boxes of one level and the size of its cells.
+struct AmrLevel {
+    std::vector<AmrBox> mBoxes;
+    std::array<double, 3> mSpacing{};
+};
+
+/// What `amr_build` makes of one level.
+struct AmrBlock {
+    std::string mType;                   ///< Cell type.
+    NDArray mConn;                       ///< `(cells, nodes)`, `int64`.
+    std::vector<std::uint8_t> mBlanked;  ///< Per cell, whether a finer box covers it.
+    std::size_t mNumNodes = 0;           ///< Nodes of the level's boxes.
+    std::size_t mNumCells = 0;           ///< Cells of the level's boxes.
+};
+
+/**
+ * @brief The points and blocks of an AMR hierarchy.
+ * @param rOrigin Where index 0 of every level is.
+ * @param rLevels The levels, the coarsest first.
+ * @param rPoints Receives the points, box after box.
+ * @param rBlocks Receives one block per level.
+ * @return The number of the first level that mixes boxes of different dimensions, which is
+ *         as far as the blocks go, or `rLevels.size()`.
+ */
+std::size_t amr_build(const std::array<double, 3>& rOrigin, const std::vector<AmrLevel>& rLevels,
+                      NDArray& rPoints, std::vector<AmrBlock>& rBlocks);
+
+/// The hierarchy of a mesh laid out as `amr_build` makes one.
+struct AmrHierarchy {
+    std::array<double, 3> mOrigin{};      ///< The least corner of the coarsest level.
+    std::vector<AmrLevel> mLevels;        ///< The levels.
+    std::vector<std::size_t> mFirstNode;  ///< Per level its first point, and the end.
+};
+
+/**
+ * @brief Recover the boxes of a mesh of one block per level.
+ *
+ * Every block must be hexahedra (or, with @p AllowQuads, quads) in lattices with nodes of
+ * their own; `kAmrLevel`, when there, must agree.
+ * @param rMesh The mesh.
+ * @param AllowQuads Whether 2-D hierarchies are taken.
+ * @param rPrefix What an error message begins with, as `meshio++: vtkhdf: OverlappingAMR`.
+ * @param rAdvice What it ends with when a level is no list of boxes, or empty.
+ * @throws WriteError naming the level that is not a list of boxes on one grid that refines
+ *         the level above by whole numbers.
+ */
+AmrHierarchy amr_recover(const Mesh& rMesh, bool AllowQuads, const std::string& rPrefix,
+                         const std::string& rAdvice);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/amr_boxes.hpp =====
 // ===== begin src/cpp/src/detail/flat_id_map.hpp =====
 /**
  * @file detail/flat_id_map.hpp
@@ -80350,7 +80517,8 @@ private:
 // ===== begin src/cpp/src/detail/utf8.hpp =====
 /**
  * @file detail/utf8.hpp
- * @brief Append one code point to a string as UTF-8, and check a text for UTF-8.
+ * @brief Append one code point to a string as UTF-8, check a text for UTF-8, and make
+ * UTF-8 of one that may be Latin-1.
  *
  * A **core-private** header: no installed header names it, and it adds
  * nothing to the API or the ABI.
@@ -80430,6 +80598,21 @@ inline std::size_t utf8_invalid_at(std::string_view Text) noexcept {
         i += len;
     }
     return std::string_view::npos;
+}
+
+/**
+ * @brief A text of a file that does not say its encoding: as it is when that is UTF-8,
+ * else taken as Latin-1.
+ * @param Text The bytes.
+ * @return The text as UTF-8.
+ */
+inline std::string utf8_or_latin1(std::string_view Text) {
+    if (utf8_invalid_at(Text) == std::string_view::npos)
+        return std::string(Text);
+    std::string out;
+    for (const char c : Text)
+        utf8_append(out, static_cast<unsigned char>(c));
+    return out;
 }
 
 }  // namespace detail
@@ -101401,6 +101584,283 @@ std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/abaqus_types.cpp =====
+// ===== begin src/cpp/src/detail/amr_boxes.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <utility>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+std::int64_t amr_floor_div(std::int64_t A, std::int64_t B) {
+    return A >= 0 ? A / B : -((-A + B - 1) / B);
+}
+
+// The boxes `rFine` as cells of the level above.
+std::vector<AmrBox> amr_coarsen(const AmrLevel& rCoarse, const AmrLevel& rFine) {
+    std::vector<AmrBox> out = rFine.mBoxes;
+    for (std::size_t a = 0; a < 3; ++a) {
+        const double ratio = rCoarse.mSpacing[a] / rFine.mSpacing[a];
+        const std::int64_t r =
+            ratio >= 1.0 && ratio < 1e9 ? static_cast<std::int64_t>(std::nearbyint(ratio)) : 1;
+        for (AmrBox& r_box : out) {
+            r_box.mLo[a] = amr_floor_div(r_box.mLo[a], r);
+            r_box.mHi[a] = amr_floor_div(r_box.mHi[a], r);
+        }
+    }
+    return out;
+}
+
+// Flags the cells of `rBox` that lie in `rOther`; `pMask` holds the box's cells.
+void amr_cover(const AmrBox& rBox, const AmrBox& rOther, std::uint8_t* pMask) {
+    std::array<std::int64_t, 3> n{}, lo{}, hi{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        n[a] = std::max<std::int64_t>(rBox.Cells(a), 1);
+        if (rBox.Cells(a) == 0 && rOther.Cells(a) == 0)
+            continue;  // flat in both
+        lo[a] = std::max(rOther.mLo[a] - rBox.mLo[a], std::int64_t{0});
+        hi[a] = std::min(rOther.mHi[a] - rBox.mLo[a], n[a] - 1);
+        if (hi[a] < lo[a])
+            return;
+    }
+    for (std::int64_t k = lo[2]; k <= hi[2]; ++k)
+        for (std::int64_t j = lo[1]; j <= hi[1]; ++j) {
+            std::uint8_t* row = pMask + (n[0] * (j + (n[1] * k)));
+            std::fill(row + lo[0], row + hi[0] + 1, std::uint8_t{1});
+        }
+}
+
+// One box as a mesh has it: its first point, its spacing and its cells per axis.
+struct AmrLattice {
+    std::array<double, 3> mCorner{}, mSpacing{};
+    std::array<std::int64_t, 3> mCells{};
+};
+
+// Points `Start` on are the box's lattice of `N` nodes per axis; false when they are not.
+bool amr_lattice(const double* pPoints, const std::array<std::int64_t, 3>& rN, AmrLattice& rOut) {
+    const std::int64_t num_nodes = rN[0] * rN[1] * rN[2];
+    for (std::size_t a = 0; a < 3; ++a) {
+        rOut.mCells[a] = rN[a] - 1;
+        rOut.mCorner[a] = pPoints[a];
+        rOut.mSpacing[a] = rN[a] < 2 ? 0.0
+                                     : (pPoints[((num_nodes - 1) * 3) + a] - pPoints[a]) /
+                                           static_cast<double>(rN[a] - 1);
+        if (rN[a] > 1 && !(rOut.mSpacing[a] > 0))
+            return false;
+    }
+    const double flat = std::max({rOut.mSpacing[0], rOut.mSpacing[1], rOut.mSpacing[2]});
+    for (std::int64_t n = 0; n < num_nodes; ++n) {
+        const std::array<std::int64_t, 3> index{n % rN[0], (n / rN[0]) % rN[1],
+                                                n / (rN[0] * rN[1])};
+        for (std::size_t a = 0; a < 3; ++a) {
+            const double want = pPoints[a] + (static_cast<double>(index[a]) * rOut.mSpacing[a]);
+            const double size = rN[a] > 1 ? rOut.mSpacing[a] : flat;
+            if (!(std::abs(pPoints[(n * 3) + a] - want) <= 1e-6 * size))
+                return false;
+        }
+    }
+    return true;
+}
+
+// The boxes a level's cells are, from node `rStart`, which moves past them.
+template <class Refuse>
+std::vector<AmrLattice> amr_lattices(const NDArray& rConn, std::size_t Width,
+                                     const std::vector<double>& rPoints, std::int64_t& rStart,
+                                     const Refuse& rRefuse) {
+    const Int64View conn(rConn);
+    const std::size_t num_cells = rConn.Size() / Width;
+    const auto num_points = static_cast<std::int64_t>(rPoints.size() / 3);
+    std::vector<AmrLattice> out;
+    std::string type;
+    std::vector<std::int64_t> want;
+    std::size_t width = 0;
+    for (std::size_t at = 0; at < num_cells;) {
+        // Node 3 of a cell is one row on, node 4 one layer.
+        const std::int64_t ni = conn[(at * Width) + 3] - rStart;
+        const std::int64_t nij = Width == 8 ? conn[(at * Width) + 4] - rStart : ni;
+        if (conn[at * Width] != rStart || ni < 2 || nij > num_points || nij % ni != 0 ||
+            (Width == 8 && nij < 2 * ni))
+            rRefuse("cell " + std::to_string(at) + " starts no box with nodes of its own");
+        const std::int64_t nj = nij / ni;
+        const auto step = static_cast<std::size_t>(Width == 8 ? (ni - 1) * (nj - 1) : ni - 1);
+        std::int64_t count = 1;
+        for (std::size_t c = at; c < num_cells && num_cells - c >= step &&
+                                 conn[c * Width] == rStart + ((count - 1) * nij);
+             c += step)
+            ++count;
+        const std::array<std::int64_t, 3> n{ni, Width == 8 ? nj : count, Width == 8 ? count : 1};
+        if (count > 1 && nij * count > num_points - rStart)
+            rRefuse("it names points the mesh does not have");
+        want.clear();
+        if (count > 1)
+            lattice_cells(n[0], n[1], n[2], type, want, width);
+        bool same = count > 1;
+        for (std::size_t i = 0; same && i < want.size(); ++i)
+            same = conn[(at * Width) + i] == want[i] + rStart;
+        if (!same)
+            rRefuse("the cells from " + std::to_string(at) + " on are not ordered as a lattice");
+        AmrLattice box;
+        if (!amr_lattice(rPoints.data() + (rStart * 3), n, box))
+            rRefuse("a box is not an axis-aligned lattice of uniform spacing");
+        out.push_back(box);
+        at += want.size() / Width;
+        rStart += nij * count;
+    }
+    return out;
+}
+
+}  // namespace
+
+std::size_t amr_build(const std::array<double, 3>& rOrigin, const std::vector<AmrLevel>& rLevels,
+                      NDArray& rPoints, std::vector<AmrBlock>& rBlocks) {
+    std::size_t num_nodes = 0;
+    for (const AmrLevel& r_level : rLevels)
+        for (const AmrBox& r_box : r_level.mBoxes)
+            num_nodes += r_box.NumNodes();
+    rPoints = NDArray(DType::Float64, {num_nodes, 3});
+    double* out = rPoints.As<double>();
+    std::int64_t offset = 0;
+    rBlocks.clear();
+    std::vector<std::int64_t> conn;
+    std::vector<std::int64_t> box_conn;
+    for (std::size_t li = 0; li < rLevels.size(); ++li) {
+        const AmrLevel& r_level = rLevels[li];
+        std::vector<AmrBox> finer;
+        if (li + 1 < rLevels.size())
+            finer = amr_coarsen(r_level, rLevels[li + 1]);
+        AmrBlock block;
+        std::size_t width = 0;
+        conn.clear();
+        for (const AmrBox& r_box : r_level.mBoxes) {
+            std::array<std::int64_t, 3> n{};
+            for (std::size_t a = 0; a < 3; ++a)
+                n[a] = r_box.Cells(a) + 1;
+            for (std::int64_t k = 0; k < n[2]; ++k)
+                for (std::int64_t j = 0; j < n[1]; ++j)
+                    for (std::int64_t i = 0; i < n[0]; ++i) {
+                        const std::array<std::int64_t, 3> index{i, j, k};
+                        for (std::size_t a = 0; a < 3; ++a)
+                            *out++ = rOrigin[a] + (static_cast<double>(r_box.mLo[a] + index[a]) *
+                                                   r_level.mSpacing[a]);
+                    }
+            std::string type;
+            std::size_t per_cell = 0;
+            lattice_cells(n[0], n[1], n[2], type, box_conn, per_cell);
+            if (!block.mType.empty() && type != block.mType)
+                return li;
+            block.mType = type;
+            width = per_cell;
+            for (const std::int64_t c : box_conn)
+                conn.push_back(c + offset);
+            offset += static_cast<std::int64_t>(r_box.NumNodes());
+            block.mNumNodes += r_box.NumNodes();
+            const std::size_t first = block.mBlanked.size();
+            block.mBlanked.resize(first + r_box.NumCells(), 0);
+            for (const AmrBox& r_fine : finer)
+                amr_cover(r_box, r_fine, block.mBlanked.data() + first);
+        }
+        if (width == 0) {
+            block.mType = "hexahedron";
+            width = 8;
+        }
+        block.mNumCells = conn.size() / width;
+        block.mConn = NDArray(DType::Int64, {block.mNumCells, width});
+        std::copy(conn.begin(), conn.end(), block.mConn.As<std::int64_t>());
+        rBlocks.push_back(std::move(block));
+    }
+    return rLevels.size();
+}
+
+AmrHierarchy amr_recover(const Mesh& rMesh, bool AllowQuads, const std::string& rPrefix,
+                         const std::string& rAdvice) {
+    const std::size_t num_levels = rMesh.NumCellBlocks();
+    const std::string type = num_levels > 0 ? std::string(rMesh.Cells(0).Type()) : "";
+    bool uniform = type == "hexahedron" || (AllowQuads && type == "quad");
+    for (const auto cb : rMesh.CellRange())
+        uniform = uniform && cb.Type() == type;
+    if (!uniform)
+        throw WriteError(rPrefix + " needs one block of hexahedra" +
+                         (AllowQuads ? " or quads" : "") + " per level");
+    const std::size_t width = type == "quad" ? 4 : 8;
+
+    const std::size_t dim = rMesh.PointDim();
+    std::vector<double> points(rMesh.NumPoints() * 3, 0.0);
+    const DoubleView raw(rMesh.Points());
+    for (std::size_t i = 0; i < rMesh.NumPoints(); ++i)
+        for (std::size_t a = 0; a < std::min<std::size_t>(dim, 3); ++a)
+            points[(i * 3) + a] = raw[(i * dim) + a];
+
+    AmrHierarchy out;
+    std::vector<std::vector<AmrLattice>> found;
+    std::int64_t start = 0;
+    for (std::size_t lv = 0; lv < num_levels; ++lv) {
+        const std::string number = std::to_string(lv);
+        if (rMesh.HasCellData(kAmrLevel)) {
+            const NDArray& named = rMesh.CellData(kAmrLevel, lv);
+            for (std::size_t i = 0; i < named.Size(); ++i)
+                if (read_double(named, i) != static_cast<double>(lv))
+                    throw WriteError(rPrefix + ": '" + kAmrLevel + "' of cell block " + number +
+                                     " is not " + number +
+                                     "; there must be one block per level, the coarsest first");
+        }
+        out.mFirstNode.push_back(static_cast<std::size_t>(start));
+        found.push_back(amr_lattices(
+            rMesh.Cells(lv).Conn(), width, points, start, [&](const std::string& rWhy) {
+                throw WriteError(rPrefix + " level " + number + " is no list of boxes: " + rWhy +
+                                 rAdvice);
+            }));
+        if (found.back().empty())
+            throw WriteError(rPrefix + " level " + number + " is empty");
+    }
+    out.mFirstNode.push_back(static_cast<std::size_t>(start));
+    if (static_cast<std::size_t>(start) != rMesh.NumPoints())
+        throw WriteError(rPrefix + " has points that belong to no box");
+
+    out.mOrigin = found[0][0].mCorner;
+    for (const AmrLattice& r_box : found[0])
+        for (std::size_t a = 0; a < 3; ++a)
+            out.mOrigin[a] = std::min(out.mOrigin[a], r_box.mCorner[a]);
+    for (std::size_t lv = 0; lv < num_levels; ++lv) {
+        AmrLevel level;
+        level.mSpacing = found[lv][0].mSpacing;
+        const std::array<double, 3>& spacing = level.mSpacing;
+        for (const AmrLattice& r_box : found[lv]) {
+            AmrBox box;
+            for (std::size_t a = 0; a < 3; ++a) {
+                if (a == 2 && width == 4) {  // the plane has no third axis
+                    if (std::abs(r_box.mCorner[a] - out.mOrigin[a]) > 1e-6 * spacing[0])
+                        throw WriteError(rPrefix + " level " + std::to_string(lv) +
+                                         " is not in the plane of level 0");
+                    box.mHi[a] = -1;
+                    continue;
+                }
+                const double lo = (r_box.mCorner[a] - out.mOrigin[a]) / spacing[a];
+                if (std::abs(r_box.mSpacing[a] - spacing[a]) > 1e-6 * spacing[a] ||
+                    std::abs(lo - std::rint(lo)) > 1e-3 || std::abs(lo) > 2e9)
+                    throw WriteError(rPrefix + ": the boxes of level " + std::to_string(lv) +
+                                     " do not lie on one grid");
+                box.mLo[a] = std::llround(lo);
+                box.mHi[a] = box.mLo[a] + r_box.mCells[a] - 1;
+            }
+            level.mBoxes.push_back(box);
+        }
+        for (std::size_t a = 0; lv > 0 && a < (width == 4 ? 2U : 3U); ++a) {
+            const double ratio = out.mLevels[lv - 1].mSpacing[a] / spacing[a];
+            if (ratio < 1 - 1e-6 || std::abs(ratio - std::rint(ratio)) > 1e-3)
+                throw WriteError(rPrefix + " level " + std::to_string(lv) +
+                                 " does not refine level " + std::to_string(lv - 1) +
+                                 " by a whole number");
+        }
+        out.mLevels.push_back(std::move(level));
+    }
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/amr_boxes.cpp =====
 // ===== begin src/cpp/src/detail/ansys_model.cpp =====
 #include <algorithm>
 #include <array>
@@ -183694,6 +184154,969 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/adcirc.cpp =====
+// ===== begin src/cpp/src/formats/amrex.cpp =====
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// What the names of a vector's components begin with (AMR-Wind, and VTK's reader).
+constexpr std::string_view kAmrexVector = "amrexvec_";
+constexpr const char* kAmrexTime = "meshio:time";
+
+[[noreturn]] void amrex_fail(const std::string& rWhat) {
+    throw ReadError("meshio++: amrex: " + detail::utf8_or_latin1(rWhat));
+}
+
+detail::FileSource amrex_open(const std::string& rPath) {
+    return detail::open_source(
+        rPath, "meshio++: amrex: cannot open '" + detail::utf8_or_latin1(rPath) + "'");
+}
+
+/// A text file by lines, none past its end.
+struct AmrexLines {
+    std::string mName;
+    std::vector<std::string_view> mLines;
+    std::size_t mAt = 0;
+
+    AmrexLines(std::string Name, std::string_view Text)
+        : mName(std::move(Name)), mLines(detail::split_lines(Text)) {}
+
+    bool Done() const { return mAt >= mLines.size(); }
+    std::size_t Left() const { return Done() ? 0 : mLines.size() - mAt; }
+
+    [[noreturn]] void Fail(const std::string& rWhat) const {
+        amrex_fail("'" + mName + "' line " + std::to_string(mAt) + ": " + rWhat);
+    }
+
+    std::string_view Next(const char* pWhat) {
+        if (Done())
+            amrex_fail("'" + mName + "' ends before " + pWhat);
+        std::string_view line = mLines[mAt++];
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        return line;
+    }
+
+    /// The integers of the next line, whatever brackets and commas are between them.
+    std::vector<std::int64_t> Ints(const char* pWhat, std::size_t Count) {
+        std::vector<std::int64_t> out = AllInts(Next(pWhat));
+        if (out.size() < Count)
+            Fail(std::string("expected ") + pWhat);
+        return out;
+    }
+
+    std::vector<double> Doubles(const char* pWhat, std::size_t Count) {
+        std::vector<double> out;
+        for (const std::string_view token : detail::split_blanks(Next(pWhat))) {
+            double value = 0.0;
+            if (!detail::parse_double_token(token, value) || !std::isfinite(value))
+                Fail(std::string("expected ") + pWhat);
+            out.push_back(value);
+        }
+        if (out.size() < Count)
+            Fail(std::string("expected ") + pWhat);
+        return out;
+    }
+
+    /// A count no larger than @p Max.
+    std::size_t Count(const char* pWhat, std::size_t Max) {
+        const std::int64_t n = Ints(pWhat, 1)[0];
+        if (n < 0 || static_cast<std::uint64_t>(n) > Max)
+            Fail(std::to_string(n) + " is no " + pWhat);
+        return static_cast<std::size_t>(n);
+    }
+
+    std::vector<std::int64_t> AllInts(std::string_view Line) const {
+        std::vector<std::int64_t> out;
+        std::size_t i = 0;
+        while (i < Line.size()) {
+            const char c = Line[i];
+            if (c == '(' || c == ')' || c == ',' || detail::text_is_blank(c)) {
+                ++i;
+                continue;
+            }
+            std::size_t e = i;
+            while (e < Line.size() && Line[e] != '(' && Line[e] != ')' && Line[e] != ',' &&
+                   !detail::text_is_blank(Line[e]))
+                ++e;
+            std::int64_t value = 0;
+            if (!detail::parse_int_token(Line.substr(i, e - i), value))
+                Fail("'" + std::string(Line.substr(i, e - i)) + "' is no whole number");
+            out.push_back(value);
+            i = e;
+        }
+        return out;
+    }
+};
+
+/// A box as `((lo) (hi) (type))` gives it: @p pInts are `3 * Dim` integers. @p rNodal
+/// receives whether it is one of nodes; the box is then that of its cells.
+detail::AmrBox amrex_box(const AmrexLines& rText, const std::int64_t* pInts, std::size_t Dim,
+                         bool& rNodal) {
+    detail::AmrBox box;
+    box.mHi = {-1, -1, -1};
+    std::size_t nodal = 0;
+    for (std::size_t a = 0; a < Dim; ++a) {
+        const std::int64_t lo = pInts[a], hi = pInts[Dim + a], type = pInts[(2 * Dim) + a];
+        constexpr std::int64_t kMax = std::numeric_limits<std::int32_t>::max();
+        if (lo < -kMax || hi > kMax || hi - type < lo || (type != 0 && type != 1))
+            rText.Fail("a box is empty or damaged");
+        nodal += static_cast<std::size_t>(type);
+        box.mLo[a] = lo;
+        box.mHi[a] = hi - type;
+    }
+    if (nodal != 0 && nodal != Dim)
+        rText.Fail("data on faces or edges are not supported");
+    rNodal = nodal != 0;
+    return box;
+}
+
+/// How a file stores a real.
+struct AmrexReal {
+    std::size_t mBytes = 8;
+    bool mSwap = false;
+
+    /// From `(8, (64 11 52 0 1 12 0 1023)),(8, (8 7 6 5 4 3 2 1))`; the integers it takes.
+    std::size_t Parse(const AmrexLines& rText, const std::vector<std::int64_t>& rInts) {
+        constexpr std::array<std::int64_t, 8> kDouble{64, 11, 52, 0, 1, 12, 0, 1023};
+        constexpr std::array<std::int64_t, 8> kFloat{32, 8, 23, 0, 1, 9, 0, 127};
+        const auto is = [&](const std::array<std::int64_t, 8>& rFormat) {
+            return rInts.size() > 9 && rInts[0] == 8 &&
+                   std::equal(rFormat.begin(), rFormat.end(), rInts.begin() + 1);
+        };
+        const bool wide = is(kDouble);
+        mBytes = wide ? 8 : 4;
+        bool up = true, down = true;
+        const bool sized = (wide || is(kFloat)) && rInts[9] == static_cast<std::int64_t>(mBytes) &&
+                           rInts.size() >= 10 + mBytes;
+        for (std::size_t b = 0; sized && b < mBytes; ++b) {
+            up &= rInts[10 + b] == static_cast<std::int64_t>(b + 1);
+            down &= rInts[10 + b] == static_cast<std::int64_t>(mBytes - b);
+        }
+        if (!sized || (!up && !down))
+            rText.Fail("reals that are neither 32- nor 64-bit IEEE ones are not supported");
+        mSwap = down != (std::endian::native == std::endian::little);
+        return 10 + mBytes;
+    }
+};
+
+/// The header of a multifab: its boxes and where their values are.
+struct AmrexMultiFab {
+    fs::path mDir;
+    std::string mName;
+    int mVersion = 1;
+    std::size_t mNumComp = 0;
+    std::array<std::int64_t, 3> mGrow{};
+    bool mNodal = false;
+    std::vector<detail::AmrBox> mBoxes;
+    std::vector<std::pair<std::string, std::uint64_t>> mFabs;  ///< File and offset.
+    AmrexReal mReal;  ///< Of every FAB, when they have no headers (versions 2 to 4).
+
+    AmrexMultiFab(const fs::path& rPrefix, std::size_t Dim)
+        : mDir(rPrefix.parent_path()), mName(rPrefix.string() + "_H") {
+        const detail::FileSource source = amrex_open(mName);
+        AmrexLines text(mName, source.View());
+        const std::size_t version = text.Count("multifab version", 1000);
+        if (version < 1 || version > 4)
+            text.Fail("multifab version " + std::to_string(version) + " is not supported");
+        mVersion = static_cast<int>(version);
+        text.Next("how it was written");
+        mNumComp = text.Count("number of components", 1U << 20U);
+        const std::vector<std::int64_t> grow = text.Ints("number of ghost cells", 1);
+        for (std::size_t a = 0; a < Dim; ++a) {
+            mGrow[a] = grow.size() >= Dim ? grow[a] : grow[0];
+            if (mGrow[a] < 0 || mGrow[a] > 1000)
+                text.Fail("damaged number of ghost cells");
+        }
+        const std::size_t n = text.Count("number of boxes", text.Left());
+        for (std::size_t b = 0; b < n; ++b) {
+            const std::vector<std::int64_t> ints = text.Ints("box", 3 * Dim);
+            bool nodal = false;
+            mBoxes.push_back(amrex_box(text, ints.data(), Dim, nodal));
+            if (b != 0 && nodal != mNodal)
+                text.Fail("mixes cell and node data");
+            mNodal = nodal;
+        }
+        text.Next("end of the boxes");
+        if (text.Count("number of FABs", text.Left()) != n)
+            text.Fail("there is not one FAB per box");
+        for (std::size_t b = 0; b < n; ++b) {
+            const auto parts = detail::split_blanks(text.Next("FAB"));
+            std::int64_t offset = 0;
+            if (parts.size() != 3 || parts[0] != "FabOnDisk:" ||
+                !detail::parse_int_token(parts[2], offset) || offset < 0)
+                text.Fail("expected 'FabOnDisk: file offset'");
+            mFabs.emplace_back(std::string(parts[1]), static_cast<std::uint64_t>(offset));
+        }
+        if (mVersion == 1)
+            return;
+        // The least and greatest values, when there, come before the kind of real.
+        std::string_view line;
+        while (!line.starts_with("(("))
+            line = text.Next("the kind of its reals");
+        mReal.Parse(text, text.AllInts(line));
+    }
+};
+
+/// Where the values of one box are.
+struct AmrexFab {
+    const char* mpData = nullptr;
+    AmrexReal mReal;
+    detail::AmrBox mBox;  ///< The cells (or nodes) stored.
+
+    std::size_t Extent(std::size_t Axis) const {
+        return static_cast<std::size_t>(mBox.mHi[Axis] - mBox.mLo[Axis] + 1);
+    }
+    std::size_t Values() const { return Extent(0) * Extent(1) * Extent(2); }
+};
+
+/// The box of the values wanted of cell box @p rBox: of its cells or its nodes, one
+/// along an axis the plotfile does not have.
+detail::AmrBox amrex_values(const detail::AmrBox& rBox, bool Nodal) {
+    detail::AmrBox out = rBox;
+    for (std::size_t a = 0; a < 3; ++a)
+        out.mHi[a] = rBox.mHi[a] < rBox.mLo[a] ? rBox.mLo[a] : rBox.mHi[a] + (Nodal ? 1 : 0);
+    return out;
+}
+
+/// The FABs of @p rMulti, checked against the files, which @p rFiles keeps open.
+std::vector<AmrexFab> amrex_fabs(const AmrexMultiFab& rMulti, std::size_t Dim,
+                                 std::map<std::string, detail::FileSource>& rFiles) {
+    std::vector<AmrexFab> out(rMulti.mBoxes.size());
+    for (std::size_t b = 0; b < out.size(); ++b) {
+        const auto& [name, offset] = rMulti.mFabs[b];
+        const std::string path = (rMulti.mDir / name).string();
+        auto it = rFiles.find(path);
+        if (it == rFiles.end())
+            it = rFiles.emplace(path, amrex_open(path)).first;
+        const std::string_view file = it->second.View();
+        const std::string where = "box " + std::to_string(b) + " of '" + rMulti.mName + "' ";
+        if (offset > file.size())
+            amrex_fail(where + "is past the end of '" + path + "'");
+        std::string_view rest = file.substr(offset);
+        AmrexFab& r_fab = out[b];
+        const detail::AmrBox want = amrex_values(rMulti.mBoxes[b], rMulti.mNodal);
+        std::size_t num_comp = rMulti.mNumComp;
+        if (rMulti.mVersion == 1) {
+            const std::size_t eol = rest.substr(0, 4096).find('\n');
+            if (!rest.starts_with("FAB ((") || eol == std::string_view::npos)
+                amrex_fail(where + "has no FAB header AMReX still writes");
+            const AmrexLines line(path, {});
+            const std::vector<std::int64_t> ints = line.AllInts(rest.substr(4, eol - 4));
+            const std::size_t at = r_fab.mReal.Parse(line, ints);
+            if (ints.size() != at + (3 * Dim) + 1)
+                amrex_fail(where + "has a damaged FAB header");
+            bool nodal = false;
+            const detail::AmrBox box = amrex_box(line, ints.data() + at, Dim, nodal);
+            if (nodal != rMulti.mNodal || ints.back() < 0 ||
+                static_cast<std::uint64_t>(ints.back()) != num_comp)
+                amrex_fail(where + "does not agree with its FAB header");
+            r_fab.mBox = amrex_values(box, nodal);
+            rest.remove_prefix(eol + 1);
+        } else {
+            r_fab.mReal = rMulti.mReal;
+            r_fab.mBox = want;
+            for (std::size_t a = 0; a < Dim; ++a) {
+                r_fab.mBox.mLo[a] -= rMulti.mGrow[a];
+                r_fab.mBox.mHi[a] += rMulti.mGrow[a];
+            }
+        }
+        for (std::size_t a = 0; a < 3; ++a)
+            if (r_fab.mBox.mLo[a] > want.mLo[a] || r_fab.mBox.mHi[a] < want.mHi[a])
+                amrex_fail(where + "is not covered by its FAB");
+        // In doubles first: the product can pass 64 bits in a damaged file.
+        const double bytes = static_cast<double>(r_fab.Extent(0)) *
+                             static_cast<double>(r_fab.Extent(1)) *
+                             static_cast<double>(r_fab.Extent(2)) * static_cast<double>(num_comp) *
+                             static_cast<double>(r_fab.mReal.mBytes);
+        if (bytes > static_cast<double>(rest.size()))
+            amrex_fail("'" + path + "' ends before the values of " + where);
+        r_fab.mpData = rest.data();
+    }
+    return out;
+}
+
+/// Copy component @p Comp of the values @p rWant from @p rFab to every @p Stride-th place
+/// from @p pOut on.
+template <class TFile, class TOut>
+void amrex_copy(const AmrexFab& rFab, const detail::AmrBox& rWant, std::size_t Comp, TOut* pOut,
+                std::size_t Stride) {
+    const std::size_t nx = rFab.Extent(0), nxy = nx * rFab.Extent(1);
+    const std::size_t count = static_cast<std::size_t>(rWant.mHi[0] - rWant.mLo[0] + 1);
+    const char* p_comp = rFab.mpData + (Comp * rFab.Values() * sizeof(TFile));
+    for (std::int64_t k = rWant.mLo[2]; k <= rWant.mHi[2]; ++k)
+        for (std::int64_t j = rWant.mLo[1]; j <= rWant.mHi[1]; ++j) {
+            const std::size_t at = (static_cast<std::size_t>(k - rFab.mBox.mLo[2]) * nxy) +
+                                   (static_cast<std::size_t>(j - rFab.mBox.mLo[1]) * nx) +
+                                   static_cast<std::size_t>(rWant.mLo[0] - rFab.mBox.mLo[0]);
+            const char* p_row = p_comp + (at * sizeof(TFile));
+            for (std::size_t i = 0; i < count; ++i, pOut += Stride) {
+                TFile value;
+                char raw[sizeof(TFile)];
+                std::memcpy(raw, p_row + (i * sizeof(TFile)), sizeof(TFile));
+                if (rFab.mReal.mSwap)
+                    detail::bswap_inplace(raw, static_cast<int>(sizeof(TFile)));
+                std::memcpy(&value, raw, sizeof(TFile));
+                *pOut = static_cast<TOut>(value);
+            }
+        }
+}
+
+/// An array of the mesh and the components of a multifab it is made of.
+struct AmrexArray {
+    std::string mName;
+    std::vector<std::size_t> mComps;
+};
+
+/// The arrays of the variables @p rNames: vectors where the names say so.
+std::vector<AmrexArray> amrex_arrays(const std::vector<std::string>& rNames, std::size_t Dim) {
+    std::vector<AmrexArray> out;
+    std::set<std::string> seen;
+    for (std::size_t c = 0; c < rNames.size();) {
+        const std::string& r_first = rNames[c];
+        AmrexArray array{r_first, {c}};
+        if (r_first.starts_with(kAmrexVector) && r_first.ends_with("_x")) {
+            const std::string stem = r_first.substr(0, r_first.size() - 1);
+            std::size_t n = 1;
+            while (n < 3 && c + n < rNames.size() && rNames[c + n] == stem + "xyz"[n])
+                array.mComps.push_back(c + n++);
+            if (n >= std::max<std::size_t>(Dim, 2) && stem.size() > kAmrexVector.size() + 1)
+                array.mName =
+                    stem.substr(kAmrexVector.size(), stem.size() - kAmrexVector.size() - 1);
+            else
+                array.mComps = {c};
+        }
+        c += array.mComps.size();
+        if (seen.insert(array.mName).second)
+            out.push_back(std::move(array));
+        else
+            log::warn("amrex: the variable '{}' is there twice; the first is read", array.mName);
+    }
+    return out;
+}
+
+/// A set of variables in one multifab per level.
+struct AmrexVariables {
+    std::vector<std::string> mNames;
+    std::vector<fs::path> mPaths;  ///< Per level, without the `_H`.
+};
+
+/// A plotfile's `Header`.
+struct AmrexHeader {
+    fs::path mDir;
+    std::size_t mDim = 0;
+    double mTime = 0.0;
+    std::array<double, 3> mOrigin{};  ///< Where index 0 is.
+    std::vector<std::array<double, 3>> mSpacing;
+    std::vector<std::size_t> mNumGrids;
+    AmrexVariables mCells;
+    std::vector<AmrexVariables> mNodes;
+
+    explicit AmrexHeader(const std::string& rPath) {
+        std::error_code ec;
+        const fs::path path(rPath);
+        mDir = fs::is_directory(path, ec) ? path : path.parent_path();
+        const std::string name = (fs::is_directory(path, ec) ? path / "Header" : path).string();
+        const detail::FileSource source = amrex_open(name);
+        AmrexLines text(name, source.View());
+        if (text.Next("its version").find("-V1.1") == std::string_view::npos)
+            amrex_fail("'" + name + "' is not the header of a plotfile");
+        ReadNames(text, mCells);
+        mDim = text.Count("dimension", 3);
+        if (mDim == 0)
+            text.Fail("0 is no dimension");
+        mTime = text.Doubles("time", 1)[0];
+        const std::size_t levels = text.Count("finest level", 1000) + 1;
+        const std::vector<double> prob_lo = text.Doubles("least corner", mDim);
+        text.Doubles("greatest corner", mDim);
+        text.Next("refinement ratios");
+        const std::vector<std::int64_t> domains = text.Ints("domains", 3 * mDim * levels);
+        text.Next("steps");
+        for (std::size_t lv = 0; lv < levels; ++lv) {
+            const std::vector<double> row = text.Doubles("cell sizes", mDim);
+            std::array<double, 3> spacing{1.0, 1.0, 1.0};
+            for (std::size_t a = 0; a < mDim; ++a) {
+                spacing[a] = row[a];
+                if (!(row[a] > 0.0))
+                    text.Fail("a cell size is not positive");
+            }
+            mSpacing.push_back(spacing);
+        }
+        if (text.Count("coordinate system", 2) != 0)
+            log::warn(
+                "amrex: '{}' is in curvilinear coordinates; they are read as they are, "
+                "(r, z) or (r, theta) as x and y",
+                name);
+        text.Next("boundary width");
+        for (std::size_t a = 0; a < mDim; ++a)
+            mOrigin[a] = prob_lo[a] - (static_cast<double>(domains[a]) * mSpacing[0][a]);
+        for (std::size_t lv = 0; lv < levels; ++lv) {
+            const std::vector<std::string_view> line = detail::split_blanks(text.Next("level"));
+            std::int64_t number = -1, grids = -1;
+            if (line.size() < 2 || !detail::parse_int_token(line[0], number) ||
+                !detail::parse_int_token(line[1], grids) ||
+                number != static_cast<std::int64_t>(lv) || grids < 0 ||
+                static_cast<std::uint64_t>(grids) > text.Left() / mDim)
+                text.Fail("expected level " + std::to_string(lv) + " and its number of boxes");
+            text.Next("step");
+            mNumGrids.push_back(static_cast<std::size_t>(grids));
+            for (std::size_t g = 0; g < mNumGrids[lv]; ++g)
+                for (std::size_t a = 0; a < mDim; ++a) {
+                    const double lo = text.Doubles("extent of a box", 2)[0];
+                    if (lv == 0 && g == 0)
+                        mFirstLow[a] = lo;
+                }
+            mCells.mPaths.push_back(mDir / std::string(text.Next("path of a multifab")));
+        }
+        mProbLow = prob_lo;
+        ReadNodal(text, levels);
+    }
+
+    /// Codes that do not start at index 0 count from `prob_lo` or from the domain's first
+    /// index: the extent the header gives of the first box tells which.
+    void Place(const detail::AmrBox& rFirst) {
+        for (std::size_t a = 0; a < mDim; ++a) {
+            const double dx = mSpacing[0][a];
+            const double from_zero = mProbLow[a] + (static_cast<double>(rFirst.mLo[a]) * dx);
+            const double from_domain = mOrigin[a] + (static_cast<double>(rFirst.mLo[a]) * dx);
+            if (std::abs(mFirstLow[a] - from_zero) < std::abs(mFirstLow[a] - from_domain))
+                mOrigin[a] = mProbLow[a];
+        }
+    }
+
+private:
+    std::vector<double> mProbLow;
+    std::array<double, 3> mFirstLow{};
+
+    static void ReadNames(AmrexLines& rText, AmrexVariables& rOut) {
+        const std::size_t n = rText.Count("number of variables", rText.Left());
+        for (std::size_t c = 0; c < n; ++c)
+            rOut.mNames.push_back(detail::utf8_or_latin1(rText.Next("name of a variable")));
+    }
+
+    /// The nodal multifabs AMR-Wind adds: sets of names, and a path per level.
+    void ReadNodal(AmrexLines& rText, std::size_t Levels) {
+        while (!rText.Done() && detail::split_blanks(rText.mLines[rText.mAt]).empty())
+            ++rText.mAt;
+        if (rText.Done())
+            return;
+        const std::size_t sets = rText.Count("number of nodal multifabs", rText.Left());
+        for (std::size_t s = 0; s < sets; ++s) {
+            AmrexVariables nodes;
+            ReadNames(rText, nodes);
+            for (std::size_t lv = 0; lv < Levels; ++lv)
+                nodes.mPaths.push_back(mDir / std::string(rText.Next("path of a multifab")));
+            mNodes.push_back(std::move(nodes));
+        }
+    }
+};
+
+/// The multifabs of @p rVariables, one per level.
+std::vector<AmrexMultiFab> amrex_multifabs(const AmrexHeader& rHeader,
+                                           const AmrexVariables& rVariables, bool Nodal) {
+    std::vector<AmrexMultiFab> out;
+    for (std::size_t lv = 0; lv < rVariables.mPaths.size(); ++lv) {
+        out.emplace_back(rVariables.mPaths[lv], rHeader.mDim);
+        const AmrexMultiFab& r_fab = out.back();
+        if (r_fab.mBoxes.size() != rHeader.mNumGrids[lv] ||
+            r_fab.mNumComp != rVariables.mNames.size())
+            amrex_fail("'" + r_fab.mName +
+                       "' does not have the boxes and variables the Header says");
+        if (!r_fab.mBoxes.empty() && r_fab.mNodal != Nodal)
+            amrex_fail("'" + r_fab.mName + "' has values of " +
+                       (Nodal ? "cells, not nodes" : "nodes, not cells"));
+    }
+    return out;
+}
+
+/// The arrays asked for of a set of variables, as `add(name, per-level arrays)`.
+template <class TAdd>
+void amrex_read_arrays(const AmrexHeader& rHeader, const std::vector<AmrexMultiFab>& rMulti,
+                       const std::vector<std::string>& rNames, const ReadOptions& rOptions,
+                       const TAdd& rAdd) {
+    std::vector<AmrexArray> arrays = amrex_arrays(rNames, rHeader.mDim);
+    std::erase_if(arrays,
+                  [&](const AmrexArray& rArray) { return !rOptions.WantsArray(rArray.mName); });
+    if (arrays.empty())
+        return;
+    std::vector<std::vector<NDArray>> values(arrays.size());
+    for (const AmrexMultiFab& r_multi : rMulti) {
+        std::map<std::string, detail::FileSource> files;
+        const std::vector<AmrexFab> fabs = amrex_fabs(r_multi, rHeader.mDim, files);
+        std::vector<detail::AmrBox> want;
+        std::vector<std::size_t> first{0};
+        bool wide = fabs.empty();
+        for (std::size_t b = 0; b < fabs.size(); ++b) {
+            want.push_back(amrex_values(r_multi.mBoxes[b], r_multi.mNodal));
+            first.push_back(first.back() + (r_multi.mNodal ? r_multi.mBoxes[b].NumNodes()
+                                                           : r_multi.mBoxes[b].NumCells()));
+            wide = wide || fabs[b].mReal.mBytes == 8;
+        }
+        for (std::size_t v = 0; v < arrays.size(); ++v) {
+            const std::vector<std::size_t>& r_comps = arrays[v].mComps;
+            std::vector<std::size_t> shape{first.back()};
+            if (r_comps.size() > 1)
+                shape.push_back(r_comps.size());
+            NDArray out(wide ? DType::Float64 : DType::Float32, shape);
+            const auto fill = [&]<class TOut>(TOut* pOut) {
+                parallel_for_bw(fabs.size(), [&](std::size_t b) {
+                    for (std::size_t c = 0; c < r_comps.size(); ++c) {
+                        TOut* p = pOut + (first[b] * r_comps.size()) + c;
+                        if (fabs[b].mReal.mBytes == 8)
+                            amrex_copy<double>(fabs[b], want[b], r_comps[c], p, r_comps.size());
+                        else
+                            amrex_copy<float>(fabs[b], want[b], r_comps[c], p, r_comps.size());
+                    }
+                });
+            };
+            if (wide)
+                fill(out.As<double>());
+            else
+                fill(out.As<float>());
+            values[v].push_back(std::move(out));
+        }
+    }
+    for (std::size_t v = 0; v < arrays.size(); ++v)
+        rAdd(arrays[v].mName, std::move(values[v]));
+}
+
+/// The levels as `amr_build` takes them.
+std::vector<detail::AmrLevel> amrex_levels(const AmrexHeader& rHeader,
+                                           const std::vector<AmrexMultiFab>& rCells) {
+    std::vector<detail::AmrLevel> out(rCells.size());
+    for (std::size_t lv = 0; lv < out.size(); ++lv) {
+        out[lv].mBoxes = rCells[lv].mBoxes;
+        out[lv].mSpacing = rHeader.mSpacing[lv];
+        // The files must be as long as the boxes say, whatever is read of them.
+        double values = 0.0, bytes = 0.0;
+        std::set<std::string> files;
+        for (std::size_t b = 0; b < rCells[lv].mBoxes.size(); ++b) {
+            values += static_cast<double>(rCells[lv].mBoxes[b].NumCells());
+            if (files.insert(rCells[lv].mFabs[b].first).second)
+                bytes += static_cast<double>(
+                    detail::file_bytes((rCells[lv].mDir / rCells[lv].mFabs[b].first).string()));
+        }
+        const double most = rCells[lv].mNumComp == 0
+                                ? 2147483647.0
+                                : bytes / (4.0 * static_cast<double>(rCells[lv].mNumComp));
+        if (values > most)
+            amrex_fail("the files of '" + rCells[lv].mName + "' are missing or too short");
+    }
+    return out;
+}
+
+const char* amrex_cell_type(std::size_t Dim) {
+    return Dim == 3 ? "hexahedron" : (Dim == 2 ? "quad" : "line");
+}
+
+// ----------------------------------------------------------------- writing
+
+std::string amrex_text(double Value) {
+    char buf[40];
+    detail::snprintf_c(buf, sizeof(buf), "%.17g", Value);
+    return buf;
+}
+
+/// `(a,b,c)` over the plotfile's dimension.
+std::string amrex_tuple(const std::array<std::int64_t, 3>& rValues, std::size_t Dim,
+                        std::int64_t Add = 0) {
+    std::string out = "(";
+    for (std::size_t a = 0; a < Dim; ++a)
+        out += (a ? "," : "") + std::to_string(rValues[a] + Add);
+    return out + ")";
+}
+
+/// `((lo) (hi) (type))`.
+std::string amrex_box_text(const detail::AmrBox& rBox, std::size_t Dim, bool Nodal) {
+    const std::int64_t type = Nodal ? 1 : 0;
+    return "(" + amrex_tuple(rBox.mLo, Dim) + " " + amrex_tuple(rBox.mHi, Dim, type) + " " +
+           amrex_tuple({type, type, type}, Dim) + ")";
+}
+
+void amrex_write_file(const fs::path& rPath, const std::string& rText) {
+    auto out = detail::make_classic_ofstream(rPath, std::ios::binary);
+    out.write(rText.data(), static_cast<std::streamsize>(rText.size()));
+    out.close();
+    if (!out)
+        throw WriteError("meshio++: amrex: cannot write '" + rPath.string() + "'");
+}
+
+/// An array to write: per level its values, `mNumComp` to a row.
+struct AmrexOutput {
+    std::string mName;
+    std::size_t mNumComp = 1;
+    std::vector<const NDArray*> mValues;  ///< Per level, or one for all.
+};
+
+/// The variables @p rArrays become. A vector gets the names VTK's reader joins again.
+std::vector<std::string> amrex_output_names(const std::vector<AmrexOutput>& rArrays,
+                                            std::size_t Dim) {
+    std::vector<std::string> out;
+    for (const AmrexOutput& r_array : rArrays) {
+        if (r_array.mName.empty() || r_array.mName.find_first_of("\r\n") != std::string::npos)
+            throw WriteError("meshio++: amrex: a variable needs a name of one line");
+        if (r_array.mName.find_first_of(" \t") != std::string::npos)
+            log::warn("amrex: VTK and ParaView cannot open a plotfile with a blank in a name: '{}'",
+                      r_array.mName);
+        const bool vector =
+            r_array.mNumComp <= 3 && r_array.mNumComp >= std::max<std::size_t>(Dim, 2);
+        for (std::size_t c = 0; c < r_array.mNumComp; ++c)
+            out.push_back(r_array.mNumComp == 1 ? r_array.mName
+                          : vector ? std::string(kAmrexVector) + r_array.mName + "_" + "xyz"[c]
+                                   : r_array.mName + "_" + std::to_string(c));
+    }
+    return out;
+}
+
+/// The multifab `<rDir>/<rName>_{H,D_00000}` of @p rBoxes: row `rFirst[b]` of the values
+/// is the first of box `b`.
+void amrex_write_multifab(const fs::path& rDir, const std::string& rName,
+                          const std::vector<detail::AmrBox>& rBoxes, std::size_t Dim, bool Nodal,
+                          const std::vector<AmrexOutput>& rArrays, std::size_t Level,
+                          std::size_t FirstRow) {
+    std::deque<detail::DoubleView> views;  // it does not move
+    std::size_t num_comp = 0;
+    for (const AmrexOutput& r_array : rArrays) {
+        views.emplace_back(*r_array.mValues[r_array.mValues.size() > 1 ? Level : 0]);
+        num_comp += r_array.mNumComp;
+    }
+    const std::string file = rName + "_D_00000";
+    std::string head =
+        "1\n1\n" + std::to_string(num_comp) + "\n0\n(" + std::to_string(rBoxes.size()) + " 0\n";
+    for (const detail::AmrBox& r_box : rBoxes)
+        head += amrex_box_text(r_box, Dim, Nodal) + "\n";
+    head += ")\n" + std::to_string(rBoxes.size()) + "\n";
+
+    auto out = detail::make_classic_ofstream(rDir / file, std::ios::binary);
+    const std::string real =
+        std::string("FAB ((8, (64 11 52 0 1 12 0 1023)),(8, (") +
+        (std::endian::native == std::endian::little ? "8 7 6 5 4 3 2 1" : "1 2 3 4 5 6 7 8") +
+        ")))";
+    std::uint64_t offset = 0;
+    std::string least, most;
+    std::size_t row = FirstRow;
+    std::vector<double> values;
+    for (const detail::AmrBox& r_box : rBoxes) {
+        head += "FabOnDisk: " + file + " " + std::to_string(offset) + "\n";
+        const std::string fab =
+            real + amrex_box_text(r_box, Dim, Nodal) + " " + std::to_string(num_comp) + "\n";
+        const std::size_t n = Nodal ? r_box.NumNodes() : r_box.NumCells();
+        values.resize(n * num_comp);
+        std::size_t comp = 0;
+        for (std::size_t v = 0; v < rArrays.size(); ++v)
+            for (std::size_t c = 0; c < rArrays[v].mNumComp; ++c, ++comp) {
+                const double* p_in = views[v].Data() + (row * rArrays[v].mNumComp) + c;
+                double* p_out = values.data() + (comp * n);
+                double lo = std::numeric_limits<double>::max(), hi = -lo;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double value = p_in[i * rArrays[v].mNumComp];
+                    p_out[i] = value;
+                    if (std::isfinite(value)) {
+                        lo = std::min(lo, value);
+                        hi = std::max(hi, value);
+                    }
+                }
+                // AMReX reads them back as numbers, which "nan" is not.
+                least += (lo <= hi ? amrex_text(lo) : "0") + ",";
+                most += (lo <= hi ? amrex_text(hi) : "0") + ",";
+            }
+        least += "\n";
+        most += "\n";
+        out.write(fab.data(), static_cast<std::streamsize>(fab.size()));
+        out.write(reinterpret_cast<const char*>(values.data()),
+                  static_cast<std::streamsize>(values.size() * sizeof(double)));
+        offset += fab.size() + (values.size() * sizeof(double));
+        row += n;
+    }
+    out.close();
+    if (!out)
+        throw WriteError("meshio++: amrex: cannot write '" + (rDir / file).string() + "'");
+    const std::string size = std::to_string(rBoxes.size()) + "," + std::to_string(num_comp) + "\n";
+    head += "\n" + size + least + "\n" + size + most + "\n";
+    amrex_write_file(rDir / (rName + "_H"), head);
+}
+
+/// The number of values to a row of @p rArray, whose first extent is @p Rows.
+std::size_t amrex_row(const NDArray& rArray, const std::string& rName, std::size_t Rows) {
+    const std::vector<std::size_t>& r_shape = rArray.Shape();
+    if (r_shape.empty() || r_shape[0] != Rows)
+        throw WriteError("meshio++: amrex: '" + rName + "' does not have one row per value");
+    std::size_t n = 1;
+    for (std::size_t d = 1; d < r_shape.size(); ++d)
+        n *= r_shape[d];
+    return n;
+}
+
+}  // namespace
+
+Mesh read_amrex(const std::string& rPath, const ReadOptions& rOptions) {
+    rOptions.ResolveTimeStep(1);  // a plotfile is one step
+    AmrexHeader header(rPath);
+    const std::vector<AmrexMultiFab> cells = amrex_multifabs(header, header.mCells, false);
+    if (!cells[0].mBoxes.empty())
+        header.Place(cells[0].mBoxes[0]);
+    const std::vector<detail::AmrLevel> levels = amrex_levels(header, cells);
+    NDArray points;
+    std::vector<detail::AmrBlock> blocks;
+    detail::amr_build(header.mOrigin, levels, points, blocks);
+
+    Mesh mesh;
+    mesh.AssignPoints(std::move(points));
+    std::vector<NDArray> level_of, blanked;
+    for (std::size_t lv = 0; lv < blocks.size(); ++lv) {
+        detail::AmrBlock& r_block = blocks[lv];
+        if (r_block.mNumCells == 0) {
+            const std::string type = amrex_cell_type(header.mDim);
+            mesh.AddCellBlock(type, NDArray(DType::Int64, {0, std::size_t{1} << header.mDim}));
+        } else {
+            mesh.AddCellBlock(r_block.mType, std::move(r_block.mConn));
+        }
+        NDArray number(DType::Int64, {r_block.mNumCells});
+        std::fill_n(number.As<std::int64_t>(), r_block.mNumCells, static_cast<std::int64_t>(lv));
+        level_of.push_back(std::move(number));
+        NDArray flags(DType::UInt8, {r_block.mNumCells});
+        std::copy(r_block.mBlanked.begin(), r_block.mBlanked.end(), flags.As<std::uint8_t>());
+        blanked.push_back(std::move(flags));
+    }
+    // The points and the cells alone.
+    if (!rOptions.WantsAnyData())
+        return mesh;
+    amrex_read_arrays(header, cells, header.mCells.mNames, rOptions,
+                      [&](const std::string& rName, std::vector<NDArray> Values) {
+                          mesh.AddCellData(rName, std::move(Values));
+                      });
+    if (rOptions.WantsArray(detail::kAmrLevel))
+        mesh.AddCellData(detail::kAmrLevel, std::move(level_of));
+    if (rOptions.WantsArray(detail::kAmrBlanked))
+        mesh.AddCellData(detail::kAmrBlanked, std::move(blanked));
+    for (const AmrexVariables& r_nodes : header.mNodes) {
+        const std::vector<AmrexMultiFab> nodal = amrex_multifabs(header, r_nodes, true);
+        for (std::size_t lv = 0; lv < nodal.size(); ++lv)
+            for (std::size_t b = 0; b < nodal[lv].mBoxes.size(); ++b)
+                if (nodal[lv].mBoxes[b].mLo != cells[lv].mBoxes[b].mLo ||
+                    nodal[lv].mBoxes[b].mHi != cells[lv].mBoxes[b].mHi)
+                    amrex_fail("'" + nodal[lv].mName + "' has other boxes than the cells");
+        amrex_read_arrays(
+            header, nodal, r_nodes.mNames, rOptions,
+            [&](const std::string& rName, std::vector<NDArray> Values) {
+                const std::size_t width = Values[0].Shape().size() > 1 ? Values[0].Shape()[1] : 1;
+                const bool wide = std::any_of(Values.begin(), Values.end(), [](const NDArray& rA) {
+                    return rA.Dtype() == DType::Float64;
+                });
+                std::vector<std::size_t> shape{mesh.NumPoints()};
+                if (width > 1)
+                    shape.push_back(width);
+                NDArray all(wide ? DType::Float64 : DType::Float32, shape);
+                std::size_t at = 0;
+                for (const NDArray& r_part : Values) {
+                    if (!wide)
+                        std::copy_n(r_part.As<float>(), r_part.Size(), all.As<float>() + at);
+                    else if (r_part.Dtype() == DType::Float64)
+                        std::copy_n(r_part.As<double>(), r_part.Size(), all.As<double>() + at);
+                    else
+                        std::copy_n(r_part.As<float>(), r_part.Size(), all.As<double>() + at);
+                    at += r_part.Size();
+                }
+                mesh.AddPointData(rName, std::move(all));
+            });
+    }
+    if (rOptions.WantsArray(kAmrexTime)) {
+        NDArray time(DType::Float64, {1});
+        time.As<double>()[0] = header.mTime;
+        mesh.AddFieldData(kAmrexTime, std::move(time));
+    }
+    return mesh;
+}
+
+MeshMetadata read_amrex_metadata(const std::string& rPath, const ReadOptions& /*rOptions*/) {
+    const AmrexHeader header(rPath);
+    const std::vector<AmrexMultiFab> cells = amrex_multifabs(header, header.mCells, false);
+    MeshMetadata meta;
+    meta.mFormat = "amrex";
+    meta.mPointDim = 3;
+    for (const AmrexMultiFab& r_level : cells) {
+        CellBlockInfo block;
+        block.mType = amrex_cell_type(header.mDim);
+        block.mNodesPerCell = std::size_t{1} << header.mDim;
+        for (const detail::AmrBox& r_box : r_level.mBoxes) {
+            meta.mNumPoints += r_box.NumNodes();
+            block.mNumCells += r_box.NumCells();
+        }
+        meta.mCellBlocks.push_back(std::move(block));
+    }
+    for (const AmrexArray& r_array : amrex_arrays(header.mCells.mNames, header.mDim))
+        meta.mCellDataNames.push_back(r_array.mName);
+    meta.mCellDataNames.emplace_back(detail::kAmrLevel);
+    meta.mCellDataNames.emplace_back(detail::kAmrBlanked);
+    for (const AmrexVariables& r_nodes : header.mNodes)
+        for (const AmrexArray& r_array : amrex_arrays(r_nodes.mNames, header.mDim))
+            meta.mPointDataNames.push_back(r_array.mName);
+    std::sort(meta.mCellDataNames.begin(), meta.mCellDataNames.end());
+    std::sort(meta.mPointDataNames.begin(), meta.mPointDataNames.end());
+    meta.mFieldDataNames = {kAmrexTime};
+    meta.mTimeValues = {header.mTime};
+    return meta;
+}
+
+void write_amrex(const std::string& rPath, const Mesh& rMesh) {
+    const detail::AmrHierarchy amr = detail::amr_recover(rMesh, true, "meshio++: amrex", "");
+    const std::size_t dim = rMesh.Cells(0).Type() == std::string_view("quad") ? 2 : 3;
+    const std::vector<detail::AmrLevel>& r_levels = amr.mLevels;
+
+    // Level 0 starts at index 0 of the corner of its boxes, which are the domain.
+    std::array<std::int64_t, 3> size{};
+    for (const detail::AmrBox& r_box : r_levels[0].mBoxes)
+        for (std::size_t a = 0; a < dim; ++a)
+            size[a] = std::max(size[a], r_box.mHi[a] + 1);
+    std::vector<std::int64_t> ratios, scale{1};
+    for (std::size_t lv = 1; lv < r_levels.size(); ++lv) {
+        std::array<std::int64_t, 3> ratio{};
+        for (std::size_t a = 0; a < dim; ++a)
+            ratio[a] = std::llround(r_levels[lv - 1].mSpacing[a] / r_levels[lv].mSpacing[a]);
+        for (std::size_t a = 1; a < dim; ++a)
+            if (ratio[a] != ratio[0])
+                throw WriteError("meshio++: amrex: level " + std::to_string(lv) +
+                                 " does not refine every axis by the same number");
+        ratios.push_back(ratio[0]);
+        scale.push_back(scale.back() * ratio[0]);
+        for (const detail::AmrBox& r_box : r_levels[lv].mBoxes)
+            for (std::size_t a = 0; a < dim; ++a)
+                if (r_box.mLo[a] < 0 || r_box.mHi[a] >= size[a] * scale[lv])
+                    throw WriteError("meshio++: amrex: level " + std::to_string(lv) +
+                                     " reaches out of level 0");
+    }
+    if (dim == 2 && amr.mOrigin[2] != 0.0)
+        log::warn("amrex: a 2-D plotfile has no z; the plane's {} is dropped",
+                  amrex_text(amr.mOrigin[2]));
+
+    std::vector<AmrexOutput> cell_arrays, point_arrays;
+    for (const std::string& r_name : rMesh.CellDataNames()) {
+        if (r_name == detail::kAmrLevel || r_name == detail::kAmrBlanked)
+            continue;
+        AmrexOutput array{r_name, 0, {}};
+        for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+            const NDArray& r_values = rMesh.CellData(r_name, b);
+            const std::size_t n = amrex_row(r_values, r_name, rMesh.Cells(b).NumCells());
+            if (b != 0 && n != array.mNumComp)
+                throw WriteError("meshio++: amrex: '" + r_name +
+                                 "' does not have as many components on every level");
+            array.mNumComp = n;
+            array.mValues.push_back(&r_values);
+        }
+        cell_arrays.push_back(std::move(array));
+    }
+    for (const std::string& r_name : rMesh.PointDataNames()) {
+        const NDArray& r_values = rMesh.PointData(r_name);
+        point_arrays.push_back(
+            {r_name, amrex_row(r_values, r_name, rMesh.NumPoints()), {&r_values}});
+    }
+    double time = 0.0;
+    for (const std::string& r_name : rMesh.FieldDataNames()) {
+        if (r_name == kAmrexTime && rMesh.FieldData(r_name).Size() > 0)
+            time = detail::read_double(rMesh.FieldData(r_name), 0);
+        else
+            log::warn("amrex: a plotfile has no field data; '{}' is dropped", r_name);
+    }
+    if (rMesh.NumRegions() > 0)
+        log::warn("amrex: a plotfile has no regions; {} dropped", rMesh.NumRegions());
+
+    const std::vector<std::string> names = amrex_output_names(cell_arrays, dim);
+    const std::vector<std::string> node_names = amrex_output_names(point_arrays, dim);
+    std::string head = "HyperCLaw-V1.1\n" + std::to_string(names.size()) + "\n";
+    for (const std::string& r_name : names)
+        head += r_name + "\n";
+    const auto row = [&](const auto& rValue) {
+        for (std::size_t a = 0; a < dim; ++a)
+            head += rValue(a) + " ";
+        head += "\n";
+    };
+    const std::array<double, 3>& r_dx = r_levels[0].mSpacing;
+    head += std::to_string(dim) + "\n" + amrex_text(time) + "\n" +
+            std::to_string(r_levels.size() - 1) + "\n";
+    row([&](std::size_t a) { return amrex_text(amr.mOrigin[a]); });
+    row([&](std::size_t a) {
+        return amrex_text(amr.mOrigin[a] + (static_cast<double>(size[a]) * r_dx[a]));
+    });
+    for (const std::int64_t ratio : ratios)
+        head += std::to_string(ratio) + " ";
+    head += "\n";
+    for (const std::int64_t factor : scale) {
+        detail::AmrBox domain;
+        for (std::size_t a = 0; a < dim; ++a)
+            domain.mHi[a] = (size[a] * factor) - 1;
+        head += amrex_box_text(domain, dim, false) + " ";
+    }
+    head += "\n";
+    for (std::size_t lv = 0; lv < r_levels.size(); ++lv)
+        head += "0 ";
+    head += "\n";
+    for (const detail::AmrLevel& r_level : r_levels)
+        row([&](std::size_t a) { return amrex_text(r_level.mSpacing[a]); });
+    head += "0\n0\n";
+    for (std::size_t lv = 0; lv < r_levels.size(); ++lv) {
+        head += std::to_string(lv) + " " + std::to_string(r_levels[lv].mBoxes.size()) + " " +
+                amrex_text(time) + "\n0\n";
+        for (const detail::AmrBox& r_box : r_levels[lv].mBoxes)
+            for (std::size_t a = 0; a < dim; ++a) {
+                const double dx = r_levels[lv].mSpacing[a];
+                head += amrex_text(amr.mOrigin[a] + (static_cast<double>(r_box.mLo[a]) * dx)) +
+                        " " +
+                        amrex_text(amr.mOrigin[a] + (static_cast<double>(r_box.mHi[a] + 1) * dx)) +
+                        "\n";
+            }
+        head += "Level_" + std::to_string(lv) + "/Cell\n";
+    }
+    if (!point_arrays.empty()) {
+        head += "1\n" + std::to_string(node_names.size()) + "\n";
+        for (const std::string& r_name : node_names)
+            head += r_name + "\n";
+        for (std::size_t lv = 0; lv < r_levels.size(); ++lv)
+            head += "Level_" + std::to_string(lv) + "/Node\n";
+    }
+
+    const fs::path root(rPath);
+    std::size_t first_node = 0;
+    for (std::size_t lv = 0; lv < r_levels.size(); ++lv) {
+        const fs::path dir = root / ("Level_" + std::to_string(lv));
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        if (ec)
+            throw WriteError("meshio++: amrex: cannot create '" + dir.string() +
+                             "': " + ec.message());
+        amrex_write_multifab(dir, "Cell", r_levels[lv].mBoxes, dim, false, cell_arrays, lv, 0);
+        if (!point_arrays.empty())
+            amrex_write_multifab(dir, "Node", r_levels[lv].mBoxes, dim, true, point_arrays, 0,
+                                 first_node);
+        first_node = amr.mFirstNode[lv + 1];
+    }
+    // Last, so that a plotfile with a Header is a whole one.
+    amrex_write_file(root / "Header", head);
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/amrex.cpp =====
 // ===== begin src/cpp/src/formats/ansys.cpp =====
 #include <algorithm>
 #include <array>
@@ -290225,182 +291648,45 @@ void vtkhdf_write_structured_group(hid_t Grp, const Mesh& rMesh, VtkhdfType Type
     vtkhdf_write_lattice_data(Grp, rMesh, {n[0] - 1, n[1] - 1, n[2] - 1}, Gzip);
 }
 
-/// One box of an AMR level: its first point, its spacing and its cells per axis.
-struct VtkhdfAmrBox {
-    std::array<double, 3> mCorner, mSpacing;
-    std::array<std::int64_t, 3> mCells;
-};
-
-/// The boxes level `Level`'s hexahedra are made of, as the reader lays them out: each a
-/// lattice with nodes of its own, x fastest, box after box from node `rStart`, which
-/// moves past them. Twin of `_amr_level_boxes`.
-std::vector<VtkhdfAmrBox> vtkhdf_amr_level_boxes(const NDArray& rConn, const double* pPoints,
-                                                 std::size_t NumPoints, std::size_t Level,
-                                                 std::int64_t& rStart) {
-    const auto refuse = [&](const std::string& rWhy) {
-        throw WriteError("meshio++: vtkhdf: OverlappingAMR level " + std::to_string(Level) +
-                         " is no list of boxes: " + rWhy +
-                         "; write the mesh as an UnstructuredGrid instead");
-    };
-    const detail::Int64View conn(rConn);
-    const std::size_t num_cells = rConn.Size() / 8;
-    std::vector<VtkhdfAmrBox> boxes;
-    std::size_t at = 0;
-    while (at < num_cells) {
-        const std::int64_t ni = conn[(at * 8) + 3] - rStart, nij = conn[(at * 8) + 4] - rStart;
-        if (conn[at * 8] != rStart || ni < 2 || nij < 2 * ni || nij % ni != 0)
-            refuse("cell " + std::to_string(at) + " starts no box with nodes of its own");
-        const std::int64_t nj = nij / ni;
-        const auto layer = static_cast<std::size_t>((ni - 1) * (nj - 1));
-        std::int64_t nk = 1;
-        for (std::size_t c = at;
-             c < num_cells && num_cells - c >= layer && conn[c * 8] == rStart + ((nk - 1) * nij);
-             c += layer)
-            ++nk;
-        std::string type;
-        std::vector<std::int64_t> want;
-        std::size_t width = 0;
-        if (nk > 1)
-            detail::lattice_cells(ni, nj, nk, type, want, width);
-        bool same = nk > 1;
-        for (std::size_t i = 0; same && i < want.size(); ++i)
-            same = conn[(at * 8) + i] == want[i] + rStart;
-        if (!same)
-            refuse("the cells from " + std::to_string(at) + " on are not ordered as a lattice");
-        const auto num_nodes = static_cast<std::size_t>(nij * nk);
-        if (static_cast<std::size_t>(rStart) + num_nodes > NumPoints)
-            refuse("it names points the mesh does not have");
-        const double* nodes = pPoints + (static_cast<std::size_t>(rStart) * 3);
-        VtkhdfAmrBox box{};
-        box.mCells = {ni - 1, nj - 1, nk - 1};
-        bool uniform = true;
-        for (std::size_t a = 0; a < 3; ++a) {
-            box.mCorner[a] = nodes[a];
-            box.mSpacing[a] =
-                (nodes[((num_nodes - 1) * 3) + a] - nodes[a]) / static_cast<double>(box.mCells[a]);
-            uniform = uniform && box.mSpacing[a] > 0;
-        }
-        for (std::size_t n = 0; uniform && n < num_nodes; ++n) {
-            const auto id = static_cast<std::int64_t>(n);
-            const std::array<std::int64_t, 3> index{id % ni, (id / ni) % nj, id / nij};
-            for (std::size_t a = 0; a < 3; ++a)
-                uniform =
-                    uniform &&
-                    std::abs(nodes[(n * 3) + a] -
-                             (nodes[a] + (static_cast<double>(index[a]) * box.mSpacing[a]))) <=
-                        1e-6 * box.mSpacing[a];
-        }
-        if (!uniform)
-            refuse("a box is not an axis-aligned lattice of uniform spacing");
-        boxes.push_back(box);
-        at += want.size() / 8;
-        rStart += nij * nk;
-    }
-    return boxes;
-}
-
 /// An `OverlappingAMR` group from the mesh `vtkhdf_read_amr` makes: one block of
 /// hexahedra per level, finer level after coarser one, each made of boxes that keep their
 /// own nodes. The blanking is not stored, a reader derives it from the boxes. Twin of
 /// `_write_amr`.
 void vtkhdf_write_amr_group(hid_t Grp, const Mesh& rMesh, int Gzip, std::pair<int, int> Version) {
-    const char* const level_key = "vtkhdf:amr:level";
-    const std::size_t num_levels = rMesh.NumCellBlocks();
-    bool hexahedra = num_levels > 0;
-    for (const auto cb : rMesh.CellRange())
-        hexahedra = hexahedra && cb.Type() == "hexahedron";
-    if (!hexahedra)
-        throw WriteError("meshio++: vtkhdf: OverlappingAMR needs one block of hexahedra per level");
-    NDArray points(DType::Float64, {rMesh.NumPoints(), 3});
-    {
-        const NDArray raw =
-            vtkhdf_points3(rMesh.Points(), rMesh.NumPoints(), rMesh.PointDim(), nullptr);
-        const detail::DoubleView view(raw);
-        for (std::size_t i = 0; i < points.Size(); ++i)
-            points.As<double>()[i] = view[i];
-    }
-    struct Level {
-        std::vector<VtkhdfAmrBox> mBoxes;
-        std::size_t mFirst, mCount;
-        NDArray mTable;
-    };
-    std::vector<Level> levels;
-    std::int64_t start = 0;
-    for (std::size_t lv = 0; lv < num_levels; ++lv) {
-        if (rMesh.HasCellData(level_key)) {
-            const NDArray& named = rMesh.CellData(level_key, lv);
-            for (std::size_t i = 0; i < named.Size(); ++i)
-                if (read_double(named, i) != static_cast<double>(lv))
-                    throw WriteError(std::string("meshio++: vtkhdf: '") + level_key +
-                                     "' of cell block " + std::to_string(lv) + " is not " +
-                                     std::to_string(lv) +
-                                     "; OverlappingAMR needs one block per level, the coarsest "
-                                     "first");
-        }
-        const auto first = static_cast<std::size_t>(start);
-        std::vector<VtkhdfAmrBox> boxes = vtkhdf_amr_level_boxes(
-            rMesh.Cells(lv).Conn(), points.As<double>(), rMesh.NumPoints(), lv, start);
-        if (boxes.empty())
-            throw WriteError("meshio++: vtkhdf: OverlappingAMR level " + std::to_string(lv) +
-                             " is empty");
-        levels.push_back(
-            {std::move(boxes), first, static_cast<std::size_t>(start) - first, NDArray()});
-    }
-    if (static_cast<std::size_t>(start) != rMesh.NumPoints())
-        throw WriteError("meshio++: vtkhdf: OverlappingAMR has points that belong to no box");
-    std::array<double, 3> origin = levels[0].mBoxes[0].mCorner;
-    for (const auto& r_box : levels[0].mBoxes)
-        for (std::size_t a = 0; a < 3; ++a)
-            origin[a] = std::min(origin[a], r_box.mCorner[a]);
-    for (std::size_t lv = 0; lv < num_levels; ++lv) {
-        const std::array<double, 3> spacing = levels[lv].mBoxes[0].mSpacing;
-        NDArray table(DType::Int32, {levels[lv].mBoxes.size(), 6});
-        for (std::size_t b = 0; b < levels[lv].mBoxes.size(); ++b)
-            for (std::size_t a = 0; a < 3; ++a) {
-                const VtkhdfAmrBox& r_box = levels[lv].mBoxes[b];
-                const double lo = (r_box.mCorner[a] - origin[a]) / spacing[a];
-                if (std::abs(r_box.mSpacing[a] - spacing[a]) > 1e-6 * spacing[a] ||
-                    std::abs(lo - std::rint(lo)) > 1e-3)
-                    throw WriteError("meshio++: vtkhdf: the boxes of OverlappingAMR level " +
-                                     std::to_string(lv) + " do not lie on one grid");
-                const auto cell = static_cast<std::int32_t>(std::rint(lo));
-                table.As<std::int32_t>()[(b * 6) + (2 * a)] = cell;
-                table.As<std::int32_t>()[(b * 6) + (2 * a) + 1] =
-                    cell + static_cast<std::int32_t>(r_box.mCells[a]) - 1;
-            }
-        for (std::size_t a = 0; lv > 0 && a < 3; ++a) {
-            const double ratio = levels[lv - 1].mBoxes[0].mSpacing[a] / spacing[a];
-            if (ratio < 1 - 1e-6 || std::abs(ratio - std::rint(ratio)) > 1e-3)
-                throw WriteError("meshio++: vtkhdf: OverlappingAMR level " + std::to_string(lv) +
-                                 " does not refine level " + std::to_string(lv - 1) +
-                                 " by a whole number");
-        }
-        levels[lv].mTable = std::move(table);
-    }
-
+    const detail::AmrHierarchy amr =
+        detail::amr_recover(rMesh, false, "meshio++: vtkhdf: OverlappingAMR",
+                            "; write the mesh as an UnstructuredGrid instead");
     vtkhdf_write_type_and_version(Grp, "OverlappingAMR", Version);
-    vtkhdf_put_attr_doubles(Grp, "Origin", {origin.begin(), origin.end()});
-    for (std::size_t lv = 0; lv < num_levels; ++lv) {
-        const Level& r_level = levels[lv];
+    vtkhdf_put_attr_doubles(Grp, "Origin", {amr.mOrigin.begin(), amr.mOrigin.end()});
+    for (std::size_t lv = 0; lv < amr.mLevels.size(); ++lv) {
+        const detail::AmrLevel& r_level = amr.mLevels[lv];
+        const std::size_t first_node = amr.mFirstNode[lv];
         Hid lg = h5::create_group(Grp, "Level" + std::to_string(lv));
-        const auto& r_spacing = r_level.mBoxes[0].mSpacing;
-        vtkhdf_put_attr_doubles(lg, "Spacing", {r_spacing.begin(), r_spacing.end()});
-        vtkhdf_put(lg, "AMRBox", r_level.mTable, Gzip);
+        vtkhdf_put_attr_doubles(lg, "Spacing", {r_level.mSpacing.begin(), r_level.mSpacing.end()});
+        NDArray table(DType::Int32, {r_level.mBoxes.size(), 6});
+        for (std::size_t b = 0; b < r_level.mBoxes.size(); ++b)
+            for (std::size_t a = 0; a < 3; ++a) {
+                table.As<std::int32_t>()[(b * 6) + (2 * a)] =
+                    static_cast<std::int32_t>(r_level.mBoxes[b].mLo[a]);
+                table.As<std::int32_t>()[(b * 6) + (2 * a) + 1] =
+                    static_cast<std::int32_t>(r_level.mBoxes[b].mHi[a]);
+            }
+        vtkhdf_put(lg, "AMRBox", table, Gzip);
         Hid pd = h5::create_group(lg, "PointData");
         for (const auto& name : rMesh.PointDataNames()) {
             vtkhdf_check_name(name, "point_data");
             const NDArray& arr = rMesh.PointData(name);
             std::vector<std::size_t> shape = arr.Shape();
             const std::size_t row = arr.Nbytes() / std::max<std::size_t>(shape[0], 1);
-            shape[0] = r_level.mCount;
+            shape[0] = amr.mFirstNode[lv + 1] - first_node;
             const NDArray part = NDArray::MakeView(
-                arr.Dtype(), shape, const_cast<std::byte*>(arr.Data()) + (r_level.mFirst * row));
+                arr.Dtype(), shape, const_cast<std::byte*>(arr.Data()) + (first_node * row));
             vtkhdf_put(pd, name, vtkhdf_flat_view(part), Gzip);
         }
         Hid cd = h5::create_group(lg, "CellData");
         for (const auto& name : rMesh.CellDataNames()) {
             vtkhdf_check_name(name, "cell_data");
-            if (name != level_key && name != "vtkhdf:amr:blanked")
+            if (name != detail::kAmrLevel && name != detail::kAmrBlanked)
                 vtkhdf_put(cd, name, vtkhdf_flat_view(rMesh.CellData(name, lv)), Gzip);
         }
         const Hid fd = h5::create_group(lg, "FieldData");
@@ -290856,12 +292142,6 @@ NDArray vtkhdf_structured_points(hid_t Root, const std::string& rKind, const Vtk
     return pts;
 }
 
-/// Floor division (an AMR box's cell index can be negative).
-std::int64_t vtkhdf_floor_div(std::int64_t A, std::int64_t B) {
-    const std::int64_t q = A / B;
-    return (A % B != 0 && ((A < 0) != (B < 0))) ? q - 1 : q;
-}
-
 // An `OverlappingAMR` file, as vtkHDFReader reads it: per `Level<k>` group its `Spacing`
 // and `AMRBox` rows (`ilo ihi jlo jhi klo khi` in that level's cell indices), each box a
 // lattice at `Origin + lo * Spacing` with its own nodes, and the level's arrays
@@ -290877,118 +292157,63 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
     if (!h5::has_attr(Root, "Origin"))
         throw ReadError("meshio++: vtkhdf: OverlappingAMR has no Origin attribute");
     const std::vector<double> origin = vtkhdf_attr_doubles(Root, "Origin");
-    struct Level {
-        std::string mName;
-        std::vector<std::array<std::int64_t, 6>> mBoxes;
-        std::vector<double> mSpacing;
-    };
-    std::vector<Level> levels;
+    std::vector<detail::AmrLevel> levels;
+    double num_nodes = 0;
     while (h5::exists(Root, "Level" + std::to_string(levels.size()))) {
-        Level lv;
-        lv.mName = "Level" + std::to_string(levels.size());
-        h5::Hid g = h5::open_group(Root, lv.mName);
+        detail::AmrLevel lv;
+        const std::string level_name = "Level" + std::to_string(levels.size());
+        h5::Hid g = h5::open_group(Root, level_name);
         if (!h5::has_attr(g, "Spacing") || !h5::exists(g, "AMRBox"))
-            throw ReadError("meshio++: vtkhdf: " + lv.mName +
+            throw ReadError("meshio++: vtkhdf: " + level_name +
                             " needs a Spacing attribute and an AMRBox dataset");
-        lv.mSpacing = vtkhdf_attr_doubles(g, "Spacing");
+        const std::vector<double> spacing = vtkhdf_attr_doubles(g, "Spacing");
         const NDArray raw = h5::read_dataset(g, "AMRBox");
-        if (raw.Size() % 6 != 0 || lv.mSpacing.size() != 3)
-            throw ReadError("meshio++: vtkhdf: " + lv.mName + "/AMRBox is not a multiple of 6");
+        if (raw.Size() % 6 != 0 || spacing.size() != 3)
+            throw ReadError("meshio++: vtkhdf: " + level_name + "/AMRBox is not a multiple of 6");
+        std::copy(spacing.begin(), spacing.end(), lv.mSpacing.begin());
         for (std::size_t b = 0; b < raw.Size() / 6; ++b) {
-            std::array<std::int64_t, 6> box{};
-            for (std::size_t c = 0; c < 6; ++c)
-                box[c] = detail::read_int(raw, (b * 6) + c);
+            detail::AmrBox box;
+            double nodes = 1;
+            for (std::size_t a = 0; a < 3; ++a) {
+                box.mLo[a] = detail::read_int(raw, (b * 6) + (2 * a));
+                box.mHi[a] = detail::read_int(raw, (b * 6) + (2 * a) + 1);
+                nodes *= static_cast<double>(box.Cells(a)) + 1;
+            }
+            num_nodes += nodes;
             lv.mBoxes.push_back(box);
         }
         levels.push_back(std::move(lv));
     }
     if (levels.empty() || origin.size() != 3)
         throw ReadError("meshio++: vtkhdf: OverlappingAMR has no Level0 or no Origin");
+    if (num_nodes > 1e12)
+        throw ReadError("meshio++: vtkhdf: the boxes of an OverlappingAMR are damaged");
 
-    std::vector<double> pts;
     Mesh mesh;
+    NDArray points;
+    std::vector<detail::AmrBlock> blocks;
+    const std::size_t built =
+        detail::amr_build({origin[0], origin[1], origin[2]}, levels, points, blocks);
+    if (built < levels.size())
+        throw ReadError("meshio++: vtkhdf: Level" + std::to_string(built) +
+                        " mixes boxes of different dimensions");
     std::vector<NDArray> level_of, blanked;
     std::map<std::string, std::map<std::size_t, NDArray>> point_arrays, cell_arrays;
-    std::vector<std::size_t> nodes_per_level, cells_per_level;
-    std::int64_t offset = 0;
-    std::vector<std::pair<std::string, std::vector<std::int64_t>>> blocks;
-    std::vector<std::size_t> block_width;
+    mesh.AssignPoints(std::move(points));
     for (std::size_t li = 0; li < levels.size(); ++li) {
-        const Level& lv = levels[li];
-        std::array<std::int64_t, 3> ratio{1, 1, 1};
-        if (li + 1 < levels.size())
-            for (std::size_t a = 0; a < 3; ++a)
-                ratio[a] = std::max<std::int64_t>(
-                    std::llround(lv.mSpacing[a] / levels[li + 1].mSpacing[a]), 1);
-        std::string type;
-        std::vector<std::int64_t> conn;
-        std::vector<std::uint8_t> mask;
-        std::size_t width = 0, nodes_here = 0;
-        for (const auto& box : lv.mBoxes) {
-            std::array<std::int64_t, 3> lo{box[0], box[2], box[4]}, cells{}, nodes{};
-            for (std::size_t a = 0; a < 3; ++a) {
-                cells[a] = std::max<std::int64_t>(box[(2 * a) + 1] - box[2 * a] + 1, 0);
-                nodes[a] = cells[a] + 1;
-            }
-            for (std::int64_t k = 0; k < nodes[2]; ++k)
-                for (std::int64_t j = 0; j < nodes[1]; ++j)
-                    for (std::int64_t i = 0; i < nodes[0]; ++i) {
-                        const std::int64_t idx[3] = {i, j, k};
-                        for (std::size_t a = 0; a < 3; ++a)
-                            pts.push_back(origin[a] +
-                                          static_cast<double>(lo[a] + idx[a]) * lv.mSpacing[a]);
-                    }
-            std::string box_type;
-            std::vector<std::int64_t> box_conn;
-            std::size_t npc = 0;
-            detail::lattice_cells(nodes[0], nodes[1], nodes[2], box_type, box_conn, npc);
-            if (!type.empty() && box_type != type)
-                throw ReadError("meshio++: vtkhdf: " + lv.mName +
-                                " mixes boxes of different dimensions");
-            type = box_type;
-            width = npc;
-            for (const std::int64_t c : box_conn)
-                conn.push_back(c + offset);
-            const std::int64_t box_nodes = nodes[0] * nodes[1] * nodes[2];
-            offset += box_nodes;
-            nodes_here += static_cast<std::size_t>(box_nodes);
-            const std::array<std::int64_t, 3> cn{std::max<std::int64_t>(cells[0], 1),
-                                                 std::max<std::int64_t>(cells[1], 1),
-                                                 std::max<std::int64_t>(cells[2], 1)};
-            for (std::int64_t k = 0; k < cn[2]; ++k)
-                for (std::int64_t j = 0; j < cn[1]; ++j)
-                    for (std::int64_t i = 0; i < cn[0]; ++i) {
-                        const std::int64_t c[3] = {lo[0] + i, lo[1] + j, lo[2] + k};
-                        bool covered = false;
-                        if (li + 1 < levels.size())
-                            for (const auto& fine : levels[li + 1].mBoxes) {
-                                bool in = true;
-                                for (std::size_t a = 0; a < 3 && in; ++a) {
-                                    const std::int64_t flo =
-                                        vtkhdf_floor_div(fine[2 * a], ratio[a]);
-                                    const std::int64_t fhi =
-                                        vtkhdf_floor_div(fine[(2 * a) + 1], ratio[a]);
-                                    in = c[a] >= flo && c[a] <= fhi;
-                                }
-                                covered = covered || in;
-                            }
-                        mask.push_back(covered ? 1 : 0);
-                    }
-        }
-        const std::size_t ncells = width ? conn.size() / width : 0;
-        blocks.emplace_back(type.empty() ? "hexahedron" : type, std::move(conn));
-        block_width.push_back(width ? width : 8);
-        nodes_per_level.push_back(nodes_here);
-        cells_per_level.push_back(ncells);
-        NDArray lvl(DType::Int64, {ncells});
-        std::fill_n(lvl.As<std::int64_t>(), ncells, static_cast<std::int64_t>(li));
+        detail::AmrBlock& r_block = blocks[li];
+        mesh.AddCellBlock(r_block.mType, std::move(r_block.mConn));
+        NDArray lvl(DType::Int64, {r_block.mNumCells});
+        std::fill_n(lvl.As<std::int64_t>(), r_block.mNumCells, static_cast<std::int64_t>(li));
         level_of.push_back(std::move(lvl));
-        NDArray bl(DType::UInt8, {mask.size()});
-        std::copy(mask.begin(), mask.end(), bl.As<std::uint8_t>());
+        NDArray bl(DType::UInt8, {r_block.mBlanked.size()});
+        std::copy(r_block.mBlanked.begin(), r_block.mBlanked.end(), bl.As<std::uint8_t>());
         blanked.push_back(std::move(bl));
-        h5::Hid g = h5::open_group(Root, lv.mName);
-        for (const auto& [group, rows] : {std::make_pair(std::string("PointData"), nodes_here),
-                                          std::make_pair(std::string("CellData"), ncells)}) {
+        const std::string level_name = "Level" + std::to_string(li);
+        h5::Hid g = h5::open_group(Root, level_name);
+        for (const auto& [group, rows] :
+             {std::make_pair(std::string("PointData"), r_block.mNumNodes),
+              std::make_pair(std::string("CellData"), r_block.mNumCells)}) {
             if (!rOpts.WantsAnyData() || !h5::exists(g, group))
                 continue;
             for (const auto& name : vtkhdf_dataset_names(g, group)) {
@@ -290998,7 +292223,7 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
                 NDArray data = h5::read_dataset(sub, name);
                 if (data.Shape().empty() || data.Shape()[0] != rows)
                     throw ReadError(std::string("meshio++: vtkhdf: ")
-                                        .append(lv.mName)
+                                        .append(level_name)
                                         .append("/")
                                         .append(group)
                                         .append("/")
@@ -291010,15 +292235,6 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
                                                                                   std::move(data));
             }
         }
-    }
-    NDArray points(DType::Float64, {pts.size() / 3, 3});
-    std::copy(pts.begin(), pts.end(), points.As<double>());
-    mesh.AssignPoints(std::move(points));
-    for (std::size_t li = 0; li < blocks.size(); ++li) {
-        const std::size_t w = block_width[li];
-        NDArray c(DType::Int64, {blocks[li].second.size() / w, w});
-        std::copy(blocks[li].second.begin(), blocks[li].second.end(), c.As<std::int64_t>());
-        mesh.AddCellBlock(blocks[li].first, std::move(c));
     }
     const auto fill = [](std::map<std::size_t, NDArray>& rPer, std::size_t L, std::size_t Rows) {
         auto it = rPer.find(L);
@@ -291033,7 +292249,7 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
         std::vector<NDArray> parts;
         parts.reserve(levels.size());
         for (std::size_t li = 0; li < levels.size(); ++li)
-            parts.push_back(fill(per, li, nodes_per_level[li]));
+            parts.push_back(fill(per, li, blocks[li].mNumNodes));
         std::vector<const NDArray*> ptrs;
         for (const NDArray& p : parts)
             ptrs.push_back(&p);
@@ -291043,13 +292259,13 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
         std::vector<NDArray> parts;
         parts.reserve(levels.size());
         for (std::size_t li = 0; li < levels.size(); ++li)
-            parts.push_back(fill(per, li, cells_per_level[li]));
+            parts.push_back(fill(per, li, blocks[li].mNumCells));
         mesh.AddCellData(name, std::move(parts));
     }
-    if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:level"))
-        mesh.AddCellData("vtkhdf:amr:level", std::move(level_of));
-    if (rOpts.WantsAnyData() && rOpts.WantsArray("vtkhdf:amr:blanked"))
-        mesh.AddCellData("vtkhdf:amr:blanked", std::move(blanked));
+    if (rOpts.WantsAnyData() && rOpts.WantsArray(detail::kAmrLevel))
+        mesh.AddCellData(detail::kAmrLevel, std::move(level_of));
+    if (rOpts.WantsAnyData() && rOpts.WantsArray(detail::kAmrBlanked))
+        mesh.AddCellData(detail::kAmrBlanked, std::move(blanked));
     return mesh;
 }
 
@@ -391825,7 +393041,9 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
     // vtx joined in v16.13.0: its steps are the ADIOS2 steps of the .bp.
     // szplt joined in v16.13.0: its steps are tecplot's (solution times).
     // nek5000 joined in v24.0.0: its steps are those a .nek5000 file lists.
-    return rFormat == "nek5000" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
+    // amrex joined in v24.0.0: a plotfile is one step, but says its time.
+    // selafin joined in v24.0.0, as in Python: its records are its steps.
+    return rFormat == "nek5000" || rFormat == "amrex" || rFormat == "selafin" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
            rFormat == "lsdyna_d3plot" || rFormat == "lsdyna_binout" || rFormat == "radioss_th" ||
            rFormat == "radioss_anim" || rFormat == "nastran_op2" || rFormat == "unv" ||
            rFormat == "nastran_h5" || rFormat == "xplt" || rFormat == "ansys_rst" ||
@@ -392007,11 +393225,14 @@ std::vector<std::string> seq_glob(const std::string& rPattern) {
         if (seq_is_d3plot_member(entry.path()) || !sequence_glob_match(base, name))
             continue;
         // A `.bp` directory is one sample (a DOLFINx VTX file), like a file, and
-        // so is an Elmer mesh directory, which has no suffix and is known by its
-        // files. Other directories, OpenFOAM cases included, are not.
-        if (!is_file && !seq_is_bp_directory(name) &&
-            sniff_format(entry.path().string()) != "elmer")
-            continue;
+        // so are an Elmer mesh directory and an AMReX plotfile, which have no suffix
+        // and are known by their files. Other directories, OpenFOAM cases included,
+        // are not.
+        if (!is_file && !seq_is_bp_directory(name)) {
+            const std::string format = sniff_format(entry.path().string());
+            if (format != "elmer" && format != "amrex")
+                continue;
+        }
         out.push_back(entry.path().string());
     }
     std::sort(out.begin(), out.end(), sequence_natural_less);
@@ -397079,6 +398300,19 @@ bool sniff_is_radioss(const std::string& rStripped) {
     return false;
 }
 
+/// Whether @p rPath is the header of an AMReX plotfile: its first line is the version
+/// (`HyperCLaw-V1.1`, or a code's own name before the `-V1.1`).
+bool is_amrex_header(const std::filesystem::path& rPath) {
+    std::error_code ec;
+    if (rPath.filename() != "Header" || !std::filesystem::is_regular_file(rPath, ec))
+        return false;
+    auto in = detail::make_classic_ifstream(rPath, std::ios::binary);
+    std::string head(128, '\0');
+    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<std::size_t>(in.gcount()));
+    return head.substr(0, head.find('\n')).find("-V1.1") != std::string::npos;
+}
+
 std::string sniff_directory(const std::filesystem::path& rDir) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -397096,6 +398330,8 @@ std::string sniff_directory(const std::filesystem::path& rDir) {
     // first data file. Checked first -- neither Elmer nor OpenFOAM writes them.
     if (is_file(rDir / "md.idx") && is_file(rDir / "data.0"))
         return "vtx";
+    if (is_amrex_header(rDir / "Header"))
+        return "amrex";
     bool elmer = is_file(rDir / "mesh.header") || is_partitioning(rDir);
     for (auto it = fs::directory_iterator(rDir, ec);
          !elmer && !ec && it != fs::directory_iterator(); it.increment(ec))
@@ -397122,6 +398358,9 @@ std::string sniff_format(const std::string& rPath) {
         // The header of an Elmer mesh directory stands for the directory.
         if (path.filename() == "mesh.header" && fs::is_regular_file(path, ec))
             return "elmer";
+        // So does that of an AMReX plotfile.
+        if (is_amrex_header(path))
+            return "amrex";
         // Z88's input and output files have fixed names.
         if (is_z88_filename(rPath) && fs::is_regular_file(path, ec))
             return "z88";
@@ -414929,7 +416168,7 @@ detail::Compression registry_compression(const std::string& rPath) {
 bool registry_is_multi_file(const std::string& rFormat) {
     static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
                                          "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
-                                         "pvti",   "pvtr",     "pvts"};
+                                         "pvti",   "pvtr",     "pvts",    "amrex"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -415113,6 +416352,12 @@ const std::vector<RegistryRow>& registry_rows() {
          // Elmer honours mPiece/mPieceSet (one part of a partitioned mesh) and
          // mLenient (skip element types with no meshio++ cell type).
          .mReadEx = meshioplusplus::read_elmer},
+        // A directory too (an AMReX plotfile, plt00000).
+        {.mName = "amrex",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_amrex(path); },
+         .mWrite = meshioplusplus::write_amrex,
+         .mReadEx = meshioplusplus::read_amrex,
+         .mMetadata = meshioplusplus::read_amrex_metadata},
         {.mName = "febio",
          .mRead = [](const std::string& path) { return meshioplusplus::read_febio(path); },
          .mWrite = meshioplusplus::write_febio,

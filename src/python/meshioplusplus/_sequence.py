@@ -237,6 +237,8 @@ _TIME_CAPABLE_READERS = (
     "gltf",
     "ugrid_nc",
     "selafin",
+    "nek5000",
+    "amrex",
 )
 
 # Formats whose "file" is a DIRECTORY. A glob must keep those entries, which
@@ -246,14 +248,15 @@ _TIME_CAPABLE_READERS = (
 # happens to match a pattern is still skipped. The C++ glob keeps `.bp` only:
 # `pmsh` and `zarr` are Python-only and unreadable from that surface anyway,
 # while a DOLFINx VTX `.bp` (v16.13.0) is read by the core too. An Elmer mesh
-# directory has no suffix and is kept by its files instead (v16.17.0), in both
+# directory and an AMReX plotfile have no suffix and are kept by their files, in both
 # engines; an OpenFOAM case is not, since it holds several steps itself.
 DIRECTORY_FORMAT_SUFFIXES = (".pmsh", ".zarr", ".bp")
 
 
 def is_sample_path(path) -> bool:
     """Whether ``path`` is one step's worth of data: a file, a directory store
-    (see :data:`DIRECTORY_FORMAT_SUFFIXES`) or an Elmer mesh directory."""
+    (see :data:`DIRECTORY_FORMAT_SUFFIXES`), an Elmer mesh directory or an AMReX
+    plotfile."""
     text = str(path)
     if os.path.isfile(text):
         return True
@@ -263,7 +266,7 @@ def is_sample_path(path) -> bool:
         return True
     from ._sniff import _sniff_directory
 
-    return _sniff_directory(pathlib.Path(text)) == "elmer"
+    return _sniff_directory(pathlib.Path(text)) in ("elmer", "amrex")
 
 
 _SEQUENCE_INPUT_KEYS = ("Pattern", "Paths", "Times", "TimeFrom")
@@ -463,6 +466,30 @@ def _glob(pattern):
     return matched
 
 
+def _format_of(path, file_format):
+    """The format ``path`` is read as, or ``None``: the given one, the one of its
+    extension, or for a directory the one its files show.
+
+    ``None`` rather than an error: how many steps a path has is a capability question,
+    and the real read produces the diagnostics.
+    """
+    from ._helpers import _filetypes_from_path
+
+    if file_format:
+        return file_format
+    try:
+        candidates = _filetypes_from_path(pathlib.Path(str(path)))
+    except Exception:
+        candidates = []
+    if candidates:
+        return candidates[0]
+    if os.path.isdir(str(path)):
+        from ._sniff import _sniff_directory
+
+        return _sniff_directory(pathlib.Path(str(path))) or None
+    return None
+
+
 def _num_steps_and_times(path, file_format):
     """``read_metadata``-derived step times, or ``[]`` for a single-step file.
 
@@ -471,15 +498,9 @@ def _num_steps_and_times(path, file_format):
     with no native metadata reader costs a full read, and a plain single-file
     run must not pay for a probe whose answer is known to be "one step".
     """
-    from ._helpers import _filetypes_from_path, read_metadata
+    from ._helpers import read_metadata
 
-    fmt = file_format
-    if not fmt:
-        try:
-            candidates = _filetypes_from_path(pathlib.Path(str(path)))
-        except Exception:
-            return []
-        fmt = candidates[0] if candidates else None
+    fmt = _format_of(path, file_format)
     if fmt not in _TIME_CAPABLE_READERS:
         return []
     try:
@@ -503,20 +524,7 @@ def num_steps(path, file_format=None):
     today's case, a documented gap that closes the moment ``read_med_metadata``
     fills ``time_values``.
     """
-    from ._helpers import _filetypes_from_path
-
-    fmt = file_format
-    if not fmt:
-        try:
-            candidates = _filetypes_from_path(pathlib.Path(str(path)))
-        except Exception:
-            # An unresolvable extension is a capability question, not a read:
-            # answer 1 and let the real read produce the diagnostics. (Without
-            # this, merely *asking* how many steps a path has would raise
-            # before the pipeline validated its operations.)
-            return 1
-        fmt = candidates[0] if candidates else None
-    return max(1, len(_num_steps_and_times(path, fmt)))
+    return max(1, len(_num_steps_and_times(path, file_format)))
 
 
 def _time_from_filename(path):

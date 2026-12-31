@@ -50,6 +50,7 @@ Serial VTK XML readers (`.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`) accept multiple 
 > [TELEMAC Selafin](https://loumalouomega.github.io/meshioplusplus/formats/selafin) (`.slf`; single or double precision, 2-D and 3-D, steps),
 > [UGRID NetCDF](https://loumalouomega.github.io/meshioplusplus/formats/ugrid_nc) (`.nc`; the UGRID conventions Delft3D-FM, SCHISM and xugrid write: mixed polygons, edges, data by location, time steps),
 > [PLOT3D](https://loumalouomega.github.io/meshioplusplus/formats/plot3d) (`.p3d`, `.x`, `.g`; multi-block structured grids with `.q` solutions and `.f` function files, the ASCII, Fortran-unformatted or raw variant inferred from the file's size),
+> [AMReX](https://amrex-codes.github.io/amrex/) plotfiles (a directory, `plt00000`; every AMR level with its covered cells flagged, nodal fields; recognised by content),
 > [Elmer](https://www.elmerfem.org) mesh directory (`mesh.header`/`.nodes`/`.elements`/`.boundary`/`.names`, text or ElmerGrid's binary; bodies and boundaries as named regions, ElmerGrid partitions merged, `partition:part` written as `partitioning.N`, recognised by content),
 > [EnSight Gold](https://vis.lbl.gov/archive/NERSC/Software/ensight/doc/OnlineHelp/UM-C11.pdf) (geometry, `.case`/`.geo`; C and Fortran binary),
 > [FEBio](https://febio.org) input (`.feb`, spec 2.5/3.0/4.0 read, 4.0 written; sets and surfaces as named regions, MeshData read and written) and plot files (`.xplt`; every state is a step, remeshed runs included, surface variables on facet blocks),

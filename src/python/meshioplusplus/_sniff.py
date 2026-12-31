@@ -244,12 +244,26 @@ def _has_polymesh(poly: Path) -> bool:
     return (poly / "owner").is_file() and (poly / "faces").is_file()
 
 
+def _is_amrex_header(path: Path) -> bool:
+    """Whether ``path`` is the header of an AMReX plotfile: its first line is the
+    version (``HyperCLaw-V1.1``, or a code's own name before the ``-V1.1``)."""
+    if path.name != "Header":
+        return False
+    try:
+        with open(path, "rb") as f:
+            return b"-V1.1" in f.read(128).split(b"\n")[0]
+    except OSError:
+        return False
+
+
 def _sniff_directory(path: Path) -> str:
-    """A DOLFINx VTX ``.bp`` (an ADIOS2 index and data file), an Elmer mesh
-    directory or an OpenFOAM case, by the files the readers look for; a
+    """A DOLFINx VTX ``.bp`` (an ADIOS2 index and data file), an AMReX plotfile, an
+    Elmer mesh directory or an OpenFOAM case, by the files the readers look for; a
     directory that looks like both of the last two, or like none, is ``""``."""
     if (path / "md.idx").is_file() and (path / "data.0").is_file():
         return "vtx"
+    if _is_amrex_header(path / "Header"):
+        return "amrex"
 
     def is_partitioning(p):
         return p.name.startswith("partitioning.") and (p / "part.1.header").is_file()
@@ -279,6 +293,8 @@ def _sniff_format_py(path) -> str:
     # The header of an Elmer mesh directory stands for the directory.
     if path.name == "mesh.header" and path.is_file():
         return "elmer"
+    if _is_amrex_header(path):
+        return "amrex"
     # Z88's input and output files have fixed names.
     if is_z88_filename(path) and path.is_file():
         return "z88"

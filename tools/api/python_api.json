@@ -3053,6 +3053,9 @@
     ]
    }
   },
+  "amrex": {
+   "kind": "module"
+  },
   "annulus": {
    "kind": "function",
    "signature": {

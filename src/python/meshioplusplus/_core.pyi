@@ -53,6 +53,8 @@ __all__: list[str] = [
     "adjacency",
     "agglomerate",
     "align_datums",
+    "amrex_read",
+    "amrex_write",
     "annulus",
     "ansys_read",
     "ansys_rst_read",
@@ -1149,6 +1151,13 @@ def agglomerate(
 def align_datums(
     mesh: typing.Any, primary: str, secondary: str, origin: str = ""
 ) -> dict: ...
+def amrex_read(
+    path: str,
+    points_only: bool = False,
+    arrays: typing.Any = None,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+) -> typing.Any: ...
+def amrex_write(arg0: str, arg1: typing.Any) -> None: ...
 def annulus(
     inner_radius: typing.SupportsFloat | typing.SupportsIndex = 0.5,
     outer_radius: typing.SupportsFloat | typing.SupportsIndex = 1.0,

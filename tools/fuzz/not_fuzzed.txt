@@ -1,7 +1,8 @@
 # Registry readers the fuzz campaign skips, one per line (# comments allowed).
 # Read by run_campaign.sh and seed_corpus.py.
 #
-# A directory, not a file: the harness feeds one file.
+# Directories, not files: the harness feeds one file.
+amrex
 elmer
 # HDF5/netCDF readers below are covered in the separate instrumented-library
 # campaign (library_formats.txt), not against the system libraries here.

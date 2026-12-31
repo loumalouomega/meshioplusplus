@@ -423,6 +423,7 @@ export default defineConfig({
           { text: "dex", link: "/formats/dex" },
           { text: "dolfin-xml", link: "/formats/dolfin" },
           { text: "dxf", link: "/formats/dxf" },
+          { text: "amrex", link: "/formats/amrex" },
           { text: "elmer", link: "/formats/elmer" },
           { text: "ensight", link: "/formats/ensight" },
           { text: "exodus", link: "/formats/exodus" },

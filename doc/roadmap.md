@@ -205,14 +205,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
   - **2.4.11.2 Binary `.egrid` + `.init`/`.unrst` properties.** Parse Eclipse binary Fortran-record `.EGRID` (`FILEHEAD`, `GRIDHEAD`, `MAPAXES`, `COORD`, `ZCORN`, `ACTNUM`, `NNC1`/`NNC2` fault pairs stored in `field_data["eclipse:nnc"]`), optionally attaching static `.INIT` and transient `.X000n`/`.UNRST` step fields (`PRESSURE`, `SWAT`, `SGAS`, `RS`) through the sequence reader.
 - **Done when.** A faulted 3-layer corner-point grid with `MAPAXES`, `ACTNUM` pinch-outs, `PORO`/`PERMX`, and fault `NNC`s round-trips `.grdecl ↔ .egrid` and converts to `.vtu` with positive cell volumes… ([Details →](./roadmap_details/02_format_reach.md#eclipse-corner-point))
 
-#### 2.4.12 Block-structured AMR plotfiles (AMReX / BoxLib directories) **M** {#amrex-plotfile}
-
-- **State today.** No AMReX reader exists: `ls src/cpp/src/formats | grep -i amrex` is empty and `registry.cpp` has no directory sniff for `Header` files.
-- **Steps.**
-  - **2.4.12.1 Multi-level reader (`formats/amrex.{hpp,cpp}`, `amrex/_amrex.py`).** Parse `Header` (variable names, spatial dimension `2` or `3`, `time` → `field_data["meshio:time"]`, `finest_level`, domain `[prob_lo, prob_hi]`, refinement ratios `r_l`, per-level box index bounds, and relative `Level_<l>/Cell` paths), read each `Level_<l>/Cell_H` (`VisMF` box array + byte offsets into `Cell_D_%05d` multi-FAB files), emit one `quad`/`hexahedron` cell block per AMR box (or per level, tagging `amrex:level`, `amrex:box_id`, and `vtkhdf:amr:blanked = 1` on coarse cells covered by refined level l+1 boxes via integer box-intersection arithmetic), and read Fortran column-major `(nx, ny, nz, ncomp)` FAB slabs into `cell_data` in `parallel_for`.
-  - **2.4.12.2 Writer.** Emit `HyperCLaw-V1.1` `Header` + `Level_<l>/Cell_H` + `Cell_D_00000` from any single-level uniform grid (`grid` / `voxelize` / `meshio:structured:0`) or…
-- **Done when.** Upstream AMReX `BSD-3-Clause` 2-D/3-D multi-level plotfile fixtures read in both engines to the exact cell counts, `vtkhdf:amr:blanked` coarse-fine masks, and conserved field integrals… ([Details →](./roadmap_details/02_format_reach.md#amrex-plotfile))
-
 ---
 
 ## 3. Quality of implementation {#quality-of-implementation}
@@ -689,7 +681,7 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
-2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside the two new interchange formats: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
+2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside a new interchange format: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11).
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
@@ -723,7 +715,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
-| Format depth and new domains | 1.1.2, 2.3.1 to 2.3.11, 2.4.9, 2.4.11, 2.4.12 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.grdecl`/`.egrid`, AMReX and STEP AP242 tessellated round-trip in both engines |
+| Format depth and new domains | 1.1.2, 2.3.1 to 2.3.11, 2.4.9, 2.4.11 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.grdecl`/`.egrid` and STEP AP242 tessellated round-trip in both engines |
 | Quality and soundness gates | 3.5, 3.27, 3.28, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |

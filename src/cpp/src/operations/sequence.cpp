@@ -264,7 +264,9 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
     // vtx joined in v16.13.0: its steps are the ADIOS2 steps of the .bp.
     // szplt joined in v16.13.0: its steps are tecplot's (solution times).
     // nek5000 joined in v24.0.0: its steps are those a .nek5000 file lists.
-    return rFormat == "nek5000" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
+    // amrex joined in v24.0.0: a plotfile is one step, but says its time.
+    // selafin joined in v24.0.0, as in Python: its records are its steps.
+    return rFormat == "nek5000" || rFormat == "amrex" || rFormat == "selafin" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
            rFormat == "lsdyna_d3plot" || rFormat == "lsdyna_binout" || rFormat == "radioss_th" ||
            rFormat == "radioss_anim" || rFormat == "nastran_op2" || rFormat == "unv" ||
            rFormat == "nastran_h5" || rFormat == "xplt" || rFormat == "ansys_rst" ||
@@ -446,11 +448,14 @@ std::vector<std::string> seq_glob(const std::string& rPattern) {
         if (seq_is_d3plot_member(entry.path()) || !sequence_glob_match(base, name))
             continue;
         // A `.bp` directory is one sample (a DOLFINx VTX file), like a file, and
-        // so is an Elmer mesh directory, which has no suffix and is known by its
-        // files. Other directories, OpenFOAM cases included, are not.
-        if (!is_file && !seq_is_bp_directory(name) &&
-            sniff_format(entry.path().string()) != "elmer")
-            continue;
+        // so are an Elmer mesh directory and an AMReX plotfile, which have no suffix
+        // and are known by their files. Other directories, OpenFOAM cases included,
+        // are not.
+        if (!is_file && !seq_is_bp_directory(name)) {
+            const std::string format = sniff_format(entry.path().string());
+            if (format != "elmer" && format != "amrex")
+                continue;
+        }
         out.push_back(entry.path().string());
     }
     std::sort(out.begin(), out.end(), sequence_natural_less);

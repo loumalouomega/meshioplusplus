@@ -311,6 +311,19 @@ bool sniff_is_radioss(const std::string& rStripped) {
     return false;
 }
 
+/// Whether @p rPath is the header of an AMReX plotfile: its first line is the version
+/// (`HyperCLaw-V1.1`, or a code's own name before the `-V1.1`).
+bool is_amrex_header(const std::filesystem::path& rPath) {
+    std::error_code ec;
+    if (rPath.filename() != "Header" || !std::filesystem::is_regular_file(rPath, ec))
+        return false;
+    auto in = detail::make_classic_ifstream(rPath, std::ios::binary);
+    std::string head(128, '\0');
+    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<std::size_t>(in.gcount()));
+    return head.substr(0, head.find('\n')).find("-V1.1") != std::string::npos;
+}
+
 std::string sniff_directory(const std::filesystem::path& rDir) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -328,6 +341,8 @@ std::string sniff_directory(const std::filesystem::path& rDir) {
     // first data file. Checked first -- neither Elmer nor OpenFOAM writes them.
     if (is_file(rDir / "md.idx") && is_file(rDir / "data.0"))
         return "vtx";
+    if (is_amrex_header(rDir / "Header"))
+        return "amrex";
     bool elmer = is_file(rDir / "mesh.header") || is_partitioning(rDir);
     for (auto it = fs::directory_iterator(rDir, ec);
          !elmer && !ec && it != fs::directory_iterator(); it.increment(ec))
@@ -354,6 +369,9 @@ std::string sniff_format(const std::string& rPath) {
         // The header of an Elmer mesh directory stands for the directory.
         if (path.filename() == "mesh.header" && fs::is_regular_file(path, ec))
             return "elmer";
+        // So does that of an AMReX plotfile.
+        if (is_amrex_header(path))
+            return "amrex";
         // Z88's input and output files have fixed names.
         if (is_z88_filename(rPath) && fs::is_regular_file(path, ec))
             return "z88";

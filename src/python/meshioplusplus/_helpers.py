@@ -190,6 +190,7 @@ _MULTIFILE_FORMATS = (
     "pmsh",
     "zarr",
     "elmer",
+    "amrex",
     "usd",
     # An index whose piece paths resolve against its own directory, which a
     # buffer does not have.

@@ -12,6 +12,7 @@ If the change edited the *body* of an existing inline function or template, or m
 
 | ABI | releases | headers changed | why it is additive |
 | --- | --- | --- | --- |
+| 52 | v24.0.0 (unreleased; roadmap 2.4.12) | `formats/amrex.hpp` | An **entirely new header**, which nothing existing includes: the exported `read_amrex(const std::string&, const ReadOptions& = {})`, `read_amrex_metadata(const std::string&, const ReadOptions&)` and `write_amrex(const std::string&, const Mesh&)`. No existing declaration, layout, default argument or inline body changes, so no bump. |
 | 52 | v24.0.0 (unreleased; roadmap 2.4.9) | `formats/nek5000.hpp` | **Pure additions**: the exported `read_nek5000_metadata(const std::string&, const ReadOptions& = {})` and `read_nek5000_time_values(const std::string&)`, and comments. No existing declaration, layout, default argument or inline body changes, so no bump. |
 | 52 | v24.0.0 (unreleased; roadmap 2.4.9) | `formats/pyfr.hpp` | **Tier A, layout**: `PyfrReadOptions` (32 -> 40 bytes) appends `bool mDiscontinuous = false`, covered by the bump to 52. `read_pyfr` and `write_pyfr` keep their signatures and mangled names. |
 | 52 | v24.0.0 (unreleased; roadmap 2.3.2.4) | `formats/exodus.hpp` | **Comments only**: the flat bindings keep `ExodusInfo` now. No declaration, layout, default argument or inline body changes, so `MESHIOPLUSPLUS_ABI_VERSION` stays 52. The C API adds the enum `mio_exodus_section` and the functions `mio_exodus_info_count`, `mio_exodus_info_int` and `mio_exodus_info_string`; no C struct is added or changed. |
