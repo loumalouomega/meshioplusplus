@@ -1320,11 +1320,12 @@ jobs:
   # methods 'metis'/'scotch'), PROJ (convert_coordinates system='crs') and
   # Manifold (mesh_boolean). METIS, Scotch and PROJ come from apt; Manifold is
   # source-built from its pin (build/deps-pins.sh) by build/build-manifold.sh and
-  # cached. The default legs build without them and exercise the named refusals.
+  # cached, and so is OpenVDB (.vdb files). The default legs build without them and
+  # exercise the named refusals.
   # The glTF Draco and meshopt decoders (roadmap 2.3.9.8) ride along, from apt,
   # with DracoPy and meshoptimizer for the Python twin.
   providers:
-    name: METIS, Scotch, PROJ and Manifold providers
+    name: METIS, Scotch, PROJ, Manifold and OpenVDB providers
     needs: [lint]
     runs-on: ubuntu-24.04
     steps:
@@ -1353,14 +1354,26 @@ jobs:
       - name: Build Manifold from its pin
         if: steps.manifold-cache.outputs.cache-hit != 'true'
         run: sh build/build-manifold.sh "$HOME/manifold-install" --jobs "$(nproc)"
+      - name: Cache the OpenVDB install
+        id: openvdb-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/openvdb-install
+          key: openvdb-${{ hashFiles('build/build-openvdb.sh', 'build/deps-pins.sh') }}-${{ runner.os }}
+      - name: Build OpenVDB from its pin
+        if: steps.openvdb-cache.outputs.cache-hit != 'true'
+        run: |
+          sh build/build-openvdb.sh "$HOME/openvdb-install" --jobs "$(nproc)"
+          rm -rf "$HOME/openvdb-install/_work"
       - name: Configure C++ tests with every provider
         run: >-
           cmake --preset providers -B build-providers
           -DMANIFOLD_ROOT=$HOME/manifold-install
+          -DMESHIOPLUSPLUS_WITH_OPENVDB=ON -DOPENVDB_ROOT=$HOME/openvdb-install
       - name: Build
         run: cmake --build build-providers
       - name: Run the provider suites
-        run: ctest --test-dir build-providers -R "Tier9|Partition|MeshBoolean|Wave3|Providers|CApi|GltfRead" --output-on-failure
+        run: ctest --test-dir build-providers -R "Tier9|Partition|MeshBoolean|Wave3|Providers|CApi|GltfRead|OpenVdb" --output-on-failure
       - name: Synthetic boolean corpus through Manifold (roadmap 9.1.1)
         run: |
           cmake --build build-providers --target meshioplusplus_boolean_spike
@@ -1449,7 +1462,7 @@ jobs:
         if: steps.lfs.outputs.available != 'false'
         run: |
           python -c "from meshioplusplus import _core; assert _core.__has_cutcells__"
-          python -m pytest tests/python/test_cut.py tests/python/test_mcp.py -k "cut" -v
+          python -m pytest tests/python/test_cut.py tests/python/test_mcp.py tests/python/test_metamorphic_ops.py -k "cut" -v
 
   # The Netgen backend of tetrahedralize (roadmap 6.7). Its own job, like
   # KaHIP's: nglib is LGPL-2.1, bring-your-own and linked dynamically, so no
@@ -2727,7 +2740,9 @@ jobs:
   # here, so the job cannot pass by skipping. HDF5 and netCDF are on, so XDMF,
   # Exodus and CGNS go through the plugin too (roadmap 6.10.1), and the
   # ParaView-side checks of the files meshio++ writes (test_pvd_paraview.py)
-  # run here, the one job with a pvpython.
+  # run here, the one job with a pvpython. It is also the one with VTK beside a
+  # core that has HDF5, so every check of a written file against VTK's own
+  # readers runs here (test_written_files_open_in_vtk.py covers each kind).
   # --------------------------------------------------------------------------
   paraview-plugin:
     name: ParaView plugin (pvpython)
@@ -2778,7 +2793,7 @@ jobs:
           # libnetcdf: the Exodus reader's library; the solver picks the build
           # that matches the pinned hdf5.
           create-args: >-
-            -c conda-forge python=3.12 paraview hdf5=1.14 libnetcdf vtk-base=9.7.0=py312h3887a20_1 libabseil=20260526 cxx-compiler cmake ninja pybind11 scikit-build-core numpy pytest
+            -c conda-forge python=3.12 paraview hdf5=1.14 libnetcdf vtk-base=9.7.0=py312h3887a20_1 libabseil=20260526 cxx-compiler cmake ninja pybind11 scikit-build-core numpy pytest h5py
       - name: Build meshio++ into ParaView's environment
         env:
           CMAKE_ARGS: -DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON
@@ -2789,6 +2804,32 @@ jobs:
           MESHIOPLUSPLUS_REQUIRE_PVPYTHON: "1"
         # The source tree is src/-laid-out, so this imports the installed package.
         run: xvfb-run -a python -m pytest tests/python/test_paraview_plugin.py tests/python/test_pvd_paraview.py tests/python/test_paraview_payload.py tests/python/test_paraview_plugin_algorithms.py tests/python/test_lagrange_gmsh_order.py -v
+      # Every other job skips these for want of VTK; the variable makes its
+      # absence a failure here.
+      - name: Files meshio++ writes, opened by VTK
+        env:
+          MESHIOPLUSPLUS_REQUIRE_VTK: "1"
+        run: >-
+          python -m pytest -v
+          tests/python/test_written_files_open_in_vtk.py
+          tests/python/test_pvtu_vtk.py
+          tests/python/test_pvt_structured.py
+          tests/python/test_vtk_pieces_structured.py
+          tests/python/test_vtk_xml_appended.py
+          tests/python/test_vtk_wedge_orientation.py
+          tests/python/test_shared_polyhedron_faces.py
+          tests/python/test_vtpc.py
+          tests/python/test_vtkhdf.py
+          tests/python/test_vtkhdf_vtk.py
+          tests/python/test_vtk.py
+          tests/python/test_vtu.py
+          tests/python/test_codecs.py
+          tests/python/test_ensight.py
+          tests/python/test_exodus.py
+          tests/python/test_iga.py
+          tests/python/test_amrex.py
+          tests/python/test_nek5000.py
+          tests/python/test_fluent_h5.py
 
   # --------------------------------------------------------------------------
   # The DOLFINx and Open3D bridges (roadmap 4.3). DOLFINx is not on PyPI, so the
@@ -3131,13 +3172,32 @@ jobs:
             libgl1 libglx-mesa0 libegl1 libxi6 libxxf86vm1 libxfixes3 \
             libxrender1 libxkbcommon0 libsm6 libice6
 
+      - name: Cache the OpenVDB install
+        id: openvdb-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/openvdb-install
+          key: openvdb-${{ hashFiles('build/build-openvdb.sh', 'build/deps-pins.sh') }}-${{ runner.os }}
+      - name: Build OpenVDB from its pin
+        if: steps.openvdb-cache.outputs.cache-hit != 'true'
+        run: |
+          sh build/build-openvdb.sh "$HOME/openvdb-install" --jobs "$(nproc)"
+          rm -rf "$HOME/openvdb-install/_work"
+
       - name: Install meshio++ and bpy
         run: |
           python -m pip install --require-hashes -r requirements/blender.txt
-          pip install --no-build-isolation --no-deps .
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OPENVDB=ON -DOPENVDB_ROOT=$HOME/openvdb-install" \
+            pip install --no-build-isolation --no-deps .
 
       - name: Blender bridge tests
         run: python -m pytest tests/python/test_blender.py tests/python/test_blender_import.py -v
+
+      # Our .vdb files in Blender's own loader (roadmap 2.4.7).
+      - name: Blender opens the OpenVDB volumes
+        env:
+          MESHIOPLUSPLUS_REQUIRE_OPENVDB: "1"
+        run: python -m pytest tests/python/test_openvdb_blender.py -v
 
   # --------------------------------------------------------------------------
   # The browser viewer. Lives here rather than in wasm.yml because that

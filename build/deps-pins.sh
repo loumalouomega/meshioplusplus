@@ -49,3 +49,13 @@ CUTCELLS_COMMIT="3ccd9b03a1b2a607f137fc554057ccd002e4bc9b"
 # default and shared for the meshioplusplus-manifold add-on wheel.
 MANIFOLD_VERSION="3.5.5"
 MANIFOLD_COMMIT="32271a1a999ce721ffaf5ab10e9746ceeb696547"
+# OpenVDB (Apache-2.0 from 12.0) with what it needs, all static: Blosc, oneTBB
+# and zlib (build/build-openvdb.sh, the meshioplusplus-openvdb add-on wheel).
+OPENVDB_VERSION="12.0.1"
+OPENVDB_SHA256="a3c8724ecadabaf558b6e1bd6f1d695e93b82a7cfdf144b8551e5253340ddce0"
+BLOSC_VERSION="1.21.7"
+BLOSC_SHA256="3c81252accfeeabd236fa219a8bf564c4feed9feb7a3291c227b03a00adb976f"
+ONETBB_VERSION="2023.2.0"
+ONETBB_SHA256="80cb62e62defeee67ea1885a6f72d97ac81404f8fde9cded62fb51524808a30c"
+ZLIB_VERSION="1.3.1"
+ZLIB_SHA256="9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"

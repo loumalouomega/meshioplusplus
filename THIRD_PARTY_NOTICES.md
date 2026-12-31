@@ -20,6 +20,9 @@ meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes 
 | [KaHIP](https://kahip.github.io/) | 3.25 | MIT | yes (Linux, macOS; static) | no |
 | [CutCells](https://github.com/sclaus2/CutCells) | 0.5.0 (commit `3ccd9b0`, `build/deps-pins.sh`) | MIT (ships VTK-derived clip tables under BSD-3-Clause) | yes (Linux, macOS; static) | no |
 | [Manifold](https://github.com/elalish/manifold) | 3.5.5 (`build/deps-pins.sh`) | Apache-2.0 | add-on wheel only (`meshioplusplus-manifold`, static) | no |
+| [OpenVDB](https://www.openvdb.org/) | 12.0.1 (`build/deps-pins.sh`) | Apache-2.0 | add-on wheel only (`meshioplusplus-openvdb`, static) | no |
+| [oneTBB](https://github.com/uxlfoundation/oneTBB) (for OpenVDB) | 2023.2.0 (`build/deps-pins.sh`) | Apache-2.0 | add-on wheel only (`meshioplusplus-openvdb`, static) | no |
+| [Blosc](https://www.blosc.org/) (for OpenVDB, with its LZ4 1.10.0, zstd 1.5.6 and zlib 1.3.1) | 1.21.7 (`build/deps-pins.sh`) | BSD-3-Clause (its parts: BSD-2-Clause, BSD-3-Clause, MIT, Zlib) | add-on wheel only (`meshioplusplus-openvdb`, static) | no |
 | [PROJ](https://proj.org/) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_PROJ=ON`) | MIT | no | no |
 | [METIS](https://github.com/KarypisLab/METIS) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_METIS=ON`) | Apache-2.0 | no | no |
 | [Scotch](https://gitlab.inria.fr/scotch/scotch) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_SCOTCH=ON`) | CeCILL-C | no | no |

@@ -159,6 +159,9 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Fixed:** on a HiDPI screen the browser viewer inspected, measured and selected the wrong cell, or none: the click was given to vtk.js in CSS pixels where it counts device pixels.
 - **Wheels for musl (Alpine).** `pip install meshioplusplus` finds a `musllinux_1_2` wheel of the base package on x86-64 and arm64, with the same native formats as the glibc one. A new job of `wheels.yml` builds them; the add-ons have none yet.
 - **Threads with a known stack.** The threads the core starts itself (the `THREADS` backend's pool, which every Linux and macOS wheel uses, and the read-ahead of sequences) have an 8 MiB stack on every POSIX platform instead of the system's default, which is 512 KiB on macOS and 128 KiB on musl: code that needs more crashed there.
+- **Every VTK file kind is checked against VTK.** `tests/python/test_written_files_open_in_vtk.py` writes each kind (legacy, the XML and parallel XML family, the composites, the seven VTKHDF types) with both engines in each encoding and opens it with VTK's own reader; the ParaView job of CI now runs it with every other check against VTK, which no job ran before. It found that the Python `.vtk` writer raised `IndexError` on an empty cell block.
+- **Added (roadmap 2.4.7):** release wheels of the `meshioplusplus-openvdb` add-on for Linux, macOS and Windows, with OpenVDB 12.0.1, oneTBB, Blosc and zlib built from hash-pinned sources and linked statically (`build/build-openvdb.sh`). Written `.vdb` files are now checked in Blender's own loader ([OpenVDB](doc/formats/openvdb.md#checks)).
+- **Fixed:** a level set written to `.vdb` had a background of `0` where OpenVDB expects the width of its band, positive outside and negative inside, so Blender's Volume to Mesh made a second shell inside a closed surface.
 
 ## v23.1.1 (2026-12-27)
 

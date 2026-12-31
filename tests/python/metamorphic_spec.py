@@ -619,6 +619,8 @@ UNITS = {
     "measure": {"point": "p", "form_error": 1},
     "measure_table": {"point": "p", "form_error": 1},
     "align_datums": {"1": "map"},
+    "cut_level_set": {"measure": 3},
+    "cut_quadrature": {"quadrature:weight": 3, "sum_weights": 3},
     "delaunay_2d": {"longest_edge": 1},
     "triangulate_polygon_2d": {"0": 1},
     "edge_vectors": {"": [(3, ("v", 1)), (1, 1)]},

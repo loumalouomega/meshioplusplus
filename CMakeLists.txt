@@ -388,16 +388,7 @@ endif()
 
 option(MESHIOPLUSPLUS_WITH_OPENVDB "Build the OpenVDB (.vdb) sparse-volume provider (Apache-2.0 >= 12.0)" OFF)
 if(MESHIOPLUSPLUS_WITH_OPENVDB AND NOT EMSCRIPTEN)
-  if(DEFINED OPENVDB_ROOT)
-    list(APPEND CMAKE_MODULE_PATH "${OPENVDB_ROOT}/lib/cmake/OpenVDB"
-                                  "${OPENVDB_ROOT}/lib64/cmake/OpenVDB")
-  elseif(DEFINED ENV{OPENVDB_ROOT})
-    list(APPEND CMAKE_MODULE_PATH "$ENV{OPENVDB_ROOT}/lib/cmake/OpenVDB"
-                                  "$ENV{OPENVDB_ROOT}/lib64/cmake/OpenVDB")
-  endif()
-  list(APPEND CMAKE_MODULE_PATH "/usr/lib/x86_64-linux-gnu/cmake/OpenVDB"
-                                "/usr/local/lib/cmake/OpenVDB")
-  find_package(OpenVDB QUIET)
+  include(cmake/MioFindOpenVDB.cmake)
 endif()
 
 # CutCells (MIT), the backend of the level-set cutting operations cut_level_set

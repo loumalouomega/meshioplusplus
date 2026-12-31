@@ -33,6 +33,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -267,6 +268,51 @@ double openvdb_read_elem(const NDArray& rArr, std::size_t Idx) {
     }
 }
 
+// A grid of GridT named rName over the lattice, holding rValue(cell index) at each
+// cell rActive accepts; the others keep the background, and stay inactive.
+template <typename GridT, typename TValue, typename TActive>
+typename GridT::Ptr openvdb_fill_grid(const std::string& rName,
+                                      const openvdb::math::Transform& rTransform,
+                                      const std::array<std::size_t, 3>& rDims,
+                                      const typename GridT::ValueType& rBackground,
+                                      const TValue& rValue, const TActive& rActive) {
+    auto grid = GridT::create(rBackground);
+    grid->setName(rName);
+    grid->setTransform(rTransform.copy());
+    auto acc = grid->getAccessor();
+    std::size_t idx = 0;
+    for (std::size_t k = 0; k < rDims[2]; ++k)
+        for (std::size_t j = 0; j < rDims[1]; ++j)
+            for (std::size_t i = 0; i < rDims[0]; ++i, ++idx)
+                if (rActive(idx))
+                    acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
+                                                static_cast<int>(k)),
+                                 rValue(idx));
+    return grid;
+}
+
+// The distance a level set stores where it stores nothing: the width of its band.
+// OpenVDB's tools read +background outside and -background inside, so a zero there
+// would be a surface everywhere. A cell left out of the band is no nearer than the
+// band is wide, which makes the nearest of them the width; one read from a .vdb
+// holds the background itself.
+template <typename TActive>
+float openvdb_level_set_background(const NDArray& rDistance, std::size_t Count, float Fallback,
+                                   const TActive& rActive) {
+    double band = 0.0;
+    double outside = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < Count; ++i) {
+        const double d = std::abs(openvdb_read_elem(rDistance, i));
+        if (rActive(i))
+            band = std::max(band, d);
+        else
+            outside = std::min(outside, d);
+    }
+    if (std::isfinite(outside) && outside >= band)
+        band = outside;
+    return band > 0.0 && std::isfinite(band) ? static_cast<float>(band) : Fallback;
+}
+
 void openvdb_write_impl(const std::string& rPath, const Mesh& rMesh) {
     openvdb_ensure_init();
     detail::LatticeSpec spec;
@@ -293,7 +339,16 @@ void openvdb_write_impl(const std::string& rPath, const Mesh& rMesh) {
     if (rMesh.HasCellData("openvdb:active"))
         p_active = &rMesh.CellData("openvdb:active", 0);
 
+    const auto active = [p_active](std::size_t Idx) {
+        return p_active == nullptr || openvdb_read_elem(*p_active, Idx) != 0.0;
+    };
+    const std::array<std::size_t, 3> dims{nx, ny, nz};
+
     openvdb::GridPtrVec grids;
+    const auto add = [&grids](const openvdb::GridBase::Ptr& rGrid) {
+        rGrid->pruneGrid();
+        grids.push_back(rGrid);
+    };
     for (const std::string& name : rMesh.CellDataNames()) {
         if (name == "openvdb:active" || !rMesh.HasCellData(name))
             continue;
@@ -303,138 +358,65 @@ void openvdb_write_impl(const std::string& rPath, const Mesh& rMesh) {
             log::warn("OpenVDB: skipping cell_data '{}' with {} components", name, ncomp);
             continue;
         }
-        const bool is_sdf = name == "sdf:distance";
-        if (ncomp == 1) {
-            if (arr.Dtype() == DType::Float64 && !is_sdf) {
-                auto grid = openvdb::DoubleGrid::create(0.0);
-                grid->setName(name);
-                grid->setTransform(xform->copy());
-                auto acc = grid->getAccessor();
-                for (std::size_t k = 0; k < nz; ++k)
-                    for (std::size_t j = 0; j < ny; ++j)
-                        for (std::size_t i = 0; i < nx; ++i) {
-                            const std::size_t idx = i + nx * (j + ny * k);
-                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
-                                continue;
-                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
-                                                        static_cast<int>(k)),
-                                         openvdb_read_elem(arr, idx));
-                        }
-                grid->pruneGrid();
-                grids.push_back(grid);
-            } else if (arr.Dtype() == DType::Int32) {
-                auto grid = openvdb::Int32Grid::create(0);
-                grid->setName(name);
-                grid->setTransform(xform->copy());
-                auto acc = grid->getAccessor();
-                for (std::size_t k = 0; k < nz; ++k)
-                    for (std::size_t j = 0; j < ny; ++j)
-                        for (std::size_t i = 0; i < nx; ++i) {
-                            const std::size_t idx = i + nx * (j + ny * k);
-                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
-                                continue;
-                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
-                                                        static_cast<int>(k)),
-                                         arr.As<std::int32_t>()[idx]);
-                        }
-                grid->pruneGrid();
-                grids.push_back(grid);
-            } else if (arr.Dtype() == DType::Int64) {
-                auto grid = openvdb::Int64Grid::create(0);
-                grid->setName(name);
-                grid->setTransform(xform->copy());
-                auto acc = grid->getAccessor();
-                for (std::size_t k = 0; k < nz; ++k)
-                    for (std::size_t j = 0; j < ny; ++j)
-                        for (std::size_t i = 0; i < nx; ++i) {
-                            const std::size_t idx = i + nx * (j + ny * k);
-                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
-                                continue;
-                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
-                                                        static_cast<int>(k)),
-                                         arr.As<std::int64_t>()[idx]);
-                        }
-                grid->pruneGrid();
-                grids.push_back(grid);
-            } else {
-                auto grid = openvdb::FloatGrid::create(0.0f);
-                grid->setName(name);
-                grid->setTransform(xform->copy());
-                if (is_sdf)
-                    grid->setGridClass(openvdb::GRID_LEVEL_SET);
-                auto acc = grid->getAccessor();
-                for (std::size_t k = 0; k < nz; ++k)
-                    for (std::size_t j = 0; j < ny; ++j)
-                        for (std::size_t i = 0; i < nx; ++i) {
-                            const std::size_t idx = i + nx * (j + ny * k);
-                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
-                                continue;
-                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
-                                                        static_cast<int>(k)),
-                                         static_cast<float>(openvdb_read_elem(arr, idx)));
-                        }
-                grid->pruneGrid();
-                grids.push_back(grid);
-            }
+        if (ncomp == 3 && arr.Dtype() == DType::Float64) {
+            add(openvdb_fill_grid<openvdb::Vec3DGrid>(
+                name, *xform, dims, openvdb::Vec3d(0.0),
+                [&arr](std::size_t Idx) {
+                    return openvdb::Vec3d(openvdb_read_elem(arr, 3 * Idx),
+                                          openvdb_read_elem(arr, 3 * Idx + 1),
+                                          openvdb_read_elem(arr, 3 * Idx + 2));
+                },
+                active));
+        } else if (ncomp == 3) {
+            add(openvdb_fill_grid<openvdb::Vec3SGrid>(
+                name, *xform, dims, openvdb::Vec3s(0.0f),
+                [&arr](std::size_t Idx) {
+                    return openvdb::Vec3s(static_cast<float>(openvdb_read_elem(arr, 3 * Idx)),
+                                          static_cast<float>(openvdb_read_elem(arr, 3 * Idx + 1)),
+                                          static_cast<float>(openvdb_read_elem(arr, 3 * Idx + 2)));
+                },
+                active));
+        } else if (name == "sdf:distance") {
+            const float background = openvdb_level_set_background(
+                arr, nx * ny * nz, static_cast<float>(spec.mSpacing[0]), active);
+            auto grid = openvdb_fill_grid<openvdb::FloatGrid>(
+                name, *xform, dims, background,
+                [&arr](std::size_t Idx) { return static_cast<float>(openvdb_read_elem(arr, Idx)); },
+                active);
+            auto acc = grid->getAccessor();
+            for (std::size_t idx = 0; idx < nx * ny * nz; ++idx)
+                if (!active(idx) && openvdb_read_elem(arr, idx) < 0.0)
+                    acc.setValueOff(openvdb::Coord(static_cast<int>(idx % nx),
+                                                   static_cast<int>(idx / nx % ny),
+                                                   static_cast<int>(idx / (nx * ny))),
+                                    -background);
+            grid->setGridClass(openvdb::GRID_LEVEL_SET);
+            add(grid);
+        } else if (arr.Dtype() == DType::Float64) {
+            add(openvdb_fill_grid<openvdb::DoubleGrid>(
+                name, *xform, dims, 0.0,
+                [&arr](std::size_t Idx) { return openvdb_read_elem(arr, Idx); }, active));
+        } else if (arr.Dtype() == DType::Int32) {
+            add(openvdb_fill_grid<openvdb::Int32Grid>(
+                name, *xform, dims, 0,
+                [&arr](std::size_t Idx) { return arr.As<std::int32_t>()[Idx]; }, active));
+        } else if (arr.Dtype() == DType::Int64) {
+            add(openvdb_fill_grid<openvdb::Int64Grid>(
+                name, *xform, dims, 0,
+                [&arr](std::size_t Idx) { return arr.As<std::int64_t>()[Idx]; }, active));
         } else {
-            if (arr.Dtype() == DType::Float64) {
-                auto grid = openvdb::Vec3DGrid::create(openvdb::Vec3d(0.0));
-                grid->setName(name);
-                grid->setTransform(xform->copy());
-                auto acc = grid->getAccessor();
-                for (std::size_t k = 0; k < nz; ++k)
-                    for (std::size_t j = 0; j < ny; ++j)
-                        for (std::size_t i = 0; i < nx; ++i) {
-                            const std::size_t idx = i + nx * (j + ny * k);
-                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
-                                continue;
-                            acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
-                                                        static_cast<int>(k)),
-                                         openvdb::Vec3d(openvdb_read_elem(arr, 3 * idx + 0),
-                                                        openvdb_read_elem(arr, 3 * idx + 1),
-                                                        openvdb_read_elem(arr, 3 * idx + 2)));
-                        }
-                grid->pruneGrid();
-                grids.push_back(grid);
-            } else {
-                auto grid = openvdb::Vec3SGrid::create(openvdb::Vec3s(0.0f));
-                grid->setName(name);
-                grid->setTransform(xform->copy());
-                auto acc = grid->getAccessor();
-                for (std::size_t k = 0; k < nz; ++k)
-                    for (std::size_t j = 0; j < ny; ++j)
-                        for (std::size_t i = 0; i < nx; ++i) {
-                            const std::size_t idx = i + nx * (j + ny * k);
-                            if (p_active && openvdb_read_elem(*p_active, idx) == 0.0)
-                                continue;
-                            acc.setValue(
-                                openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
-                                               static_cast<int>(k)),
-                                openvdb::Vec3s(
-                                    static_cast<float>(openvdb_read_elem(arr, 3 * idx + 0)),
-                                    static_cast<float>(openvdb_read_elem(arr, 3 * idx + 1)),
-                                    static_cast<float>(openvdb_read_elem(arr, 3 * idx + 2))));
-                        }
-                grid->pruneGrid();
-                grids.push_back(grid);
-            }
+            add(openvdb_fill_grid<openvdb::FloatGrid>(
+                name, *xform, dims, 0.0f,
+                [&arr](std::size_t Idx) { return static_cast<float>(openvdb_read_elem(arr, Idx)); },
+                active));
         }
     }
 
     if (grids.empty()) {
-        // Geometry-only lattice: emit a constant occupancy FloatGrid ("density").
-        auto grid = openvdb::FloatGrid::create(0.0f);
-        grid->setName("density");
-        grid->setTransform(xform->copy());
-        auto acc = grid->getAccessor();
-        for (std::size_t k = 0; k < nz; ++k)
-            for (std::size_t j = 0; j < ny; ++j)
-                for (std::size_t i = 0; i < nx; ++i)
-                    acc.setValue(openvdb::Coord(static_cast<int>(i), static_cast<int>(j),
-                                                static_cast<int>(k)),
-                                 1.0f);
-        grid->pruneGrid();
-        grids.push_back(grid);
+        // Geometry-only lattice: a constant occupancy FloatGrid ("density").
+        add(openvdb_fill_grid<openvdb::FloatGrid>(
+            "density", *xform, dims, 0.0f, [](std::size_t) { return 1.0f; },
+            [](std::size_t) { return true; }));
     }
 
     try {

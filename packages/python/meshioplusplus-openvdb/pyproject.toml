@@ -8,8 +8,8 @@ version = "23.1.1"
 description = "OpenVDB (.vdb) sparse-volume reader and writer for meshio++"
 readme = "README.md"
 requires-python = ">=3.11"
-license = "MIT AND Apache-2.0"
-license-files = ["LICENSE"]
+license = "MIT AND Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause AND Zlib"
+license-files = ["LICENSE", "LICENSE-OPENVDB", "LICENSES-BUNDLED"]
 dependencies = ["meshioplusplus==23.1.1"]
 
 [project.entry-points."meshioplusplus.plugins"]

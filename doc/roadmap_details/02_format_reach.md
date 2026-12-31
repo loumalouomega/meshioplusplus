@@ -137,9 +137,9 @@ Transient geometry, structured parts on write, multiple time sets, and measured 
 - **Reuse.** `src/cpp/src/detail/structured_grid.hpp` (`get_structured_dims`, `rectilinear_from_mesh`, `curvilinear_from_mesh`) and `_grid.py`; `detail::vtk_xml_read_pieces` and `vtk_structured_cells` (`src/cpp/src/detail/vtk_xml_pieces.hpp`); `detail::lattice_from_mesh` (`detail/grid_lattice.hpp`); `detail/hdf5_util.hpp`.
 - **Steps.**
   - **2.3.7.2 Transient `OverlappingAMR`: remaining.** The static type is read and written by both engines, as one block per level with `vtkhdf:amr:level` and `vtkhdf:amr:blanked`. Add transient `Steps/Level<k>` once VTK emits one. `HyperTreeGrid` stays refused by name (tree encoding with no cell list). **S**
-  - **2.3.7.5 Composites with time, and a `pvpython` gate: remaining.** Temporal composites read in both engines (`Steps` group per leaf block). Still open: writing temporal composites once upstream VTK fixes `vtkHDFWriter`'s crash on time-varying composite fields, and adding an optional `pvpython` / `vtk` CI verification job† that opens every written XML and VTKHDF variant (`vti`, `vtr`, `vts`, `vtu`, `vtp`, `vtm`, `vtpc`, `vtkhdf`) in VTK. **M**
-- **Blocker.** Transient `OverlappingAMR` and written temporal composites wait on upstream VTK 9.7+ `vtkHDFWriter` samples and a `pvpython` CI leg.
-- **Done when.** `read("grid.vts") → write("out.vts")` and `read("grid.vtr") → write("out.vtr")` round-trip in both engines, VTKHDF writes `StructuredGrid` and `RectilinearGrid` readable by `vtkHDFReader`, and the `pvpython` CI job validates every written file.
+  - **2.3.7.5 Composites with time: writing.** Temporal composites read in both engines (`Steps` group per leaf block). Still open: writing them once upstream VTK fixes `vtkHDFWriter`'s crash on time-varying composite fields. **S**
+- **Blocker.** Transient `OverlappingAMR` and written temporal composites wait on upstream VTK 9.7+ `vtkHDFWriter` samples.
+- **Done when.** A transient AMR file VTK wrote is read, and a temporal composite is written, by both engines, each with a row in `tests/python/test_written_files_open_in_vtk.py` (every other kind has one, which the `paraview-plugin` job runs against VTK's readers).
 
 #### 2.3.9 Smaller losses, one fix each
 
@@ -161,7 +161,7 @@ Modern MBE (Model-Based Engineering) CAD workflows export ISO 10303-242 (`AP242`
 
 Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](#landing-checklists).
 
-Items 2.4.2–2.4.7 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; 2.4.9 waits for one file.
+Items 2.4.2–2.4.7 are implemented in the tree and await upstream solver fixture cross-checks or a first release; 2.4.9 waits for one file.
 
 #### 2.4.2 PLOT3D: verify
 
@@ -186,11 +186,11 @@ Items 2.4.2–2.4.7 are implemented in the tree and await upstream solver/viewer
 - **Steps & blocker.** Run the 3MF Consortium's permissive core specification sample suite (`github.com/3MFConsortium/3mf-samples`, `BSD-2-Clause`†) through both engines (verifying multi-object `<build>` transforms and `<components>` hierarchies) and verify a written multi-part colour/material `.3mf` imports cleanly into PrusaSlicer CLI (`prusa-slicer --info`). **XS**
 - **Done when.** `pytest tests/python/test_threemf.py` runs the Consortium sample files through both engines with the expected object, component and build-item counts and transforms, and a written multi-part colour `.3mf` passes `prusa-slicer --info` in an optional job.
 
-#### 2.4.7 OpenVDB (`.vdb`): release wheels and Blender verification
+#### 2.4.7 OpenVDB (`.vdb`): first release of the wheels
 
-- **State today.** The `meshioplusplus-openvdb` provider add-on (`OpenVdbProvider` in `providers.hpp` line 294, `formats/openvdb.{hpp,cpp}`, `src/cpp/providers/openvdb/openvdb_provider.cpp`, `packages/python/meshioplusplus-openvdb/`, `build/build-openvdb.sh`, [OpenVDB](../formats/openvdb.md)) reads and writes `.vdb` sparse volumes on uniform 3-D lattices (`sdf:distance` as `GRID_LEVEL_SET`, scalar/vector `FloatGrid`/`Vec3SGrid`, `openvdb:active`), verified in C++ against `libopenvdb` (`Apache-2.0`).
-- **Steps & blocker.** (1) Add a `wheels-openvdb` matrix job in `.github/workflows/wheels.yml` running `build/build-openvdb.sh` (static `zlib` + `blosc` + `imath`/`half` + `onetbb` + `openvdb` with `-fPIC`, matching the `wheels-occt` / `wheels-netgen` add-on wheel jobs) to build and test `meshioplusplus-openvdb` wheels on Linux, macOS, and Windows, updating `LICENSE-BINARIES.md`; (2) import a meshio++-written narrow-band `GRID_LEVEL_SET` and fog `.vdb` into headless Blender (`blender -b --python` importing `bpy.ops.object.volume_import`) to confirm voxel transforms and active tiles match Blender's OpenVDB loader. **S**
-- **Done when.** `wheels.yml` builds and tests `meshioplusplus-openvdb` wheels on Linux, macOS and Windows, a written narrow-band `GRID_LEVEL_SET` and a fog volume import into headless Blender with matching active-voxel counts, and `LICENSE-BINARIES.md` lists the bundled libraries.
+- **State today.** `build/build-openvdb.sh` builds OpenVDB, oneTBB, Blosc and zlib from hash-pinned sources as static libraries, `wheels.yml`'s `build_openvdb_addon` builds and tests the `meshioplusplus-openvdb` wheels on Linux, macOS and Windows with them, and `publish_openvdb` uploads them on a tag. The Linux wheel was built and tested locally; the job has not run. Written level sets and fog volumes open in Blender 4.2 and 5.3 with the right transform, surface and active-voxel count (`tests/python/test_openvdb_blender.py`, [OpenVDB](../formats/openvdb.md#checks)).
+- **Steps & blocker.** (1) Run `wheels.yml` by hand and fix what macOS (universal libraries) and Windows (MSVC) turn up; (2) register the PyPI trusted publisher of `meshioplusplus-openvdb` for the environment `pypi-openvdb`, a repository owner's step; (3) after the first release, name it in the `addons` extra and the `Dockerfile`. **XS**
+- **Done when.** `pip install "meshioplusplus[addons]"` installs `meshioplusplus-openvdb` from PyPI on Linux, macOS and Windows.
 
 #### 2.4.9 Nek5000 `.re2` files of version `#v004`
 

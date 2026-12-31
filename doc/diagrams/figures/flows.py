@@ -1026,7 +1026,7 @@ def roadmap_map():
                 ("2.4.2 PLOT3D: verify", "S"),
                 ("2.4.3 coastal: verify", "S"),
                 ("2.4.5 3MF: verify", "S"),
-                ("2.4.7 OpenVDB wheels", "S"),
+                ("2.4.7 OpenVDB release", "S"),
                 ("2.4.9 Nek5000 #v004", "S"),
             ],
             [],

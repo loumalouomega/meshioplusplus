@@ -135,7 +135,7 @@ def _write_cells(f, cells, binary):
     for cell_block in cells:
         m, n = cell_block.data.shape
         offsets.append(np.arange(k + n, k + (m + 1) * n, n))
-        k = offsets[-1][-1]
+        k += m * n
     offsets = np.concatenate(offsets)
 
     if binary:

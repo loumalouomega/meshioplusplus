@@ -134,8 +134,8 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
 - **State today.** `.pvts`, `.pvtr`, and `.pvti` are read and written by both engines (splitting by `partition:part` when parts are axis-aligned boxes).
 - **Steps.**
   - **2.3.7.2 Transient `OverlappingAMR`: remaining.** The static type is read and written by both engines; `Steps/Level<k>` waits on a VTK that writes one.
-  - **2.3.7.5 Composites with time, and a `pvpython` gate: remaining.** Temporal composites read in both engines (`Steps` group per leaf block).
-- **Done when.** `read("grid.vts") → write("out.vts")` and `read("grid.vtr") → write("out.vtr")` round-trip in both engines, VTKHDF writes `StructuredGrid` and `RectilinearGrid` readable by `vtkHDFReader`… ([Details →](./roadmap_details/02_format_reach.md#237-the-structured-vtk-family))
+  - **2.3.7.5 Composites with time: writing.** Temporal composites read in both engines (`Steps` group per leaf block); writing waits on a VTK that does not crash on them.
+- **Done when.** A transient AMR file VTK wrote is read, and a temporal composite is written, by both engines… ([Details →](./roadmap_details/02_format_reach.md#237-the-structured-vtk-family))
 
 #### 2.3.9 Smaller losses, one fix each **S–M**
 
@@ -175,11 +175,11 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
 - **Steps.** Run the 3MF Consortium's permissive core specification sample suite (`github.com/3MFConsortium/3mf-samples`, `BSD-2-Clause`†) through both engines (verifying multi-object `<build>` transforms and `<components>` hierarchies) and verify a written multi-part colour/material `.3mf` imports cleanly into PrusaSlicer CLI (`prusa-slicer --info`).
 - **Done when.** `pytest tests/python/test_threemf.py` runs the Consortium sample files through both engines with the expected object, component and build-item counts and transforms, and a written… ([Details →](./roadmap_details/02_format_reach.md#245-3mf-verify))
 
-#### 2.4.7 OpenVDB (`.vdb`): release wheels and Blender verification **S**
+#### 2.4.7 OpenVDB (`.vdb`): first release of the wheels **XS**
 
-- **State today.** The `meshioplusplus-openvdb` provider add-on (`OpenVdbProvider` in `providers.hpp` line 294, `formats/openvdb.{hpp,cpp}`, `src/cpp/providers/openvdb/openvdb_provider.cpp`…
-- **Steps.** (1) Add a `wheels-openvdb` matrix job in `.github/workflows/wheels.yml` running `build/build-openvdb.sh` (static `zlib` + `blosc` + `imath`/`half` + `onetbb` + `openvdb` with `-fPIC`, matching the `wheels-occt` / `wheels-netgen` add-on wheel jobs) to build and test `meshioplusplus-openvdb` wheels on Linux, macOS, and Windows, updating `LICENSE-BINARIES.md`; (2) import a meshio++-written narrow-band `GRID_LEVEL_SET` and fog `.vdb` into headless Blender (`blender -b --python` importing `bpy.ops.object.volume_import`) to confirm voxel transforms and active tiles match Blender's OpenVDB loader.
-- **Done when.** `wheels.yml` builds and tests `meshioplusplus-openvdb` wheels on Linux, macOS and Windows, a written narrow-band `GRID_LEVEL_SET` and a fog volume import into headless Blender with matching… ([Details →](./roadmap_details/02_format_reach.md#247-openvdb-vdb-release-wheels-and-blender-verification))
+- **State today.** `wheels.yml` builds, tests and, on a tag, publishes `meshioplusplus-openvdb` with OpenVDB, oneTBB, Blosc and zlib linked statically from pinned sources; the Linux wheel was tested locally, the job has not run. Written volumes open in Blender 4.2 and 5.3 ([OpenVDB](./formats/openvdb.md#checks)).
+- **Steps.** (1) Run `wheels.yml` and fix what macOS and Windows turn up; (2) register the PyPI trusted publisher (environment `pypi-openvdb`), a repository owner's step; (3) after the first release, name it in the `addons` extra and the `Dockerfile`.
+- **Done when.** `pip install "meshioplusplus[addons]"` installs `meshioplusplus-openvdb` from PyPI on Linux, macOS and Windows. ([Details →](./roadmap_details/02_format_reach.md#247-openvdb-vdb-first-release-of-the-wheels))
 
 #### 2.4.9 Nek5000 `.re2` files of version `#v004` **S**
 

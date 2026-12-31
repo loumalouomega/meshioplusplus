@@ -69,11 +69,13 @@ def test_image_version():
 
 def test_addons_extra_can_be_installed():
     """One pin nobody can resolve fails the whole install, so ``[addons]`` names
-    only what the release workflow publishes (v23.1.1 named openvdb as well)."""
+    only what the release workflow publishes (v23.1.1 named openvdb as well), and
+    an add-on joins it after its first release."""
+    not_on_pypi_yet = {"openvdb"}
     extras = tomllib.loads(_read("pyproject.toml"))["project"]["optional-dependencies"]
     workflow = _read(".github", "workflows", "wheels.yml")
     published = set(re.findall(r"^  publish_(\w+):$", workflow, re.M))
     names = [re.match(r"meshioplusplus-(\w+)==", p).group(1) for p in extras["addons"]]
-    assert set(names) == published
+    assert set(names) == published - not_on_pypi_yet
     for name in names:
         assert extras[name] == [f"meshioplusplus-{name}=={VERSION}"]

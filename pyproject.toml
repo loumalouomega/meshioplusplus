@@ -147,7 +147,7 @@ mmg = ["meshioplusplus-mmg==23.1.1"]
 manifold = ["meshioplusplus-manifold==23.1.1"]
 # OpenVDB (.vdb) sparse-volume reader and writer (Apache-2.0 since 12.0.0), pinned to this release.
 openvdb = ["meshioplusplus-openvdb==23.1.1"]
-# Every add-on on PyPI at once: openvdb joins when wheels.yml publishes it, since a pin
+# Every add-on on PyPI at once: openvdb joins after its first release there, since a pin
 # nobody can resolve fails the whole install. Deliberately NOT part of `all`: they are pinned to this
 # exact release, so installing `.[all]` from a source checkout (every contributor,
 # and CI) could not resolve until the add-ons are on PyPI at the same version, and

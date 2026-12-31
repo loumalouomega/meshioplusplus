@@ -115,7 +115,7 @@ Update all of these files to the same release version:
 
 | File | Field |
 | --- | --- |
-| `pyproject.toml` | `version`, and the `meshioplusplus-{occt,netgen,mmg,manifold,openvdb}==` pins of the `occt`, `netgen`, `mmg`, `manifold`, `openvdb` and `addons` extras (`addons` holds only what `wheels.yml` publishes: `openvdb` joins it with its publish job) |
+| `pyproject.toml` | `version`, and the `meshioplusplus-{occt,netgen,mmg,manifold,openvdb}==` pins of the `occt`, `netgen`, `mmg`, `manifold`, `openvdb` and `addons` extras (`addons` holds only what `wheels.yml` publishes: `openvdb` joins it once its first release is on PyPI) |
 | `packages/python/meshioplusplus-{occt,netgen,mmg,manifold,openvdb}/pyproject.toml` | `version`, and the `meshioplusplus==` pins of `build-system.requires` and `dependencies` (five files) |
 | `packages/python/meshioplusplus-gui/pyproject.toml` | `version` and the `meshioplusplus==` pin of `dependencies`; the root `gui` extra pins it |
 | `server.json`, `packages/mcp/bundle/{manifest.json,pyproject.toml}`, `Dockerfile` | the MCP registry entry's `version`, package `version` and image tag; the desktop extension's `version` and `meshioplusplus[mcp]==` pin; the two `ARG VERSION` defaults (`tests/python/test_mcp_packaging.py` compares them) |
