@@ -96,7 +96,7 @@ On Netgen's raw output the energy objective halves the slivers; after Netgen's t
 
 ![Seconds by strategy and shape](/images/generators_strategies_seconds.png)
 
-Two more shapes there have detail finer than the cells asked for: a heat sink with fins a fifth of a cell thick, and a knot whose strands pass each other a twentieth of a cell apart. The backends that keep the skin mesh both as they are. Everything that starts from a grid, `octree` included, loses the fins with 37 to 48 percent of the volume, and joins the strands of the knot: three or four holes go through the solid instead of one. It is not an error. `octree_mesh` logs a warning that feature corners and chains were not recovered, `remesh_volume` says nothing, and most cells are well shaped, so check the volume or `hausdorff_to_surface`.
+Two more shapes there have detail finer than the cells asked for: a heat sink with fins a fifth of a cell thick, and a knot whose strands pass each other a twentieth of a cell apart. The backends that keep the skin mesh both as they are. Everything that starts from a grid, `octree` included, loses the fins with 37 to 48 percent of the volume, and joins the strands of the knot: three or four holes go through the solid instead of one. It is not an error, and most cells are well shaped, but `warnings` in the report of `tetrahedralize`, `octree_mesh` and `remesh_volume` says so: how much of the skin is further than a cell from the mesh, and that the number of holes through the solid changed.
 
 ![Ten meshing strategies on a heat sink and a knot, each mesh cut open: those that start from a grid lose the fins](/images/generators_hard_shapes.png)
 

@@ -70732,6 +70732,71 @@ std::vector<std::array<std::int64_t, 3>> loop_strip(const std::vector<Vec3>& rA,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/loop_strip.hpp =====
+// ===== begin src/cpp/src/detail/lost_detail.hpp =====
+/**
+ * @file detail/lost_detail.hpp
+ * @brief What a mesher that starts from a grid lost of the skin it was given.
+ *
+ * Such a mesher sees what its cells can resolve. A fin thinner than a cell is left out,
+ * and two walls with less than a cell between them are joined; neither is an error, and
+ * the cells that are there look good. Two things tell:
+ *
+ *  - **Skin with nothing near it.** The share of the skin's area whose triangles have
+ *    their centre further than a cell from the mesh's boundary.
+ *  - **Holes through the solid.** The genus of both surfaces, summed over their parts.
+ *    Joined walls make holes and closed ones take them away, however little the boundary
+ *    moves. Only where every part of both surfaces is closed and manifold.
+ *
+ * A **core-private** header: nothing installed names it.
+ */
+
+// System includes
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+struct LostDetail {
+    double mShare = 0.0;     ///< of the skin's area, with its centres further than a cell away
+    double mFarthest = 0.0;  ///< the largest of those centres' distances; 0 without one
+    bool mNothing = false;   ///< the mesh is empty
+    /// Only where the numbers of points, triangles and parts leave them open to differ.
+    std::optional<std::int64_t> mSkinGenus, mMeshGenus;
+};
+
+/// Triangles, points that coincide being one.
+struct LostDetailSurface {
+    const std::vector<Vec3>& mrPoints;
+    const std::vector<std::array<std::int64_t, 3>>& mrTriangles;
+};
+
+/**
+ * @brief Compares a mesh's boundary with the skin it was made from.
+ *
+ * Where nothing is lost it costs little: most of the skin has a vertex of the boundary
+ * near it, which a grid of the cells' size tells, and as many holes as the plain counts
+ * say. The distances and the connectivity are only looked at for the rest.
+ *
+ * @param rSkin the skin.
+ * @param rBoundary the mesh's, with the interfaces that stand for inner shells.
+ * @param Cell the edge of the cells at the skin.
+ */
+LostDetail lost_detail(const LostDetailSurface& rSkin, const LostDetailSurface& rBoundary,
+                       double Cell);
+
+/// A sentence for each thing lost; none when nothing worth telling is.
+std::vector<std::string> lost_detail_warnings(const LostDetail& rLost, double Cell);
+
+/// Whether @p rWarning has one of these sentences in it.
+bool is_lost_detail_warning(const std::string& rWarning);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/lost_detail.hpp =====
 // ===== begin src/cpp/src/detail/lsq_fit.hpp =====
 /**
  * @file detail/lsq_fit.hpp
@@ -86407,11 +86472,15 @@ std::pair<double, double> octree_mesh_volume_and_tolerance(const std::vector<Vec
 void octree_mesh_fix_volumes(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                              OctreeMeshResult& rResult, OctreeMeshTets& rTets);
 
-/// The two-sided distance between the triangles @p rFaces over @p rPoints
-/// (an output's boundary) and the skin.
-double octree_mesh_hausdorff_to_skin(const OctreeMeshSetup& rSetup,
-                                     const std::vector<Vec3>& rPoints,
-                                     const std::vector<std::array<std::int64_t, 3>>& rFaces);
+/// The two-sided distance between the triangles @p rFaces over @p rPoints (an output's
+/// boundary) and the skin, in @p rResult, with a warning for what is lost of the skin:
+/// parts thinner than the cells, walls that were joined (`lost_detail.hpp`). @p pBetween
+/// has the interfaces that stand for nested shells and are not in @p rFaces; null when
+/// that is not known, and then there is no warning.
+void octree_mesh_measure_skin(const OctreeMeshSetup& rSetup, const std::vector<Vec3>& rPoints,
+                              const std::vector<std::array<std::int64_t, 3>>& rFaces,
+                              const std::vector<std::array<std::int64_t, 3>>* pBetween,
+                              OctreeMeshResult& rResult);
 
 /// The hexahedral output.
 void octree_mesh_hexahedra(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
@@ -133249,6 +133318,217 @@ std::vector<std::array<std::int64_t, 3>> loop_strip(const std::vector<Vec3>& rA,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/loop_strip.cpp =====
+// ===== begin src/cpp/src/detail/lost_detail.cpp =====
+
+// System includes
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
+// Project includes (private, not installed)
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+// Less of the skin than that is a tip cut off, not a part.
+constexpr double kLdtShare = 1e-3;
+
+constexpr const char* kLdtFar = " of the skin is further than a cell (";
+constexpr const char* kLdtHoles = "holes through the solid: ";
+constexpr const char* kLdtAll = "nothing is left of the skin: ";
+
+// The surface as a mesh whose coincident points are one.
+Mesh ldt_welded(const LostDetailSurface& rSurface) {
+    std::vector<double> flat;
+    flat.reserve(3 * rSurface.mrPoints.size());
+    for (const Vec3& r_p : rSurface.mrPoints)
+        flat.insert(flat.end(), r_p.begin(), r_p.end());
+    const ExactWeld weld =
+        exact_weld(flat.data(), rSurface.mrPoints.size(), 3, ExactWeldMode::Values);
+    std::vector<Vec3> points;
+    points.reserve(weld.NumIds());
+    for (const std::size_t row : weld.mFirstRow)
+        points.push_back(rSurface.mrPoints[row]);
+    std::vector<std::array<std::int64_t, 3>> triangles = rSurface.mrTriangles;
+    for (auto& r_t : triangles)
+        for (std::int64_t& r_v : r_t)
+            r_v = weld.mIdOfRow[static_cast<std::size_t>(r_v)];
+    return mesh_from_soup(points, triangles, "triangle");
+}
+
+// Of a closed surface of triangles without a point on two sheets: four times its parts
+// less four times its genus, which is twice its points less its triangles; and its parts.
+std::array<std::int64_t, 2> ldt_counts(const LostDetailSurface& rSurface) {
+    UnionFind<std::int64_t> parts(rSurface.mrPoints.size());
+    std::vector<std::uint8_t> used(rSurface.mrPoints.size(), 0);
+    std::int64_t points = 0, joined = 0;
+    for (const auto& r_t : rSurface.mrTriangles) {
+        for (const std::int64_t v : r_t) {
+            std::uint8_t& r_used = used[static_cast<std::size_t>(v)];
+            points += r_used == 0 ? 1 : 0;
+            r_used = 1;
+        }
+        joined += parts.Unite(r_t[0], r_t[1]) ? 1 : 0;
+        joined += parts.Unite(r_t[0], r_t[2]) ? 1 : 0;
+    }
+    return {2 * points - static_cast<std::int64_t>(rSurface.mrTriangles.size()), points - joined};
+}
+
+// The genus of all parts together, where they are closed and manifold.
+std::optional<std::int64_t> ldt_genus(const LostDetailSurface& rSurface) {
+    const Mesh welded = ldt_welded(rSurface);
+    const SurfaceTopology topology = build_surface_topology(
+        surface_rings(welded, std::vector<std::uint8_t>(rSurface.mrTriangles.size(), 1),
+                      "lost_detail: "),
+        welded.NumPoints());
+    if (topology.mComponents.empty())
+        return std::nullopt;
+    std::int64_t genus = 0;
+    for (const SurfaceComponent& r_part : topology.mComponents) {
+        if (!r_part.IsClosed())
+            return std::nullopt;
+        genus += (2 - r_part.EulerCharacteristic()) / 2;
+    }
+    return genus;
+}
+
+// The boundary's points by the cells of a grid so fine that two in one are within `Cell`.
+class LdtNear {
+public:
+    LdtNear(const LostDetailSurface& rBoundary, double Cell) : mCell(Cell), mEdge(0.57 * Cell) {
+        std::vector<std::uint8_t> used(rBoundary.mrPoints.size(), 0);
+        for (const auto& r_t : rBoundary.mrTriangles)
+            for (const std::int64_t v : r_t)
+                used[static_cast<std::size_t>(v)] = 1;
+        const auto count =
+            static_cast<std::size_t>(std::count(used.begin(), used.end(), std::uint8_t{1}));
+        mPoints.reserve(count);
+        std::vector<GridKey> keys;
+        keys.reserve(count);
+        for (std::size_t v = 0; v < used.size(); ++v)
+            if (used[v] != 0) {
+                mPoints.push_back(rBoundary.mrPoints[v]);
+                keys.push_back(KeyOf(mPoints.back()));
+            }
+        mTable = build_bucket_table(mEdge, keys, keys);
+    }
+    // Whether one of them is within `Cell`.
+    bool Has(const Vec3& rP) const {
+        const GridKey at = KeyOf(rP);
+        BucketView ids(nullptr, 0);
+        if (mTable.Find(at, ids))
+            return true;
+        for (std::int64_t i = -1; i <= 1; ++i)
+            for (std::int64_t j = -1; j <= 1; ++j)
+                for (std::int64_t k = -1; k <= 1; ++k) {
+                    if (!mTable.Find({at.x + i, at.y + j, at.z + k}, ids))
+                        continue;
+                    for (const auto v : ids) {
+                        const Vec3 way = vec3_sub(mPoints[static_cast<std::size_t>(v)], rP);
+                        if (vec3_dot(way, way) <= mCell * mCell)
+                            return true;
+                    }
+                }
+        return false;
+    }
+
+private:
+    GridKey KeyOf(const Vec3& rP) const {
+        return {grid_quantize(rP[0], mEdge), grid_quantize(rP[1], mEdge),
+                grid_quantize(rP[2], mEdge)};
+    }
+    double mCell, mEdge;
+    std::vector<Vec3> mPoints;
+    BucketTable mTable;
+};
+
+std::string ldt_number(double Value, const char* pFormat) {
+    char text[64];
+    snprintf_c(text, sizeof text, pFormat, Value);
+    return text;
+}
+
+}  // namespace
+
+LostDetail lost_detail(const LostDetailSurface& rSkin, const LostDetailSurface& rBoundary,
+                       double Cell) {
+    LostDetail out;
+    if (rSkin.mrTriangles.empty())
+        return out;
+    if (rBoundary.mrTriangles.empty()) {
+        out.mShare = 1.0;
+        out.mNothing = true;
+        return out;
+    }
+    const LdtNear near(rBoundary, Cell);
+    std::vector<Vec3> centres;  // of the triangles that need a closer look
+    std::vector<double> areas;
+    double whole = 0.0;
+    for (const auto& r_t : rSkin.mrTriangles) {
+        const Vec3 &a = rSkin.mrPoints[static_cast<std::size_t>(r_t[0])],
+                   &b = rSkin.mrPoints[static_cast<std::size_t>(r_t[1])],
+                   &c = rSkin.mrPoints[static_cast<std::size_t>(r_t[2])];
+        const Vec3 n = vec3_cross(vec3_sub(b, a), vec3_sub(c, a));
+        const double area = std::sqrt(vec3_dot(n, n));
+        const Vec3 centre = vec3_scale(vec3_add(a, vec3_add(b, c)), 1.0 / 3.0);
+        whole += area;
+        if (!near.Has(centre)) {
+            centres.push_back(centre);
+            areas.push_back(area);
+        }
+    }
+    if (!centres.empty()) {
+        const TriangleSoup soup = build_triangle_soup(
+            mesh_from_soup(rBoundary.mrPoints, rBoundary.mrTriangles, "triangle"), "");
+        const DistanceQuery query = build_distance_query(soup, {});
+        const std::vector<ClosestPointHit> hits = query_closest_points(query, centres);
+        double lost = 0.0;
+        for (std::size_t t = 0; t < hits.size(); ++t)
+            if (hits[t].mDistance > Cell) {
+                lost += areas[t];
+                out.mFarthest = std::max(out.mFarthest, hits[t].mDistance);
+            }
+        out.mShare = whole > 0.0 ? lost / whole : 0.0;
+    }
+    const auto skin = ldt_counts(rSkin), mesh = ldt_counts(rBoundary);
+    if (skin[0] - 4 * skin[1] != mesh[0] - 4 * mesh[1]) {
+        out.mSkinGenus = ldt_genus(rSkin);
+        if (out.mSkinGenus)
+            out.mMeshGenus = ldt_genus(rBoundary);
+    }
+    return out;
+}
+
+std::vector<std::string> lost_detail_warnings(const LostDetail& rLost, double Cell) {
+    std::vector<std::string> out;
+    if (rLost.mNothing)
+        out.push_back(kLdtAll + std::string("it is thinner than the cells (") +
+                      ldt_number(Cell, "%.3g") + ") everywhere; smaller cells keep it");
+    else if (rLost.mShare >= kLdtShare)
+        out.push_back(
+            ldt_number(100.0 * rLost.mShare, "%.3g") + "%" + kLdtFar + ldt_number(Cell, "%.3g") +
+            ") from the mesh, up to " + ldt_number(rLost.mFarthest, "%.3g") +
+            ": parts thinner than the cells were left out, or narrow gaps filled; smaller "
+            "cells keep them");
+    if (rLost.mSkinGenus && rLost.mMeshGenus && *rLost.mSkinGenus != *rLost.mMeshGenus)
+        out.push_back(kLdtHoles + std::to_string(*rLost.mMeshGenus) + " in the mesh, " +
+                      std::to_string(*rLost.mSkinGenus) +
+                      " in the skin: walls closer than a cell were joined, or holes narrower than "
+                      "one closed; smaller cells keep them apart");
+    return out;
+}
+
+bool is_lost_detail_warning(const std::string& rWarning) {
+    return rWarning.find(kLdtFar) != std::string::npos ||
+           rWarning.find(kLdtHoles) != std::string::npos ||
+           rWarning.find(kLdtAll) != std::string::npos;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/lost_detail.cpp =====
 // ===== begin src/cpp/src/detail/lsq_fit.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -353418,8 +353698,10 @@ void octm_post_adapt(const detail::OctreeMeshSetup& rSetup, const OctreeMeshOpti
             ++rResult.mNumNonManifoldBoundaryEdges;
         i = j;
     }
-    if (!skin.empty())
-        rResult.mHausdorffToSkin = detail::octree_mesh_hausdorff_to_skin(rSetup, pts, skin);
+    const std::vector<std::array<std::int64_t, 3>> none;
+    detail::octree_mesh_measure_skin(
+        rSetup, pts, skin, rO.mConformity == OctreeMeshConformity::Cleaving ? nullptr : &none,
+        rResult);
 }
 
 }  // namespace
@@ -355390,8 +355672,11 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         tris.push_back({q[0], q[1], q[2]});
         tris.push_back({q[0], q[2], q[3]});
     }
-    if (!tris.empty())
-        rR.mHausdorffToSkin = octree_mesh_hausdorff_to_skin(rS, hm.mPoints, tris);
+    if (!tris.empty()) {
+        // `tris` has the interfaces.
+        const std::vector<std::array<std::int64_t, 3>> none;
+        octree_mesh_measure_skin(rS, hm.mPoints, tris, &none, rR);
+    }
     if (rO.mAttachDistance) {
         std::vector<double> dist;
         std::vector<Vec3> closest;
@@ -357281,11 +357566,27 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                                  " overlapping tetrahedra pairs");
 }
 
-double octree_mesh_hausdorff_to_skin(const OctreeMeshSetup& rS, const std::vector<Vec3>& rPoints,
-                                     const std::vector<std::array<std::int64_t, 3>>& rFaces) {
-    const Mesh out_skin = mesh_from_soup(rPoints, rFaces, "triangle");
-    const Mesh in_skin = mesh_from_soup(rS.mSkin.mPoints, rS.mSkin.mTris, "triangle");
-    return hausdorff_max_distance(out_skin, in_skin, /*FaceSamples=*/2);
+void octree_mesh_measure_skin(const OctreeMeshSetup& rS, const std::vector<Vec3>& rPoints,
+                              const std::vector<std::array<std::int64_t, 3>>& rFaces,
+                              const std::vector<std::array<std::int64_t, 3>>* pBetween,
+                              OctreeMeshResult& rR) {
+    if (!rFaces.empty())
+        rR.mHausdorffToSkin = hausdorff_max_distance(
+            mesh_from_soup(rPoints, rFaces, "triangle"),
+            mesh_from_soup(rS.mSkin.mPoints, rS.mSkin.mTris, "triangle"), /*FaceSamples=*/2);
+    if (pBetween == nullptr)
+        return;
+    std::vector<std::array<std::int64_t, 3>> faces = rFaces;
+    faces.insert(faces.end(), pBetween->begin(), pBetween->end());
+    // The largest cell that the skin cuts.
+    std::int64_t span = 1;
+    for (std::size_t i = 0; i < rS.mOctree.mCut.size(); ++i)
+        if (rS.mOctree.mCut[i] != 0)
+            span = std::max(span, rS.mOctree.mTree.Span(i));
+    const double cell = static_cast<double>(span) * rS.mFrame.Fine();
+    const LostDetail lost = lost_detail({rS.mSkin.mPoints, rS.mSkin.mTris}, {rPoints, faces}, cell);
+    for (const std::string& r_w : lost_detail_warnings(lost, cell))
+        octree_mesh_warn(rR, kOctreeMeshPrefix + r_w);
 }
 
 void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR,
@@ -357398,23 +357699,28 @@ void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
     // shares. Its edges must each lie on two of its faces, and its distance
     // to the input skin is the report's Hausdorff distance.
     {
-        std::vector<std::array<std::int64_t, 3>> skin_faces;
+        std::vector<std::array<std::int64_t, 3>> skin_faces, between;
         for (std::size_t i = 0; i < faces.size();) {
             std::size_t j = i;
             std::int64_t inside_uses = 0, last = -1;
+            bool changes = false;  // the material, from one side to the other
             while (j < faces.size() && faces[j].first == faces[i].first) {
                 const auto n = static_cast<std::size_t>(faces[j].second / 4);
                 if (rIn.mMaterial[kept[n]] > 0) {
                     ++inside_uses;
+                    changes =
+                        last >= 0 && rIn.mMaterial[kept[static_cast<std::size_t>(last / 4)]] !=
+                                         rIn.mMaterial[kept[n]];
                     last = faces[j].second;
                 }
                 ++j;
             }
-            if (inside_uses == 1) {
+            if (inside_uses == 1 || changes) {
                 const auto n = static_cast<std::size_t>(last / 4);
                 const auto f = static_cast<std::size_t>(last % 4);
                 const auto& fn = tet_faces[f].mNodes;
-                skin_faces.push_back({cp[n * 4 + fn[0]], cp[n * 4 + fn[1]], cp[n * 4 + fn[2]]});
+                (changes ? between : skin_faces)
+                    .push_back({cp[n * 4 + fn[0]], cp[n * 4 + fn[1]], cp[n * 4 + fn[2]]});
             }
             i = j;
         }
@@ -357436,8 +357742,8 @@ void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
                 ++rR.mNumNonManifoldBoundaryEdges;
             i = j;
         }
-        if (!skin_faces.empty())
-            rR.mHausdorffToSkin = octree_mesh_hausdorff_to_skin(rS, pts, skin_faces);
+        if (!rO.mPostAdapt)  // which moves the boundary first
+            octree_mesh_measure_skin(rS, pts, skin_faces, &between, rR);
     }
     if (std::any_of(rIn.mFeature.begin(), rIn.mFeature.end(),
                     [](std::uint8_t f) { return f != 0; })) {
@@ -379708,9 +380014,20 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
     // manifoldness rather than trust the warp/cut construction blindly (see
     // RemeshVolumeResult::mNumNonManifoldEdges' doc comment). Skipped for an
     // empty result, which extract_surface refuses.
+    const Mesh boundary = cells.mTets.empty() ? Mesh{} : extract_surface(out);
     if (!cells.mTets.empty())
-        result.mNumNonManifoldEdges =
-            surface_watertight_check(extract_surface(out)).mNonManifoldEdges;
+        result.mNumNonManifoldEdges = surface_watertight_check(boundary).mNonManifoldEdges;
+    const double cell = spec.mSpacing[0];
+    detail::TriangleSoup shell;
+    if (!cells.mTets.empty())
+        shell = detail::build_triangle_soup(boundary, "");
+    for (const std::string& r_w :
+         detail::lost_detail_warnings(detail::lost_detail({soup.mPoints, soup.mVertices},
+                                                          {shell.mPoints, shell.mVertices}, cell),
+                                      cell)) {
+        result.mWarnings.push_back(r_w);
+        log::warn("{}{}", kRvolPrefix, r_w);
+    }
     rvol_dihedral_range(cells, result);
 
     // What did not meet the method's promise. The old cut promises nothing; its
@@ -402853,6 +403170,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             std::vector<std::array<std::int64_t, 4>> mTets;
             std::vector<std::int64_t> mMaterial;
             double mHausdorff = 0.0;
+            std::vector<std::string> mLost;  // what the cells were too large for
         };
         const auto lattice = [&](const std::vector<std::array<std::int64_t, 3>>& rFaces,
                                  OctreeMeshConformity Conformity) {
@@ -402882,6 +403200,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             }
             Lattice out;
             out.mHausdorff = om.mHausdorffToSkin;
+            for (const std::string& r_w : om.mWarnings)
+                if (detail::is_lost_detail_warning(r_w))
+                    out.mLost.push_back(r_w.substr(r_w.find("octree_mesh: ") + 13));
             const std::size_t base = points.size();
             const NDArray& r_op = om.mMesh.Points();
             for (std::size_t i = 0; i < om.mMesh.NumPoints(); ++i)
@@ -402924,6 +403245,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             nests[root].push_back(s);
         }
         std::size_t done = 0, apart = 0;
+        std::vector<std::string> lost;  // `octree_mesh` has logged these
         bool nested = false;
         for (const std::vector<std::size_t>& r_nest : nests) {
             if (r_nest.empty())
@@ -402949,6 +403271,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 const std::vector<std::int64_t> region =
                     tet_nest_regions(points, l.mTets, l.mMaterial, r_nest, depth, winding);
                 if (!region.empty()) {
+                    lost.insert(lost.end(), l.mLost.begin(), l.mLost.end());
                     tets.insert(tets.end(), l.mTets.begin(), l.mTets.end());
                     tet_region.insert(tet_region.end(), region.begin(), region.end());
                     done += r_nest.size();
@@ -402963,6 +403286,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 step();
                 Lattice l = lattice(region_faces(s), OctreeMeshConformity::Stuffing);
                 result.mHausdorffToSurface = std::max(result.mHausdorffToSurface, l.mHausdorff);
+                lost.insert(lost.end(), l.mLost.begin(), l.mLost.end());
                 tets.insert(tets.end(), l.mTets.begin(), l.mTets.end());
                 tet_region.insert(tet_region.end(), l.mTets.size(), static_cast<std::int64_t>(s));
                 ++done;
@@ -403005,6 +403329,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 "points across their interfaces");
         for (const std::string& r_w : result.mWarnings)
             log::warn("{}{}", kTetPrefix, r_w);
+        result.mWarnings.insert(result.mWarnings.end(), lost.begin(), lost.end());
     }
     result.mNumBoundaryTriangles = static_cast<std::int64_t>(bnd.size());
 
