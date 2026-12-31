@@ -4376,6 +4376,33 @@
    "source": "https://github.com/SteveDoyle2/pyNastran"
   },
   {
+   "path": "tests/python/meshes/nek5000/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/nek5000/README.md",
+   "producer": "Nek5000 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/nek5000/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nek5000/eddy_uv.nek5000",
+   "bytes": 65,
+   "sha256": "2a72b9596ef26d4ab7cb3d112a85780c5961ef58de68b4ccd12db752052e752b",
+   "readme": "tests/python/meshes/nek5000/README.md",
+   "producer": "Nek5000 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/nek5000/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nek5000/eddy_uv0.f00002",
+   "bytes": 328840,
+   "sha256": "2fb8b8ccb33be87a541b35f018b3ab6911c639504c472865b2807fb754261b06",
+   "readme": "tests/python/meshes/nek5000/README.md",
+   "producer": "Nek5000 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/nek5000/README.md"
+  },
+  {
    "path": "tests/python/meshes/netgen/periodic_1d.vol",
    "bytes": 9854,
    "sha256": "6fd137054fdea70eb0e23779902884e72d6323d45733eadb88366bf30b8da94b",
@@ -5940,6 +5967,87 @@
    "producer": "meshio++ test fixtures",
    "licence": "MIT",
    "source": "meshio++ test suite"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/exports.npz",
+   "bytes": 20138,
+   "sha256": "788866cde2284fe4a1bdd53ad002a8ebf620f1f6df2af5cc18ac6393b5be4c90",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half.msh",
+   "bytes": 8501,
+   "sha256": "8944f58d5a7c037a3d69cdf00e2396801eb618139903ee9e884950f5787e85a9",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half.pyfrm",
+   "bytes": 14483,
+   "sha256": "c82a3de4bc0fde5f695f9c331e47228793dd17207332ce5b689e1e4b5f621ca3",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half.pyfrs",
+   "bytes": 13507,
+   "sha256": "3aee5503dc6342180dd2b4a337f2d7ee80d1a85ccefaa87c34e03066a1663127",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half_v2.pyfrm",
+   "bytes": 9472,
+   "sha256": "825edc256a330ddf6d494da583ef0713032846f514b8987fd9befcc9edd3388f",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half_v2.pyfrs",
+   "bytes": 11333,
+   "sha256": "4b6deccdf15bbacbe929817ca320235ca9820934d2a9befe716014593c3d9eb6",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/mixed.msh",
+   "bytes": 2029,
+   "sha256": "276ec68d2030923520cd1a8d78802985a4e6dee2264d37b10a4e23ee254f22ef",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/mixed.pyfrm",
+   "bytes": 14896,
+   "sha256": "396f4c6e1821e672b256d2b81dc648a5df1c3bc1d298453b7685ec8d006c8f90",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/mixed.pyfrs",
+   "bytes": 15868,
+   "sha256": "17937db1a9566a7cc7fba9c1384150bfbf9182165043bfd63d6378eb6781fc53",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
   },
   {
    "path": "tests/python/meshes/radioss/deck_0000.rad",

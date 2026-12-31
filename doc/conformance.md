@@ -89,7 +89,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="pvtr">`pvtr`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="pvts">`pvts`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="pvtu">`pvtu`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
-| <span id="pyfr">`pyfr`</span> |  |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | side |
+| <span id="pyfr">`pyfr`</span> |  |  | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | side |
 | <span id="radioss">`radioss`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point, side |
 | <span id="radioss-anim">`radioss_anim`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | approx | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | — | cell |
 | <span id="radioss-th">`radioss_th`</span> | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | none | — | — | — | — |
@@ -171,7 +171,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 - **`pvti`**: Parallel ImageData holds one regular hexahedral lattice split into axis-aligned pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
 - **`pvtr`**: Parallel RectilinearGrid holds one axis-aligned lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
 - **`pvts`**: Parallel StructuredGrid holds one curvilinear lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
-- **`pyfr`**: PyFR .pyfrm holds shape points and `bcon_<name>_p<n>` side boundary conditions; solutions live in companion .pyfrs files.
+- **`pyfr`**: PyFR .pyfrm holds the cells of the highest dimension and the name of every boundary side, so a side in no region becomes one of `boundary`; solutions live in companion .pyfrs files.
 - **`radioss`**: A starter deck holds no data arrays; a `vertex` has no element card.
 - **`radioss_anim`**: Everything is stored as 32-bit floats, so coordinates and data are approximate and integers come back as float64; the animation holds one state, so the data are the state's and field data other than the time are not kept.
 - **`radioss_th`**: A time-history file holds `radioss_th:*` field data only: points, cells, regions and other data are not kept (a warning names the field data dropped); the canonical `fd` is not a `radioss_th:` name.

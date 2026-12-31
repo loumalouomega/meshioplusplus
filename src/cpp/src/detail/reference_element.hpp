@@ -737,29 +737,11 @@ inline std::vector<double> basis(Shape S, int P, const std::array<double, 3>& rX
     return out;
 }
 
-/// The matrix (row-major, targets x nodes) mapping values at `rNodes` -- a
-/// unisolvent node set of the order-`P` space -- to values at `rTargets`.
-inline std::vector<double> interpolation_matrix(
-    Shape S, int P, const std::vector<std::array<double, 3>>& rNodes,
-    const std::vector<std::array<double, 3>>& rTargets) {
-    const std::size_t n = rNodes.size();
-    if (n != num_nodes(S, P))
-        throw std::runtime_error("lagrange: node count does not match the space");
-    // A = V^T (n x n): A[b][m] = basis_b(node_m); solve A X = Phi^T for X
-    // (n x targets); the matrix is X^T.
-    std::vector<double> a(n * n);
-    for (std::size_t m = 0; m < n; ++m) {
-        const auto v = basis(S, P, rNodes[m]);
-        for (std::size_t b = 0; b < n; ++b)
-            a[b * n + m] = v[b];
-    }
-    const std::size_t nt = rTargets.size();
-    std::vector<double> x(n * nt);
-    for (std::size_t t = 0; t < nt; ++t) {
-        const auto v = basis(S, P, rTargets[t]);
-        for (std::size_t b = 0; b < n; ++b)
-            x[b * nt + t] = v[b];
-    }
+/// Solve `A X = B`, both row-major, `A` being `N x N` with entry `(b, m)` the
+/// basis function `b` at node `m` and `B` being `N x Nt`; returns `X^T`
+/// (targets x nodes), what a value at each node counts for at each target.
+inline std::vector<double> interpolation_solve(std::vector<double> a, std::vector<double> x,
+                                               std::size_t n, std::size_t nt) {
     // LU with partial pivoting, applied to every right-hand side at once.
     for (std::size_t c = 0; c < n; ++c) {
         std::size_t piv = c;
@@ -803,6 +785,32 @@ inline std::vector<double> interpolation_matrix(
         else if (std::fabs(v - 1.0) < 1e-14)
             v = 1.0;
     return out;
+}
+
+/// The matrix (row-major, targets x nodes) mapping values at `rNodes` -- a
+/// unisolvent node set of the order-`P` space -- to values at `rTargets`.
+inline std::vector<double> interpolation_matrix(
+    Shape S, int P, const std::vector<std::array<double, 3>>& rNodes,
+    const std::vector<std::array<double, 3>>& rTargets) {
+    const std::size_t n = rNodes.size();
+    if (n != num_nodes(S, P))
+        throw std::runtime_error("lagrange: node count does not match the space");
+    // A = V^T (n x n): A[b][m] = basis_b(node_m); solve A X = Phi^T for X
+    // (n x targets); the matrix is X^T.
+    std::vector<double> a(n * n);
+    for (std::size_t m = 0; m < n; ++m) {
+        const auto v = basis(S, P, rNodes[m]);
+        for (std::size_t b = 0; b < n; ++b)
+            a[b * n + m] = v[b];
+    }
+    const std::size_t nt = rTargets.size();
+    std::vector<double> x(n * nt);
+    for (std::size_t t = 0; t < nt; ++t) {
+        const auto v = basis(S, P, rTargets[t]);
+        for (std::size_t b = 0; b < n; ++b)
+            x[b * nt + t] = v[b];
+    }
+    return interpolation_solve(std::move(a), std::move(x), n, nt);
 }
 
 // --- Bernstein basis & Lagrange <-> Bezier change of basis (roadmap 15.3) ---

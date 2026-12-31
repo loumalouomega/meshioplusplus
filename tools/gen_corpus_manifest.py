@@ -145,6 +145,18 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "tests/python/meshes/fluent_vtk/README.md",
         "third_party": True,
     },
+    "tests/python/meshes/nek5000": {
+        "producer": "Nek5000 (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/nek5000/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/pyfr": {
+        "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+        "licence": "MIT",
+        "source": "tests/python/meshes/pyfr/README.md",
+        "third_party": False,
+    },
     "tests/python/meshes/febio": {
         "producer": "FEBio / meshio++ test fixtures",
         "licence": "MIT",

@@ -1733,8 +1733,8 @@ SPEC: dict[str, dict] = {
     },
     "pyfr": {
         "cells": {
-            "triangle": "exact",
-            "quad": "exact",
+            "triangle": "lost",
+            "quad": "lost",
             "tetra": "exact",
             "hexahedron": "exact",
             "wedge": "exact",
@@ -1745,7 +1745,7 @@ SPEC: dict[str, dict] = {
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
         "field_data": False,
         "regions": ["side"],
-        "note": "PyFR .pyfrm holds shape points and `bcon_<name>_p<n>` side boundary conditions; solutions live in companion .pyfrs files.",
+        "note": "PyFR .pyfrm holds the cells of the highest dimension and the name of every boundary side, so a side in no region becomes one of `boundary`; solutions live in companion .pyfrs files.",
     },
     "nek5000": {
         "cells": {"quad": "?", "hexahedron": "?"},

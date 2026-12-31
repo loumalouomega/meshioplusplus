@@ -378,6 +378,10 @@ std::string sniff_format(const std::string& rPath) {
     // Tecplot binary (.plt): "#!TDV" and a three-character version.
     if (head.size() >= 5 && head.compare(0, 5, "#!TDV") == 0)
         return "tecplot";
+    // Nek5000: a field file (#std) or a binary mesh.
+    if (head.compare(0, 5, "#std ") == 0 || head.compare(0, 5, "#v002") == 0 ||
+        head.compare(0, 5, "#v004") == 0)
+        return "nek5000";
     // Tecplot SZL (.szplt): "#!SZPLT", read through TecIO.
     if (head.size() >= 7 && head.compare(0, 7, "#!SZPLT") == 0)
         return "szplt";

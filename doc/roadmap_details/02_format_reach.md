@@ -173,7 +173,7 @@ Modern MBE (Model-Based Engineering) CAD workflows export ISO 10303-242 (`AP242`
 
 Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](#landing-checklists).
 
-Items 2.4.2–2.4.9 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; items 2.4.11 and 2.4.12 are new high-value interchange formats for subsurface energy/reservoir simulation, and block-structured AMR solvers.
+Items 2.4.2–2.4.7 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; 2.4.9 waits for one file; items 2.4.11 and 2.4.12 are new high-value interchange formats for subsurface energy/reservoir simulation, and block-structured AMR solvers.
 
 #### 2.4.2 PLOT3D: verify
 
@@ -204,11 +204,11 @@ Items 2.4.2–2.4.9 are implemented in the tree and await upstream solver/viewer
 - **Steps & blocker.** (1) Add a `wheels-openvdb` matrix job in `.github/workflows/wheels.yml` running `build/build-openvdb.sh` (static `zlib` + `blosc` + `imath`/`half` + `onetbb` + `openvdb` with `-fPIC`, matching the `wheels-occt` / `wheels-netgen` add-on wheel jobs) to build and test `meshioplusplus-openvdb` wheels on Linux, macOS, and Windows, updating `LICENSE-BINARIES.md`; (2) import a meshio++-written narrow-band `GRID_LEVEL_SET` and fog `.vdb` into headless Blender (`blender -b --python` importing `bpy.ops.object.volume_import`) to confirm voxel transforms and active tiles match Blender's OpenVDB loader. **S**
 - **Done when.** `wheels.yml` builds and tests `meshioplusplus-openvdb` wheels on Linux, macOS and Windows, a written narrow-band `GRID_LEVEL_SET` and a fog volume import into headless Blender with matching active-voxel counts, and `LICENSE-BINARIES.md` lists the bundled libraries.
 
-#### 2.4.9 High-order spectral-element and flux-reconstruction formats (PyFR and Nek5000/NekRS)
+#### 2.4.9 Nek5000 `.re2` files of version `#v004`
 
-- **State today.** Both readers and writers ship in both engines (`src/cpp/src/formats/pyfr.cpp` + `pyfr/_pyfr.py`, [PyFR](../formats/pyfr.md); `src/cpp/src/formats/nek5000.cpp` + `nek5000/_nek5000.py`, [Nek5000](../formats/nek5000.md)), mapping arbitrary-order PyFR shape points and Nek5000 2-D/3-D GLL spectral nodes onto VTK Lagrange elements via `detail/reference_element.hpp` and boundary conditions onto `RegionKind::Side`.
-- **Steps & blocker.** Cross-check against upstream `BSD-3-Clause` solver cases: (1) install `pyfr` in an optional-readers CI step (or generate a frozen `.npz` reference from `pyfr import` + `pyfr export` on PyFR's `inc_cylinder_2d` / `euler_vortex_2d` curved `.pyfrm`/`.pyfrs`) and verify element node permutations and conservative field values match to 10⁻¹²; (2) cross-check Nek5000's `turbChannel` / `eddy_uv` `.re2` + `#std` `.f00001` against VTK's `vtkNek5000Reader` (`pvpython` / `vtk` Python wheel), and add `#v004` double-precision `.re2` writing (`WriteOptions`) alongside `#v002`. **S**
-- **Done when.** Upstream curved PyFR `.pyfrm`/`.pyfrs` and Nek5000 `.re2`/`.f00001` fixtures pass parity against `pyfr export` and `vtkNek5000Reader` in both engines (`MESHIOPLUSPLUS_STRICT_CORE=1`).
+- **State today.** Both engines read `.re2` meshes that begin with `#v002` or `#v004` and write `#v002`, whose values are already in double precision. PyFR and the rest of Nek5000 are checked against the solvers' own files and exporters ([PyFR](../formats/pyfr.md#checks), [Nek5000](../formats/nek5000.md)). No public file or specification with `#v004` was found: its reader follows what was described of it.
+- **Steps & blocker.** Get a `.re2` with `#v004` from a Nek5000 or NekRS user, or read the layout from the solver's source; correct `_read_re2` and its C++ twin; write it too if a solver needs it. **S**
+- **Done when.** A `#v004` file from Nek5000 reads in both engines to the mesh of its `#v002` twin.
 
 #### 2.4.11 Subsurface and reservoir corner-point grids (Eclipse / OPM Flow `.grdecl` and `.egrid`) {#eclipse-corner-point}
 

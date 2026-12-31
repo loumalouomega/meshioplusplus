@@ -182,6 +182,7 @@ src/cpp/src/formats/nastran_h5.cpp	log::warn	Nastran HDF5: element cards with no
 src/cpp/src/formats/nastran_op2_write_results.cpp	log::warn	Nastran OP2: arrays without a place in the file are not written
 src/cpp/src/formats/nastran_op2_write_results.cpp	log::warn	Nastran OP2: cell blocks with no element card are not written
 src/cpp/src/formats/nastran_op2_write_results.cpp	log::warn	Nastran OP2: element cards not written yet, their elements are left out
+src/cpp/src/formats/nek5000.cpp	log::warn	nek5000: the values of the boundary conditions
 src/cpp/src/formats/neuroglancer.cpp	log::warn	Neuroglancer only supports triangle cells;
 src/cpp/src/formats/off.cpp	log::warn	OFF: '
 src/cpp/src/formats/openfoam.cpp	log::warn	OpenFOAM: binary cloud field '
@@ -204,6 +205,9 @@ src/cpp/src/formats/pcd.cpp	log::warn	PCD holds points only. Skipping
 src/cpp/src/formats/pcd.cpp	log::warn	PCD requires 3D points; padding with zeros
 src/cpp/src/formats/pcd.cpp	log::warn	PCD: WIDTH*HEIGHT (
 src/cpp/src/formats/ply.cpp	log::warn	PLY: writing the extracted skin of the volume cells;
+src/cpp/src/formats/pyfr.cpp	log::warn	pyfr: '
+src/cpp/src/formats/pyfr.cpp	log::warn	pyfr: pyramids of order
+src/cpp/src/formats/pyfr.cpp	log::warn	pyfr: the periodic faces of a PyFR 1 or 2 mesh are not read
 src/cpp/src/formats/radioss.cpp	log::warn	Radioss writer
 src/cpp/src/formats/radioss.cpp	log::warn	Radioss writer: '
 src/cpp/src/formats/radioss.cpp	log::warn	Radioss writer: a starter deck holds no data arrays; point, cell and field data

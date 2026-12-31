@@ -297,6 +297,9 @@ def _sniff_format_py(path) -> str:
     # Tecplot binary (.plt): "#!TDV" and a three-character version.
     if head[:5] == b"#!TDV":
         return "tecplot"
+    # Nek5000: a field file (#std) or a binary mesh.
+    if head[:5] in (b"#std ", b"#v002", b"#v004"):
+        return "nek5000"
     # Tecplot SZL (.szplt): "#!SZPLT", read through TecIO.
     if head[:7] == b"#!SZPLT":
         return "szplt"

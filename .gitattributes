@@ -211,4 +211,6 @@ tests/python/meshes/cgns/polyhedra_paraview.cgns -filter -diff -merge -text
 # in the repository, so the tests on them run without LFS.
 tests/python/meshes/exodus_vtk/** -filter -diff -merge -text
 tests/python/meshes/fluent_vtk/** -filter -diff -merge -text
+tests/python/meshes/nek5000/** -filter -diff -merge -text
+tests/python/meshes/pyfr/** -filter -diff -merge -text
 tests/fuzz/regressions/exodus/** -filter -diff -merge -text

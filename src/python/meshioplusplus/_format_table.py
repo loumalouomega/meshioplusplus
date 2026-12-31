@@ -190,6 +190,7 @@ EXTENSION_MODULES = {
     ".msh.h5": ("fluent_h5",),
     ".nas": ("nastran",),
     ".nc": ("ugrid_nc",),
+    ".nek5000": ("nek5000",),
     ".neu": ("femap",),
     ".node": ("tetgen", "triangle"),
     ".npz": ("cae",),

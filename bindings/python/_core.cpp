@@ -12712,13 +12712,14 @@ finalizes.
     core_def_write(m, "pyfr_write", &meshioplusplus::write_pyfr);
     m.def("pyfr_read",
           guard_read("pyfr",
-                     [](const std::string& path, const std::string& solution) {
+                     [](const std::string& path, const std::string& solution, bool discontinuous) {
                          meshioplusplus::PyfrReadOptions popts;
                          popts.mSolution = solution;
+                         popts.mDiscontinuous = discontinuous;
                          return meshioplusplus_py::mesh_to_py(
                              core_nogil([&] { return meshioplusplus::read_pyfr(path, popts); }));
                      }),
-          py::arg("path"), py::arg("solution") = "");
+          py::arg("path"), py::arg("solution") = "", py::arg("discontinuous") = false);
 
     // Transient (time-series) VTKHDF -- the C++ `VtkhdfTimeSeriesWriter`, exposed
     // explicitly like `XdmfTimeSeriesWriter` above (no shim swap under the Python
@@ -13110,11 +13111,18 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     core_def_write(m, "nek5000_write", &meshioplusplus::write_nek5000);
     m.def("nek5000_read",
           guard_read("nek5000",
-                     [](const std::string& path) {
-                         return meshioplusplus_py::mesh_to_py(
-                             core_nogil([&] { return meshioplusplus::read_nek5000(path); }));
+                     [](const std::string& path, bool points_only, py::object arrays,
+                        int time_step) {
+                         return meshioplusplus_py::mesh_to_py(core_nogil(
+                             [&, opts = core_read_options(points_only, arrays, time_step)] {
+                                 return meshioplusplus::read_nek5000(path, opts);
+                             }));
                      }),
-          py::arg("path"));
+          py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
+          py::arg("time_step") = 0);
+    m.def("nek5000_time_values", [](const std::string& path) {
+        return core_nogil([&] { return meshioplusplus::read_nek5000_time_values(path); });
+    });
 
     // Ansys/Fluent writer / reader (.msh, ascii + binary).
     m.def("ansys_write", [](const std::string& path, py::object pymesh, bool binary) {

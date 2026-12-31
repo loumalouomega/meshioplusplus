@@ -1,13 +1,20 @@
 """Pure-Python reference for Nek5000 / NekRS binary .re2 meshes and #std .fld files."""
 
+import pathlib
+import re
 import struct
 
 import numpy as np
 
+from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._lagrange import _tensor_index as vtk_tensor_index
 from .._mesh import CellBlock, Mesh
 from .._regions import Region
+
+# Nek numbers a hexahedron's sides y-, x+, y+, x-, z-, z+; meshio++ x-, x+, y-, y+, z-,
+# z+. A quadrilateral's sides agree.
+_HEX_SIDES = (2, 1, 3, 0, 4, 5)
 
 
 def _read_exact(f, n, what):
@@ -28,270 +35,557 @@ def _detect_endian(f):
     raise ReadError("meshio++: nek5000: invalid endianness tag (expected 6.54321)")
 
 
-def _read_reals(f, count, wdsizo, endian, what):
-    dt = np.dtype(f"{endian}f{wdsizo}")
-    raw = _read_exact(f, count * wdsizo, what)
-    return np.frombuffer(raw, dtype=dt).astype(np.float64)
+def _words(raw):
+    """The words of a header, which Fortran pads with blanks and C with NULs."""
+    raw = raw.replace(b"\x00", b" ").split()
+    return [word.decode("utf-8", errors="replace") for word in raw]
+
+
+def _int(token, what):
+    value = int(token) if re.fullmatch("-?[0-9]{1,30}", token) else None
+    if value is None or not -(2**63) <= value < 2**63:
+        raise ReadError(f"meshio++: nek5000: '{token}' is not a {what}")
+    return value
+
+
+# --- .re2 meshes ------------------------------------------------------------------------
 
 
 def _read_re2(f, header, is_v4):
-    toks = header.replace("\x00", " ").split()
-    if len(toks) < 4:
+    toks = _words(header)
+    if len(toks) < 3:
         raise ReadError("meshio++: nek5000: malformed .re2 header")
-    ne = int(toks[1])
-    ndim = int(toks[2])
+    ne = _int(toks[0], "number of elements")
+    ndim = _int(toks[1], "dimension")
     if ne < 0 or ndim not in (2, 3):
         raise ReadError("meshio++: nek5000: invalid .re2 element count or dimension")
     endian = _detect_endian(f)
     nverts = 4 if ndim == 2 else 8
 
-    coords = []
-    pt_map = {}
+    group = "i4" if is_v4 else "f8"
+    size = np.dtype(group).itemsize + 8 * ndim * nverts
+    here = f.tell()
+    left = f.seek(0, 2) - here
+    f.seek(here)
+    if ne > left // size:
+        raise ReadError("meshio++: nek5000: unexpected EOF reading elements")
+    corner = np.dtype([("group", endian + group), ("x", endian + "f8", (ndim, nverts))])
+    xyz = np.frombuffer(_read_exact(f, ne * size, "elements"), dtype=corner)["x"]
+    flat = np.zeros((ne * nverts, 3))
+    flat[:, :ndim] = xyz.transpose(0, 2, 1).reshape(-1, ndim)
+    flat += 0.0  # -0.0 is 0.0
+    # The points in the order the elements name them first.
+    rows = flat.view("i8").reshape(-1, 3)
+    _, first, inverse = np.unique(rows, axis=0, return_index=True, return_inverse=True)
+    order = np.argsort(first)
+    rank = np.empty(len(order), dtype=np.int64)
+    rank[order] = np.arange(len(order))
+    points = flat[first[order]]
+    conn = rank[inverse.reshape(-1)].reshape(ne, nverts)
 
-    def intern_point(x, y, z):
-        key = (
-            0.0 if x == 0.0 else float(x),
-            0.0 if y == 0.0 else float(y),
-            0.0 if z == 0.0 else float(z),
-        )
-        pid = pt_map.get(key)
-        if pid is None:
-            pid = len(coords)
-            coords.append(key)
-            pt_map[key] = pid
-        return pid
+    def count(what):
+        raw = f.read(8)
+        if not raw:
+            return None
+        if len(raw) != 8:
+            raise ReadError(f"meshio++: nek5000: unexpected EOF reading the {what}")
+        value = struct.unpack(endian + ("q" if is_v4 else "d"), raw)[0]
+        if not 0 <= value < 2**53:
+            raise ReadError(f"meshio++: nek5000: invalid {what}")
+        return int(round(value))
 
-    conn = np.empty((ne, nverts), dtype=np.int64)
-    for e in range(ne):
-        _read_exact(f, 4 if is_v4 else 8, "element group")
-        xs = _read_reals(f, nverts, 8, endian, "element x")
-        ys = _read_reals(f, nverts, 8, endian, "element y")
-        zs = (
-            _read_reals(f, nverts, 8, endian, "element z")
-            if ndim == 3
-            else np.zeros(nverts)
-        )
-        for v in range(nverts):
-            conn[e, v] = intern_point(xs[v], ys[v], zs[v])
+    record = np.dtype(
+        [
+            ("cell", endian + ("i4" if is_v4 else "f8")),
+            ("side", endian + ("i4" if is_v4 else "f8")),
+            ("p", endian + "f8", 5),
+            ("tag", "V8"),
+        ]
+    )
+
+    def records(n, what):
+        here = f.tell()
+        left = f.seek(0, 2) - here
+        f.seek(here)
+        if n > left // record.itemsize:
+            raise ReadError(f"meshio++: nek5000: unexpected EOF reading {what}")
+        return np.frombuffer(_read_exact(f, n * record.itemsize, what), dtype=record)
 
     field_data = {}
-    ncurve = 0
-    raw_nc = f.read(8)
-    if len(raw_nc) == 8:
-        ncurve = (
-            struct.unpack(f"{endian}q", raw_nc)[0]
-            if is_v4
-            else int(round(struct.unpack(f"{endian}d", raw_nc)[0]))
+    ncurve = count("curved-side count")
+    if ncurve:
+        records(ncurve, "curved side records")
+        field_data["nek5000:num_curved"] = np.array([ncurve], dtype=np.int64)
+        warn(
+            f"nek5000: {ncurve} curved side(s) are read as straight ones; the field "
+            "files hold the curved geometry"
         )
-        if ncurve < 0:
-            raise ReadError("meshio++: nek5000: negative curved-side count")
-        rec_bytes = (4 + 4 + 40 + 8) if is_v4 else (8 + 8 + 40 + 8)
-        if ncurve:
-            _read_exact(f, ncurve * rec_bytes, "curved side records")
-            field_data["nek5000:num_curved"] = np.array([ncurve], dtype=np.int64)
 
-    bc_sides = {}
-    raw_nbc = f.read(8)
-    if len(raw_nbc) == 8:
-        nbc = (
-            struct.unpack(f"{endian}q", raw_nbc)[0]
-            if is_v4
-            else int(round(struct.unpack(f"{endian}d", raw_nbc)[0]))
+    # One list of conditions per solved field: velocity, temperature, scalars.
+    sides = _HEX_SIDES if ndim == 3 else (0, 1, 2, 3)
+    regions, periodic, valued = {}, [], set()
+    field = 0
+    while True:
+        nbc = count("boundary condition count")
+        if nbc is None:
+            break
+        field += 1
+        prefix = "" if field == 1 else f"bc{field}:"
+        for r in records(nbc, "boundary conditions"):
+            tag = r["tag"].tobytes().split(b"\x00", 1)[0]
+            tag = tag.decode("ascii", errors="ignore").strip()
+            cell, side = float(r["cell"]), float(r["side"])
+            if not (1 <= cell <= ne and 1 <= side <= len(sides)):
+                continue
+            if tag in ("", "E"):  # a side between two elements
+                continue
+            here = (int(round(cell)) - 1, sides[int(round(side)) - 1])
+            regions.setdefault(prefix + tag, []).append(here)
+            if tag == "P":
+                other, there = float(r["p"][0]), float(r["p"][1])
+                if field == 1 and 1 <= other <= ne and 1 <= there <= len(sides):
+                    periodic.append(
+                        (*here, int(round(other)) - 1, sides[int(round(there)) - 1])
+                    )
+            elif r["p"].any():
+                valued.add(prefix + tag)
+    if periodic:
+        field_data["nek5000:periodic"] = np.array(periodic, dtype=np.int64)
+    if valued:
+        warn(
+            "nek5000: the values of the boundary conditions "
+            f"{', '.join(sorted(valued))} are not read"
         )
-        if nbc < 0:
-            raise ReadError("meshio++: nek5000: negative boundary condition count")
-        for _ in range(nbc):
-            if is_v4:
-                e1, f1 = struct.unpack(f"{endian}ii", _read_exact(f, 8, "bc indices"))
-            else:
-                e1_d, f1_d = struct.unpack(
-                    f"{endian}dd", _read_exact(f, 16, "bc indices")
-                )
-                e1, f1 = int(round(e1_d)), int(round(f1_d))
-            _read_exact(f, 40, "bc params")
-            tag = (
-                _read_exact(f, 8, "bc type")
-                .split(b"\x00", 1)[0]
-                .decode("ascii", errors="ignore")
-                .strip()
-            )
-            if tag and 1 <= e1 <= ne and f1 >= 1:
-                bc_sides.setdefault(tag, []).append((e1 - 1, f1 - 1))
-
-    regions = [
-        Region(tag, "side", np.asarray(bc_sides[tag], dtype=np.int64).reshape(-1, 2))
-        for tag in sorted(bc_sides)
-    ]
-    pts = np.asarray(coords, dtype=np.float64).reshape(-1, 3)
-    ctype = "quad" if ndim == 2 else "hexahedron"
-    return Mesh(pts, [CellBlock(ctype, conn)], field_data=field_data, regions=regions)
-
-
-def _read_fld(f, header):
-    toks = header.replace("\x00", " ").split()
-    if len(toks) < 12:
-        raise ReadError("meshio++: nek5000: malformed #std .fld header")
-    wdsizo = int(toks[1])
-    nx, ny, nz = int(toks[2]), int(toks[3]), int(toks[4])
-    nel = int(toks[5])
-    sim_time = float(toks[7])
-    rdcode = toks[11]
-    if nx < 2 or ny < 2 or nz < 1 or nel <= 0:
-        raise ReadError("meshio++: nek5000: invalid #std dimensions or element count")
-    ndim = 2 if nz == 1 else 3
-    npts_el = nx * ny * nz
-    if "X" not in rdcode:
-        raise ReadError(
-            "meshio++: nek5000: .fld file does not contain coordinates ('X' absent from rdcode)"
-        )
-    endian = _detect_endian(f)
-    _read_exact(f, nel * 4, "element map")
-
-    if nx == ny and (ndim == 2 or nx == nz):
-        order = nx - 1
-        lex_to_vtk = np.array(
-            [vtk_tensor_index(idx, order, ndim) for idx in range(npts_el)],
-            dtype=np.int64,
-        )
-    else:
-        lex_to_vtk = np.arange(npts_el, dtype=np.int64)
-
-    total_pts = nel * npts_el
-    pts = np.zeros((total_pts, 3), dtype=np.float64)
-    conn = np.arange(total_pts, dtype=np.int64).reshape(nel, npts_el)
-    for e in range(nel):
-        base = e * npts_el
-        for c in range(ndim):
-            vals = _read_reals(f, npts_el, wdsizo, endian, "fld coordinates")
-            pts[base + lex_to_vtk, c] = vals
-
-    ctype = (
-        ("quad" if npts_el == 4 else f"quad{npts_el}")
-        if ndim == 2
-        else ("hexahedron" if npts_el == 8 else f"hexahedron{npts_el}")
-    )
-    point_data = {}
-    if "U" in rdcode:
-        vel = np.zeros((total_pts, 3), dtype=np.float64)
-        for e in range(nel):
-            base = e * npts_el
-            for c in range(ndim):
-                vals = _read_reals(f, npts_el, wdsizo, endian, "fld velocity")
-                vel[base + lex_to_vtk, c] = vals
-        point_data["velocity"] = vel
-    if "P" in rdcode:
-        pres = np.empty(total_pts, dtype=np.float64)
-        for e in range(nel):
-            base = e * npts_el
-            pres[base + lex_to_vtk] = _read_reals(
-                f, npts_el, wdsizo, endian, "fld pressure"
-            )
-        point_data["pressure"] = pres
-    if "T" in rdcode:
-        temp = np.empty(total_pts, dtype=np.float64)
-        for e in range(nel):
-            base = e * npts_el
-            temp[base + lex_to_vtk] = _read_reals(
-                f, npts_el, wdsizo, endian, "fld temperature"
-            )
-        point_data["temperature"] = temp
-    spos = rdcode.find("S")
-    if spos >= 0 and spos + 2 < len(rdcode) and rdcode[spos + 1 : spos + 3].isdigit():
-        nsc = int(rdcode[spos + 1 : spos + 3])
-        for s in range(nsc):
-            sc = np.empty(total_pts, dtype=np.float64)
-            for e in range(nel):
-                base = e * npts_el
-                sc[base + lex_to_vtk] = _read_reals(
-                    f, npts_el, wdsizo, endian, "fld scalar"
-                )
-            point_data[f"scalar_{s}"] = sc
-
     return Mesh(
-        pts,
-        [CellBlock(ctype, conn)],
+        points,
+        [CellBlock("quad" if ndim == 2 else "hexahedron", conn)],
+        field_data=field_data,
+        regions=[
+            Region(name, "side", np.asarray(regions[name], dtype=np.int64))
+            for name in sorted(regions)
+        ],
+    )
+
+
+# --- #std field files -------------------------------------------------------------------
+
+
+class _Part:
+    """The header of one field file, and where its arrays are."""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            f = open(path, "rb")
+        except OSError as exc:
+            raise ReadError(f"meshio++: nek5000: cannot open '{path}'") from exc
+        with f:
+            head = _read_exact(f, 132, ".fld header")
+            if head[:5] != b"#std ":
+                raise ReadError(f"meshio++: nek5000: '{path}' is not a #std field file")
+            toks = _words(head[5:])
+            if len(toks) < 11:
+                raise ReadError("meshio++: nek5000: malformed #std .fld header")
+            self.word = _int(toks[0], "word size")
+            self.n = tuple(_int(t, "number of points") for t in toks[1:4])
+            self.elements = _int(toks[4], "number of elements")
+            self.total = _int(toks[5], "number of elements")
+            try:
+                self.time = float(toks[6].replace("_", "x"))
+            except ValueError as exc:
+                raise ReadError(
+                    f"meshio++: nek5000: '{toks[6]}' is not a time"
+                ) from exc
+            self.files = _int(toks[9], "number of files")
+            self.code = toks[10]
+            nx, ny, nz = self.n
+            if self.word not in (4, 8):
+                raise ReadError(
+                    f"meshio++: nek5000: unsupported float word size {self.word}"
+                )
+            if not (2 <= nx <= 1024 and ny == nx and nz in (1, nx)):
+                raise ReadError(
+                    f"meshio++: nek5000: elements of {nx} x {ny} x {nz} points are not "
+                    "read"
+                )
+            if self.elements < 0 or self.total < 1:
+                raise ReadError("meshio++: nek5000: invalid element count")
+            self.dim = 2 if nz == 1 else 3
+            self.size = nx * ny * nz
+            self.endian = _detect_endian(f)
+            size = f.seek(0, 2)
+            f.seek(136)
+            if self.elements > max(size - 136, 0) // 4:
+                raise ReadError("meshio++: nek5000: unexpected EOF reading element map")
+            self.ids = np.frombuffer(
+                _read_exact(f, 4 * self.elements, "element map"), self.endian + "i4"
+            ).astype(np.int64)
+        # The arrays in file order: name, components and offset.
+        self.fields = {}
+        offset = 136 + 4 * self.elements
+        for name, width in self._names():
+            length = self.elements * self.size * width * self.word
+            if length > size - offset:
+                raise ReadError(f"meshio++: nek5000: unexpected EOF reading fld {name}")
+            self.fields[name] = (width, offset)
+            offset += length
+
+    def _names(self):
+        code = self.code
+        if "X" in code:
+            yield "coordinates", self.dim
+        if "U" in code:
+            yield "velocity", self.dim
+        if "P" in code:
+            yield "pressure", 1
+        if "T" in code:
+            yield "temperature", 1
+        at = re.search(r"S([0-9]{2})", code)
+        for k in range(int(at.group(1)) if at else 0):
+            yield f"scalar_{k}", 1
+
+    def values(self, name):
+        """(elements, components, points) of one array."""
+        width, offset = self.fields[name]
+        n = self.elements * width * self.size
+        with open(self.path, "rb") as f:
+            f.seek(offset)
+            raw = _read_exact(f, n * self.word, f"fld {name}")
+        values = np.frombuffer(raw, f"{self.endian}f{self.word}").astype(np.float64)
+        return values.reshape(self.elements, width, self.size)
+
+
+class _Series:
+    """The files of a run: one per step and writing rank."""
+
+    def __init__(self, path):
+        path = pathlib.Path(path)
+        self.steps = None  # what a .nek5000 file says; else the one step asked for
+        with open(path, "rb") as f:
+            start = f.read(4096)
+        if start[:5] == b"#std ":
+            self._from_field_file(path)
+        else:
+            self._from_metafile(path)
+
+    def _from_field_file(self, path):
+        self.folder, name = path.parent, path.name
+        self.one = path
+        part = _Part(path)
+        found = re.fullmatch(r"(.*)\.f([0-9]+)", name, re.DOTALL)
+        self.specs = None
+        self.number = 0
+        if not found:
+            return
+        self.number = int(found.group(2))
+        digits = len(str(max(part.files, 1)))
+        stem = found.group(1)
+        if len(stem) < digits or not re.fullmatch("[0-9]+", stem[-digits:]):
+            return
+        self.specs = [stem[:-digits], digits, ".f", len(found.group(2)), ""]
+        # Many writers: a folder each, `A0/run0.f00001`, unless they share one that
+        # happens to end in the same digits.
+        folder = re.fullmatch(f"(.*[^0-9])([0-9]{{{digits}}})", self.folder.name)
+        other = 1 if int(stem[-digits:]) == 0 else 0
+        if (
+            part.files > 1
+            and folder
+            and folder.group(2) == stem[-digits:]
+            and not self.path(self.number, other).exists()
+        ):
+            self.specs[0] = "/" + self.specs[0]
+            self.specs[:0] = [folder.group(1), digits]
+            self.folder = self.folder.parent
+
+    def _from_metafile(self, path):
+        self.folder, self.one, self.number = path.parent, None, 0
+        words = _words(path.read_bytes()[: 1 << 16])
+        keys = dict(zip(words, words[1:]))
+        template = keys.get("filetemplate:")
+        if template is None:
+            raise ReadError(
+                "meshio++: nek5000: neither a mesh (#v002, #v004), a field file (#std) "
+                "nor a .nek5000 file with a filetemplate"
+            )
+        first = _int(keys.get("firsttimestep:", "0"), "first time step")
+        count = _int(keys.get("numtimesteps:", "1"), "number of time steps")
+        specs = re.split(r"%0?([0-9]*)d", template)
+        if len(specs) < 3 or "%" in "".join(specs[::2]):
+            raise ReadError(f"meshio++: nek5000: the filetemplate '{template}'")
+        for k in range(1, len(specs), 2):
+            specs[k] = min(_int(specs[k] or "0", "width"), 32)
+        if first < 0 or not 1 <= count <= 10**7:
+            raise ReadError("meshio++: nek5000: invalid time steps")
+        self.specs = specs
+        self.steps = range(first, first + count)
+
+    def path(self, step, rank=0):
+        """The name's last number is the step; those before it are the rank."""
+        if self.specs is None:
+            return self.one
+        name = self.specs[0]
+        for k in range(1, len(self.specs), 2):
+            value = step if k == len(self.specs) - 2 else rank
+            name += str(value).zfill(self.specs[k]) + self.specs[k + 1]
+        return self.folder / name
+
+    def parts(self, step, named=True):
+        first = _Part(self.one if named and self.one else self.path(step))
+        if first.files <= 1:
+            return [first]
+        if self.specs is None:
+            raise ReadError(
+                f"meshio++: nek5000: '{first.path}' is one of {first.files} files, and "
+                "its name does not tell the others'"
+            )
+        out = []
+        for rank in range(first.files):
+            path = self.path(step, rank)
+            if not path.exists():
+                raise ReadError(
+                    f"meshio++: nek5000: the step is in {first.files} files, and "
+                    f"'{path}' is missing"
+                )
+            part = _Part(path)
+            if (part.n, part.total, part.files, part.code) != (
+                first.n,
+                first.total,
+                first.files,
+                first.code,
+            ):
+                raise ReadError(f"meshio++: nek5000: '{path}' is of another step")
+            out.append(part)
+        return out
+
+    def with_geometry(self, step):
+        """The parts of the nearest step that has the coordinates.
+
+        Nek writes them in a run's first file, and again when the mesh moves.
+        """
+        if self.specs is not None:
+            if self.steps is not None:
+                numbers = list(self.steps)
+            else:
+                k = len(self.specs) - 2
+                name = pathlib.Path(self.path(step)).name
+                tail = len(str(step).zfill(self.specs[k])) + len(self.specs[-1])
+                numbers = []
+                for other in pathlib.Path(self.path(step)).parent.iterdir():
+                    number = other.name[len(name) - tail :]
+                    if other.name[: len(name) - tail] == name[:-tail] and re.fullmatch(
+                        "[0-9]{1,9}", number
+                    ):
+                        numbers.append(int(number))
+            before = sorted((n for n in numbers if n < step), reverse=True)
+            order = before[:1] + before[-1:] + before[1:-1]
+            for other in order + sorted(n for n in numbers if n > step):
+                try:
+                    if "X" in _Part(self.path(other)).code:
+                        return self.parts(other, named=False)
+                except ReadError:
+                    continue
+        raise ReadError(
+            "meshio++: nek5000: the file has no coordinates ('X' absent from rdcode), "
+            "and no other step of the run beside it has them"
+        )
+
+
+def _order(parts):
+    """The elements by their number in the mesh, else in file order."""
+    ids = np.concatenate([p.ids for p in parts])
+    order = np.argsort(ids, kind="stable")
+    if len(ids) and ids[order[0]] > 0 and (np.diff(ids[order]) > 0).all():
+        return order, ids[order]
+    return np.arange(len(ids)), None
+
+
+def _gather(parts, name, order, lex_to_vtk):
+    values = np.concatenate([p.values(name) for p in parts])[order]
+    out = np.empty_like(values)
+    out[:, :, lex_to_vtk] = values
+    return out.transpose(0, 2, 1).reshape(-1, values.shape[1])
+
+
+def _pad(values):
+    return np.pad(values, ((0, 0), (0, 3 - values.shape[1])))
+
+
+def _read_fields(series, step, points_only, arrays):
+    parts = series.parts(step)
+    first = parts[0]
+    order, ids = _order(parts)
+    if not len(order):
+        raise ReadError("meshio++: nek5000: the file has no elements")
+    if first.files > 1 and len(order) != first.total:
+        raise ReadError(
+            f"meshio++: nek5000: the step's files have {len(order)} of the mesh's "
+            f"{first.total} elements"
+        )
+    lex_to_vtk = np.array(
+        [vtk_tensor_index(k, first.n[0] - 1, first.dim) for k in range(first.size)],
+        dtype=np.int64,
+    )
+    if "coordinates" in first.fields:
+        points = _gather(parts, "coordinates", order, lex_to_vtk)
+    else:
+        there = series.with_geometry(step)
+        their_order, their_ids = _order(there)
+        if there[0].n != first.n or not (
+            np.array_equal(ids, their_ids)
+            if ids is not None and their_ids is not None
+            else len(order) == len(their_order)
+        ):
+            raise ReadError(
+                "meshio++: nek5000: the coordinates in "
+                f"'{there[0].path}' are of another mesh"
+            )
+        points = _gather(there, "coordinates", their_order, lex_to_vtk)
+
+    point_data = {}
+    for name, (width, _) in first.fields.items():
+        if name == "coordinates" or points_only:
+            continue
+        if arrays is not None and name not in arrays:
+            continue
+        values = _gather(parts, name, order, lex_to_vtk)
+        point_data[name] = _pad(values) if width > 1 else values[:, 0]
+    n = first.size
+    name = {
+        (2, 2): "quad",
+        (2, 3): "quad9",
+        (3, 2): "hexahedron",
+        (3, 3): "hexahedron27",
+    }.get((first.dim, first.n[0]))
+    if name is None:  # `quad16` and the like are in Gmsh's node order
+        shape = "QUADRILATERAL" if first.dim == 2 else "HEXAHEDRON"
+        name = f"VTK_LAGRANGE_{shape}"
+    conn = np.arange(len(points), dtype=np.int64).reshape(-1, n)
+    return Mesh(
+        _pad(points),
+        [CellBlock(name, conn)],
         point_data=point_data,
-        field_data={"meshio:time": np.array([sim_time], dtype=np.float64)},
+        field_data={"meshio:time": np.array([first.time])},
     )
 
 
-def read(filename):
-    with open(filename, "rb") as f:
-        magic = _read_exact(f, 5, "header magic").decode("ascii", errors="replace")
-        if magic in ("#v002", "#v004"):
-            rest = _read_exact(f, 75, ".re2 header").decode("ascii", errors="replace")
-            return _read_re2(f, magic + rest, magic == "#v004")
-        if magic == "#std ":
-            rest = _read_exact(f, 127, ".fld header").decode("ascii", errors="replace")
-            return _read_fld(f, magic + rest)
-    raise ReadError(
-        f"meshio++: nek5000: unrecognized header magic '{magic}' "
-        "(expected #v002, #v004, or #std)"
-    )
+def _is_mesh(filename):
+    try:
+        with open(filename, "rb") as f:
+            return f.read(5) in (b"#v002", b"#v004")
+    except OSError as exc:
+        raise ReadError(f"meshio++: nek5000: cannot open '{filename}'") from exc
+
+
+def _steps(series):
+    return series.steps if series.steps is not None else [series.number]
+
+
+def time_values(filename):
+    """The times of the steps a ``.nek5000`` file lists, or of a field file."""
+    if _is_mesh(filename):
+        return []
+    series = _Series(filename)
+    return [_Part(series.one or series.path(k)).time for k in _steps(series)]
+
+
+def read(filename, points_only=False, arrays=None, time_step=0):
+    if _is_mesh(filename):
+        if time_step not in (0, -1):
+            raise ReadError(
+                f"meshio++: time step {time_step} out of range (the file has 1)"
+            )
+        with open(filename, "rb") as f:
+            magic = f.read(5)
+            rest = _read_exact(f, 75, ".re2 header")
+            return _read_re2(f, rest, magic == b"#v004")
+    series = _Series(filename)
+    steps = _steps(series)
+    if not -len(steps) <= time_step < len(steps):
+        raise ReadError(
+            f"meshio++: time step {time_step} out of range (the file has {len(steps)})"
+        )
+    return _read_fields(series, steps[time_step], points_only, arrays)
+
+
+# --- writing ----------------------------------------------------------------------------
+
+
+def _conditions(mesh, hexahedra):
+    """The side regions as (cell, side, partner cell, partner side, tag), per field."""
+    number = np.empty(6, dtype=np.int64)
+    number[list(_HEX_SIDES if hexahedra else range(6))] = np.arange(6)
+    links = {}
+    table = np.asarray(mesh.field_data.get("nek5000:periodic", np.empty((0, 4))))
+    if table.ndim == 2 and table.shape[1] == 4:
+        links = {(int(a), int(b)): (int(c), int(d)) for a, b, c, d in table}
+    fields = {}
+    alone = 0
+    for region in sorted(mesh.regions, key=lambda r: r.name):
+        if region.kind != "side":
+            continue
+        found = re.fullmatch(r"bc([2-9]|[1-9][0-9]):(.*)", region.name, re.DOTALL)
+        field, tag = (int(found[1]), found[2]) if found else (1, region.name)
+        out = fields.setdefault(field, [])
+        raw = tag.encode("ascii", errors="ignore")[:8].ljust(8, b" ")
+        for cell, side in np.asarray(region.entries, dtype=np.int64).reshape(-1, 2):
+            here, partner = (int(cell), int(side)), (-1, -1)
+            if not 0 <= side < 6:
+                raise WriteError(
+                    f"meshio++: nek5000: the region '{region.name}' names side {side}"
+                )
+            if tag == "P":
+                other = links.get(here)
+                # A table the mesh's cells no longer fit does not name sides both ways.
+                if other is not None and links.get(other) == here:
+                    partner = other
+                else:
+                    alone += 1
+            out.append(
+                (
+                    here[0] + 1,
+                    number[here[1]] + 1,
+                    partner[0] + 1,
+                    number[partner[1]] + 1 if partner[1] >= 0 else 0,
+                    raw,
+                )
+            )
+    if alone:
+        warn(
+            f"nek5000: {alone} periodic side(s) are written without the side they meet: "
+            'field_data["nek5000:periodic"] does not say it'
+        )
+    return [fields.get(k, []) for k in range(1, max(fields, default=1) + 1)]
 
 
 def write(filename, mesh):
-    ndim = 0
-    blocks = []
-    nel = 0
-    for cb in mesh.cells:
-        if cb.type == "quad":
-            if ndim == 3:
-                raise WriteError(
-                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks"
-                )
-            ndim = 2
-        elif cb.type == "hexahedron":
-            if ndim == 2:
-                raise WriteError(
-                    "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks"
-                )
-            ndim = 3
-        else:
-            raise WriteError(
-                f"meshio++: nek5000: unsupported cell type '{cb.type}' "
-                "(write quad or hexahedron)"
-            )
-        blocks.append(cb)
-        nel += len(cb.data)
-    if ndim == 0:
+    kinds = {cb.type for cb in mesh.cells}
+    for kind in kinds - {"quad", "hexahedron"}:
+        raise WriteError(
+            f"meshio++: nek5000: unsupported cell type '{kind}' "
+            "(write quad or hexahedron)"
+        )
+    if len(kinds) == 2:
+        raise WriteError(
+            "meshio++: nek5000: cannot mix 2-D quad and 3-D hexahedron blocks"
+        )
+    if not kinds:
         raise WriteError("meshio++: nek5000: mesh has no quad or hexahedron cells")
+    ndim = 2 if kinds == {"quad"} else 3
+    nel = sum(len(cb.data) for cb in mesh.cells)
 
-    pts = np.asarray(mesh.points, dtype=np.float64)
-    nverts = 4 if ndim == 2 else 8
+    points = np.asarray(mesh.points, dtype=np.float64)
+    points = np.pad(points, ((0, 0), (0, 3 - points.shape[1])))[:, :ndim]
+    conditions = _conditions(mesh, ndim == 3)
     with open(filename, "wb") as f:
-        hdr = f"#v002 {nel} {ndim} {nel}".encode("ascii")[:80].ljust(80, b" ")
-        f.write(hdr)
+        # Fortran's (a5,i9,i3,i9).
+        f.write(f"#v002{nel:9d}{ndim:3d}{nel:9d}".encode("ascii").ljust(80, b" "))
         f.write(struct.pack("<f", 6.54321))
-        for cb in blocks:
+        for cb in mesh.cells:
             conn = np.asarray(cb.data, dtype=np.int64)
-            for e in range(len(conn)):
-                f.write(struct.pack("<d", 0.0))
-                ids = conn[e, :nverts]
-                f.write(pts[ids, 0].astype("<f8").tobytes())
-                f.write(
-                    (pts[ids, 1] if pts.shape[1] > 1 else np.zeros(nverts))
-                    .astype("<f8")
-                    .tobytes()
-                )
-                if ndim == 3:
-                    f.write(
-                        (pts[ids, 2] if pts.shape[1] > 2 else np.zeros(nverts))
-                        .astype("<f8")
-                        .tobytes()
-                    )
-        f.write(struct.pack("<d", 0.0))  # 0 curved sides
-        bcs = []
-        for reg in getattr(mesh, "regions", []):
-            if reg.kind != "side":
-                continue
-            idx = np.asarray(reg.entries, dtype=np.int64).reshape(-1, 2)
-            tag = reg.name.encode("ascii", errors="ignore")[:8].ljust(8, b" ")
-            for gcid, fidx in idx:
-                bcs.append((float(gcid + 1), float(fidx + 1), tag))
-        f.write(struct.pack("<d", float(len(bcs))))
-        zeros = struct.pack("<5d", 0.0, 0.0, 0.0, 0.0, 0.0)
-        for e1, f1, tag in bcs:
-            f.write(struct.pack("<dd", e1, f1))
-            f.write(zeros)
-            f.write(tag)
+            xyz = points[conn].transpose(0, 2, 1).reshape(len(conn), -1)
+            f.write(np.pad(xyz, ((0, 0), (1, 0))).astype("<f8").tobytes())
+        f.write(struct.pack("<d", 0.0))  # no curved sides
+        for records in conditions:
+            f.write(struct.pack("<d", float(len(records))))
+            for cell, side, other, there, tag in records:
+                f.write(struct.pack("<7d", cell, side, other, there, 0, 0, 0) + tag)

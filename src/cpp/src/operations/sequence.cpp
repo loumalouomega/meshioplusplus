@@ -263,7 +263,8 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
     // radioss_th joined in v16.12.0: its steps are the time-history outputs.
     // vtx joined in v16.13.0: its steps are the ADIOS2 steps of the .bp.
     // szplt joined in v16.13.0: its steps are tecplot's (solution times).
-    return rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
+    // nek5000 joined in v24.0.0: its steps are those a .nek5000 file lists.
+    return rFormat == "nek5000" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
            rFormat == "lsdyna_d3plot" || rFormat == "lsdyna_binout" || rFormat == "radioss_th" ||
            rFormat == "radioss_anim" || rFormat == "nastran_op2" || rFormat == "unv" ||
            rFormat == "nastran_h5" || rFormat == "xplt" || rFormat == "ansys_rst" ||
