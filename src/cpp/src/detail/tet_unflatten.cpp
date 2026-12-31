@@ -49,6 +49,26 @@ constexpr double kTufMost = 60.0;
 // One turned over: never made, and gone at any price.
 constexpr double kTufTurned = 1e6;
 
+// What it counts while small angles are raised: nothing from the first angle on, below it
+// how many times smaller its own is, to the power of 1.5, less one, and a little more under
+// 5 degrees, so that one does not go for several just below that. So the smallest go first,
+// but not at the price of many others. A flat one counts more than any cavity full of
+// those that are not, and the flatter the more, though not so much that one goes for two.
+// One turned over counts more than any number of flat ones, and so does one with a smaller
+// angle than any there was: the least angle of a mesh does not fall.
+constexpr double kTufRaiseFineDeg = 10.0;
+constexpr double kTufRaiseLow = 0.5;
+constexpr double kTufRaiseFlat = 5e5;
+constexpr double kTufRaiseFlatter = 30.0;
+constexpr double kTufRaiseTurned = 1e100;
+
+// Those under the first angle are looked at, for so many rounds: later ones take as long
+// and gain next to nothing. Then those under the second, with the wider look; the places
+// that lean out from a needle are tried for them alone, since those take most of the time.
+constexpr double kTufRaiseDeg = 5.0;
+constexpr double kTufRaiseLastDeg = 2.0;
+constexpr int kTufRaiseRounds = 4;
+
 constexpr int kTufRings = 4;    // of tetrahedra around the flat ones: the patch
 constexpr int kTufRounds = 30;  // over the flat ones, and no more than that
 constexpr std::size_t kTufCavity = 60;
@@ -81,7 +101,8 @@ constexpr double kTufWorkSplit = 5e7;
 constexpr std::array<int, 3> kTufSplits = {1, 4, 16};
 // Points on an edge keep this share of it from its ends.
 constexpr double kTufSplitEnd = 0.02;
-// How close a new point is settled, of the reach of its cells; less in a chain.
+// How close a new point is settled, of the reach of its cells; less in a chain, and while
+// small angles are raised.
 constexpr double kTufSettle = 1e-4;
 constexpr double kTufSettleChain = 1e-3;
 
@@ -114,6 +135,46 @@ public:
 
     // Whether anything changed.
     bool Run(double Effort, bool Split) {
+        Start();
+        if (Split)
+            return SplitSurface(Effort);
+        Clear();
+        // Chains taken back count as filled too.
+        const bool filled = mFilled > 0;
+        mLeast = mChained;
+        return Chains(Effort) || filled;
+    }
+
+    // The same with the cells whose angles are small, not flat alone, and no chains.
+    bool Raise() {
+        mRaising = true;
+        Start();
+        double least = 180.0, sine2 = 1.0;
+        for (const Tet& r_t : mTets) {
+            const Vec3 &a = P(r_t[0]), &b = P(r_t[1]), &c = P(r_t[2]), &d = P(r_t[3]);
+            least = std::min(least, tet_min_dihedral(a, b, c, d));
+            sine2 = std::min(
+                sine2, SquaredSine(-orient3d(a.data(), b.data(), c.data(), d.data()), a, b, c, d));
+        }
+        mLeastDeg = least;
+        mLeastSine2 = sine2;
+        mAskBelow = SquaredSineOf(std::max(least, kTetFlatDeg));
+        for (const double deg : {kTufRaiseDeg, kTufRaiseLastDeg}) {
+            mLeast = Raised(SquaredSineOf(deg));
+            mWide = deg < kTufRaiseDeg;
+            std::fill(mTried.begin(), mTried.end(), -1);
+            std::int64_t before = -1;
+            for (int round = 0; round < kTufRaiseRounds && mFilled != before; ++round) {
+                before = mFilled;
+                if (!ClearAll())
+                    break;
+            }
+        }
+        return mFilled > 0;
+    }
+
+private:
+    void Start() {
         mStar.assign(mPoints.size(), {});
         mChanged.assign(mPoints.size(), 0);
         mAlive.assign(mTets.size(), 1);
@@ -125,8 +186,10 @@ public:
             for (const std::int32_t v : mTets[t])
                 mStar[At(v)].push_back(static_cast<std::int32_t>(t));
         }
-        if (Split)
-            return SplitSurface(Effort);
+    }
+
+    // Round after round, at last with a wider look, until no cavity gains.
+    void Clear() {
         for (int round = 0; round < kTufRounds; ++round) {
             const std::int64_t before = mFilled;
             if (!ClearAll() || (mFilled == before && mWide))
@@ -136,13 +199,8 @@ public:
                 std::fill(mTried.begin(), mTried.end(), -1);
             }
         }
-        // Chains taken back count as filled too.
-        const bool filled = mFilled > 0;
-        mLeast = mChained;
-        return Chains(Effort) || filled;
     }
 
-private:
     struct Cavity {
         double mGain = kGain;
         std::vector<std::int32_t> mCells;
@@ -209,9 +267,11 @@ private:
     double CostAt(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Vec3& rD) const {
         const double volume = -orient3d(rA.data(), rB.data(), rC.data(), rD.data());
         if (!(volume > 0.0))
-            return kTufTurned;
+            return mRaising ? kTufRaiseTurned : kTufTurned;
         if (mBySine)
             return CostBySine(volume, rA, rB, rC, rD);
+        if (mRaising)
+            return CostRaised(volume, rA, rB, rC, rD);
         static const TetDihedralBar fine(kTufFineDeg);
         if (fine.Reached(rA, rB, rC, rD))
             return 0.0;
@@ -220,12 +280,11 @@ private:
         return std::min(depth, kTufMost) + (angle < kTetFlatDeg ? kTufFlat : 0.0);
     }
 
-    // The same in half the time, but that angles near 180 count as those near 0 do.
-    // The sine at an edge is six volumes times its length over the product of the
-    // lengths of the normals beside it; so small, sines are in the ratio of their
-    // angles. @p Volume is six times the volume.
-    static double CostBySine(double Volume, const Vec3& rA, const Vec3& rB, const Vec3& rC,
-                             const Vec3& rD) {
+    // The square of the least sine of the dihedral angles, @p Volume being six times the
+    // volume. The sine at an edge is that times its length over the product of the lengths
+    // of the normals beside it.
+    static double SquaredSine(double Volume, const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                              const Vec3& rD) {
         const Vec3 ab = vec3_sub(rB, rA), ac = vec3_sub(rC, rA), ad = vec3_sub(rD, rA),
                    bc = vec3_sub(rC, rB), bd = vec3_sub(rD, rB), cd = vec3_sub(rD, rC);
         const double a = vec3_norm_sq(vec3_cross(bc, bd)), b = vec3_norm_sq(vec3_cross(ac, ad)),
@@ -233,16 +292,53 @@ private:
         const double least = std::min({vec3_norm_sq(ab) / (c * d), vec3_norm_sq(ac) / (b * d),
                                        vec3_norm_sq(ad) / (b * c), vec3_norm_sq(bc) / (a * d),
                                        vec3_norm_sq(bd) / (a * c), vec3_norm_sq(cd) / (a * b)});
-        const auto squared_sine = [](double Deg) {
-            const double sine = std::sin(Deg / kTetRadToDeg);
-            return sine * sine;
-        };
-        static const double fine = squared_sine(kTufFineDeg), flat = squared_sine(kTetFlatDeg);
-        const double sine2 = Volume * Volume * least;
+        return Volume * Volume * least;
+    }
+    static double SquaredSineOf(double Deg) {
+        const double sine = std::sin(Deg / kTetRadToDeg);
+        return sine * sine;
+    }
+
+    // The same as `CostAt` in half the time, but that angles near 180 count as those near 0
+    // do: so small, sines are in the ratio of their angles.
+    static double CostBySine(double Volume, const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                             const Vec3& rD) {
+        static const double fine = SquaredSineOf(kTufFineDeg), flat = SquaredSineOf(kTetFlatDeg);
+        const double sine2 = SquaredSine(Volume, rA, rB, rC, rD);
         if (sine2 >= fine)
             return 0.0;
         const double depth = 0.5 * std::log(fine / std::max(sine2, 1e-300));
         return std::min(depth, kTufMost) + (sine2 < flat ? kTufFlat : 0.0);
+    }
+
+    // What a cell counts while angles are raised, by the sine too. What is flat, or has a
+    // smaller angle than there was, is told by the angle itself.
+    double CostRaised(double Volume, const Vec3& rA, const Vec3& rB, const Vec3& rC,
+                      const Vec3& rD) const {
+        static const double fine = SquaredSineOf(kTufRaiseFineDeg);
+        static const double flat = SquaredSineOf(kTetFlatDeg);
+        const double sine2 = SquaredSine(Volume, rA, rB, rC, rD);
+        if (sine2 >= fine)
+            return 0.0;
+        if (sine2 < mLeastSine2)
+            return kTufRaiseTurned;  // worse than any there was
+        if (sine2 < mAskBelow) {
+            const double angle = tet_min_dihedral(rA, rB, rC, rD);
+            if (angle < mLeastDeg)
+                return kTufRaiseTurned;
+            if (angle < kTetFlatDeg) {
+                const double depth = std::log(kTetFlatDeg / std::max(angle, 1e-30));
+                return kTufRaiseFlat + kTufRaiseFlatter * std::min(depth, kTufMost);
+            }
+        }
+        return Raised(std::max(sine2, flat));
+    }
+    // By the square of the least sine: `(fine / sine) ^ 1.5 - 1`, and more under 5 degrees.
+    static double Raised(double Sine2) {
+        static const double fine = SquaredSineOf(kTufRaiseFineDeg);
+        static const double low = SquaredSineOf(kTufRaiseDeg);
+        const double root = std::sqrt(fine / Sine2);
+        return root * std::sqrt(root) - 1.0 + (Sine2 < low ? kTufRaiseLow : 0.0);
     }
 
     // From here on by the sine.
@@ -575,10 +671,13 @@ private:
         const Vec3 middle = vec3_scale(vec3_add(vec3_add(vec3_scale(b.mA, a), vec3_scale(b.mB, c)),
                                                 vec3_scale(b.mC, b.mShort)),
                                        1.0 / around);
-        for (const double h : {1.5, 0.7, 0.3, 0.1})
-            Dig(rEye, {C}, -1, vec3_add(middle, vec3_scale(b.mNormal, h * b.mTwice / around)));
+        // While angles are raised every other height does nearly as well.
+        static constexpr std::array<double, 4> heights = {1.5, 0.7, 0.3, 0.1};
+        for (std::size_t i = 0; i < heights.size(); i += mRaising && !mWide ? 2 : 1)
+            Dig(rEye, {C}, -1,
+                vec3_add(middle, vec3_scale(b.mNormal, heights[i] * b.mTwice / around)));
         DigAll(rEye, rBest);
-        if (!rBest.mCells.empty())
+        if (!rBest.mCells.empty() || (mRaising && mCost[At(C)] < mLeaning))
             return;
         const double height = b.mTwice / b.mLong;
         const bool corner = height < 0.3 * b.mShort;
@@ -1155,7 +1254,8 @@ private:
             }
         Vec3 at = from;
         double step = 0.25 * reach;
-        while (least > 0.0 && step > (mLogging ? kTufSettleChain : kTufSettle) * reach) {
+        const double close = (mLogging || mRaising ? kTufSettleChain : kTufSettle) * reach;
+        while (least > 0.0 && step > close) {
             // NOLINTNEXTLINE(modernize-use-std-numbers): about 1 / sqrt(3), not Euler's constant
             const double diagonal = 0.577 * step;
             bool moved = false;
@@ -1193,12 +1293,18 @@ private:
     std::vector<Cavity> mPath;  // the cavities filled in that
     std::vector<Undo> mLog;     // of the chain so far
     double mTotal = 0.0;        // what all the cells count
-    mutable Eye mEye;           // the work of all else is counted there too
+    // While angles are raised: the least there was, and the square of the sine below which
+    // an angle is looked at itself.
+    double mLeastDeg = 0.0, mAskBelow = SquaredSineOf(kTetFlatDeg);
+    double mLeastSine2 = 0.0;  // and the square of the least sine
+    double mLeaning =
+        Raised(SquaredSineOf(kTufRaiseLastDeg));  // from then on `TryAbove` tries it all
+    mutable Eye mEye;                             // the work of all else is counted there too
     std::uint64_t mSeed = 0;
     std::uint32_t mRound = 0;
     std::int64_t mFilled = 0;
     bool mWide = false, mLogging = false;
-    bool mBySine = false;  // how `Cost` does it
+    bool mBySine = false, mRaising = false;  // how `Cost` does it
 };
 
 // Splits the triangles on an edge at a point of it, each half the way its whole is
@@ -1221,10 +1327,18 @@ void tuf_split_triangles(TetPlc::Result& rCells, std::int64_t A, std::int64_t B,
     }
 }
 
+// How `tuf_clear` goes about it.
+struct TufHow {
+    double mEffort = 0.0;
+    double mChained = kTufFlat;  // what counts so much is cleared by chains too
+    bool mRaise = false;         // `TufPatch::Raise`
+    std::size_t mMaxCells = 0;   // nothing is changed that ends in more (0: any number)
+};
+
 // Clears the cells of `rCells` marked 1 in `rBad`; those marked 2 stay as they
 // are unless one of the others takes them. Whether anything changed.
 bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<std::uint8_t>& rBad,
-               double Effort, std::int64_t* pSplits = nullptr, double Chained = kTufFlat) {
+               const TufHow& rHow, std::int64_t* pSplits = nullptr) {
     const bool split = pSplits != nullptr;
     const auto is_bad = [split](std::uint8_t Bad) { return Bad == 1 || (split && Bad == 2); };
     if (std::none_of(rBad.begin(), rBad.end(), is_bad))
@@ -1244,7 +1358,7 @@ bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<st
         for (const std::int64_t v : r_t)
             near[static_cast<std::size_t>(v)] = 1;
     TufPatch patch;
-    patch.mChained = Chained;
+    patch.mChained = rHow.mChained;
     std::vector<std::int32_t> local(rCells.mPoints.size(), -1);
     std::vector<std::int64_t> whole;
     std::vector<std::array<std::int64_t, 4>> tets;
@@ -1273,7 +1387,11 @@ bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<st
         if (const std::int64_t o = patch.mMate[s];
             o >= 0 && patch.mComponent[static_cast<std::size_t>(o / 4)] != patch.mComponent[s / 4])
             patch.mMate[s] = -1;
-    if (!patch.Run(Effort, split))
+    if (!(rHow.mRaise ? patch.Raise() : patch.Run(rHow.mEffort, split)))
+        return false;
+    const auto alive = std::count(patch.mAlive.begin(), patch.mAlive.end(), std::uint8_t{1});
+    if (rHow.mMaxCells > 0 &&
+        rCells.mTets.size() - tets.size() + static_cast<std::size_t>(alive) > rHow.mMaxCells)
         return false;
 
     // Back: the cells that are left in their places, then the new ones.
@@ -1350,13 +1468,27 @@ void tet_drop_unused(TetPlc::Result& rCells, std::size_t NumKept) {
             r_v = index[static_cast<std::size_t>(r_v)];
 }
 
-bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort) {
+bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort,
+                   std::size_t MaxCells) {
     return tuf_clear(
         rCells, NumKept,
-        tet_flat_cells(rCells.mPoints, rCells.mTets, rCells.mComponent, rCells.mTriangles), Effort);
+        tet_flat_cells(rCells.mPoints, rCells.mTets, rCells.mComponent, rCells.mTriangles),
+        {.mEffort = Effort, .mMaxCells = MaxCells});
 }
 
-std::int64_t tet_split_surface(TetPlc::Result& rCells, std::size_t NumKept) {
+bool tet_raise_angles(TetPlc::Result& rCells, std::size_t NumKept, std::size_t MaxCells) {
+    std::vector<std::uint8_t> low(rCells.mTets.size(), 0);
+    const TetDihedralBar enough(kTufRaiseDeg);
+    parallel_for(low.size(), [&](std::size_t T) {
+        const auto at = [&](std::size_t K) {
+            return rCells.mPoints[static_cast<std::size_t>(rCells.mTets[T][K])];
+        };
+        low[T] = !enough.Reached(at(0), at(1), at(2), at(3));
+    });
+    return tuf_clear(rCells, NumKept, low, {.mRaise = true, .mMaxCells = MaxCells});
+}
+
+std::int64_t tet_split_surface(TetPlc::Result& rCells, std::size_t NumKept, std::size_t MaxCells) {
     const auto flat = [](const TetPlc::Result& rOf) {
         return tet_flat_cells(rOf.mPoints, rOf.mTets, rOf.mComponent, rOf.mTriangles);
     };
@@ -1369,7 +1501,7 @@ std::int64_t tet_split_surface(TetPlc::Result& rCells, std::size_t NumKept) {
     // A very flat one can go for two that are barely flat, which is no gain here.
     std::int64_t splits = 0;
     TetPlc::Result split = rCells;
-    tuf_clear(split, NumKept, before, 1.0, &splits);
+    tuf_clear(split, NumKept, before, {.mEffort = 1.0, .mMaxCells = MaxCells}, &splits);
     if (count(flat(split)) >= count(before))
         return 0;
     rCells = std::move(split);
@@ -1384,7 +1516,7 @@ std::size_t tet_untangle(TetPlc::Result& rCells, std::size_t NumKept) {
         tet_flat_cells(rCells.mPoints, rCells.mTets, rCells.mComponent, rCells.mTriangles);
     if (tuf_turned(rCells, bad) == 0)
         return 0;
-    tuf_clear(rCells, NumKept, bad, 1.0, nullptr, kTufTurned);
+    tuf_clear(rCells, NumKept, bad, {.mEffort = 1.0, .mChained = kTufTurned});
     bad.assign(rCells.mTets.size(), 0);
     return tuf_turned(rCells, bad);
 }

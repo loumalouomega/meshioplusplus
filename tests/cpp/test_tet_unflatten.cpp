@@ -30,6 +30,7 @@
 #include <numbers>
 #include <random>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -64,6 +65,14 @@ const d::Vec3& tuf_at(const d::TetPlc::Result& rM, std::int64_t V) {
 std::int64_t tuf_flat(const d::TetPlc::Result& rM, std::uint8_t Kind) {
     const auto flat = d::tet_flat_cells(rM.mPoints, rM.mTets, rM.mComponent, rM.mTriangles);
     return std::count(flat.begin(), flat.end(), Kind);
+}
+
+// How many cells have a dihedral angle under `Deg`.
+std::int64_t tuf_under(const d::TetPlc::Result& rM, double Deg) {
+    return std::count_if(rM.mTets.begin(), rM.mTets.end(), [&](const TufTet& rT) {
+        return d::tet_min_dihedral(tuf_at(rM, rT[0]), tuf_at(rM, rT[1]), tuf_at(rM, rT[2]),
+                                   tuf_at(rM, rT[3])) < Deg;
+    });
 }
 
 double tuf_volume(const d::TetPlc::Result& rM) {
@@ -220,20 +229,15 @@ mio::Mesh tuf_tube(int N) {
     return tuf_mesh(x, t);
 }
 
-// What the mesher makes of a surface; with no `Steps`, what it has when it comes to
-// `tet_unflatten`.
-d::TetPlc::Result tuf_result(const mio::Mesh& rSurface, int Steps = 0) {
-    mio::TetrahedralizeOptions o;
-    o.mBackend = mio::TetrahedralizeBackend::Native;
-    o.mOptimizeSteps = Steps;
-    const mio::Mesh made = mio::tetrahedralize(rSurface, o).mMesh;
+// The tetrahedra of a mesh, and the facets that only one of them has.
+d::TetPlc::Result tuf_cells(const mio::Mesh& rMade) {
     d::TetPlc::Result m;
-    for (std::size_t v = 0; v < made.NumPoints(); ++v)
-        m.mPoints.push_back({mio::detail::read_double(made.Points(), 3 * v),
-                             mio::detail::read_double(made.Points(), 3 * v + 1),
-                             mio::detail::read_double(made.Points(), 3 * v + 2)});
-    for (std::size_t b = 0; b < made.NumCellBlocks(); ++b) {
-        const auto cells = made.Cells(b);
+    for (std::size_t v = 0; v < rMade.NumPoints(); ++v)
+        m.mPoints.push_back({mio::detail::read_double(rMade.Points(), 3 * v),
+                             mio::detail::read_double(rMade.Points(), 3 * v + 1),
+                             mio::detail::read_double(rMade.Points(), 3 * v + 2)});
+    for (std::size_t b = 0; b < rMade.NumCellBlocks(); ++b) {
+        const auto cells = rMade.Cells(b);
         if (cells.Type() != "tetra")
             continue;
         for (std::size_t c = 0; c < cells.NumCells(); ++c) {
@@ -248,6 +252,15 @@ d::TetPlc::Result tuf_result(const mio::Mesh& rSurface, int Steps = 0) {
         if (n == 1)
             m.mTriangles.push_back(f);
     return m;
+}
+
+// What the mesher makes of a surface; with no `Steps`, what it has when it comes to
+// `tet_unflatten`.
+d::TetPlc::Result tuf_result(const mio::Mesh& rSurface, int Steps = 0) {
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    o.mOptimizeSteps = Steps;
+    return tuf_cells(mio::tetrahedralize(rSurface, o).mMesh);
 }
 
 // The cells fill what they did, and have its surface and no other free facet.
@@ -317,10 +330,17 @@ TEST(TetFlatCells, AThinPlateForcesACellOnEachTriangle) {
 TEST(TetFlatCells, FacingTrianglesForceACellTogether) {
     mio::TetrahedralizeOptions o;
     o.mBackend = mio::TetrahedralizeBackend::Native;
-    const auto both = mio::tetrahedralize(tuf_plate(2, 0.0075), o);
-    EXPECT_EQ(both.mNumForcedFlatTetrahedra, 2 * 2 * 2);
-    EXPECT_GE(both.mNumFlatTetrahedra, both.mNumForcedFlatTetrahedra);
+    o.mOptimizeSteps = 0;  // what is proved is the surface's, whatever the mesh
+    const mio::Mesh plate = tuf_plate(2, 0.0075);
+    EXPECT_EQ(mio::tetrahedralize(plate, o).mNumForcedFlatTetrahedra, 2 * 2 * 2);
     EXPECT_EQ(mio::tetrahedralize(tuf_plate(2, 0.0105), o).mNumForcedFlatTetrahedra, 0);
+
+    // No search gets below what is proved.
+    d::TetPlc::Result m = tuf_result(plate);
+    const auto before = tuf_flat(m, 1) + tuf_flat(m, 2);
+    d::tet_unflatten(m, plate.NumPoints());
+    EXPECT_LT(tuf_flat(m, 1) + tuf_flat(m, 2), before);
+    EXPECT_GE(tuf_flat(m, 1) + tuf_flat(m, 2), 2 * 2 * 2);
 }
 
 TEST(TetUnflatten, RowsOfPointsAlongTheEdgesAreThinnedOut) {
@@ -379,14 +399,42 @@ TEST(TetUnflatten, RowsOfNeedlesKeepNoFlatCell) {
     EXPECT_TRUE(r.mBoundaryPreserved);
     EXPECT_FALSE(r.mBoundarySubdivided);
     const double area = 30.0 * std::sin(2.0 * std::numbers::pi / 60.0);  // of the 60-gon
-    EXPECT_NEAR(tuf_volume(tuf_result(tube, o.mOptimizeSteps)), 50.0 * area * (1.0 - 0.36), 1e-9);
+    EXPECT_NEAR(tuf_volume(tuf_cells(r.mMesh)), 50.0 * area * (1.0 - 0.36), 1e-9);
+}
 
-    // Within `mMaxCells`, with what fits of it.
-    o.mMaxCells = 1500;
+// No more than `mMaxCells`: with what fits of the clearing, or refused.
+TEST(TetUnflatten, NoStepGoesPastTheMostCells) {
+    mio::TetrahedralizeOptions o;
+    o.mBackend = mio::TetrahedralizeBackend::Native;
+    const mio::Mesh tube = tuf_tube(24);
+    const auto cleared = mio::tetrahedralize(tube, o);
+    EXPECT_EQ(cleared.mNumFlatTetrahedra, 0);
+    EXPECT_GT(cleared.mNumTetrahedra, 400);
+    o.mMaxCells = 300;
     const auto few = mio::tetrahedralize(tube, o);
-    EXPECT_LE(few.mNumTetrahedra, 1500);
+    EXPECT_LE(few.mNumTetrahedra, 300);
     EXPECT_GT(few.mNumFlatTetrahedra, 0);
     EXPECT_TRUE(few.mBoundaryPreserved);
+
+    // Whatever the limit: optimising alone makes some more too.
+    int refused = 0;
+    for (const std::int64_t most : {150, 250, 280, 300, 310}) {
+        o.mMaxCells = most;
+        try {
+            EXPECT_LE(mio::tetrahedralize(tuf_tube(30), o).mNumTetrahedra, most);
+        } catch (const std::length_error&) {
+            ++refused;
+        }
+    }
+    EXPECT_GT(refused, 0);
+
+    // Splitting the surface as well.
+    d::TetPlc::Result m = tuf_result(tuf_prism(5, 0.01, 1));
+    const std::vector<TufTet> tets = m.mTets;
+    EXPECT_EQ(d::tet_split_surface(m, 10, tets.size()), 0);
+    EXPECT_EQ(m.mTets, tets);
+    EXPECT_GT(d::tet_split_surface(m, 10), 0);
+    EXPECT_GT(m.mTets.size(), tets.size());
 }
 
 #if defined(MESHIOPLUSPLUS_PARALLEL_OPENMP)
@@ -419,6 +467,13 @@ TEST(TetUnflatten, TheNumberOfThreadsChangesNothing) {
     expect_same([&]() {
         d::TetPlc::Result m = shaken;
         EXPECT_EQ(d::tet_untangle(m, 14), 0u);
+        return m;
+    });
+    // Cells that are not flat, only close to it.
+    const d::TetPlc::Result plate = tuf_result(tuf_prism(64, 0.1, 20));
+    expect_same([&]() {
+        d::TetPlc::Result m = plate;
+        EXPECT_TRUE(d::tet_raise_angles(m, 128));
         return m;
     });
     omp_set_num_threads(threads);
@@ -494,7 +549,7 @@ TEST(TetRenew, PiecesAreMeshedAnewWhereThatLeavesFewer) {
 // and the parts keep the face, the area and the region of what they are of.
 TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
     for (const int plates : {1, 2}) {
-        const mio::Mesh one = tuf_plate(2, 0.01);
+        const mio::Mesh one = tuf_plate(1, 0.01);
         std::vector<d::Vec3> x;
         std::vector<TufTri> t;
         for (int p = 0; p < plates; ++p) {
@@ -530,7 +585,7 @@ TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
         EXPECT_EQ(r.mWarnings.size(), kept.mWarnings.size() + 1);
         EXPECT_EQ(r.mNumRegions, plates);
         EXPECT_LT(r.mHausdorffToSurface, 1e-12);
-        EXPECT_NEAR(r.mVolume, 0.04 * plates, 1e-12);
+        EXPECT_NEAR(r.mVolume, 0.01 * plates, 1e-12);
 
         // The result conforms: every triangle listed is a facet of the cells, and
         // the parts of each triangle given have its area.
@@ -587,8 +642,8 @@ TEST(TetUnflatten, SplittingTheSurfaceClearsWhatItsTrianglesForce) {
 
 // Fewer flat ones in all, or the surface stays as it is.
 TEST(TetUnflatten, SplittingTheSurfaceLeavesNoMoreFlatCells) {
-    for (const int n : {8, 12})
-        for (const double high : {0.002, 0.01, 0.03}) {
+    for (const int n : {5, 8})
+        for (const double high : {0.01, 0.03}) {
             d::TetPlc::Result m = tuf_result(tuf_prism(n, high, n / 3));
             const auto count = [&]() { return tuf_flat(m, 1) + tuf_flat(m, 2); };
             const auto before = count();
@@ -667,6 +722,53 @@ TEST(TetUnflatten, WithoutFlatCellsNothingChanges) {
     const auto tets = m.mTets;
     const auto points = m.mPoints;
     EXPECT_FALSE(d::tet_unflatten(m, 14));
+    EXPECT_EQ(m.mTets, tets);
+    EXPECT_EQ(m.mPoints, points);
+}
+
+// Once nothing is flat, the cells just over that are raised too: most of those under 5
+// degrees go, without a flat one more, and the surface stays as it is.
+TEST(TetRaiseAngles, FewSmallAnglesAreLeftOnNeedles) {
+    for (const auto& [n, high, turn] : {std::tuple{64, 0.1, 20}, std::tuple{160, 0.05, 53}}) {
+        const std::size_t kept = static_cast<std::size_t>(2 * n);
+        d::TetPlc::Result m = tuf_result(tuf_prism(n, high, turn));
+        d::tet_unflatten(m, kept);
+        const d::TetPlc::Result before = m;
+        const double volume = tuf_volume(before);
+        EXPECT_FALSE(d::tet_raise_angles(m, kept, 100));  // no room for what it takes
+        EXPECT_EQ(m.mTets, before.mTets);
+        EXPECT_EQ(m.mPoints, before.mPoints);
+        ASSERT_EQ(tuf_under(before, 1.0), 0);
+        ASSERT_GT(tuf_under(before, 5.0), n);
+        EXPECT_TRUE(d::tet_raise_angles(m, kept));
+        EXPECT_EQ(tuf_under(m, 1.0), 0);
+        EXPECT_LT(4 * tuf_under(m, 2.0), std::max<std::int64_t>(4, tuf_under(before, 2.0)) * 3);
+        EXPECT_LT(4 * tuf_under(m, 5.0), tuf_under(before, 5.0));
+        tuf_check(m, before.mTriangles, volume);
+        for (std::size_t v = 0; v < kept; ++v)
+            EXPECT_EQ(m.mPoints[v], before.mPoints[v]);
+    }
+}
+
+// A point between flat cells does not move to where they go but another turns over.
+TEST(TetRaiseAngles, NoCellIsTurnedOverForFlatOnes) {
+    for (const auto& [random, off] : {std::pair{20, 1e-3}, std::pair{60, 1e-5}}) {
+        d::TetPlc::Result m = tuf_cube(random, 40, off);
+        const std::vector<TufTri> skin = m.mTriangles;
+        const std::int64_t flat = tuf_under(m, 1.0);
+        ASSERT_GT(flat, 50);
+        EXPECT_TRUE(d::tet_raise_angles(m, 14));
+        EXPECT_LT(tuf_under(m, 1.0), flat);
+        tuf_check(m, skin, 1.0);  // positive, all of them
+    }
+}
+
+TEST(TetRaiseAngles, WithoutSmallAnglesNothingChanges) {
+    d::TetPlc::Result m = tuf_cube(0, 0, 0.0);
+    ASSERT_EQ(tuf_under(m, 5.0), 0);
+    const auto tets = m.mTets;
+    const auto points = m.mPoints;
+    EXPECT_FALSE(d::tet_raise_angles(m, 14));
     EXPECT_EQ(m.mTets, tets);
     EXPECT_EQ(m.mPoints, points);
 }

@@ -415,13 +415,14 @@ void tet_native_clear(TetPlc::Result& rCells, std::size_t NumKept, std::int64_t 
     };
     if (count(rCells) == 0)
         return;
+    const auto limit = static_cast<std::size_t>(std::max<std::int64_t>(MaxCells, 0));
     TetPlc::Result now = rCells, first = rCells;
-    tet_unflatten(now, NumKept, 0.0);
+    tet_unflatten(now, NumKept, 0.0, limit);
     auto fewest = count(now);
     const auto plain = fewest;
     std::size_t most = kTetNativeClearGrowth * now.mTets.size() + kTetNativeClearCells;
-    if (MaxCells > 0)
-        most = std::min(most, static_cast<std::size_t>(MaxCells));
+    if (limit > 0)
+        most = std::min(most, limit);
     rCells = now;
     const auto go_on = [&](int Turn, int Dry) {
         const bool few = fewest <= kTetNativeClearFew;
@@ -435,7 +436,7 @@ void tet_native_clear(TetPlc::Result& rCells, std::size_t NumKept, std::int64_t 
         tet_unflatten(now, NumKept, dry == 0 ? 0.0 : 1.0);
         const auto left = count(now);
         dry = left < fewest ? 0 : dry + 1;
-        if (left < fewest && (MaxCells <= 0 || now.mTets.size() <= most)) {
+        if (left < fewest && (limit == 0 || now.mTets.size() <= most)) {
             fewest = left;
             rCells = now;
         }
@@ -443,7 +444,7 @@ void tet_native_clear(TetPlc::Result& rCells, std::size_t NumKept, std::int64_t 
     if (!Thorough || kTetNativeClearChains * fewest <= plain)
         return;
     // Where the turns left some, the chains alone may have left fewer.
-    tet_unflatten(first, NumKept, 1.0);
+    tet_unflatten(first, NumKept, 1.0, limit);
     if (count(first) < fewest)
         rCells = std::move(first);
 }
@@ -945,16 +946,20 @@ TetNativeRun tet_native_run(const std::vector<Vec3>& rPoints,
     }
     if (!untangled)
         r_cells = plc.Take();
-    if (rOptions.mMaxCells > 0 &&
-        static_cast<std::int64_t>(r_cells.mTets.size()) > rOptions.mMaxCells)
-        throw std::length_error("the mesh would have more than " +
-                                std::to_string(rOptions.mMaxCells) + " tetrahedra (max_cells)");
+    const auto refuse_more = [&]() {
+        if (rOptions.mMaxCells > 0 &&
+            static_cast<std::int64_t>(r_cells.mTets.size()) > rOptions.mMaxCells)
+            throw std::length_error("the mesh would have more than " +
+                                    std::to_string(rOptions.mMaxCells) + " tetrahedra (max_cells)");
+    };
+    refuse_more();
     out.mMeshed = r_cells.mTets.size();
     if (Most > 0 && out.mMeshed > Most)
         throw std::length_error("what is left of the surface takes too many tetrahedra");
     progress_checkpoint(0.7, "tetrahedralize:optimize");
     if (rOptions.mOptimizeSteps > 0) {
         tet_native_optimize(r_cells, rOptions.mOptimizeSteps);
+        refuse_more();  // an edge taken out can leave more
         tet_native_clear(r_cells, rPoints.size(), rOptions.mMaxCells, Thorough);
     }
     return out;
@@ -1660,11 +1665,16 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     }
     out.mCells = std::move(run.mCells);
     TetPlc::Result& r_cells = out.mCells;
+    const auto limit = static_cast<std::size_t>(std::max<std::int64_t>(rOptions.mMaxCells, 0));
     if (rOptions.mSplitSurface) {
-        out.mCounts.mPointsLeft += tet_split_surface(r_cells, used.size());
+        out.mCounts.mPointsLeft += tet_split_surface(r_cells, used.size(), limit);
         // Another surface: what it forces no longer may go now.
         if (rOptions.mOptimizeSteps > 0 && !tet_native_keep)
             tet_native_renew(r_cells, used.size(), rOptions);
+    }
+    if (rOptions.mOptimizeSteps > 0 && !tet_native_keep) {
+        progress_checkpoint(0.98, "tetrahedralize:optimize");
+        tet_raise_angles(r_cells, used.size(), limit);
     }
 
     for (std::size_t t = 0; t < triangles.size(); ++t) {
