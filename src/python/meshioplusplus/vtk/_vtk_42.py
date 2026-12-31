@@ -207,6 +207,7 @@ def translate_cells(connectivity, types, cell_data_raw):
 
 
 def write(filename, mesh, binary=True):
+    _legacy.refuse_polyhedra(mesh)
     points = _legacy.pad_2d_to_3d(mesh, binary)
     degrees = mesh.cell_data.get("HigherOrderDegrees")
     with open_file(filename, "wb") as f:

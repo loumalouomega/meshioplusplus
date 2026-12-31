@@ -341,7 +341,7 @@ source cell.}
 
 \item{linearize}{Emit corner nodes only (triangle/quad output).}
 
-\item{matrix}{A 4x4 affine matrix; point `p` maps to `M %*% c(p, 1)`.}
+\item{matrix}{A 4x4 affine matrix; point `p` maps to `M \%*\% c(p, 1)`.}
 
 \item{rotate_vector_data}{Also rotate vector (trailing dim 3) and tensor
 (trailing dim 9) point data by the transform's 3x3 linear block.}

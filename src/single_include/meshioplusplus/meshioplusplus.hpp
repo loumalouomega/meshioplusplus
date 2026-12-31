@@ -9723,7 +9723,8 @@ MESHIOPLUSPLUS_API std::string decompressed_name(const std::string& rPath, Compr
 
 /**
  * @brief A compressed file decompressed into a private temporary directory,
- * removed again when this goes out of scope.
+ * removed again when this goes out of scope. The compressed data file beside a Fluent
+ * `run.cas.gz` (`run.dat.gz`) is decompressed next to it.
  */
 class MESHIOPLUSPLUS_API DecompressedFile {
 public:
@@ -17465,9 +17466,9 @@ struct AnsysReadOptions {
  * A `.cas` file is read as a `.msh` is (its solver sections skipped). The `.dat`
  * sections `300` (ASCII), `2300` (float32) and `3300` (float64) become cell data:
  * a cell zone's values on its cells, a face zone's on its boundary faces, NaN
- * elsewhere; the variable is named from its sub-section id (`1` pressure, `2`/`3`/`4`
- * the x/y/z velocity, `5` temperature, others `fluent:<id>`), a multi-value
- * section's values as components.
+ * elsewhere; the variable is named from its sub-section id with Fluent's own names
+ * (`1` pressure, `3` temperature, `111`/`112`/`113` the x/y/z velocity, ids without
+ * one `fluent:<id>`), a multi-value section's values as components.
  */
 MESHIOPLUSPLUS_API Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions);
 
@@ -18775,8 +18776,8 @@ namespace meshioplusplus {
  * every other thing a reader produces, these cannot ride on the `Mesh`. They
  * travel in this side-channel struct instead, the same shape `MedInfo` and
  * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
- * Python `Mesh` as `info`, and the flat bindings (C, Fortran, WASM) construct a
- * local and drop it, exactly as `registry.cpp` already does for `MedInfo`.
+ * Python `Mesh` as `info`, and the flat bindings keep it in their format-info
+ * handle (`mio_read_with_info`); a plain read drops it.
  *
  * This is why reading no longer throws on these variables. Every file SEACAS,
  * Cubit or Sierra writes carries `qa_records`, so treating them as an
@@ -19275,6 +19276,44 @@ MESHIOPLUSPLUS_API Mesh read_flac3d(const std::string& rPath);
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/flac3d.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/fluent_h5.hpp =====
+/**
+ * @file formats/fluent_h5.hpp
+ * @brief Ansys Fluent HDF5 case and data files (`.cas.h5`, `.msh.h5`, `.dat.h5`), read only.
+ *
+ * What Fluent calls CFF (Common Fluids Format): the face list, the cell and face zones
+ * and the solution of a legacy `.cas`/`.dat` pair (`ansys.hpp`) in HDF5 datasets. The
+ * cells are rebuilt from their faces by the same code, so a case gives the same mesh,
+ * regions and names in either form.
+ * @see doc/formats/fluent_h5.md
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief Read a Fluent HDF5 case and the solution of a `.dat.h5` file.
+ *
+ * `/meshes/1` gives the points, the faces (`faces/nodes`, `faces/c0`, `faces/c1`) and
+ * the zones; every zone is a region and `cell_data["ansys:zone"]` its id. A variable of
+ * `/results/1/phase-<n>/{cells,faces}` is cell data, NaN on the cells it has no value
+ * for, under the name a legacy `.dat` gives it (`SV_P` is `pressure`), with
+ * `phase-<n>:` before those of a phase after the first.
+ *
+ * @param rPath the case file
+ * @param rOptions the data file: by default the `.dat.h5` beside a `.cas.h5`
+ * @throws ReadError if a file cannot be opened or its datasets contradict each other
+ * @note Needs a core built with HDF5; the Python reader (h5py) is the fallback.
+ */
+MESHIOPLUSPLUS_API Mesh read_fluent_h5(const std::string& rPath,
+                                       const AnsysReadOptions& rOptions = {});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/fluent_h5.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/flux.hpp =====
 /**
  * @file flux.hpp
@@ -66115,6 +66154,492 @@ struct FlatRows {
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/flat_rows.hpp =====
+// ===== begin src/cpp/src/detail/fluent_case.hpp =====
+/**
+ * @file detail/fluent_case.hpp
+ * @brief A Fluent case as its files give it, and the mesh that comes of it: what the
+ *        legacy (`ansys.cpp`) and the HDF5 (`fluent_h5.cpp`) readers share.
+ *
+ * A **core-private** header. A Fluent file lists faces, each with its nodes and the
+ * cells `c0 c1` on either side, and only ranges of cell ids; the volume cells are
+ * rebuilt here. The right-hand normal of a face points into `c0` (in 2-D, walking
+ * `n0 -> n1` leaves `c0` on the left), so a face is outward for `c1` and reversed for
+ * `c0`. Twin of `_from_faces` in `ansys/_ansys.py`.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+constexpr std::int64_t kFluentInterior = 2;   ///< Face-zone type: between two cells.
+constexpr std::int64_t kFluentRefined = 31;   ///< Face-zone type: refined into smaller faces.
+constexpr std::int64_t kFluentInactive = 32;  ///< Cell-zone type: refined into smaller cells.
+
+/// One face row.
+struct FluentFace {
+    std::int64_t mZone, mBc, mC0, mC1;
+    std::vector<std::int64_t> mNodes;
+    std::int64_t mId = 0;  ///< the face id, for `.dat` face-zone values
+};
+
+/// One range of cell ids.
+struct FluentCellZone {
+    std::int64_t mZone, mFirst, mLast;
+    std::int64_t mType = 1;
+};
+
+/// The number of ids in [First, Last], 0 when it is empty. The bounds are
+/// arbitrary 64-bit values from the file, so `Last - First + 1` overflows; the
+/// span is taken in unsigned arithmetic and saturates, and the callers compare
+/// it with what the file can hold.
+inline std::size_t fluent_id_span(std::int64_t First, std::int64_t Last) {
+    if (Last < First)
+        return 0;
+    const std::uint64_t span = static_cast<std::uint64_t>(Last) - static_cast<std::uint64_t>(First);
+    if (span >= std::numeric_limits<std::size_t>::max())
+        return std::numeric_limits<std::size_t>::max();
+    return static_cast<std::size_t>(span) + 1;
+}
+
+/// `Id - Base` for ids read from the file, wrapping instead of overflowing; a
+/// wrapped value lies outside every range the callers then check it against.
+inline std::int64_t fluent_offset(std::int64_t Id, std::int64_t Base) {
+    return static_cast<std::int64_t>(static_cast<std::uint64_t>(Id) -
+                                     static_cast<std::uint64_t>(Base));
+}
+
+/// What a case file says, ids and all.
+struct FluentCase {
+    std::int64_t mDim = 0;
+    std::int64_t mBase = 0;  ///< The id of the first point.
+    NDArray mPoints;         ///< `(n, d)` Float64.
+    std::vector<FluentFace> mFaces;
+    std::vector<FluentCellZone> mCellZones;
+    std::map<std::int64_t, std::string> mNames;     ///< Zone id to name.
+    std::map<std::string, std::string> mZoneTypes;  ///< Zone name to type.
+    /// The smaller faces of each refined face, for a cell to keep the refined one, as
+    /// Fluent draws it, unless it is in `mPolyhedra`. Without an entry a cell takes the
+    /// smaller faces.
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>> mTree;
+    std::unordered_set<std::int64_t> mParents;    ///< Cells refined into others.
+    std::unordered_set<std::int64_t> mPolyhedra;  ///< Cells the file calls polyhedra.
+};
+
+/// The Fluent id of every cell of the mesh, for the values of a data file.
+struct FluentIds {
+    std::vector<std::vector<std::int64_t>> mIds;  ///< Per block, per row.
+    std::vector<bool> mVolume;                    ///< Whether a block's ids are cell ids.
+    std::set<std::int64_t> mCellZones;
+};
+
+/// The values of one variable on ranges of cell ids and of face ids. A later range
+/// has the last word on an id two of them hold.
+struct FluentField {
+    struct Range {
+        std::int64_t mFirst, mLast;
+        std::size_t mOffset;  ///< Where its rows start in `mValues`.
+    };
+    std::size_t mWidth = 1;
+    std::vector<Range> mCell, mFace;
+    std::vector<double> mValues;
+};
+
+/**
+ * @brief The mesh of a case: volume cells rebuilt from their faces, boundary faces as
+ *        surface cells, one region per zone, `cell_data["ansys:zone"]` and
+ *        `field_data["fluent:zone_type:<name>"]`.
+ * @throws ReadError if a face names a point outside the mesh.
+ */
+Mesh build_fluent_mesh(FluentCase&& rCase, FluentIds& rIds);
+
+/// Adds each field as cell data, NaN where a cell has no value.
+void add_fluent_fields(Mesh& rMesh, const FluentIds& rIds,
+                       const std::map<std::string, FluentField>& rFields);
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/fluent_case.hpp =====
+// ===== begin src/cpp/src/detail/fluent_variables.hpp =====
+/**
+ * @file fluent_variables.hpp
+ * @brief Names for the variables of Ansys Fluent's data files, by the id a legacy
+ *        `.dat` section carries. The ids and names are Fluent's own (`xfile.h`), as
+ *        VTK's `vtkFLUENTReader` (BSD-3-Clause) lists them, in lower case.
+ */
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace meshioplusplus::detail {
+
+/// `(id, name)`, by id.
+inline constexpr std::array<std::pair<std::int64_t, std::string_view>, 311> kFluentVariables = {{
+    {1, "pressure"},
+    {2, "momentum"},
+    {3, "temperature"},
+    {4, "enthalpy"},
+    {5, "tke"},
+    {6, "ted"},
+    {7, "species"},
+    {8, "g"},
+    {9, "wswirl"},
+    {10, "dpms_mass"},
+    {11, "dpms_mom"},
+    {12, "dpms_energy"},
+    {13, "dpms_species"},
+    {14, "dvolume_dt"},
+    {15, "body_forces"},
+    {16, "fmean"},
+    {17, "fvar"},
+    {18, "mass_flux"},
+    {19, "wall_shear"},
+    {20, "boundary_heat_flux"},
+    {21, "boundary_rad_heat_flux"},
+    {22, "old_pressure"},
+    {23, "pollut"},
+    {24, "dpms_p1_s"},
+    {25, "dpms_p1_ap"},
+    {26, "wall_gas_temperature"},
+    {27, "dpms_p1_diff"},
+    {28, "dr_surf"},
+    {29, "w_m1"},
+    {30, "w_m2"},
+    {31, "dpms_burnout"},
+    {32, "dpms_concentration"},
+    {33, "pdf_mw"},
+    {34, "dpms_wswirl"},
+    {35, "yplus"},
+    {36, "yplus_utau"},
+    {37, "wall_shear_swirl"},
+    {38, "wall_t_inner"},
+    {39, "pollut0"},
+    {40, "pollut1"},
+    {41, "wall_g_inner"},
+    {42, "premixc"},
+    {43, "premixc_t"},
+    {44, "premixc_rate"},
+    {45, "pollut2"},
+    {46, "pollut3"},
+    {47, "mass_flux_m1"},
+    {48, "mass_flux_m2"},
+    {49, "grid_flux"},
+    {50, "do_i"},
+    {51, "do_recon_i"},
+    {52, "do_energy_source"},
+    {53, "do_irrad"},
+    {54, "do_qminus"},
+    {55, "do_irrad_old"},
+    {56, "do_iwx"},
+    {57, "do_iwy"},
+    {58, "do_iwz"},
+    {59, "mach"},
+    {60, "slip_u"},
+    {61, "slip_v"},
+    {62, "slip_w"},
+    {63, "sdr"},
+    {64, "sdr_m1"},
+    {65, "sdr_m2"},
+    {66, "pollut4"},
+    {67, "granular_temperature"},
+    {68, "granular_temperature_m1"},
+    {69, "granular_temperature_m2"},
+    {70, "vflux"},
+    {80, "vflux_m1"},
+    {90, "vflux_m2"},
+    {91, "do_qnet"},
+    {92, "do_qtrans"},
+    {93, "do_qrefl"},
+    {94, "do_qabs"},
+    {95, "pollut5"},
+    {96, "wall_dist"},
+    {97, "solar_source"},
+    {98, "solar_qrefl"},
+    {99, "solar_qabs"},
+    {100, "solar_qtrans"},
+    {101, "density"},
+    {102, "mu_lam"},
+    {103, "mu_turb"},
+    {104, "cp"},
+    {105, "ktc"},
+    {106, "vgs_dtrm"},
+    {107, "vgf_dtrm"},
+    {108, "rstress"},
+    {109, "thread_rad_flux"},
+    {110, "spe_q"},
+    {111, "x_velocity"},
+    {112, "y_velocity"},
+    {113, "z_velocity"},
+    {114, "wall_velocity"},
+    {115, "x_velocity_m1"},
+    {116, "y_velocity_m1"},
+    {117, "z_velocity_m1"},
+    {118, "phase_mass"},
+    {119, "tke_m1"},
+    {120, "ted_m1"},
+    {121, "pollut6"},
+    {122, "x_velocity_m2"},
+    {123, "y_velocity_m2"},
+    {124, "z_velocity_m2"},
+    {126, "tke_m2"},
+    {127, "ted_m2"},
+    {128, "ruu"},
+    {129, "rvv"},
+    {130, "rww"},
+    {131, "ruv"},
+    {132, "rvw"},
+    {133, "ruw"},
+    {134, "dpms_erosion"},
+    {135, "dpms_accretion"},
+    {136, "fmean2"},
+    {137, "fvar2"},
+    {138, "enthalpy_m1"},
+    {139, "enthalpy_m2"},
+    {140, "fmean_m1"},
+    {141, "fmean_m2"},
+    {142, "fvar_m1"},
+    {143, "fvar_m2"},
+    {144, "fmean2_m1"},
+    {145, "fmean2_m2"},
+    {146, "fvar2_m1"},
+    {147, "fvar2_m2"},
+    {148, "premixc_m1"},
+    {149, "premixc_m2"},
+    {150, "vof"},
+    {151, "vof_1"},
+    {152, "vof_2"},
+    {153, "vof_3"},
+    {154, "vof_4"},
+    {160, "vof_m1"},
+    {161, "vof_1_m1"},
+    {162, "vof_2_m1"},
+    {163, "vof_3_m1"},
+    {164, "vof_4_m1"},
+    {170, "vof_m2"},
+    {171, "vof_1_m2"},
+    {172, "vof_2_m2"},
+    {173, "vof_3_m2"},
+    {174, "vof_4_m2"},
+    {180, "volume_m2"},
+    {181, "wall_grid_velocity"},
+    {182, "pollut7"},
+    {183, "pollut8"},
+    {184, "pollut9"},
+    {185, "pollut10"},
+    {186, "pollut11"},
+    {187, "pollut12"},
+    {188, "pollut13"},
+    {190, "t_aux"},
+    {191, "t_ap_aux"},
+    {192, "total_pressure"},
+    {193, "total_temperature"},
+    {194, "nrbc_dc"},
+    {195, "dp_tmfr"},
+    {400, "pressure_mean"},
+    {401, "pressure_rms"},
+    {402, "x_velocity_mean"},
+    {403, "x_velocity_rms"},
+    {404, "y_velocity_mean"},
+    {405, "y_velocity_rms"},
+    {406, "z_velocity_mean"},
+    {407, "z_velocity_rms"},
+    {408, "temperature_mean"},
+    {409, "temperature_rms"},
+    {410, "vof_mean"},
+    {411, "vof_rms"},
+    {412, "pressure_m1"},
+    {413, "pressure_m2"},
+    {414, "granular_temperature_mean"},
+    {415, "granular_temperature_rms"},
+    {500, "nut"},
+    {501, "nut_m1"},
+    {502, "nut_m2"},
+    {503, "ruu_m1"},
+    {504, "rvv_m1"},
+    {505, "rww_m1"},
+    {506, "ruv_m1"},
+    {507, "rvw_m1"},
+    {508, "ruw_m1"},
+    {509, "ruu_m2"},
+    {510, "rvv_m2"},
+    {511, "rww_m2"},
+    {512, "ruv_m2"},
+    {513, "rvw_m2"},
+    {514, "ruw_m2"},
+    {515, "energy_m1"},
+    {516, "energy_m2"},
+    {517, "density_m1"},
+    {518, "density_m2"},
+    {519, "dpms_pdf_1"},
+    {520, "dpms_pdf_2"},
+    {521, "v2"},
+    {522, "v2_m1"},
+    {523, "v2_m2"},
+    {524, "fel"},
+    {525, "fel_m1"},
+    {526, "fel_m2"},
+    {527, "lke"},
+    {528, "lke_m1"},
+    {529, "lke_m2"},
+    {530, "shell_cell_t"},
+    {531, "shell_face_t"},
+    {532, "shell_cell_energy_m1"},
+    {533, "shell_cell_energy_m2"},
+    {540, "dpms_tke"},
+    {541, "dpms_d"},
+    {542, "dpms_o"},
+    {543, "dpms_tke_ruu"},
+    {544, "dpms_tke_rvv"},
+    {545, "dpms_tke_rww"},
+    {546, "dpms_tke_ruv"},
+    {547, "dpms_tke_rvw"},
+    {548, "dpms_tke_ruw"},
+    {549, "dpms_ds_mass"},
+    {550, "dpms_ds_energy"},
+    {551, "dpms_ds_tke"},
+    {552, "dpms_ds_d"},
+    {553, "dpms_ds_o"},
+    {554, "dpms_ds_tke_ruu"},
+    {555, "dpms_ds_tke_rvv"},
+    {556, "dpms_ds_tke_rww"},
+    {557, "dpms_ds_tke_ruv"},
+    {558, "dpms_ds_tke_rvw"},
+    {559, "dpms_ds_tke_ruw"},
+    {560, "dpms_ds_pdf_1"},
+    {561, "dpms_ds_pdf_2"},
+    {562, "dpms_ds_emiss"},
+    {563, "dpms_ds_abs"},
+    {564, "dpms_ds_scat"},
+    {565, "dpms_ds_burnout"},
+    {566, "dpms_ds_mom"},
+    {567, "dpms_ds_wswirl"},
+    {580, "mu_turb_l"},
+    {581, "mu_turb_s"},
+    {582, "tke_trans"},
+    {583, "tke_trans_m1"},
+    {584, "tke_trans_m2"},
+    {585, "mu_turb_w"},
+    {600, "delh"},
+    {601, "dpms_mom_ap"},
+    {602, "dpms_wswirl_ap"},
+    {603, "x_pull"},
+    {604, "y_pull"},
+    {605, "z_pull"},
+    {606, "liqf"},
+    {610, "pdft_qbar"},
+    {611, "pdft_phi"},
+    {612, "pdft_q_ta"},
+    {613, "pdft_svol_ta"},
+    {614, "pdft_mass_ta"},
+    {615, "pdft_t4_ta"},
+    {620, "micro_mix_fvar1"},
+    {621, "micro_mix_fvar2"},
+    {622, "micro_mix_fvar3"},
+    {623, "micro_mix_fvar1_m1"},
+    {624, "micro_mix_fvar2_m1"},
+    {625, "micro_mix_fvar3_m1"},
+    {626, "micro_mix_fvar1_m2"},
+    {627, "micro_mix_fvar2_m2"},
+    {628, "micro_mix_fvar3_m2"},
+    {630, "scad_les"},
+    {635, "ufla_y"},
+    {636, "ufla_y_m1"},
+    {637, "ufla_y_m2"},
+    {645, "crev_mass"},
+    {646, "crev_enrg"},
+    {647, "crev_mom"},
+    {650, "acoustics_model"},
+    {651, "ac_receivers_data"},
+    {652, "dpdt_rms"},
+    {653, "ac_pressure_m1"},
+    {654, "ac_periodic_index"},
+    {655, "ac_periodic_ps"},
+    {656, "ac_f_normal"},
+    {657, "ac_f_centroid"},
+    {660, "ignite"},
+    {661, "ignite_m1"},
+    {662, "ignite_m2"},
+    {663, "ignite_rate"},
+    {680, "wall_shear_mean"},
+    {681, "uv_mean"},
+    {682, "uw_mean"},
+    {683, "vw_mean"},
+    {684, "ut_mean"},
+    {685, "vt_mean"},
+    {686, "wt_mean"},
+    {687, "boundary_heat_flux_mean"},
+    {910, "granular_pressure"},
+    {911, "dpms_ds_p1_s"},
+    {912, "dpms_ds_p1_ap"},
+    {913, "dpms_ds_p1_diff"},
+    {970, "udm_i"},
+    {1301, "wsb"},
+    {1302, "wsn"},
+    {1303, "wsr"},
+    {1304, "wsb_m1"},
+    {1305, "wsb_m2"},
+    {1306, "wsn_m1"},
+    {1307, "wsn_m2"},
+    {1308, "wsr_m1"},
+    {1309, "wsr_m2"},
+    {1310, "masgen"},
+    {1311, "nucrat"},
+    {1330, "temperature_m1"},
+    {1331, "temperature_m2"},
+}};
+
+/// `(first id, prefix)` of the runs of 50 numbered variables: `y_00` to `y_49` and so on.
+inline constexpr std::array<std::pair<std::int64_t, std::string_view>, 24> kFluentFamilies = {{
+    {200, "y"},           {250, "y_m1"},
+    {300, "y_m2"},        {350, "dr_surf"},
+    {450, "dpms_y"},      {700, "uds"},
+    {750, "uds_m1"},      {800, "uds_m2"},
+    {850, "dpms_ds_y"},   {920, "dpms_ds_surface_species"},
+    {1000, "y_mean"},     {1050, "y_rms"},
+    {1200, "site_f"},     {1250, "crev_y"},
+    {1350, "surf_f"},     {7700, "pb_disc"},
+    {7750, "pb_disc_m1"}, {7800, "pb_disc_m2"},
+    {7850, "pb_qmom"},    {7900, "pb_qmom_m1"},
+    {7950, "pb_qmom_m2"}, {8000, "pb_smm"},
+    {8050, "pb_smm_m1"},  {8100, "pb_smm_m2"},
+}};
+
+/// The name of data sub-section @p Id, `fluent:<id>` for one the table does not have.
+inline std::string fluent_variable_name(std::int64_t Id) {
+    for (const auto& [first, prefix] : kFluentFamilies) {
+        if (Id >= first && Id < first + 50) {
+            const std::int64_t k = Id - first;
+            std::string name(prefix);
+            name += k < 10 ? "_0" : "_";
+            return name += std::to_string(k);
+        }
+    }
+    const auto it =
+        std::lower_bound(kFluentVariables.begin(), kFluentVariables.end(), Id,
+                         [](const auto& rEntry, std::int64_t Key) { return rEntry.first < Key; });
+    if (it != kFluentVariables.end() && it->first == Id)
+        return std::string(it->second);
+    return "fluent:" + std::to_string(Id);
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/fluent_variables.hpp =====
 // ===== begin src/cpp/src/detail/fortran_number.hpp =====
 /**
  * @file detail/fortran_number.hpp
@@ -80409,9 +80934,17 @@ inline std::vector<std::int64_t> vtk_span_ends(const std::vector<std::int64_t>& 
 namespace meshioplusplus {
 namespace detail {
 
+/// Whether `rType` is `polygon<N>`: polygons of one size, a VTK_POLYGON like any other.
+inline bool vtk_is_sized_polygon(const std::string& rType) {
+    return rType.size() > 7 && rType.compare(0, 7, "polygon") == 0 &&
+           rType.find_first_not_of("0123456789", 7) == std::string::npos;
+}
+
 /// The VTK cell type id `rType` is written as, or none.
 inline std::optional<std::int64_t> vtk_type_for_write(const std::string& rType) {
     const auto& types = meshio_to_vtk_type();
+    if (vtk_is_sized_polygon(rType))
+        return types.at("polygon");
     if (const auto it = types.find(rType); it != types.end())
         return it->second;
     lagrange::FixedLagrange fixed;
@@ -111464,6 +111997,25 @@ std::string decompressed_name(const std::string& rPath, Compression Kind) {
     return stripped;
 }
 
+namespace {
+
+/// The file a reader looks for beside @p rName by itself, or an empty string.
+std::string cmpin_companion(const std::string& rName) {
+    const std::size_t n = rName.size();
+    return n > 4 && rName.compare(n - 4, 4, ".cas") == 0 ? rName.substr(0, n - 4) + ".dat" : "";
+}
+
+void cmpin_write_copy(const std::string& rCopy, const std::string& rBytes,
+                      const std::string& rSource) {
+    auto out = make_classic_ofstream(std::filesystem::path(rCopy), std::ios::binary);
+    out.write(rBytes.data(), static_cast<std::streamsize>(rBytes.size()));
+    out.close();
+    if (!out)
+        throw ReadError("meshio++: could not write the decompressed copy of '" + rSource + "'");
+}
+
+}  // namespace
+
 DecompressedFile::DecompressedFile(const std::string& rPath, Compression Kind) {
     if (Kind == Compression::None)
         throw ReadError("meshio++: '" + rPath + "' is not compressed");
@@ -111481,14 +112033,21 @@ DecompressedFile::DecompressedFile(const std::string& rPath, Compression Kind) {
         throw ReadError("meshio++: could not create a temporary directory to decompress '" + rPath +
                         "' into");
     }
-    std::error_code ec;
     mPath = (std::filesystem::path(mDir) / name).string();
-    auto out = make_classic_ofstream(std::filesystem::path(mPath), std::ios::binary);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (!out) {
-        out.close();
+    try {
+        cmpin_write_copy(mPath, bytes, rPath);
+        // Fluent compresses a case and its data file one by one: `run.cas.gz` is read
+        // with the `run.dat.gz` beside it, as `run.cas` is with `run.dat`.
+        const std::string suffix = compression_suffix(Kind);
+        const std::string data = cmpin_companion(rPath.substr(0, rPath.size() - suffix.size()));
+        std::error_code ec;
+        if (!data.empty() && !cmpin_companion(mPath).empty() && std::filesystem::is_regular_file(data + suffix, ec))
+            cmpin_write_copy(cmpin_companion(mPath),
+                             decompress_bytes(Kind, cmpin_slurp(data + suffix)), data + suffix);
+    } catch (...) {
+        std::error_code ec;
         std::filesystem::remove_all(mDir, ec);
-        throw ReadError("meshio++: could not write the decompressed copy of '" + rPath + "'");
+        throw;
     }
 }
 
@@ -123036,6 +123595,280 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/feature_snap.cpp =====
+// ===== begin src/cpp/src/detail/fluent_case.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+Mesh build_fluent_mesh(FluentCase&& rCase, FluentIds& rIds) {
+    const std::size_t npoints = rCase.mPoints.Shape()[0], nd = rCase.mPoints.Shape()[1];
+    const std::int64_t base = rCase.mBase;
+    const auto& cell_zones = rCase.mCellZones;
+    const auto& faces = rCase.mFaces;
+    auto& parents = rCase.mParents;
+    const double* pp = rCase.mPoints.As<double>();
+    face_cells::P3 p3(npoints, {0.0, 0.0, 0.0});
+    for (std::size_t i = 0; i < npoints; ++i)
+        for (std::size_t c = 0; c < std::min<std::size_t>(nd, 3); ++c)
+            p3[i][c] = pp[i * nd + c];
+    for (const auto& z : cell_zones)
+        rIds.mCellZones.insert(z.mZone);
+
+    Mesh mesh;
+    mesh.AssignPoints(std::move(rCase.mPoints));
+
+    std::map<std::int64_t, std::int64_t> zone_of;  // cell id -> zone, ascending
+    for (const auto& z : cell_zones)
+        for (std::size_t k = 0, n = fluent_id_span(z.mFirst, z.mLast); k < n; ++k) {
+            const auto id = static_cast<std::int64_t>(static_cast<std::uint64_t>(z.mFirst) + k);
+            if (z.mType == kFluentInactive)
+                parents.insert(id);
+            else if (parents.count(id) == 0)
+                zone_of[id] = z.mZone;
+        }
+    if (cell_zones.empty())
+        for (const auto& f : faces)
+            for (std::int64_t c : {f.mC0, f.mC1})
+                if (c && parents.count(c) == 0)
+                    zone_of.emplace(c, 0);
+    auto live = [&](std::int64_t c) { return zone_of.count(c) > 0; };
+
+    // The smaller faces a cell drops for the refined face it keeps.
+    const auto& tree = rCase.mTree;
+    std::unordered_map<std::int64_t, std::unordered_set<std::int64_t>> kept;
+    if (!tree.empty())
+        for (const auto& f : faces) {
+            const auto it = tree.find(f.mId);
+            if (it == tree.end())
+                continue;
+            for (std::int64_t c : {f.mC0, f.mC1})
+                if (live(c) && rCase.mPolyhedra.count(c) == 0)
+                    kept[c].insert(it->second.begin(), it->second.end());
+        }
+    auto refined = [&](const FluentFace& rFace) {
+        return rFace.mBc == kFluentRefined || (!tree.empty() && tree.count(rFace.mId) > 0);
+    };
+
+    // Outward faces (3-D) or directed edges (2-D) per cell, in file order.
+    std::unordered_map<std::int64_t, std::vector<face_cells::Face>> per_cell;
+    for (const auto& f : faces) {
+        face_cells::Face g(f.mNodes.size());
+        for (std::size_t i = 0; i < g.size(); ++i) {
+            g[i] = fluent_offset(f.mNodes[i], base);
+            if (g[i] < 0 || static_cast<std::size_t>(g[i]) >= npoints)
+                throw ReadError("Fluent: a face names a node outside the node zones");
+        }
+        const bool parent = refined(f);
+        auto takes = [&](std::int64_t Cell) {
+            if (!live(Cell))
+                return false;
+            const auto it = kept.empty() ? kept.end() : kept.find(Cell);
+            return it == kept.end() ? !parent : it->second.count(f.mId) == 0;
+        };
+        if (takes(f.mC1))
+            per_cell[f.mC1].push_back(g);
+        if (takes(f.mC0))
+            per_cell[f.mC0].emplace_back(g.rbegin(), g.rend());
+    }
+
+    // (zone, type) buckets in first-seen order.
+    struct Bucket {
+        std::int64_t mZone;
+        std::string mType;
+        std::vector<face_cells::Face> mConn;
+        // Polyhedra as the CSR triple the mesh backends store.
+        std::vector<std::int64_t> mFlat;
+        std::vector<std::int64_t> mRows{0};
+        std::vector<std::int64_t> mFaces{0};
+        std::vector<std::int64_t> mIds;  // the Fluent cell (or face) id of each row
+    };
+    std::vector<Bucket> volume, surface;
+    auto bucket = [](std::vector<Bucket>& rList, std::int64_t Zone,
+                     const std::string& rType) -> Bucket& {
+        for (auto& b : rList)
+            if (b.mZone == Zone && b.mType == rType)
+                return b;
+        rList.push_back({Zone, rType, {}, {}, {0}, {0}, {}});
+        return rList.back();
+    };
+    auto face_type_name = [](std::size_t N, bool Surface) -> std::string {
+        if (N == 2 && Surface)
+            return "line";
+        if (N == 3)
+            return "triangle";
+        if (N == 4)
+            return "quad";
+        return "polygon" + std::to_string(N);
+    };
+
+    std::size_t skipped = 0;
+    for (const auto& [cid, zone] : zone_of) {
+        auto it = per_cell.find(cid);
+        if (it == per_cell.end() || it->second.empty()) {
+            ++skipped;
+            continue;
+        }
+        const auto& cf = it->second;
+        if (rCase.mDim == 2) {
+            std::vector<std::array<std::int64_t, 2>> edges;
+            for (const auto& f : cf)
+                if (!f.empty())
+                    edges.push_back({f.front(), f.back()});
+            face_cells::Face ring = face_cells::polygon_from_edges(edges, p3);
+            if (ring.empty()) {
+                ++skipped;
+                continue;
+            }
+            Bucket& b = bucket(volume, zone, face_type_name(ring.size(), false));
+            b.mConn.push_back(ring);
+            b.mIds.push_back(cid);
+            continue;
+        }
+        auto [type, conn] = face_cells::reconstruct_cell(cf, p3);
+        if (type == "polyhedron") {
+            const std::string key =
+                "polyhedron" + std::to_string(face_cells::unique_node_count(cf));
+            Bucket& poly = bucket(volume, zone, key);
+            for (const auto& face : cf) {
+                poly.mFlat.insert(poly.mFlat.end(), face.begin(), face.end());
+                poly.mRows.push_back(static_cast<std::int64_t>(poly.mFlat.size()));
+            }
+            poly.mFaces.push_back(static_cast<std::int64_t>(poly.mRows.size() - 1));
+            poly.mIds.push_back(cid);
+        } else if (conn.empty()) {
+            ++skipped;
+        } else {
+            Bucket& b = bucket(volume, zone, type);
+            b.mConn.push_back(std::move(conn));
+            b.mIds.push_back(cid);
+        }
+    }
+    if (skipped)
+        log::warn("Fluent: {} cell(s) with no usable faces skipped", skipped);
+
+    for (const auto& f : faces) {
+        if (f.mBc == kFluentInterior && live(f.mC0) && live(f.mC1))
+            continue;
+        if (refined(f) || parents.count(f.mC0) > 0 || parents.count(f.mC1) > 0)
+            continue;
+        face_cells::Face g(f.mNodes.size());
+        for (std::size_t i = 0; i < g.size(); ++i) {
+            g[i] = fluent_offset(f.mNodes[i], base);
+            if (g[i] < 0 || static_cast<std::size_t>(g[i]) >= npoints)
+                throw ReadError("Fluent: a face names a node outside the node zones");
+        }
+        // Outward from the domain: the normal points into c0.
+        if (live(f.mC0) && !live(f.mC1))
+            std::reverse(g.begin(), g.end());
+        Bucket& b = bucket(surface, f.mZone, face_type_name(g.size(), true));
+        b.mConn.push_back(std::move(g));
+        b.mIds.push_back(f.mId);
+    }
+
+    std::vector<NDArray> zone_data;
+    // (zone, dim) -> global cell ids, first-seen order
+    std::vector<std::pair<std::pair<std::int64_t, int>, std::vector<std::int64_t>>> regions;
+    std::int64_t offset = 0;
+    for (auto* pGroup : {&volume, &surface}) {
+        const int cdim = static_cast<int>(pGroup == &volume ? rCase.mDim : rCase.mDim - 1);
+        for (auto& b : *pGroup) {
+            std::size_t n;
+            if (b.mType.rfind("polyhedron", 0) == 0) {
+                n = b.mFaces.size() - 1;
+                mesh.AddPolyhedronBlock(b.mType, std::move(b.mFlat), std::move(b.mRows),
+                                        std::move(b.mFaces));
+            } else {
+                n = b.mConn.size();
+                const std::size_t k = n ? b.mConn[0].size() : 0;
+                NDArray conn(DType::Int64, {n, k});
+                std::int64_t* c = conn.As<std::int64_t>();
+                for (std::size_t r = 0; r < n; ++r)
+                    std::copy(b.mConn[r].begin(), b.mConn[r].end(), c + r * k);
+                mesh.AddCellBlock(b.mType, std::move(conn));
+            }
+            rIds.mIds.push_back(std::move(b.mIds));
+            rIds.mVolume.push_back(pGroup == &volume);
+            NDArray z(DType::Int64, {n});
+            std::fill(z.As<std::int64_t>(), z.As<std::int64_t>() + n, b.mZone);
+            zone_data.push_back(std::move(z));
+            auto key = std::make_pair(b.mZone, cdim);
+            auto rit = std::find_if(regions.begin(), regions.end(),
+                                    [&](const auto& r) { return r.first == key; });
+            if (rit == regions.end()) {
+                regions.push_back({key, {}});
+                rit = regions.end() - 1;
+            }
+            for (std::size_t r = 0; r < n; ++r)
+                rit->second.push_back(offset + static_cast<std::int64_t>(r));
+            offset += static_cast<std::int64_t>(n);
+        }
+    }
+    if (!zone_data.empty())
+        mesh.AddCellData("ansys:zone", std::move(zone_data));
+    for (auto& [key, ids] : regions) {
+        auto nit = rCase.mNames.find(key.first);
+        const std::string name =
+            nit != rCase.mNames.end() ? nit->second : "zone_" + std::to_string(key.first);
+        NDArray e(DType::Int64, {ids.size()});
+        std::copy(ids.begin(), ids.end(), e.As<std::int64_t>());
+        mesh.AddRegion(Region(name, RegionKind::Cell, key.second, key.first, std::move(e)));
+    }
+    // Zone types (section 39/45), by zone name.
+    for (const auto& [name, type] : rCase.mZoneTypes) {
+        NDArray t(DType::UInt8, {type.size()});
+        std::memcpy(t.Data(), type.data(), type.size());
+        mesh.AddFieldData("fluent:zone_type:" + name, std::move(t));
+    }
+    return mesh;
+}
+
+void add_fluent_fields(Mesh& rMesh, const FluentIds& rIds,
+                       const std::map<std::string, FluentField>& rFields) {
+    for (const auto& [name, f] : rFields) {
+        std::vector<NDArray> blocks;
+        for (std::size_t b = 0; b < rIds.mIds.size(); ++b) {
+            const auto& ids = rIds.mIds[b];
+            NDArray a(DType::Float64, f.mWidth == 1
+                                          ? std::vector<std::size_t>{ids.size()}
+                                          : std::vector<std::size_t>{ids.size(), f.mWidth});
+            double* ap = a.As<double>();
+            std::fill(ap, ap + a.Size(), std::nan(""));
+            const auto& ranges = rIds.mVolume[b] ? f.mCell : f.mFace;
+            for (std::size_t r = 0; r < ids.size(); ++r) {
+                const std::int64_t id = ids[r];
+                const auto hit = std::find_if(ranges.rbegin(), ranges.rend(), [&](const auto& rR) {
+                    return id >= rR.mFirst && id <= rR.mLast;
+                });
+                if (hit == ranges.rend())
+                    continue;
+                const std::size_t row = fluent_id_span(hit->mFirst, id) - 1;
+                std::copy_n(
+                    f.mValues.begin() + static_cast<std::ptrdiff_t>(hit->mOffset + row * f.mWidth),
+                    f.mWidth, ap + r * f.mWidth);
+            }
+            blocks.push_back(std::move(a));
+        }
+        if (!blocks.empty())
+            rMesh.AddCellData(name, std::move(blocks));
+    }
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/fluent_case.cpp =====
 // ===== begin src/cpp/src/detail/fortran_records.cpp =====
 #include <cstdint>
 #include <cstring>
@@ -182171,7 +183004,6 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
 // ===== begin src/cpp/src/formats/ansys.cpp =====
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -182240,7 +183072,11 @@ int fluent_face_nodes(std::int64_t FaceType) {
     return (FaceType >= 2 && FaceType <= 4) ? static_cast<int>(FaceType) : 0;
 }
 
-constexpr std::int64_t kFluentInterior = 2;
+using detail::fluent_id_span;
+using detail::fluent_offset;
+using detail::FluentCellZone;
+using detail::FluentFace;
+using detail::kFluentInterior;
 
 bool fluent_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
@@ -182307,6 +183143,22 @@ struct FluentReader {
             mP = q == std::string::npos ? mD.size() : q + 1;
         } else if (mP < mD.size() && mD[mP] == ')') {
             ++mP;
+        }
+    }
+
+    // Past the two closing brackets after a binary body, the body's and the
+    // section's. A case writes `End of Binary Section NNNN` between them, a data
+    // file before both.
+    void SkipBinaryEnd() {
+        SkipWs();
+        const bool body_closed = !Eof() && At() == ')';
+        if (body_closed)
+            ++mP;
+        SkipBinaryTrailer();
+        if (!body_closed) {
+            SkipWs();
+            if (!Eof() && At() == ')')
+                ++mP;
         }
     }
 
@@ -182385,10 +183237,7 @@ struct FluentReader {
         if (size)
             std::memcpy(out.data(), mD.data() + mP, size);
         mP += size;
-        SkipWs();
-        if (!Eof() && At() == ')')
-            ++mP;
-        SkipBinaryTrailer();
+        SkipBinaryEnd();
         return out;
     }
 
@@ -182412,10 +183261,7 @@ struct FluentReader {
             }
             mP += row * sizeof(T);
         }
-        SkipWs();
-        if (!Eof() && At() == ')')
-            ++mP;
-        SkipBinaryTrailer();
+        SkipBinaryEnd();
         return values;
     }
 };
@@ -182429,36 +183275,6 @@ struct FluentNodeZone {
     std::size_t mDim;
     std::vector<double> mPoints;
 };
-
-struct FluentFace {
-    std::int64_t mZone, mBc, mC0, mC1;
-    std::vector<std::int64_t> mNodes;
-    std::int64_t mId = 0;  ///< the face id, for `.dat` face-zone values
-};
-
-struct FluentCellZone {
-    std::int64_t mZone, mFirst, mLast;
-};
-
-// The number of ids in [First, Last], 0 when it is empty. The bounds are
-// arbitrary 64-bit values from the file, so `Last - First + 1` overflows; the
-// span is taken in unsigned arithmetic and saturates, and the callers compare
-// it with what the file can hold.
-std::size_t fluent_id_span(std::int64_t First, std::int64_t Last) {
-    if (Last < First)
-        return 0;
-    const std::uint64_t span = static_cast<std::uint64_t>(Last) - static_cast<std::uint64_t>(First);
-    if (span >= std::numeric_limits<std::size_t>::max())
-        return std::numeric_limits<std::size_t>::max();
-    return static_cast<std::size_t>(span) + 1;
-}
-
-// `Id - Base` for ids read from the file, wrapping instead of overflowing; a
-// wrapped value lies outside every range the callers then check it against.
-std::int64_t fluent_offset(std::int64_t Id, std::int64_t Base) {
-    return static_cast<std::int64_t>(static_cast<std::uint64_t>(Id) -
-                                     static_cast<std::uint64_t>(Base));
-}
 
 // (nodes, c0, c1) rows of a face body.
 void fluent_face_rows(const std::vector<std::int64_t>& rValues, std::size_t Count,
@@ -182549,24 +183365,6 @@ std::vector<FluentDataSection> fluent_read_dat(const std::string& rPath) {
         }
     }
     return out;
-}
-
-/// The variable a data sub-section id holds, by the documented ids.
-std::string fluent_data_name(std::int64_t Sub) {
-    switch (Sub) {
-        case 1:
-            return "pressure";
-        case 2:
-            return "x_velocity";
-        case 3:
-            return "y_velocity";
-        case 4:
-            return "z_velocity";
-        case 5:
-            return "temperature";
-        default:
-            return "fluent:" + std::to_string(Sub);
-    }
 }
 
 }  // namespace
@@ -182714,7 +183512,7 @@ Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions) {
                         throw ReadError("Fluent: cell section size mismatch");
                     legacy.push_back({type, count, static_cast<std::size_t>(npc), std::move(body)});
                 } else {
-                    cell_zones.push_back({zone, first, last});
+                    cell_zones.push_back({zone, first, last, zone_type});
                 }
             }
         } else if (prefix == "20" || prefix == "30") {
@@ -182755,15 +183553,10 @@ Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions) {
             for (std::size_t c = 0; c < z.mDim; ++c)
                 pp[(static_cast<std::size_t>(fluent_offset(z.mFirst, base)) + r) * nd + c] =
                     z.mPoints[r * z.mDim + c];
-    face_cells::P3 p3(npoints, {0.0, 0.0, 0.0});
-    for (std::size_t i = 0; i < npoints; ++i)
-        for (std::size_t c = 0; c < std::min<std::size_t>(nd, 3); ++c)
-            p3[i][c] = pp[i * nd + c];
-
-    Mesh mesh;
-    mesh.AssignPoints(std::move(pts));
 
     if (!legacy.empty()) {
+        Mesh mesh;
+        mesh.AssignPoints(std::move(pts));
         if (!faces.empty())
             log::warn("Fluent: cells with connectivity bodies; the face sections are ignored");
         for (auto& rc : legacy) {
@@ -182778,180 +183571,17 @@ Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions) {
     if (dim == 0)
         dim = static_cast<std::int64_t>(nd);
 
-    std::map<std::int64_t, std::int64_t> zone_of;  // cell id -> zone, ascending
-    for (const auto& z : cell_zones)
-        for (std::size_t k = 0, n = fluent_id_span(z.mFirst, z.mLast); k < n; ++k)
-            zone_of[static_cast<std::int64_t>(static_cast<std::uint64_t>(z.mFirst) + k)] = z.mZone;
-    if (cell_zones.empty())
-        for (const auto& f : faces)
-            for (std::int64_t c : {f.mC0, f.mC1})
-                if (c)
-                    zone_of.emplace(c, 0);
-    auto live = [&](std::int64_t c) { return zone_of.count(c) > 0; };
+    detail::FluentCase fluent;
+    fluent.mDim = dim;
+    fluent.mBase = base;
+    fluent.mPoints = std::move(pts);
+    fluent.mFaces = std::move(faces);
+    fluent.mCellZones = std::move(cell_zones);
+    fluent.mNames = std::move(names);
+    fluent.mZoneTypes = std::move(zone_types);
+    detail::FluentIds ids;
+    Mesh mesh = detail::build_fluent_mesh(std::move(fluent), ids);
 
-    // Outward faces (3-D) or directed edges (2-D) per cell, in file order.
-    std::unordered_map<std::int64_t, std::vector<face_cells::Face>> per_cell;
-    for (const auto& f : faces) {
-        face_cells::Face g(f.mNodes.size());
-        for (std::size_t i = 0; i < g.size(); ++i) {
-            g[i] = fluent_offset(f.mNodes[i], base);
-            if (g[i] < 0 || static_cast<std::size_t>(g[i]) >= npoints)
-                throw ReadError("Fluent: a face names a node outside the node zones");
-        }
-        if (live(f.mC1))
-            per_cell[f.mC1].push_back(g);
-        if (live(f.mC0))
-            per_cell[f.mC0].emplace_back(g.rbegin(), g.rend());
-    }
-
-    // (zone, type) buckets in first-seen order.
-    struct Bucket {
-        std::int64_t mZone;
-        std::string mType;
-        std::vector<face_cells::Face> mConn;
-        // Polyhedra as the CSR triple the mesh backends store.
-        std::vector<std::int64_t> mFlat;
-        std::vector<std::int64_t> mRows{0};
-        std::vector<std::int64_t> mFaces{0};
-        std::vector<std::int64_t> mIds;  // the Fluent cell (or face) id of each row
-    };
-    std::vector<Bucket> volume, surface;
-    auto bucket = [](std::vector<Bucket>& rList, std::int64_t Zone,
-                     const std::string& rType) -> Bucket& {
-        for (auto& b : rList)
-            if (b.mZone == Zone && b.mType == rType)
-                return b;
-        rList.push_back({Zone, rType, {}, {}, {0}, {0}, {}});
-        return rList.back();
-    };
-    auto face_type_name = [](std::size_t N, bool Surface) -> std::string {
-        if (N == 2 && Surface)
-            return "line";
-        if (N == 3)
-            return "triangle";
-        if (N == 4)
-            return "quad";
-        return "polygon" + std::to_string(N);
-    };
-
-    std::size_t skipped = 0;
-    for (const auto& [cid, zone] : zone_of) {
-        auto it = per_cell.find(cid);
-        if (it == per_cell.end() || it->second.empty()) {
-            ++skipped;
-            continue;
-        }
-        const auto& cf = it->second;
-        if (dim == 2) {
-            std::vector<std::array<std::int64_t, 2>> edges;
-            for (const auto& f : cf)
-                if (!f.empty())
-                    edges.push_back({f.front(), f.back()});
-            face_cells::Face ring = face_cells::polygon_from_edges(edges, p3);
-            if (ring.empty()) {
-                ++skipped;
-                continue;
-            }
-            Bucket& b = bucket(volume, zone, face_type_name(ring.size(), false));
-            b.mConn.push_back(ring);
-            b.mIds.push_back(cid);
-            continue;
-        }
-        auto [type, conn] = face_cells::reconstruct_cell(cf, p3);
-        if (type == "polyhedron") {
-            const std::string key =
-                "polyhedron" + std::to_string(face_cells::unique_node_count(cf));
-            Bucket& poly = bucket(volume, zone, key);
-            for (const auto& face : cf) {
-                poly.mFlat.insert(poly.mFlat.end(), face.begin(), face.end());
-                poly.mRows.push_back(static_cast<std::int64_t>(poly.mFlat.size()));
-            }
-            poly.mFaces.push_back(static_cast<std::int64_t>(poly.mRows.size() - 1));
-            poly.mIds.push_back(cid);
-        } else if (conn.empty()) {
-            ++skipped;
-        } else {
-            Bucket& b = bucket(volume, zone, type);
-            b.mConn.push_back(std::move(conn));
-            b.mIds.push_back(cid);
-        }
-    }
-    if (skipped)
-        log::warn("Fluent: {} cell(s) with no usable faces skipped", skipped);
-
-    for (const auto& f : faces) {
-        if (f.mBc == kFluentInterior && live(f.mC0) && live(f.mC1))
-            continue;
-        face_cells::Face g(f.mNodes.size());
-        for (std::size_t i = 0; i < g.size(); ++i) {
-            g[i] = fluent_offset(f.mNodes[i], base);
-            if (g[i] < 0 || static_cast<std::size_t>(g[i]) >= npoints)
-                throw ReadError("Fluent: a face names a node outside the node zones");
-        }
-        // Outward from the domain: the normal points into c0.
-        if (live(f.mC0) && !live(f.mC1))
-            std::reverse(g.begin(), g.end());
-        Bucket& b = bucket(surface, f.mZone, face_type_name(g.size(), true));
-        b.mConn.push_back(std::move(g));
-        b.mIds.push_back(f.mId);
-    }
-
-    std::vector<NDArray> zone_data;
-    std::vector<std::vector<std::int64_t>> block_ids;  // Fluent ids per output block
-    std::vector<bool> block_volume;
-    // (zone, dim) -> global cell ids, first-seen order
-    std::vector<std::pair<std::pair<std::int64_t, int>, std::vector<std::int64_t>>> regions;
-    std::int64_t offset = 0;
-    for (auto* pGroup : {&volume, &surface}) {
-        const int cdim = static_cast<int>(pGroup == &volume ? dim : dim - 1);
-        for (auto& b : *pGroup) {
-            std::size_t n;
-            if (b.mType.rfind("polyhedron", 0) == 0) {
-                n = b.mFaces.size() - 1;
-                mesh.AddPolyhedronBlock(b.mType, std::move(b.mFlat), std::move(b.mRows),
-                                        std::move(b.mFaces));
-            } else {
-                n = b.mConn.size();
-                const std::size_t k = n ? b.mConn[0].size() : 0;
-                NDArray conn(DType::Int64, {n, k});
-                std::int64_t* c = conn.As<std::int64_t>();
-                for (std::size_t r = 0; r < n; ++r)
-                    std::copy(b.mConn[r].begin(), b.mConn[r].end(), c + r * k);
-                mesh.AddCellBlock(b.mType, std::move(conn));
-            }
-            block_ids.push_back(b.mIds);
-            block_volume.push_back(pGroup == &volume);
-            NDArray z(DType::Int64, {n});
-            std::fill(z.As<std::int64_t>(), z.As<std::int64_t>() + n, b.mZone);
-            zone_data.push_back(std::move(z));
-            auto key = std::make_pair(b.mZone, cdim);
-            auto rit = std::find_if(regions.begin(), regions.end(),
-                                    [&](const auto& r) { return r.first == key; });
-            if (rit == regions.end()) {
-                regions.push_back({key, {}});
-                rit = regions.end() - 1;
-            }
-            for (std::size_t r = 0; r < n; ++r)
-                rit->second.push_back(offset + static_cast<std::int64_t>(r));
-            offset += static_cast<std::int64_t>(n);
-        }
-    }
-    if (!zone_data.empty())
-        mesh.AddCellData("ansys:zone", std::move(zone_data));
-    for (auto& [key, ids] : regions) {
-        auto nit = names.find(key.first);
-        const std::string name =
-            nit != names.end() ? nit->second : "zone_" + std::to_string(key.first);
-        NDArray e(DType::Int64, {ids.size()});
-        std::copy(ids.begin(), ids.end(), e.As<std::int64_t>());
-        mesh.AddRegion(Region(name, RegionKind::Cell, key.second, key.first, std::move(e)));
-    }
-    // Zone types (section 39/45), by zone name.
-    for (const auto& [name, type] : zone_types) {
-        NDArray t(DType::UInt8, {type.size()});
-        std::memcpy(t.Data(), type.data(), type.size());
-        mesh.AddFieldData("fluent:zone_type:" + name, std::move(t));
-    }
     // The solution data of a `.dat`: by cell id on the cell zones, by face id on the
     // face zones' boundary faces.
     std::string dat = rOptions.mData;
@@ -182963,49 +183593,18 @@ Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions) {
             dat = sibling;
     }
     if (!dat.empty()) {
-        std::set<std::int64_t> cell_zone_ids;
-        for (const auto& z : cell_zones)
-            cell_zone_ids.insert(z.mZone);
-        // name -> (width, cell id -> values, face id -> values)
-        struct Field {
-            std::size_t mWidth = 1;
-            std::unordered_map<std::int64_t, std::size_t> mCell, mFace;
-            std::vector<double> mValues;
-        };
-        std::map<std::string, Field> fields;
+        std::map<std::string, detail::FluentField> fields;
         for (const FluentDataSection& s : fluent_read_dat(dat)) {
-            Field& f = fields[fluent_data_name(s.mSub)];
+            detail::FluentField& f = fields[detail::fluent_variable_name(s.mSub)];
+            if (!f.mValues.empty() && f.mWidth != static_cast<std::size_t>(s.mSize))
+                throw ReadError("Fluent: data sub-section " + std::to_string(s.mSub) +
+                                " changes its number of components");
             f.mWidth = static_cast<std::size_t>(s.mSize);
-            const bool on_cells = cell_zone_ids.count(s.mZone) > 0;
-            for (std::size_t k = 0; k < fluent_id_span(s.mFirst, s.mLast); ++k) {
-                const std::int64_t id = s.mFirst + static_cast<std::int64_t>(k);
-                (on_cells ? f.mCell : f.mFace)[id] = f.mValues.size();
-                f.mValues.insert(
-                    f.mValues.end(), s.mValues.begin() + static_cast<std::ptrdiff_t>(k * f.mWidth),
-                    s.mValues.begin() + static_cast<std::ptrdiff_t>((k + 1) * f.mWidth));
-            }
+            const bool on_cells = ids.mCellZones.count(s.mZone) > 0;
+            (on_cells ? f.mCell : f.mFace).push_back({s.mFirst, s.mLast, f.mValues.size()});
+            f.mValues.insert(f.mValues.end(), s.mValues.begin(), s.mValues.end());
         }
-        for (const auto& [name, f] : fields) {
-            std::vector<NDArray> blocks;
-            for (std::size_t b = 0; b < block_ids.size(); ++b) {
-                const auto& ids = block_ids[b];
-                NDArray a(DType::Float64, f.mWidth == 1
-                                              ? std::vector<std::size_t>{ids.size()}
-                                              : std::vector<std::size_t>{ids.size(), f.mWidth});
-                double* ap = a.As<double>();
-                std::fill(ap, ap + a.Size(), std::nan(""));
-                const auto& lookup = block_volume[b] ? f.mCell : f.mFace;
-                for (std::size_t r = 0; r < ids.size(); ++r) {
-                    const auto it = lookup.find(ids[r]);
-                    if (it != lookup.end())
-                        std::copy_n(f.mValues.begin() + static_cast<std::ptrdiff_t>(it->second),
-                                    f.mWidth, ap + r * f.mWidth);
-                }
-                blocks.push_back(std::move(a));
-            }
-            if (!blocks.empty())
-                mesh.AddCellData(name, std::move(blocks));
-        }
+        detail::add_fluent_fields(mesh, ids, fields);
     }
     return mesh;
 }
@@ -205519,6 +206118,577 @@ void write_flac3d(const std::string& rPath, const Mesh& rMesh, const std::string
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/flac3d.cpp =====
+// ===== begin src/cpp/src/formats/fluent_h5.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+
+// External includes
+#include <hdf5.h>
+
+// System includes
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+// Names that are not the lower case of what follows "SV_": those of a legacy .dat.
+const std::map<std::string, std::string>& flh5_names() {
+    static const std::map<std::string, std::string> names = {
+        {"BF_V", "body_forces"},
+        {"D", "ted"},
+        {"FLUX", "mass_flux"},
+        {"H", "enthalpy"},
+        {"HEAT_FLUX", "boundary_heat_flux"},
+        {"K", "tke"},
+        {"MU_T", "mu_turb"},
+        {"O", "sdr"},
+        {"P", "pressure"},
+        {"RAD_HEAT_FLUX", "boundary_rad_heat_flux"},
+        {"T", "temperature"},
+        {"U", "x_velocity"},
+        {"V", "y_velocity"},
+        {"W", "z_velocity"},
+        {"WALL_V", "wall_velocity"},
+        {"WALL_YPLUS", "yplus"},
+        {"WALL_YPLUS_UTAU", "yplus_utau"},
+    };
+    return names;
+}
+
+std::string flh5_lower(std::string Text) {
+    std::transform(Text.begin(), Text.end(), Text.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return Text;
+}
+
+std::string flh5_field_name(const std::string& rName) {
+    if (rName.rfind("SV_", 0) != 0)
+        return rName;
+    std::string base = rName.substr(3), suffix;
+    for (const std::string s : {"_M1", "_M2", "_MEAN", "_RMS"})
+        if (base.size() > s.size() && base.compare(base.size() - s.size(), s.size(), s) == 0) {
+            base.resize(base.size() - s.size());
+            suffix = flh5_lower(s);
+            break;
+        }
+    const auto it = flh5_names().find(base);
+    return (it != flh5_names().end() ? it->second : flh5_lower(base)) + suffix;
+}
+
+// An open object and its path, for messages.
+struct Flh5Node {
+    h5::Hid mId;
+    std::string mPath;
+};
+
+[[noreturn]] void flh5_fail(const std::string& rWhat) {
+    throw ReadError("Fluent HDF5: " + rWhat);
+}
+
+// Whether `rName` is a group or a dataset (`Kind`) under `Loc`.
+bool flh5_has(hid_t Loc, const std::string& rName, H5O_type_t Kind) {
+    for (std::size_t slash = rName.find('/'); slash != std::string::npos;
+         slash = rName.find('/', slash + 1))
+        if (!h5::exists(Loc, rName.substr(0, slash)))
+            return false;
+    if (!h5::exists(Loc, rName))
+        return false;
+    const h5::Hid object(H5Oopen(Loc, rName.c_str(), H5P_DEFAULT), H5Oclose);
+    if (!object.Valid())
+        return false;
+    const H5I_type_t type = H5Iget_type(object);
+    return Kind == H5O_TYPE_GROUP ? type == H5I_GROUP : type == H5I_DATASET;
+}
+
+Flh5Node flh5_group(const Flh5Node& rParent, const std::string& rName) {
+    std::string path = rParent.mPath + "/" + rName;
+    if (!flh5_has(rParent.mId, rName, H5O_TYPE_GROUP))
+        flh5_fail("no group " + path);
+    return {h5::open_group(rParent.mId, rName), std::move(path)};
+}
+
+NDArray flh5_read(const Flh5Node& rParent, const std::string& rName) {
+    if (!flh5_has(rParent.mId, rName, H5O_TYPE_DATASET))
+        flh5_fail("no dataset " + rParent.mPath + "/" + rName);
+    return h5::read_dataset(rParent.mId, rName);
+}
+
+std::vector<std::int64_t> flh5_ints(const Flh5Node& rParent, const std::string& rName) {
+    const NDArray a = flh5_read(rParent, rName);
+    std::vector<std::int64_t> out(a.Size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = detail::read_int(a, i);
+    return out;
+}
+
+std::int64_t flh5_attr(const Flh5Node& rNode, const std::string& rName) {
+    if (!h5::has_attr(rNode.mId, rName))
+        flh5_fail(rNode.mPath + " has no attribute " + rName);
+    return h5::read_attr_int(rNode.mId, rName);
+}
+
+// The numbered children of a group, in number order.
+std::vector<Flh5Node> flh5_sections(const Flh5Node& rGroup) {
+    std::vector<std::pair<unsigned long, std::string>> names;
+    for (const std::string& r : h5::group_links(rGroup.mId))
+        if (r.size() < 10 &&
+            std::all_of(r.begin(), r.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+            names.emplace_back(std::stoul(r), r);
+    std::sort(names.begin(), names.end());
+    std::vector<Flh5Node> out;
+    for (const auto& [number, name] : names) {
+        h5::Hid object(H5Oopen(rGroup.mId, name.c_str(), H5P_DEFAULT), H5Oclose);
+        if (!object.Valid())
+            flh5_fail("could not open " + rGroup.mPath + "/" + name);
+        out.push_back({std::move(object), rGroup.mPath + "/" + name});
+    }
+    return out;
+}
+
+bool flh5_is_dataset(const Flh5Node& rNode) {
+    return H5Iget_type(rNode.mId) == H5I_DATASET;
+}
+
+struct Flh5Range {
+    std::int64_t mFirst, mLast;
+    std::size_t Count() const { return static_cast<std::size_t>(mLast - mFirst + 1); }
+};
+
+// The 1-based id range of a section, checked against `Count` ids.
+Flh5Range flh5_range(const Flh5Node& rNode, std::int64_t Count) {
+    const Flh5Range r{flh5_attr(rNode, "minId"), flh5_attr(rNode, "maxId")};
+    if (r.mFirst < 1 || r.mFirst > Count + 1 || r.mLast < r.mFirst - 1 || r.mLast > Count)
+        flh5_fail(rNode.mPath + " has the ids " + std::to_string(r.mFirst) + " to " +
+                  std::to_string(r.mLast) + " of " + std::to_string(Count));
+    return r;
+}
+
+// The declared count of `rName`, which the sections of `rSections` must hold. `rHeld`
+// is the number of rows of their datasets, so no count exceeds what the file stores.
+std::int64_t flh5_count(const Flh5Node& rMesh, const std::string& rName, std::size_t Held) {
+    const std::int64_t n = flh5_attr(rMesh, rName);
+    if (n < 0 || static_cast<std::uint64_t>(n) > Held)
+        flh5_fail(rMesh.mPath + " declares " + rName + " " + std::to_string(n) + ", and holds " +
+                  std::to_string(Held));
+    return n;
+}
+
+// The dataset of a section that is a dataset itself.
+NDArray flh5_values(const Flh5Node& rNode) {
+    if (!flh5_is_dataset(rNode))
+        flh5_fail(rNode.mPath + " is not a dataset");
+    return h5::read_dataset(rNode.mId, ".");
+}
+
+std::string flh5_string(const Flh5Node& rParent, const std::string& rName) {
+    if (!flh5_has(rParent.mId, rName, H5O_TYPE_DATASET))
+        return {};
+    const h5::Hid dset(H5Dopen2(rParent.mId, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    const h5::Hid type(H5Dget_type(dset), H5Tclose);
+    const h5::Hid space(H5Dget_space(dset), H5Sclose);
+    if (H5Tget_class(type) != H5T_STRING || H5Tis_variable_str(type) > 0 ||
+        H5Sget_simple_extent_npoints(space) != 1)
+        return {};
+    const std::size_t size = H5Tget_size(type);
+    // The settings of a large case are a few megabytes.
+    if (size == 0 || size > (std::size_t{1} << 28))
+        return {};
+    std::string text(size, '\0');
+    if (H5Dread(dset, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, text.data()) < 0)
+        flh5_fail("could not read " + rParent.mPath + "/" + rName);
+    text.resize(std::min(text.size(), text.find('\0')));
+    return text;
+}
+
+// The rows of a `zoneTopology` group: id, first and last id, type (`Default` when the
+// file leaves it out).
+struct Flh5Zone {
+    std::int64_t mId, mFirst, mLast, mType;
+};
+
+std::vector<Flh5Zone> flh5_zones(const Flh5Node& rTopology, std::int64_t Default) {
+    const auto id = flh5_ints(rTopology, "id");
+    const auto first = flh5_ints(rTopology, "minId");
+    const auto last = flh5_ints(rTopology, "maxId");
+    const auto type = flh5_has(rTopology.mId, "zoneType", H5O_TYPE_DATASET)
+                          ? flh5_ints(rTopology, "zoneType")
+                          : std::vector<std::int64_t>(id.size(), Default);
+    if (first.size() != id.size() || last.size() != id.size() || type.size() != id.size())
+        flh5_fail("the columns of " + rTopology.mPath + " differ in length");
+    std::vector<Flh5Zone> out;
+    for (std::size_t i = 0; i < id.size(); ++i)
+        out.push_back({id[i], first[i], last[i], type[i]});
+    return out;
+}
+
+// Zone names and types: of the "Thread Variables" settings, else the names the zone
+// tables list.
+void flh5_zone_names(const Flh5Node& rRoot, const Flh5Node& rCells, const Flh5Node& rFaces,
+                     detail::FluentCase& rCase) {
+    for (const Flh5Node* p : {&rCells, &rFaces}) {
+        const std::string listed = flh5_string(*p, "name");
+        if (listed.empty())
+            continue;
+        std::size_t at = 0;
+        for (std::int64_t id : flh5_ints(*p, "id")) {
+            if (at > listed.size())
+                break;
+            const std::size_t end = std::min(listed.find(';', at), listed.size());
+            if (end > at)
+                rCase.mNames[id] = listed.substr(at, end - at);
+            at = end + 1;
+        }
+    }
+    // (39 (id type name ...)( ... )) per zone.
+    const std::string text = flh5_string(rRoot, "settings/Thread Variables");
+    const std::string_view view = text;
+    std::size_t p = 0;
+    auto blanks = [&] {
+        while (p < view.size() && std::isspace(static_cast<unsigned char>(view[p])))
+            ++p;
+    };
+    auto token = [&] {
+        blanks();
+        const std::size_t start = p;
+        while (p < view.size() && !std::isspace(static_cast<unsigned char>(view[p])) &&
+               view[p] != '(' && view[p] != ')')
+            ++p;
+        return view.substr(start, p - start);
+    };
+    while ((p = view.find('(', p)) != std::string_view::npos) {
+        const std::size_t open = ++p;
+        const std::string_view index = token();
+        blanks();
+        if ((index != "39" && index != "45") || p >= view.size() || view[p] != '(') {
+            p = open;
+            continue;
+        }
+        ++p;
+        const std::string_view id = token(), type = token(), name = token();
+        if (id.empty() || id.size() > 18 || type.empty() || name.empty() ||
+            !std::all_of(id.begin(), id.end(),
+                         [](unsigned char c) { return std::isdigit(c) != 0; })) {
+            p = open;
+            continue;
+        }
+        rCase.mNames[std::stoll(std::string(id))] = std::string(name);
+        rCase.mZoneTypes[std::string(name)] = std::string(type);
+    }
+}
+
+// The cell on one side of every face, 0 where there is none.
+std::vector<std::int64_t> flh5_owners(const Flh5Node& rFaces, const std::string& rName,
+                                      std::int64_t Count) {
+    std::vector<std::int64_t> out(static_cast<std::size_t>(Count), 0);
+    if (!h5::exists(rFaces.mId, rName))
+        return out;
+    for (const Flh5Node& s : flh5_sections(flh5_group(rFaces, rName))) {
+        const Flh5Range r = flh5_range(s, Count);
+        const NDArray values = flh5_values(s);
+        if (values.Size() != r.Count())
+            flh5_fail(s.mPath + " does not match its id range");
+        for (std::size_t i = 0; i < r.Count(); ++i)
+            out[static_cast<std::size_t>(r.mFirst - 1) + i] = detail::read_int(values, i);
+    }
+    return out;
+}
+
+// Refined id -> the ids that replace it, of a `tree` group.
+std::unordered_map<std::int64_t, std::vector<std::int64_t>> flh5_tree(const Flh5Node& rParent,
+                                                                      std::int64_t Count) {
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>> out;
+    if (!h5::exists(rParent.mId, "tree"))
+        return out;
+    for (const Flh5Node& s : flh5_sections(flh5_group(rParent, "tree"))) {
+        const Flh5Range r = flh5_range(s, Count);
+        const auto nkids = flh5_ints(s, "nkids");
+        const auto kids = flh5_ints(s, "kids");
+        if (nkids.size() != r.Count())
+            flh5_fail(s.mPath + " does not match its id range");
+        std::size_t at = 0;
+        for (std::size_t i = 0; i < nkids.size(); ++i) {
+            if (nkids[i] < 0 || static_cast<std::uint64_t>(nkids[i]) > kids.size() - at)
+                flh5_fail(s.mPath + " names more children than it holds");
+            const auto n = static_cast<std::size_t>(nkids[i]);
+            const auto begin = kids.begin() + static_cast<std::ptrdiff_t>(at);
+            out[r.mFirst + static_cast<std::int64_t>(i)].assign(
+                begin, begin + static_cast<std::ptrdiff_t>(n));
+            at += n;
+        }
+    }
+    return out;
+}
+
+// The faces of a non-conformal interface: pieces of the two boundary zones that meet
+// there, which the cells keep instead.
+std::vector<bool> flh5_mapped(const Flh5Node& rFaces, std::int64_t Count) {
+    std::vector<bool> out(static_cast<std::size_t>(Count) + 1, false);
+    if (!flh5_has(rFaces.mId, "interface/nciTopology", H5O_TYPE_DATASET))
+        return out;
+    const NDArray rows = flh5_read(rFaces, "interface/nciTopology");
+    if (rows.Shape().size() != 2 || rows.Shape()[1] < 3)
+        flh5_fail("a malformed nciTopology");
+    const std::size_t width = rows.Shape()[1];
+    for (std::size_t r = 0; r < rows.Shape()[0]; ++r) {
+        const std::int64_t first = std::max<std::int64_t>(detail::read_int(rows, r * width + 1), 0);
+        const std::int64_t last = std::min(detail::read_int(rows, r * width + 2), Count);
+        for (std::int64_t i = first; i <= last; ++i)
+            out[static_cast<std::size_t>(i)] = true;
+    }
+    return out;
+}
+
+// The nodes of every face as one list and its offsets.
+struct Flh5FaceNodes {
+    std::vector<std::int64_t> mNodes;
+    std::vector<std::size_t> mFirst;  // per face; a face with none has mCount 0
+    std::vector<std::uint32_t> mCount;
+};
+
+Flh5FaceNodes flh5_face_nodes(const std::vector<Flh5Node>& rSections, std::int64_t NumFaces,
+                              std::int64_t NumPoints) {
+    Flh5FaceNodes out;
+    out.mFirst.assign(static_cast<std::size_t>(NumFaces), 0);
+    out.mCount.assign(static_cast<std::size_t>(NumFaces), 0);
+    for (const Flh5Node& s : rSections) {
+        const Flh5Range r = flh5_range(s, NumFaces);
+        const auto nnodes = flh5_ints(s, "nnodes");
+        const auto nodes = flh5_ints(s, "nodes");
+        if (nnodes.size() != r.Count())
+            flh5_fail(s.mPath + " does not match its id range");
+        for (std::int64_t n : nodes)
+            if (n < 1 || n > NumPoints)
+                flh5_fail("a face names a node outside the mesh");
+        const std::size_t base = out.mNodes.size();
+        std::size_t at = 0;
+        for (std::size_t i = 0; i < nnodes.size(); ++i) {
+            if (nnodes[i] < 0 || static_cast<std::uint64_t>(nnodes[i]) > nodes.size() - at)
+                flh5_fail(s.mPath + " names more nodes than it holds");
+            const std::size_t face = static_cast<std::size_t>(r.mFirst - 1) + i;
+            out.mFirst[face] = base + at;
+            out.mCount[face] = static_cast<std::uint32_t>(nnodes[i]);
+            at += static_cast<std::size_t>(nnodes[i]);
+        }
+        if (at != nodes.size())
+            flh5_fail(s.mPath + " does not match its id range");
+        out.mNodes.insert(out.mNodes.end(), nodes.begin(), nodes.end());
+    }
+    return out;
+}
+
+NDArray flh5_points(const Flh5Node& rMesh, std::int64_t Dim) {
+    const auto sections = flh5_sections(flh5_group(rMesh, "nodes/coords"));
+    std::size_t held = 0;
+    for (const Flh5Node& s : sections)
+        if (flh5_is_dataset(s))
+            held += h5::dataset_shape(s.mId, ".")[0];
+    const std::int64_t n = flh5_count(rMesh, "nodeCount", held);
+    const auto dim = static_cast<std::size_t>(Dim);
+    std::vector<NDArray> parts;
+    for (const Flh5Node& s : sections) {
+        parts.push_back(flh5_values(s));
+        const Flh5Range r = flh5_range(s, n);
+        const auto& shape = parts.back().Shape();
+        if (shape.size() != 2 || shape[0] != r.Count() || shape[1] != dim)
+            flh5_fail(s.mPath + " does not match its id range");
+    }
+    NDArray points(DType::Float64, {static_cast<std::size_t>(n), dim});
+    double* p = points.As<double>();
+    std::fill(p, p + points.Size(), 0.0);
+    for (std::size_t k = 0; k < parts.size(); ++k) {
+        const Flh5Range r = flh5_range(sections[k], n);
+        double* row = p + static_cast<std::size_t>(r.mFirst - 1) * dim;
+        for (std::size_t i = 0; i < parts[k].Size(); ++i)
+            row[i] = detail::read_double(parts[k], i);
+    }
+    return points;
+}
+
+void flh5_cells(const Flh5Node& rMesh, std::int64_t NumFaces, detail::FluentCase& rCase) {
+    const Flh5Node cells = flh5_group(rMesh, "cells");
+    const auto zones = flh5_zones(flh5_group(cells, "zoneTopology"), 1);
+    // A cell has at least three faces, and a face two cells.
+    const std::int64_t n = flh5_attr(rMesh, "cellCount");
+    if (n < 0 || n > NumFaces)
+        flh5_fail("a mesh of " + std::to_string(NumFaces) + " faces declares " + std::to_string(n) +
+                  " cells");
+    for (const Flh5Zone& z : zones) {
+        if (z.mFirst < 1 || z.mLast > n)
+            flh5_fail("a cell zone outside the mesh");
+        rCase.mCellZones.push_back({z.mId, z.mFirst, z.mLast, z.mType});
+    }
+    if (h5::exists(cells.mId, "ctype"))
+        for (const Flh5Node& s : flh5_sections(flh5_group(cells, "ctype"))) {
+            const Flh5Range r = flh5_range(s, n);
+            constexpr std::int64_t kPolyhedron = 7;
+            if (flh5_has(s.mId, "cell-types", H5O_TYPE_DATASET)) {
+                const auto types = flh5_ints(s, "cell-types");
+                if (types.size() != r.Count())
+                    flh5_fail(s.mPath + " does not match its id range");
+                for (std::size_t i = 0; i < types.size(); ++i)
+                    if (types[i] == kPolyhedron)
+                        rCase.mPolyhedra.insert(r.mFirst + static_cast<std::int64_t>(i));
+            } else if (flh5_attr(s, "elementType") == kPolyhedron) {
+                for (std::int64_t i = r.mFirst; i <= r.mLast; ++i)
+                    rCase.mPolyhedra.insert(i);
+            }
+        }
+    for (const auto& [parent, kids] : flh5_tree(cells, n))
+        rCase.mParents.insert(parent);
+}
+
+detail::FluentCase flh5_case(const Flh5Node& rRoot) {
+    const Flh5Node mesh = flh5_group(rRoot, "meshes/1");
+    if (flh5_has(rRoot.mId, "special/Overset_DCI", H5O_TYPE_GROUP))
+        log::warn(
+            "Fluent HDF5: an overset case; the cells its overset connectivity cuts away or "
+            "overlaps are all read");
+    detail::FluentCase out;
+    out.mBase = 1;
+    out.mDim = flh5_attr(mesh, "dimension");
+    if (out.mDim != 2 && out.mDim != 3)
+        flh5_fail("a mesh of dimension " + std::to_string(out.mDim));
+    out.mPoints = flh5_points(mesh, out.mDim);
+    const auto npoints = static_cast<std::int64_t>(out.mPoints.Shape()[0]);
+
+    const Flh5Node faces = flh5_group(mesh, "faces");
+    const auto sections = flh5_sections(flh5_group(faces, "nodes"));
+    std::size_t held = 0;
+    for (const Flh5Node& s : sections)
+        if (flh5_has(s.mId, "nnodes", H5O_TYPE_DATASET))
+            held += h5::dataset_shape(s.mId, "nnodes")[0];
+    const std::int64_t nfaces = flh5_count(mesh, "faceCount", held);
+    const Flh5FaceNodes nodes = flh5_face_nodes(sections, nfaces, npoints);
+    const auto c0 = flh5_owners(faces, "c0", nfaces);
+    const auto c1 = flh5_owners(faces, "c1", nfaces);
+    flh5_cells(mesh, nfaces, out);
+
+    const std::vector<bool> mapped = flh5_mapped(faces, nfaces);
+    const Flh5Node face_zones = flh5_group(faces, "zoneTopology");
+    for (const Flh5Zone& z : flh5_zones(face_zones, 0)) {
+        if (z.mFirst < 1 || z.mLast > nfaces)
+            flh5_fail("a face zone outside the mesh");
+        for (std::int64_t id = z.mFirst; id <= z.mLast; ++id) {
+            const auto i = static_cast<std::size_t>(id - 1);
+            if (nodes.mCount[i] == 0 || mapped[static_cast<std::size_t>(id)])
+                continue;
+            detail::FluentFace f{z.mId, z.mType, c0[i], c1[i], {}, id};
+            const auto begin = nodes.mNodes.begin() + static_cast<std::ptrdiff_t>(nodes.mFirst[i]);
+            f.mNodes.assign(begin, begin + static_cast<std::ptrdiff_t>(nodes.mCount[i]));
+            out.mFaces.push_back(std::move(f));
+        }
+    }
+    out.mTree = flh5_tree(faces, nfaces);
+    flh5_zone_names(rRoot, flh5_group(mesh, "cells/zoneTopology"), face_zones, out);
+    return out;
+}
+
+// One variable's sections, added to its field.
+void flh5_add_field(const Flh5Node& rGroup, bool Cells, detail::FluentField& rField) {
+    for (const Flh5Node& s : flh5_sections(rGroup)) {
+        if (!flh5_is_dataset(s))
+            continue;
+        const auto shape = h5::dataset_shape(s.mId, ".");
+        const h5::Hid type(H5Dget_type(s.mId), H5Tclose);
+        const H5T_class_t cls = H5Tget_class(type);
+        if (shape.size() > 2 || (cls != H5T_FLOAT && cls != H5T_INTEGER))
+            continue;
+        const std::int64_t first = flh5_attr(s, "minId"), last = flh5_attr(s, "maxId");
+        if (first < 0 || last < first - 1 ||
+            static_cast<std::uint64_t>(last - first + 1) != shape[0])
+            flh5_fail(s.mPath + " does not match its id range");
+        const std::size_t width = shape.size() == 1 ? 1 : shape[1];
+        if (width == 0)
+            continue;
+        if (rField.mCell.empty() && rField.mFace.empty())
+            rField.mWidth = width;
+        else if (rField.mWidth != width)
+            flh5_fail(s.mPath + " has " + std::to_string(width) +
+                      " components, the rest of its field " + std::to_string(rField.mWidth));
+        const NDArray values = h5::read_dataset(s.mId, ".");
+        const std::size_t at = rField.mValues.size();
+        rField.mValues.resize(at + values.Size());
+        for (std::size_t i = 0; i < values.Size(); ++i)
+            rField.mValues[at + i] = detail::read_double(values, i);
+        (Cells ? rField.mCell : rField.mFace).push_back({first, last, at});
+    }
+}
+
+std::map<std::string, detail::FluentField> flh5_data(const Flh5Node& rRoot) {
+    std::map<std::string, detail::FluentField> fields;
+    const Flh5Node results = flh5_group(rRoot, "results/1");
+    for (const std::string& phase : h5::group_links(results.mId)) {
+        if (phase.size() < 7 || phase.rfind("phase-", 0) != 0 ||
+            !std::all_of(phase.begin() + 6, phase.end(),
+                         [](unsigned char c) { return std::isdigit(c) != 0; }) ||
+            !flh5_has(results.mId, phase, H5O_TYPE_GROUP))
+            continue;
+        const Flh5Node group = flh5_group(results, phase);
+        for (const std::string side : {"cells", "faces"}) {
+            if (!flh5_has(group.mId, side, H5O_TYPE_GROUP))
+                continue;
+            const Flh5Node values = flh5_group(group, side);
+            for (const std::string& key : h5::group_links(values.mId)) {
+                if (!flh5_has(values.mId, key, H5O_TYPE_GROUP))
+                    continue;
+                const std::string name =
+                    (phase == "phase-1" ? std::string() : phase + ":") + flh5_field_name(key);
+                detail::FluentField& field = fields[name];
+                flh5_add_field(flh5_group(values, key), side == "cells", field);
+                if (field.mCell.empty() && field.mFace.empty())
+                    fields.erase(name);
+            }
+        }
+    }
+    return fields;
+}
+
+Flh5Node flh5_open(const std::string& rPath) {
+    return {h5::open_file_read(rPath), ""};
+}
+
+// The `.dat.h5` beside a `.cas.h5`, or none.
+std::string flh5_sibling(const std::string& rPath) {
+    const std::string ext = ".cas.h5";
+    if (rPath.size() <= ext.size() ||
+        rPath.compare(rPath.size() - ext.size(), ext.size(), ext) != 0)
+        return {};
+    std::string data = rPath.substr(0, rPath.size() - ext.size()) + ".dat.h5";
+    std::error_code ec;
+    return std::filesystem::is_regular_file(data, ec) ? data : std::string();
+}
+
+}  // namespace
+
+Mesh read_fluent_h5(const std::string& rPath, const AnsysReadOptions& rOptions) {
+    detail::LibraryLock lock;
+    const h5::SilenceErrors quiet;
+    detail::FluentIds ids;
+    Mesh mesh = detail::build_fluent_mesh(flh5_case(flh5_open(rPath)), ids);
+    std::string data = rOptions.mData;
+    if (data.empty() && rOptions.mSiblingData)
+        data = flh5_sibling(rPath);
+    if (!data.empty())
+        detail::add_fluent_fields(mesh, ids, flh5_data(flh5_open(data)));
+    return mesh;
+}
+
+}  // namespace meshioplusplus
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
+// ===== end src/cpp/src/formats/fluent_h5.cpp =====
 // ===== begin src/cpp/src/formats/flux.cpp =====
 #include <algorithm>
 #include <array>
@@ -412322,6 +413492,8 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_nastran_h5(path, opts);
              },
          .mMetadata = meshioplusplus::read_nastran_h5_metadata},
+        {.mName = "fluent_h5",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_fluent_h5(path); }},
         {.mName = "pyfr",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pyfr(path); },
          .mWrite = meshioplusplus::write_pyfr,
@@ -412525,6 +413697,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".dxf", "dxf"},
         {".14", "adcirc"},
         {".cas", "ansys"},
+        {".cas.h5", "fluent_h5"},
+        {".msh.h5", "fluent_h5"},
         {".gii", "gifti"},
         {".3mf", "3mf"},
         {".las", "las"},
@@ -412854,7 +414028,8 @@ std::string registry_unknown_format_message(const std::string& rFormat, bool For
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||
-        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr")
+        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr" ||
+        rFormat == "fluent_h5")
         return "HDF5";
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_NETCDF

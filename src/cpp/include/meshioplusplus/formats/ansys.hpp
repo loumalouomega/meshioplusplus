@@ -109,9 +109,9 @@ struct AnsysReadOptions {
  * A `.cas` file is read as a `.msh` is (its solver sections skipped). The `.dat`
  * sections `300` (ASCII), `2300` (float32) and `3300` (float64) become cell data:
  * a cell zone's values on its cells, a face zone's on its boundary faces, NaN
- * elsewhere; the variable is named from its sub-section id (`1` pressure, `2`/`3`/`4`
- * the x/y/z velocity, `5` temperature, others `fluent:<id>`), a multi-value
- * section's values as components.
+ * elsewhere; the variable is named from its sub-section id with Fluent's own names
+ * (`1` pressure, `3` temperature, `111`/`112`/`113` the x/y/z velocity, ids without
+ * one `fluent:<id>`), a multi-value section's values as components.
  */
 MESHIOPLUSPLUS_API Mesh read_ansys(const std::string& rPath, const AnsysReadOptions& rOptions);
 

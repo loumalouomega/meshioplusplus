@@ -7398,6 +7398,9 @@
     ]
    }
   },
+  "fluent_h5": {
+   "kind": "module"
+  },
   "flux": {
    "kind": "module"
   },

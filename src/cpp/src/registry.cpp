@@ -82,6 +82,7 @@
 #include "meshioplusplus/formats/e57.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/formats/flac3d.hpp"
+#include "meshioplusplus/formats/fluent_h5.hpp"
 #include "meshioplusplus/formats/flux.hpp"
 #include "meshioplusplus/formats/freefem.hpp"
 #include "meshioplusplus/formats/gid.hpp"
@@ -919,6 +920,8 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_nastran_h5(path, opts);
              },
          .mMetadata = meshioplusplus::read_nastran_h5_metadata},
+        {.mName = "fluent_h5",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_fluent_h5(path); }},
         {.mName = "pyfr",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pyfr(path); },
          .mWrite = meshioplusplus::write_pyfr,
@@ -1122,6 +1125,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".dxf", "dxf"},
         {".14", "adcirc"},
         {".cas", "ansys"},
+        {".cas.h5", "fluent_h5"},
+        {".msh.h5", "fluent_h5"},
         {".gii", "gifti"},
         {".3mf", "3mf"},
         {".las", "las"},
@@ -1451,7 +1456,8 @@ std::string registry_unknown_format_message(const std::string& rFormat, bool For
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||
-        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr")
+        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr" ||
+        rFormat == "fluent_h5")
         return "HDF5";
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_NETCDF

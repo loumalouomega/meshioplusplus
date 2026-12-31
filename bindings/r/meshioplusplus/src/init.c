@@ -369,6 +369,7 @@ extern SEXP R_mio_mesh_cad_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEX
                                    SEXP, SEXP, SEXP);
 extern SEXP R_mio_iga_evaluate(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_brep_info(SEXP);
+extern SEXP R_mio_exodus_info(SEXP);
 extern SEXP R_mio_mdpa_info(SEXP);
 
 /* xdmf_series.c */
@@ -695,6 +696,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_mesh_cad_surface, 36),
                                               CALLDEF(R_mio_iga_evaluate, 5),
                                               CALLDEF(R_mio_brep_info, 1),
+                                              CALLDEF(R_mio_exodus_info, 1),
                                               CALLDEF(R_mio_mdpa_info, 1),
                                               CALLDEF(R_mio_exodus_series_create, 1),
                                               CALLDEF(R_mio_exodus_series_write_points_cells, 2),

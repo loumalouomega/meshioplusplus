@@ -607,3 +607,31 @@ fn deform_arap_and_cage() {
         assert_eq!((r.num_nodes_moved, r.num_outside), (8, 0));
     }
 }
+
+/// `MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES`: tests/python/meshes/exodus_vtk/Assembly-Example.g.
+#[test]
+fn exodus_side_channel_reads_and_writes_back() {
+    if !meshioplusplus::format_writable("exodus") {
+        return;
+    }
+    let path = tmp_path("info.exo");
+    meshioplusplus::write(&path, &make_tet_mesh(), Some("exodus")).unwrap();
+    let (mesh, info) = meshioplusplus::read_with_info(&path, Some("exodus"), None).unwrap();
+    let info = info.unwrap();
+    assert_eq!(info.format().unwrap(), "exodus");
+    assert!(info.exodus().unwrap().assemblies.is_empty());
+    meshioplusplus::write_with_info(&path, &mesh, Some("exodus"), Some(&info)).unwrap();
+
+    if let Ok(source) = std::env::var("MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES") {
+        let (mesh, info) = meshioplusplus::read_with_info(&source, Some("exodus"), None).unwrap();
+        let info = info.unwrap();
+        let exodus = info.exodus().unwrap();
+        assert!(!exodus.qa_records.is_empty());
+        let top = exodus.assemblies.iter().find(|a| a.name == "Top").unwrap();
+        assert_eq!((top.id, top.kind, top.members.len()), (400, 16, 3));
+        meshioplusplus::write_with_info(&path, &mesh, Some("exodus"), Some(&info)).unwrap();
+        let (_, back) = meshioplusplus::read_with_info(&path, Some("exodus"), None).unwrap();
+        assert_eq!(back.unwrap().exodus().unwrap(), exodus);
+    }
+    let _ = std::fs::remove_file(&path);
+}

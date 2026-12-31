@@ -99,6 +99,7 @@
 #include "meshioplusplus/formats/freesurfer.hpp"
 #include "meshioplusplus/formats/selafin.hpp"
 #include "meshioplusplus/formats/flac3d.hpp"
+#include "meshioplusplus/formats/fluent_h5.hpp"
 #include "meshioplusplus/formats/flux.hpp"
 #include "meshioplusplus/formats/freefem.hpp"
 #include "meshioplusplus/formats/gid.hpp"
@@ -12691,6 +12692,16 @@ finalizes.
                    }),
         py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
         py::arg("time_step") = 0);
+    m.def("fluent_h5_read",
+          guard_read("fluent_h5",
+                     [](const std::string& path, const std::string& data, bool sibling_data) {
+                         meshioplusplus::AnsysReadOptions o;
+                         o.mData = data;
+                         o.mSiblingData = sibling_data;
+                         return meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_fluent_h5(path, o); }));
+                     }),
+          py::arg("path"), py::arg("data") = "", py::arg("sibling_data") = true);
     core_def_write(m, "pyfr_write", &meshioplusplus::write_pyfr);
     m.def("pyfr_read",
           guard_read("pyfr",

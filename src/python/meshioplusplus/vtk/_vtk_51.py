@@ -97,6 +97,7 @@ def _check_mesh(info):
 
 
 def write(filename, mesh, binary=True):
+    _legacy.refuse_polyhedra(mesh)
     points = _legacy.pad_2d_to_3d(mesh, binary)
 
     if mesh.point_sets:

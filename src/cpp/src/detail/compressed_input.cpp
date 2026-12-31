@@ -321,6 +321,25 @@ std::string decompressed_name(const std::string& rPath, Compression Kind) {
     return stripped;
 }
 
+namespace {
+
+/// The file a reader looks for beside @p rName by itself, or an empty string.
+std::string cmpin_companion(const std::string& rName) {
+    const std::size_t n = rName.size();
+    return n > 4 && rName.compare(n - 4, 4, ".cas") == 0 ? rName.substr(0, n - 4) + ".dat" : "";
+}
+
+void cmpin_write_copy(const std::string& rCopy, const std::string& rBytes,
+                      const std::string& rSource) {
+    auto out = make_classic_ofstream(std::filesystem::path(rCopy), std::ios::binary);
+    out.write(rBytes.data(), static_cast<std::streamsize>(rBytes.size()));
+    out.close();
+    if (!out)
+        throw ReadError("meshio++: could not write the decompressed copy of '" + rSource + "'");
+}
+
+}  // namespace
+
 DecompressedFile::DecompressedFile(const std::string& rPath, Compression Kind) {
     if (Kind == Compression::None)
         throw ReadError("meshio++: '" + rPath + "' is not compressed");
@@ -338,14 +357,21 @@ DecompressedFile::DecompressedFile(const std::string& rPath, Compression Kind) {
         throw ReadError("meshio++: could not create a temporary directory to decompress '" + rPath +
                         "' into");
     }
-    std::error_code ec;
     mPath = (std::filesystem::path(mDir) / name).string();
-    auto out = make_classic_ofstream(std::filesystem::path(mPath), std::ios::binary);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (!out) {
-        out.close();
+    try {
+        cmpin_write_copy(mPath, bytes, rPath);
+        // Fluent compresses a case and its data file one by one: `run.cas.gz` is read
+        // with the `run.dat.gz` beside it, as `run.cas` is with `run.dat`.
+        const std::string suffix = compression_suffix(Kind);
+        const std::string data = cmpin_companion(rPath.substr(0, rPath.size() - suffix.size()));
+        std::error_code ec;
+        if (!data.empty() && !cmpin_companion(mPath).empty() && std::filesystem::is_regular_file(data + suffix, ec))
+            cmpin_write_copy(cmpin_companion(mPath),
+                             decompress_bytes(Kind, cmpin_slurp(data + suffix)), data + suffix);
+    } catch (...) {
+        std::error_code ec;
         std::filesystem::remove_all(mDir, ec);
-        throw ReadError("meshio++: could not write the decompressed copy of '" + rPath + "'");
+        throw;
     }
 }
 

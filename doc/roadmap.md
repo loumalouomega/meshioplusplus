@@ -121,13 +121,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
   - **2.3.1.2 What the structured read left open.** `BC_t` nodes are written back (a region with a `cgns:bc_type:` entry, both engines, `cgnscheck`-clean), Families are read and written as `/` region paths ([CGNS](./formats/cgns.md)), and structured-grid dimensions already travel in `field_data["meshio:structured:<block>"]` (`detail/structured_grid.hpp`).
 - **Done when.** `yf17.cgns` and `bump.cgns`-class examples read with their BC regions in both engines, and `meshioplusplus info` lists them. ([Details →](./roadmap_details/02_format_reach.md#231-cgns))
 
-#### 2.3.2 Exodus II **S**
-
-- **State today.** Global variables, set variables (`exodus:nset:`/`exodus:sset:`), `NSIDED` and `NFACED` blocks, the info and QA records (`mesh.info`, `mesh.qa_records`), and assemblies…
-- **Steps.**
-  - **2.3.2.4 Assemblies in the flat bindings.** Expose `ExodusInfo::mAssemblies` on `mio_format_info` across C, Fortran, Julia, R, Octave, Rust, and WASM (`readMetadata` included).
-- **Done when.** `ncdump -h` of a file written back lists the same assembly, global, and set variable names as the SEACAS source, `exodiff` reports no difference on round trip, and C/Rust/WASM inspect… ([Details →](./roadmap_details/02_format_reach.md#232-exodus-ii))
-
 #### 2.3.3 EnSight Gold **M**
 
 - **State today.** `ensight.cpp` / `ensight/_ensight.py`. Written and read in both engines: several parts (`ensight:part`), transient geometry with `change_coords_only`, structured `block` parts on read (annotating `field_data["meshio:structured:<block>"]` via `detail/structured_grid.hpp`; the writer still emits them unstructured), complex variables, and `measured:` / `per measured node` in ASCII, C binary, and Fortran binary.
@@ -171,12 +164,10 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
 
 #### 2.4.1 Fluent case and data **S**
 
-- **State today.** `src/cpp/src/formats/ansys.cpp` (`FluentReader`, `read_ansys`) and `ansys/_ansys.py` read the legacy ASCII `.msh`/`.cas` (sections 10, 12, 13, 2010, 3010 and so on) and attach `.dat` sections (`300`, `2300`, `3300`) as cell and face data on hand-built files only.
+- **State today.** Both engines read the legacy `.msh`/`.cas` with its `.dat` (`ansys.cpp`, `ansys/_ansys.py`) and the HDF5 `.cas.h5` with its `.dat.h5` (`fluent_h5.cpp`, `fluent_h5/_fluent_h5.py`), checked against `vtkFLUENTReader` and `vtkFLUENTCFFReader`; both rebuild the cells with `detail/fluent_case.*`. Only the mesh is written, as a legacy `.msh`.
 - **Steps.**
-  - **2.4.1.2 Legacy `.dat`: verify.** Cross-check VTK's `room.cas`/`room.dat` against `vtkFLUENTReader` and complete the Fluent sub-section ID → variable-name table (`1` pressure, `2` x-velocity, `3` y-velocity, `4` z-velocity, `5` temperature, `6` enthalpy, `101` density, `114` turbulent KE, `115` dissipation rate, …).
-  - **2.4.1.3 CFF `.cas.h5`/`.dat.h5` (`fluent_h5`).** Read `/meshes/1/nodes/coords/<id>`, `/meshes/1/faces/nodes/<id>` + `c0`/`c1` owner/neighbour topology (inverting into cells/polyhedra via a two-pass CSR helper), zone metadata under `/meshes/1/faces/zoneTopology` and `cells/zoneTopology`, and `/results/1/phase-1/{cells,faces}/<field>/1` in both engines (`MESHIOPLUSPLUS_WITH_HDF5` / `h5py`), referencing VTK's `vtkFLUENTCFFReader` (`BSD-3-Clause`) and PyFluent (`MIT`) for group schemas. Refuse overset and AMR cases by name.
   - **2.4.1.4 Writing.** Emit legacy `.cas`/`.dat` pairs in both engines; emit `.cas.h5`/`.dat.h5` once verified in Fluent (or mark `fluent_h5` in `READ_ONLY` with a 2.2 licensed-run probe until Fluent opens a written file).
-- **Done when.** VTK's `room.cas`/`room.dat` and `room.cas.h5`/`room.dat.h5` read to the exact cell counts, zone regions, and field min/max ranges `vtkFLUENTReader` and `vtkFLUENTCFFReader` report in both… ([Details →](./roadmap_details/02_format_reach.md#241-fluent-case-and-data))
+- **Done when.** A written pair of either form reads back to the same mesh, zones and variables in both engines and in VTK's reader of that form ([Details →](./roadmap_details/02_format_reach.md#241-fluent-case-and-data))
 
 #### 2.4.2 PLOT3D: verify **XS**
 
@@ -703,7 +694,7 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
-2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), Exodus assemblies in the flat bindings (2.3.2.4), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.1, 2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside the two new interchange formats: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
+2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.1, 2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside the two new interchange formats: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.

@@ -32,6 +32,7 @@ from .._files import open_file
 from .._mesh import CellBlock, Mesh
 from .._regions import Region
 from .._skin import _CELL_FACES
+from ._variables import variable_name
 
 # Cell element types (zone header field 4) with a fixed node count.
 _CELL_TYPES = {
@@ -46,6 +47,8 @@ _CELL_TYPES = {
 # lead with their node count.
 _FACE_NODES = {2: 2, 3: 3, 4: 4}
 _INTERIOR = 2  # the face-zone type of interior faces
+_REFINED = 31  # a face zone of faces refined into smaller ones
+_INACTIVE = 32  # a cell zone of cells refined into smaller ones
 
 _SECTION = re.compile(rb"\(\s*(\d+)")
 _ZONE_NAME = re.compile(rb"\(\s*(?:39|45)\s*\(\s*(\d+)\s+([^\s()]+)\s+([^\s()]+)")
@@ -85,6 +88,20 @@ class _Reader:
             self.p = len(self.d) if q < 0 else q + 1
         elif self.p < len(self.d) and self.d[self.p] == 0x29:
             self.p += 1
+
+    def skip_binary_end(self):
+        """Past the two closing brackets after a binary body, the body's and the
+        section's. A case writes ``End of Binary Section NNNN`` between them, a data
+        file before both."""
+        self.skip_ws()
+        body_closed = self.p < len(self.d) and self.d[self.p] == 0x29
+        if body_closed:
+            self.p += 1
+        self.skip_binary_trailer()
+        if not body_closed:
+            self.skip_ws()
+            if self.p < len(self.d) and self.d[self.p] == 0x29:
+                self.p += 1
 
     def header(self, base=16):
         """The ``(a b c ...)`` group after a section index, as integers (hex by
@@ -133,11 +150,7 @@ class _Reader:
             raise ReadError("Fluent: binary section runs past the end of the file")
         out = np.frombuffer(self.d, dtype=dtype, count=count, offset=self.p)
         self.p += size
-        # the body's ')' then `End of Binary Section NNNN)` or the section's ')'
-        self.skip_ws()
-        if self.p < len(self.d) and self.d[self.p] == 0x29:
-            self.p += 1
-        self.skip_binary_trailer()
+        self.skip_binary_end()
         return out
 
 
@@ -174,10 +187,7 @@ def _binary_mixed_faces(rd, count, dtype):
         row = np.frombuffer(d, dtype=dtype, count=n + 3, offset=rd.p)
         values.extend(int(v) for v in row)
         rd.p += (n + 3) * item
-    rd.skip_ws()
-    if rd.p < len(d) and d[rd.p] == 0x29:
-        rd.p += 1
-    rd.skip_binary_trailer()
+    rd.skip_binary_end()
     return values
 
 
@@ -211,15 +221,6 @@ def read(filename, data=None, sibling_data=True):  # noqa: C901
     if hasattr(mesh, "_fluent_ids"):
         del mesh._fluent_ids
     return mesh
-
-
-_DATA_NAMES = {
-    1: "pressure",
-    2: "x_velocity",
-    3: "y_velocity",
-    4: "z_velocity",
-    5: "temperature",
-}
 
 
 def _read_dat(path):
@@ -277,16 +278,25 @@ def _read_dat(path):
 def _attach_data(mesh, path):
     """``.dat`` values as cell data, by Fluent cell id on the cell zones and face id on
     the face zones' boundary faces (NaN elsewhere)."""
-    block_ids, block_volume, cell_zones = mesh._fluent_ids
+    _, _, cell_zones = mesh._fluent_ids
     fields = {}
     for sub, zone, size, first, last, values in _read_dat(path):
-        name = _DATA_NAMES.get(sub, f"fluent:{sub}")
+        name = variable_name(sub)
         f = fields.setdefault(name, {"width": size, "cell": {}, "face": {}})
-        f["width"] = size
+        if f["width"] != size:
+            raise ReadError(
+                f"Fluent: data sub-section {sub} changes its number of components"
+            )
         table = f["cell"] if zone in cell_zones else f["face"]
         rows = values.reshape(-1, size)
         for k in range(last - first + 1):
             table[first + k] = rows[k]
+    _add_fields(mesh, fields)
+
+
+def _add_fields(mesh, fields):
+    """Cell data of ``{name: {"width", "cell": {id: row}, "face": {id: row}}}``."""
+    block_ids, block_volume, _ = mesh._fluent_ids
     for name in sorted(fields):
         f = fields[name]
         blocks = []
@@ -433,16 +443,28 @@ def _read_mesh(filename):  # noqa: C901
     return mesh
 
 
-def _from_faces(points, base, dim, faces, cell_zones, names):  # noqa: C901
+def _from_faces(  # noqa: C901
+    points, base, dim, faces, cell_zones, names, tree=None, parents=(), polyhedra=()
+):
+    """The mesh of a face list. A refined face (zone type 31) stays in the file beside
+    the faces that replace it. ``tree`` names those faces per refined face: a cell keeps
+    the refined face, as Fluent draws it, unless it is one of ``polyhedra``; without a
+    tree every cell takes the smaller faces. ``parents`` are cells refined into others.
+    """
+    tree = tree or {}
     zone_of = {}
-    for zone, first, last, _, _ in cell_zones:
+    for zone, first, last, zone_type, _ in cell_zones:
+        if zone_type == _INACTIVE:
+            parents = set(parents) | set(range(first, last + 1))
+            continue
         for c in range(first, last + 1):
-            zone_of[c] = zone
+            if c not in parents:
+                zone_of[c] = zone
     if not cell_zones:
         # No cell zone declared: every referenced cell is in zone 0.
         for _, _, _, a, b, _ in faces:
             for c in (a, b):
-                if c:
+                if c and c not in parents:
                     zone_of.setdefault(c, 0)
 
     P = (
@@ -452,12 +474,20 @@ def _from_faces(points, base, dim, faces, cell_zones, names):  # noqa: C901
     )
     # Outward faces (3-D) or directed edges (2-D) per cell, in file order.
     per_cell = defaultdict(list)
-    for _, _, nodes, c0, c1, _ in faces:
+    kept = defaultdict(set)  # cell -> the small faces its refined faces stand for
+    for _, _, _, c0, c1, face_id in faces:
+        for c in (c0, c1) if face_id in tree else ():
+            if c in zone_of and c not in polyhedra:
+                kept[c].update(tree[face_id])
+    for _, bc_type, nodes, c0, c1, face_id in faces:
         f = [n - base for n in nodes]
-        if c1 in zone_of:
-            per_cell[c1].append(f)
-        if c0 in zone_of:
-            per_cell[c0].append(f[::-1])
+        refined = bc_type == _REFINED or face_id in tree
+        for c, g in ((c1, f), (c0, f[::-1])):
+            if c not in zone_of or face_id in kept.get(c, ()):
+                continue
+            if refined and c not in kept:
+                continue
+            per_cell[c].append(g)
 
     volume = {}  # (zone, type) -> list of connectivities, first-seen order
     volume_ids = {}  # (zone, type) -> the Fluent cell id of each
@@ -492,6 +522,8 @@ def _from_faces(points, base, dim, faces, cell_zones, names):  # noqa: C901
     surface_ids = {}
     for zone, bc_type, nodes, c0, c1, face_id in faces:
         if bc_type == _INTERIOR and c0 in zone_of and c1 in zone_of:
+            continue
+        if bc_type == _REFINED or face_id in tree or c0 in parents or c1 in parents:
             continue
         f = [n - base for n in nodes]
         # Outward from the domain: the normal points into c0.

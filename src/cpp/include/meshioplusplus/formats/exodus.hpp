@@ -59,8 +59,8 @@ namespace meshioplusplus {
  * every other thing a reader produces, these cannot ride on the `Mesh`. They
  * travel in this side-channel struct instead, the same shape `MedInfo` and
  * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
- * Python `Mesh` as `info`, and the flat bindings (C, Fortran, WASM) construct a
- * local and drop it, exactly as `registry.cpp` already does for `MedInfo`.
+ * Python `Mesh` as `info`, and the flat bindings keep it in their format-info
+ * handle (`mio_read_with_info`); a plain read drops it.
  *
  * This is why reading no longer throws on these variables. Every file SEACAS,
  * Cubit or Sierra writes carries `qa_records`, so treating them as an

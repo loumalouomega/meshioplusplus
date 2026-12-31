@@ -1986,7 +1986,7 @@ meshioplusplus::BrepInfo val_to_brep_info(const val& rInfo) {
     return info;
 }
 
-// --- Exodus (read-only) ------------------------------------------------
+// --- Exodus --------------------------------------------------------------
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
 
 val exodus_info_to_val(const meshioplusplus::ExodusInfo& rInfo) {
@@ -1998,7 +1998,43 @@ val exodus_info_to_val(const meshioplusplus::ExodusInfo& rInfo) {
         qa.set(js_num(k),
                string_vec_to_val({rInfo.mQaRecords[k].begin(), rInfo.mQaRecords[k].end()}));
     out.set("qaRecords", qa);
+    val assemblies = val::array();
+    for (const auto& r_assembly : rInfo.mAssemblies) {
+        val a = val::object();
+        a.set("name", r_assembly.mName);
+        a.set("id", static_cast<double>(r_assembly.mId));
+        a.set("type", r_assembly.mType);
+        a.set("members", string_vec_to_val(r_assembly.mMembers));
+        assemblies.call<void>("push", a);
+    }
+    out.set("assemblies", assemblies);
     return out;
+}
+
+meshioplusplus::ExodusInfo val_to_exodus_info(const val& rInfo) {
+    meshioplusplus::ExodusInfo info;
+    info.mInfoRecords = val_to_string_vec(rInfo["infoRecords"]);
+    const val qa = rInfo["qaRecords"];
+    const std::size_t num_qa = qa.isUndefined() || qa.isNull() ? 0 : js_size(qa["length"]);
+    for (std::size_t k = 0; k < num_qa; ++k) {
+        const std::vector<std::string> parts = val_to_string_vec(qa[js_num(k)]);
+        std::array<std::string, 4> record;
+        std::copy_n(parts.begin(), std::min(parts.size(), record.size()), record.begin());
+        info.mQaRecords.push_back(std::move(record));
+    }
+    const val assemblies = rInfo["assemblies"];
+    const std::size_t num_assemblies =
+        assemblies.isUndefined() || assemblies.isNull() ? 0 : js_size(assemblies["length"]);
+    for (std::size_t k = 0; k < num_assemblies; ++k) {
+        const val a = assemblies[js_num(k)];
+        meshioplusplus::ExodusAssembly assembly;
+        assembly.mName = a["name"].as<std::string>();
+        assembly.mId = static_cast<std::int64_t>(a["id"].as<double>());
+        assembly.mType = a["type"].as<int>();
+        assembly.mMembers = val_to_string_vec(a["members"]);
+        info.mAssemblies.push_back(std::move(assembly));
+    }
+    return info;
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_NETCDF
@@ -2094,9 +2130,7 @@ Mesh read_with_info(const std::string& rPath, const std::string& rFormat,
 /**
  * @brief Write `rMesh` to `rPath` as `rFormat`, honouring `rInfo` (a JS
  * object matching `read_with_info`'s own shape) through that format's own
- * Info-bearing writer. `exodus` has no Info-bearing writer (its info is
- * read-only) and is therefore not in `format_supports_info`'s writable
- * subset -- `write_mesh_js` never reaches this function for it.
+ * Info-bearing writer.
  * @param rEncoding write_mesh's own `{encoding}` option; only gmsh's binary
  *   flag is Info-write-aware today (`write_gmsh41`'s `binary` parameter).
  * @throws meshioplusplus::WriteError if `rFormat` has no Info-bearing writer.
@@ -2144,10 +2178,16 @@ void write_with_info(const std::string& rPath, const Mesh& rMesh, const std::str
         return;
     }
 #endif
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+    if (rFormat == "exodus") {
+        meshioplusplus::write_exodus(rPath, rMesh, val_to_exodus_info(rInfo));
+        return;
+    }
+#endif
     throw meshioplusplus::WriteError(
         "meshio++ (wasm): '" + rFormat + "' has no side-channel info writer in this build" +
         compiled_out_hint(rFormat) +
-        " (writable info formats: openfoam, mdpa, ansysinp, unv, gmsh, med, mfem)");
+        " (writable info formats: openfoam, mdpa, ansysinp, unv, gmsh, med, mfem, cad_json, exodus)");
 }
 
 }  // namespace

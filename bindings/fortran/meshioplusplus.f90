@@ -3600,6 +3600,9 @@ module meshioplusplus
     !> NURBS side-channel sections (an 'mfem' handle; see meshioplusplus.h).
     integer(c_int32_t), parameter, public :: MIO_NURBS_PATCHES = 0, MIO_NURBS_FIELDS = 1, &
                                              MIO_NURBS_TOPOLOGY = 2, MIO_NURBS_CELL_MAP = 3
+    !> Exodus side-channel sections (an 'exodus' handle; see meshioplusplus.h).
+    integer(c_int32_t), parameter, public :: MIO_EXODUS_INFO_RECORDS = 0, &
+                                             MIO_EXODUS_QA_RECORDS = 1, MIO_EXODUS_ASSEMBLIES = 2
     !> B-rep side-channel sections (a 'cad_json' handle, or 'step'/'iges' with
     !> OpenCASCADE; see meshioplusplus.h). Curve fields are 10 and up.
     integer(c_int32_t), parameter, public :: MIO_BREP_FILE = 0, MIO_BREP_BREPS = 1, &
@@ -4503,6 +4506,9 @@ module meshioplusplus
         procedure :: gmsh_tags => format_info_gmsh_tags
         procedure :: gmsh_affine => format_info_gmsh_affine
         procedure :: gmsh_pairs => format_info_gmsh_pairs
+        procedure :: exodus_count => format_info_exodus_count
+        procedure :: exodus_int => format_info_exodus_int
+        procedure :: exodus_string => format_info_exodus_string
         procedure :: nurbs_count => format_info_nurbs_count
         procedure :: nurbs_int => format_info_nurbs_int
         procedure :: nurbs_degrees => format_info_nurbs_degrees
@@ -8437,6 +8443,34 @@ module meshioplusplus
             integer(c_int32_t), intent(out) :: ndim
             integer(c_int64_t), intent(out) :: shape(*)
             integer(c_int) :: st
+        end function
+
+        function c_mio_exodus_info_count(info, section) &
+                bind(c, name="mio_exodus_info_count") result(n)
+            import :: c_ptr, c_int32_t, c_int64_t
+            type(c_ptr), value :: info
+            integer(c_int32_t), value :: section
+            integer(c_int64_t) :: n
+        end function
+
+        function c_mio_exodus_info_int(info, section, index, field, value) &
+                bind(c, name="mio_exodus_info_int") result(st)
+            import :: c_ptr, c_int, c_int32_t, c_int64_t
+            type(c_ptr), value :: info
+            integer(c_int32_t), value :: section, field
+            integer(c_int64_t), value :: index
+            integer(c_int64_t), intent(out) :: value
+            integer(c_int) :: st
+        end function
+
+        function c_mio_exodus_info_string(info, section, index, field, buf, buflen) &
+                bind(c, name="mio_exodus_info_string") result(n)
+            import :: c_ptr, c_char, c_int32_t, c_int64_t
+            type(c_ptr), value :: info
+            integer(c_int32_t), value :: section
+            integer(c_int64_t), value :: index, field, buflen
+            character(kind=c_char), dimension(*), intent(inout) :: buf
+            integer(c_int64_t) :: n
         end function
 
         function c_mio_nurbs_info_count(info, section) &
@@ -22579,6 +22613,52 @@ contains
         if (shp(1) == 0) return
         call c_f_pointer(p, vals, [shp(2), shp(1)])
         pairs = int(vals, int64) + 1
+    end function
+
+    !> Number of items in a MIO_EXODUS_* section; -1 on error (not an 'exodus'
+    !> handle).
+    integer function format_info_exodus_count(self, section)
+        class(mio_format_info), intent(in) :: self
+        integer, intent(in) :: section
+        format_info_exodus_count = int(c_mio_exodus_info_count(self%handle, int(section, c_int32_t)))
+    end function
+
+    !> Integer field `field` (0-based) of assembly `index` (1-based): its id
+    !> (0), what its members are (1: 1 element blocks, 2 node sets, 3 side
+    !> sets, 16 assemblies) or how many there are (2).
+    function format_info_exodus_int(self, section, index, field, stat, errmsg) result(v)
+        class(mio_format_info), intent(in) :: self
+        integer, intent(in) :: section, index, field
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        integer(int64) :: v
+        integer(c_int64_t) :: cv
+        cv = 0
+        call handle_status(c_mio_exodus_info_int(self%handle, int(section, c_int32_t), &
+                                                 int(index - 1, c_int64_t), int(field, c_int32_t), &
+                                                 cv), 'exodus_int', stat, errmsg)
+        v = int(cv, int64)
+    end function
+
+    !> String field `field` of item `index` (1-based); '' on error. An info
+    !> record has its text (0), a QA record name, version, date and time (0 to
+    !> 3), an assembly its name (0) and the names of its members (1 and up).
+    function format_info_exodus_string(self, section, index, field) result(text)
+        class(mio_format_info), intent(in) :: self
+        integer, intent(in) :: section, index, field
+        character(:), allocatable :: text
+        character(kind=c_char), allocatable :: buf(:)
+        integer(c_int64_t) :: n
+        text = ''
+        allocate (buf(1))
+        n = c_mio_exodus_info_string(self%handle, int(section, c_int32_t), int(index - 1, c_int64_t), &
+                                     int(field, c_int64_t), buf, 0_c_int64_t)
+        if (n <= 0) return
+        deallocate (buf)
+        allocate (buf(n + 1))
+        n = c_mio_exodus_info_string(self%handle, int(section, c_int32_t), int(index - 1, c_int64_t), &
+                                     int(field, c_int64_t), buf, n + 1)
+        text = from_c_buf(buf, int(n))
     end function
 
     !> Number of items in a MIO_NURBS_* section; -1 on error (not an 'mfem'

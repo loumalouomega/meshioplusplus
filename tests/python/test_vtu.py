@@ -759,3 +759,34 @@ def test_vtu_polyhedron_newer_minor_refused(tmp_path, engine):
     reader = _core.vtu_read if engine == "core" else _vtu.read
     with pytest.raises(meshioplusplus.ReadError, match="2.6"):
         reader(str(path))
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+@pytest.mark.parametrize("extension", ["vtu", "vtk"])
+def test_polygons_of_one_size(tmp_path, monkeypatch, engine, extension):
+    """``polygon5``, as CGNS, OpenFOAM and Fluent give it, is a VTK polygon."""
+    from meshioplusplus import _fallback
+    from meshioplusplus.vtk import _vtk_51
+    from meshioplusplus.vtu import _vtu
+
+    points = np.random.default_rng(0).random((5, 3))
+    cells = [("tetra", [[0, 1, 2, 3]]), ("polygon5", [[4, 0, 1, 2, 3]])]
+    path = tmp_path / f"a.{extension}"
+    mesh = meshioplusplus.Mesh(points, cells)
+    if engine == "core":
+        monkeypatch.setattr(_fallback, "_strict", True)
+        meshioplusplus.write(path, mesh)
+    else:
+        {"vtu": _vtu, "vtk": _vtk_51}[extension].write(path, mesh)
+    back = meshioplusplus.read(path)
+    assert [c.type for c in back.cells] == ["tetra", "polygon"]
+    np.testing.assert_array_equal(np.asarray(back.cells[1].data[0]), [4, 0, 1, 2, 3])
+
+
+def test_polyhedra_do_not_fit_a_legacy_file(tmp_path):
+    cell = np.empty(1, dtype=object)
+    cell[0] = [np.array(f) for f in ([0, 2, 1], [0, 1, 3], [1, 2, 3], [0, 3, 2])]
+    mesh = meshioplusplus.Mesh(np.eye(4, 3), [("polyhedron4", cell)])
+    with pytest.raises(meshioplusplus.WriteError, match="vtu"):
+        meshioplusplus.write(tmp_path / "a.vtk", mesh)
+    assert not (tmp_path / "a.vtk").exists()

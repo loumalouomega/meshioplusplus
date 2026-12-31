@@ -438,7 +438,7 @@ struct CapiBrepIndex {
 struct mio_format_info {
     std::string mFormat;
     std::variant<std::monostate, meshioplusplus::MdpaInfo, meshioplusplus::GmshInfo,
-                 meshioplusplus::NurbsInfo, meshioplusplus::BrepInfo>
+                 meshioplusplus::NurbsInfo, meshioplusplus::BrepInfo, meshioplusplus::ExodusInfo>
         mInfo;
     std::unique_ptr<CapiBrepIndex> mBrepIndex;
 };

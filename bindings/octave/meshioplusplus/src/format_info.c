@@ -363,6 +363,67 @@ static mxArray *O_mio_gmsh_info(const mxArray **a) {
     return mio_o_struct(2, names, values);
 }
 
+/* --- Exodus --------------------------------------------------------------- */
+
+typedef struct {
+    const mio_format_info *info;
+    int32_t section;
+    int64_t index;
+    int64_t field;
+} ofi_exodus_ctx;
+
+static int64_t ofi_exodus_get_string(void *ctx, char *buf, int64_t buflen) {
+    ofi_exodus_ctx *c = (ofi_exodus_ctx *)ctx;
+    return mio_exodus_info_string(c->info, c->section, c->index, c->field, buf, buflen);
+}
+
+static mxArray *ofi_exodus_str(const mio_format_info *info, int32_t section, int64_t i,
+                               int64_t field) {
+    ofi_exodus_ctx c = {info, section, i, field};
+    return mio_o_getstring(ofi_exodus_get_string, &c, "exodus_info");
+}
+
+static int64_t ofi_exodus_int(const mio_format_info *info, int64_t i, int32_t field) {
+    int64_t v = 0;
+    mio_o_check(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, i, field, &v), "exodus_info");
+    return v;
+}
+
+static mxArray *O_mio_exodus_info(const mxArray **a) {
+    const mio_format_info *info = ofi_info_of(a[0], 0);
+    const int64_t ni = mio_exodus_info_count(info, MIO_EXODUS_INFO_RECORDS);
+    const int64_t nq = mio_exodus_info_count(info, MIO_EXODUS_QA_RECORDS);
+    const int64_t na = mio_exodus_info_count(info, MIO_EXODUS_ASSEMBLIES);
+    if (ni < 0 || nq < 0 || na < 0) mio_o_fail("exodus_info");
+    mxArray *lines = mio_o_cellstr(ni);
+    for (int64_t i = 0; i < ni; ++i) {
+        mxSetCell(lines, (mwIndex)i, ofi_exodus_str(info, MIO_EXODUS_INFO_RECORDS, i, 0));
+    }
+    static const char *kQa[] = {"name", "version", "date", "time"};
+    mxArray *qa = mio_o_struct_array(nq, 4, kQa);
+    for (int64_t i = 0; i < nq; ++i) {
+        for (int32_t f = 0; f < 4; ++f) {
+            mxSetField(qa, (mwIndex)i, kQa[f], ofi_exodus_str(info, MIO_EXODUS_QA_RECORDS, i, f));
+        }
+    }
+    static const char *kAssembly[] = {"name", "id", "type", "members"};
+    mxArray *assemblies = mio_o_struct_array(na, 4, kAssembly);
+    for (int64_t i = 0; i < na; ++i) {
+        const int64_t nm = ofi_exodus_int(info, i, 2);
+        mxArray *members = mio_o_cellstr(nm);
+        for (int64_t k = 0; k < nm; ++k) {
+            mxSetCell(members, (mwIndex)k, ofi_exodus_str(info, MIO_EXODUS_ASSEMBLIES, i, 1 + k));
+        }
+        mxSetField(assemblies, (mwIndex)i, "name", ofi_exodus_str(info, MIO_EXODUS_ASSEMBLIES, i, 0));
+        mxSetField(assemblies, (mwIndex)i, "id", mio_o_scalar((double)ofi_exodus_int(info, i, 0)));
+        mxSetField(assemblies, (mwIndex)i, "type", mio_o_scalar((double)ofi_exodus_int(info, i, 1)));
+        mxSetField(assemblies, (mwIndex)i, "members", members);
+    }
+    const char *names[3] = {"info_records", "qa_records", "assemblies"};
+    mxArray *values[3] = {lines, qa, assemblies};
+    return mio_o_struct(3, names, values);
+}
+
 /* --- MFEM NURBS ---------------------------------------------------------- *
  *
  * The NURBS side channel of an MFEM NURBS mesh (v16.40.0), copied: per patch
@@ -1306,7 +1367,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_iga_remove_knots, 6),    MIO_O_ENTRY(mio_iga_closest_point, 3),
     MIO_O_ENTRY(mio_project_to_cad, 6),      MIO_O_ENTRY(mio_mesh_cad_surface, 36),
     MIO_O_ENTRY(mio_iga_evaluate, 5),        MIO_O_ENTRY(mio_brep_info, 1),
-    MIO_O_ENTRY(mio_mdpa_info, 1),
+    MIO_O_ENTRY(mio_mdpa_info, 1),           MIO_O_ENTRY(mio_exodus_info, 1),
 };
 
 const mio_o_entry *mio_o_table_format_info(size_t *n) {

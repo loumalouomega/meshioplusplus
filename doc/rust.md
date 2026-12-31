@@ -73,6 +73,8 @@ Holding a borrowed slice or `ArrayRef<'_>` across any `&mut self` call is a comp
 
 Every owning handle (`Mesh`, `ReadMetadata`, `FormatInfo`, `SurfaceQuery`, `XdmfSeriesWriter`, `ExodusSeriesWriter`, `Sequence`, `ProvenanceScope`) wraps its opaque C pointer and releases it automatically in `Drop`. Option structs (`ReadOptions`, `WriteOptions`, and operation option builders) are always initialized through the C API's `*_opts_init` functions so reserved ABI tails stay zeroed.
 
+`read_with_info(path, format, options)` returns the format's side channel as a `FormatInfo`, which `write_with_info` writes back. Its `exodus()` copies an Exodus file's information and QA records and its assemblies into an `ExodusInfo`; the accessors of the other formats are reached through `sys`.
+
 ## Error handling
 
 Fallible functions return `meshioplusplus::Result<T>`, where `Error` carries both the numeric `mio_status` code and the thread-local diagnostic message from `mio_last_error()` (implementing `std::fmt::Display` and `std::error::Error`):

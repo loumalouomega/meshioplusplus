@@ -46,9 +46,17 @@
 namespace meshioplusplus {
 namespace detail {
 
+/// Whether `rType` is `polygon<N>`: polygons of one size, a VTK_POLYGON like any other.
+inline bool vtk_is_sized_polygon(const std::string& rType) {
+    return rType.size() > 7 && rType.compare(0, 7, "polygon") == 0 &&
+           rType.find_first_not_of("0123456789", 7) == std::string::npos;
+}
+
 /// The VTK cell type id `rType` is written as, or none.
 inline std::optional<std::int64_t> vtk_type_for_write(const std::string& rType) {
     const auto& types = meshio_to_vtk_type();
+    if (vtk_is_sized_polygon(rType))
+        return types.at("polygon");
     if (const auto it = types.find(rType); it != types.end())
         return it->second;
     lagrange::FixedLagrange fixed;

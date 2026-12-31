@@ -71,6 +71,7 @@ src/cpp/src/formats/femap.cpp	log::warn	Femap neutral: output vectors without an
 src/cpp/src/formats/femap.cpp	log::warn	Femap neutral: skipping
 src/cpp/src/formats/femap.cpp	log::warn	Femap series: points moved after the first step; written as the first
 src/cpp/src/formats/flac3d.cpp	log::warn	FLAC3D: group '
+src/cpp/src/formats/fluent_h5.cpp	log::warn	Fluent HDF5: an overset case; the cells its overset connectivity cuts away or
 src/cpp/src/formats/frd.cpp	log::warn	CalculiX FRD has no '
 src/cpp/src/formats/frd.cpp	log::warn	CalculiX FRD holds no sets;
 src/cpp/src/formats/frd.cpp	log::warn	CalculiX FRD is nodal and has no slot for

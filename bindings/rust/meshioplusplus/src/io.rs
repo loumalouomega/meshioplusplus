@@ -213,6 +213,35 @@ pub fn format_writable(format: &str) -> bool {
         .unwrap_or(false)
 }
 
+const EXODUS_INFO_RECORDS: i32 = sys::mio_exodus_section::MIO_EXODUS_INFO_RECORDS.0 as i32;
+const EXODUS_QA_RECORDS: i32 = sys::mio_exodus_section::MIO_EXODUS_QA_RECORDS.0 as i32;
+const EXODUS_ASSEMBLIES: i32 = sys::mio_exodus_section::MIO_EXODUS_ASSEMBLIES.0 as i32;
+
+/// A named group of an Exodus file's blocks or sets ([`ExodusInfo::assemblies`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExodusAssembly {
+    /// The assembly's name.
+    pub name: String,
+    /// Its id in the file.
+    pub id: i64,
+    /// What the members are, as Exodus codes it: 1 element blocks, 2 node sets,
+    /// 3 side sets, 16 assemblies.
+    pub kind: i64,
+    /// The members' names.
+    pub members: Vec<String>,
+}
+
+/// What an Exodus file says beside its mesh, copied by [`FormatInfo::exodus`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExodusInfo {
+    /// The free-form information records.
+    pub info_records: Vec<String>,
+    /// Name, version, date and time of every code that produced the file.
+    pub qa_records: Vec<[String; 4]>,
+    /// The assemblies (Exodus 8).
+    pub assemblies: Vec<ExodusAssembly>,
+}
+
 /// Owned format side-channel handle (`*mut mio_format_info`).
 pub struct FormatInfo {
     ptr: NonNull<sys::mio_format_info>,
@@ -232,6 +261,54 @@ impl FormatInfo {
         read_c_string(|buf, len| unsafe {
             sys::mio_format_info_format(self.ptr.as_ptr(), buf, len)
         })
+    }
+
+    /// Copy an Exodus side channel: information and QA records, assemblies.
+    ///
+    /// An error when the handle comes from another format. [`write_with_info`]
+    /// writes all of it back from the handle itself.
+    pub fn exodus(&self) -> Result<ExodusInfo> {
+        let count = |section: i32| -> Result<i64> {
+            let n = unsafe { sys::mio_exodus_info_count(self.ptr.as_ptr(), section) };
+            check_nonneg(n).map(|n| n as i64)
+        };
+        let text = |section: i32, index: i64, field: i64| {
+            read_c_string(|buf, len| unsafe {
+                sys::mio_exodus_info_string(self.ptr.as_ptr(), section, index, field, buf, len)
+            })
+        };
+        let int = |index: i64, field: i32| -> Result<i64> {
+            let mut value = 0;
+            check_status(unsafe {
+                sys::mio_exodus_info_int(
+                    self.ptr.as_ptr(),
+                    EXODUS_ASSEMBLIES,
+                    index,
+                    field,
+                    &mut value,
+                )
+            })?;
+            Ok(value)
+        };
+        let mut out = ExodusInfo::default();
+        for i in 0..count(EXODUS_INFO_RECORDS)? {
+            out.info_records.push(text(EXODUS_INFO_RECORDS, i, 0)?);
+        }
+        for i in 0..count(EXODUS_QA_RECORDS)? {
+            let part = |field| text(EXODUS_QA_RECORDS, i, field);
+            out.qa_records.push([part(0)?, part(1)?, part(2)?, part(3)?]);
+        }
+        for i in 0..count(EXODUS_ASSEMBLIES)? {
+            out.assemblies.push(ExodusAssembly {
+                name: text(EXODUS_ASSEMBLIES, i, 0)?,
+                id: int(i, 0)?,
+                kind: int(i, 1)?,
+                members: (1..=int(i, 2)?)
+                    .map(|field| text(EXODUS_ASSEMBLIES, i, field))
+                    .collect::<Result<_>>()?,
+            });
+        }
+        Ok(out)
     }
 
     /// Raw pointer for interop with `meshioplusplus-sys`.

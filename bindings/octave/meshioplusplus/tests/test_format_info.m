@@ -9,6 +9,7 @@ function tests = test_format_info()
         'a Kratos CAD JSON file keeps its B-rep in the side channel', @t_cad_json_brep
         'the isogeometric layer refines a trimmed face and tests inside', @t_iga_trimmed
         'an mdpa side channel survives read_with_info / write_with_info', @t_mdpa
+        'the Exodus side channel reads and writes back', @t_exodus
         'mesh_cad_surface meshes a trimmed face and reports it', @t_mesh_cad_surface
         'format info handles display, release and reject misuse', @t_handles
     };
@@ -191,6 +192,43 @@ function t_mfem_nurbs()
     expect_error(@() mio.gmsh_info(r.info));
     mio.release(r.mesh);
     mio.format_info_release(r.info);
+end
+
+% MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES:
+% tests/python/meshes/exodus_vtk/Assembly-Example.g.
+function t_exodus()
+    if ~mio.format_writable('exodus')
+        return;
+    end
+    path = [tempname() '.exo'];
+    cleanup = onCleanup(@() delete_files({path}));
+    m = fixture();
+    mio.write(m, path);
+    mio.release(m);
+    r = mio.read_with_info(path);
+    expect_equal(mio.format_info_format(r.info), 'exodus');
+    e = mio.exodus_info(r.info);
+    expect_equal(numel(e.assemblies), 0);
+    mio.write_with_info(r.mesh, r.info, path);
+    expect_error(@() mio.gmsh_info(r.info));
+    mio.release(r.mesh);
+    mio.format_info_release(r.info);
+    source = getenv('MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES');
+    if isempty(source)
+        return;
+    end
+    r = mio.read_with_info(source);
+    e = mio.exodus_info(r.info);
+    assert(numel(e.qa_records) > 0);
+    top = e.assemblies(strcmp({e.assemblies.name}, 'Top'));
+    expect_equal([top.id, top.type, numel(top.members)], [400, 16, 3]);
+    mio.write_with_info(r.mesh, r.info, path);
+    mio.release(r.mesh);
+    mio.format_info_release(r.info);
+    back = mio.read_with_info(path);
+    assert(isequal(mio.exodus_info(back.info), e));
+    mio.release(back.mesh);
+    mio.format_info_release(back.info);
 end
 
 function t_cad_json_brep()

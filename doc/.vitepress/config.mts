@@ -492,6 +492,7 @@ export default defineConfig({
           { text: "triangle", link: "/formats/triangle" },
           { text: "ugrid", link: "/formats/ugrid" },
           { text: "ugrid_nc", link: "/formats/ugrid_nc" },
+          { text: "fluent_h5", link: "/formats/fluent_h5" },
           { text: "pyfr", link: "/formats/pyfr" },
           { text: "nek5000", link: "/formats/nek5000" },
           { text: "e57", link: "/formats/e57" },

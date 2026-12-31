@@ -154,6 +154,51 @@ program test_fortran_api
         close (unit, status='delete')
     end block
 
+    ! ---- the Exodus side channel ----------------------------------------
+    ! MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES: tests/python/meshes/exodus_vtk/Assembly-Example.g
+    block
+        type(mio_mesh) :: exodus_mesh
+        type(mio_format_info) :: info
+        character(len=1024) :: source
+        character(:), allocatable :: exodus_path
+        integer :: i, pass, unit
+
+        call get_environment_variable('MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES', source)
+        if (len_trim(source) > 0) then
+            exodus_path = prefix//'_info.exo'
+            do pass = 1, 2
+                if (pass == 1) then
+                    call exodus_mesh%read_with_info(trim(source), info, 'exodus', stat=ierr)
+                else
+                    call exodus_mesh%read_with_info(exodus_path, info, 'exodus', stat=ierr)
+                end if
+                call check(ierr == 0, 'exodus read_with_info succeeds')
+                if (ierr /= 0) exit
+                call check(info%exodus_count(MIO_EXODUS_QA_RECORDS) > 0, 'exodus qa records')
+                call check(info%exodus_string(MIO_EXODUS_QA_RECORDS, 1, 0) == 'io_shell', &
+                           'exodus qa name')
+                call check(info%exodus_count(MIO_EXODUS_INFO_RECORDS) == 2, 'exodus info records')
+                do i = 1, info%exodus_count(MIO_EXODUS_ASSEMBLIES)
+                    if (info%exodus_string(MIO_EXODUS_ASSEMBLIES, i, 0) == 'Top') exit
+                end do
+                call check(info%exodus_int(MIO_EXODUS_ASSEMBLIES, i, 0) == 400_int64, 'exodus id')
+                call check(info%exodus_int(MIO_EXODUS_ASSEMBLIES, i, 1) == 16_int64, 'exodus type')
+                call check(info%exodus_int(MIO_EXODUS_ASSEMBLIES, i, 2) == 3_int64, &
+                           'exodus member count')
+                call check(info%exodus_string(MIO_EXODUS_ASSEMBLIES, i, 1) == 'Odd', &
+                           'exodus member name')
+                if (pass == 1) then
+                    call exodus_mesh%write_with_info(exodus_path, info, 'exodus', stat=ierr)
+                    call check(ierr == 0, 'exodus write_with_info succeeds')
+                end if
+                call exodus_mesh%free()
+                call info%free()
+            end do
+            open (newunit=unit, file=exodus_path, status='old')
+            close (unit, status='delete')
+        end if
+    end block
+
     ! ---- the NURBS side channel of an MFEM NURBS mesh -------------------
     block
         type(mio_mesh) :: nurbs_mesh, back

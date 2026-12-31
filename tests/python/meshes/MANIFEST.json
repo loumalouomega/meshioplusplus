@@ -1532,6 +1532,51 @@
    "source": "meshio++ test suite"
   },
   {
+   "path": "tests/python/meshes/fluent_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.cas.gz",
+   "bytes": 92598,
+   "sha256": "79d98e9b8cb28052b84ca07a8fcec8e6b12c80d83cb95497527921ec21593c0c",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.cas.h5",
+   "bytes": 489614,
+   "sha256": "cbfbb263036462392a5d53c2d8466d65596595513417a664962d482fb9b8bc83",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.dat.gz",
+   "bytes": 255978,
+   "sha256": "58e3092fdaed1d3918ced5545d076640b545c7ec555f9fa9508d7e26cdee3ed2",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.dat.h5",
+   "bytes": 403783,
+   "sha256": "037f0fd543510cdb1b27a47f9b2a7e8fa9c6d6205661426df55c65321eefc276",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
    "path": "tests/python/meshes/flux/solids.pf3",
    "bytes": 5761,
    "sha256": "a6d96bbe1be37faf069c915fb8b2e890af8dc6c42a75f360953a24171a97edfd",

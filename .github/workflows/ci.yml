@@ -2935,6 +2935,17 @@ jobs:
           lfs: false
       - name: Initialise submodules
         uses: ./.github/actions/init-submodules
+      - name: Compute the Git LFS cache key
+        run: git lfs ls-files -l | cut -d' ' -f1 | sort > .lfs-assets-id
+      - name: Restore the Git LFS object cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-assets-id') }}
+      # test_cgns.py's own fixtures are in Git LFS; see tools/fetch-lfs.sh.
+      - name: Fetch Git LFS content
+        id: lfs
+        run: bash tools/fetch-lfs.sh
       - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
         with:
           environment-name: oracles
@@ -2954,6 +2965,7 @@ jobs:
       - name: Selafin and UGRID against MDAL
         run: MESHIOPLUSPLUS_MDAL_LIB="$CONDA_PREFIX/lib/libmdal.so" python -m pytest tests/python/test_mdal.py -v
       - name: cgnscheck on written files
+        if: steps.lfs.outputs.available != 'false'
         run: python -m pytest tests/python/test_cgns.py -k "cgnscheck or face_numbers or paraview" -v
 
   # --------------------------------------------------------------------------

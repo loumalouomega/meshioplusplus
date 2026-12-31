@@ -27,6 +27,12 @@ license: MIT
 # Will Schroeder, Bill Lorensen, redistributed under the BSD-3-Clause licence, whose text
 # sits beside them; one is compressed and one renamed, as that directory's README.md says.
 #
+# Third-party test data: tests/python/meshes/fluent_vtk/ holds a case Ansys Fluent wrote
+# and its data file, from VTK's test data (https://www.vtk.org, VTKData-9.3.0), Copyright
+# (c) 1993-2015 Ken Martin, Will Schroeder, Bill Lorensen, redistributed under the
+# BSD-3-Clause licence, whose text sits beside them; compressed, as that directory's
+# README.md says.
+#
 # Third-party test data: tests/python/meshes/pcd/*.pcd are files from the Point Cloud
 # Library's own test corpus (https://github.com/PointCloudLibrary/pcl, test/),
 # Copyright (c) 2009-2012 Willow Garage, Inc. and (c) 2012- Open Perception, Inc.,

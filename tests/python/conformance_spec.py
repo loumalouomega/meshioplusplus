@@ -2074,6 +2074,10 @@ SPEC: dict[str, dict] = {
 _GAP = "Tracked gap, roadmap §{item}: no writer yet. {why}"
 _RESULT = "{tool}'s result file; the writer is the physics-ML loop's missing half."
 READ_ONLY = {
+    "fluent_h5": _GAP.format(
+        item="2.4.1.4",
+        why="Only Fluent can tell whether a case of ours opens.",
+    ),
     "iges": (
         "Exempt, not a gap: a CAD exchange format read through "
         "OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes."

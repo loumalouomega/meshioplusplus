@@ -569,6 +569,12 @@ def write_cell_types(f, cells, binary):
             f.write(b"\n")
 
 
+def refuse_polyhedra(mesh):
+    """Raise ``WriteError`` for a mesh with polyhedra, before a file is opened."""
+    if any(c.type.startswith("polyhedron") for c in mesh.cells):
+        raise WriteError("VTK: polyhedra are not written to a .vtk file; use .vtu")
+
+
 def write_unstructured(
     f, version, mesh, points, binary, write_cells, numpy_to_vtk_dtype
 ):

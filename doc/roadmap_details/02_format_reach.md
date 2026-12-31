@@ -118,18 +118,6 @@ A CFD mesh arrives without its boundary conditions, its zone interfaces or its s
 - **Tests and fixtures.** `tests/python/test_cgns.py`, `tests/cpp/test_cgns.cpp`, `tests/cpp/test_hdf5_formats.cpp`; fixtures in `tests/python/meshes/cgns/`. The CGNS example set (`cgns.github.io` "Example files", public domain†) has multi-zone structured files with BCs: take two, with the README of step 2 of [recording a run](#awaiting-a-licensed-run).
 - **Done when.** `yf17.cgns` and `bump.cgns`-class examples read with their BC regions in both engines, and `meshioplusplus info` lists them. `cgnscheck` (CGNS's own checker†) reports no error on a file meshio++ wrote. The layout written for polyhedra is CGNS 4.x's `ElementStartOffset` form; the 3.x inline-length layout stays refused by name, as today.
 
-#### 2.3.2 Exodus II
-
-Assemblies in the flat bindings. Consumers: Cubit and Sierra, whose assemblies group blocks and sets, and ParaView's IOSS reader. **S**
-
-- **State today.** Global variables, set variables (`exodus:nset:`/`exodus:sset:`), `NSIDED` and `NFACED` blocks, the info and QA records (`mesh.info`, `mesh.qa_records`), and assemblies (`mesh.exodus_assemblies` / `ExodusInfo::mAssemblies` plus `/` region hierarchy paths) are read and written by both engines ([Exodus](../formats/exodus.md#assemblies)). The assemblies of an IOSS-written file read as `ncdump` lists them (`tests/python/meshes/exodus_vtk/Assembly-Example.g.gz`).
-- **Reuse.** Shared `detail::nc` helpers in `src/cpp/src/detail/netcdf_util.hpp` (`read_var`, `var_dims`, `read_names`, `read_att_text`, `read_ints`), `detail/region_tree.hpp`, `ExodusTimeSeriesWriter` (`exodus.hpp`), and the [polyhedron kernel](../polyhedra.md) for `NFACED`.
-- **Steps.**
-  - **2.3.2.4 Assemblies in the flat bindings.** Expose `ExodusInfo::mAssemblies` on `mio_format_info` across C, Fortran, Julia, R, Octave, Rust, and WASM (`readMetadata` included). **S**
-- **Blocker.** None. Exposing `ExodusInfo::mAssemblies` through C/Fortran/Julia/R/Octave/Rust/WASM is an additive flat-binding ABI surface.
-- **Tests and fixtures.** `tests/python/test_exodus.py`, `test_exodus_writer_parity.py`, `tests/cpp/test_netcdf_formats.cpp`.
-- **Done when.** `ncdump -h` of a file written back lists the same assembly, global, and set variable names as the SEACAS source, `exodiff` reports no difference on round trip, and C/Rust/WASM inspect assembly membership without Python.
-
 #### 2.3.3 EnSight Gold
 
 Transient geometry, structured parts on write, multiple time sets, and measured binary particles. Consumers: EnSight and ParaView reading what Fluent, STAR-CCM+, CONVERGE and OpenFOAM's `foamToEnsight` export. **M**
@@ -187,15 +175,13 @@ Items 2.4.1–2.4.9 are implemented in the tree and await upstream solver/viewer
 
 #### 2.4.1 Fluent case and data
 
-- **State today.** `src/cpp/src/formats/ansys.cpp` (`FluentReader`, `read_ansys`) and `ansys/_ansys.py` read the legacy ASCII `.msh`/`.cas` (sections 10, 12, 13, 2010, 3010 and so on) and attach `.dat` sections (`300`, `2300`, `3300`) as cell and face data on hand-built files only. No `.cas.h5`/`.dat.h5` (CFF) reader or writer exists, and no real Fluent-written `.dat` has been read.
-- **Why.** The `.msh` mesh is read ([`ansys`](../formats/ansys.md)), and legacy `.dat` sections (`300`/`2300`/`3300`) attach as cell/face data on hand-built files, while Fluent 2020+ defaults to HDF5 Common Fluids Format (`.cas.h5`/`.dat.h5`). Consumer: Fluent → ParaView, OpenFOAM or a physics-ML training set.
-- **Reuse.** `ansys.cpp`: `struct FluentReader` (line 136), `read_ansys` (lines 438 and 442), `fluent_hex` (287), `fluent_face_rows` (328); twin `ansys/_ansys.py` (`_Reader`, line 54); `detail/hdf5_util.hpp` and `detail/side_of_tagging.hpp` (`attach_side_of`) for boundary-face solution fields.
-- **Blocker.** 2.4.1.2 and 2.4.1.3 need VTK's `Testing/Data` `room.cas`/`room.dat` and `room.cas.h5`/`room.dat.h5` (`BSD-3-Clause`) plus `vtkFLUENTReader`/`vtkFLUENTCFFReader` field-range checks; 2.4.1.4 CFF `.cas.h5` writing requires licensed Ansys Fluent to validate written HDF5 attribute conventions.
+- **State today.** Both engines read the legacy `.msh`/`.cas` with its `.dat` (`ansys.cpp`, `ansys/_ansys.py`) and the HDF5 `.cas.h5` with its `.dat.h5` (`fluent_h5.cpp`, `fluent_h5/_fluent_h5.py`), checked against `vtkFLUENTReader` and `vtkFLUENTCFFReader`; both rebuild the cells with `detail/fluent_case.*`. Only the mesh is written, as a legacy `.msh`.
+- **Why.** Consumer: OpenFOAM, SU2 or a physics-ML prediction → Fluent as an initial solution, and Fluent → ParaView or a training set, which reads already.
+- **Reuse.** `write_ansys` (the faces, their two cells and the zones), `detail/fluent_variables.hpp` (names to sub-section ids), `flh5_names` (names to `SV_*`), `detail/hdf5_util.hpp`.
+- **Blocker.** VTK's readers check the layout; whether Fluent opens a `.cas.h5` of ours needs a licensed run.
 - **Steps.**
-  - **2.4.1.2 Legacy `.dat`: verify.** Cross-check VTK's `room.cas`/`room.dat` against `vtkFLUENTReader` and complete the Fluent sub-section ID → variable-name table (`1` pressure, `2` x-velocity, `3` y-velocity, `4` z-velocity, `5` temperature, `6` enthalpy, `101` density, `114` turbulent KE, `115` dissipation rate, …). **S**
-  - **2.4.1.3 CFF `.cas.h5`/`.dat.h5` (`fluent_h5`).** Read `/meshes/1/nodes/coords/<id>`, `/meshes/1/faces/nodes/<id>` + `c0`/`c1` owner/neighbour topology (inverting into cells/polyhedra via a two-pass CSR helper), zone metadata under `/meshes/1/faces/zoneTopology` and `cells/zoneTopology`, and `/results/1/phase-1/{cells,faces}/<field>/1` in both engines (`MESHIOPLUSPLUS_WITH_HDF5` / `h5py`), referencing VTK's `vtkFLUENTCFFReader` (`BSD-3-Clause`) and PyFluent (`MIT`) for group schemas. VTK's [module page](https://docs.vtk.org/en/latest/modules/vtk-modules/IO/FLUENTCFF/README.html) calls CFF "the default format in the latest Fluent version" and says Ansys "no longer uses the legacy binary or ASCII formats". Its [reader](https://vtk.org/doc/nightly/html/classvtkFLUENTCFFReader.html) lacks overset, AMR tree and interface support, so refuse overset and AMR cases by name. Compare field shapes with `h5py` as well as with VTK: in a [forum report](https://discourse.vtk.org/t/incorrect-cell-data-shapes-when-reading-cas-h5-with-vtkfluentcffreader/16153), on a file Ansys support found valid, that reader returns arrays shorter than the block's cell count. A field may therefore cover only some zones, so place its rows by zone and fill the others with NaN. **M**, **P2**
   - **2.4.1.4 Writing.** Emit legacy `.cas`/`.dat` pairs in both engines; emit `.cas.h5`/`.dat.h5` once verified in Fluent (or mark `fluent_h5` in `READ_ONLY` with a 2.2 licensed-run probe until Fluent opens a written file). **M**
-- **Done when.** VTK's `room.cas`/`room.dat` and `room.cas.h5`/`room.dat.h5` read to the exact cell counts, zone regions, and field min/max ranges `vtkFLUENTReader` and `vtkFLUENTCFFReader` report in both engines (`MESHIOPLUSPLUS_STRICT_CORE=1`).
+- **Done when.** A written pair of either form reads back to the same mesh, zones and variables in both engines and in VTK's reader of that form, and Fluent opens it or [2.2](#awaiting-a-licensed-run) holds the probe.
 
 #### 2.4.2 PLOT3D: verify
 

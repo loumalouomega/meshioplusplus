@@ -56,6 +56,7 @@
 #include "meshioplusplus/meshioplusplus.h"
 
 #include "meshioplusplus/formats/cad_json.hpp"
+#include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/operations/primitives.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/providers.hpp"
@@ -1721,6 +1722,68 @@ TEST(CApi, GmshPeriodicSideChannel) {
         }
     EXPECT_EQ(mio_gmsh_info_count(nullptr, MIO_GMSH_PERIODIC), -1);
 }
+
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+TEST(CApi, ExodusSideChannel) {
+    meshioplusplus::Mesh source = mt::tet_mesh();
+    const std::size_t cells = source.Cells(0).NumCells();
+    meshioplusplus::NDArray entries(meshioplusplus::DType::Int64, {cells});
+    for (std::size_t c = 0; c < cells; ++c)
+        entries.As<std::int64_t>()[c] = static_cast<std::int64_t>(c);
+    source.AddRegion(meshioplusplus::Region("solid", meshioplusplus::RegionKind::Cell, 3, 10,
+                                            std::move(entries)));
+    meshioplusplus::ExodusInfo written;
+    written.mInfoRecords = {"made by a test"};
+    written.mQaRecords = {{"code", "1.0", "2026/12/31", "10:00:00"}};
+    written.mAssemblies = {{"all", 100, 1, {"solid"}}, {"top", 200, 16, {"all"}}};
+    const auto path = mt::temp_path(".exo");
+    meshioplusplus::write_exodus(path, source, written);
+    const auto text = [](const mio_format_info* pInfo, int32_t Section, int64_t Index,
+                         int64_t Field) {
+        std::string out(static_cast<std::size_t>(
+                            mio_exodus_info_string(pInfo, Section, Index, Field, nullptr, 0)),
+                        '\0');
+        mio_exodus_info_string(pInfo, Section, Index, Field, out.data(),
+                               static_cast<int64_t>(out.size()) + 1);
+        return out;
+    };
+    const auto output = mt::temp_path(".exo");
+    for (const std::string& file : {path, output}) {
+        mio_format_info* info = nullptr;
+        mio_mesh* mesh = mio_read_with_info(file.c_str(), "exodus", nullptr, &info);
+        ASSERT_NE(mesh, nullptr) << mio_last_error();
+        ASSERT_NE(info, nullptr);
+        EXPECT_EQ(mio_exodus_info_count(info, MIO_EXODUS_INFO_RECORDS), 1);
+        EXPECT_EQ(text(info, MIO_EXODUS_INFO_RECORDS, 0, 0), "made by a test");
+        ASSERT_EQ(mio_exodus_info_count(info, MIO_EXODUS_QA_RECORDS), 1);
+        EXPECT_EQ(text(info, MIO_EXODUS_QA_RECORDS, 0, 3), "10:00:00");
+        ASSERT_EQ(mio_exodus_info_count(info, MIO_EXODUS_ASSEMBLIES), 2);
+        int64_t value = 0;
+        ASSERT_EQ(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, 1, 0, &value), MIO_OK);
+        EXPECT_EQ(value, 200);
+        ASSERT_EQ(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, 1, 1, &value), MIO_OK);
+        EXPECT_EQ(value, 16);
+        ASSERT_EQ(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, 0, 2, &value), MIO_OK);
+        EXPECT_EQ(value, 1);
+        EXPECT_EQ(text(info, MIO_EXODUS_ASSEMBLIES, 0, 0), "all");
+        EXPECT_EQ(text(info, MIO_EXODUS_ASSEMBLIES, 0, 1), "solid");
+        EXPECT_EQ(text(info, MIO_EXODUS_ASSEMBLIES, 1, 1), "all");
+        EXPECT_EQ(mio_exodus_info_string(info, MIO_EXODUS_ASSEMBLIES, 1, 2, nullptr, 0), -1);
+        EXPECT_EQ(mio_exodus_info_string(info, MIO_EXODUS_ASSEMBLIES, 2, 0, nullptr, 0), -1);
+        EXPECT_NE(mio_exodus_info_int(info, MIO_EXODUS_QA_RECORDS, 0, 0, &value), MIO_OK);
+        EXPECT_EQ(mio_exodus_info_count(info, 99), -1);
+        EXPECT_EQ(mio_gmsh_info_count(info, MIO_GMSH_PERIODIC), -1);  // not a gmsh handle
+        if (file == path)
+            ASSERT_EQ(mio_write_with_info(output.c_str(), mesh, "exodus", info), MIO_OK)
+                << mio_last_error();
+        mio_mesh_free(mesh);
+        mio_format_info_free(info);
+    }
+    std::remove(path.c_str());
+    std::remove(output.c_str());
+    EXPECT_EQ(mio_exodus_info_count(nullptr, MIO_EXODUS_ASSEMBLIES), -1);
+}
+#endif
 
 TEST(CApi, NurbsSideChannel) {
     // A quarter annulus, one NURBS patch of degrees (2, 1) (MFEM global form).

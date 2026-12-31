@@ -653,7 +653,7 @@ typedef struct mio_format_info mio_format_info;
  * Read a mesh, keeping what it cannot hold in `*info`.
  *
  * Formats with a side channel (currently "mdpa", "gmsh", "mfem" and "cad_json", plus
- * "step" and "iges" in a build with OpenCASCADE) read through their
+ * "exodus" in a build with netCDF, and "step" and "iges" in one with OpenCASCADE) read through their
  * full reader and set `*info` to a new handle; every other format reads exactly as
  * mio_read_ex() and sets `*info` to NULL. `opts` may be NULL (the defaults).
  * @return the mesh, or NULL on failure (`*info` is then NULL too).
@@ -733,6 +733,33 @@ MIO_API int64_t mio_gmsh_info_count(const mio_format_info* info, int32_t section
 MIO_API mio_status mio_gmsh_info_array(const mio_format_info* info, int32_t section, int64_t index,
                                        int32_t field, const void** data, mio_dtype* dtype,
                                        int32_t* ndim, int64_t* shape);
+
+/** Exodus side-channel sections (an "exodus" handle, v24.0.0): what an Exodus II
+ * file says beside its mesh (`ExodusInfo`, exodus.hpp).
+ *  - INFO_RECORDS: one item per `info_records` line. string field 0 = its text.
+ *  - QA_RECORDS: one item per producing code. string field 0 = its name, 1 =
+ *    version, 2 = date, 3 = time.
+ *  - ASSEMBLIES: one item per assembly (Exodus 8). int field 0 = id, 1 = what
+ *    the members are (1 element blocks, 2 node sets, 3 side sets, 16
+ *    assemblies), 2 = number of members; string field 0 = name, 1 + k = the
+ *    name of member k (0-based).
+ * mio_write_with_info() writes all three back. Mesh operations do not remap the
+ * side channel: a member the written mesh lacks is dropped with a warning. */
+typedef enum mio_exodus_section {
+    MIO_EXODUS_INFO_RECORDS = 0,
+    MIO_EXODUS_QA_RECORDS = 1,
+    MIO_EXODUS_ASSEMBLIES = 2
+} mio_exodus_section;
+
+/** Number of items, or -1 on an invalid handle/section. */
+MIO_API int64_t mio_exodus_info_count(const mio_format_info* info, int32_t section);
+/** Integer field `field` of item `index` into `*value`. */
+MIO_API mio_status mio_exodus_info_int(const mio_format_info* info, int32_t section, int64_t index,
+                                       int32_t field, int64_t* value);
+/** Copy string field `field` of item `index` into `buf`.
+ *  @return the required length excluding the NUL, or -1 on error. */
+MIO_API int64_t mio_exodus_info_string(const mio_format_info* info, int32_t section, int64_t index,
+                                       int64_t field, char* buf, int64_t buflen);
 
 /** NURBS side-channel sections (an "mfem" handle, v16.40.0): the patches an
  * `MFEM NURBS mesh` was sampled from (`NurbsInfo`, nurbs.hpp). Every index is

@@ -1813,7 +1813,7 @@ mio_write_graph <- function(mesh, path, kind = "node", format = NULL) {
 #'   source cell.
 #' @param record_ids Attach `crop:`/`partition:` original-id arrays.
 #' @param linearize Emit corner nodes only (triangle/quad output).
-#' @param matrix A 4x4 affine matrix; point `p` maps to `M %*% c(p, 1)`.
+#' @param matrix A 4x4 affine matrix; point `p` maps to `M \%*\% c(p, 1)`.
 #' @param rotate_vector_data Also rotate vector (trailing dim 3) and tensor
 #'   (trailing dim 9) point data by the transform's 3x3 linear block.
 #' @param weld Fuse coincident points within `atol`.
@@ -5911,6 +5911,20 @@ mio_project_to_cad <- function(mesh, info, face_array = "cad:face", edge_array =
 #'   `extra`.
 #' @export
 mio_brep_info <- function(info) .Call(R_mio_brep_info, info)
+
+#' Copy an Exodus side channel
+#'
+#' What an Exodus file says beside its mesh, copied into plain R values:
+#' `info_records` (a character vector), `qa_records` (a list with one
+#' `c(name, version, date, time)` per producing code) and `assemblies` (a list
+#' of `name`, `id`, `type` and `members`). `type` says what the members are, as
+#' Exodus codes it: 1 element blocks, 2 node sets, 3 side sets, 16 assemblies;
+#' `members` holds their names. `mio_write_with_info()` writes all three back
+#' from the handle itself.
+#' @param info A format-info handle from `mio_read_with_info()` of an Exodus file.
+#' @return A list with `info_records`, `qa_records` and `assemblies`.
+#' @export
+mio_exodus_info <- function(info) .Call(R_mio_exodus_info, info)
 
 #' @rdname mio_read_with_info
 #' @export

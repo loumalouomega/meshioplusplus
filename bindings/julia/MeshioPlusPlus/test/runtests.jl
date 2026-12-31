@@ -1897,6 +1897,34 @@ end
     end
 end
 
+# MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES: tests/python/meshes/exodus_vtk/Assembly-Example.g.
+@testset "Exodus side channel" begin
+    format_writable("exodus") && mktempdir() do dir
+        path = joinpath(dir, "info.exo")
+        m = fixture()
+        mio.write(m, path)
+        mesh, info = read_with_info(path)
+        @test format_name(info) == "exodus"
+        @test isempty(exodus_info(info).assemblies)
+        write_with_info(mesh, info, path)
+        @test_throws MeshioError gmsh_info(info)
+        close(mesh); close(info); close(m)
+        source = get(ENV, "MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES", "")
+        if !isempty(source)
+            mesh, info = read_with_info(source)
+            e = exodus_info(info)
+            @test !isempty(e.qa_records)
+            top = only(filter(a -> a.name == "Top", e.assemblies))
+            @test (top.id, top.type, length(top.members)) == (400, 16, 3)
+            write_with_info(mesh, info, path)
+            close(mesh); close(info)
+            mesh, info = read_with_info(path)
+            @test exodus_info(info) == e
+            close(mesh); close(info)
+        end
+    end
+end
+
 @testset "transient Exodus series" begin
     mktempdir() do dir
         path = joinpath(dir, "series.e")

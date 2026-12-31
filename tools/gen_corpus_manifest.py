@@ -139,6 +139,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "tests/python/meshes/exodus_vtk/README.md",
         "third_party": True,
     },
+    "tests/python/meshes/fluent_vtk": {
+        "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/fluent_vtk/README.md",
+        "third_party": True,
+    },
     "tests/python/meshes/febio": {
         "producer": "FEBio / meshio++ test fixtures",
         "licence": "MIT",

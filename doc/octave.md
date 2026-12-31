@@ -149,6 +149,7 @@ These follow the R binding exactly, apart from the layout rules above:
 - `mio.regions(m)` returns an `n x 1` struct array with the fields `name`, `kind`, `dim`, `tag` and `entries`.
 - `mio.add_region`, `mio.edit_regions`, `mio.remove_region` and `mio.match_periodic_nodes` edit and pair regions. See [regions](./regions.md).
 - `mio.read(path, 'arrays', {...}, 'points_only', true, 'time_step', k, 'piece', p)` and `mio.read_metadata(path)` do [selective reads](./selective_read.md).
+- `mio.exodus_info(info)` copies the records and assemblies of an Exodus file read with `mio.read_with_info`, as struct arrays (`qa_records` with `name`, `version`, `date` and `time`; `assemblies` with `name`, `id`, `type` and `members`).
 - `mio.xdmf_series`, `mio.exodus_series` and `mio.sequence` return handle objects whose `_write_*`, `_flush`, `_finalize`, `_step` and similar functions mirror R's. See [XDMF time series](./xdmf_time_series.md), [Exodus](./formats/exodus.md#stateful-series-writing) and [sequences](./sequences.md).
 - Pipeline reports (`mio.pipeline_run_json_report`, ...) return the JSON text as a char row vector, which `jsondecode` parses.
 

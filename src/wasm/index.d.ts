@@ -1636,12 +1636,23 @@ export interface MfemInfo {
   boundaryCellPatch: BigInt64Array | number[];
 }
 
-/** Exodus's side channel: info/QA records. Read-only -- there is no Info-bearing Exodus writer. */
+/** One Exodus assembly: a named group of blocks, sets or other assemblies. */
+export interface ExodusAssembly {
+  name: string;
+  id: number;
+  /** What the members are: 1 element blocks, 2 node sets, 3 side sets, 16 assemblies. */
+  type: number;
+  /** The members' names (region names, or an assembly's). */
+  members: string[];
+}
+
+/** Exodus's side channel: info and QA records, assemblies. */
 export interface ExodusInfo {
   format: 'exodus';
   infoRecords: string[];
   /** One `[code name, version, date, time]` per producing code. */
   qaRecords: string[][];
+  assemblies: ExodusAssembly[];
 }
 
 /**
@@ -1876,8 +1887,8 @@ export interface MeshWriteOptions {
  * `writeMesh`'s own options: `MeshWriteOptions` plus `info`, a format's
  * side-channel metadata to write (see {@link MeshInfo}) -- wins over a
  * `mesh.info` whose own `format` matches this write's. Given for a format
- * with no side-channel writer (openfoam/mdpa/ansysinp/unv/gmsh/med are the
- * writable ones; exodus is read-only) throws naming it.
+ * with no side-channel writer (openfoam/mdpa/ansysinp/unv/gmsh/med/mfem/
+ * cad_json/exodus are the writable ones) throws naming it.
  */
 export interface MeshWriteOptionsWithInfo extends MeshWriteOptions {
   info?: MeshInfo;

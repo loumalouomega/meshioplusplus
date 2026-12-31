@@ -136,6 +136,15 @@ def decompressed(path, suffix: str):
     with tempfile.TemporaryDirectory(prefix="meshioplusplus-") as tmp:
         inner = Path(tmp) / name
         inner.write_bytes(data)
+        # Fluent compresses a case and its data file one by one: `run.cas.gz` is
+        # read with the `run.dat.gz` beside it, as `run.cas` is with `run.dat`.
+        stem = os.fspath(path)[: -len(suffix)]
+        if stem.endswith(".cas") and name.endswith(".cas"):
+            beside = Path(stem[:-4] + ".dat" + os.fspath(path)[-len(suffix) :])
+            if beside.is_file():
+                inner.with_suffix(".dat").write_bytes(
+                    decompress(suffix, beside.read_bytes())
+                )
         yield inner
 
 

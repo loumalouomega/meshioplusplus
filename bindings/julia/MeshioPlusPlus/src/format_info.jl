@@ -18,6 +18,9 @@ const MIO_NURBS_PATCHES = Int32(0)
 const MIO_NURBS_FIELDS = Int32(1)
 const MIO_NURBS_TOPOLOGY = Int32(2)
 const MIO_NURBS_CELL_MAP = Int32(3)
+const MIO_EXODUS_INFO_RECORDS = Int32(0)
+const MIO_EXODUS_QA_RECORDS = Int32(1)
+const MIO_EXODUS_ASSEMBLIES = Int32(2)
 const MIO_BREP_FILE = Int32(0)
 const MIO_BREP_BREPS = Int32(1)
 const MIO_BREP_PATCHES = Int32(2)
@@ -34,8 +37,9 @@ const MIO_BREP_REFS = Int32(8)
 A format's side channel, returned by [`read_with_info`](@ref). Released by a
 finalizer; [`close`](@ref) does it deterministically and is idempotent. Inspect
 an MDPA one with [`mdpa_info`](@ref), a Gmsh one with [`gmsh_info`](@ref), an
-MFEM NURBS one with [`nurbs_info`](@ref), or a B-rep one (Kratos CAD JSON, STEP,
-IGES) with [`brep_info`](@ref).
+MFEM NURBS one with [`nurbs_info`](@ref), an Exodus one with
+[`exodus_info`](@ref), or a B-rep one (Kratos CAD JSON, STEP, IGES) with
+[`brep_info`](@ref).
 """
 mutable struct FormatInfo
     ptr::Ptr{Cvoid}
@@ -179,6 +183,42 @@ function gmsh_info(info::FormatInfo)
                 affine=a(MIO_GMSH_PERIODIC, i, 1),
                 node_pairs=a(MIO_GMSH_PERIODIC, i, 2) .+ 1)
                for i in 0:n(MIO_GMSH_PERIODIC)-1])
+end
+
+"""
+    exodus_info(info) -> NamedTuple
+
+Copy of an Exodus side channel (v24.0.0): `info_records` (strings), `qa_records`
+(`(name, version, date, time)` per producing code) and `assemblies` `(name, id,
+type, members)`. `type` says what the members are, as Exodus codes it: 1 element
+blocks, 2 node sets, 3 side sets, 16 assemblies; `members` holds their names.
+[`write_with_info`](@ref) writes all three back from the handle.
+"""
+function exodus_info(info::FormatInfo)
+    h = _handle(info)
+    format_name(info) == "exodus" ||
+        throw(MeshioError(MIO_ERR_INVALID_ARG, "not an exodus side channel"))
+    n(section) = Int(_check_count(ccall(_sym(:mio_exodus_info_count), Int64,
+                                       (Ptr{Cvoid}, Int32), h, section), "exodus count"))
+    function ival(i, field)
+        v = Ref{Int64}(0)
+        _check(ccall(_sym(:mio_exodus_info_int), Cint,
+                     (Ptr{Cvoid}, Int32, Int64, Int32, Ptr{Int64}),
+                     h, MIO_EXODUS_ASSEMBLIES, Int64(i), Int32(field), v))
+        v[]
+    end
+    str(section, i, field) = _getstring((buf, len) -> ccall(_sym(:mio_exodus_info_string), Int64,
+                                                            (Ptr{Cvoid}, Int32, Int64, Int64,
+                                                             Ptr{UInt8}, Int64),
+                                                            h, section, Int64(i), Int64(field),
+                                                            buf, len))
+    (info_records=[str(MIO_EXODUS_INFO_RECORDS, i, 0) for i in 0:n(MIO_EXODUS_INFO_RECORDS)-1],
+     qa_records=[(name=str(MIO_EXODUS_QA_RECORDS, i, 0), version=str(MIO_EXODUS_QA_RECORDS, i, 1),
+                  date=str(MIO_EXODUS_QA_RECORDS, i, 2), time=str(MIO_EXODUS_QA_RECORDS, i, 3))
+                 for i in 0:n(MIO_EXODUS_QA_RECORDS)-1],
+     assemblies=[(name=str(MIO_EXODUS_ASSEMBLIES, i, 0), id=ival(i, 0), type=Int(ival(i, 1)),
+                  members=[str(MIO_EXODUS_ASSEMBLIES, i, 1 + k) for k in 0:Int(ival(i, 2))-1])
+                 for i in 0:n(MIO_EXODUS_ASSEMBLIES)-1])
 end
 
 """

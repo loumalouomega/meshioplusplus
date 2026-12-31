@@ -65,8 +65,20 @@ vtk_to_meshio_type = {
     80: "VTK_BEZIER_WEDGE",
     81: "VTK_BEZIER_PYRAMID",
 }
+
+
+class _VtkTypes(dict):
+    """``{meshio++ type: VTK id}``; ``polygon5`` and the like, polygons of one size,
+    are ``VTK_POLYGON`` without an entry of their own."""
+
+    def __missing__(self, key):
+        if key.startswith("polygon") and key[7:].isdigit():
+            return self["polygon"]
+        raise KeyError(key)
+
+
 # The later of two ids wins: a quad is written as VTK_QUAD, not as VTK_PIXEL.
-meshio_to_vtk_type = {v: k for k, v in vtk_to_meshio_type.items()}
+meshio_to_vtk_type = _VtkTypes({v: k for k, v in vtk_to_meshio_type.items()})
 
 #: The fixed-order types VTK has no id of its own for (``triangle10``,
 #: ``quad16``, ``tetra20``, ``wedge40``, ``hexahedron64``, ... ) -> ``(VTK

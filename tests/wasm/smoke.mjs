@@ -459,6 +459,26 @@ step('exodus SPHERE elements and per-element attributes round-trip', () => {
     assert.deepEqual(Array.from(radius[0]), [0.5, 0.25, 0.125]);
 });
 
+step('exodus keeps its records and assemblies through {info}', () => {
+    const quads = {
+        points: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 2, 0, 0, 2, 1, 0],
+        dim: 3,
+        cells: [{ type: 'quad', data: [0, 1, 2, 3, 1, 4, 5, 2], nodesPerCell: 4 }],
+        regions: [{ name: 'plate', kind: 'cell', dim: 2, tag: 7, entries: [0, 1] }],
+    };
+    const info = {
+        format: 'exodus',
+        infoRecords: ['made by the smoke test'],
+        qaRecords: [['smoke', '1.0', '2026/12/31', '10:00:00']],
+        assemblies: [{ name: 'all', id: 100, type: 1, members: ['plate'] }],
+    };
+    m.writeMesh('/info.exo', quads, 'exodus', { info });
+    const back = m.readMeshSelective('/info.exo', { format: 'exodus', info: true });
+    assert.deepEqual(back.info, info);
+    m.writeMesh('/info2.exo', back, 'exodus');
+    assert.deepEqual(m.readMeshSelective('/info2.exo', { format: 'exodus', info: true }).info, info);
+});
+
 step('an ASCII read still works after netCDF/HDF5 has run (stack-size guard)', () => {
     // Regression guard for a silent, global corruption, not a niceties check.
     // HDF5's and netCDF-4's frames overran Emscripten's default 64 KiB stack,

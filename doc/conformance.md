@@ -201,5 +201,6 @@ Every registered format is meant to read and write, in both engines ([roadmap de
 | Format | Missing | Why, and the item that closes it |
 |---|---|---|
 | <span id="ansys-rst-cyclic">`ansys_rst_cyclic`</span> | writer | Exempt, not a gap: not a file of its own but the full rotor that a static cyclic-symmetry `.rst` expands to, read from `ansys_rst`'s file. Its write side is `ansys_rst`'s cyclic option (roadmap non-goals: every format reads and writes). |
+| <span id="fluent-h5">`fluent_h5`</span> | writer | Tracked gap, roadmap §2.4.1.4: no writer yet. Only Fluent can tell whether a case of ours opens. |
 | <span id="iges">`iges`</span> | writer | Exempt, not a gap: a CAD exchange format read through OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes. |
 | <span id="openscad">`openscad`</span> | writer | Exempt, not a gap: an OpenSCAD script/CSG input CAD format read through OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes. |

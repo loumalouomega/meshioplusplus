@@ -38,6 +38,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`febio`](./formats/febio.md) | `.feb` | ✓ | ✓ | — | [7/8 cells · data PC · regions CPS](./conformance.md#febio) |
 | [`femap`](./formats/femap.md) | `.neu` | ✓ | ✓ | — | [8/8 cells · data PC · regions CP](./conformance.md#femap) |
 | [`flac3d`](./formats/flac3d.md) | `.f3grid` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#flac3d) |
+| [`fluent_h5`](./formats/fluent_h5.md) | `.cas.h5`, `.msh.h5` | ✓ (an HDF5 Fluent case with its `.dat.h5` data) | — | HDF5 (core), `h5py` (Python) | [read-only](./conformance.md#fluent-h5) |
 | [`flux`](./formats/flux.md) | `.pf3` | ✓ | ✓ | — | [8/8 cells · no data](./conformance.md#flux) |
 | [`frd`](./formats/frd.md) | `.frd` | ✓ | ✓ | — | [6/8 cells · data P](./conformance.md#frd) |
 | [`freefem`](./formats/freefem.md) | `.msh` | ✓ | ✓ | — | [2/8 cells · no data](./conformance.md#freefem) |
@@ -251,6 +252,8 @@ A codec the build lacks raises `ReadError` naming the option to enable, and corr
 - **A compound extension a format registers itself** is that format's own: Netgen's `.vol.gz`, libMesh's `.xda.gz`/`.xdr.bz2` and PERMAS's `.dato.gz`/`.post.gz` keep reading through their readers, which decompress them as they always did.
 - **A multi-file format** (`tetgen`, `triangle`, `ensight`, `gid`, `elmer`, `pvd`, `pvtu`, `pvtp`, `vtx`, `openfoam`, and Python's `pmsh`, `zarr` and `usd`) is refused by name (an OpenFOAM case compressed file by file, `writeCompression on`, is read by the format itself: [compressed cases](./formats/openfoam.md#compressed-cases)): its data lives in files beside the one compressed, which the decompressed copy does not have. A single-file format that references a sibling file (an XDMF file whose heavy data is an `.h5` beside it) fails the same way when that file is read.
 - **A zip with several files**, or none, is refused, naming the count.
+
+A Fluent case and its data are compressed one by one, and `run.cas.gz` is read with the `run.dat.gz` beside it.
 
 `read_metadata` reads compressed files the same way; the C API's `mio_read`, the CLIs' `convert`, `info` and every other verb that reads go through the native registry, so `meshioplusplus convert cube.msh.gz cube.vtu` works in both. Buffers are not decompressed: `read(buffer, file_format=...)` reads the bytes it is given.
 
