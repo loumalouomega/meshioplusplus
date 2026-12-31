@@ -1035,7 +1035,6 @@ def roadmap_map():
             [
                 ("2.3.3 EnSight particles", "M"),
                 ("2.3.7 VTK structured", "S"),
-                ("2.3.9 glTF codecs", "M"),
             ],
             [],
         ),

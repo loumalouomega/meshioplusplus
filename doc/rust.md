@@ -141,6 +141,8 @@ let options = ops::TileOptions { scale: 0.001, arrays: &["pressure"], ..Default:
 let (report, warnings) = ops::tile(&mesh, "wing_tiles", &options)?;
 ```
 
+`compression: ops::GltfCompression::Meshopt` compresses the tiles.
+
 ## Reconstruction, deformation and UV methods
 
 [As-rigid-as-possible deformation](/deform_arap), [cage deformation](/deform_cage), the screened Poisson and ball-pivoting methods of [surface reconstruction](/reconstruct_surface) and the `slim` and `skyline` options of [UV parameterization](/parameterize); each page has the options and the report.

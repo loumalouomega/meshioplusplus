@@ -49,6 +49,7 @@ from .._mesh import Mesh, topological_dimension
 from .._normals import vertex_normal_groups
 from .._regions import block_bases
 from .._skin import _extract_skin_py, _has_skinnable_cells
+from ._meshopt import compress
 
 _PREFIX = "meshio++: gltf: "
 _SOURCE_POINT = "gltf:source_point"
@@ -128,6 +129,7 @@ def _validate(
     vmin,
     vmax,
     nan_color,
+    compression=None,
 ):
     if container not in _CONTAINERS:
         raise ValueError(
@@ -150,6 +152,11 @@ def _validate(
         _parse_color(nan_color)
         if vmin is not None and vmax is not None and vmin > vmax:
             raise ValueError(f"{_PREFIX}vmin must not exceed vmax")
+    if compression not in (None, "none", "meshopt"):
+        raise ValueError(
+            f"{_PREFIX}unknown compression '{compression}' (expected 'none' or "
+            "'meshopt')"
+        )
 
 
 def _parse_color(text: str):
@@ -1053,6 +1060,7 @@ def write(
     vmin=None,
     vmax=None,
     nan_color="#808080",
+    compression=None,
 ):
     """Write a glTF 2.0 file; see the module docstring and :func:`gltf.write`."""
     _validate(
@@ -1067,6 +1075,7 @@ def write(
         vmin,
         vmax,
         nan_color,
+        compression,
     )
     path = str(filename)
     lower = path.lower()
@@ -1097,6 +1106,8 @@ def write(
         vmax,
         nan_color,
     )
+    if compression == "meshopt":
+        json_bytes, bin_bytes = compress(json_bytes, bin_bytes)
     if binary:
         with open(path, "wb") as f:
             f.write(_glb(json_bytes, bin_bytes))
@@ -1126,6 +1137,7 @@ def write_buffer(
     vmin=None,
     vmax=None,
     nan_color="#808080",
+    compression=None,
 ):
     """Write the GLB container into a binary file-like object."""
     _validate(
@@ -1140,6 +1152,7 @@ def write_buffer(
         vmin,
         vmax,
         nan_color,
+        compression,
     )
     json_bytes, bin_bytes = _render(
         mesh,
@@ -1161,6 +1174,8 @@ def write_buffer(
         vmax,
         nan_color,
     )
+    if compression == "meshopt":
+        json_bytes, bin_bytes = compress(json_bytes, bin_bytes)
     buffer.write(_glb(json_bytes, bin_bytes))
 
 

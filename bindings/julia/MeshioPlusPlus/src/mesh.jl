@@ -438,7 +438,14 @@ struct _GltfOpts
     color_by::Cstring
     cmap::Cstring
     nan_color::Cstring
-    reserved::NTuple{8,Int64}
+    compression::Int64
+    reserved::NTuple{7,Int64}
+end
+
+function _gltf_compression(name)
+    i = findfirst(==(String(name)), ("none", "meshopt"))
+    isnothing(i) && throw(ArgumentError("invalid glTF compression: $name"))
+    Int64(i - 1)
 end
 
 """
@@ -447,6 +454,7 @@ end
 
 Export a coloured surface as GLB or glTF. Component indices are 1-based;
 `nothing` selects vector magnitude. All options mirror the native glTF writer.
+`compression="meshopt"` is the lossless `EXT_meshopt_compression`.
 """
 function write_gltf(m::Mesh, path::AbstractString; color_by::AbstractString="",
                     cmap::AbstractString="viridis", nan_color::AbstractString="#808080",
@@ -454,11 +462,12 @@ function write_gltf(m::Mesh, path::AbstractString; color_by::AbstractString="",
                     split_angle::Real=30, scale::Real=1, container::AbstractString="auto",
                     up_axis::AbstractString="auto", normal_weight::AbstractString="angle",
                     normals::Bool=true, fields::Bool=true, recenter::Bool=true,
-                    by_region::Bool=true, unlit::Bool=true)
+                    by_region::Bool=true, unlit::Bool=true, compression::AbstractString="none")
     sizeof(_GltfOpts) == 168 || error("glTF options ABI layout mismatch")
     co = findfirst(==(container), ("auto", "glb", "gltf"))
     ax = findfirst(==(up_axis), ("auto", "z", "y", "x"))
     nw = findfirst(==(normal_weight), ("angle", "area"))
+    cp = _gltf_compression(compression)
     isnothing(co) && throw(ArgumentError("invalid glTF container: $container"))
     isnothing(ax) && throw(ArgumentError("invalid glTF up_axis: $up_axis"))
     isnothing(nw) && throw(ArgumentError("invalid glTF normal_weight: $normal_weight"))
@@ -470,7 +479,8 @@ function write_gltf(m::Mesh, path::AbstractString; color_by::AbstractString="",
                          Cint(!isnothing(component)), Cint(!isnothing(vmin)), Cint(!isnothing(vmax)),
                          Cdouble(split_angle), Cdouble(scale),
                          isnothing(vmin) ? 0.0 : Cdouble(vmin), isnothing(vmax) ? 0.0 : Cdouble(vmax),
-                         pointer(color), pointer(cm), pointer(nan), ntuple(_ -> Int64(0), 8))
+                         pointer(color), pointer(cm), pointer(nan), cp,
+                         ntuple(_ -> Int64(0), 7))
         _check(ccall(_sym(:mio_write_gltf), Cint, (Cstring, Ptr{Cvoid}, Ref{_GltfOpts}),
                      path, _handle(m), opts))
     end

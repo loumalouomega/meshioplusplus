@@ -3204,7 +3204,8 @@ struct _CTileOpts
     overwrite::Int32
     arrays::Ptr{Cstring}
     num_arrays::Int64
-    reserved::NTuple{4,Int64}
+    compression::Int64
+    reserved::NTuple{3,Int64}
 end
 
 """Mirror of C `mio_tile_report`."""

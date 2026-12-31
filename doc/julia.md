@@ -14,7 +14,7 @@ Existing `run_pipeline_*` and report routines accept [Version 2](./pipeline.md#v
 
 `med_mesh_names(path)` enumerates file link order; `read_med_named(path, name; options=ReadOptions())` returns an owning `Mesh` (close it normally); `write_med_multi(path, meshes, names; version="4.1.0")` borrows input meshes only for the call. Names must be unique/nonempty, without `/` or `@`. HDF5 is required; ordinary nodal/element profiles expand with NaN fill. See [MED](./formats/med.md#native-named-meshes-and-profiles).
 
-Parameterized writes support `mio.write(mesh, path; encoding="binary", codec="lzf")` for PCD compressed binary (no optional dependency; ASCII/non-PCD combinations fail), and `mio.write(mesh, "run.frd"; encoding="binary")` writes CalculiX's binary result layout. `write_gltf(mesh, path; color_by="temperature", cmap="turbo", up_axis="z", scale=0.001)` exposes all native glTF options; `component` is 1-based or `nothing` for magnitude, and unset `vmin`/`vmax` selects automatic bounds. Native reads accept XDMF2/3 and absolute DataItem references and carry Netgen names/periodic arrays; Netgen periodic arrays use `field_data` and keep file node ids 1-based, while `.vol.gz` requires native zlib. `share_faces=true` stores a polyhedron face shared by two cells once in a `vtu` or `vtkhdf` file.
+Parameterized writes support `mio.write(mesh, path; encoding="binary", codec="lzf")` for PCD compressed binary (no optional dependency; ASCII/non-PCD combinations fail), and `mio.write(mesh, "run.frd"; encoding="binary")` writes CalculiX's binary result layout. `write_gltf(mesh, path; color_by="temperature", cmap="turbo", up_axis="z", scale=0.001)` exposes all native glTF options, `compression="meshopt"` among them; `component` is 1-based or `nothing` for magnitude, and unset `vmin`/`vmax` selects automatic bounds. Native reads accept XDMF2/3 and absolute DataItem references and carry Netgen names/periodic arrays; Netgen periodic arrays use `field_data` and keep file node ids 1-based, while `.vol.gz` requires native zlib. `share_faces=true` stores a polyhedron face shared by two cells once in a `vtu` or `vtkhdf` file.
 
 XDMF series `write_points_cells!(series, mesh)` now stores the mesh's fixed point/cell/side regions once with the shared topology. Existing step, flush and append calls retain them without new arguments. See [shared named regions](xdmf_time_series.md#shared-named-regions).
 
@@ -365,7 +365,7 @@ A rail is a mesh of lines or a `3 x n` matrix, one column per point, `sections` 
 
 `tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
 
-- `tile(mesh, directory; max_triangles=65536, max_depth=20, feature_angle=30.0, scale=1.0, up_axis="z", fields=true, normals=true, arrays=String[], overwrite=false)` — a named tuple of the report and `warnings`.
+- `tile(mesh, directory; max_triangles=65536, max_depth=20, feature_angle=30.0, scale=1.0, up_axis="z", fields=true, normals=true, arrays=String[], overwrite=false, compression="none")` — a named tuple of the report and `warnings`.
 
 ## v10.9.0 additions
 

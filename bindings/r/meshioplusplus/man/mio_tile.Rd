@@ -13,7 +13,8 @@ mio_tile(
   fields = TRUE,
   normals = TRUE,
   arrays = character(0),
-  overwrite = FALSE
+  overwrite = FALSE,
+  compression = c("none", "meshopt")
 )
 }
 \arguments{
@@ -38,6 +39,8 @@ mio_tile(
 \item{arrays}{Names of the data arrays to export; empty exports all.}
 
 \item{overwrite}{Replace an earlier tileset in the directory, and nothing else.}
+
+\item{compression}{\code{"none"}, or \code{"meshopt"} for the lossless \code{EXT_meshopt_compression} in a build with meshoptimizer.}
 }
 \value{
 A list: \code{num_tiles}, \code{num_leaves}, \code{num_levels}, \code{num_triangles}, \code{num_tile_triangles}, \code{num_root_triangles}, \code{num_oversized}, \code{num_bytes}, \code{root_error} and \code{warnings}.

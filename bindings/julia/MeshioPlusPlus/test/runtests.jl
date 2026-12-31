@@ -118,6 +118,15 @@ end
         @test isfile(joinpath(dir, "colored.bin"))
         @test_throws Exception write_gltf(m, path; scale=-1)
         @test_throws Exception write_gltf(m, path; color_by="temperature", component=0)
+        @test_throws ArgumentError write_gltf(m, path; compression="draco")
+        packed = joinpath(dir, "packed.glb")
+        try
+            write_gltf(m, packed; compression="meshopt")
+            @test isfile(packed)
+        catch e
+            # a build without meshoptimizer names the option
+            @test e isa MeshioError && occursin("MESHOPT", sprint(showerror, e))
+        end
         close(m)
     end
 end
@@ -2324,6 +2333,7 @@ end
     @test tile(cube, tiles_dir; overwrite=true).num_tiles == 1
     @test_throws MeshioError tile(cube, tiles_dir; overwrite=true, arrays=["nope"])
     @test_throws ArgumentError tile(cube, tiles_dir; up_axis="up")
+    @test_throws ArgumentError tile(cube, tiles_dir; compression="draco")
     cl = clip(cube, (0.0, 0.0, 0.5), (0.0, 0.0, 1.0))
     @test cl.num_loops == 1 && cl.num_cap_triangles > 0
     close(cl.mesh)

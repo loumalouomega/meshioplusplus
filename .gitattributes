@@ -219,4 +219,5 @@ tests/python/meshes/cgns_vtk/** -filter -diff -merge -text
 tests/python/meshes/plot3d_vtk/** -filter -diff -merge -text
 tests/python/meshes/pyfr/** -filter -diff -merge -text
 tests/python/meshes/step_ap242/** -filter -diff -merge -text
+tests/python/meshes/gltf_meshopt/** -filter -diff -merge -text
 tests/fuzz/regressions/exodus/** -filter -diff -merge -text

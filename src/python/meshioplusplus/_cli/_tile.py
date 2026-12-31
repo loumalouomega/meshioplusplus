@@ -60,6 +60,12 @@ def add_args(parser):
         action="store_true",
         help="replace an earlier tileset in the directory",
     )
+    parser.add_argument(
+        "--compression",
+        choices=["none", "meshopt"],
+        default="none",
+        help="how the vertex and index data is stored (default: %(default)s)",
+    )
     parser.add_argument("--json", action="store_true", help="emit the report as JSON")
 
 
@@ -76,6 +82,7 @@ def tile_cmd(args):
         normals=not args.no_normals,
         arrays=args.array,
         overwrite=args.overwrite,
+        compression=args.compression,
     )
     if args.json:
         emit_json(r)

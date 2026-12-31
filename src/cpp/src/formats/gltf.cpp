@@ -41,6 +41,7 @@
 #include "meshioplusplus/formats/gltf.hpp"
 #include "../detail/text_utils.hpp"
 #include "gltf_common.hpp"
+#include "gltf_meshopt.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/colormap.hpp"
@@ -1369,6 +1370,15 @@ GltfContainer gltf_container_from_name(const std::string& rName) {
                                 "' (expected 'auto', 'glb' or 'gltf')");
 }
 
+GltfCompression gltf_compression_from_name(const std::string& rName) {
+    if (rName == "none")
+        return GltfCompression::None;
+    if (rName == "meshopt")
+        return GltfCompression::Meshopt;
+    throw std::invalid_argument(std::string(kGltfPrefix) + "unknown compression '" + rName +
+                                "' (expected 'none' or 'meshopt')");
+}
+
 GltfUpAxis gltf_up_axis_from_name(const std::string& rName) {
     if (rName == "auto")
         return GltfUpAxis::Auto;
@@ -1390,8 +1400,9 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
     if (!binary)
         bin_path =
             (gltf_has_suffix(rPath, ".gltf") ? rPath.substr(0, rPath.size() - 5) : rPath) + ".bin";
-    const GltfRendered r =
-        gltf_render(rMesh, rOptions, binary, binary ? "" : gltf_bin_uri(bin_path));
+    GltfRendered r = gltf_render(rMesh, rOptions, binary, binary ? "" : gltf_bin_uri(bin_path));
+    if (rOptions.mCompression == GltfCompression::Meshopt)
+        detail::gltf_compress_meshopt(r.mJson, r.mBin);
 
     if (binary) {
         const std::string out = detail::glb_container(r.mJson, r.mBin);

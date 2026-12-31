@@ -1383,7 +1383,8 @@ data. Usable as a context manager; ``__exit__`` finalizes.
            bool recenter, bool by_region, bool unlit, double split_angle, double scale,
            const std::string& color_by, const std::optional<int>& component,
            const std::string& cmap, const std::optional<double>& vmin,
-           const std::optional<double>& vmax, const std::string& nan_color) {
+           const std::optional<double>& vmax, const std::string& nan_color,
+           const std::string& compression) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
@@ -1404,6 +1405,7 @@ data. Usable as a context manager; ``__exit__`` finalizes.
             options.mVMin = vmin;
             options.mVMax = vmax;
             options.mNanColor = nan_color;
+            options.mCompression = meshioplusplus::gltf_compression_from_name(compression);
             core_nogil([&] { return meshioplusplus::write_gltf(path, cpp, options); });
         },
         py::arg("path"), py::arg("mesh"), py::arg("container") = "auto",
@@ -1412,7 +1414,7 @@ data. Usable as a context manager; ``__exit__`` finalizes.
         py::arg("unlit") = true, py::arg("split_angle") = 30.0, py::arg("scale") = 1.0,
         py::arg("color_by") = "", py::arg("component") = std::nullopt, py::arg("cmap") = "viridis",
         py::arg("vmin") = std::nullopt, py::arg("vmax") = std::nullopt,
-        py::arg("nan_color") = "#808080");
+        py::arg("nan_color") = "#808080", py::arg("compression") = "none");
 
     // SVG writer (3D input renders the projected
     // skin — camera args appended AFTER the existing ones, the Python shim
@@ -1500,7 +1502,7 @@ data. Usable as a context manager; ``__exit__`` finalizes.
             .def(py::init([](const std::string& path, const std::string& container,
                              const std::string& up_axis, bool recenter, double scale,
                              bool by_region, double split_angle, const std::string& normal_weight,
-                             bool normals, bool fields) {
+                             bool normals, bool fields, const std::string& compression) {
                      meshioplusplus::GltfWriteOptions opts;
                      opts.mContainer = meshioplusplus::gltf_container_from_name(container);
                      opts.mUpAxis = meshioplusplus::gltf_up_axis_from_name(up_axis);
@@ -1511,12 +1513,14 @@ data. Usable as a context manager; ``__exit__`` finalizes.
                      opts.mNormalWeight = meshioplusplus::sdf_weight_from_name(normal_weight);
                      opts.mNormals = normals;
                      opts.mFields = fields;
+                     opts.mCompression = meshioplusplus::gltf_compression_from_name(compression);
                      return std::make_unique<meshioplusplus::GltfSeriesWriter>(path, opts);
                  }),
                  py::arg("path"), py::arg("container") = "auto", py::arg("up_axis") = "auto",
                  py::arg("recenter") = true, py::arg("scale") = 1.0, py::arg("by_region") = true,
                  py::arg("split_angle") = 30.0, py::arg("normal_weight") = "angle",
-                 py::arg("normals") = true, py::arg("fields") = true));
+                 py::arg("normals") = true, py::arg("fields") = true,
+                 py::arg("compression") = "none"));
 
     // SVG / TikZ drawing readers: only the structure the writers above emit, as a
     // planar (z = 0) mesh. `strict=False` is ReadOptions::mLenient: read a

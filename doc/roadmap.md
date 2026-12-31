@@ -129,12 +129,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
   - **2.3.7.5 Composites with time: writing.** Temporal composites read in both engines (`Steps` group per leaf block); writing waits on a VTK that does not crash on them.
 - **Done when.** A transient AMR file VTK wrote is read, and a temporal composite is written, by both engines… ([Details →](./roadmap_details/02_format_reach.md#237-the-structured-vtk-family))
 
-#### 2.3.9 Smaller losses, one fix each **S–M**
-
-- **2.3.9.8 glTF extensions and compression in release wheels.** Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), `EXT_mesh_features`, and `EXT_structural_metadata` are read by both engines (`MESHIOPLUSPLUS_WITH_DRACO`, `MESHIOPLUSPLUS_WITH_MESHOPT`; `DracoPy` and `meshoptimizer` for the Python twin; [glTF](./formats/gltf.md#reading)). Remaining: the decoders in the release wheels, meshopt writing (the tiles of [`tile`](./tile.md) want it), and reading the successor `KHR_meshopt_compression`. **S–M**
-
-Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-smaller-losses-one-fix-each).
-
 ### 2.4 New formats {#new-formats}
 
 
@@ -500,7 +494,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
-| Format depth and new domains | 1.1.2, 2.3.3 to 2.3.9, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files |
+| Format depth and new domains | 1.1.2, 2.3.3, 2.3.7, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files |
 | Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |

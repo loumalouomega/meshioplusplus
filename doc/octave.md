@@ -265,7 +265,7 @@ A rail is a mesh of lines or a matrix with one row per point, `sections` a cell 
 
 `tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
 
-- `mio.tile(mesh, directory, 'max_triangles', 65536, 'up_axis', 'z', 'arrays', {}, 'overwrite', false)` — a struct of the report and `warnings`; the other options are `'max_depth'`, `'feature_angle'`, `'scale'`, `'fields'` and `'normals'`.
+- `mio.tile(mesh, directory, 'max_triangles', 65536, 'up_axis', 'z', 'arrays', {}, 'overwrite', false)` — a struct of the report and `warnings`; the other options are `'max_depth'`, `'feature_angle'`, `'scale'`, `'fields'`, `'normals'` and `'compression'` (`'meshopt'`).
 
 ## Reconstruction, deformation and UV methods
 

@@ -39,11 +39,12 @@ def add_args(parser):
     parser.add_argument("outfile", type=str, help="mesh file to be written to")
     parser.add_argument(
         "--compression",
-        choices=["gzip"],
+        choices=["gzip", "meshopt"],
         default=None,
         help=(
-            "gzip every file of an OpenFOAM case (points.gz, faces.gz, ...), as "
-            "writeCompression on does; refused for any other output format"
+            "gzip: every file of an OpenFOAM case (points.gz, faces.gz, ...), as "
+            "writeCompression on does; meshopt: the vertex and index data of a "
+            "glTF file; refused for any other output format"
         ),
     )
     parser.add_argument(
@@ -368,6 +369,17 @@ def _encoding_kwargs(args, outfile=None):
             if outfile is not None
             else None
         )
+        if compression == "meshopt":
+            if _SUFFIX_FORMAT.get(fmt, fmt) != "gltf":
+                raise ValueError(
+                    f"--compression: format '{fmt}' has no meshopt variant "
+                    "(only gltf does)"
+                )
+            if args.ascii or args.appended:
+                raise ValueError(
+                    "--compression and --ascii/--appended are mutually exclusive"
+                )
+            return {"compression": compression}
         if fmt != "openfoam":
             raise ValueError(
                 f"--compression: format '{fmt}' has no gzipped variant here "

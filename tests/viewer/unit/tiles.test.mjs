@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { parseTile, readGlb } from '../../../src/viewer/src/tiles/glb.ts';
+import { MeshoptEncoder } from 'meshoptimizer/encoder';
+import { decoderReady, parseTile, readGlb } from '../../../src/viewer/src/tiles/glb.ts';
 import { compose, maxScale, multiply, transformPoint } from '../../../src/viewer/src/tiles/matrix.ts';
 import { folderSource, parseTileset, urlSource, volumeBounds } from '../../../src/viewer/src/tiles/tileset.ts';
 import {
@@ -154,8 +155,70 @@ test('interleaved and normalised attributes are unpacked', () => {
     assert.ok([...s.pointFields[1].values].every((v) => v === 1));
 });
 
+/** `tile()` with its vertex and index views compressed, as `compression: 'meshopt'` writes them. */
+function meshoptTile(extension, change = () => {}) {
+    const { json, binOffset, binLength } = readGlb(tile());
+    const plain = new Uint8Array(tile(), binOffset, binLength);
+    const modes = [
+        ['TRIANGLES', 2],
+        ['ATTRIBUTES', 12],
+        ['ATTRIBUTES', 4],
+        ['ATTRIBUTES', 4],
+        ['ATTRIBUTES', 12],
+    ];
+    const arrays = json.bufferViews.map((v, i) => {
+        const bytes = plain.slice(v.byteOffset, v.byteOffset + v.byteLength);
+        return modes[i] ? MeshoptEncoder.encodeGltfBuffer(bytes, v.byteLength / modes[i][1], modes[i][1], modes[i][0], 0) : bytes;
+    });
+    // glb() lays the packed arrays out one after another; the views then point at the fallback buffer.
+    const laid = arrays.reduce((all, a) => [...all, all.at(-1) + a.length + ((8 - (a.length % 8)) % 8)], [0]);
+    const views = json.bufferViews.map((v, i) =>
+        modes[i]
+            ? {
+                  buffer: 1,
+                  byteOffset: v.byteOffset,
+                  byteLength: v.byteLength,
+                  extensions: {
+                      [extension]: {
+                          buffer: 0,
+                          byteOffset: laid[i],
+                          byteLength: arrays[i].length,
+                          byteStride: modes[i][1],
+                          count: v.byteLength / modes[i][1],
+                          mode: modes[i][0],
+                      },
+                  },
+              }
+            : { buffer: 0, byteOffset: laid[i], byteLength: v.byteLength }
+    );
+    change(views, extension);
+    return glb({ ...json, extensionsRequired: [extension], bufferViews: views, buffers: [{ byteLength: laid.at(-1) }, { byteLength: binLength, extensions: { [extension]: { fallback: true } } }] }, arrays);
+}
+
+test('a meshopt-compressed tile holds the values of the plain one', async () => {
+    await Promise.all([decoderReady, MeshoptEncoder.ready]);
+    const [plain] = parseTile(tile());
+    for (const extension of ['EXT_meshopt_compression', 'KHR_meshopt_compression']) {
+        const [s] = parseTile(meshoptTile(extension));
+        assert.deepEqual([...s.indices], [...plain.indices]);
+        assert.deepEqual([...s.positions], [...plain.positions]);
+        assert.deepEqual([...s.featureIds], [...plain.featureIds]);
+        assert.deepEqual(s.pointFields.map((f) => [...f.values]), plain.pointFields.map((f) => [...f.values]));
+        assert.deepEqual([...s.featureFields[1].values], [1.5, -2.5]);
+    }
+    const bad = [
+        (v, e) => (v[1].extensions[e].count = 1 << 30),
+        (v, e) => (v[1].extensions[e].byteStride = 10),
+        (v, e) => (v[1].extensions[e].byteLength = 1 << 20),
+        (v, e) => (v[1].extensions[e].mode = 'OTHER'),
+        (v, e) => (v[1].extensions[e].filter = 'COLOR'),
+        (v, e) => (v[0].extensions[e].count = 5),
+        (v, e) => (v[1].extensions[e].byteOffset += 1),
+    ];
+    for (const change of bad) assert.throws(() => parseTile(meshoptTile('EXT_meshopt_compression', change)));
+});
+
 test('what cannot be read is refused by name', () => {
-    assert.throws(() => parseTile(tile((j) => (j.extensionsRequired = ['EXT_meshopt_compression']))), /EXT_meshopt_compression/);
     assert.throws(() => parseTile(tile((j) => (j.extensionsRequired = ['KHR_draco_mesh_compression']))), /KHR_draco/);
     assert.throws(() => parseTile(tile((j) => (j.accessors[1].sparse = {}))), /sparse/);
     assert.throws(() => parseTile(new ArrayBuffer(64)), /not a binary glTF/);

@@ -1080,6 +1080,7 @@ class GltfSeriesWriter:
         normal_weight: str = "angle",
         normals: bool = True,
         fields: bool = True,
+        compression: str = "none",
     ) -> None: ...
     def finalize(self) -> None: ...
     def num_steps(self) -> int: ...
@@ -2398,6 +2399,7 @@ def gltf_write(
     vmin: typing.SupportsFloat | typing.SupportsIndex | None = None,
     vmax: typing.SupportsFloat | typing.SupportsIndex | None = None,
     nan_color: str = "#808080",
+    compression: str = "none",
 ) -> None: ...
 def gmsh22_write(arg0: str, arg1: typing.Any, arg2: bool) -> None: ...
 def gmsh41_write(
@@ -4224,6 +4226,7 @@ def tile(
     normals: bool = True,
     arrays: collections.abc.Sequence[str] = [],
     overwrite: bool = False,
+    compression: str = "none",
 ) -> dict: ...
 def topological_dimension() -> dict[str, int]: ...
 def torus(

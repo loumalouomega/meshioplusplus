@@ -723,6 +723,10 @@ program test_fortran_api
         opts%scale = -1
         call m%write_gltf(prefix//'_bad_options.glb', options=opts, stat=ierr)
         call check(ierr /= 0, 'glTF rejects invalid scale')
+        opts%scale = 1
+        opts%compression = 'draco'
+        call m%write_gltf(prefix//'_bad_options.glb', options=opts, stat=ierr)
+        call check(ierr /= 0, 'glTF rejects an unknown compression')
     end block
     call m%add_cell_block('tetra', conn)
     call m%add_point_data('temperature', [1.0_real64, 2.0_real64, 3.0_real64, 4.0_real64, &
@@ -3473,6 +3477,8 @@ contains
             call check(ierr /= 0, 'tile refuses an unknown up axis')
             call mio_tile(sq, prefix//'_tiles', arrays=['nope'], overwrite=.true., stat=ierr)
             call check(ierr /= 0, 'tile refuses an unknown array')
+            call mio_tile(sq, prefix//'_tiles', overwrite=.true., stat=ierr, compression='draco')
+            call check(ierr /= 0, 'tile refuses an unknown compression')
         end block
         block
             type(mio_step_elements_report) :: erep

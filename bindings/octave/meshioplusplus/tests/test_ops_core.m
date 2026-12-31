@@ -464,6 +464,15 @@ function t_feature_segment()
     tl = mio.tile(m, tiles_dir, 'overwrite', true);
     expect_equal(tl.num_tiles, 1);
     expect_error(@() mio.tile(m, tiles_dir, 'overwrite', true, 'arrays', {'nope'}), 'nope');
+    expect_error(@() mio.tile(m, tiles_dir, 'overwrite', true, 'compression', 'draco'), 'compression');
+    said = 'MESHOPT';
+    try
+        mio.tile(m, tiles_dir, 'overwrite', true, 'compression', 'meshopt');
+    catch err
+        % a build without meshoptimizer names the option
+        said = err.message;
+    end
+    assert(~isempty(strfind(said, 'MESHOPT')));
     cl = mio.clip(m, [0 0 0.5], [0 0 1]);
     expect_equal(cl.num_loops, 1);
     fl = mio.flip_normals(m);

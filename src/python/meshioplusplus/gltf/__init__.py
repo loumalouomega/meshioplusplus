@@ -29,6 +29,7 @@ def write(
     by_region: bool = True,
     container: str = "auto",
     texture=None,
+    compression: Union[str, None] = None,
 ):
     """Write a glTF 2.0 file (C++ core for real file paths, Python fallback).
 
@@ -66,6 +67,11 @@ def write(
     embedded as the material's ``baseColorTexture`` over ``uv``'s ``TEXCOORD_0``;
     a mesh read from a textured file carries it as ``field_data["texture:png"]``,
     which is written back the same way.
+
+    ``compression="meshopt"`` stores the vertex and index data as the lossless
+    ``EXT_meshopt_compression`` (a triangle's corners may rotate, keeping its
+    winding), which a reader without the extension refuses. It needs a core
+    built with meshoptimizer or the ``meshoptimizer`` package.
     """
     if texture is not None:
         mesh = _with_texture(mesh, texture)
@@ -85,6 +91,7 @@ def write(
         vmin=vmin,
         vmax=vmax,
         nan_color=nan_color,
+        compression=compression,
     )
     if is_buffer(filename, "w"):
         if container not in ("auto", "glb", "binary"):
@@ -113,6 +120,7 @@ def write(
             vmin=vmin,
             vmax=vmax,
             nan_color=nan_color,
+            compression=compression or "none",
         )
         return None
     except Exception as exc:
@@ -196,6 +204,7 @@ class SeriesWriter:
         normal_weight="angle",
         normals=True,
         fields=True,
+        compression=None,
     ):
         self._filename = str(filename)
         try:
@@ -210,6 +219,7 @@ class SeriesWriter:
                 normal_weight=normal_weight,
                 normals=bool(normals),
                 fields=bool(fields),
+                compression=compression or "none",
             )
         except Exception as exc:
             if not core_declined(exc, "gltf", "write", filename):
@@ -227,6 +237,7 @@ class SeriesWriter:
                 normal_weight=normal_weight,
                 normals=normals,
                 fields=fields,
+                compression=compression,
             )
 
     def __enter__(self):

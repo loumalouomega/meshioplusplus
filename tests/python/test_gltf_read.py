@@ -7,7 +7,9 @@ compared on every case.
 """
 
 import base64
+import importlib.util
 import json
+import pathlib
 import struct
 
 import numpy as np
@@ -15,7 +17,7 @@ import pytest
 
 import meshioplusplus as mio
 from meshioplusplus import ReadError
-from meshioplusplus.gltf import _gltf_read
+from meshioplusplus.gltf import _gltf, _gltf_read
 
 CUBE_POINTS = np.array(
     [
@@ -539,16 +541,102 @@ def test_meshopt_compressed_buffer_views(tmp_path, index_mode, index_size):
     got = mesh.cells[0].data
     if index_mode == "TRIANGLES":
         # meshopt's index codec may rotate a triangle, keeping its winding
-        def canonical(t):
-            t = np.asarray(t)
-            r = np.argmin(t, axis=1)
-            return np.stack([np.roll(row, -k) for row, k in zip(t, r)])
-
-        got, want = canonical(got), canonical(tris)
+        got, want = _canonical(got), _canonical(tris)
     else:
         want = tris
     np.testing.assert_array_equal(got, want)
     np.testing.assert_array_equal(mesh.point_data["TEMP"], field)
+
+
+def _canonical(triangles):
+    """Triangles from their lowest corner: meshopt's codec may turn one."""
+    triangles = np.asarray(triangles)
+    lowest = np.argmin(triangles, axis=1)
+    return np.stack([np.roll(row, -k) for row, k in zip(triangles, lowest)])
+
+
+MESHOPT_DIR = pathlib.Path(__file__).parent / "meshes" / "gltf_meshopt"
+
+
+@pytest.mark.parametrize("name", ["bumpy_ext.glb", "bumpy_khr.glb"])
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_gltfpack_files_read_like_the_uncompressed_one(name, engine):
+    """``gltfpack`` wrote one quantized surface three times: plain, ``-c``
+    (EXT_meshopt_compression) and ``-cz`` (KHR_meshopt_compression, version 1 of
+    the vertex codec, the OCTAHEDRAL and COLOR filters)."""
+    if engine == "core":
+        if not getattr(mio._core, "__has_meshopt__", False):
+            pytest.skip("the core has no meshoptimizer")
+        read = mio._core.gltf_read
+    else:
+        pytest.importorskip("meshoptimizer")
+        read = _gltf_read.read
+    want = read(str(MESHOPT_DIR / "bumpy.glb"))
+    got = read(str(MESHOPT_DIR / name))
+
+    # the order of the vertices and triangles is gltfpack's choice in each file
+    def surface(mesh):
+        order = np.lexsort(mesh.points.T)
+        place = np.argsort(order)
+        triangles = _canonical(place[mesh.cells[0].data])
+        color = mesh.point_data["gltf:color"][order]
+        return mesh.points[order], triangles[np.lexsort(triangles.T)], color
+
+    got, want = surface(got), surface(want)
+    np.testing.assert_array_equal(got[0], want[0])
+    np.testing.assert_array_equal(got[1], want[1])
+    # the COLOR filter keeps 8 bits of YCoCg, which is less than 8 bits of RGB
+    assert np.abs(got[2] - want[2]).max() <= (0.0 if "ext" in name else 2.01 / 255)
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+@pytest.mark.parametrize("suffix", [".glb", ".gltf"])
+def test_writing_meshopt_loses_nothing(tmp_path, engine, suffix):
+    if engine == "core":
+        if not getattr(mio._core, "__has_meshopt__", False):
+            pytest.skip("the core has no meshoptimizer")
+        write = mio.gltf.write
+    else:
+        pytest.importorskip("meshoptimizer")
+        write = _gltf.write
+    points, triangles = _grid()
+    # four times the grid, or there is little to compress
+    points = np.concatenate([points + [3 * k, 0, 0] for k in range(4)])
+    triangles = np.concatenate([triangles + k * GRID_N**2 for k in range(4)])
+    mesh = mio.Mesh(
+        points,
+        [("triangle", triangles.astype(np.int64))],
+        point_data={"T": np.arange(len(points), dtype=float)},
+    )
+    plain, packed = tmp_path / f"plain{suffix}", tmp_path / f"packed{suffix}"
+    write(str(plain), mesh)
+    write(str(packed), mesh, compression="meshopt")
+    size = [
+        sum(f.stat().st_size for f in tmp_path.glob(f"{n}*"))
+        for n in ("plain", "packed")
+    ]
+    if suffix == ".glb":
+        assert size[1] < size[0]
+    readers = []
+    if getattr(mio._core, "__has_meshopt__", False):
+        readers.append(mio._core.gltf_read)
+    if importlib.util.find_spec("meshoptimizer"):
+        readers.append(_gltf_read.read)
+    for read in readers:
+        want, got = read(str(plain)), read(str(packed))
+        np.testing.assert_array_equal(got.points, want.points)
+        np.testing.assert_array_equal(got.point_data["T"], want.point_data["T"])
+        np.testing.assert_array_equal(
+            _canonical(got.cells[0].data), _canonical(want.cells[0].data)
+        )
+
+
+def test_an_unknown_compression_is_refused(tmp_path):
+    points, triangles = _grid()
+    mesh = mio.Mesh(points, [("triangle", triangles)])
+    for write in (mio.gltf.write, _gltf.write):
+        with pytest.raises(ValueError, match="compression"):
+            write(str(tmp_path / "x.glb"), mesh, compression="draco")
 
 
 def test_a_meshopt_fallback_buffer_is_never_read(tmp_path):

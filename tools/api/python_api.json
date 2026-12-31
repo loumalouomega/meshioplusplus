@@ -14930,6 +14930,11 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "overwrite"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "compression"
      }
     ]
    }

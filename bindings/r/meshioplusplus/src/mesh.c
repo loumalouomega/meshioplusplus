@@ -150,7 +150,7 @@ SEXP R_mio_convert(SEXP in_path, SEXP in_format, SEXP out_path, SEXP out_format)
 }
 
 SEXP R_mio_write_gltf(SEXP mesh, SEXP path, SEXP options) {
-    if (TYPEOF(options) != VECSXP || XLENGTH(options) != 19)
+    if (TYPEOF(options) != VECSXP || XLENGTH(options) != 20)
         Rf_error("invalid glTF option list");
     mio_gltf_opts opts;
     mio_gltf_opts_init(&opts);
@@ -173,6 +173,7 @@ SEXP R_mio_write_gltf(SEXP mesh, SEXP path, SEXP options) {
     opts.color_by = mio_r_opt_string(VECTOR_ELT(options, 16));
     opts.cmap = mio_r_opt_string(VECTOR_ELT(options, 17));
     opts.nan_color = mio_r_opt_string(VECTOR_ELT(options, 18));
+    opts.compression = (int64_t)mio_r_double(VECTOR_ELT(options, 19), "compression");
     mio_r_check(mio_write_gltf(mio_r_string(path, "path"), mio_r_mesh(mesh), &opts), "write_gltf");
     return R_NilValue;
 }

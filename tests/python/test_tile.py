@@ -8,6 +8,7 @@ holds it, and ``MESHIOPLUSPLUS_REQUIRE_TILES_VALIDATOR=1`` makes its absence a
 failure (the CI job does).
 """
 
+import importlib.util
 import json
 import math
 import os
@@ -175,6 +176,38 @@ def test_both_gltf_readers_read_a_tile_back(tmp_path):
         np.testing.assert_allclose(np.ptp(back.points, axis=0), size, atol=1e-6)
 
 
+def test_compressed_tiles_hold_the_same_values(tmp_path):
+    from meshioplusplus.gltf import _gltf_read
+
+    mesh = _terrain(48)
+    if not getattr(_core, "__has_meshopt__", False):
+        with pytest.raises(Exception, match="MESHOPT"):
+            mp.tile(mesh, tmp_path / "t", compression="meshopt")
+        assert not (tmp_path / "t").exists()
+        return
+    plain = mp.tile(mesh, tmp_path / "plain", max_triangles=500)
+    packed = mp.tile(
+        mesh, tmp_path / "packed", max_triangles=500, compression="meshopt"
+    )
+    assert packed["num_tiles"] == plain["num_tiles"] > 4
+    assert packed["num_bytes"] < plain["num_bytes"]
+    readers = [mp.read]
+    if importlib.util.find_spec("meshoptimizer"):
+        readers.append(_gltf_read.read)
+    for path in (tmp_path / "packed").rglob("*.glb"):
+        want = mp.read(tmp_path / "plain" / path.relative_to(tmp_path / "packed"))
+        for read in readers:
+            got = read(path)
+            np.testing.assert_array_equal(got.points, want.points)
+            assert set(got.point_data) == set(want.point_data)
+            for name, values in want.point_data.items():
+                np.testing.assert_array_equal(got.point_data[name], values)
+            np.testing.assert_array_equal(
+                np.sort(got.cells[0].data, axis=1), np.sort(want.cells[0].data, axis=1)
+            )
+    _validate(tmp_path / "packed", tmp_path)
+
+
 def test_a_volume_is_tiled_by_its_skin(tmp_path):
     cube = mp.box((4, 4, 4))
     report = mp.tile(cube, tmp_path / "t")
@@ -188,6 +221,7 @@ def test_a_volume_is_tiled_by_its_skin(tmp_path):
         ({"max_depth": 0}, "max_depth"),
         ({"scale": 0.0}, "scale"),
         ({"up_axis": "w"}, "up"),
+        ({"compression": "draco"}, "compression"),
         ({"arrays": ["nope"]}, "nope"),
     ],
 )

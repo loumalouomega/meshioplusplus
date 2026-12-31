@@ -81,6 +81,8 @@ if sys.platform != "win32":
         "__has_cgnslib__",
         "__has_zstd__",
         "__has_lz4__",
+        "__has_meshopt__",
+        "__has_draco__",
         "__has_bzip2__",
         "__has_kahip__",
     ):
@@ -104,7 +106,8 @@ if sys.platform != "win32":
                 line.split()[-1]
                 for line in exported.splitlines()
                 if re.match(
-                    r"(H5|nc_|NC_|cg_|cgi_|ZSTD_|LZ4_|BZ2_|kaffpa)", line.split()[-1]
+                    r"(H5|nc_|NC_|cg_|cgi_|ZSTD_|LZ4_|BZ2_|kaffpa|meshopt_|_ZN5draco|_ZNK5draco)",
+                    line.split()[-1],
                 )
             }
         )

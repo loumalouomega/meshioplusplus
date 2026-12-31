@@ -626,7 +626,8 @@ typedef struct mio_gltf_opts {
     const char* color_by;
     const char* cmap;      /**< NULL keeps viridis */
     const char* nan_color; /**< NULL keeps #808080 */
-    int64_t reserved[8];
+    int64_t compression;   /**< 0 none, 1 meshopt (EXT_meshopt_compression, lossless) */
+    int64_t reserved[7];
 } mio_gltf_opts;
 
 MIO_API void mio_gltf_opts_init(mio_gltf_opts* opts);
@@ -2009,7 +2010,8 @@ typedef struct mio_tile_opts {
     int32_t overwrite;         /**< nonzero replaces an earlier tileset in the directory */
     const char* const* arrays; /**< the data arrays to export; NULL for all (borrowed) */
     int64_t num_arrays;
-    int64_t reserved[4]; /**< must be zero; room for additive growth */
+    int64_t compression; /**< 0 none, 1 meshopt (EXT_meshopt_compression, lossless) */
+    int64_t reserved[3]; /**< must be zero; room for additive growth */
 } mio_tile_opts;
 
 /** Initialize tiling options: 65536 triangles, depth 20, 30 degrees, scale 1, z

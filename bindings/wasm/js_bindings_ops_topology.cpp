@@ -907,7 +907,7 @@ val write_step_elements_js(const std::string& rPath, const val& rMeshObj, const 
 /**
  * @brief A surface as OGC 3D Tiles (roadmap 4.22), returned as its files rather
  * than written. @p rOptions is `{maxTriangles, maxDepth, featureAngle, scale,
- * upAxis, fields, normals, arrays}`.
+ * upAxis, fields, normals, arrays, compression}`.
  */
 val tile_js(const val& rMeshObj, const val& rOptions) {
     return with_js_errors([&]() -> val {
@@ -915,7 +915,7 @@ val tile_js(const val& rMeshObj, const val& rOptions) {
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
             check_settings_keys(rOptions, "the tile options",
                                 {"maxTriangles", "maxDepth", "featureAngle", "scale", "upAxis",
-                                 "fields", "normals", "arrays"});
+                                 "fields", "normals", "arrays", "compression"});
             if (rOptions.hasOwnProperty("maxTriangles"))
                 o.mMaxTriangles = static_cast<std::int64_t>(rOptions["maxTriangles"].as<double>());
             if (rOptions.hasOwnProperty("maxDepth"))
@@ -933,6 +933,9 @@ val tile_js(const val& rMeshObj, const val& rOptions) {
                 o.mNormals = rOptions["normals"].as<bool>();
             if (rOptions.hasOwnProperty("arrays"))
                 o.mArrays = emscripten::vecFromJSArray<std::string>(rOptions["arrays"]);
+            if (rOptions.hasOwnProperty("compression"))
+                o.mCompression = meshioplusplus::gltf_compression_from_name(
+                    rOptions["compression"].as<std::string>());
         }
         const meshioplusplus::TileFiles r = meshioplusplus::tile_files(val_to_mesh(rMeshObj), o);
         val files = val::array();

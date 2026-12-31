@@ -34,6 +34,7 @@ meshioplusplus.gltf.write(
     scale=1.0,
     by_region=True,
     container="auto",
+    compression=None,
 )
 ```
 
@@ -42,9 +43,10 @@ meshioplusplus.gltf.write(
 - **`fields`** — export the `point_data` arrays as `_NAME` attributes, see [Fields](#fields).
 - **`color_by`** … **`unlit`** — bake a field into `COLOR_0`, see [Colour](#colour).
 - **`up_axis`** / **`recenter`** / **`scale`** — see [Conventions](#conventions).
+- **`compression`** — `"meshopt"` shrinks the file, see [Compression](#compression). None by default.
 - **`by_region`** — one node per cell region (default) or a single node named `mesh`.
 
-`meshioplusplus convert in.vtu out.glb` writes the defaults. The colour flags of `convert` (`--color-by`, `--component`, `--cmap`, `--vmin`, `--vmax`, `--nan-color`) apply to glTF output too, plus `--split-angle` and `--up-axis`; `--colorbar` is svg/tikz only. The MCP server exposes every option as `export_gltf`. Flat bindings retain the default `mio_write`/`writeMesh` path and also expose every `GltfWriteOptions` field through `mio_gltf_opts_init` + `mio_write_gltf` (C), `m%write_gltf(..., options=...)` (Fortran), `write_gltf` (Julia), `mio_write_gltf` (R) and `writeGltf` (WASM). Components are 0-based in C/WASM and 1-based in Fortran/Julia/R; unset selects magnitude. Unset range endpoints select the native automatic range.
+`meshioplusplus convert in.vtu out.glb` writes the defaults. The colour flags of `convert` (`--color-by`, `--component`, `--cmap`, `--vmin`, `--vmax`, `--nan-color`) apply to glTF output too, plus `--split-angle`, `--up-axis` and `--compression meshopt`; `--colorbar` is svg/tikz only. The MCP server exposes every option as `export_gltf`. Flat bindings retain the default `mio_write`/`writeMesh` path and also expose every `GltfWriteOptions` field through `mio_gltf_opts_init` + `mio_write_gltf` (C), `m%write_gltf(..., options=...)` (Fortran), `write_gltf` (Julia), `mio_write_gltf` (R) and `writeGltf` (WASM). Components are 0-based in C/WASM and 1-based in Fortran/Julia/R; unset selects magnitude. Unset range endpoints select the native automatic range.
 
 ## Reading
 
@@ -56,7 +58,7 @@ meshioplusplus.gltf.write(
 - **Transforms**: node TRS or `matrix`, applied down the hierarchy into world space (glTF's Y-up). The root node `meshio++` as this writer emits it (up-axis rotation, uniform scale, recentring translation) is undone, so a file written from Z-up data reads back Z-up, within `float32` precision. A node reached twice is an error.
 - **Structure**: a node name becomes a cell region (`unassigned` and `mesh`, the writer's names for "no region", give none); the `_NAME` attributes become `point_data` under the accessor's `name` (or the attribute name without its underscore); `COLOR_0` becomes `gltf:color`; the `NORMAL` of a `POINTS` primitive becomes `normals` (the normals of triangles are derived, so they are not kept). A field present on only some primitives is `NaN` elsewhere.
 - **`weld=True`** merges vertices with identical world positions across the file, undoing the per-fan split of the writer's normals; the first vertex's attributes win. Positions are compared by value, so `-0.0` and `+0.0` are one position and a position holding a NaN merges with none (the C++ core matches the Python twin's `points + 0.0` here since roadmap 5.7.3; before, the two zeros met only when their hashes happened to collide).
-- **Compression**: Draco (`KHR_draco_mesh_compression`: a primitive's points, triangles or point cloud and the attributes the extension names, shaped by their accessors, normalized integers included) and meshopt (`EXT_meshopt_compression`: buffer views in the `ATTRIBUTES`, `TRIANGLES` and `INDICES` modes, with the `OCTAHEDRAL`, `QUATERNION` and `EXPONENTIAL` filters; a `fallback` buffer is never read) are decoded by a core built with `MESHIOPLUSPLUS_WITH_DRACO=ON` (Draco, Apache-2.0) or `MESHIOPLUSPLUS_WITH_MESHOPT=ON` (meshoptimizer, MIT), both off by default (`_core.__has_draco__`, `_core.__has_meshopt__`), and by the Python twin when the [`DracoPy`](https://pypi.org/project/DracoPy/) or [`meshoptimizer`](https://pypi.org/project/meshoptimizer/) package is installed (a core without the decoder declines, so the twin takes the file). Without either, such a file is refused by name, naming the option and the package. A Draco primitive keeps Draco's point order. Neither compression is written.
+- **Compression**: Draco (`KHR_draco_mesh_compression`: a primitive's points, triangles or point cloud and the attributes the extension names, shaped by their accessors, normalized integers included) and meshopt (`EXT_meshopt_compression` and its successor `KHR_meshopt_compression`: buffer views in the `ATTRIBUTES`, `TRIANGLES` and `INDICES` modes, with the `OCTAHEDRAL`, `QUATERNION`, `EXPONENTIAL` and, in the successor, `COLOR` filters; a `fallback` buffer is never read) are decoded by a core built with `MESHIOPLUSPLUS_WITH_DRACO=ON` (Draco, Apache-2.0) or `MESHIOPLUSPLUS_WITH_MESHOPT=ON` (meshoptimizer, MIT), both off by default in a source build and on in the Linux and macOS wheels (`_core.__has_draco__`, `_core.__has_meshopt__`), and by the Python twin when the [`DracoPy`](https://pypi.org/project/DracoPy/) or [`meshoptimizer`](https://pypi.org/project/meshoptimizer/) package is installed (a core without the decoder declines, so the twin takes the file). Without either, such a file is refused by name, naming the option and the package. A Draco primitive keeps Draco's point order. Reading `KHR_meshopt_compression` needs meshoptimizer 1.0 or newer where the file uses what the successor added. `gltfpack`'s compressed output (`-c` and `-cz`) is compared with its uncompressed one in the tests.
 - **Morph targets** become `point_data["gltf:morph:<k>"]`, each target's `POSITION` displacements turned into world space like a direction (a primitive without that target holds `NaN`), and the mesh's (or node's) default weights `field_data["gltf:morph:weights"]`; the first animation sampler driving a morphed node's `weights` becomes `field_data["gltf:morph:times"]` and the `(times, targets)` table `field_data["gltf:morph:animation"]` (a `STEP` or `CUBICSPLINE` sampler is read as its key values, with a warning). **Skipped with one warning**: skins, every other animation channel and images beyond the first (materials are ignored silently); `TEXCOORD_0` is read as `uv`, and the first image's bytes, undecoded, as `field_data["texture:png"]` (`texture:jpeg` for a JPEG) from a buffer view or a `uri`. Malformed input — a bad index, an accessor past its buffer view, a truncated GLB, invalid JSON — is a `ReadError`.
 - **Feature IDs and metadata**: `EXT_mesh_features` attribute and implicit feature IDs map to `point_data["gltf:feature_id:<label_or_index>"]` (consuming `_FEATURE_ID_<k>` so it is not duplicated, with `:property_table` and `:null` markers in `field_data` when set; texture feature IDs are skipped with one warning). `EXT_structural_metadata` inline schemas and `propertyTables` map numeric, normalized/scaled, fixed-array, `ENUM`, bit-packed `BOOLEAN` and `STRING` columns to `field_data["gltf:metadata:<table_or_index>:<property>"]` in both engines (variable-length arrays and external `schemaUri` are skipped with one warning).
 - Volume cells came out of the writer as their skin, so the round trip is `→ tri` in the [conformance](../conformance.md#gltf) matrix.
@@ -120,6 +122,18 @@ The writer follows the specification's rules for the binary container. A 12-byte
 
 An empty mesh writes an empty scene (`"scenes":[{}]`) with no buffer. A non-finite coordinate on an exported point is a `WriteError`.
 
+## Compression
+
+`compression="meshopt"` compresses every buffer view with [meshoptimizer](https://github.com/zeux/meshoptimizer)'s codecs (`EXT_meshopt_compression`, required by the file) and **loses nothing**: positions, normals, colours and fields come back bit for bit, triangles in their order with their winding. A triangle may start at another of its corners, which is the codec's freedom. A view that would grow is left as it is.
+
+```python
+meshioplusplus.gltf.write("out.glb", mesh, compression="meshopt")
+```
+
+three.js (with `GLTFLoader.setMeshoptDecoder`), Babylon.js and CesiumJS read the extension, and so do `meshioplusplus.read` and the [browser viewer](../viewer.md); a reader without it refuses the file rather than showing something wrong. How much is saved depends on the data: numbers that vary smoothly from vertex to vertex compress well, noise does not. A terrain of two million triangles with one field took 52 MB plain, 30 MB gzipped, and 24 MB with meshopt (26 MB with measurement noise added). gltfpack makes smaller files still by rounding the values first (`KHR_mesh_quantization`), which this writer leaves to it because the values are results and not only a picture.
+
+The writer needs a core built with `MESHIOPLUSPLUS_WITH_MESHOPT=ON`, as the Linux and macOS wheels are, or the Python package `meshoptimizer`; without either it raises, naming both. [`tile`](../tile.md) takes the same option for its tiles.
+
 ## C++ vs Python
 
 The C++ core (`write_gltf`, in `formats/gltf.hpp`) and the Python reference (`gltf/_gltf.py`) follow the same steps in the same order with the same arithmetic — the smooth-fan grouping is the bit-exact pair `detail::vertex_normal_groups` / `_normals.vertex_normal_groups` — and write **identical bytes** for `.glb` and for `.gltf` and its sidecar; `tests/python/test_gltf.py` pins that across cubes, volumes, a sphere, an open cylinder, regions, ragged polygons, lines and point clouds under six option sets. Set `MESHIOPLUSPLUS_STRICT_CORE=1` to prove the native path handles a file.
@@ -130,4 +144,4 @@ The output passes the Khronos [glTF-Validator](https://github.com/KhronosGroup/g
 
 ## Not supported
 
-Writing Draco or meshopt compression (both are read, see above); textures other than one base-colour PNG; writing `EXT_mesh_features` or `EXT_structural_metadata` (the tiles of [`tile`](../tile.md) carry both); point and side regions.
+Writing Draco compression, or quantized values; textures other than one base-colour PNG; writing `EXT_mesh_features` or `EXT_structural_metadata` (the tiles of [`tile`](../tile.md) carry both); point and side regions.

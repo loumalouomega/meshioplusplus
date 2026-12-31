@@ -16,6 +16,8 @@ meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes 
 | [CGNS](https://cgns.github.io/) (cgnslib) | 4.5.2 | Zlib | yes (Linux, macOS; static) | no |
 | [zstd](https://facebook.github.io/zstd/) | 1.5.7 | BSD-3-Clause (the library is dual-licensed BSD/GPL-2.0; the BSD option is used) | yes (Linux, macOS; static) | no |
 | [LZ4](https://lz4.org/) | 1.10.0 | BSD-2-Clause (the library) | yes (Linux, macOS; static) | no |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | 1.3 | MIT (Uses meshoptimizer. Copyright (c) 2016-2026 Arseny Kapoulkine) | yes (Linux, macOS; static) | no |
+| [Draco](https://github.com/google/draco) | 1.5.9 | Apache-2.0 | yes (Linux, macOS; static) | no |
 | [bzip2](https://sourceware.org/bzip2/) | 1.0.8 | bzip2-1.0.6 (BSD-style) | yes (Linux, macOS; static) | no |
 | [KaHIP](https://kahip.github.io/) | 3.25 | MIT | yes (Linux, macOS; static) | no |
 | [CutCells](https://github.com/sclaus2/CutCells) | 0.5.0 (commit `3ccd9b0`, `build/deps-pins.sh`) | MIT (ships VTK-derived clip tables under BSD-3-Clause) | yes (Linux, macOS; static) | no |

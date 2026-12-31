@@ -674,6 +674,7 @@ def _register_conversion(server: FastMCP) -> None:
         scale: float = 1.0,
         by_region: bool = True,
         container: str = "auto",
+        compression: Optional[str] = None,
     ) -> dict:
         """Export the surface of a mesh as glTF 2.0 -- a web-native format
         three.js, Blender, model viewers and dashboards load directly. A .glb
@@ -698,7 +699,9 @@ def _register_conversion(server: FastMCP) -> None:
         (source unit to metres) and the bounding-box centre recenter subtracts
         all live on the root node, not in the coordinates, so the transform is
         exactly reversible, and glTF files read back (any glTF 2.0 or GLB
-        file is a valid input to every other tool). A valid glTF-Validator pass with zero
+        file is a valid input to every other tool). compression="meshopt" stores
+        the vertex and index data as EXT_meshopt_compression, lossless, in a
+        build that has meshoptimizer. A valid glTF-Validator pass with zero
         errors and warnings is part of the test suite."""
 
     @server.tool()
@@ -1271,6 +1274,7 @@ def _register_operations(server: FastMCP) -> None:
         normals: bool = True,
         arrays: Optional[List[str]] = None,
         overwrite: bool = False,
+        compression: Optional[str] = None,
     ) -> dict:
         """Write a surface (a volume's skin) as an OGC 3D Tiles 1.1 tileset in
         the directory output_path: tileset.json and a level-of-detail pyramid of
@@ -1282,7 +1286,8 @@ def _register_operations(server: FastMCP) -> None:
         some of them, fields false leaves all out. up_axis (z, y or x) and scale
         (source unit to metres) go into the root transform. A directory that is
         not empty is refused without overwrite, which removes an earlier tileset
-        and nothing else. Reports num_tiles, num_leaves, num_levels,
+        and nothing else. compression="meshopt" compresses the tiles, lossless
+        (EXT_meshopt_compression). Reports num_tiles, num_leaves, num_levels,
         num_triangles, num_tile_triangles, num_root_triangles, num_oversized,
         num_bytes, root_error (in source units), warnings and output_path."""
 

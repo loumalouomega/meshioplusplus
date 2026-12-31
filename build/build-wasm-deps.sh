@@ -14,7 +14,7 @@
 #
 # The full artifact (meshioplusplus_wasm_full, configure-wasm.sh --full) links
 # five more libraries: OpenCASCADE (STEP/IGES reading and fit_cad), zstd and
-# lz4 (VTK XML block compression), the serial KaHIP kaffpa partitioner and
+# lz4 (VTK XML block compression), meshoptimizer and Draco (compressed glTF), the serial KaHIP kaffpa partitioner and
 # Netgen's nglib (the tetrahedralize backend that keeps the surface).
 # bzip2 is Emscripten's own port, like zlib, and needs nothing here. They
 # install into their own prefix, one per threading flavour: OCCT's reference
@@ -103,7 +103,7 @@ Usage: $0 [options]
   --without-netcdf          skip netCDF
   --without-cgnslib         skip cgnslib (the CGNS MLL backend)
   --full                    also build the full artifact's libraries (OCCT,
-                            zstd, lz4, KaHIP, Netgen, MMG, CutCells) into their own prefix(es)
+                            zstd, lz4, meshoptimizer, Draco, KaHIP, Netgen, MMG, CutCells) into their own prefix(es)
   --full-only               build only those (skip HDF5/netCDF/cgnslib)
   --threads <seq|mt|both>   which flavours of the full libraries (default: both)
   --without-occt            leave OpenCASCADE out of the full prefix
@@ -116,7 +116,8 @@ Usage: $0 [options]
   -h, --help                this help
 
 Pinned versions: HDF5 $HDF5_VERSION, netcdf-c $NETCDF_VERSION, cgnslib $CGNS_VERSION,
-                 OCCT $OCCT_VERSION, zstd $ZSTD_VERSION, lz4 $LZ4_VERSION, KaHIP $KAHIP_VERSION,
+                 OCCT $OCCT_VERSION, zstd $ZSTD_VERSION, lz4 $LZ4_VERSION, meshoptimizer $MESHOPT_VERSION,
+                 Draco $DRACO_VERSION, KaHIP $KAHIP_VERSION,
                  Netgen $NETGEN_VERSION, MMG $MMG_VERSION, CutCells $CUTCELLS_VERSION (full only)
 EOF
 }
@@ -162,7 +163,7 @@ fi
 full_prefix() {  # full_prefix <seq|mt>
     name="full"
     [ "$WITH_OCCT" = "yes" ] && name="$name-occt-$OCCT_VERSION"
-    name="$name-zstd-$ZSTD_VERSION-lz4-$LZ4_VERSION-kahip-$KAHIP_VERSION-netgen-$NETGEN_VERSION"
+    name="$name-zstd-$ZSTD_VERSION-lz4-$LZ4_VERSION-meshopt-$MESHOPT_VERSION-draco-$DRACO_VERSION-kahip-$KAHIP_VERSION-netgen-$NETGEN_VERSION"
     name="$name-mmg-$MMG_VERSION-cutcells-$CUTCELLS_VERSION"
     [ "$1" = "mt" ] && name="$name-mt"
     echo "$DEPS_ROOT/$name"
@@ -302,7 +303,7 @@ echo "  hdf5:     $([ "$WITH_HDF5" = yes ] && echo "$HDF5_VERSION" || echo "(ski
 echo "  netcdf:   $([ "$WITH_NETCDF" = yes ] && echo "$NETCDF_VERSION" || echo "(skipped)")"
 echo "  cgnslib:  $([ "$WITH_CGNS" = yes ] && echo "$CGNS_VERSION" || echo "(skipped)")"
 if [ "$WITH_FULL" = "yes" ]; then
-    echo "  full:     zstd $ZSTD_VERSION, lz4 $LZ4_VERSION, KaHIP $KAHIP_VERSION$([ "$WITH_OCCT" = yes ] && echo ", OCCT $OCCT_VERSION") ($FULL_FLAVOURS)"
+    echo "  full:     zstd $ZSTD_VERSION, lz4 $LZ4_VERSION, meshoptimizer $MESHOPT_VERSION, Draco $DRACO_VERSION, KaHIP $KAHIP_VERSION$([ "$WITH_OCCT" = yes ] && echo ", OCCT $OCCT_VERSION") ($FULL_FLAVOURS)"
 fi
 echo "  emcc:     $(command -v emcc)"
 echo "  sysroot:  $SYSROOT"
@@ -597,7 +598,8 @@ for target_file in "$PREFIX/cmake/hdf5-targets.cmake" \
 done
 
 # --------------------------------------------------------------------------
-# The full artifact's libraries: OpenCASCADE, zstd, lz4, KaHIP, Netgen (--full)
+# The full artifact's libraries: OpenCASCADE, zstd, lz4, meshoptimizer, Draco,
+# KaHIP, Netgen (--full)
 #
 # One prefix per threading flavour (see the header). Each is built with
 # -fwasm-exceptions, the exception model the core compiles with: fit_cad and
@@ -658,6 +660,47 @@ build_full_flavour() {  # build_full_flavour <seq|mt>
             -DBUILD_STATIC_LIBS=ON
         cmake --build "$WORK_DIR/build-lz4-$flavour" -j "$JOBS"
         cmake --install "$WORK_DIR/build-lz4-$flavour"
+    fi
+
+    # Compressed glTF: meshoptimizer (read and written) and Draco (read). Neither
+    # throws, so the exception model does not matter.
+    if [ "$FORCE" = "no" ] && [ -f "$fprefix/lib/libmeshoptimizer.a" ]; then
+        echo "== meshoptimizer $MESHOPT_VERSION ($flavour) already installed, skipping =="
+    else
+        echo "== meshoptimizer $MESHOPT_VERSION ($flavour) =="
+        rm -rf "$WORK_DIR/meshoptimizer-$MESHOPT_VERSION" "$WORK_DIR/build-meshopt-$flavour"
+        fetch "https://github.com/zeux/meshoptimizer/archive/refs/tags/v$MESHOPT_VERSION.tar.gz" \
+              "meshoptimizer-$MESHOPT_VERSION.tar.gz" "$MESHOPT_SHA256"
+        tar -xzf "$DL_DIR/meshoptimizer-$MESHOPT_VERSION.tar.gz" -C "$WORK_DIR"
+        CXXFLAGS="-Oz $pt" emcmake cmake -S "$WORK_DIR/meshoptimizer-$MESHOPT_VERSION" \
+            -B "$WORK_DIR/build-meshopt-$flavour" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$fprefix" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DMESHOPT_BUILD_SHARED_LIBS=OFF
+        cmake --build "$WORK_DIR/build-meshopt-$flavour" -j "$JOBS"
+        cmake --install "$WORK_DIR/build-meshopt-$flavour"
+    fi
+
+    # DRACO_JS_GLUE off: the static library instead of Draco's JavaScript modules.
+    # Its CMake checks $EMSCRIPTEN either way.
+    if [ "$FORCE" = "no" ] && [ -f "$fprefix/lib/libdraco.a" ]; then
+        echo "== Draco $DRACO_VERSION ($flavour) already installed, skipping =="
+    else
+        echo "== Draco $DRACO_VERSION ($flavour) =="
+        rm -rf "$WORK_DIR/draco-$DRACO_VERSION" "$WORK_DIR/build-draco-$flavour"
+        fetch "https://github.com/google/draco/archive/$DRACO_VERSION.tar.gz" \
+              "draco-$DRACO_VERSION.tar.gz" "$DRACO_SHA256"
+        tar -xzf "$DL_DIR/draco-$DRACO_VERSION.tar.gz" -C "$WORK_DIR"
+        EMSCRIPTEN=$(em-config EMSCRIPTEN_ROOT); export EMSCRIPTEN
+        CXXFLAGS="-Oz $pt" emcmake cmake -S "$WORK_DIR/draco-$DRACO_VERSION" \
+            -B "$WORK_DIR/build-draco-$flavour" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$fprefix" \
+            -DCMAKE_INSTALL_LIBDIR=lib \
+            -DDRACO_JS_GLUE=OFF -DBUILD_SHARED_LIBS=OFF
+        cmake --build "$WORK_DIR/build-draco-$flavour" -j "$JOBS"
+        cmake --install "$WORK_DIR/build-draco-$flavour"
     fi
 
     # ------------------------------------------------------------------

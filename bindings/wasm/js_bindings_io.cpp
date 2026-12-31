@@ -535,10 +535,11 @@ val write_gltf_mesh(const std::string& rPath, const val& rMeshObj, const val& rO
     return with_js_errors([&]() -> val {
         meshioplusplus::GltfWriteOptions opts;
         if (!rOptions.isUndefined() && !rOptions.isNull()) {
-            check_settings_keys(rOptions, "glTF options",
-                                {"colorBy", "cmap", "component", "vmin", "vmax", "splitAngle",
-                                 "upAxis", "scale", "container", "normalWeight", "normals",
-                                 "fields", "recenter", "byRegion", "unlit", "nanColor"});
+            check_settings_keys(
+                rOptions, "glTF options",
+                {"colorBy", "cmap", "component", "vmin", "vmax", "splitAngle", "upAxis", "scale",
+                 "container", "normalWeight", "normals", "fields", "recenter", "byRegion", "unlit",
+                 "nanColor", "compression"});
             const auto present = [&](const char* pKey) {
                 return !rOptions[pKey].isUndefined() && !rOptions[pKey].isNull();
             };
@@ -551,6 +552,9 @@ val write_gltf_mesh(const std::string& rPath, const val& rMeshObj, const val& rO
             if (present("upAxis"))
                 opts.mUpAxis = meshioplusplus::gltf_up_axis_from_name(
                     settings_string(rOptions, "upAxis", "glTF options"));
+            if (present("compression"))
+                opts.mCompression = meshioplusplus::gltf_compression_from_name(
+                    settings_string(rOptions, "compression", "glTF options"));
             if (present("container"))
                 opts.mContainer = meshioplusplus::gltf_container_from_name(
                     settings_string(rOptions, "container", "glTF options"));
@@ -1721,6 +1725,24 @@ bool has_lz4_js() {
     return meshioplusplus::detail::vtk_codec_available(meshioplusplus::detail::VtkCodec::LZ4);
 }
 
+/// Whether meshopt-compressed glTF is read and written (the full artifact).
+bool has_meshopt_js() {
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+    return true;
+#else
+    return false;
+#endif
+}
+
+/// Whether Draco-compressed glTF is read (the full artifact).
+bool has_draco_js() {
+#ifdef MESHIOPLUSPLUS_HAS_DRACO
+    return true;
+#else
+    return false;
+#endif
+}
+
 /// Whether bzip2 is linked in: libMesh `.xda.bz2`/`.xdr.bz2` (the full artifact).
 bool has_bzip2_js() {
 #ifdef MESHIOPLUSPLUS_HAS_BZIP2
@@ -1802,6 +1824,8 @@ void init_js_io() {
     emscripten::function("hasKahip", &has_kahip_js);
     emscripten::function("hasZstd", &has_zstd_js);
     emscripten::function("hasLz4", &has_lz4_js);
+    emscripten::function("hasMeshopt", &has_meshopt_js);
+    emscripten::function("hasDraco", &has_draco_js);
     emscripten::function("hasBzip2", &has_bzip2_js);
     emscripten::function("buildFlavour", &build_flavour_js);
     emscripten::function("availableFormats", &available_formats_js);

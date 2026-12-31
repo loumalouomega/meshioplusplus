@@ -95,6 +95,14 @@ enum class GltfContainer : std::uint8_t { Auto = 0, Binary = 1, Json = 2 };
 /// `z` within 1e-14 of zero -- the SVG writer's rule) and Z otherwise.
 enum class GltfUpAxis : std::uint8_t { Auto = 0, Z = 1, Y = 2, X = 3 };
 
+/// How the binary data is stored (roadmap 2.3.9.8). `Meshopt` is the lossless
+/// `EXT_meshopt_compression`, in a build with meshoptimizer; a reader without
+/// the extension refuses the file.
+enum class GltfCompression : std::uint8_t { None = 0, Meshopt = 1 };
+
+/// Parse a compression name: `none` or `meshopt`.
+MESHIOPLUSPLUS_API GltfCompression gltf_compression_from_name(const std::string& rName);
+
 /// Parse a container name: `auto`, `glb`/`binary`, `gltf`/`json`.
 MESHIOPLUSPLUS_API GltfContainer gltf_container_from_name(const std::string& rName);
 
@@ -133,6 +141,8 @@ struct GltfWriteOptions {
     std::optional<double> mVMax;
     /// The colour of a non-finite value, `#rrggbb`.
     std::string mNanColor = "#808080";
+    /// How the vertex and index data is stored.
+    GltfCompression mCompression = GltfCompression::None;
 };
 
 /**
@@ -144,6 +154,8 @@ struct GltfWriteOptions {
  *         or a container beyond glTF's 32-bit sizes.
  * @throws std::invalid_argument on a bad option (split angle, scale, colormap,
  *         range, colour, component) or an unknown `mColorBy` array.
+ * @throws Unsupported for `GltfCompression::Meshopt` in a build without
+ *         meshoptimizer.
  */
 MESHIOPLUSPLUS_API void write_gltf(const std::string& rPath, const Mesh& rMesh,
                                    const GltfWriteOptions& rOptions = {});
@@ -174,7 +186,9 @@ struct GltfReadOptions {
  *    under the accessor's `name`; `COLOR_0` becomes `gltf:color`; the `NORMAL`
  *    of a `POINTS` primitive becomes `normals`.
  *
- * Draco and meshopt compression are refused by name. Morph targets, skins,
+ * Draco (`KHR_draco_mesh_compression`) and meshopt (`EXT_meshopt_compression`,
+ * `KHR_meshopt_compression`) data is decoded in a build with those libraries and
+ * refused by name in one without. Morph targets, skins,
  * animations, materials and textures are skipped with one warning.
  *
  * @throws ReadError on any malformed or unsupported input.

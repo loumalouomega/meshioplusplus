@@ -469,9 +469,11 @@ mio_status mio_write_gltf(const char* path, const mio_mesh* mesh, const mio_gltf
         meshioplusplus::GltfWriteOptions out;
         if (opts) {
             if (opts->container < 0 || opts->container > 2 || opts->up_axis < 0 ||
-                opts->up_axis > 3 || opts->normal_weight < 0 || opts->normal_weight > 1)
+                opts->up_axis > 3 || opts->normal_weight < 0 || opts->normal_weight > 1 ||
+                opts->compression < 0 || opts->compression > 1)
                 return fail(MIO_ERR_INVALID_ARG,
-                            "meshio++: invalid glTF container, axis or weight");
+                            "meshio++: invalid glTF container, axis, weight or compression");
+            out.mCompression = static_cast<meshioplusplus::GltfCompression>(opts->compression);
             out.mContainer = static_cast<meshioplusplus::GltfContainer>(opts->container);
             out.mUpAxis = static_cast<meshioplusplus::GltfUpAxis>(opts->up_axis);
             out.mNormalWeight =

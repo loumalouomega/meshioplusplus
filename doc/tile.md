@@ -61,6 +61,7 @@ A cell field that differs in every triangle, such as a quality, splits nearly ev
 | `scale` | 1 | Source unit to metres. 3D Tiles are in metres, so a model in millimetres takes `0.001` |
 | `up_axis` | `"z"` | The source axis that points up: `"z"`, `"y"` or `"x"` |
 | `fields`, `arrays` | all | The data to export |
+| `compression` | none | `"meshopt"` compresses the tiles without loss ([how](./formats/gltf.md#compression)); the viewer and CesiumJS decode it. The tiles of a surface of two million triangles went from 103 MB to 52 MB |
 | `normals` | on | Write vertex normals; without them viewers shade flat |
 | `overwrite` | off | Replace an earlier tileset. Only `tileset.json` and the tiles go; other files in the directory stay |
 
@@ -79,7 +80,7 @@ A cell field that differs in every triangle, such as a quality, splits nearly ev
 ## Limits
 
 - The mesh to be tiled has to fit in memory; only viewing streams.
-- No compression, textures, colours or implicit tiling.
+- No textures, colours or implicit tiling.
 - Positions are 32-bit relative to one centre: one part in 1.7·10⁷ of the half extent, or 0.3 mm on 10 km.
 - There is no pipeline step, because the result is a directory and not a mesh.
 

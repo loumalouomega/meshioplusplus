@@ -18,7 +18,8 @@
   },
   "dependencies": {
     "@kitware/vtk.js": "38.3.3",
-    "@meshioplusplus/wasm": "file:../wasm"
+    "@meshioplusplus/wasm": "file:../wasm",
+    "meshoptimizer": "1.3.0"
   },
   "devDependencies": {
     "@playwright/test": "1.66.1",

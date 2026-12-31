@@ -14,7 +14,7 @@ The existing status/report pipeline functions accept [Version 2](./pipeline.md#v
 
 `mio_med_mesh_names(path)` enumerates file link order; `mio_med_read_named(path, name, time_step=0L, lenient=FALSE)` returns an owning mesh handle; `mio_med_write_multi(path, meshes, names, version="4.1.0")` writes a nonempty list of meshes with one unique name per mesh. HDF5 is required; ordinary nodal/element profiles expand with NaN fill. See [MED](./formats/med.md#native-named-meshes-and-profiles).
 
-`mio_write(mesh, 'cloud.pcd', codec='lzf')` selects PCD compressed binary without an optional codec library; explicit ASCII or non-PCD combinations fail. Generic writes also accept `encoding` and `float_format` (`encoding = 'binary'` on a `.frd` writes CalculiX's binary result layout). `mio_write_gltf(mesh, 'colored.glb', color_by='temperature', cmap='turbo', up_axis='z', scale=0.001)` exposes all native glTF options; `component` is 1-based or `NULL` for magnitude, and unset `vmin`/`vmax` select automatic bounds. Native reads also support XDMF2/3 with absolute DataItem references and Netgen names/periodic arrays; Netgen periodic arrays live in `field_data` and keep file node ids 1-based, while `.vol.gz` requires zlib. `share_faces = TRUE` stores a polyhedron face shared by two cells once in a `vtu` or `vtkhdf` file.
+`mio_write(mesh, 'cloud.pcd', codec='lzf')` selects PCD compressed binary without an optional codec library; explicit ASCII or non-PCD combinations fail. Generic writes also accept `encoding` and `float_format` (`encoding = 'binary'` on a `.frd` writes CalculiX's binary result layout). `mio_write_gltf(mesh, 'colored.glb', color_by='temperature', cmap='turbo', up_axis='z', scale=0.001)` exposes all native glTF options, `compression = "meshopt"` among them; `component` is 1-based or `NULL` for magnitude, and unset `vmin`/`vmax` select automatic bounds. Native reads also support XDMF2/3 with absolute DataItem references and Netgen names/periodic arrays; Netgen periodic arrays live in `field_data` and keep file node ids 1-based, while `.vol.gz` requires zlib. `share_faces = TRUE` stores a polyhedron face shared by two cells once in a `vtu` or `vtkhdf` file.
 
 XDMF series `mio_xdmf_series_write_points_cells(series, mesh)` now stores the mesh's fixed point/cell/side regions once with the shared topology. Existing step, flush and append calls retain them without new arguments. See [shared named regions](xdmf_time_series.md#shared-named-regions).
 
@@ -338,7 +338,7 @@ A rail is a mesh of lines or a `3 x n` matrix, one column per point, `sections` 
 
 `tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
 
-- `mio_tile(mesh, directory, max_triangles = 65536, max_depth = 20, feature_angle = 30, scale = 1, up_axis = "z", fields = TRUE, normals = TRUE, arrays = character(0), overwrite = FALSE)` — a list of the report and `warnings`.
+- `mio_tile(mesh, directory, max_triangles = 65536, max_depth = 20, feature_angle = 30, scale = 1, up_axis = "z", fields = TRUE, normals = TRUE, arrays = character(0), overwrite = FALSE, compression = "none")` — a list of the report and `warnings`.
 
 ## v10.9.0 additions
 

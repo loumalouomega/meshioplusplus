@@ -70,6 +70,8 @@ _JS_ONLY = {
     "hasLz4": "build-capability introspection helper; the C API has no codec probe",
     "hasBzip2": "build-capability introspection helper; the C API has no codec probe",
     "hasKahip": "build-capability introspection helper; the C API has no KaHIP probe",
+    "hasMeshopt": "build-capability introspection helper; a write without it is refused",
+    "hasDraco": "build-capability introspection helper; a read without it is refused",
     "buildFlavour": "the artifact's lean or full flavour; the native library has no such split",
     "numNodesPerCell": "bulk map; C exposes mio_cell_type_num_nodes per cell type",
     "parallelBackend": "build-capability introspection helper",

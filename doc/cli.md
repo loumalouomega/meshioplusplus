@@ -78,6 +78,7 @@ Point data colours a face by the mean of its corner values, cell data by its own
 |--------|-------------|
 | `--split-angle DEG` | Duplicate vertices where the surface creases by more than `DEG` degrees, `0` to `180` (default `30`) |
 | `--up-axis {auto,x,y,z}` | The source axis that points up (default `auto`: `y` for a flat mesh, else `z`) |
+| `--compression meshopt` | Lossless [meshopt compression](./formats/gltf.md#compression), in a build with meshoptimizer |
 
 **Examples:**
 
@@ -4217,6 +4218,7 @@ meshioplusplus tile INFILE OUTDIR [options]
 | `--array NAME` | point or cell data to export; repeatable (all) |
 | `--no-fields` | leave out the data and the regions |
 | `--no-normals` | leave out the vertex normals |
+| `--compression meshopt` | compress the tiles without loss, in a build with meshoptimizer |
 | `--overwrite` | replace an earlier tileset in the directory, and nothing else |
 | `--json` | the report as JSON |
 | `-i/--input-format` | force the input format |

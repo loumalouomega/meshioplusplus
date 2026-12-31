@@ -181,7 +181,7 @@ A coarse tile is replaced by finer ones as you approach, where its error would s
 
 Colouring by any field or by region, colour range, clipping, edges, opacity, the views, inspecting and measuring work on the tiles, without fetching them again. Tools that need the whole surface (operations, selection, groups, statistics, the table, fitting, conversion) are off until you open a mesh file. A pick reports the tile and its error, because a coarse tile's triangles are not the file's cells.
 
-Tilesets from other tools open too if their content is binary glTF with explicit tiles. Implicit tiling, region volumes, Draco and meshopt compression and the older `.b3dm` content are refused by name.
+Tilesets from other tools open too if their content is binary glTF with explicit tiles. Meshopt compression is decoded. Implicit tiling, region volumes, Draco compression and the older `.b3dm` content are refused by name.
 
 ### Viewing tools
 

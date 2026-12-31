@@ -45,6 +45,7 @@ The base wheel, `meshioplusplus`, is MIT and carries no copyleft code. The core 
 | nlohmann/json 3.12.0 (the JSON pipeline parser) | MIT |
 | HDF5 1.14.6, netCDF-C 4.9.3, cgnslib 4.5.2 (Linux and macOS; the native HDF5, netCDF and CGNS formats) | BSD-3-Clause, BSD-3-Clause, Zlib |
 | zstd 1.5.7, LZ4 1.10.0, bzip2 1.0.8 (Linux and macOS; the VTK XML codecs and libMesh `.bz2`) | BSD-3-Clause, BSD-2-Clause, BSD-style |
+| meshoptimizer 1.3, Draco 1.5.9 (Linux and macOS; [compressed glTF](formats/gltf.md#compression)) | MIT, Apache-2.0 |
 | KaHIP 3.25 (Linux and macOS; the `kahip` partition method) | MIT |
 | CutCells 0.5.0 (Linux, macOS and Windows; `cut_level_set` and `cut_quadrature`) | MIT |
 | Eigen (Linux and macOS; header-only, MED) | MPL-2.0 |

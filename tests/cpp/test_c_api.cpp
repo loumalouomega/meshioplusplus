@@ -2950,6 +2950,15 @@ TEST(CApi, GltfOptionsExposeColourAxisAndScale) {
     opts.up_axis = 0;
     opts.scale = -1;
     EXPECT_NE(mio_write_gltf(path.c_str(), m, &opts), MIO_OK);
+    opts.scale = 1;
+    opts.compression = 2;
+    EXPECT_EQ(mio_write_gltf(path.c_str(), m, &opts), MIO_ERR_INVALID_ARG);
+    opts.compression = 1;
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+    EXPECT_EQ(mio_write_gltf(path.c_str(), m, &opts), MIO_OK) << mio_last_error();
+#else
+    EXPECT_EQ(mio_write_gltf(path.c_str(), m, &opts), MIO_ERR_UNSUPPORTED);
+#endif
     EXPECT_EQ(mio_write_gltf(path.c_str(), nullptr, nullptr), MIO_ERR_INVALID_ARG);
     mio_mesh_free(m);
     std::filesystem::remove(path);
@@ -8448,6 +8457,7 @@ TEST(CApi, TileWritesATileset) {
     EXPECT_EQ(opts.fields, 1);
     EXPECT_EQ(opts.normals, 1);
     EXPECT_EQ(opts.overwrite, 0);
+    EXPECT_EQ(opts.compression, 0);
     opts.max_triangles = 4;
     opts.up_axis = 2;
     mio_tile_report report;
@@ -8474,6 +8484,15 @@ TEST(CApi, TileWritesATileset) {
     opts.up_axis = 3;
     EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
     opts.up_axis = 0;
+    opts.compression = 2;
+    EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_ERR_INVALID_ARG);
+    opts.compression = 1;
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+    EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK) << mio_last_error();
+#else
+    EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_ERR_UNSUPPORTED);
+#endif
+    opts.compression = 0;
     opts.reserved[0] = 1;
     EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
     opts.reserved[0] = 0;

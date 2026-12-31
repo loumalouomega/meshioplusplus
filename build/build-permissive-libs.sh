@@ -2,7 +2,7 @@
 # build-permissive-libs.sh -- build the permissively licensed libraries the PyPI
 # base wheel links natively (roadmap 4.7.2) as static, position-independent
 # archives in one prefix: zlib is vendored by the main CMake, so this builds
-# bzip2, zstd, lz4, HDF5, netCDF, cgnslib, KaHIP and CutCells. Eigen is a header-only
+# bzip2, zstd, lz4, meshoptimizer, Draco, HDF5, netCDF, cgnslib, KaHIP and CutCells. Eigen is a header-only
 # submodule and needs nothing here.
 #
 #   build/build-permissive-libs.sh PREFIX
@@ -12,6 +12,7 @@
 #   -DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON
 #   -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON
 #   -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON
+#   -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON
 #   -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DKAHIP_ROOT=PREFIX
 #   -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=PREFIX
 #
@@ -51,13 +52,13 @@ usage() {
     cat <<EOF
 Usage: build/build-permissive-libs.sh PREFIX [options]
   --universal      macOS: build x86_64 and arm64 (deployment target 13.3)
-  --only LIB       build one of: bzip2 zstd lz4 hdf5 netcdf cgns kahip cutcells
+  --only LIB       build one of: bzip2 zstd lz4 meshopt draco hdf5 netcdf cgns kahip cutcells
   --work DIR       download and build directory (default: PREFIX/_work)
   --jobs N         parallel build jobs (default: all cores)
   --force          rebuild even when PREFIX already holds the library
 Builds static, hidden-visibility archives: bzip2 $BZIP2_VERSION, zstd $ZSTD_VERSION,
-lz4 $LZ4_VERSION, HDF5 $HDF5_VERSION, netCDF $NETCDF_VERSION, cgnslib $CGNS_VERSION, KaHIP $KAHIP_VERSION,
-CutCells $CUTCELLS_VERSION.
+lz4 $LZ4_VERSION, meshoptimizer $MESHOPT_VERSION, Draco $DRACO_VERSION, HDF5 $HDF5_VERSION, netCDF $NETCDF_VERSION,
+cgnslib $CGNS_VERSION, KaHIP $KAHIP_VERSION, CutCells $CUTCELLS_VERSION.
 EOF
 }
 
@@ -198,6 +199,31 @@ if wanted lz4; then
         cmake_build lz4 "$WORK/lz4/build/cmake" \
             -DLZ4_BUILD_CLI=OFF -DLZ4_BUILD_LEGACY_LZ4C=OFF \
             -DBUILD_SHARED_LIBS=OFF -DBUILD_STATIC_LIBS=ON
+    fi
+fi
+
+# -- meshoptimizer (compressed glTF, read and written) ---------------------------
+if wanted meshopt; then
+    if have libmeshoptimizer.a; then echo "== meshoptimizer already installed =="; else
+        echo "== meshoptimizer $MESHOPT_VERSION =="
+        fetch "https://github.com/zeux/meshoptimizer/archive/refs/tags/v$MESHOPT_VERSION.tar.gz" \
+              "meshoptimizer-$MESHOPT_VERSION.tar.gz" "$MESHOPT_SHA256"
+        rm -rf "$WORK/meshoptimizer"; mkdir -p "$WORK/meshoptimizer"
+        tar -xzf "$DL/meshoptimizer-$MESHOPT_VERSION.tar.gz" -C "$WORK/meshoptimizer" --strip-components=1
+        cmake_build meshopt "$WORK/meshoptimizer" \
+            -DMESHOPT_BUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_LIBDIR=lib
+    fi
+fi
+
+# -- Draco (compressed glTF, read) -----------------------------------------------
+if wanted draco; then
+    if have libdraco.a; then echo "== Draco already installed =="; else
+        echo "== Draco $DRACO_VERSION =="
+        fetch "https://github.com/google/draco/archive/$DRACO_VERSION.tar.gz" \
+              "draco-$DRACO_VERSION.tar.gz" "$DRACO_SHA256"
+        rm -rf "$WORK/draco"; mkdir -p "$WORK/draco"
+        tar -xzf "$DL/draco-$DRACO_VERSION.tar.gz" -C "$WORK/draco" --strip-components=1
+        cmake_build draco "$WORK/draco" -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_LIBDIR=lib
     fi
 fi
 

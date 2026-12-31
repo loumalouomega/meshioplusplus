@@ -528,6 +528,35 @@ TEST_F(TileDirectory, OverwritingRemovesOnlyAnEarlierTileset) {
     EXPECT_THROW(tile(sheet(4), ""), std::invalid_argument);
 }
 
+TEST_F(TileDirectory, MeshoptTilesReadLikePlainOnes) {
+    const Mesh mesh = sheet(40);
+    TileOptions packed = options(400);
+    packed.mCompression = GltfCompression::Meshopt;
+    TileFiles files;
+    try {
+        files = tile_files(mesh, packed);
+    } catch (const Unsupported&) {
+        GTEST_SKIP() << "build has no meshoptimizer";
+    }
+    const TileFiles plain = tile_files(mesh, options(400));
+    ASSERT_EQ(files.mFiles.size(), plain.mFiles.size());
+    EXPECT_LT(files.mReport.mNumBytes, plain.mReport.mNumBytes);
+    fs::create_directories(mDir);
+    for (std::size_t i = 0; i < files.mFiles.size(); ++i) {
+        ASSERT_EQ(files.mFiles[i].mPath, plain.mFiles[i].mPath);
+        if (!files.mFiles[i].mPath.ends_with(".glb"))
+            continue;
+        std::vector<Mesh> read;
+        for (const TileFiles* p_set : {&std::as_const(files), &plain}) {
+            const std::string path = (fs::path(mDir) / "tile.glb").string();
+            std::ofstream(path, std::ios::binary) << p_set->mFiles[i].mBytes;
+            read.push_back(read_gltf(path));
+        }
+        EXPECT_TRUE(mt::same_bytes(read[0].Points(), read[1].Points()));
+        EXPECT_EQ(read[0].Cells(0).NumCells(), read[1].Cells(0).NumCells());
+    }
+}
+
 TEST(Tile, VolumesAreTiledByTheirSkin) {
     Mesh hex = mt::hex_mesh();
     NDArray tag(DType::Int32, {hex.Cells(0).NumCells()});

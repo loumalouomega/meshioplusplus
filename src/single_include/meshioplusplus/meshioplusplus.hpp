@@ -20486,6 +20486,14 @@ enum class GltfContainer : std::uint8_t { Auto = 0, Binary = 1, Json = 2 };
 /// `z` within 1e-14 of zero -- the SVG writer's rule) and Z otherwise.
 enum class GltfUpAxis : std::uint8_t { Auto = 0, Z = 1, Y = 2, X = 3 };
 
+/// How the binary data is stored (roadmap 2.3.9.8). `Meshopt` is the lossless
+/// `EXT_meshopt_compression`, in a build with meshoptimizer; a reader without
+/// the extension refuses the file.
+enum class GltfCompression : std::uint8_t { None = 0, Meshopt = 1 };
+
+/// Parse a compression name: `none` or `meshopt`.
+MESHIOPLUSPLUS_API GltfCompression gltf_compression_from_name(const std::string& rName);
+
 /// Parse a container name: `auto`, `glb`/`binary`, `gltf`/`json`.
 MESHIOPLUSPLUS_API GltfContainer gltf_container_from_name(const std::string& rName);
 
@@ -20524,6 +20532,8 @@ struct GltfWriteOptions {
     std::optional<double> mVMax;
     /// The colour of a non-finite value, `#rrggbb`.
     std::string mNanColor = "#808080";
+    /// How the vertex and index data is stored.
+    GltfCompression mCompression = GltfCompression::None;
 };
 
 /**
@@ -20535,6 +20545,8 @@ struct GltfWriteOptions {
  *         or a container beyond glTF's 32-bit sizes.
  * @throws std::invalid_argument on a bad option (split angle, scale, colormap,
  *         range, colour, component) or an unknown `mColorBy` array.
+ * @throws Unsupported for `GltfCompression::Meshopt` in a build without
+ *         meshoptimizer.
  */
 MESHIOPLUSPLUS_API void write_gltf(const std::string& rPath, const Mesh& rMesh,
                                    const GltfWriteOptions& rOptions = {});
@@ -20565,7 +20577,9 @@ struct GltfReadOptions {
  *    under the accessor's `name`; `COLOR_0` becomes `gltf:color`; the `NORMAL`
  *    of a `POINTS` primitive becomes `normals`.
  *
- * Draco and meshopt compression are refused by name. Morph targets, skins,
+ * Draco (`KHR_draco_mesh_compression`) and meshopt (`EXT_meshopt_compression`,
+ * `KHR_meshopt_compression`) data is decoded in a build with those libraries and
+ * refused by name in one without. Morph targets, skins,
  * animations, materials and textures are skipped with one warning.
  *
  * @throws ReadError on any malformed or unsupported input.
@@ -50166,6 +50180,8 @@ struct TileOptions {
     bool mOverwrite = false;
     /// The point and cell data arrays to export; empty exports all.
     std::vector<std::string> mArrays;
+    /// How each tile's vertex and index data is stored.
+    GltfCompression mCompression = GltfCompression::None;
 };
 
 /// What `tile` wrote.
@@ -50206,6 +50222,7 @@ struct TileFiles {
  *         directory that is not empty (without `mOverwrite`, which removes the
  *         files of an earlier tileset and nothing else).
  * @throws WriteError on a non-finite coordinate or a file that cannot be written.
+ * @throws Unsupported for `GltfCompression::Meshopt` in a build without meshoptimizer.
  */
 MESHIOPLUSPLUS_API TileReport tile(const Mesh& rMesh, const std::string& rDirectory,
                                    const TileOptions& rOptions = {});
@@ -85322,6 +85339,39 @@ std::string glb_container(const std::string& rJson, const std::string& rBin);
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/formats/gltf_common.hpp =====
+// ===== begin src/cpp/src/formats/gltf_meshopt.hpp =====
+/**
+ * @file formats/gltf_meshopt.hpp
+ * @brief `EXT_meshopt_compression` applied to a rendered glTF file.
+ *
+ * Core-private (not installed).
+ */
+
+// System includes
+#include <string>
+
+namespace meshioplusplus::detail {
+
+/// Whether this build links meshoptimizer.
+bool has_meshopt() noexcept;
+
+/**
+ * @brief Compress the buffer views of a glTF file whose data is one buffer.
+ *
+ * Works on what a writer is about to store, so the glTF writer and `tile` share
+ * it. A view of indices or vertex attributes is replaced by its compressed bytes
+ * when those are fewer; every other one (an image, a property table) stays. The
+ * compression is lossless, except that a triangle may start at another of its
+ * corners. The file then requires the extension.
+ *
+ * @param rJson the file's JSON, rewritten.
+ * @param rBin the bytes of buffer 0, rewritten.
+ * @throws Unsupported in a build without meshoptimizer.
+ */
+void gltf_compress_meshopt(std::string& rJson, std::string& rBin);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/formats/gltf_meshopt.hpp =====
 // ===== begin src/cpp/src/formats/library_preflight.hpp =====
 /**
  * @file library_preflight.hpp
@@ -221481,6 +221531,15 @@ GltfContainer gltf_container_from_name(const std::string& rName) {
                                 "' (expected 'auto', 'glb' or 'gltf')");
 }
 
+GltfCompression gltf_compression_from_name(const std::string& rName) {
+    if (rName == "none")
+        return GltfCompression::None;
+    if (rName == "meshopt")
+        return GltfCompression::Meshopt;
+    throw std::invalid_argument(std::string(kGltfPrefix) + "unknown compression '" + rName +
+                                "' (expected 'none' or 'meshopt')");
+}
+
 GltfUpAxis gltf_up_axis_from_name(const std::string& rName) {
     if (rName == "auto")
         return GltfUpAxis::Auto;
@@ -221502,8 +221561,9 @@ void write_gltf(const std::string& rPath, const Mesh& rMesh, const GltfWriteOpti
     if (!binary)
         bin_path =
             (gltf_has_suffix(rPath, ".gltf") ? rPath.substr(0, rPath.size() - 5) : rPath) + ".bin";
-    const GltfRendered r =
-        gltf_render(rMesh, rOptions, binary, binary ? "" : gltf_bin_uri(bin_path));
+    GltfRendered r = gltf_render(rMesh, rOptions, binary, binary ? "" : gltf_bin_uri(bin_path));
+    if (rOptions.mCompression == GltfCompression::Meshopt)
+        detail::gltf_compress_meshopt(r.mJson, r.mBin);
 
     if (binary) {
         const std::string out = detail::glb_container(r.mJson, r.mBin);
@@ -221964,6 +222024,262 @@ std::string glb_container(const std::string& rJson, const std::string& rBin) {
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/formats/gltf_common.cpp =====
+// ===== begin src/cpp/src/formats/gltf_meshopt.cpp =====
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+#include <meshoptimizer.h>
+
+#endif
+
+namespace meshioplusplus::detail {
+
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+
+bool has_meshopt() noexcept { return false; }
+
+void gltf_compress_meshopt(std::string&, std::string&) {
+    throw Unsupported(
+        "meshio++: gltf: meshopt compression needs a build with meshoptimizer "
+        "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+}
+
+#else
+
+namespace {
+
+constexpr const char* kGmoExtension = "EXT_meshopt_compression";
+
+// What a buffer view holds, by the accessors and primitives that use it.
+enum class GmoRole : std::uint8_t { Other, Attributes, Triangles, Indices };
+
+struct GmoView {
+    GmoRole mRole = GmoRole::Other;
+    std::size_t mStride = 0;
+};
+
+const std::vector<JsonValue>& gmo_items(const JsonValue& rOwner, const char* pKey) {
+    static const std::vector<JsonValue> none;
+    const JsonValue* v = rOwner.Find(pKey);
+    return v != nullptr && v->IsArray() ? v->mItems : none;
+}
+
+std::size_t gmo_size(const JsonValue& rOwner, const char* pKey, std::size_t Fallback) {
+    const JsonValue* v = rOwner.Find(pKey);
+    return v != nullptr && v->mIsInteger && v->mInteger >= 0
+               ? static_cast<std::size_t>(v->mInteger)
+               : Fallback;
+}
+
+JsonValue* gmo_member(JsonValue& rOwner, const char* pKey) {
+    for (JsonMember& r_member : rOwner.mMembers)
+        if (r_member.mKey == pKey)
+            return &r_member.mValue;
+    return nullptr;
+}
+
+JsonValue gmo_integer(std::size_t Value) {
+    return JsonValue::Integer(static_cast<std::int64_t>(Value));
+}
+
+// The size in bytes of one element of an accessor.
+std::size_t gmo_element(const JsonValue& rAccessor) {
+    const std::size_t type = gmo_size(rAccessor, "componentType", 0);
+    const std::size_t bytes = type == 5120 || type == 5121   ? 1
+                              : type == 5122 || type == 5123 ? 2
+                                                             : 4;
+    const JsonValue* shape = rAccessor.Find("type");
+    const std::string name = shape != nullptr && shape->IsString() ? shape->mString : "";
+    const std::size_t count = name == "SCALAR" ? 1
+                              : name == "VEC2" ? 2
+                              : name == "VEC3" ? 3
+                              : name == "VEC4" ? 4
+                                               : 0;
+    return bytes * count;
+}
+
+// The roles of the views, from the primitives of the file. Only a view one kind
+// of accessor uses, from its first byte, has one.
+std::vector<GmoView> gmo_views(const JsonValue& rRoot) {
+    const std::vector<JsonValue>& accessors = gmo_items(rRoot, "accessors");
+    std::vector<GmoView> out(gmo_items(rRoot, "bufferViews").size());
+    std::vector<std::uint8_t> shared(out.size(), 0);
+    auto use = [&](const JsonValue& rIndex, GmoRole Role) {
+        const auto a = static_cast<std::size_t>(rIndex.mInteger);
+        if (!rIndex.mIsInteger || a >= accessors.size())
+            return;
+        const std::size_t v = gmo_size(accessors[a], "bufferView", out.size());
+        if (v >= out.size())
+            return;
+        const std::size_t size = gmo_element(accessors[a]);
+        if (gmo_size(accessors[a], "byteOffset", 0) != 0 ||
+            (out[v].mRole != GmoRole::Other && (out[v].mRole != Role || out[v].mStride != size)))
+            shared[v] = 1;
+        out[v] = {Role, size};
+    };
+    for (const JsonValue& r_mesh : gmo_items(rRoot, "meshes"))
+        for (const JsonValue& r_primitive : gmo_items(r_mesh, "primitives")) {
+            if (const JsonValue* p = r_primitive.Find("indices"))
+                use(*p, gmo_size(r_primitive, "mode", 4) == 4 ? GmoRole::Triangles
+                                                              : GmoRole::Indices);
+            if (const JsonValue* p = r_primitive.Find("attributes"))
+                for (const JsonMember& r_attribute : p->mMembers)
+                    use(r_attribute.mValue, GmoRole::Attributes);
+            for (const JsonValue& r_target : gmo_items(r_primitive, "targets"))
+                for (const JsonMember& r_attribute : r_target.mMembers)
+                    use(r_attribute.mValue, GmoRole::Attributes);
+        }
+    for (std::size_t v = 0; v < out.size(); ++v)
+        if (shared[v] != 0)
+            out[v].mRole = GmoRole::Other;
+    return out;
+}
+
+std::string gmo_encode_vertices(const char* pData, std::size_t Count, std::size_t Stride) {
+    std::string out(meshopt_encodeVertexBufferBound(Count, Stride), '\0');
+    auto* p = reinterpret_cast<unsigned char*>(out.data());
+    // The extension takes version 0 of the vertex codec only, the default before 1.0.
+#if MESHOPTIMIZER_VERSION >= 1000
+    out.resize(meshopt_encodeVertexBufferLevel(p, out.size(), pData, Count, Stride, 2, 0));
+#else
+    out.resize(meshopt_encodeVertexBuffer(p, out.size(), pData, Count, Stride));
+#endif
+    return out;
+}
+
+std::string gmo_encode_indices(const char* pData, std::size_t Count, std::size_t Stride,
+                               bool Triangles) {
+    // Version 1 of the index codecs is the one the extension takes.
+    static std::once_flag once;
+    std::call_once(once, [] { meshopt_encodeIndexVersion(1); });
+    std::vector<unsigned int> indices(Count);
+    unsigned int largest = 0;
+    for (std::size_t i = 0; i < Count; ++i) {
+        if (Stride == 2) {
+            std::uint16_t v = 0;
+            std::memcpy(&v, pData + 2 * i, 2);
+            indices[i] = v;
+        } else {
+            std::memcpy(&indices[i], pData + 4 * i, 4);
+        }
+        largest = indices[i] > largest ? indices[i] : largest;
+    }
+    const std::size_t points = static_cast<std::size_t>(largest) + 1;
+    std::string out(Triangles ? meshopt_encodeIndexBufferBound(Count, points)
+                              : meshopt_encodeIndexSequenceBound(Count, points),
+                    '\0');
+    auto* p = reinterpret_cast<unsigned char*>(out.data());
+    out.resize(Triangles
+                   ? meshopt_encodeIndexBuffer(p, out.size(), indices.data(), Count)
+                   : meshopt_encodeIndexSequence(p, out.size(), indices.data(), Count));
+    return out;
+}
+
+// Appends the bytes and returns where they start: a multiple of 8, which the
+// property tables of a tile ask for.
+std::size_t gmo_append(std::string& rTo, const char* pData, std::size_t Size) {
+    rTo.resize((rTo.size() + 7) / 8 * 8, '\0');
+    const std::size_t at = rTo.size();
+    rTo.append(pData, Size);
+    return at;
+}
+
+JsonValue gmo_extension(JsonValue Content) {
+    JsonValue out = JsonValue::Object();
+    out.Add(kGmoExtension, std::move(Content));
+    return out;
+}
+
+void gmo_name_extension(JsonValue& rRoot, const char* pList) {
+    JsonValue* p_list = gmo_member(rRoot, pList);
+    if (p_list == nullptr) {
+        rRoot.Add(pList, JsonValue::Array());
+        p_list = gmo_member(rRoot, pList);
+    }
+    p_list->Push(JsonValue::String(kGmoExtension));
+}
+
+}  // namespace
+
+bool has_meshopt() noexcept { return true; }
+
+void gltf_compress_meshopt(std::string& rJson, std::string& rBin) {
+    JsonValue root = parse_json(rJson, "gltf");
+    JsonValue* p_views = gmo_member(root, "bufferViews");
+    JsonValue* p_buffers = gmo_member(root, "buffers");
+    if (p_views == nullptr || p_buffers == nullptr || p_buffers->mItems.size() != 1)
+        return;
+    const std::vector<GmoView> roles = gmo_views(root);
+    std::string bin;
+    std::size_t fallback = 0;  // the bytes the compressed views decode to
+    for (std::size_t v = 0; v < roles.size(); ++v) {
+        JsonValue& r_view = p_views->mItems[v];
+        const std::size_t offset = gmo_size(r_view, "byteOffset", 0);
+        const std::size_t length = gmo_size(r_view, "byteLength", 0);
+        const std::size_t stride = gmo_size(r_view, "byteStride", roles[v].mStride);
+        const char* p_data = rBin.data() + offset;
+        const GmoRole role = roles[v].mRole;
+        std::string packed;
+        if (role == GmoRole::Attributes && stride != 0 && stride % 4 == 0 && stride <= 256 &&
+            length % stride == 0) {
+            packed = gmo_encode_vertices(p_data, length / stride, stride);
+        } else if (role == GmoRole::Triangles || role == GmoRole::Indices) {
+            if ((stride == 2 || stride == 4) && length % stride == 0 &&
+                (role == GmoRole::Indices || length / stride % 3 == 0))
+                packed = gmo_encode_indices(p_data, length / stride, stride,
+                                            role == GmoRole::Triangles);
+        }
+        JsonValue* p_offset = gmo_member(r_view, "byteOffset");
+        if (p_offset == nullptr) {
+            r_view.Add("byteOffset", gmo_integer(0));
+            p_offset = gmo_member(r_view, "byteOffset");
+        }
+        if (packed.empty() || packed.size() >= length) {
+            *p_offset = gmo_integer(gmo_append(bin, p_data, length));
+            continue;
+        }
+        JsonValue content = JsonValue::Object();
+        content.Add("buffer", JsonValue::Integer(0));
+        content.Add("byteOffset", gmo_integer(gmo_append(bin, packed.data(), packed.size())));
+        content.Add("byteLength", gmo_integer(packed.size()));
+        content.Add("byteStride", gmo_integer(stride));
+        content.Add("count", gmo_integer(length / stride));
+        content.Add("mode", JsonValue::String(role == GmoRole::Attributes  ? "ATTRIBUTES"
+                                              : role == GmoRole::Triangles ? "TRIANGLES"
+                                                                           : "INDICES"));
+        fallback = (fallback + 7) / 8 * 8;
+        *gmo_member(r_view, "buffer") = JsonValue::Integer(1);
+        *p_offset = gmo_integer(fallback);
+        fallback += length;
+        r_view.Add("extensions", gmo_extension(std::move(content)));
+    }
+    if (fallback == 0)
+        return;  // nothing got smaller: the file stays as it was
+    if (JsonValue* p_length = gmo_member(p_buffers->mItems[0], "byteLength"))
+        *p_length = gmo_integer(bin.size());
+    JsonValue placeholder = JsonValue::Object(), content = JsonValue::Object();
+    content.Add("fallback", JsonValue::Boolean(true));
+    placeholder.Add("byteLength", gmo_integer(fallback));
+    placeholder.Add("extensions", gmo_extension(std::move(content)));
+    p_buffers->Push(std::move(placeholder));
+    gmo_name_extension(root, "extensionsUsed");
+    gmo_name_extension(root, "extensionsRequired");
+    rJson = write_json(root, 0);
+    rBin = std::move(bin);
+}
+
+#endif
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/formats/gltf_meshopt.cpp =====
 // ===== begin src/cpp/src/formats/gltf_read.cpp =====
 #include <algorithm>
 #include <array>
@@ -222189,9 +222505,18 @@ std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
 
 struct GltfrBuffers {
     std::vector<std::string> mData;
-    std::vector<char> mFallback;  // an EXT_meshopt_compression fallback: no bytes
+    std::vector<char> mFallback;                            // a meshopt fallback: no bytes
     mutable std::map<std::uint64_t, std::string> mDecoded;  // meshopt views, decoded once
 };
+
+// The meshopt member of an `extensions` object: the ratified KHR extension, whose
+// members are the EXT one's, or the EXT one itself.
+const JsonValue* gltfr_meshopt_extension(const JsonValue* pExtensions) {
+    if (pExtensions == nullptr)
+        return nullptr;
+    const JsonValue* khr = pExtensions->Find("KHR_meshopt_compression");
+    return khr != nullptr ? khr : pExtensions->Find("EXT_meshopt_compression");
+}
 
 GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
     GltfrBuffers out;
@@ -222202,7 +222527,7 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
         const JsonValue* uri = gltfr_get(b, "uri");
         std::string bytes;
         const JsonValue* ext = gltfr_get(b, "extensions");
-        const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+        const JsonValue* mx = gltfr_meshopt_extension(ext);
         const JsonValue* fallback = mx != nullptr ? mx->Find("fallback") : nullptr;
         if (uri == nullptr && fallback != nullptr && fallback->IsBool() && fallback->mBool) {
             out.mData.emplace_back();
@@ -222226,7 +222551,7 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
     return out;
 }
 
-// The bytes of a buffer view compressed with EXT_meshopt_compression (@p rExt),
+// The bytes of a buffer view compressed with meshopt, in the extension @p rExt,
 // decoded once: `count` elements of `byteStride` bytes.
 const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_t View,
                                       const JsonValue& rExt) {
@@ -222236,21 +222561,22 @@ const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
     (void)rExt;
     gltfr_fail(
-        "EXT_meshopt_compression needs a build with meshoptimizer "
+        "meshopt compression needs a build with meshoptimizer "
         "(MESHIOPLUSPLUS_WITH_MESHOPT)");
 #else
-    const std::uint64_t buffer =
-        gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "EXT_meshopt_compression");
+    const std::uint64_t buffer = gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "meshopt view");
     if (buffer >= rBuffers.mData.size() || rBuffers.mFallback[buffer] != 0)
         gltfr_fail("a meshopt buffer view names no buffer with data");
-    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "EXT_meshopt_compression");
-    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "EXT_meshopt_compression");
-    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "EXT_meshopt_compression");
-    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "EXT_meshopt_compression");
+    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "meshopt view");
+    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "meshopt view");
+    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "meshopt view");
+    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "meshopt view");
     const std::string& src = rBuffers.mData[buffer];
     if (offset > src.size() || length > src.size() - offset)
         gltfr_fail("a meshopt buffer view runs past the end of its buffer");
-    if (count > kGltfrMaxCount || stride == 0 || stride > 256)
+    // The densest stream is a run of equal vertices, two bits for 256 bytes.
+    if (count > kGltfrMaxCount || stride == 0 || stride > 256 ||
+        count * stride > (length + 1) * 1024)
         gltfr_fail("a meshopt buffer view has a count or byteStride out of range");
     const JsonValue* mode_value = rExt.Find("mode");
     const JsonValue* filter_value = rExt.Find("filter");
@@ -222292,6 +222618,10 @@ const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_
             meshopt_decodeFilterQuat(out.data(), n, size);
         else if (filter == "EXPONENTIAL")
             meshopt_decodeFilterExp(out.data(), n, size);
+#if MESHOPTIMIZER_VERSION >= 1000
+        else if (filter == "COLOR" && (stride == 4 || stride == 8))
+            meshopt_decodeFilterColor(out.data(), n, size);
+#endif
         else
             gltfr_fail("meshopt filter '" + filter + "' does not fit a byteStride of " +
                        std::to_string(stride));
@@ -222384,7 +222714,7 @@ const unsigned char* gltfr_span(const GltfrFile& rFile, const GltfrBuffers& rBuf
         gltfr_fail("a bufferView index is out of range");
     const JsonValue& v = gltfr_object(&views[View], "bufferViews[" + std::to_string(View) + "]");
     const JsonValue* ext = gltfr_get(v, "extensions");
-    const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+    const JsonValue* mx = gltfr_meshopt_extension(ext);
     const std::string* bytes = nullptr;
     std::uint64_t offset = 0;
     std::uint64_t length = 0;
@@ -223564,10 +223894,10 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
                 "KHR_draco_mesh_compression needs a build with Draco (MESHIOPLUSPLUS_WITH_DRACO)");
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
-        if (ext.mString == "EXT_meshopt_compression")
-            gltfr_fail(
-                "EXT_meshopt_compression needs a build with meshoptimizer "
-                "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+        if (ext.mString == "EXT_meshopt_compression" || ext.mString == "KHR_meshopt_compression")
+            gltfr_fail(ext.mString +
+                       " needs a build with meshoptimizer "
+                       "(MESHIOPLUSPLUS_WITH_MESHOPT)");
 #endif
     }
     const GltfrBuffers buffers = gltfr_buffers(file);
@@ -417071,6 +417401,10 @@ void tile_check_options(const Mesh& rMesh, const TileOptions& rOptions) {
                                     "feature_angle must be between 0 and 180 degrees");
     if (!(std::isfinite(rOptions.mScale) && rOptions.mScale > 0.0))
         throw std::invalid_argument(std::string(kTilePrefix) + "scale must be positive and finite");
+    if (rOptions.mCompression == GltfCompression::Meshopt && !detail::has_meshopt())
+        throw Unsupported(std::string(kTilePrefix) +
+                          "meshopt compression needs a build with meshoptimizer "
+                          "(MESHIOPLUSPLUS_WITH_MESHOPT)");
     const std::vector<std::string> point_names = rMesh.PointDataNames();
     const std::vector<std::string> cell_names = rMesh.CellDataNames();
     for (const std::string& r_name : rOptions.mArrays)
@@ -418063,7 +418397,10 @@ std::string tile_glb(const Mesh& rSource, const TileSchema& rSchema, const TileM
     JsonValue buffer = JsonValue::Object();
     buffer.Add("byteLength", JsonValue::Integer(static_cast<std::int64_t>(buffers.mBin.size())));
     root.Add("buffers", one(std::move(buffer)));
-    return glb_container(write_json(root, 0), buffers.mBin);
+    std::string json = write_json(root, 0);
+    if (rOptions.mCompression == GltfCompression::Meshopt)
+        gltf_compress_meshopt(json, buffers.mBin);
+    return glb_container(json, buffers.mBin);
 }
 
 }  // namespace meshioplusplus::detail

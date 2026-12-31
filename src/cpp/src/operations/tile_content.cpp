@@ -41,6 +41,7 @@
 #include "../detail/hash_utils.hpp"
 #include "../detail/little_endian.hpp"
 #include "../detail/typed_view.hpp"
+#include "../formats/gltf_meshopt.hpp"
 
 namespace meshioplusplus::detail {
 namespace {
@@ -786,7 +787,10 @@ std::string tile_glb(const Mesh& rSource, const TileSchema& rSchema, const TileM
     JsonValue buffer = JsonValue::Object();
     buffer.Add("byteLength", JsonValue::Integer(static_cast<std::int64_t>(buffers.mBin.size())));
     root.Add("buffers", one(std::move(buffer)));
-    return glb_container(write_json(root, 0), buffers.mBin);
+    std::string json = write_json(root, 0);
+    if (rOptions.mCompression == GltfCompression::Meshopt)
+        gltf_compress_meshopt(json, buffers.mBin);
+    return glb_container(json, buffers.mBin);
 }
 
 }  // namespace meshioplusplus::detail

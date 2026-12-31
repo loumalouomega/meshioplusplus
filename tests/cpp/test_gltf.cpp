@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -647,6 +648,79 @@ TEST(GltfRead, DecodesMeshoptBufferViews) {
     for (std::size_t i = 0; i < 4; ++i)
         EXPECT_NEAR(r.PointData("F").As<double>()[i], field[i], 1e-3 * (1 + std::abs(field[i])));
     std::remove(path.c_str());
+#endif
+}
+
+TEST(Gltf, MeshoptCompressionLosesNothing) {
+    // A wavy grid of 2 * 24 * 24 triangles, large enough to compress.
+    constexpr int kSide = 25;
+    std::vector<std::vector<double>> pts;
+    std::vector<std::vector<std::int64_t>> tris;
+    std::vector<double> field;
+    for (int j = 0; j < kSide; ++j)
+        for (int i = 0; i < kSide; ++i) {
+            pts.push_back({i * 0.1, j * 0.1, 0.1 * std::sin(0.4 * i) * std::cos(0.3 * j)});
+            field.push_back(i - 3.0 * j);
+        }
+    for (std::int64_t j = 0; j + 1 < kSide; ++j)
+        for (std::int64_t i = 0; i + 1 < kSide; ++i) {
+            const std::int64_t a = j * kSide + i;
+            tris.push_back({a, a + 1, a + kSide + 1});
+            tris.push_back({a, a + kSide + 1, a + kSide});
+        }
+    Mesh mesh = make_mesh(pts, "triangle", tris);
+    mesh.AddPointData("T", f64(field));
+
+    GltfWriteOptions options;
+    options.mCompression = GltfCompression::Meshopt;
+    EXPECT_EQ(gltf_compression_from_name("meshopt"), GltfCompression::Meshopt);
+    EXPECT_EQ(gltf_compression_from_name("none"), GltfCompression::None);
+    EXPECT_THROW(gltf_compression_from_name("draco"), std::invalid_argument);
+    const std::string packed = mt::temp_path(".glb");
+#ifndef MESHIOPLUSPLUS_HAS_MESHOPT
+    EXPECT_THROW(write_gltf(packed, mesh, options), Unsupported);
+    EXPECT_FALSE(std::filesystem::exists(packed));
+#else
+    const std::string plain = mt::temp_path(".glb");
+    write_gltf(plain, mesh);
+    write_gltf(packed, mesh, options);
+    const Glb glb = read_glb(packed);
+    EXPECT_LT(glb.mFileSize, read_glb(plain).mFileSize * 3 / 4);
+    EXPECT_TRUE(has(glb.mJson, "\"extensionsRequired\":[\"EXT_meshopt_compression\"]"));
+    EXPECT_TRUE(has(glb.mJson, "\"mode\":\"TRIANGLES\""));
+
+    // The successor extension has the same members.
+    std::string renamed = slurp(packed);
+    for (std::size_t at = 0; (at = renamed.find("EXT_meshopt", at)) != std::string::npos;)
+        renamed.replace(at, 3, "KHR");
+    const std::string khr = mt::temp_path(".glb");
+    std::ofstream(khr, std::ios::binary) << renamed;
+
+    const Mesh want = read_gltf(plain);
+    for (const std::string& r_path : {packed, khr}) {
+        const Mesh got = read_gltf(r_path);
+        ASSERT_EQ(got.NumPoints(), want.NumPoints());
+        EXPECT_TRUE(mt::same_bytes(got.Points(), want.Points()));
+        EXPECT_TRUE(mt::same_bytes(got.PointData("T"), want.PointData("T")));
+        const auto* a = got.Cells(0).Conn().As<std::int64_t>();
+        const auto* b = want.Cells(0).Conn().As<std::int64_t>();
+        for (std::size_t t = 0; t < tris.size(); ++t) {
+            // The codec may turn a triangle, keeping its winding.
+            std::size_t turn = 0;
+            while (turn < 3 && a[3 * t + turn] != b[3 * t])
+                ++turn;
+            ASSERT_LT(turn, 3u);
+            for (std::size_t k = 0; k < 3; ++k)
+                ASSERT_EQ(a[3 * t + (turn + k) % 3], b[3 * t + k]);
+        }
+    }
+    // The other container, and a mesh too small to gain anything.
+    const std::string json = mt::temp_path(".gltf");
+    write_gltf(json, mesh, options);
+    EXPECT_EQ(read_gltf(json).NumPoints(), want.NumPoints());
+    write_gltf(packed, make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}}, "triangle", {{0, 1, 2}}),
+               options);
+    EXPECT_EQ(read_gltf(packed).NumPoints(), 3u);
 #endif
 }
 

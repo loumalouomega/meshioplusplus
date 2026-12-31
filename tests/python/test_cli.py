@@ -407,6 +407,14 @@ def test_convert_compression_gzips_an_openfoam_case(tmp_path):
             "only openfoam",
         ),
         (
+            ["convert", str(infile), str(tmp_path / "o.glb"), "--compression", "gzip"],
+            "only openfoam",
+        ),
+        (
+            ["convert", str(infile), str(case), "--compression", "meshopt"],
+            "gltf",
+        ),
+        (
             ["convert", str(infile), str(case), "--compression", "gzip", "--appended"],
             "mutually exclusive",
         ),

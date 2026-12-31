@@ -618,6 +618,13 @@ inline Mesh data_mesh() {
     return m;
 }
 
+/// Whether two arrays hold the same bytes under one dtype.
+inline bool same_bytes(const meshioplusplus::NDArray& rA, const meshioplusplus::NDArray& rB) {
+    return rA.Dtype() == rB.Dtype() && rA.Nbytes() == rB.Nbytes() &&
+           std::equal(rA.As<unsigned char>(), rA.As<unsigned char>() + rA.Nbytes(),
+                      rB.As<unsigned char>());
+}
+
 /**
  * @brief Asserts that two meshes have identical geometry — same points, same
  * block count, and per block the same type, cell count and connectivity.

@@ -791,7 +791,7 @@ MIO_ABI_LAYOUT(meshioplusplus::TextGrid, 32, 8);
 
 // GltfWriteOptions is passed by const-ref through the exported `write_gltf()`,
 // pinned from the release that introduces it (the "pin in advance" lesson).
-MIO_ABI_LAYOUT(meshioplusplus::GltfWriteOptions, 168, 8);
+MIO_ABI_LAYOUT(meshioplusplus::GltfWriteOptions, 176, 8);
 // GltfReadOptions is passed by const-ref through the exported `read_gltf()`.
 MIO_ABI_LAYOUT(meshioplusplus::GltfReadOptions, 1, 1);
 
@@ -1054,7 +1054,7 @@ MIO_ABI_LAYOUT(meshioplusplus::SectionsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::FitCurvesOptions, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SilhouetteOptions, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::StepElementsOptions, 32, 8);
-MIO_ABI_LAYOUT(meshioplusplus::TileOptions, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::TileOptions, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileReport, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileFile, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileFiles, 120, 8);

@@ -943,20 +943,22 @@ end
 
 """
     tile(m, directory; max_triangles=65536, max_depth=20, feature_angle=30.0, scale=1.0,
-         up_axis="z", fields=true, normals=true, arrays=String[], overwrite=false)
+         up_axis="z", fields=true, normals=true, arrays=String[], overwrite=false,
+         compression="none")
         -> (; num_tiles, num_leaves, num_levels, num_triangles, num_tile_triangles,
               num_root_triangles, num_oversized, num_bytes, root_error, warnings)
 
 Write the surface of `m` (a volume's skin) as an OGC 3D Tiles 1.1 tileset in
 `directory`: `tileset.json` and a level-of-detail pyramid of `.glb` tiles, for
 viewers that stream. `arrays` picks the point and cell data to export (all when
-empty); `overwrite` replaces an earlier tileset and nothing else. See
+empty); `overwrite` replaces an earlier tileset and nothing else;
+`compression="meshopt"` is the lossless `EXT_meshopt_compression`. See
 `doc/tile.md`.
 """
 function tile(m::Mesh, directory::AbstractString; max_triangles::Integer=65536,
               max_depth::Integer=20, feature_angle::Real=30.0, scale::Real=1.0,
               up_axis::AbstractString="z", fields::Bool=true, normals::Bool=true,
-              arrays=String[], overwrite::Bool=false)
+              arrays=String[], overwrite::Bool=false, compression::AbstractString="none")
     axis = findfirst(==(String(up_axis)), ["z", "y", "x"])
     axis === nothing &&
         throw(ArgumentError("meshio++: tile: unknown up axis '$(up_axis)' (expected x, y or z)"))
@@ -968,7 +970,7 @@ function tile(m::Mesh, directory::AbstractString; max_triangles::Integer=65536,
                           Cdouble(scale), Int32(axis - 1), Int32(fields), Int32(normals),
                           Int32(overwrite),
                           isempty(ptrs) ? Ptr{Cstring}(C_NULL) : pointer(ptrs),
-                          Int64(length(ptrs)), (0, 0, 0, 0))
+                          Int64(length(ptrs)), _gltf_compression(compression), (0, 0, 0))
         _check(ccall(_sym(:mio_tile), Cint,
                      (Ptr{Cvoid}, Cstring, Ref{_CTileOpts}, Ref{_CTileReport}), _handle(m),
                      String(directory), Ref(opts), rep))

@@ -1870,6 +1870,8 @@ export interface GltfWriteOptions {
   byRegion?: boolean;
   unlit?: boolean;
   nanColor?: string;
+  /** `meshopt` is the lossless EXT_meshopt_compression; only the full build has it. */
+  compression?: "none" | "meshopt";
 }
 
 export interface MeshWriteOptions {
@@ -3173,6 +3175,12 @@ export interface MeshioPlusPlusModule {
   /** Whether the VTK XML lz4 block codec is linked in (the full artifact). */
   hasLz4(): boolean;
 
+  /** Whether meshopt-compressed glTF is read and written (the full artifact). */
+  hasMeshopt(): boolean;
+
+  /** Whether Draco-compressed glTF is read (the full artifact). */
+  hasDraco(): boolean;
+
   /** Whether bzip2 is linked in, for libMesh `.xda.bz2`/`.xdr.bz2` (the full artifact). */
   hasBzip2(): boolean;
 
@@ -3761,6 +3769,8 @@ export interface MeshioPlusPlusModule {
       fields?: boolean;
       normals?: boolean;
       arrays?: Iterable<string>;
+      /** `meshopt` compresses the tiles, lossless; only the full build has it. */
+      compression?: 'none' | 'meshopt';
     },
   ): {
     files: { path: string; bytes: Uint8Array }[];

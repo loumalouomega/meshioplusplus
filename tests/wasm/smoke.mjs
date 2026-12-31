@@ -2786,6 +2786,8 @@ step('every binding is reachable through the wrapper', () => {
         'tetrahedralize',
         'hasZstd',
         'hasLz4',
+        'hasMeshopt',
+        'hasDraco',
         'hasBzip2',
         'buildFlavour',
         'fitCad',
@@ -3049,8 +3051,8 @@ step('the stays-out set is exactly what this artifact reports (roadmap 6.2.4)', 
     // stay out of the lean pair; the full artifact adds OpenCASCADE, the codecs
     // KaHIP and Netgen.
     const expected = full
-        ? { hasOcct: true, hasZstd: true, hasLz4: true, hasBzip2: true, hasKahip: true, hasNetgen: true, hasMmg: true }
-        : { hasOcct: false, hasZstd: false, hasLz4: false, hasBzip2: false, hasKahip: false, hasNetgen: false, hasMmg: false };
+        ? { hasOcct: true, hasZstd: true, hasLz4: true, hasMeshopt: true, hasDraco: true, hasBzip2: true, hasKahip: true, hasNetgen: true, hasMmg: true }
+        : { hasOcct: false, hasZstd: false, hasLz4: false, hasMeshopt: false, hasDraco: false, hasBzip2: false, hasKahip: false, hasNetgen: false, hasMmg: false };
     for (const [name, value] of Object.entries(expected))
         assert.equal(m[name](), value, name);
     assert.equal(m.hasCgnslib(), true);
@@ -3274,6 +3276,13 @@ step('parameterized glTF writes colour and preserves the written-paths contract'
     const json = JSON.parse(m.FS.readFile('/colored.gltf', {encoding: 'utf8'}));
     assert.ok(json.meshes[0].primitives[0].attributes.COLOR_0 !== undefined);
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {scale: -1}));
+    assert.throws(() => m.writeGltf('/bad.gltf', mesh, {compression: 'draco'}), /compression/);
+    if (m.hasMeshopt()) {
+        m.writeGltf('/packed.glb', mesh, {compression: 'meshopt'});
+        assert.equal(m.meshesEqual(m.readMesh('/packed.glb'), m.readMesh('/colored.gltf'), 0, 0, false), true);
+    } else {
+        assert.throws(() => m.writeGltf('/packed.glb', mesh, {compression: 'meshopt'}), /MESHOPT/);
+    }
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {upAxis: 'bad'}));
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {unknown: true}));
 });

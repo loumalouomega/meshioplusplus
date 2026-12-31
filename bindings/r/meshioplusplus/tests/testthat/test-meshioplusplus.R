@@ -1761,6 +1761,7 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
   expect_error(mio_tile(m, tiles_dir), "overwrite")
   expect_equal(mio_tile(m, tiles_dir, overwrite = TRUE)$num_tiles, 1)
   expect_error(mio_tile(m, tiles_dir, overwrite = TRUE, arrays = "nope"), "nope")
+  expect_error(mio_tile(m, tiles_dir, overwrite = TRUE, compression = "draco"))
   cl <- mio_clip(m, c(0, 0, 0.5), c(0, 0, 1))
   expect_equal(cl$num_loops, 1)
   expect_gt(cl$num_cap_triangles, 0)
@@ -2635,6 +2636,15 @@ test_that("glTF options colour the exported surface", {
   expect_true(file.exists(bin))
   expect_error(mio_write_gltf(m, path, scale = -1))
   expect_error(mio_write_gltf(m, path, component = 0, color_by = "temperature"))
+  expect_error(mio_write_gltf(m, path, compression = "draco"))
+  packed <- tempfile(fileext = ".glb")
+  on.exit(unlink(packed), add = TRUE)
+  said <- tryCatch({
+    mio_write_gltf(m, packed, compression = "meshopt")
+    ""
+  }, error = conditionMessage)
+  # a build without meshoptimizer names the option
+  expect_true(file.exists(packed) || grepl("MESHOPT", said))
 })
 
 test_that("Exodus series own their grid and expose an idempotent lifecycle", {

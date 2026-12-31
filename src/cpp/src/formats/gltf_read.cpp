@@ -257,9 +257,18 @@ std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
 
 struct GltfrBuffers {
     std::vector<std::string> mData;
-    std::vector<char> mFallback;  // an EXT_meshopt_compression fallback: no bytes
+    std::vector<char> mFallback;                            // a meshopt fallback: no bytes
     mutable std::map<std::uint64_t, std::string> mDecoded;  // meshopt views, decoded once
 };
+
+// The meshopt member of an `extensions` object: the ratified KHR extension, whose
+// members are the EXT one's, or the EXT one itself.
+const JsonValue* gltfr_meshopt_extension(const JsonValue* pExtensions) {
+    if (pExtensions == nullptr)
+        return nullptr;
+    const JsonValue* khr = pExtensions->Find("KHR_meshopt_compression");
+    return khr != nullptr ? khr : pExtensions->Find("EXT_meshopt_compression");
+}
 
 GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
     GltfrBuffers out;
@@ -270,7 +279,7 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
         const JsonValue* uri = gltfr_get(b, "uri");
         std::string bytes;
         const JsonValue* ext = gltfr_get(b, "extensions");
-        const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+        const JsonValue* mx = gltfr_meshopt_extension(ext);
         const JsonValue* fallback = mx != nullptr ? mx->Find("fallback") : nullptr;
         if (uri == nullptr && fallback != nullptr && fallback->IsBool() && fallback->mBool) {
             out.mData.emplace_back();
@@ -294,7 +303,7 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
     return out;
 }
 
-// The bytes of a buffer view compressed with EXT_meshopt_compression (@p rExt),
+// The bytes of a buffer view compressed with meshopt, in the extension @p rExt,
 // decoded once: `count` elements of `byteStride` bytes.
 const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_t View,
                                       const JsonValue& rExt) {
@@ -304,21 +313,22 @@ const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
     (void)rExt;
     gltfr_fail(
-        "EXT_meshopt_compression needs a build with meshoptimizer "
+        "meshopt compression needs a build with meshoptimizer "
         "(MESHIOPLUSPLUS_WITH_MESHOPT)");
 #else
-    const std::uint64_t buffer =
-        gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "EXT_meshopt_compression");
+    const std::uint64_t buffer = gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "meshopt view");
     if (buffer >= rBuffers.mData.size() || rBuffers.mFallback[buffer] != 0)
         gltfr_fail("a meshopt buffer view names no buffer with data");
-    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "EXT_meshopt_compression");
-    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "EXT_meshopt_compression");
-    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "EXT_meshopt_compression");
-    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "EXT_meshopt_compression");
+    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "meshopt view");
+    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "meshopt view");
+    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "meshopt view");
+    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "meshopt view");
     const std::string& src = rBuffers.mData[buffer];
     if (offset > src.size() || length > src.size() - offset)
         gltfr_fail("a meshopt buffer view runs past the end of its buffer");
-    if (count > kGltfrMaxCount || stride == 0 || stride > 256)
+    // The densest stream is a run of equal vertices, two bits for 256 bytes.
+    if (count > kGltfrMaxCount || stride == 0 || stride > 256 ||
+        count * stride > (length + 1) * 1024)
         gltfr_fail("a meshopt buffer view has a count or byteStride out of range");
     const JsonValue* mode_value = rExt.Find("mode");
     const JsonValue* filter_value = rExt.Find("filter");
@@ -360,6 +370,10 @@ const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_
             meshopt_decodeFilterQuat(out.data(), n, size);
         else if (filter == "EXPONENTIAL")
             meshopt_decodeFilterExp(out.data(), n, size);
+#if MESHOPTIMIZER_VERSION >= 1000
+        else if (filter == "COLOR" && (stride == 4 || stride == 8))
+            meshopt_decodeFilterColor(out.data(), n, size);
+#endif
         else
             gltfr_fail("meshopt filter '" + filter + "' does not fit a byteStride of " +
                        std::to_string(stride));
@@ -452,7 +466,7 @@ const unsigned char* gltfr_span(const GltfrFile& rFile, const GltfrBuffers& rBuf
         gltfr_fail("a bufferView index is out of range");
     const JsonValue& v = gltfr_object(&views[View], "bufferViews[" + std::to_string(View) + "]");
     const JsonValue* ext = gltfr_get(v, "extensions");
-    const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+    const JsonValue* mx = gltfr_meshopt_extension(ext);
     const std::string* bytes = nullptr;
     std::uint64_t offset = 0;
     std::uint64_t length = 0;
@@ -1632,10 +1646,10 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
                 "KHR_draco_mesh_compression needs a build with Draco (MESHIOPLUSPLUS_WITH_DRACO)");
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
-        if (ext.mString == "EXT_meshopt_compression")
-            gltfr_fail(
-                "EXT_meshopt_compression needs a build with meshoptimizer "
-                "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+        if (ext.mString == "EXT_meshopt_compression" || ext.mString == "KHR_meshopt_compression")
+            gltfr_fail(ext.mString +
+                       " needs a build with meshoptimizer "
+                       "(MESHIOPLUSPLUS_WITH_MESHOPT)");
 #endif
     }
     const GltfrBuffers buffers = gltfr_buffers(file);

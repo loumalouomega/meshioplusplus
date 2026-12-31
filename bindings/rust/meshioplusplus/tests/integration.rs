@@ -572,6 +572,12 @@ fn tile_writes_a_tileset() {
         ..Default::default()
     };
     assert_eq!(ops::tile(&grid, path, &again).unwrap().0.num_tiles, 1);
+    again.compression = ops::GltfCompression::Meshopt;
+    if let Err(error) = ops::tile(&grid, path, &again) {
+        // A build without meshoptimizer names the option.
+        assert!(error.to_string().contains("MESHOPT"));
+    }
+    again.compression = ops::GltfCompression::None;
     again.arrays = &["nope"];
     assert!(ops::tile(&grid, path, &again).is_err());
     std::fs::remove_dir_all(&directory).unwrap();

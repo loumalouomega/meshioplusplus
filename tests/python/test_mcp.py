@@ -2770,6 +2770,8 @@ def test_export_gltf(tmp_path):
 
     with pytest.raises(ValueError, match="split_angle"):
         _tools.tool_export_gltf(src, str(tmp_path / "bad.glb"), split_angle=400)
+    with pytest.raises(ValueError, match="compression"):
+        _tools.tool_export_gltf(src, str(tmp_path / "bad.glb"), compression="draco")
 
 
 def test_data_condition(mesh_file, tmp_path):

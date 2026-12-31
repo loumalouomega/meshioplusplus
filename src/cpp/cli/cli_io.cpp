@@ -141,13 +141,18 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     // before the read so a bad flag combination fails immediately rather than
     // after loading a big mesh.
     const bool color = has_opt(p, "color-by");
-    const bool gltf_flags = has_opt(p, "split-angle") || has_opt(p, "up-axis");
+    const bool meshopt = has_opt(p, "compression") && opt_value(p, "compression") == "meshopt";
+    const bool gltf_flags = has_opt(p, "split-angle") || has_opt(p, "up-axis") || meshopt;
     std::string target_fmt;
     if (color || gltf_flags)
         target_fmt = meshioplusplus::resolve_write_format(outfile, out_fmt);
     if (gltf_flags && target_fmt != "gltf")
-        throw std::runtime_error("--split-angle/--up-axis only apply to glTF output, not '" +
-                                 target_fmt + "'");
+        throw std::runtime_error(
+            std::string(meshopt ? "--compression meshopt" : "--split-angle/--up-axis") +
+            (meshopt ? " only applies" : " only apply") + " to glTF output, not '" + target_fmt +
+            "'");
+    if (meshopt && (ascii || appended))
+        throw std::runtime_error("--compression and --ascii/--appended are mutually exclusive");
     if (!color) {
         for (const char* flag : {"component", "cmap", "vmin", "vmax", "nan-color"})
             if (has_opt(p, flag))
@@ -253,6 +258,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         cli_opt_double(p, "split-angle", gltf.mSplitAngle);
         if (has_opt(p, "up-axis"))
             gltf.mUpAxis = meshioplusplus::gltf_up_axis_from_name(opt_value(p, "up-axis"));
+        if (meshopt)
+            gltf.mCompression = meshioplusplus::GltfCompression::Meshopt;
         if (color) {
             gltf.mColorBy = opt_value(p, "color-by");
             gltf.mComponent = component;
@@ -270,7 +277,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         // file of the case.
         const std::string fmt = meshioplusplus::resolve_format(outfile, out_fmt);
         if (opt_value(p, "compression") != "gzip")
-            throw std::runtime_error("--compression: expected gzip, got '" +
+            throw std::runtime_error("--compression: expected gzip or meshopt, got '" +
                                      opt_value(p, "compression") + "'");
         if (fmt != "openfoam")
             throw std::runtime_error("--compression: format '" + fmt +

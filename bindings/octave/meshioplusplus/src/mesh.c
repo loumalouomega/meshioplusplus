@@ -151,11 +151,11 @@ static mxArray *O_mio_convert(const mxArray **a) {
     return NULL;
 }
 
-/* write_gltf(mesh, path, options) -- `options` is a 1x19 cell in the R
+/* write_gltf(mesh, path, options) -- `options` is a 1x20 cell in the R
  * binding's list order. */
 static mxArray *O_mio_write_gltf(const mxArray **a) {
     const mxArray *o = a[2];
-    if (!mxIsCell(o) || mxGetNumberOfElements(o) != 19) {
+    if (!mxIsCell(o) || mxGetNumberOfElements(o) != 20) {
         mio_o_error("write_gltf", "invalid glTF option list");
     }
 #define OPT(i) mxGetCell(o, (mwIndex)(i))
@@ -180,6 +180,7 @@ static mxArray *O_mio_write_gltf(const mxArray **a) {
     opts.color_by = mio_o_opt_string(OPT(16));
     opts.cmap = mio_o_opt_string(OPT(17));
     opts.nan_color = mio_o_opt_string(OPT(18));
+    opts.compression = (int64_t)mio_o_double(OPT(19), "compression");
 #undef OPT
     mio_o_check(mio_write_gltf(mio_o_string(a[1], "path"), mio_o_mesh(a[0]), &opts),
                 "write_gltf");

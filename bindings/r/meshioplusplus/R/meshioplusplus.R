@@ -276,13 +276,17 @@ mio_write <- function(mesh, path, format = NULL, encoding = "default",
 #' @param normal_weight `angle` or `area`.
 #' @param normals,fields,recenter,by_region,unlit Native export flags.
 #' @param nan_color Colour for non-finite field values, as `#rrggbb`.
+#' @param compression `none`, or `meshopt` for the lossless
+#'   `EXT_meshopt_compression` in a build with meshoptimizer.
 #' @return `NULL`, invisibly.
 #' @export
 mio_write_gltf <- function(mesh, path, color_by = NULL, cmap = "viridis", component = NULL,
                            vmin = NULL, vmax = NULL, split_angle = 30, up_axis = "auto",
                            scale = 1, container = "auto", normal_weight = "angle",
                            normals = TRUE, fields = TRUE, recenter = TRUE,
-                           by_region = TRUE, unlit = TRUE, nan_color = "#808080") {
+                           by_region = TRUE, unlit = TRUE, nan_color = "#808080",
+                           compression = c("none", "meshopt")) {
+  compression <- match.arg(compression)
   container <- match.arg(container, c("auto", "glb", "gltf"))
   up_axis <- match.arg(up_axis, c("auto", "z", "y", "x"))
   normal_weight <- match.arg(normal_weight, c("angle", "area"))
@@ -294,7 +298,8 @@ mio_write_gltf <- function(mesh, path, color_by = NULL, cmap = "viridis", compon
     if (is.null(component)) 1L else as.integer(component), !is.null(component),
     !is.null(vmin), !is.null(vmax), as.double(split_angle), as.double(scale),
     if (is.null(vmin)) 0 else as.double(vmin), if (is.null(vmax)) 0 else as.double(vmax),
-    color_by, as.character(cmap), as.character(nan_color)
+    color_by, as.character(cmap), as.character(nan_color),
+    match(compression, c("none", "meshopt")) - 1
   )
   invisible(.Call(R_mio_write_gltf, mesh, as.character(path), options))
 }
@@ -2652,19 +2657,23 @@ mio_write_step_elements <- function(path, mesh, patches = numeric(0), segments =
 #' @param normals Write vertex normals.
 #' @param arrays Names of the data arrays to export; empty exports all.
 #' @param overwrite Replace an earlier tileset in the directory, and nothing else.
+#' @param compression `"none"`, or `"meshopt"` for the lossless
+#'   `EXT_meshopt_compression` in a build with meshoptimizer.
 #' @return A list: `num_tiles`, `num_leaves`, `num_levels`, `num_triangles`,
 #'   `num_tile_triangles`, `num_root_triangles`, `num_oversized`, `num_bytes`,
 #'   `root_error` and `warnings`.
 #' @export
 mio_tile <- function(mesh, directory, max_triangles = 65536, max_depth = 20,
                      feature_angle = 30, scale = 1, up_axis = c("z", "y", "x"), fields = TRUE,
-                     normals = TRUE, arrays = character(0), overwrite = FALSE) {
+                     normals = TRUE, arrays = character(0), overwrite = FALSE,
+                     compression = c("none", "meshopt")) {
   up_axis <- match.arg(up_axis)
+  compression <- match.arg(compression)
   res <- .Call(
     R_mio_tile, mesh, as.character(directory), as.numeric(max_triangles),
     as.numeric(max_depth), as.numeric(feature_angle), as.numeric(scale),
     match(up_axis, c("z", "y", "x")) - 1, as.logical(fields), as.logical(normals),
-    as.character(arrays), as.logical(overwrite)
+    as.character(arrays), as.logical(overwrite), match(compression, c("none", "meshopt")) - 1
   )
   res$warnings <- mio_split_warnings_(res$warnings)
   res

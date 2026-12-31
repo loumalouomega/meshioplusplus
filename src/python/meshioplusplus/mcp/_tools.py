@@ -1762,6 +1762,7 @@ def tool_export_gltf(
     scale=1.0,
     by_region=True,
     container="auto",
+    compression=None,
 ):
     """Export a mesh's surface as glTF 2.0 (.glb, or .gltf plus a .bin beside
     it), for the web, three.js, Blender and dashboards. `convert` writes the
@@ -1787,6 +1788,7 @@ def tool_export_gltf(
         scale=scale,
         by_region=by_region,
         container=container,
+        compression=compression,
     )
     return _result(resolved, mesh, colored=bool(color_by))
 
@@ -2553,6 +2555,7 @@ def tool_tile(
     normals=True,
     arrays=None,
     overwrite=False,
+    compression=None,
 ):
     """A surface as an OGC 3D Tiles 1.1 tileset, in a directory."""
     out = _resolve(output_path, for_write=True)
@@ -2568,6 +2571,7 @@ def tool_tile(
         normals=bool(normals),
         arrays=arrays,
         overwrite=bool(overwrite),
+        compression=compression,
     )
     report["output_path"] = str(out)
     return _json_safe(report)

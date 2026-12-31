@@ -200,7 +200,8 @@ void bind_core_formats_a(py::module_& m) {
         "tile",
         [](py::object pymesh, const std::string& directory, std::int64_t max_triangles,
            std::int64_t max_depth, double feature_angle, double scale, const std::string& up_axis,
-           bool fields, bool normals, std::vector<std::string> arrays, bool overwrite) {
+           bool fields, bool normals, std::vector<std::string> arrays, bool overwrite,
+           const std::string& compression) {
             meshioplusplus::TileOptions options;
             options.mMaxTriangles = max_triangles;
             options.mMaxDepth = max_depth;
@@ -211,6 +212,7 @@ void bind_core_formats_a(py::module_& m) {
             options.mNormals = normals;
             options.mArrays = std::move(arrays);
             options.mOverwrite = overwrite;
+            options.mCompression = meshioplusplus::gltf_compression_from_name(compression);
             meshioplusplus_py::PyMeshRefs refs;
             const meshioplusplus::TileReport r =
                 core_nogil([&, mesh = meshioplusplus_py::py_to_mesh(pymesh, refs,
@@ -234,7 +236,8 @@ void bind_core_formats_a(py::module_& m) {
         py::arg("mesh"), py::arg("directory"), py::arg("max_triangles") = 65536,
         py::arg("max_depth") = 20, py::arg("feature_angle") = 30.0, py::arg("scale") = 1.0,
         py::arg("up_axis") = "z", py::arg("fields") = true, py::arg("normals") = true,
-        py::arg("arrays") = std::vector<std::string>{}, py::arg("overwrite") = false);
+        py::arg("arrays") = std::vector<std::string>{}, py::arg("overwrite") = false,
+        py::arg("compression") = "none");
     core_def_write(m, "off_write", &meshioplusplus::write_off);
     core_def_read(m, "off_read", "off", &meshioplusplus::read_off);
     core_def_write(m, "dxf_write", &meshioplusplus::write_dxf);

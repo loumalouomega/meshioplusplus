@@ -221,6 +221,7 @@ module meshioplusplus
         logical :: component_set = .false., vmin_set = .false., vmax_set = .false.
         real(c_double) :: split_angle = 30, scale = 1, vmin = 0, vmax = 0
         character(:), allocatable :: color_by, cmap, nan_color
+        character(:), allocatable :: compression ! 'none' or 'meshopt'
     end type
 
     type, bind(c) :: mio_gltf_opts_c
@@ -229,7 +230,8 @@ module meshioplusplus
         integer(c_int) :: component = 0, component_set = 0, vmin_set = 0, vmax_set = 0
         real(c_double) :: split_angle = 30, scale = 1, vmin = 0, vmax = 0
         type(c_ptr) :: color_by = c_null_ptr, cmap = c_null_ptr, nan_color = c_null_ptr
-        integer(c_int64_t) :: reserved(8) = 0
+        integer(c_int64_t) :: compression = 0
+        integer(c_int64_t) :: reserved(7) = 0
     end type
 
     ! What is wrong with a surface (bind(c); layout must match
@@ -3017,7 +3019,8 @@ module meshioplusplus
         integer(c_int32_t) :: overwrite = 0
         type(c_ptr) :: arrays = c_null_ptr
         integer(c_int64_t) :: num_arrays = 0
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int64_t) :: compression = 0
+        integer(c_int64_t) :: reserved(3) = 0
     end type
 
     !> `mio_tile_report` (112 bytes): what `mio_tile` wrote.
@@ -10708,6 +10711,17 @@ contains
                            stat, errmsg)
     end subroutine
 
+    ! 0 or 1; an unknown name is -1, which the library refuses.
+    pure function gltf_compression(name) result(value)
+        character(*), intent(in) :: name
+        integer(c_int64_t) :: value
+        select case (name)
+        case ('none', ''); value = 0
+        case ('meshopt'); value = 1
+        case default; value = -1
+        end select
+    end function
+
     subroutine mesh_write_gltf(self, path, options, stat, errmsg)
         class(mio_mesh), intent(in) :: self
         character(*), intent(in) :: path
@@ -10745,6 +10759,8 @@ contains
                 nan_color = c_str(options%nan_color)
                 opts%nan_color = c_loc(nan_color(1))
             end if
+            if (allocated(options%compression)) &
+                opts%compression = gltf_compression(options%compression)
         end if
         if (c_sizeof(opts) /= 168_c_size_t) then
             call handle_failure('write_gltf', 'glTF option layout mismatch', stat, errmsg)
@@ -12446,11 +12462,14 @@ contains
     !> tileset in `directory`: `tileset.json` and a level-of-detail pyramid of
     !> `.glb` tiles of at most `max_triangles` (65536) triangles (roadmap 4.22,
     !> doc/tile.md). `up_axis` is 'z', 'y' or 'x'; `arrays` picks the data to
-    !> export (all when absent); `overwrite` replaces an earlier tileset.
+    !> export (all when absent); `overwrite` replaces an earlier tileset;
+    !> `compression` is 'none' or 'meshopt' (lossless).
     subroutine mio_tile(mesh, directory, max_triangles, max_depth, feature_angle, scale, &
-                        up_axis, fields, normals, arrays, overwrite, report, stat, errmsg)
+                        up_axis, fields, normals, arrays, overwrite, report, stat, errmsg, &
+                        compression)
         type(mio_mesh), intent(in) :: mesh
         character(*), intent(in) :: directory
+        character(*), intent(in), optional :: compression
         integer(int64), intent(in), optional :: max_triangles
         integer, intent(in), optional :: max_depth
         real(real64), intent(in), optional :: feature_angle, scale
@@ -12484,6 +12503,7 @@ contains
         if (present(fields)) opts%fields = merge(1_c_int32_t, 0_c_int32_t, fields)
         if (present(normals)) opts%normals = merge(1_c_int32_t, 0_c_int32_t, normals)
         if (present(overwrite)) opts%overwrite = merge(1_c_int32_t, 0_c_int32_t, overwrite)
+        if (present(compression)) opts%compression = gltf_compression(trim(compression))
         if (present(arrays)) then
             call c_str_array(arrays, storage, cptrs, arr, count)
             opts%arrays = arr
