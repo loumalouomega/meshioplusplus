@@ -126,6 +126,7 @@ ProvenanceScope::ProvenanceScope(ProvenanceMode mode, ProvenanceRecord record)
 ProvenanceScope::~ProvenanceScope() {
     delete g_active_record;
     if (mHadPrevious) {
+        // NOLINTNEXTLINE(bugprone-unhandled-exception-at-new): out of memory ends it
         g_active_record = new ProvenanceRecord(std::move(mPrevious));
     } else {
         g_active_record = nullptr;
@@ -300,7 +301,7 @@ std::string provenance_timestamp() {
             return {};
     }
 
-    std::time_t t;
+    std::time_t t = 0;
     if (const char* epoch = std::getenv("SOURCE_DATE_EPOCH")) {
         char* end = nullptr;
         long long v = std::strtoll(epoch, &end, 10);

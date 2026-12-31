@@ -109,7 +109,6 @@ using detail::fluent_id_span;
 using detail::fluent_offset;
 using detail::FluentCellZone;
 using detail::FluentFace;
-using detail::kFluentInterior;
 
 bool fluent_is_space(char c) {
     return c == ' ' || c == '\t' || c == '\r' || c == '\n';
@@ -389,7 +388,7 @@ std::vector<FluentDataSection> fluent_read_dat(const std::string& rPath) {
                                     std::to_string(n));
                 out.push_back(std::move(s));
             }
-        } else if (index.size() > 2 && (index.rfind("20", 0) == 0 || index.rfind("30", 0) == 0)) {
+        } else if (index.size() > 2 && (index.starts_with("20") || index.starts_with("30"))) {
             std::size_t q = data.find("End of Binary Section", rd.mP);
             q = q == std::string::npos ? q : data.find(')', q);
             rd.mP = q == std::string::npos ? data.size() : q + 1;
@@ -646,7 +645,7 @@ namespace {
 
 std::string fl_hex(std::int64_t V) {
     char buf[24];
-    std::snprintf(buf, sizeof(buf), "%llx", static_cast<unsigned long long>(V));
+    (void)std::snprintf(buf, sizeof(buf), "%llx", static_cast<unsigned long long>(V));
     return buf;
 }
 

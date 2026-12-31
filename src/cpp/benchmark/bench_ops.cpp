@@ -465,8 +465,8 @@ void bench_ops_sparsify_gmsh22(const std::string& rPath) {
 void bench_ops_sparsify_abaqus(const std::string& rPath) {
     std::vector<std::string> lines = bench_ops_lines(bench_ops_read_text(rPath));
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        const bool nodes = lines[i].rfind("*NODE", 0) == 0;
-        if (!nodes && lines[i].rfind("*ELEMENT", 0) != 0)
+        const bool nodes = lines[i].starts_with("*NODE");
+        if (!nodes && !lines[i].starts_with("*ELEMENT"))
             continue;
         std::size_t last = i + 1;
         while (last < lines.size() && !lines[last].empty() && lines[last][0] != '*')
@@ -506,12 +506,12 @@ void bench_ops_sparsify_nastran(const std::string& rPath) {
     };
     for (std::size_t i = 0; i < lines.size(); ++i) {
         std::string& l = lines[i];
-        if (l.rfind("GRID*", 0) == 0) {
+        if (l.starts_with("GRID*")) {
             field(l, 8, 16, true);
             grid_first = std::min(grid_first, i);
             grid_last = i + 2;
             ++i;  // its continuation line
-        } else if (l.rfind("C", 0) == 0 && l.size() > 8 && l.rfind("CTETRA", 0) == 0) {
+        } else if (l.starts_with("C") && l.size() > 8 && l.starts_with("CTETRA")) {
             field(l, 8, 8, true);
             for (std::size_t at = 24; at < l.size(); at += 8)
                 field(l, at, 8, true);

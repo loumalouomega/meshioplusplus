@@ -307,8 +307,7 @@ DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions, bo
     // --- phase 5: seed the queue (parallel scoring, serial pushes) -----------
     using DecimHeapEntry =
         std::tuple<double, std::int64_t, std::int64_t, std::uint32_t, std::uint32_t>;
-    std::priority_queue<DecimHeapEntry, std::vector<DecimHeapEntry>, std::greater<DecimHeapEntry>>
-        heap;
+    std::priority_queue<DecimHeapEntry, std::vector<DecimHeapEntry>, std::greater<>> heap;
     {
         std::vector<double> seed_err(edges.size(), 0.0);
         parallel_for(edges.size(), [&](std::size_t e) {
@@ -324,7 +323,7 @@ DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions, bo
                 continue;  // a pinned-pinned collapse is impossible by definition
             if (!std::isfinite(seed_err[e]))
                 continue;
-            heap.push({seed_err[e], a, b, 0, 0});
+            heap.emplace(seed_err[e], a, b, 0, 0);
         }
     }
 
@@ -450,8 +449,8 @@ DecimateResult decim_core(const Mesh& rMesh, const DecimateOptions& rOptions, bo
             const double e2 = decim_place(ctx, lo, hi).mErr;
             if (!std::isfinite(e2))
                 continue;
-            heap.push({e2, lo, hi, version[static_cast<std::size_t>(lo)],
-                       version[static_cast<std::size_t>(hi)]});
+            heap.emplace(e2, lo, hi, version[static_cast<std::size_t>(lo)],
+                         version[static_cast<std::size_t>(hi)]);
         }
     }
 

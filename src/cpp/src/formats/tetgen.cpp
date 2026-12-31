@@ -229,7 +229,7 @@ void tg_write_smesh(const std::string& rPath, const Mesh& rMesh) {
     std::vector<std::size_t> faceted;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
-        const std::string type(cells.Type());
+        const std::string& type(cells.Type());
         const bool polygon =
             type == "triangle" || type == "quad" || (type == "polygon" && !cells.IsRagged());
         if (!polygon)

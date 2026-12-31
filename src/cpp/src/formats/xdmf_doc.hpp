@@ -68,7 +68,7 @@ namespace meshioplusplus::xdmfdetail {
 inline std::vector<std::size_t> xdmf_parse_dims(const std::string& rS) {
     std::vector<std::size_t> dims;
     auto iss = detail::make_classic_istringstream(rS);
-    std::int64_t v;
+    std::int64_t v = 0;
     while (iss >> v) {
         // A negative extent cast to size_t wraps to a huge count, and the product
         // of the extents would then wrap or ask for an allocation no allocator

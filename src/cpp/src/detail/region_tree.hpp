@@ -135,7 +135,9 @@ inline RegionTree build_region_tree(const Mesh& rMesh) {
         std::string cur;
         for (std::size_t i = 0; i < parts.size(); ++i) {
             const std::string parent = cur;
-            cur = i == 0 ? parts[i] : cur + "/" + parts[i];
+            if (i != 0)
+                cur += '/';
+            cur += parts[i];
             auto it = tree.mNodes.find(cur);
             if (it == tree.mNodes.end()) {
                 RegionTreeNode node;

@@ -803,6 +803,7 @@ OctreeResult octree(const Mesh& rMesh, const OctreeOptions& rOptions) {
             work.AssignPoints(std::move(wpts));
             NDArray wflag = NDArray::Uninit(DType::Int64, {npoints});
             for (std::size_t p = 0; p < npoints; ++p)
+                // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a flag, not text
                 wflag.As<std::int64_t>()[p] = outer[p];
             work.AddPointData("octree:snap", std::move(wflag));
             ShrinkwrapOptions sopts;

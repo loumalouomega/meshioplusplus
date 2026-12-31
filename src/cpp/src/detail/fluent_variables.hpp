@@ -395,7 +395,7 @@ inline std::int64_t fluent_variable_id(const std::string& rName) {
                 if (fluent_variable_name(id) == rName)
                     return id;
     const std::string prefix = "fluent:";
-    const std::string digits = rName.rfind(prefix, 0) == 0 ? rName.substr(prefix.size()) : "";
+    const std::string digits = rName.starts_with(prefix) ? rName.substr(prefix.size()) : "";
     if (digits.empty() || digits.size() > 9 || digits.front() == '0' ||
         digits.find_first_not_of("0123456789") != std::string::npos)
         return 0;

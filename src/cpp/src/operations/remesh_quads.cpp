@@ -89,8 +89,8 @@ RemeshQuadsResult remesh_quads(const Mesh& rSurface, const RemeshQuadsOptions& r
         }
     for (std::size_t b = 0; b < rSurface.NumCellBlocks(); ++b) {
         const auto cells = rSurface.Cells(b);
-        const std::string type(cells.Type());
-        if (type.rfind("line", 0) == 0 || type == "vertex")
+        const std::string& type(cells.Type());
+        if (type.starts_with("line") || type == "vertex")
             continue;
         if (type != "triangle" || cells.IsRagged())
             rq_fail("a '" + type +
@@ -146,8 +146,8 @@ RemeshQuadsResult remesh_quads(const Mesh& rSurface, const RemeshQuadsOptions& r
     QuadRemeshResult out;
     try {
         out = p_remesher->mRemesh(request);
-    } catch (const std::runtime_error& rErr) {
-        throw std::runtime_error(std::string(kRqPrefix) + p_remesher->mName + ": " + rErr.what());
+    } catch (const std::runtime_error& r_err) {
+        throw std::runtime_error(std::string(kRqPrefix) + p_remesher->mName + ": " + r_err.what());
     }
     const std::size_t nq = out.mQuads.size(), nt = out.mTriangles.size(), nop = out.mPoints.size();
     if (nq + nt == 0)

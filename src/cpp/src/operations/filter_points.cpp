@@ -71,7 +71,7 @@ FpIds fp_statistical(const std::vector<Vec3>& rXyz, const FpIds& rAlive, std::in
                      double StdRatio, std::vector<std::string>& rWarnings) {
     const std::size_t m = rAlive.size();
     if (m < 2) {
-        rWarnings.push_back("statistical outlier removal skipped: fewer than two points");
+        rWarnings.emplace_back("statistical outlier removal skipped: fewer than two points");
         return rAlive;
     }
     const std::size_t k = std::min<std::size_t>(static_cast<std::size_t>(K), m - 1);

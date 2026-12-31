@@ -58,8 +58,7 @@ int su2_numnodes(int t) {
             return 2;  // line
         case 5:
             return 3;  // triangle
-        case 9:
-            return 4;  // quad
+        case 9:        // quad
         case 10:
             return 4;  // tetra
         case 12:
@@ -189,7 +188,7 @@ struct Su2ZoneBody {
 /// exactly the same per-record logic.
 Su2ZoneBody read_su2_zone_body(const std::vector<std::string_view>& rLines, std::size_t& rLi,
                                std::int32_t zone) {
-    Su2ZoneBody zoneBody;
+    Su2ZoneBody zone_body;
     std::int32_t next_tag_id = 0;
     std::int32_t current_tag = 0;
     std::string current_tag_name;  // empty when the marker's own tag is numeric
@@ -212,37 +211,37 @@ Su2ZoneBody read_su2_zone_body(const std::vector<std::string_view>& rLines, std:
         ++rLi;
 
         if (name == "NDIME") {
-            zoneBody.mDim = std::stoi(rest);
-            if (zoneBody.mDim != 2 && zoneBody.mDim != 3)
+            zone_body.mDim = std::stoi(rest);
+            if (zone_body.mDim != 2 && zone_body.mDim != 3)
                 throw ReadError("SU2: invalid NDIME");
         } else if (name == "NPOIN") {
             const auto npoin_tok = su2_tokens(rest);
             detail::need_tokens(npoin_tok, 1, "SU2");
-            if (zoneBody.mDim == 0)
+            if (zone_body.mDim == 0)
                 throw ReadError("SU2: NPOIN before NDIME");
             // One point per line: the count cannot exceed the lines left.
             const std::size_t npoin = detail::checked_count(std::stoll(std::string(npoin_tok[0])),
                                                             rLines.size() - rLi, "SU2", "point");
-            NDArray pts(DType::Float64, {npoin, static_cast<std::size_t>(zoneBody.mDim)});
+            NDArray pts(DType::Float64, {npoin, static_cast<std::size_t>(zone_body.mDim)});
             double* pp = pts.As<double>();
             std::vector<std::string_view> t;  // reused
             for (std::size_t i = 0; i < npoin; ++i) {
                 detail::split_blanks(rLines.at(rLi++), t);
-                detail::need_tokens(t, static_cast<std::size_t>(zoneBody.mDim), "SU2");
-                for (int c = 0; c < zoneBody.mDim; ++c)
-                    pp[i * static_cast<std::size_t>(zoneBody.mDim) + static_cast<std::size_t>(c)] =
+                detail::need_tokens(t, static_cast<std::size_t>(zone_body.mDim), "SU2");
+                for (int c = 0; c < zone_body.mDim; ++c)
+                    pp[i * static_cast<std::size_t>(zone_body.mDim) + static_cast<std::size_t>(c)] =
                         detail::parse_double_prefix(t[static_cast<std::size_t>(c)]);
             }
-            zoneBody.mPoints = std::move(pts);
+            zone_body.mPoints = std::move(pts);
         } else if (name == "NELEM") {
             const std::size_t ne =
                 detail::checked_count(std::stoll(rest), rLines.size() - rLi, "SU2", "element");
-            read_elem_block(rLines, rLi, ne, 0, zone, zoneBody.mBlocks);
+            read_elem_block(rLines, rLi, ne, 0, zone, zone_body.mBlocks);
         } else if (name == "NMARK") {
             // handled implicitly via MARKER_TAG/MARKER_ELEMS
         } else if (name == "MARKER_TAG") {
             try {
-                std::size_t pos;
+                std::size_t pos = 0;
                 int v = std::stoi(rest, &pos);
                 if (pos == rest.size()) {
                     current_tag = v;
@@ -256,14 +255,14 @@ Su2ZoneBody read_su2_zone_body(const std::vector<std::string_view>& rLines, std:
                 current_tag_name = rest;
             }
             if (!current_tag_name.empty())
-                zoneBody.mMarkerNames[current_tag] = current_tag_name;
+                zone_body.mMarkerNames[current_tag] = current_tag_name;
         } else if (name == "MARKER_ELEMS") {
             const std::size_t ne =
                 detail::checked_count(std::stoll(rest), rLines.size() - rLi, "SU2", "element");
-            read_elem_block(rLines, rLi, ne, current_tag, zone, zoneBody.mBlocks);
+            read_elem_block(rLines, rLi, ne, current_tag, zone, zone_body.mBlocks);
         }
     }
-    return zoneBody;
+    return zone_body;
 }
 
 /// Merges same-type blocks (across every zone, volume or boundary alike)
@@ -648,7 +647,7 @@ void write_su2(const std::string& rPath, const Mesh& rMesh) {
                                                                     static_cast<std::size_t>(row));
         std::string name = region.mName;
         const std::string prefix = "zone_" + std::to_string(zone) + "/";
-        if (multizone && name.rfind(prefix, 0) == 0)
+        if (multizone && name.starts_with(prefix))
             name = name.substr(prefix.size());
         else if (multizone)
             continue;  // a "zone_<i>" region itself, or one from another zone's write

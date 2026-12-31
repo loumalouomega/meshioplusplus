@@ -82,7 +82,7 @@ SoboCells sobo_gather_cells(const Mesh& rMesh) {
     out.mDim = top;
     const std::size_t nv = static_cast<std::size_t>(top) + 1;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const CellType ct = cell_type_from_name(type);
         if (cell_type_dimension(ct) != top)
             continue;  // lower-dimensional blocks ride along untouched

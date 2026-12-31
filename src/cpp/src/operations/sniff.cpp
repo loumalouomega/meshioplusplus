@@ -181,7 +181,7 @@ bool sniff_is_op2(const std::string& rHead) {
         const auto u32 = [&](std::size_t At) -> std::int64_t {
             if (At + 4 > rHead.size())
                 return -1;
-            std::uint32_t v;
+            std::uint32_t v = 0;
             std::memcpy(&v, rHead.data() + At, 4);
             if (big != (std::endian::native == std::endian::big))
                 v = detail::bswap32(v);
@@ -205,7 +205,7 @@ bool sniff_is_op2(const std::string& rHead) {
         const auto word = [&](std::size_t Block) {
             if (ws == 4)
                 return u32(blocks[Block].first);
-            std::uint64_t v;
+            std::uint64_t v = 0;
             std::memcpy(&v, rHead.data() + blocks[Block].first, 8);
             if (big != (std::endian::native == std::endian::big))
                 v = detail::bswap64(v);
@@ -334,7 +334,7 @@ std::string sniff_directory(const std::filesystem::path& rDir) {
     };
 
     const auto is_partitioning = [&](const fs::path& rPath) {
-        return rPath.filename().string().rfind("partitioning.", 0) == 0 &&
+        return rPath.filename().string().starts_with("partitioning.") &&
                is_file(rPath / "part.1.header");
     };
     // An ADIOS2 BP4/BP5 directory (DOLFINx VTXWriter output): its index and

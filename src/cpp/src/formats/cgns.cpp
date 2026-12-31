@@ -353,11 +353,11 @@ constexpr int kCgnsNface = 23;  // NFACE_n: a cell, given as SIGNED face ids
 // test is on the NAME prefix -- see the note at the writer's validation loop
 // for why `IsRagged()` is the wrong question.
 bool cgns_is_polygon_type(const std::string& rType) {
-    return rType.rfind("polygon", 0) == 0;
+    return rType.starts_with("polygon");
 }
 
 bool cgns_is_polyhedron_type(const std::string& rType) {
-    return rType.rfind("polyhedron", 0) == 0;
+    return rType.starts_with("polyhedron");
 }
 
 /// One NGON_n / NFACE_n section, read into flat CSR.
@@ -537,6 +537,7 @@ void cgns_write_array_units(hid_t g, const FieldUnit& rUnit) {
     std::memset(p, ' ', 5 * kCgnsArrayUnitWidth);
     for (std::size_t r = 0; r < 5; ++r) {
         const std::string name = detail::cgns_si_unit_names()[r];
+        // NOLINTNEXTLINE(bugprone-not-null-terminated-result): a field of a fixed width
         std::memcpy(p + r * kCgnsArrayUnitWidth, name.data(), name.size());
     }
     h5::Hid du = cgns_create_group(g, "DimensionalUnits");
@@ -934,6 +935,7 @@ bool cgns_write_dimensional_units(hid_t base, const Mesh& rMesh) {
     std::int8_t* p = data.As<std::int8_t>();
     std::memset(p, ' ', 5 * kCgnsUnitWidth);
     for (std::size_t r = 0; r < 5; ++r)
+        // NOLINTNEXTLINE(bugprone-not-null-terminated-result): a field of a fixed width
         std::memcpy(p + r * kCgnsUnitWidth, rows[r].data(), rows[r].size());
     h5::Hid node = cgns_create_group(base, "DimensionalUnits");
     cgns_write_node_attrs(node, "DimensionalUnits", "DimensionalUnits_t", "C1");
@@ -1004,13 +1006,13 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
             name == std::string(detail::kRegionTreeKey) + ":offsets")
             continue;  // the tree's empty nodes are written as Family_t nodes
         // A solution array's unit travels as its SIDS DimensionalExponents.
-        if (name.rfind(unit_prefix, 0) == 0) {
+        if (name.starts_with(unit_prefix)) {
             const std::string array = name.substr(unit_prefix.size());
             if (rMesh.HasPointData(array) || rMesh.HasCellData(array))
                 continue;
         }
         const NDArray& a = rMesh.FieldData(name);
-        DType target;
+        DType target{};
         switch (a.Dtype()) {
             case DType::Float32:
                 target = DType::Float32;
@@ -1355,8 +1357,8 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
         }
         NDArray ids = NDArray::Uninit(DType::Int64, {entries.size()});
         std::copy(entries.begin(), entries.end(), ids.As<std::int64_t>());
-        rRegions.push_back(Region(name, location == "Vertex" ? RegionKind::Point : RegionKind::Cell,
-                                  static_cast<int>(dim), tag, std::move(ids)));
+        rRegions.emplace_back(name, location == "Vertex" ? RegionKind::Point : RegionKind::Cell,
+                              static_cast<int>(dim), tag, std::move(ids));
     }
     if (dropped)
         log::warn(
@@ -1510,7 +1512,7 @@ void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
                 return rEntry.first.first == name && rEntry.first.second == kind;
             });
             if (it == merged.end())
-                merged.push_back({{name, kind}, std::move(entries)});
+                merged.emplace_back(std::make_pair(name, kind), std::move(entries));
             else
                 it->second.insert(it->second.end(), entries.begin(), entries.end());
             if (h5::exists(node, " data")) {
@@ -1534,7 +1536,7 @@ void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
     for (auto& [key, entries] : merged) {
         NDArray ids = NDArray::Uninit(DType::Int64, {entries.size()});
         std::copy(entries.begin(), entries.end(), ids.As<std::int64_t>());
-        rRegions.push_back(Region(key.first, key.second, std::move(ids)));
+        rRegions.emplace_back(key.first, key.second, std::move(ids));
     }
     for (const auto& [name, text] : types) {
         NDArray chars(DType::UInt8, {text.size()});
@@ -1753,7 +1755,7 @@ void cgns_read_interfaces(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions
             }
             NDArray arr = NDArray::Uninit(DType::Int64, {entries.size()});
             std::copy(entries.begin(), entries.end(), arr.As<std::int64_t>());
-            rRegions.push_back(Region("cgns:interface:" + name, RegionKind::Point, std::move(arr)));
+            rRegions.emplace_back("cgns:interface:" + name, RegionKind::Point, std::move(arr));
             if (h5::exists(node, " data")) {
                 const std::string donor = cgns_read_c1(node);
                 if (!donor.empty()) {
@@ -1834,7 +1836,7 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     std::vector<std::size_t> ngon_blocks, nface_blocks;
     for (std::size_t bi = 0; bi < rMesh.NumCellBlocks(); ++bi) {
         const auto cb = rMesh.Cells(bi);
-        const std::string ctype(cb.Type());
+        const std::string& ctype(cb.Type());
         if (cgns_is_polygon_type(ctype)) {
             ngon_blocks.push_back(bi);
             if (cell_dim < 2)
@@ -1879,7 +1881,7 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     // corrupts its heap rather than producing a diagnostic (found exactly that way).
     std::size_t n_cells_at_dim = 0;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string ctype(cb.Type());
+        const std::string& ctype(cb.Type());
         if (detail::cgns_block_dimension(ctype) == cgns_cell_dim)
             n_cells_at_dim += cb.NumCells();
     }
@@ -2067,7 +2069,7 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                                 static_cast<std::int64_t>(rMesh.Cells(k).NumCells()));
     for (std::size_t k = 0; k < rMesh.NumCellBlocks(); ++k) {
         const auto cb = rMesh.Cells(k);
-        const std::string ctype(cb.Type());
+        const std::string& ctype(cb.Type());
         if (cgns_is_polygon_type(ctype) || cgns_is_polyhedron_type(ctype))
             continue;  // already emitted above as NGON_n / NFACE_n
         const CgnsTypeInfo& info = cgns_type_table().at(ctype);
@@ -2457,7 +2459,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         std::vector<std::string> axes;
         for (const char* ax : {"CoordinateX", "CoordinateY", "CoordinateZ"})
             if (h5::exists(coords, ax))
-                axes.push_back(ax);
+                axes.emplace_back(ax);
         if (axes.empty())
             throw ReadError(detail::format_compat("CGNS: zone '{}' has no GridCoordinates", zname));
         point_dim_out = std::max<std::size_t>(2, axes.size());
@@ -3312,7 +3314,7 @@ void CgnsSeriesWriter::Write(double Time, const Mesh& rMesh) {
             h5::Hid zone = h5::open_group(base, "Zone1");
             const auto names = cgns_series_solution_names(zone);
             if (names.empty()) {
-                std::remove(scratch.c_str());
+                (void)std::remove(scratch.c_str());
                 throw WriteError("CGNS series: a step wrote no FlowSolution_t");
             }
             source_name = names.front();
@@ -3325,7 +3327,7 @@ void CgnsSeriesWriter::Write(double Time, const Mesh& rMesh) {
             const std::string new_name = source_name + "_" + std::to_string(s.mSteps);
             if (H5Ocopy(src_zone, source_name.c_str(), dst_zone, new_name.c_str(), H5P_DEFAULT,
                         H5P_DEFAULT) < 0) {
-                std::remove(scratch.c_str());
+                (void)std::remove(scratch.c_str());
                 throw WriteError("CGNS series: could not copy step " + std::to_string(s.mSteps));
             }
             // The copy carries the source's node name; CGNS wants it to be its own.
@@ -3335,7 +3337,7 @@ void CgnsSeriesWriter::Write(double Time, const Mesh& rMesh) {
             cgns_write_node_attrs(copy, new_name, "FlowSolution_t", "MT");
             s.mPointers.push_back(new_name);
         }
-        std::remove(scratch.c_str());
+        (void)std::remove(scratch.c_str());
     }
     s.mTimes.push_back(Time);
     ++s.mSteps;
@@ -3380,7 +3382,7 @@ void CgnsSeriesWriter::Finalize() {
         for (std::size_t i = 0; i < s.mPointers.size(); ++i)
             for (std::size_t c = 0; c < 32; ++c)
                 np[i * 32 + c] =
-                    c < s.mPointers[i].size() ? static_cast<std::int8_t>(s.mPointers[i][c]) : ' ';
+                    static_cast<std::int8_t>(c < s.mPointers[i].size() ? s.mPointers[i][c] : ' ');
         h5::write_dataset(fp, " data", names);
     }
     s.mClosed = true;

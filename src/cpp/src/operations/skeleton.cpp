@@ -222,7 +222,7 @@ SkeletonResult extract_skeleton(const Mesh& rMesh, const SkeletonOptions& rOptio
 
     // Deterministic min-heap: (edge_length, u, v, version_u, version_v).
     using HeapItem = std::tuple<double, std::int64_t, std::int64_t, std::uint32_t, std::uint32_t>;
-    std::priority_queue<HeapItem, std::vector<HeapItem>, std::greater<HeapItem>> pq;
+    std::priority_queue<HeapItem, std::vector<HeapItem>, std::greater<>> pq;
     std::vector<std::uint32_t> ver(n, 0);
 
     auto push_edge = [&](std::int64_t a, std::int64_t b) {
@@ -234,13 +234,13 @@ SkeletonResult extract_skeleton(const Mesh& rMesh, const SkeletonOptions& rOptio
             std::swap(a, b);
         const double len = detail::vec3_norm(
             detail::vec3_sub(xyz[static_cast<std::size_t>(a)], xyz[static_cast<std::size_t>(b)]));
-        pq.push({len, a, b, ver[static_cast<std::size_t>(a)], ver[static_cast<std::size_t>(b)]});
+        pq.emplace(len, a, b, ver[static_cast<std::size_t>(a)], ver[static_cast<std::size_t>(b)]);
     };
 
-    for (std::size_t f = 0; f < tris.size(); ++f) {
-        push_edge(tris[f][0], tris[f][1]);
-        push_edge(tris[f][1], tris[f][2]);
-        push_edge(tris[f][2], tris[f][0]);
+    for (auto& tri : tris) {
+        push_edge(tri[0], tri[1]);
+        push_edge(tri[1], tri[2]);
+        push_edge(tri[2], tri[0]);
     }
 
     // Track 1-D graph edges created when triangles collapse.

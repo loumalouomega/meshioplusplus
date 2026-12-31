@@ -238,15 +238,15 @@ struct FnGroup {
 };
 
 struct FnSet {
-    std::int64_t mId;
+    std::int64_t mId{};
     std::string mTitle;
-    double mValue;
+    double mValue{};
 };
 
 struct FnVector {
-    std::int64_t mSet, mId;
+    std::int64_t mSet{}, mId{};
     std::string mTitle;
-    std::int64_t mEntity;  // 7 nodal, 8 elemental
+    std::int64_t mEntity{};  // 7 nodal, 8 elemental
     std::vector<std::pair<std::int64_t, double>> mValues;
 };
 
@@ -954,7 +954,7 @@ std::vector<FnOutVector> fn_vectors(const Mesh& rMesh, const FnPlan& rPlan,
         }
     }
     for (const std::string& name : rMesh.CellDataNames()) {
-        if (name.rfind("femap:", 0) == 0)
+        if (name.starts_with("femap:"))
             continue;
         std::size_t nc = 0;
         bool ok = true;

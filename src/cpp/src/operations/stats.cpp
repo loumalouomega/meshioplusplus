@@ -286,7 +286,7 @@ StatsReport compute_stats(const Mesh& rMesh) {
         try {
             rep.mTotalArea += stats_surface_area(extract_surface(rMesh));
         } catch (...) {
-            // Boundary extraction failed (unsupported cell mix) — leave 3D
+            // Ignored: boundary extraction failed (unsupported cell mix) — leave 3D
             // boundary area out rather than failing the whole stats report.
         }
     }

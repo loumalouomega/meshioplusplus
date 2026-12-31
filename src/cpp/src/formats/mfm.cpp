@@ -70,7 +70,7 @@ Mesh read_mfm(const std::string& rPath) {
         const std::size_t stop = end == std::string_view::npos ? text.size() : end;
         detail::TextStream iss(text.substr(body_pos, stop - body_pos));
         body_pos = stop < text.size() ? stop + 1 : stop;
-        long long v;
+        long long v = 0;
         while (iss >> v)
             header.push_back(v);
         if (!header.empty())

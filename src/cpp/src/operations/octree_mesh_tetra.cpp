@@ -137,7 +137,8 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
         for (std::size_t p = 0; p < nv; ++p) {
             if (on_interface[p])
                 continue;  // on an earlier interface: below this one
-            sign[p] = (on_skin[p] && std::abs(w[p] - thr) < 0.25) ? 0 : (w[p] > thr ? -1 : 1);
+            sign[p] = static_cast<std::int8_t>(
+                (on_skin[p] && std::abs(w[p] - thr) < 0.25) ? 0 : (w[p] > thr ? -1 : 1));
             if (sign[p] == 0) {
                 mesh.mPinned[p] = 1;
                 on_interface[p] = 1;
@@ -146,13 +147,13 @@ void octree_mesh_stuffed_lattice(OctreeMeshSetup& rS, const OctreeMeshOptions& r
         // The interface on an edge: the first skin crossing from the inside
         // end that takes the winding number below the threshold, else (a hole)
         // bisection on the winding number.
-        const std::vector<double>* pW = &w;
-        StuffCut cut = [&, pW, thr](std::int64_t A, std::int64_t B) {
+        const std::vector<double>* p_w = &w;
+        StuffCut cut = [&, p_w, thr](std::int64_t A, std::int64_t B) {
             const Vec3& a = mesh.mPoints[static_cast<std::size_t>(A)];
             const Vec3& b = mesh.mPoints[static_cast<std::size_t>(B)];
             const Vec3 ab = vec3_sub(b, a);
-            double wa = static_cast<std::size_t>(A) < pW->size()
-                            ? (*pW)[static_cast<std::size_t>(A)]
+            double wa = static_cast<std::size_t>(A) < p_w->size()
+                            ? (*p_w)[static_cast<std::size_t>(A)]
                             : thr + 0.5;
             thread_local std::vector<TriSegmentHit> hits;
             tri_bvh_segment_hits_into(rS.mBvh, a, b, hits);
@@ -689,8 +690,8 @@ void octree_mesh_fill_chain_gaps(OctreeMeshSetup& rS, const OctreeMeshOptions& r
                 for (const Index v : triangles[tri].mNodes)
                     if (v != c)
                         others[m++] = v;
-                link[others[0]].push_back({others[1], tri});
-                link[others[1]].push_back({others[0], tri});
+                link[others[0]].emplace_back(others[1], tri);
+                link[others[1]].emplace_back(others[0], tri);
             }
             // The two arcs of the fan from a to b, the shorter first.
             std::vector<std::pair<std::vector<Index>, std::vector<std::size_t>>> arcs;
@@ -722,7 +723,7 @@ void octree_mesh_fill_chain_gaps(OctreeMeshSetup& rS, const OctreeMeshOptions& r
                     tri = next.second;
                 }
                 if (closed)
-                    arcs.push_back({path, fan});
+                    arcs.emplace_back(path, fan);
             }
             std::sort(arcs.begin(), arcs.end(), [](const auto& rA, const auto& rB) {
                 return rA.first.size() < rB.first.size();
@@ -940,7 +941,7 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
         // Remap every tetrahedron and drop those with a repeated node.
         std::size_t out = 0;
         for (std::size_t t = 0; t < rTets.mTets.size(); ++t) {
-            std::array<Index, 4> tet;
+            std::array<Index, 4> tet{};
             for (int k = 0; k < 4; ++k)
                 tet[static_cast<std::size_t>(k)] =
                     merge[static_cast<std::size_t>(rTets.mTets[t][static_cast<std::size_t>(k)])];
@@ -1046,7 +1047,7 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                     continue;
                 // Replacing each node of the shared face by the apex splits the neighbour in
                 // three, with the orientation kept.
-                std::array<std::array<Index, 4>, 3> children;
+                std::array<std::array<Index, 4>, 3> children{};
                 bool positive = true;
                 int child = 0;
                 for (const Index face_node : key) {
@@ -1161,7 +1162,7 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                             n = n == e1 ? p : n;
                         for (Index& n : children[1])
                             n = n == e0 ? p : n;
-                        splits.push_back({other, children});
+                        splits.emplace_back(other, children);
                     }
                 rTets.mPoints.push_back(vec3_scale(vec3_add(on_ab, on_cd), 0.5));
                 bool splittable = true;

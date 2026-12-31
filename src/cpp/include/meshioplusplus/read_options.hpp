@@ -81,7 +81,7 @@ enum class GhostPolicy : std::uint8_t {
 };
 
 /** @brief File size at or above which `MmapMode::Auto` maps instead of copying. */
-inline constexpr std::size_t mmap_auto_threshold_bytes = 16u * 1024u * 1024u;
+inline constexpr std::size_t mmap_auto_threshold_bytes = std::size_t{16} * 1024 * 1024;
 
 /**
  * @brief Per-call options narrowing what a reader materializes.

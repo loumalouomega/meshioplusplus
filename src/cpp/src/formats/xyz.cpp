@@ -59,7 +59,7 @@ std::string_view xyz_strip(std::string_view rS) {
     return meshioplusplus::detail::TextUtils::TrimView(rS, meshioplusplus::detail::TextUtils::kClassicSpace);
 }
 
-std::string xyz_lower(std::string s) {
+std::string xyz_lower(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Lower(s);
 }
 

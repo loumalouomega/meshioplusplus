@@ -179,7 +179,7 @@ private:
         const auto token = mBuf.substr(first, last - first);
         char text_buf[64];
         std::string large;
-        const char* start;
+        const char* start = nullptr;
         if (token.size() < sizeof text_buf) {
             token.copy(text_buf, token.size());
             text_buf[token.size()] = '\0';
@@ -270,7 +270,7 @@ inline bool parse_double_token(std::string_view Token, double& rOut) {
     // Tokens are short, so this costs little next to the parse itself.
     char text_buf[64];
     std::string large;
-    const char* first;
+    const char* first = nullptr;
     if (Token.size() < sizeof text_buf) {
         Token.copy(text_buf, Token.size());
         text_buf[Token.size()] = '\0';
@@ -423,7 +423,7 @@ inline std::uint64_t strtoull_token(std::string_view Token) {
 inline double parse_double_prefix(std::string_view Token) {
     char text_buf[64];
     std::string large;
-    const char* first;
+    const char* first = nullptr;
     if (Token.size() < sizeof text_buf) {
         Token.copy(text_buf, Token.size());
         text_buf[Token.size()] = '\0';

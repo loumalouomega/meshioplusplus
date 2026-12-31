@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -151,7 +152,7 @@ FvmQualityReport compute_fvm_quality(const Mesh& rMesh) {
     std::vector<double> face_vratio(n_int, qnan);
     std::vector<double> face_pyr(n_int, qnan);
 
-    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+    constexpr double kRadToDeg = 180.0 / std::numbers::pi;
 
     parallel_for(n_int, [&](std::size_t idx) {
         const std::size_t f = interior_faces[idx];

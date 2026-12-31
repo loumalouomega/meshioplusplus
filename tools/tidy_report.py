@@ -173,6 +173,9 @@ def parse_diagnostics(
                 "bindings/c/"
             ):
                 continue
+            # The public header is C99: a `typedef` is right there.
+            if check == "modernize-use-using" and rel.startswith("bindings/c/include/"):
+                continue
             if enabled_checks is None and not check.startswith("performance-"):
                 continue
             records.append(

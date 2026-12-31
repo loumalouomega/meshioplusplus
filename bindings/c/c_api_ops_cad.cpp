@@ -856,7 +856,7 @@ mio_split_result* mio_split(const mio_mesh* mesh, const char* by, const char* ta
         out->mMeshes.reserve(r.mPieces.size());
         out->mKeys.reserve(r.mPieces.size());
         for (meshioplusplus::SplitPiece& p : r.mPieces) {
-            out->mMeshes.push_back(mio_mesh{std::move(p.mMesh)});
+            out->mMeshes.emplace_back(std::move(p.mMesh));
             out->mKeys.push_back(std::move(p.mKey));
         }
         return out;

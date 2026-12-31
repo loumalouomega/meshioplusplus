@@ -246,7 +246,7 @@ struct Mesh {
         mCells.emplace_back(std::move(type), std::move(conn));
     }
     /** @brief Appends a 1-level ragged (polygon) cell block, stored CSR-style. */
-    void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows) {
+    void AddPolygonBlock(std::string type, const std::vector<std::vector<std::int64_t>>& rows) {
         CellBlock cb;
         cb.mType = std::move(type);
         detail::csr_from_rows(rows, cb.mFlat, cb.mRowOffsets);
@@ -270,7 +270,7 @@ struct Mesh {
     }
     /** @brief Appends a 2-level ragged (polyhedron) cell block, stored CSR-style. */
     void AddPolyhedronBlock(std::string type,
-                            std::vector<std::vector<std::vector<std::int64_t>>> cells) {
+                            const std::vector<std::vector<std::vector<std::int64_t>>>& cells) {
         CellBlock cb;
         cb.mType = std::move(type);
         detail::csr_from_cells(cells, cb.mFlat, cb.mRowOffsets, cb.mFaceOffsets);

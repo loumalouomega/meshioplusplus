@@ -415,14 +415,14 @@ bool group_facets_narrow(std::size_t NumSlots, std::size_t NumPoints, SizeOf& rS
         const std::size_t k = rSizeOf(i);
         rFill(i, ids);
         std::sort(ids, ids + k);
-        Key& rKey = keys[i];
+        Key& r_key = keys[i];
         for (std::size_t j = 0; j < k; ++j) {
             if (ids[j] < 0 || static_cast<std::uint64_t>(ids[j]) >= NumPoints)
                 out_of_range.store(true);
-            rKey[j] = static_cast<std::uint32_t>(ids[j]);
+            r_key[j] = static_cast<std::uint32_t>(ids[j]);
         }
         for (std::size_t j = k; j < W; ++j)
-            rKey[j] = kFacetPad;
+            r_key[j] = kFacetPad;
     });
     if (out_of_range.load())
         return false;
@@ -468,7 +468,7 @@ SlotRuns group_facets(std::size_t NumSlots, std::size_t NumPoints, SizeOf&& rSiz
     if (widest <= FacetKey::kInline && Path != FacetKeyPath::Rows) {
         static_assert(FacetKey::kInline == 4, "the narrow paths cover four ids");
         if (Path == FacetKeyPath::Auto && NumPoints < slot_runs_impl::kFacetPad) {
-            bool done;
+            bool done = false;
             if (widest <= 2)
                 done = slot_runs_impl::group_facets_narrow<2>(NumSlots, NumPoints, rSizeOf, rFill,
                                                               out);

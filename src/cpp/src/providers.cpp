@@ -279,6 +279,7 @@ std::vector<std::string> profile_solid_provider_names() {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     std::vector<std::string> names;
+    names.reserve(r_state.mProfile.size());
     for (const auto& r_entry : r_state.mProfile)
         names.push_back(r_entry.first);
     return names;
@@ -289,6 +290,7 @@ std::vector<std::string> quad_remesher_names() {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     std::vector<std::string> names;
+    names.reserve(r_state.mQuad.size());
     for (const auto& r_entry : r_state.mQuad)
         names.push_back(r_entry.first);
     return names;
@@ -324,6 +326,7 @@ std::vector<std::string> graph_partitioner_names() {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     std::vector<std::string> names;
+    names.reserve(r_state.mPartitioners.size());
     for (const auto& r_entry : r_state.mPartitioners)
         names.push_back(r_entry.first);
     return names;
@@ -395,6 +398,7 @@ detail::AnnotatedRecursiveMutex& plugin_scan_mutex() {  // NOSONAR(cpp:S8462): s
         new detail::AnnotatedRecursiveMutex;  // NOSONAR(cpp:S8462,cpp:S8474)
     return *s_mutex;
 }
+// NOLINTNEXTLINE(cert-err58-cpp): only the thread-safety annotation names the mutex
 bool g_plugins_scan_started MIO_GUARDED_BY(plugin_scan_mutex()) = false;
 std::atomic<bool> g_plugins_scan_done{false};  // the lock-free fast path
 
@@ -403,12 +407,13 @@ using PluginRegisterFn = void (*)();
 
 bool is_plugin_file(const std::filesystem::path& rPath) {
     const std::string name = rPath.filename().string();
-    return name.rfind("meshioplusplus_plugin_", 0) == 0 ||
-           name.rfind("libmeshioplusplus_plugin_", 0) == 0;
+    return name.starts_with("meshioplusplus_plugin_") ||
+           name.starts_with("libmeshioplusplus_plugin_");
 }
 
 }  // namespace
 
+// NOLINTNEXTLINE(bugprone-exception-escape): the outer catch (...) takes it all
 bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
     const auto fail = [&](const std::string& rWhy) {
         if (pError)
@@ -489,6 +494,7 @@ int load_plugins(const std::string& rPaths) noexcept {
             }
         }
     } catch (...) {
+        // Ignored: what loaded so far is the answer of a function that cannot throw.
     }
     return loaded;
 }
@@ -507,6 +513,7 @@ void register_compiled_in_providers() noexcept {
             using Provider = std::decay_t<decltype(Make())>;
             rSlot.Set(std::make_shared<const Provider>(Make()));
         } catch (...) {
+            // Ignored: a provider that cannot be made is not registered.
         }
     };
     (void)install;
@@ -563,6 +570,7 @@ void register_compiled_in_providers() noexcept {
                 r_state.mPartitionersRetained.push_back(p_new);
                 r_state.mPartitioners[p_new->mName] = std::move(p_new);
             } catch (...) {
+                // Ignored: as above.
             }
         };
         (void)add_named;
@@ -593,6 +601,7 @@ void register_compiled_in_providers() noexcept {
                 r_state.mQuad[p_new->mName] = std::move(p_new);
             }
         } catch (...) {
+            // Ignored: as above.
         }
     }
 }

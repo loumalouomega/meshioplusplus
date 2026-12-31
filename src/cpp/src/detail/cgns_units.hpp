@@ -33,14 +33,14 @@
 // System includes
 #include <array>
 #include <cmath>
+#include <numbers>
 #include <string>
 #include <utility>
 
 // Project includes
 #include "meshioplusplus/operations/units.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The SI unit names a written `DimensionalUnits_t` carries, in SIDS order.
 inline const std::array<const char*, 5>& cgns_si_unit_names() {
@@ -61,8 +61,8 @@ inline double cgns_unit_factor(std::size_t Slot, const std::string& rName) {
                                                              {"Inch", 0.0254}};
     static const std::pair<const char*, double> kTime[] = {{"Second", 1.0}};
     static const std::pair<const char*, double> kTemp[] = {{"Kelvin", 1.0}, {"Rankine", 5.0 / 9.0}};
-    static const std::pair<const char*, double> kAngle[] = {
-        {"Radian", 1.0}, {"Degree", 3.14159265358979323846 / 180.0}};
+    static const std::pair<const char*, double> kAngle[] = {{"Radian", 1.0},
+                                                            {"Degree", std::numbers::pi / 180.0}};
     const auto find = [&](const auto& rTable) {
         for (const auto& [n, v] : rTable)
             if (rName == n)
@@ -119,5 +119,4 @@ inline std::array<double, 3> cgns_sids_additional(const FieldUnit& rUnit) {
     return {rUnit.mExponents[4], rUnit.mExponents[5], rUnit.mExponents[6]};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

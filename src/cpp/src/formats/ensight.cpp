@@ -17,9 +17,11 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <bit>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -143,7 +145,7 @@ std::string ensight_trim(const std::string& rLine) {
 }
 
 bool ensight_starts_with(std::string_view str, const char* pPrefix) {
-    return str.rfind(pPrefix, 0) == 0;
+    return str.starts_with(pPrefix);
 }
 
 std::string ensight_dirname(const std::string& rPath) {
@@ -323,7 +325,7 @@ public:
     }
 
     std::int64_t NextInt() override {
-        std::int32_t v;
+        std::int32_t v = 0;
         Require(4);
         std::memcpy(&v, mData.data() + mPos, 4);
         mPos += 4;
@@ -336,7 +338,7 @@ public:
         Require(4 * n);
         const char* src = mData.data() + mPos;
         for (std::size_t i = 0; i < n; ++i) {
-            std::int32_t v;
+            std::int32_t v = 0;
             std::memcpy(&v, src + 4 * i, 4);
             if (mSwap)
                 detail::bswap_inplace(reinterpret_cast<char*>(&v), 4);
@@ -349,7 +351,7 @@ public:
         Require(4 * n);
         const char* src = mData.data() + mPos;
         for (std::size_t i = 0; i < n; ++i) {
-            float v;
+            float v = NAN;
             std::memcpy(&v, src + 4 * i, 4);
             if (mSwap)
                 detail::bswap_inplace(reinterpret_cast<char*>(&v), 4);
@@ -366,7 +368,7 @@ public:
     void CheckSwap(std::int64_t Max, bool PreferSmaller) override {
         if (mPos + 4 > mData.size())
             return;
-        std::int32_t v;
+        std::int32_t v = 0;
         std::memcpy(&v, mData.data() + mPos, 4);
         if (mSwap)
             detail::bswap_inplace(reinterpret_cast<char*>(&v), 4);
@@ -581,7 +583,7 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                             (void)detail::parse_double(toks.back());
                             toks.pop_back();
                         } catch (const std::exception&) {
-                            // No trailing frequency token; keep all tokens.
+                            // Ignored: no trailing frequency token; keep all tokens.
                         }
                     }
                     if (toks.size() < 3)
@@ -637,12 +639,12 @@ EnsightCaseInfo ensight_parse_case(const std::string& rCasePath) {
                     in_time_values = true;
                     const std::string rest = ensight_trim(line.substr(std::strlen("time values:")));
                     detail::TextStream iss(rest);
-                    double v;
+                    double v = NAN;
                     while (iss >> v)
                         ts.mTimeValues.push_back(v);
                 } else if (in_time_values) {
                     detail::TextStream iss(line);
-                    double v;
+                    double v = NAN;
                     while (iss >> v)
                         ts.mTimeValues.push_back(v);
                     if (ts.mNumSteps >= 0 &&
@@ -1722,14 +1724,14 @@ std::vector<const EnsightTypeEntry*> ensight_writable_blocks(const Mesh& rMesh) 
             entries.push_back(&kEnsightNfaced);
             continue;
         }
-        if (cb.Type().rfind("polyhedron", 0) == 0) {
+        if (cb.Type().starts_with("polyhedron")) {
             if (cb.NumCells() != 0)
                 throw WriteError("EnSight: polyhedron block '" + cb.Type() +
                                  "' has no face lists to write as nfaced");
             entries.push_back(&kEnsightNfaced);
             continue;
         }
-        if (cb.IsRagged() || cb.Type().rfind("polygon", 0) == 0) {
+        if (cb.IsRagged() || cb.Type().starts_with("polygon")) {
             entries.push_back(&kEnsightNsided);
             continue;
         }
@@ -1755,6 +1757,7 @@ public:
     std::size_t Size(std::size_t Row) const { return mCsr ? mCb.RowSize(Row) : mNodesPerCell; }
 
     std::int64_t Node(std::size_t Row, std::size_t K) const {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): set unless ragged
         return mCsr ? mCb.Row(Row)[K] : (*mRect)[Row * mNodesPerCell + K];
     }
 
@@ -1877,7 +1880,7 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
     const detail::DoubleView point_values(points);
     for (const EnsightPart& part : rParts) {
         out += "part\n";
-        std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId));
+        (void)std::snprintf(buf, sizeof(buf), "%10d\n", static_cast<int>(part.mId));
         out += buf;
         out += part.mName + "\n";
         const std::size_t pn = part.NumNodes(np);
@@ -1886,7 +1889,7 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
             if (dims && static_cast<std::size_t>((*dims)[0] * (*dims)[1] * (*dims)[2]) == pn) {
                 const bool has_blank = rMesh.HasPointData("vtkGhostType");
                 out += has_blank ? "block iblanked\n" : "block\n";
-                std::snprintf(
+                (void)std::snprintf(
                     buf, sizeof(buf), "%10lld%10lld%10lld\n", static_cast<long long>((*dims)[0]),
                     static_cast<long long>((*dims)[1]), static_cast<long long>((*dims)[2]));
                 out += buf;
@@ -1903,7 +1906,7 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
                     for (std::size_t i = 0; i < pn; ++i) {
                         const std::size_t src = static_cast<std::size_t>(part.Node(i));
                         const int ib = detail::read_int(ghost, src) == 0 ? 1 : 0;
-                        std::snprintf(buf, sizeof(buf), "%10d\n", ib);
+                        (void)std::snprintf(buf, sizeof(buf), "%10d\n", ib);
                         out += buf;
                     }
                 }
@@ -1911,7 +1914,7 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
             }
         }
         out += "coordinates\n";
-        std::snprintf(buf, sizeof(buf), "%10lld\n", static_cast<long long>(pn));
+        (void)std::snprintf(buf, sizeof(buf), "%10lld\n", static_cast<long long>(pn));
         out += buf;
         for (std::size_t c = 0; c < 3; ++c) {
             for (std::size_t i = 0; i < pn; ++i) {
@@ -1932,28 +1935,29 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
 
             out += entry->mKeyword;
             out += "\n";
-            std::snprintf(buf, sizeof(buf), "%10lld\n", static_cast<long long>(ne));
+            (void)std::snprintf(buf, sizeof(buf), "%10lld\n", static_cast<long long>(ne));
             out += buf;
             if (entry->mNumNodes == -2) {
                 // nfaced: faces-per-cell, then nodes-per-face, then the node ids --
                 // the three runs read_faces consumes, in the same order.
                 for (std::size_t r = 0; r < ne; ++r) {
-                    std::snprintf(buf, sizeof(buf), "%10lld\n",
-                                  static_cast<long long>(cb.NumFaces(r)));
+                    (void)std::snprintf(buf, sizeof(buf), "%10lld\n",
+                                        static_cast<long long>(cb.NumFaces(r)));
                     out += buf;
                 }
                 for (std::size_t r = 0; r < ne; ++r)
                     for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
-                        std::snprintf(buf, sizeof(buf), "%10lld\n",
-                                      static_cast<long long>(cb.Face(r, f).second));
+                        (void)std::snprintf(buf, sizeof(buf), "%10lld\n",
+                                            static_cast<long long>(cb.Face(r, f).second));
                         out += buf;
                     }
                 for (std::size_t r = 0; r < ne; ++r)
                     for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
                         const auto face = cb.Face(r, f);
                         for (std::size_t k = 0; k < face.second; ++k) {
-                            std::snprintf(buf, sizeof(buf), "%10lld",
-                                          static_cast<long long>(part.IdOf(face.first[k])) + 1);
+                            (void)std::snprintf(
+                                buf, sizeof(buf), "%10lld",
+                                static_cast<long long>(part.IdOf(face.first[k])) + 1);
                             out += buf;
                         }
                         out += "\n";
@@ -1964,14 +1968,14 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
                 // nsided: nodes-per-cell, then the node ids.
                 const EnsightPolygonRows rows(cb);
                 for (std::size_t r = 0; r < ne; ++r) {
-                    std::snprintf(buf, sizeof(buf), "%10lld\n",
-                                  static_cast<long long>(rows.Size(r)));
+                    (void)std::snprintf(buf, sizeof(buf), "%10lld\n",
+                                        static_cast<long long>(rows.Size(r)));
                     out += buf;
                 }
                 for (std::size_t r = 0; r < ne; ++r) {
                     for (std::size_t k = 0; k < rows.Size(r); ++k) {
-                        std::snprintf(buf, sizeof(buf), "%10lld",
-                                      static_cast<long long>(part.IdOf(rows.Node(r, k))) + 1);
+                        (void)std::snprintf(buf, sizeof(buf), "%10lld",
+                                            static_cast<long long>(part.IdOf(rows.Node(r, k))) + 1);
                         out += buf;
                     }
                     out += "\n";
@@ -1985,7 +1989,7 @@ void ensight_write_geo_ascii(std::ostream& rOs, const Mesh& rMesh,
                         perm != nullptr ? static_cast<std::size_t>((*perm)[j]) : j;
                     const long long v =
                         static_cast<long long>(part.IdOf(conn_values[r * npc + src])) + 1;
-                    std::snprintf(buf, sizeof(buf), "%10lld", v);
+                    (void)std::snprintf(buf, sizeof(buf), "%10lld", v);
                     out += buf;
                 }
                 out += "\n";
@@ -2007,7 +2011,7 @@ void ensight_write_geo_binary(std::ostream& rOs, const Mesh& rMesh,
         static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max());
 
     EnsightRecordWriter out(Fortran);
-    out.Bytes().reserve(80 * 8 + np * 12 + 64);
+    out.Bytes().reserve(std::size_t{80} * 8 + np * 12 + 64);
     out.Str80(Fortran ? "Fortran Binary" : "C Binary");
     out.Str80("EnSight Gold Geometry File");
     out.Str80(detail::provenance_lines(detail::SlotTier::Bounded)[0]);
@@ -2567,7 +2571,7 @@ void EnsightSeriesWriter::Write(double Time, const Mesh& rMesh) {
             }
             if (!in_variable || trimmed.empty())
                 continue;
-            if (trimmed.rfind("constant per case:", 0) == 0) {
+            if (trimmed.starts_with("constant per case:")) {
                 constants.push_back(trimmed);
                 continue;
             }

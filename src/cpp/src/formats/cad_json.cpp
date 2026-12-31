@@ -163,7 +163,7 @@ void cj_control_points(const JsonValue& rV, const std::string& rWhat, NDArray& r
         const std::string what = rWhat + "[" + std::to_string(i) + "]";
         const JsonValue& cp = cj_array(rV.mItems[i], what);
         const JsonValue* coords = nullptr;
-        int this_form;
+        int this_form = 0;
         if (cp.mItems.size() == 2 && cp.mItems[1].IsArray()) {
             this_form = 1;
             ids.push_back(cj_integer(cp.mItems[0], what + " id"));
@@ -1146,7 +1146,7 @@ BrepInfo cj_from_mesh(const Mesh& rMesh) {
     std::size_t dropped = 0;
     Brep brep;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type = cb.Type();
+        const std::string& type = cb.Type();
         const bool quad = type == "quad", line = type == "line";
         if (!(quad || line) || cb.IsRagged()) {
             dropped += cb.NumCells();

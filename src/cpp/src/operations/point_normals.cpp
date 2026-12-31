@@ -165,7 +165,7 @@ PointNormalsResult estimate_normals(const Mesh& rMesh, const PointNormalsOptions
                          extent * 1e-9);
     }
     const NeighborPairs pairs = neighbor_pairs(coords, search);
-    const std::int64_t* pTarget = pairs.mTarget.As<std::int64_t>();
+    const std::int64_t* p_target = pairs.mTarget.As<std::int64_t>();
     if (pairs.mTarget.Size() != n * k)
         throw std::runtime_error("meshio++: estimate_normals: internal error: neighbour count");
 
@@ -174,7 +174,7 @@ PointNormalsResult estimate_normals(const Mesh& rMesh, const PointNormalsOptions
     std::vector<char> ok(n, 0);
     parallel_for(n, [&](std::size_t i) {
         Vec3 v;
-        ok[i] = ptn_fit(p, i, pTarget + i * k, k, v, variation[i]) ? 1 : 0;
+        ok[i] = ptn_fit(p, i, p_target + i * k, k, v, variation[i]) ? 1 : 0;
         if (ok[i]) {
             const double s = ptn_canonical_sign(v);
             normal[i] = {s * v[0], s * v[1], s * v[2]};
@@ -198,7 +198,7 @@ PointNormalsResult estimate_normals(const Mesh& rMesh, const PointNormalsOptions
             if (!ok[i])
                 continue;
             for (std::size_t j = 0; j < k; ++j) {
-                const auto t = static_cast<std::size_t>(pTarget[i * k + j]);
+                const auto t = static_cast<std::size_t>(p_target[i * k + j]);
                 if (ok[t] && t != i) {
                     ++start[i + 1];
                     ++start[t + 1];
@@ -214,7 +214,7 @@ PointNormalsResult estimate_normals(const Mesh& rMesh, const PointNormalsOptions
                 if (!ok[i])
                     continue;
                 for (std::size_t j = 0; j < k; ++j) {
-                    const auto t = static_cast<std::size_t>(pTarget[i * k + j]);
+                    const auto t = static_cast<std::size_t>(p_target[i * k + j]);
                     if (ok[t] && t != i) {
                         nbr[static_cast<std::size_t>(fill[i]++)] = static_cast<std::int64_t>(t);
                         nbr[static_cast<std::size_t>(fill[t]++)] = static_cast<std::int64_t>(i);
@@ -257,7 +257,7 @@ PointNormalsResult estimate_normals(const Mesh& rMesh, const PointNormalsOptions
             // queued only when it betters its target's best so far, which
             // pops the same tree as queueing every edge.
             using Edge = std::tuple<double, std::int64_t, std::int64_t>;
-            std::priority_queue<Edge, std::vector<Edge>, std::greater<Edge>> heap;
+            std::priority_queue<Edge, std::vector<Edge>, std::greater<>> heap;
             const auto push_from = [&](std::size_t S) {
                 for (auto [it, end] = row(S); it != end; ++it) {
                     const auto t = static_cast<std::size_t>(*it);

@@ -48,9 +48,9 @@ namespace meshioplusplus::detail {
 
 /// One surface triangle and its cotangents (at corners 0, 1, 2).
 struct SurfaceFemTriangle {
-    std::array<std::int64_t, 3> mNodes;
-    std::array<double, 3> mCot;
-    double mDoubleArea;
+    std::array<std::int64_t, 3> mNodes{};
+    std::array<double, 3> mCot{};
+    double mDoubleArea{};
     /// The triangle's position among the triangle blocks' cells, in input order
     /// (a degenerate triangle left out keeps its neighbours' numbers).
     std::int64_t mIndex = 0;

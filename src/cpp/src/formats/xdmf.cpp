@@ -134,7 +134,7 @@ int xdmf_idx_num_nodes(int idx) {
 }
 
 DType xdmf_to_dtype(const std::string& rDataType, const std::string& rPrecision) {
-    int p = std::atoi(rPrecision.c_str());
+    int p = static_cast<int>(detail::strtoll_token(rPrecision));
     if (rDataType == "Int")
         return p == 1 ? DType::Int8 : p == 2 ? DType::Int16 : p == 4 ? DType::Int32 : DType::Int64;
     if (rDataType == "UInt")
@@ -175,18 +175,18 @@ pugi::xml_node xdmf_resolve_data_item(pugi::xml_node node) {
 }
 
 NDArray read_data_item(const pugi::xml_node& rItem, const fs::path& rBaseDir) {
-    const pugi::xml_node rDi = xdmf_resolve_data_item(rItem);
-    std::vector<std::size_t> dims = parse_dims(rDi.attribute("Dimensions").value());
+    const pugi::xml_node r_di = xdmf_resolve_data_item(rItem);
+    std::vector<std::size_t> dims = parse_dims(r_di.attribute("Dimensions").value());
 
     std::string data_type = "Float";
-    if (rDi.attribute("DataType") && rDi.attribute("NumberType"))
+    if (r_di.attribute("DataType") && r_di.attribute("NumberType"))
         throw ReadError("XDMF: DataItem has both DataType and NumberType");
-    if (rDi.attribute("DataType"))
-        data_type = rDi.attribute("DataType").value();
-    else if (rDi.attribute("NumberType"))
-        data_type = rDi.attribute("NumberType").value();
-    std::string precision = rDi.attribute("Precision") ? rDi.attribute("Precision").value() : "4";
-    std::string fmt = rDi.attribute("Format").value();
+    if (r_di.attribute("DataType"))
+        data_type = r_di.attribute("DataType").value();
+    else if (r_di.attribute("NumberType"))
+        data_type = r_di.attribute("NumberType").value();
+    std::string precision = r_di.attribute("Precision") ? r_di.attribute("Precision").value() : "4";
+    std::string fmt = r_di.attribute("Format").value();
     DType dt = xdmf_to_dtype(data_type, precision);
 
     // The declared element count, overflow-checked: a product that wraps would
@@ -208,7 +208,7 @@ NDArray read_data_item(const pugi::xml_node& rItem, const fs::path& rBaseDir) {
         // short item leaves the rest zero, as the zero-filled array did. An item
         // cannot hold more values than characters of text, so a larger count is
         // refused before the buffer is sized from it.
-        const std::string_view text = rDi.text().get();
+        const std::string_view text = r_di.text().get();
         if (total > text.size())
             throw ReadError("XDMF: DataItem declares more values than its text holds");
         NDArray a = NDArray::Uninit(dt, dims);
@@ -239,7 +239,7 @@ NDArray read_data_item(const pugi::xml_node& rItem, const fs::path& rBaseDir) {
         return a;
     }
     if (fmt == "Binary") {
-        std::string rel = rDi.text().get();
+        std::string rel = r_di.text().get();
         // trim whitespace
         std::size_t a0 = rel.find_first_not_of(" \t\r\n");
         std::size_t a1 = rel.find_last_not_of(" \t\r\n");
@@ -267,7 +267,7 @@ NDArray read_data_item(const pugi::xml_node& rItem, const fs::path& rBaseDir) {
 
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
     // "<file>.h5:/path/to/dataset", file path relative to the xdmf file.
-    std::string info = rDi.text().get();
+    std::string info = r_di.text().get();
     std::size_t a0 = info.find_first_not_of(" \t\r\n");
     std::size_t a1 = info.find_last_not_of(" \t\r\n");
     info = (a0 == std::string::npos) ? "" : info.substr(a0, a1 - a0 + 1);

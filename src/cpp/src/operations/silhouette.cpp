@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -49,7 +50,7 @@ using SilVec2 = std::array<double, 2>;
 using SilTri = std::array<std::int64_t, 3>;
 
 constexpr const char* kSilPrefix = "meshio++: silhouette: ";
-constexpr double kSilPi = 3.14159265358979323846;
+constexpr double kSilPi = std::numbers::pi;
 constexpr double kSilMitreLimit = 4.0;  // a mitre longer than this many clearances is bevelled
 
 [[noreturn]] void sil_refuse(const std::string& rWhy) {
@@ -250,10 +251,10 @@ SilhouetteResult silhouette(const Mesh& rMesh, const SilhouetteOptions& rOptions
         if (!region.mOk)
             sil_refuse("offsetting by the clearance: " + region.mWhy);
         if (region.mLoops.empty())
-            result.mWarnings.push_back("the clearance removes the whole outline");
+            result.mWarnings.emplace_back("the clearance removes the whole outline");
     }
     if (region.mTriangles.empty() && rOptions.mClearance == 0.0)
-        result.mWarnings.push_back("the surface projects to no area along the normal");
+        result.mWarnings.emplace_back("the surface projects to no area along the normal");
 
     for (const SilTri& r_t : region.mTriangles)
         result.mArea +=
@@ -329,7 +330,7 @@ SilhouetteResult silhouette(const Mesh& rMesh, const SilhouetteOptions& rOptions
         out.AddCellData(kSilhouetteHoleName, std::move(b_hole));
     } else {
         if (!(result.mMaxHeight > result.mMinHeight))
-            result.mWarnings.push_back(
+            result.mWarnings.emplace_back(
                 "the part is flat along the normal: the prism has no height");
         const auto m = static_cast<std::int64_t>(region.mPoints.size());
         for (const double h : {result.mMinHeight, result.mMaxHeight})

@@ -374,7 +374,7 @@ MassPropertiesReport mass_properties(const Mesh& rMesh, const MassPropertiesOpti
     body.mDim = dim;
     body.mShell = dim == 2 && rOptions.mThickness > 0.0;
     if (dim == 3 && rOptions.mThickness > 0.0)
-        report.mWarnings.push_back("thickness ignored: the mesh has volume cells");
+        report.mWarnings.emplace_back("thickness ignored: the mesh has volume cells");
     report.mKind = (dim == 2 && body.mShell) ? "shell" : "solid";
 
     if (!rOptions.mDensityArray.empty()) {

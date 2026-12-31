@@ -118,10 +118,10 @@ std::vector<double> decim_accumulate_quadrics(const DecimCsr& rCsr, std::size_t 
     return q;
 }
 
-double decim_quadric_error(const double* q, double x, double y, double z) {
-    return q[0] * x * x + q[4] * y * y + q[7] * z * z +
-           2.0 * (q[1] * x * y + q[2] * x * z + q[5] * y * z) +
-           2.0 * (q[3] * x + q[6] * y + q[8] * z) + q[9];
+double decim_quadric_error(const double* pQ, double x, double y, double z) {
+    return pQ[0] * x * x + pQ[4] * y * y + pQ[7] * z * z +
+           2.0 * (pQ[1] * x * y + pQ[2] * x * z + pQ[5] * y * z) +
+           2.0 * (pQ[3] * x + pQ[6] * y + pQ[8] * z) + pQ[9];
 }
 
 DecimPlaced decim_place(const DecimPlaceCtx& rCtx, std::int64_t a, std::int64_t b) {
@@ -182,15 +182,15 @@ DecimPlaced decim_place(const DecimPlaceCtx& rCtx, std::int64_t a, std::int64_t 
     return out;
 }
 
-bool decim_quadric_optimal_point(const double q[10], const double pFallback[3], double pOut[3]) {
+bool decim_quadric_optimal_point(const double pQ[10], const double pFallback[3], double pOut[3]) {
     // Minimize E: solve A x = -bvec with A the quadric's upper-left 3x3 and
     // bvec = (q3, q6, q8), via the cofactor (adjugate) form. On an exactly
     // planar patch A is singular by construction, so the fallback is the hot
     // path there -- expected, not a defect.
     // The solve returns (adj A . bvec) / det; negating that product rounds as
     // the copy's -(adj A . bvec) * inv did, zero signs included.
-    const double bvec[3] = {q[3], q[6], q[8]};
-    if (MathUtils::SolveSymmetric3(q[0], q[1], q[2], q[4], q[5], q[7], bvec, pOut)) {
+    const double bvec[3] = {pQ[3], pQ[6], pQ[8]};
+    if (MathUtils::SolveSymmetric3(pQ[0], pQ[1], pQ[2], pQ[4], pQ[5], pQ[7], bvec, pOut)) {
         pOut[0] = -pOut[0];
         pOut[1] = -pOut[1];
         pOut[2] = -pOut[2];

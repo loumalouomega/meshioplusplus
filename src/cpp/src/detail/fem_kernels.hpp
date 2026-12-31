@@ -437,13 +437,13 @@ inline double tet_amips(const Vec3& rA, const Vec3& rB, const Vec3& rC, const Ve
  * `rGrad[i] . (p[j] - p[k]) = delta_{ij} - delta_{ik}`. Returns false when
  * the tetrahedron is degenerate (`|6V| <= 1e-30`).
  */
-inline bool tet_p1_gradients(const Vec3 p[4], Vec3 rGrad[4], double& rVolume) {
+inline bool tet_p1_gradients(const Vec3 p[4], Vec3 pGrad[4], double& rVolume) {
     const double vol6 = tet_volume6(p[0], p[1], p[2], p[3]);
     const double abs_vol6 = std::abs(vol6);
     if (!(abs_vol6 > 1e-30)) {
         rVolume = 0.0;
         for (int i = 0; i < 4; ++i)
-            rGrad[i] = {0.0, 0.0, 0.0};
+            pGrad[i] = {0.0, 0.0, 0.0};
         return false;
     }
     rVolume = abs_vol6 / 6.0;
@@ -459,12 +459,12 @@ inline bool tet_p1_gradients(const Vec3 p[4], Vec3 rGrad[4], double& rVolume) {
     const Vec3 e1 = vec3_sub(p[1], p[0]);
     const Vec3 e2 = vec3_sub(p[2], p[0]);
     const Vec3 e3 = vec3_sub(p[3], p[0]);
-    rGrad[1] = vec3_scale(vec3_cross(e2, e3), inv_vol6);
-    rGrad[2] = vec3_scale(vec3_cross(e3, e1), inv_vol6);
-    rGrad[3] = vec3_scale(vec3_cross(e1, e2), inv_vol6);
-    rGrad[0] = {-(rGrad[1][0] + rGrad[2][0] + rGrad[3][0]),
-                -(rGrad[1][1] + rGrad[2][1] + rGrad[3][1]),
-                -(rGrad[1][2] + rGrad[2][2] + rGrad[3][2])};
+    pGrad[1] = vec3_scale(vec3_cross(e2, e3), inv_vol6);
+    pGrad[2] = vec3_scale(vec3_cross(e3, e1), inv_vol6);
+    pGrad[3] = vec3_scale(vec3_cross(e1, e2), inv_vol6);
+    pGrad[0] = {-(pGrad[1][0] + pGrad[2][0] + pGrad[3][0]),
+                -(pGrad[1][1] + pGrad[2][1] + pGrad[3][1]),
+                -(pGrad[1][2] + pGrad[2][2] + pGrad[3][2])};
     return true;
 }
 
@@ -472,12 +472,12 @@ inline bool tet_p1_gradients(const Vec3 p[4], Vec3 rGrad[4], double& rVolume) {
  * @brief Local 4x4 P1 stiffness matrix `K_{ij} = |V| (grad phi_i . grad phi_j)`
  * for a tetrahedron, symmetric positive semi-definite with row sums zero.
  */
-inline void tet_p1_stiffness(const Vec3 rGrad[4], double Volume, double rK[4][4]) {
+inline void tet_p1_stiffness(const Vec3 pGrad[4], double Volume, double pK[4][4]) {
     for (int i = 0; i < 4; ++i) {
         for (int j = i; j < 4; ++j) {
-            const double val = Volume * vec3_dot(rGrad[i], rGrad[j]);
-            rK[i][j] = val;
-            rK[j][i] = val;
+            const double val = Volume * vec3_dot(pGrad[i], pGrad[j]);
+            pK[i][j] = val;
+            pK[j][i] = val;
         }
     }
 }
@@ -561,8 +561,8 @@ MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambien
         double s = 0.0;
         for (int b = 1; b <= D; ++b)
             s += pK[a * nv + b];
-        pK[a * nv] = pK[a] = -s;
-        s00 -= pK[a * nv];
+        pK[static_cast<std::ptrdiff_t>(a) * nv] = pK[a] = -s;
+        s00 += s;
     }
     pK[0] = s00;
     return true;
@@ -571,12 +571,12 @@ MIO_ALWAYS_INLINE bool simplex_p1_stiffness(const double* pE, std::size_t Ambien
 /**
  * @brief Local 4x4 P1 consistent mass matrix `M_{ij} = |V| (1 + delta_{ij}) / 20`.
  */
-inline void tet_p1_mass_consistent(double Volume, double rM[4][4]) {
+inline void tet_p1_mass_consistent(double Volume, double pM[4][4]) {
     const double off = Volume / 20.0;
     const double diag = Volume / 10.0;
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 4; ++j)
-            rM[i][j] = (i == j) ? diag : off;
+            pM[i][j] = (i == j) ? diag : off;
 }
 
 }  // namespace meshioplusplus::detail

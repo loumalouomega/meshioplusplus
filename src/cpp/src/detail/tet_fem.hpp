@@ -40,8 +40,8 @@
 namespace meshioplusplus::detail {
 
 struct TetFemCell {
-    std::array<std::int64_t, 4> mNodes;
-    std::array<Vec3, 4> mGrad;
+    std::array<std::int64_t, 4> mNodes{};
+    std::array<Vec3, 4> mGrad{};
     double mVolume = 0.0;
     std::int64_t mIndex = 0;
 };

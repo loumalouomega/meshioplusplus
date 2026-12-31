@@ -209,8 +209,8 @@ inline std::vector<int> vtk_to_meshio_order(int vtk_type) {
  * @return `true` if `meshio_type` needs offsets-based reconstruction.
  */
 inline bool is_special_cell(const std::string& rMeshioType) {
-    return rMeshioType == "polygon" || rMeshioType.rfind("VTK_LAGRANGE_", 0) == 0 ||
-           rMeshioType.rfind("VTK_BEZIER_", 0) == 0;
+    return rMeshioType == "polygon" || rMeshioType.starts_with("VTK_LAGRANGE_") ||
+           rMeshioType.starts_with("VTK_BEZIER_");
 }
 
 }  // namespace meshioplusplus

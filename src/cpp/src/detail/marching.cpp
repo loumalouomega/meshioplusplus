@@ -202,7 +202,7 @@ Mesh marching_cut(const MarchingInput& rInput, const std::vector<double>& rNodeV
         const NDArray& points = simp.Points();
 
         struct MarchingCutBlock {
-            std::size_t mBlock;
+            std::size_t mBlock{};
             std::vector<std::array<std::int64_t, 4>> mCorners;  // per cell
             std::vector<std::uint8_t> mMask;                    // per cell
             std::vector<std::int64_t> mWithin;                  // per cell: parent within block
@@ -434,7 +434,7 @@ Mesh marching_cut(const MarchingInput& rInput, const std::vector<double>& rNodeV
     for (const MarchingFace& f : faces) {
         if (f.mNumVerts >= 3) {
             // A face has at most four corners (MarchingFace::mNodes).
-            std::array<Vec3, 4> ring;
+            std::array<Vec3, 4> ring{};
             for (std::size_t v = 0; v < f.mNumVerts; ++v) {
                 const std::size_t nd = static_cast<std::size_t>(f.mNodes[v]);
                 ring[v] = detail::read_point(out.Points(), dim, static_cast<std::int64_t>(nd));

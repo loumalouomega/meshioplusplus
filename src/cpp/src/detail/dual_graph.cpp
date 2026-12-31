@@ -56,7 +56,7 @@ std::vector<DualGraphFacetDef> dualgraph_facets_for(CellType type, int dualDim) 
     std::vector<DualGraphFacetDef> defs;
     if (dualDim == 3) {
         for (const CellFaceDef& f : cell_faces(type)) {
-            DualGraphFacetDef d;
+            DualGraphFacetDef d{};
             d.mNumCorners = f.mNumCorners;
             for (std::uint8_t k = 0; k < f.mNumCorners; ++k)
                 d.mNodes[k] = f.mNodes[k];
@@ -64,7 +64,7 @@ std::vector<DualGraphFacetDef> dualgraph_facets_for(CellType type, int dualDim) 
         }
     } else if (dualDim == 2) {
         for (const CellEdgeDef& e : cell_edges(type)) {
-            DualGraphFacetDef d;
+            DualGraphFacetDef d{};
             d.mNumCorners = e.mNumCorners;
             for (std::uint8_t k = 0; k < e.mNumCorners; ++k)
                 d.mNodes[k] = e.mNodes[k];
@@ -75,7 +75,7 @@ std::vector<DualGraphFacetDef> dualgraph_facets_for(CellType type, int dualDim) 
 }
 
 bool dualgraph_is_polygon(const Mesh::CellView& rBlock) {
-    return !rBlock.IsPolyhedron() && (rBlock.IsRagged() || rBlock.Type().rfind("polygon", 0) == 0);
+    return !rBlock.IsPolyhedron() && (rBlock.IsRagged() || rBlock.Type().starts_with("polygon"));
 }
 
 }  // namespace

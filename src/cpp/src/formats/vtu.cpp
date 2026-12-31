@@ -165,8 +165,8 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
 
     const char* fmt = is_appended ? "appended" : (binary ? "binary" : "ascii");
 
-    auto da_header = [&](const char* type, const std::string& name, int ncomp) {
-        os << "<DataArray type=\"" << type << "\" Name=\"" << detail::TextUtils::XmlEscape(name)
+    auto da_header = [&](const char* pType, const std::string& name, int ncomp) {
+        os << "<DataArray type=\"" << pType << "\" Name=\"" << detail::TextUtils::XmlEscape(name)
            << "\"";
         if (ncomp > 0)
             os << " NumberOfComponents=\"" << ncomp << "\"";
@@ -188,13 +188,13 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             os << "\n";
         }
     };
-    auto emit_bin = [&](const unsigned char* d, std::size_t n) {
+    auto emit_bin = [&](const unsigned char* pD, std::size_t n) {
         emit_stream(
             n,
-            [d](std::size_t Off, std::size_t N, unsigned char* pDst) {
-                std::memcpy(pDst, d + Off, N);
+            [pD](std::size_t Off, std::size_t N, unsigned char* pDst) {
+                std::memcpy(pDst, pD + Off, N);
             },
-            reinterpret_cast<const std::byte*>(d) != detail::declared_only_tag());
+            reinterpret_cast<const std::byte*>(pD) != detail::declared_only_tag());
     };
 
     // VTK XML 2.2 (VTK 9.1) is the first version whose higher-order hexahedra
@@ -340,8 +340,8 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             }
             const auto cell_of = [](const VtuBlockRun& rRun) { return rRun.mCellBase; };
             const auto cells_in = [](const VtuBlockRun& rRun) { return rRun.mNumCells; };
-            const auto stream_i64 = [&](const char* name, std::size_t count, const auto& rItems) {
-                da_header("Int64", name, 0);
+            const auto stream_i64 = [&](const char* pName, std::size_t count, const auto& rItems) {
+                da_header("Int64", pName, 0);
                 emit_stream(count * sizeof(std::int64_t),
                             [&](std::size_t Off, std::size_t N, unsigned char* pDst) {
                                 vtu_fill_items(Off, N, pDst, sizeof(std::int64_t), rItems);
@@ -468,8 +468,8 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                 });
             }
 
-            auto emit_i64 = [&](const char* name, const std::vector<std::int64_t>& v) {
-                detail::vtk_xml_emit_i64(os, binary, da_header, emit_bin, name, v);
+            auto emit_i64 = [&](const char* pName, const std::vector<std::int64_t>& v) {
+                detail::vtk_xml_emit_i64(os, binary, da_header, emit_bin, pName, v);
             };
 
             os << "<Cells>\n";

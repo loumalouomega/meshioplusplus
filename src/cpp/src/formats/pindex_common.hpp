@@ -266,18 +266,18 @@ inline MergeResult merge_keeping_field_data(const std::vector<const Mesh*>& rPie
                                             const MergeOptions& rOpts) {
     MergeResult result = merge(rPieces, rOpts);
     bool any_field = false;
-    for (const Mesh* pPiece : rPieces)
-        any_field = any_field || pPiece->NumFieldData() > 0;
+    for (const Mesh* p_piece : rPieces)
+        any_field = any_field || p_piece->NumFieldData() > 0;
     if (!any_field)
         return result;
     result.mMesh =
         detail::clone_mesh(result.mMesh, [](DataLocation Where, const std::string&, std::string&) {
             return Where != DataLocation::Field;
         });
-    for (const Mesh* pPiece : rPieces)
-        for (const std::string& name : pPiece->FieldDataNames())
+    for (const Mesh* p_piece : rPieces)
+        for (const std::string& name : p_piece->FieldDataNames())
             if (!result.mMesh.HasFieldData(name))
-                result.mMesh.AddFieldData(name, detail::data_owned_copy(pPiece->FieldData(name)));
+                result.mMesh.AddFieldData(name, detail::data_owned_copy(p_piece->FieldData(name)));
     return result;
 }
 

@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <tuple>
 #include <unordered_map>
@@ -86,7 +87,7 @@ double qr_quality(const std::array<Vec3, 4>& rP) {
         const double s = vec3_dot(vec3_cross(e1, e2), n);
         if (!(s > 0.0))
             return 0.0;  // a reflex or flat corner
-        const double deg = std::atan2(s, vec3_dot(e1, e2)) * (180.0 / 3.14159265358979323846);
+        const double deg = std::atan2(s, vec3_dot(e1, e2)) * (180.0 / std::numbers::pi);
         q = std::min(q, 1.0 - std::fabs(deg - 90.0) / 90.0);
     }
     return std::max(0.0, q);

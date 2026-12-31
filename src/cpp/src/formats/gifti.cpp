@@ -80,7 +80,7 @@ std::string gii_meta(const pugi::xml_node& Node, const std::string& rKey) {
     return {};
 }
 
-std::string gii_trim(std::string Text) {
+std::string gii_trim(const std::string& Text) {
     return meshioplusplus::detail::TextUtils::Trim(Text,
                                                    meshioplusplus::detail::TextUtils::kBlanks);
 }

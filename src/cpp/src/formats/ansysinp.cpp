@@ -148,7 +148,7 @@ bool ans_is_terminator(std::string_view rLine) {
     if (s == "-1")
         return true;
     const std::string up = ans_upper(s);
-    return up.rfind("N,", 0) == 0 && up.find("LOC") != std::string::npos;
+    return up.starts_with("N,") && up.find("LOC") != std::string::npos;
 }
 
 // A command line (`FINISH`, `CMBLOCK,...`) rather than a block's data line.
@@ -196,7 +196,7 @@ AnsDeck ans_parse(const std::vector<std::string_view>& rLines) {
         const std::string line =
             ans_strip(std::string_view(rLines[i]).substr(0, rLines[i].find('!')));
         const std::string up = ans_upper(line);
-        if (up.rfind("ET,", 0) == 0) {
+        if (up.starts_with("ET,")) {
             const auto p = ans_commas(line);
             if (p.size() >= 3) {
                 const auto slot = ans_int(p[1]);
@@ -214,7 +214,7 @@ AnsDeck ans_parse(const std::vector<std::string_view>& rLines) {
                         static_cast<int>(*v);
             }
             ++i;
-        } else if (up.rfind("ETBLOCK", 0) == 0) {
+        } else if (up.starts_with("ETBLOCK")) {
             saw_block = true;
             const auto fields = ans_format(rLines, i + 1);
             i += 2;
@@ -231,7 +231,7 @@ AnsDeck ans_parse(const std::vector<std::string_view>& rLines) {
                 ++i;
             }
             ++i;
-        } else if (up.rfind("NBLOCK", 0) == 0) {
+        } else if (up.starts_with("NBLOCK")) {
             saw_block = true;
             // NBLOCK,<fields>,SOLID,<largest id>,<count>
             const std::size_t hint = ans_count_hint(ans_commas(up), 4, n - i);
@@ -257,7 +257,7 @@ AnsDeck ans_parse(const std::vector<std::string_view>& rLines) {
                 ++i;
             }
             ++i;
-        } else if (up.rfind("EBLOCK", 0) == 0) {
+        } else if (up.starts_with("EBLOCK")) {
             saw_block = true;
             const auto header = ans_commas(up);
             const bool solid = header.size() > 2 && header[2] == "SOLID";
@@ -300,7 +300,7 @@ AnsDeck ans_parse(const std::vector<std::string_view>& rLines) {
                 deck.mModel.mElements.push_back(std::move(e));
             }
             ++i;
-        } else if (up.rfind("CMBLOCK", 0) == 0) {
+        } else if (up.starts_with("CMBLOCK")) {
             saw_block = true;
             const auto header = ans_commas(line);
             if (header.size() < 3)
@@ -308,7 +308,7 @@ AnsDeck ans_parse(const std::vector<std::string_view>& rLines) {
             detail::AnsysComponent comp;
             comp.mName = header[1];
             const std::string entity = ans_upper(header[2]);
-            const bool known = entity == "NODE" || entity.rfind("ELEM", 0) == 0;
+            const bool known = entity == "NODE" || entity.starts_with("ELEM");
             comp.mNodes = entity == "NODE";
             const std::size_t count =
                 header.size() > 3 ? static_cast<std::size_t>(ans_int(header[3]).value_or(0)) : 0;
@@ -326,14 +326,14 @@ AnsDeck ans_parse(const std::vector<std::string_view>& rLines) {
                 ++i;
             }
             // A negative value closes a range opened by the value before it.
-            for (std::size_t k = 0; k < raw.size(); ++k) {
-                if (raw[k] >= 0) {
-                    comp.mIds.push_back(raw[k]);
+            for (const std::int64_t id : raw) {
+                if (id >= 0) {
+                    comp.mIds.push_back(id);
                     continue;
                 }
                 if (comp.mIds.empty())
                     ans_fail(i, "CMBLOCK '" + comp.mName + "' opens with a range end");
-                for (std::int64_t v = comp.mIds.back() + 1; v <= -raw[k]; ++v)
+                for (std::int64_t v = comp.mIds.back() + 1; v <= -id; ++v)
                     comp.mIds.push_back(v);
             }
             if (known)
@@ -393,7 +393,7 @@ std::optional<std::vector<int>> ans_layout(std::string_view Type, detail::AnsysC
 
 std::string ans_i(std::int64_t Value, int Width) {
     char buf[32];
-    std::snprintf(buf, sizeof(buf), "%*lld", Width, static_cast<long long>(Value));
+    (void)std::snprintf(buf, sizeof(buf), "%*lld", Width, static_cast<long long>(Value));
     return buf;
 }
 
@@ -516,7 +516,7 @@ void write_ansysinp(const std::string& rPath, const Mesh& rMesh, const AnsysInfo
     out += "EBLOCK,19,SOLID," + ans_i(n_cells, 10) + "," + ans_i(n_cells, 10) + "\n(19i10)\n";
     for (std::size_t b = 0; b < n_blocks; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const NDArray& conn = cb.Conn();
         const std::size_t k = cb.NodesPerCell();
         const NDArray* mat = ans_cell_column(rMesh, "ansys:mat", b);

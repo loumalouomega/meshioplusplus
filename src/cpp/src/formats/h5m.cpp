@@ -492,7 +492,7 @@ void write_history(hid_t loc, int gzip_level) {
     localtime_r(&now, &tm_local);
 #endif
     char stamp[64];
-    std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm_local);
+    (void)std::strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tm_local);
     const std::array<const char*, 3> items = {"meshioplusplus.h5m", "cpp-core", stamp};
 
     h5::Hid st(H5Tcopy(H5T_C_S1), H5Tclose);
@@ -505,7 +505,7 @@ void write_history(hid_t loc, int gzip_level) {
         H5Pset_deflate(dcpl, static_cast<unsigned>(gzip_level));
     }
     h5::Hid d(H5Dcreate2(loc, "history", st, space, H5P_DEFAULT, dcpl, H5P_DEFAULT), H5Dclose);
-    H5Dwrite(d, st, H5S_ALL, H5S_ALL, H5P_DEFAULT, items.data());
+    H5Dwrite(d, st, H5S_ALL, H5S_ALL, H5P_DEFAULT, reinterpret_cast<const void*>(items.data()));
 }
 
 // Write a point-data tag: 1-D directly, 2-D as (n,) of k-tuples (array dtype).

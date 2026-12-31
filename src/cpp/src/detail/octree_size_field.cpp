@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -45,7 +46,7 @@ namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kSzfPi = 3.14159265358979323846;
+constexpr double kSzfPi = std::numbers::pi;
 
 bool szf_has_volume_cells(const Mesh& rMesh) {
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)

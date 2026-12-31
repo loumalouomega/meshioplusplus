@@ -402,14 +402,14 @@ void arrow_check_import(const ArrowSchema* pSchema, const ArrowArray* pArray) {
 
 }  // namespace
 
-void export_ndarray_to_arrow(const NDArray& rArray, ArrowOwner pOwner, ArrowSchema* pSchema,
+void export_ndarray_to_arrow(const NDArray& rArray, const ArrowOwner& rOwner, ArrowSchema* pSchema,
                              ArrowArray* pArray) {
     ArrowPair out;
-    arrow_ndarray(out, "", rArray, pOwner);
+    arrow_ndarray(out, "", rArray, rOwner);
     out.MoveTo(pSchema, pArray);
 }
 
-void export_cells_to_arrow(const Mesh& rMesh, std::size_t Block, ArrowOwner pOwner,
+void export_cells_to_arrow(const Mesh& rMesh, std::size_t Block, const ArrowOwner& rOwner,
                            ArrowSchema* pSchema, ArrowArray* pArray) {
     if (Block >= rMesh.NumCellBlocks())
         throw std::out_of_range("meshio++: Arrow: no cell block " + std::to_string(Block));
@@ -417,16 +417,16 @@ void export_cells_to_arrow(const Mesh& rMesh, std::size_t Block, ArrowOwner pOwn
     std::string name(cells.Type());
     ArrowPair out;
     if (!cells.IsRagged() && cells.Conn().Ndim() >= 2) {
-        arrow_ndarray(out, std::move(name), cells.Conn(), pOwner);
+        arrow_ndarray(out, std::move(name), cells.Conn(), rOwner);
     } else {
         ArrowPair nodes;
-        arrow_node_ids(nodes, cells.Flat(), pOwner);
+        arrow_node_ids(nodes, cells.Flat(), rOwner);
         if (cells.IsPolyhedron()) {
             ArrowPair faces;
-            arrow_large_list(faces, "item", cells.RowOffsets(), nodes, pOwner);
-            arrow_large_list(out, std::move(name), cells.FaceOffsets(), faces, pOwner);
+            arrow_large_list(faces, "item", cells.RowOffsets(), nodes, rOwner);
+            arrow_large_list(out, std::move(name), cells.FaceOffsets(), faces, rOwner);
         } else {
-            arrow_large_list(out, std::move(name), cells.RowOffsets(), nodes, pOwner);
+            arrow_large_list(out, std::move(name), cells.RowOffsets(), nodes, rOwner);
         }
     }
     out.MoveTo(pSchema, pArray);

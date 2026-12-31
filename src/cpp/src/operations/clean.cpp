@@ -273,7 +273,7 @@ CleanResult clean(const Mesh& rMesh, const CleanOptions& rOpts) {
     // --- per-block cell filtering (rep-space connectivity) ------------------
     struct BlockOut {
         std::string type;
-        int kind;  // 0 rect, 1 polygon, 2 polyhedron
+        int kind{};  // 0 rect, 1 polygon, 2 polyhedron
         std::size_t npc = 0;
         std::vector<std::int64_t> rect_conn;      // kind 0, flat (kept*npc)
         std::vector<std::int64_t> poly_flat;      // kinds 1 and 2: CSR nodes

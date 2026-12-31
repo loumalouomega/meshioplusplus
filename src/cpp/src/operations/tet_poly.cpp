@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <cstring>
 #include <iterator>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -58,7 +59,7 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kTpPrefix = "meshio++: tet_to_poly: ";
-constexpr double kTpPi = 3.14159265358979323846;
+constexpr double kTpPi = std::numbers::pi;
 
 using TpEdge = std::pair<std::int64_t, std::int64_t>;
 
@@ -675,7 +676,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     {
         std::size_t bi = 0;
         for (const auto cb : rMesh.CellRange()) {
-            const std::string type(cb.Type());
+            const std::string& type(cb.Type());
             if (cb.IsPolyhedron())
                 throw std::invalid_argument(
                     std::string(kTpPrefix) + "cell block '" + type +
@@ -1128,7 +1129,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
     auto extend = [&](const NDArray& rA) {
         const std::size_t ncomp = num_points == 0 ? 0 : rA.Size() / num_points;
         const detail::DoubleView av(rA);
-        return detail::append_rows(rA, num_points, num_new, ncomp, [&](double* const vals) {
+        return detail::append_rows(rA, num_points, num_new, ncomp, [&](double* const pVals) {
             parallel_for(num_new, [&](std::size_t i) {
                 if (voronoi) {
                     for (std::size_t k = 0; k < ncomp; ++k) {
@@ -1137,7 +1138,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                             if (const std::int64_t s = clipped.mSource[i][j]; s >= 0)
                                 sum += clipped.mWeight[i][j] *
                                        av[static_cast<std::size_t>(s) * ncomp + k];
-                        vals[i * ncomp + k] = sum;
+                        pVals[i * ncomp + k] = sum;
                     }
                     return;
                 }
@@ -1147,7 +1148,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                     double sum = 0.0;
                     for (std::size_t j = 0; j < count; ++j)
                         sum += av[static_cast<std::size_t>(src[j]) * ncomp + k];
-                    vals[i * ncomp + k] = sum / static_cast<double>(count);
+                    pVals[i * ncomp + k] = sum / static_cast<double>(count);
                 }
             });
         });
@@ -1215,6 +1216,7 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
                 continue;
             }
             std::vector<NDArray> blocks;
+            blocks.reserve(staged.size());
             for (const TpOutBlock& ob : staged)
                 blocks.push_back(tp_gather_rows(a, ob.mVertex));
             if (!blocks.empty())

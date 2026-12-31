@@ -70,7 +70,7 @@ constexpr const char* kRepairPrefix = "meshio++: repair: ";
 void repair_check_blocks(const Mesh& rMesh) {
     bool has_surface = false;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (cb.IsPolyhedron())
             throw std::invalid_argument(std::string(kRepairPrefix) +
                                         "mesh contains a polyhedron cell block; repair operates "
@@ -85,7 +85,7 @@ void repair_check_blocks(const Mesh& rMesh) {
         if (dim != 2)
             continue;
         has_surface = true;
-        const bool polygon = type.rfind("polygon", 0) == 0;
+        const bool polygon = type.starts_with("polygon");
         if (!polygon && ct != CellType::Triangle && ct != CellType::Quad)
             throw std::invalid_argument(std::string(kRepairPrefix) +
                                         "cannot repair higher-order cell block '" + type +

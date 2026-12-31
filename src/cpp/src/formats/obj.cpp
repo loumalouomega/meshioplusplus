@@ -17,6 +17,7 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -137,7 +138,7 @@ std::int64_t obj_stoll(std::string_view Token) {
 // `v`, `vn` and `vt` carry numbers until the first token that is not one.
 void obj_read_numbers(std::string_view Rest, std::vector<double>& rOut) {
     detail::TextStream iss(Rest);
-    double x;
+    double x = NAN;
     while (iss >> x)
         rOut.push_back(x);
 }
@@ -606,7 +607,7 @@ void write_obj(const std::string& rPath, const Mesh& rMesh) {
         for (int& m : face_material)
             if (m < 0)
                 m = static_cast<int>(material_names.size());
-        material_names.push_back("material0");
+        material_names.emplace_back("material0");
     }
     const bool with_materials = !material_names.empty();
     if (with_materials) {
@@ -666,14 +667,14 @@ void write_obj(const std::string& rPath, const Mesh& rMesh) {
         os << line;
     }
 
-    auto write_pd = [&](const char* key, const char* tag) {
-        if (!rMesh.HasPointData(key))
+    auto write_pd = [&](const char* pKey, const char* pTag) {
+        if (!rMesh.HasPointData(pKey))
             return;
-        const NDArray& d = rMesh.PointData(key);
+        const NDArray& d = rMesh.PointData(pKey);
         std::size_t nc = d.Shape().size() >= 2 ? d.Shape()[1] : 1;
         const detail::DoubleView values(d);
         for (std::size_t r = 0; r < (d.Shape().empty() ? 0 : d.Shape()[0]); ++r) {
-            line.assign(tag);
+            line.assign(pTag);
             for (std::size_t c = 0; c < nc; ++c)
                 number.Append(line, " %.17g", values[r * nc + c]);
             line.push_back('\n');

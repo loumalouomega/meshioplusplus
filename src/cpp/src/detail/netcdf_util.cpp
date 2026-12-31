@@ -156,7 +156,7 @@ DType dtype_of(nc_type Type, const char* pWhoType) {
 
 NDArray read_var(int Ncid, int Varid, const std::vector<std::size_t>& rStart,
                  const std::vector<std::size_t>& rCount, const char* pWho, const char* pWhoType) {
-    nc_type t;
+    nc_type t = 0;
     check(nc_inq_vartype(Ncid, Varid, &t), "inq_vartype", false, pWho);
     const DType dt = dtype_of(t, pWhoType);
     std::vector<std::size_t> shape(rCount.begin(), rCount.end());
@@ -168,13 +168,13 @@ NDArray read_var(int Ncid, int Varid, const std::vector<std::size_t>& rStart,
 }
 
 std::vector<std::size_t> var_dims(int Ncid, int Varid, const char* pWho) {
-    int ndims;
+    int ndims = 0;
     check(nc_inq_varndims(Ncid, Varid, &ndims), "inq_varndims", false, pWho);
     std::vector<int> dimids(static_cast<std::size_t>(ndims));
     check(nc_inq_vardimid(Ncid, Varid, dimids.data()), "inq_vardimid", false, pWho);
     std::vector<std::size_t> out;
     for (int d : dimids) {
-        std::size_t len;
+        std::size_t len = 0;
         check(nc_inq_dimlen(Ncid, d, &len), "inq_dimlen", false, pWho);
         out.push_back(len);
     }

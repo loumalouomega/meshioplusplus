@@ -1315,7 +1315,7 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
         for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k)
             m = std::min(m, q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)])]);
         if (m < Threshold && m >= 0.0)
-            order.push_back({m, static_cast<std::int64_t>(v)});
+            order.emplace_back(m, static_cast<std::int64_t>(v));
     }
     std::sort(order.begin(), order.end());
     if (order.empty())

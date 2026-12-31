@@ -100,7 +100,7 @@ public:
     double Scale() const { return mScale; }
 
 private:
-    const NurbsPatch* pPatch = nullptr;
+    const NurbsPatch* mpPatch = nullptr;
     IgaEvalNet mNet;
     std::array<std::size_t, 2> mCounts{0, 0};
     std::array<double, 4> mBox{0, 0, 0, 0};
@@ -155,10 +155,10 @@ public:
     double LengthAt(double T) const;
     /// The arc lengths of the curve's corners from the start, ascending.
     std::vector<double> CornerLengths() const;
-    const BrepSurfaceEval& Surface() const { return *pSurface; }
+    const BrepSurfaceEval& Surface() const { return *mpSurface; }
 
 private:
-    const BrepSurfaceEval* pSurface = nullptr;
+    const BrepSurfaceEval* mpSurface = nullptr;
     BrepCurveEval mCurve;
     bool mForward = true;
     std::vector<double> mT;    ///< table parameters, in trace order

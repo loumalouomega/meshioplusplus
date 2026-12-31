@@ -19,6 +19,7 @@
 // (src/python/meshioplusplus/gltf/_gltf_read.py) follows the same steps.
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -206,7 +207,7 @@ GltfrFile gltfr_load(const std::string& rPath) {
         gltfr_fail("the document is not a JSON object");
     const JsonValue* asset = gltfr_get(file.mRoot, "asset");
     const JsonValue* version = asset ? gltfr_get(*asset, "version") : nullptr;
-    if (version == nullptr || !version->IsString() || version->mString.rfind("2.", 0) != 0)
+    if (version == nullptr || !version->IsString() || !version->mString.starts_with("2."))
         gltfr_fail("not a glTF 2.x document (asset.version)");
     return file;
 }
@@ -227,7 +228,7 @@ std::string gltfr_percent_decode(const std::string& rText) {
 
 // The bytes a buffer's `uri` names.
 std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
-    if (rUri.rfind("data:", 0) == 0) {
+    if (rUri.starts_with("data:")) {
         const std::size_t comma = rUri.find(',');
         const std::string header = comma == std::string::npos ? std::string() : rUri.substr(5, comma - 5);
         if (header.size() < 7 || header.compare(header.size() - 7, 7, ";base64") != 0)
@@ -425,7 +426,7 @@ double gltfr_component(const unsigned char* pBytes, std::uint64_t Type, bool Nor
             std::uint32_t u = 0;
             for (int k = 3; k >= 0; --k)
                 u = (u << 8) | pBytes[k];
-            float f;
+            float f = NAN;
             std::memcpy(&f, &u, sizeof(f));
             return static_cast<double>(f);
         }
@@ -510,7 +511,7 @@ GltfrAccessor gltfr_read_accessor(const GltfrFile& rFile, const GltfrBuffers& rB
     if (const JsonValue* name = gltfr_get(a, "name"))
         if (name->IsString())
             out.mName = name->mString;
-    if (out.mType.rfind("MAT", 0) == 0)
+    if (out.mType.starts_with("MAT"))
         gltfr_fail("matrix accessors are not supported as vertex data");
 
     const std::uint64_t n = count * out.mNumComp;
@@ -1671,11 +1672,11 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
         if (root >= nodes.size())
             gltfr_fail("a scene names a node that does not exist");
         std::array<double, 3> offset{0, 0, 0};
-        const JsonValue& rootNode = gltfr_object(&nodes[root], "node");
-        if (roots.size() == 1 && gltfr_writer_root(rootNode, offset)) {
+        const JsonValue& root_node = gltfr_object(&nodes[root], "node");
+        if (roots.size() == 1 && gltfr_writer_root(root_node, offset)) {
             visited[root] = 1;
             GltfrMat4 shift = gltfr_identity();
-            for (const JsonValue& c : gltfr_list(rootNode, "children"))
+            for (const JsonValue& c : gltfr_list(root_node, "children"))
                 gltfr_walk(file, buffers, static_cast<std::size_t>(gltfr_uint(c, "node.children")),
                            shift, offset, visited, state);
         } else {

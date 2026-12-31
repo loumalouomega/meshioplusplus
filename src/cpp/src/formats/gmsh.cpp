@@ -17,6 +17,7 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <iterator>
 #include <array>
@@ -173,7 +174,7 @@ struct GmshCursor : detail::TextCursor {
     // `next_int`'s integer of `x` (`checked_integer<T>`), or false where it
     // would throw.
     template <class T = std::int64_t>
-    static bool integer_of(double x, T& rOut) {
+    static bool IntegerOf(double x, T& rOut) {
         try {
             rOut = detail::checked_integer<T>(x, "Gmsh");
             return true;
@@ -200,14 +201,14 @@ struct GmshCursor : detail::TextCursor {
 
     std::int32_t read_i32() {
         need(4);
-        std::int32_t v;
+        std::int32_t v = 0;
         std::memcpy(&v, mBuf.data() + mPos, 4);
         mPos += 4;
         return v;
     }
     double read_f64() {
         need(8);
-        double v;
+        double v = NAN;
         std::memcpy(&v, mBuf.data() + mPos, 8);
         mPos += 8;
         return v;
@@ -311,7 +312,7 @@ std::vector<GmshPeriodicLink> gmsh_read_periodic(GmshCursor& rCur, bool is_ascii
             }
         }
         for (std::int64_t c = 0; c < affine; ++c) {
-            double value;
+            double value = NAN;
             if (text) {
                 // Affine values are few: an owning bounded token avoids relying
                 // on a terminator beyond the end of a memory-mapped view.
@@ -832,7 +833,7 @@ void read_nodes(GmshCursor& rCur, bool is_ascii, NDArray& rPoints,
                     pp[i * 3 + k % 4 - 1] = x;
                     return true;
                 }
-                return GmshCursor::integer_of(x, rPointTags[i]);
+                return GmshCursor::IntegerOf(x, rPointTags[i]);
             });
     if (parsed) {
         // parsed in parallel
@@ -1636,7 +1637,7 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
             if (is_ascii)
                 tags_parsed = rCur.parallel_numbers(nbz, [&](std::size_t i, double x) {
                     std::int64_t tag = 0;
-                    if (!GmshCursor::integer_of(x, tag))
+                    if (!GmshCursor::IntegerOf(x, tag))
                         return false;
                     rTags[idx + i] = tag - 1;
                     return true;
@@ -1758,11 +1759,11 @@ void read_elements_41(GmshCursor& rCur, bool is_ascii, int data_size, std::vecto
             const char* base = rCur.mBuf.data() + rCur.mPos;
             parallel_for_bw(nez, [&](std::size_t e) {
                 const char* row = base + (e * stride + 1) * 8;  // skip element tag
-                std::uint64_t etag;
+                std::uint64_t etag = 0;
                 std::memcpy(&etag, base + e * stride * 8, 8);
                 tag_dst[e] = static_cast<std::int64_t>(etag);
                 for (std::size_t j = 0; j < n; ++j) {
-                    std::uint64_t v;
+                    std::uint64_t v = 0;
                     std::memcpy(&v, row + j * 8, 8);
                     dst[e * n + j] = static_cast<std::int64_t>(v) - 1;
                 }
@@ -1778,10 +1779,10 @@ void read_elements_41(GmshCursor& rCur, bool is_ascii, int data_size, std::vecto
                 std::int64_t tag = 0;
                 if (version40) {
                     std::int32_t t32 = 0;
-                    if (!GmshCursor::integer_of(x, t32) || (j != 0 && t32 < 1))
+                    if (!GmshCursor::IntegerOf(x, t32) || (j != 0 && t32 < 1))
                         return false;
                     tag = t32;
-                } else if (!GmshCursor::integer_of(x, tag)) {
+                } else if (!GmshCursor::IntegerOf(x, tag)) {
                     return false;
                 }
                 if (j == 0)
@@ -2317,7 +2318,7 @@ Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions
             return read_gmsh41_body(cur, false, 4, rOpts, &rInfo, target_time_ptr, true);
         }
     }
-    if (version.rfind("2", 0) != 0)
+    if (!version.starts_with("2"))
         throw ReadError("C++ Gmsh reader handles versions 2.2, 4.0 and 4.1 only");
 
     NDArray points(DType::Float64, {0, 3});
@@ -2956,7 +2957,7 @@ bool gmsh_split_blocks_by_tag_41(const Mesh& rMesh, const std::vector<std::int64
     rOutTags.reserve(rFlatTags.size());
     for (std::size_t b = 0; b < nblocks; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (groups[b].size() <= 1) {
             out.AddCellBlock(type, detail::data_owned_copy(cb.Conn()));
         } else {
@@ -3326,15 +3327,15 @@ void write_gmsh41(const std::string& rPath, const Mesh& rMeshIn, bool binary,
             synthesized = true;
         }
     }
-    const Mesh& rMesh = synthesized ? gmsh41_synth : rMeshIn;
+    const Mesh& r_mesh = synthesized ? gmsh41_synth : rMeshIn;
 
-    const std::size_t num_points = rMesh.NumPoints();
-    const NDArray& points = rMesh.Points();
+    const std::size_t num_points = r_mesh.NumPoints();
+    const NDArray& points = r_mesh.Points();
     const std::size_t dim = points.Shape().size() >= 2 ? points.Shape()[1] : 0;
 
     // "gmsh:geometrical" supplies the per-block entity tag below; the other
     // tag names are excluded from the $NodeData/$ElementData sections.
-    const bool has_geometrical = rMesh.HasCellData("gmsh:geometrical");
+    const bool has_geometrical = r_mesh.HasCellData("gmsh:geometrical");
 
     os << "$MeshFormat\n4.1 " << (binary ? 1 : 0) << " " << data_size << "\n";
     if (binary) {
@@ -3366,13 +3367,13 @@ void write_gmsh41(const std::string& rPath, const Mesh& rMeshIn, bool binary,
             });
     };
 
-    const std::vector<GmshWriteEntity41> entities = gmsh_entity_blocks_41(rMesh, cell_dim);
+    const std::vector<GmshWriteEntity41> entities = gmsh_entity_blocks_41(r_mesh, cell_dim);
 
     // $Entities, and with it the per-entity $Nodes blocks, only when the mesh
     // says which entity each node belongs to. Without that the legacy
     // single-block output below is emitted byte for byte as before.
     if (!entities.empty()) {
-        const bool has_physical = rMesh.HasCellData("gmsh:physical");
+        const bool has_physical = r_mesh.HasCellData("gmsh:physical");
         std::array<std::size_t, 4> per_dim{};
         for (const auto& e : entities)
             ++per_dim[static_cast<std::size_t>(e.mDim)];
@@ -3391,10 +3392,11 @@ void write_gmsh41(const std::string& rPath, const Mesh& rMeshIn, bool binary,
             // over each entity's points, and gmsh recomputes it on load anyway.
             std::int32_t ptag = 0;
             bool has_ptag = false;
-            if (paired && has_physical && e.mCellBlock < rMesh.CellDataNumBlocks("gmsh:physical") &&
-                rMesh.CellData("gmsh:physical", e.mCellBlock).Size() > 0) {
+            if (paired && has_physical &&
+                e.mCellBlock < r_mesh.CellDataNumBlocks("gmsh:physical") &&
+                r_mesh.CellData("gmsh:physical", e.mCellBlock).Size() > 0) {
                 ptag = static_cast<std::int32_t>(
-                    detail::read_int(rMesh.CellData("gmsh:physical", e.mCellBlock), 0));
+                    detail::read_int(r_mesh.CellData("gmsh:physical", e.mCellBlock), 0));
                 has_ptag = true;
             }
             const std::vector<std::int32_t>* bounds = nullptr;
@@ -3444,7 +3446,7 @@ void write_gmsh41(const std::string& rPath, const Mesh& rMeshIn, bool binary,
     os << "$Nodes\n";
     if (entities.empty()) {
         // Legacy path: one entity block covering every node.
-        int node_dim = rMesh.NumCellBlocks() == 0 ? 0 : cell_dim(rMesh.Cells(0).Type());
+        int node_dim = r_mesh.NumCellBlocks() == 0 ? 0 : cell_dim(r_mesh.Cells(0).Type());
         if (binary) {
             put_u64(1);
             put_u64(num_points);
@@ -3537,27 +3539,27 @@ void write_gmsh41(const std::string& rPath, const Mesh& rMeshIn, bool binary,
 
     // Elements: one block per cell block.
     std::size_t total_cells = 0;
-    for (const auto cb : rMesh.CellRange())
+    for (const auto cb : r_mesh.CellRange())
         total_cells += cb.NumCells();
     const auto& m2g = meshio_to_gmsh_type();
     os << "$Elements\n";
     if (binary) {
-        put_u64(rMesh.NumCellBlocks());
+        put_u64(r_mesh.NumCellBlocks());
         put_u64(total_cells);
         put_u64(1);
         put_u64(total_cells);
     } else {
-        os << rMesh.NumCellBlocks() << " " << total_cells << " 1 " << total_cells << "\n";
+        os << r_mesh.NumCellBlocks() << " " << total_cells << " 1 " << total_cells << "\n";
     }
     std::size_t tag0 = 1;
-    for (std::size_t ci = 0; ci < rMesh.NumCellBlocks(); ++ci) {
-        const auto cb = rMesh.Cells(ci);
+    for (std::size_t ci = 0; ci < r_mesh.NumCellBlocks(); ++ci) {
+        const auto cb = r_mesh.Cells(ci);
         const int gtype = gmsh_block_type(m2g, cb.Type());
         int bdim = cell_dim(cb.Type());
         int entity_tag =
-            (has_geometrical && ci < rMesh.CellDataNumBlocks("gmsh:geometrical") &&
-             rMesh.CellData("gmsh:geometrical", ci).Size() > 0)
-                ? static_cast<int>(detail::read_int(rMesh.CellData("gmsh:geometrical", ci), 0))
+            (has_geometrical && ci < r_mesh.CellDataNumBlocks("gmsh:geometrical") &&
+             r_mesh.CellData("gmsh:geometrical", ci).Size() > 0)
+                ? static_cast<int>(detail::read_int(r_mesh.CellData("gmsh:geometrical", ci), 0))
                 : 0;
         const NDArray& conn = cb.Conn();
         std::size_t n = conn.Shape().size() >= 2 ? conn.Shape()[1] : 1;
@@ -3605,16 +3607,16 @@ void write_gmsh41(const std::string& rPath, const Mesh& rMeshIn, bool binary,
     os << "$EndElements\n";
     gmsh_write_periodic(os, rInfo, binary, 41);
 
-    gmsh_write_kept_sections(os, rMesh, binary);
-    gmsh_write_node_data(os, rMesh, binary);
+    gmsh_write_kept_sections(os, r_mesh, binary);
+    gmsh_write_node_data(os, r_mesh, binary);
 
-    for (const auto& name : rMesh.CellDataNames()) {
+    for (const auto& name : r_mesh.CellDataNames()) {
         if (name == "gmsh:physical" || name == "gmsh:geometrical" || name == "cell_tags" ||
             name.starts_with(std::string_view(kGmshElementNodePrefix)))
             continue;
-        write_data(os, "ElementData", name, rMesh, binary);
+        write_data(os, "ElementData", name, r_mesh, binary);
     }
-    gmsh_write_element_node_data(os, rMesh, binary);
+    gmsh_write_element_node_data(os, r_mesh, binary);
 }
 
 MeshMetadata read_gmsh_metadata(const std::string& rPath, const ReadOptions& rOpts) {
@@ -3700,11 +3702,11 @@ MeshMetadata read_gmsh_metadata(const std::string& rPath, const ReadOptions& rOp
     // The reader synthesizes these from the entity structure, so a summary must
     // list them too or it would disagree with a real read.
     if (meta.mHasDimTags)
-        out.mPointDataNames.push_back("gmsh:dim_tags");
+        out.mPointDataNames.emplace_back("gmsh:dim_tags");
     if (!out.mCellBlocks.empty()) {
-        out.mCellDataNames.push_back("gmsh:geometrical");
+        out.mCellDataNames.emplace_back("gmsh:geometrical");
         if (entities.mAnyPhysical)
-            out.mCellDataNames.push_back("gmsh:physical");
+            out.mCellDataNames.emplace_back("gmsh:physical");
     }
     // A multi-step field's name is pushed once per $NodeData/$ElementData
     // section (one per step), so dedup after sorting -- a summary listing

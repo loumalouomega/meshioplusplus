@@ -103,7 +103,7 @@ inline double tet_flip_quality(const Vec3& q0, const Vec3& q1, const Vec3& q2, c
                                         detail::vec3_sub(p1, p3), eps_len);
     if (!(std::isfinite(j0) && std::isfinite(j1) && std::isfinite(j2) && std::isfinite(j3)))
         return 0.0;
-    const double sj = std::sqrt(2.0) * std::min({j0, j1, j2, j3});
+    const double sj = std::numbers::sqrt2 * std::min({j0, j1, j2, j3});
     return std::isfinite(sj) && sj > 0.0 ? sj : 0.0;
 }
 

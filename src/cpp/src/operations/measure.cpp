@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -53,7 +54,7 @@ using detail::JsonValue;
 using detail::Vec3;
 
 constexpr const char* kMsPrefix = "meshio++: measure: ";
-constexpr double kMsPi = 3.14159265358979323846;
+constexpr double kMsPi = std::numbers::pi;
 constexpr double kMsParallel = 1e-9;  // |sin| below which directions are parallel
 
 [[noreturn]] void ms_refuse(const std::string& rWhy) {
@@ -778,8 +779,8 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
     JsonValue spec;
     try {
         spec = detail::parse_json(rSpecJson, "measure spec");
-    } catch (const std::exception& rErr) {
-        ms_refuse(std::string("the spec is not JSON: ") + rErr.what());
+    } catch (const std::exception& r_err) {
+        ms_refuse(std::string("the spec is not JSON: ") + r_err.what());
     }
     if (!spec.IsObject())
         ms_refuse("the spec is a JSON object (elements, dimensions, tolerances)");

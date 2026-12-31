@@ -67,7 +67,7 @@ bool ug_has_att(int Ncid, int Varid, const char* pName) {
 std::string ug_att(int Ncid, int Varid, const char* pName) {
     if (!ug_has_att(Ncid, Varid, pName))
         return {};
-    nc_type t;
+    nc_type t = 0;
     ug_check(nc_inq_atttype(Ncid, Varid, pName, &t), pName);
     if (t != NC_CHAR)
         return {};
@@ -77,7 +77,7 @@ std::string ug_att(int Ncid, int Varid, const char* pName) {
 std::optional<long long> ug_att_int(int Ncid, int Varid, const char* pName) {
     if (!ug_has_att(Ncid, Varid, pName))
         return std::nullopt;
-    nc_type t;
+    nc_type t = 0;
     ug_check(nc_inq_atttype(Ncid, Varid, pName, &t), pName);
     if (t == NC_CHAR) {
         const std::string text = ug_att(Ncid, Varid, pName);
@@ -705,7 +705,7 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
     std::size_t max_face_nodes = 0, num_faces = 0, num_edges = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type = cb.Type();
+        const std::string& type = cb.Type();
         if (ug_volume_shape_code(type) >= 0) {
             out.mVolumeBlocks.push_back(b);
             num_volumes += cb.NumCells();
@@ -767,11 +767,12 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
             text(gm, "crs_wkt", crs);
         } else {
             text(gm, "epsg_code", crs);
-            if (crs.rfind("EPSG:", 0) == 0) {
+            if (crs.starts_with("EPSG:")) {
                 try {
                     const int code = std::stoi(crs.substr(5));
                     ug_check(nc_put_att_int(Ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
                 } catch (const std::exception&) {
+                    // Ignored: a code that is no number stays in `epsg_code` alone.
                 }
             }
         }

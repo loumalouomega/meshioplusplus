@@ -114,16 +114,16 @@ inline bool tri_box_overlap(const Vec3& rCentre, const Vec3& rHalf, const Vec3& 
     // zero components are never computed or compared.
     const Vec3 edges[3] = {e0, e1, e2};
     const Vec3 verts[3] = {v0, v1, v2};
-    for (std::size_t e = 0; e < 3; ++e) {
-        const double ex = std::fabs(edges[e][0]);
-        const double ey = std::fabs(edges[e][1]);
-        const double ez = std::fabs(edges[e][2]);
+    for (const auto& edge : edges) {
+        const double ex = std::fabs(edge[0]);
+        const double ey = std::fabs(edge[1]);
+        const double ez = std::fabs(edge[2]);
 
         // axis = cross(x_hat, edge) = (0, -ez, ey)
         {
             double p[3];
             for (std::size_t i = 0; i < 3; ++i)
-                p[i] = -edges[e][2] * verts[i][1] + edges[e][1] * verts[i][2];
+                p[i] = -edge[2] * verts[i][1] + edge[1] * verts[i][2];
             if (separated(p[0], p[1], p[2], ez * rHalf[1] + ey * rHalf[2]))
                 return false;
         }
@@ -131,7 +131,7 @@ inline bool tri_box_overlap(const Vec3& rCentre, const Vec3& rHalf, const Vec3& 
         {
             double p[3];
             for (std::size_t i = 0; i < 3; ++i)
-                p[i] = edges[e][2] * verts[i][0] - edges[e][0] * verts[i][2];
+                p[i] = edge[2] * verts[i][0] - edge[0] * verts[i][2];
             if (separated(p[0], p[1], p[2], ez * rHalf[0] + ex * rHalf[2]))
                 return false;
         }
@@ -139,7 +139,7 @@ inline bool tri_box_overlap(const Vec3& rCentre, const Vec3& rHalf, const Vec3& 
         {
             double p[3];
             for (std::size_t i = 0; i < 3; ++i)
-                p[i] = -edges[e][1] * verts[i][0] + edges[e][0] * verts[i][1];
+                p[i] = -edge[1] * verts[i][0] + edge[0] * verts[i][1];
             if (separated(p[0], p[1], p[2], ey * rHalf[0] + ex * rHalf[1]))
                 return false;
         }

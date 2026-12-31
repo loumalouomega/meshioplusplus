@@ -76,7 +76,7 @@ namespace {
 /// the series writer; null for a plain write, which writes a static file.
 thread_local const double* tecplot_series_time = nullptr;
 
-std::string tecplot_upper(std::string s) {
+std::string tecplot_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 /// Data tokens as views into @p Line (appended to @p rOut, cleared first):
@@ -322,9 +322,9 @@ std::string meshio_to_tecplot(const std::string& rM) {
         return "FETETRAHEDRON";
     if (rM == "pyramid" || rM == "wedge" || rM == "hexahedron")
         return "FEBRICK";
-    if (rM.rfind("polygon", 0) == 0)
+    if (rM.starts_with("polygon"))
         return "FEPOLYGON";
-    if (rM.rfind("polyhedron", 0) == 0)
+    if (rM.starts_with("polyhedron"))
         return "FEPOLYHEDRON";
     return "";
 }
@@ -566,8 +566,8 @@ TecplotFaceMap tecplot_face_map(const TecplotZone& rZ, std::size_t ZoneIdx,
             throw ReadError(where + ": face node " + std::to_string(v + base) + " is out of range");
     }
     const auto num_cells = static_cast<std::int64_t>(rZ.mNumCells);
-    for (std::vector<std::int64_t>* pSide : {&Left, &Right}) {
-        for (std::int64_t& e : *pSide) {
+    for (std::vector<std::int64_t>* p_side : {&Left, &Right}) {
+        for (std::int64_t& e : *p_side) {
             if (e < 0) {
                 e = -1;  // a boundary connection: the neighbour is in another zone
                 continue;
@@ -624,7 +624,7 @@ void tecplot_ascii_zone_kind(TecplotZone& rZ, const std::map<std::string, std::s
     if (!f.empty()) {
         if (f == "FEPOINT" || f == "FEBLOCK") {
             const std::string et = field("ET", "");
-            rZ.mTypeName = et.rfind("FE", 0) == 0 ? et : "FE" + et;
+            rZ.mTypeName = et.starts_with("FE") ? et : "FE" + et;
             rZ.mBlock = f == "FEBLOCK";
         } else {
             rZ.mTypeName = "ORDERED";
@@ -684,7 +684,7 @@ std::vector<TecplotZone> tecplot_scan_zones(const std::vector<std::string_view>&
     std::size_t i = 0;
     while (i < rLines.size()) {
         const std::string u = tecplot_upper(std::string(rLines[i]));
-        if (u.rfind("VARIABLES", 0) == 0) {
+        if (u.starts_with("VARIABLES")) {
             std::string joined(rLines[i]);
             while (i + 1 < rLines.size() && rLines[i + 1][0] == '"') {
                 joined += " ";
@@ -714,7 +714,7 @@ std::vector<TecplotZone> tecplot_scan_zones(const std::vector<std::string_view>&
             ++i;
             continue;
         }
-        if (u.rfind("ZONE", 0) != 0) {
+        if (!u.starts_with("ZONE")) {
             ++i;
             continue;
         }
@@ -1037,17 +1037,17 @@ void tecplot_plt_skip_geometry(detail::ByteCursor& rCur, int Version) {
     if (tecplot_plt_v7(Version)) {
         // Tecplot 7: a 2-D anchor, three zone-attachment words, no clipping
         rCur.Skip(4 + 2 * 8);  // scope, anchor
-        rCur.Skip(6 * 4);      // zone attachment (3), color, fill color, is filled
+        rCur.Skip(std::size_t{6} * 4);  // zone attachment (3), color, fill color, is filled
     } else {
-        rCur.Skip(2 * 4);  // scope, draw order
-        rCur.Skip(3 * 8);  // anchor
-        rCur.Skip(4 * 4);  // zone, color, fill color, is filled
+        rCur.Skip(std::size_t{2} * 4);  // scope, draw order
+        rCur.Skip(std::size_t{3} * 8);  // anchor
+        rCur.Skip(std::size_t{4} * 4);  // zone, color, fill color, is filled
     }
     const std::int32_t gtype = rCur.I32();
     rCur.Skip(4);              // line pattern
-    rCur.Skip(2 * 8);          // pattern length, line thickness
-    rCur.Skip(3 * 4);          // ellipse points, arrowhead style and attachment
-    rCur.Skip(2 * 8);          // arrowhead size and angle
+    rCur.Skip(std::size_t{2} * 8);  // pattern length, line thickness
+    rCur.Skip(std::size_t{3} * 4);  // ellipse points, arrowhead style and attachment
+    rCur.Skip(std::size_t{2} * 8);  // arrowhead size and angle
     tecplot_plt_string(rCur);  // macro function command
     const std::size_t width = rCur.I32() == 2 ? 8 : 4;
     if (!tecplot_plt_v7(Version))
@@ -1075,19 +1075,19 @@ void tecplot_plt_skip_text(detail::ByteCursor& rCur, int Version) {
         rCur.Skip(2 * 4 + 8);      // font, height units, height
         rCur.Skip(4 + 2 * 8);      // box type, margin, line width
         rCur.Skip(2 * 4 + 2 * 8);  // box colors, angle, line spacing
-        rCur.Skip(4 * 4);
+        rCur.Skip(std::size_t{4} * 4);
         tecplot_plt_string(rCur);
         return;
     }
-    rCur.Skip(2 * 4);          // coordinate system, scope
-    rCur.Skip(3 * 8);          // anchor
-    rCur.Skip(2 * 4);          // font, height units
+    rCur.Skip(std::size_t{2} * 4);  // coordinate system, scope
+    rCur.Skip(std::size_t{3} * 8);  // anchor
+    rCur.Skip(std::size_t{2} * 4);  // font, height units
     rCur.Skip(8);              // height
     rCur.Skip(4);              // box type
-    rCur.Skip(2 * 8);          // box margin, line width
-    rCur.Skip(2 * 4);          // box outline, fill colors
-    rCur.Skip(2 * 8);          // angle, line spacing
-    rCur.Skip(3 * 4);          // anchor, zone, color
+    rCur.Skip(std::size_t{2} * 8);  // box margin, line width
+    rCur.Skip(std::size_t{2} * 4);  // box outline, fill colors
+    rCur.Skip(std::size_t{2} * 8);  // angle, line spacing
+    rCur.Skip(std::size_t{3} * 4);  // anchor, zone, color
     tecplot_plt_string(rCur);  // macro function command
     rCur.Skip(4);              // clipping
     tecplot_plt_string(rCur);  // the text
@@ -1177,7 +1177,7 @@ TecplotZone tecplot_plt_zone_record(detail::ByteCursor& rCur, int Version, std::
                 z.mNumBoundaryConns = static_cast<std::size_t>(counts[3]);
             }
             elems = rCur.I32();
-            rCur.Skip(3 * 4);  // I/J/K cell dimensions, unused
+            rCur.Skip(std::size_t{3} * 4);  // I/J/K cell dimensions, unused
         }
         while (rCur.I32() == 1) {  // auxiliary name/value pairs
             tecplot_plt_string(rCur);
@@ -1297,14 +1297,14 @@ void tecplot_plt_skip_face_neighbors(detail::ByteCursor& rCur, const TecplotZone
     for (int c = 0; c < rZ.mMiscFaceNeighbors; ++c) {
         switch (rZ.mFaceNeighborMode) {
             case 0:  // local one-to-one: cz, fz, cz
-                rCur.Skip(3 * 4);
+                rCur.Skip(std::size_t{3} * 4);
                 break;
             case 2:  // global one-to-one: cz, fz, ZZ, CZ
-                rCur.Skip(4 * 4);
+                rCur.Skip(std::size_t{4} * 4);
                 break;
             case 1:
             case 3: {  // one-to-many: cz, fz, oz, nz, then nz cells (or zone/cell pairs)
-                rCur.Skip(3 * 4);
+                rCur.Skip(std::size_t{3} * 4);
                 const std::int32_t nz = rCur.I32();
                 if (nz < 0)
                     throw ReadError("Tecplot .plt: bad face-neighbour count");
@@ -1460,7 +1460,7 @@ public:
                         raw[r] = cur.I32();
                         break;
                     case 4: {
-                        std::uint16_t u;
+                        std::uint16_t u = 0;
                         std::memcpy(&u, cur.Bytes(2).data(), 2);
                         if (swap)
                             u = detail::bswap16(u);
@@ -2674,7 +2674,7 @@ TecplotWritePlan tecplot_write_plan(const Mesh& rMesh) {
     std::vector<std::string>& variables = plan.mVariables;
     variables = {"X", "Y"};
     if (dim == 3)
-        variables.push_back("Z");
+        variables.emplace_back("Z");
     std::vector<std::vector<double>>& shared_data = plan.mShared;
     auto push_point_col = [&](std::size_t comp) {
         std::vector<double> col(num_nodes);
@@ -2951,8 +2951,8 @@ void write_tecplot(const std::string& rPath, const Mesh& rMesh) {
             const std::size_t k = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
             const detail::Int64View conn(conn_array);
             for (std::size_t r = 0; r < cb.NumCells(); ++r)
-                for (std::size_t j = 0; j < order.size(); ++j) {
-                    std::size_t src = static_cast<std::size_t>(order[j]);
+                for (const int at : order) {
+                    std::size_t src = static_cast<std::size_t>(at);
                     if (src >= k)
                         src = k - 1;
                     i32(conn[r * k + src]);
@@ -3599,7 +3599,7 @@ void TecplotSeriesWriter::Write(double Time, const Mesh& rMesh) {
         auto in = detail::make_classic_ifstream(scratch, std::ios::binary);
         text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
-    std::remove(scratch.c_str());
+    (void)std::remove(scratch.c_str());
     const std::size_t first_zone = text.find("\nZONE ");
     if (first_zone == std::string::npos)
         throw WriteError("Tecplot series: a step wrote no zone");

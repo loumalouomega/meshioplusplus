@@ -68,17 +68,17 @@ struct FlcZone {
 
 // Fluent element types of the cell zones (12) and the corners a cell keeps.
 int flc_element_type(const std::string& rType) {
-    if (rType.rfind("triangle", 0) == 0)
+    if (rType.starts_with("triangle"))
         return 1;
-    if (rType.rfind("tetra", 0) == 0)
+    if (rType.starts_with("tetra"))
         return 2;
-    if (rType.rfind("quad", 0) == 0)
+    if (rType.starts_with("quad"))
         return 3;
-    if (rType.rfind("hexahedron", 0) == 0)
+    if (rType.starts_with("hexahedron"))
         return 4;
-    if (rType.rfind("pyramid", 0) == 0)
+    if (rType.starts_with("pyramid"))
         return 5;
-    if (rType.rfind("wedge", 0) == 0)
+    if (rType.starts_with("wedge"))
         return 6;
     return 7;  // polyhedral (3-D) or polygonal (2-D): defined by its faces
 }
@@ -89,7 +89,7 @@ bool flc_is_linear(const std::string& rType) {
     for (const char* t : kLinear)
         if (rType == t)
             return true;
-    return rType.rfind("polygon", 0) == 0 || rType.rfind("polyhedron", 0) == 0;
+    return rType.starts_with("polygon") || rType.starts_with("polyhedron");
 }
 
 // The corner ring of a 2-D cell (a surface facet in 3-D, a cell in 2-D).
@@ -103,11 +103,11 @@ std::vector<std::int64_t> flc_ring(const Mesh::CellView& rBlock, std::size_t Cel
     const std::string& t = rBlock.Type();
     const std::size_t npc = rBlock.NodesPerCell();
     std::size_t corners = npc;
-    if (t.rfind("triangle", 0) == 0)
+    if (t.starts_with("triangle"))
         corners = 3;
-    else if (t.rfind("quad", 0) == 0)
+    else if (t.starts_with("quad"))
         corners = 4;
-    else if (t.rfind("line", 0) == 0)
+    else if (t.starts_with("line"))
         corners = 2;
     const NDArray& conn = rBlock.Conn();
     for (std::size_t k = 0; k < corners && k < npc; ++k)
@@ -118,7 +118,7 @@ std::vector<std::int64_t> flc_ring(const Mesh::CellView& rBlock, std::size_t Cel
 int flc_dimension(const Mesh::CellView& rBlock) {
     if (rBlock.IsPolyhedron())
         return 3;
-    if (rBlock.IsRagged() || rBlock.Type().rfind("polygon", 0) == 0)
+    if (rBlock.IsRagged() || rBlock.Type().starts_with("polygon"))
         return 2;
     return cell_type_dimension(cell_type_from_name(rBlock.Type()));
 }
@@ -515,7 +515,7 @@ void fluent_out_report(const Mesh& rMesh, bool Data, const std::vector<std::stri
     bool dropped = rMesh.NumPointData() != 0 || !rUnknown.empty() ||
                    (!Data && !fluent_out_names(rMesh).empty());
     for (const std::string& name : rMesh.FieldDataNames())
-        dropped = dropped || name.rfind(kFluentZoneType, 0) != 0;
+        dropped = dropped || !name.starts_with(kFluentZoneType);
     if (dropped)
         provenance_note("data-dropped", Data ? "a Fluent data file holds the values of cells"
                                              : "a Fluent mesh file holds no data arrays");

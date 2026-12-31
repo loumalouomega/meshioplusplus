@@ -207,11 +207,11 @@ Mesh build_fluent_mesh(FluentCase&& rCase, FluentIds& rIds) {
     // (zone, dim) -> global cell ids, first-seen order
     std::vector<std::pair<std::pair<std::int64_t, int>, std::vector<std::int64_t>>> regions;
     std::int64_t offset = 0;
-    for (auto* pGroup : {&volume, &surface}) {
-        const int cdim = static_cast<int>(pGroup == &volume ? rCase.mDim : rCase.mDim - 1);
-        for (auto& b : *pGroup) {
-            std::size_t n;
-            if (b.mType.rfind("polyhedron", 0) == 0) {
+    for (auto* p_group : {&volume, &surface}) {
+        const int cdim = static_cast<int>(p_group == &volume ? rCase.mDim : rCase.mDim - 1);
+        for (auto& b : *p_group) {
+            std::size_t n = 0;
+            if (b.mType.starts_with("polyhedron")) {
                 n = b.mFaces.size() - 1;
                 mesh.AddPolyhedronBlock(b.mType, std::move(b.mFlat), std::move(b.mRows),
                                         std::move(b.mFaces));
@@ -225,7 +225,7 @@ Mesh build_fluent_mesh(FluentCase&& rCase, FluentIds& rIds) {
                 mesh.AddCellBlock(b.mType, std::move(conn));
             }
             rIds.mIds.push_back(std::move(b.mIds));
-            rIds.mVolume.push_back(pGroup == &volume);
+            rIds.mVolume.push_back(p_group == &volume);
             NDArray z(DType::Int64, {n});
             std::fill(z.As<std::int64_t>(), z.As<std::int64_t>() + n, b.mZone);
             zone_data.push_back(std::move(z));

@@ -566,7 +566,7 @@ RemeshBoundaryInfo remesh_boundary_info(const RemeshSurface& rS) {
     uses.Build();
     for (std::size_t e = 0; e < uses.NumEdges(); ++e) {
         if (uses.Count(e) == 1) {
-            info.mBoundaryEdges.push_back({uses.Lo(e), uses.Hi(e)});
+            info.mBoundaryEdges.emplace_back(uses.Lo(e), uses.Hi(e));
             info.mIsBoundaryVertex[static_cast<std::size_t>(uses.Lo(e))] = 1;
             info.mIsBoundaryVertex[static_cast<std::size_t>(uses.Hi(e))] = 1;
         }
@@ -1293,7 +1293,7 @@ std::vector<std::int64_t> remesh_dual_boundary_edges(
             continue;
         if (ca > cb)
             std::swap(ca, cb);
-        keys.push_back({ca, cb});
+        keys.emplace_back(ca, cb);
     }
     std::sort(keys.begin(), keys.end());
     keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
@@ -1331,7 +1331,7 @@ std::vector<std::uint8_t> remesh_detect_nonmanifold_vertices(
             const std::int64_t v = t[static_cast<std::size_t>(k)],
                                a = t[static_cast<std::size_t>((k + 1) % 3)],
                                b = t[static_cast<std::size_t>((k + 2) % 3)];
-            incident[static_cast<std::size_t>(v)].push_back({a, b});
+            incident[static_cast<std::size_t>(v)].emplace_back(a, b);
         }
     }
 
@@ -1436,7 +1436,7 @@ int remesh_split_long_triangles(Mesh& rWork, std::int64_t Clusters, std::int64_t
     if (!(area > 0.0))
         return 0;
     const double limit =
-        0.5 * std::sqrt(2.0 * area / (std::sqrt(3.0) * static_cast<double>(Clusters)));
+        0.5 * std::sqrt(2.0 * area / (std::numbers::sqrt3 * static_cast<double>(Clusters)));
     const double limit2 = limit * limit;
     int rounds = 0;
     for (; rounds < kMaxRounds; ++rounds) {

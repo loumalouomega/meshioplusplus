@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -123,7 +124,7 @@ TriangleSoup build_triangle_soup(const Mesh& rSurface, const std::string& rRegio
         // A block whose cells happen to share a node count stores rectangularly
         // and so is not IsRagged(), which is why the type name is what decides
         // whether it is a polygon -- the trap cgns.cpp records.
-        const bool polygon = type.rfind("polygon", 0) == 0;
+        const bool polygon = type.starts_with("polygon");
         if (!polygon && ct != CellType::Triangle && ct != CellType::Quad) {
             if (cell_type_dimension(ct) < 2)
                 continue;  // lines and vertices carry no area; silently skipped
@@ -327,27 +328,27 @@ SurfaceBvh sd_build_bvh(const std::vector<Vec3>& rLo, const std::vector<Vec3>& r
     bvh.mOrder = sfc_stable_argsort(key);
     sd_bvh_split(bvh, 0, static_cast<std::int64_t>(n), kLeafSize);
     for (std::size_t i = bvh.mNodes.size(); i-- > 0;) {
-        SurfaceBvhNode& rNode = bvh.mNodes[i];
-        if (rNode.mRight < 0) {
+        SurfaceBvhNode& r_node = bvh.mNodes[i];
+        if (r_node.mRight < 0) {
             const auto first =
-                static_cast<std::size_t>(bvh.mOrder[static_cast<std::size_t>(rNode.mBegin)]);
-            rNode.mLo = rLo[first];
-            rNode.mHi = rHi[first];
-            for (std::int64_t k = 1; k < rNode.mCount; ++k) {
+                static_cast<std::size_t>(bvh.mOrder[static_cast<std::size_t>(r_node.mBegin)]);
+            r_node.mLo = rLo[first];
+            r_node.mHi = rHi[first];
+            for (std::int64_t k = 1; k < r_node.mCount; ++k) {
                 const auto t = static_cast<std::size_t>(
-                    bvh.mOrder[static_cast<std::size_t>(rNode.mBegin + k)]);
+                    bvh.mOrder[static_cast<std::size_t>(r_node.mBegin + k)]);
                 for (std::size_t d = 0; d < 3; ++d) {
-                    rNode.mLo[d] = std::min(rNode.mLo[d], rLo[t][d]);
-                    rNode.mHi[d] = std::max(rNode.mHi[d], rHi[t][d]);
+                    r_node.mLo[d] = std::min(r_node.mLo[d], rLo[t][d]);
+                    r_node.mHi[d] = std::max(r_node.mHi[d], rHi[t][d]);
                 }
             }
             continue;
         }
-        const SurfaceBvhNode& rLeft = bvh.mNodes[i + 1];
-        const SurfaceBvhNode& rRight = bvh.mNodes[static_cast<std::size_t>(rNode.mRight)];
+        const SurfaceBvhNode& r_left = bvh.mNodes[i + 1];
+        const SurfaceBvhNode& r_right = bvh.mNodes[static_cast<std::size_t>(r_node.mRight)];
         for (std::size_t d = 0; d < 3; ++d) {
-            rNode.mLo[d] = std::min(rLeft.mLo[d], rRight.mLo[d]);
-            rNode.mHi[d] = std::max(rLeft.mHi[d], rRight.mHi[d]);
+            r_node.mLo[d] = std::min(r_left.mLo[d], r_right.mLo[d]);
+            r_node.mHi[d] = std::max(r_left.mHi[d], r_right.mHi[d]);
         }
     }
     return bvh;
@@ -521,12 +522,12 @@ SdNearestTriangle sd_nearest_triangle_if(const DistanceQuery& rQuery, const Tria
         const auto [index, lb2] = stack[--top];
         if (lb2 > best_d2)
             continue;
-        const SurfaceBvhNode& rNode = nodes[index];
-        if (rNode.mRight < 0) {
+        const SurfaceBvhNode& r_node = nodes[index];
+        if (r_node.mRight < 0) {
             MIO_SD_COUNT(g_sd_leaves, 1);
             MIO_SD_COUNT(g_sd_triangles, static_cast<std::uint64_t>(rNode.mCount));
-            for (std::int64_t k = 0; k < rNode.mCount; ++k) {
-                const std::int64_t t = order[static_cast<std::size_t>(rNode.mBegin + k)];
+            for (std::int64_t k = 0; k < r_node.mCount; ++k) {
+                const std::int64_t t = order[static_cast<std::size_t>(r_node.mBegin + k)];
                 if (!rAccept(t))
                     continue;
                 const std::size_t ti = static_cast<std::size_t>(t);
@@ -547,7 +548,7 @@ SdNearestTriangle sd_nearest_triangle_if(const DistanceQuery& rQuery, const Tria
         }
         MIO_SD_COUNT(g_sd_nodes, 1);
         const std::size_t left = index + 1;
-        const auto right = static_cast<std::size_t>(rNode.mRight);
+        const auto right = static_cast<std::size_t>(r_node.mRight);
         const double lb_left = sd_box_lb2(nodes[left].mLo, nodes[left].mHi, rQueryPoint);
         const double lb_right = sd_box_lb2(nodes[right].mLo, nodes[right].mHi, rQueryPoint);
         const double cut = best_d2 < Limit2 ? best_d2 : Limit2;
@@ -685,7 +686,7 @@ void query_distances_range(const DistanceQuery& rQuery, const Vec3* pPoints, std
                     la * lb * lc + vec3_dot(a, b) * lc + vec3_dot(b, c) * la + vec3_dot(c, a) * lb;
                 w += 2.0 * std::atan2(num, den);
             }
-            const bool inside = w / (4.0 * 3.14159265358979323846) > 0.5;
+            const bool inside = w / (4.0 * std::numbers::pi) > 0.5;
             res.mSignedDistance = inside ? -dist : dist;
             return;
         }

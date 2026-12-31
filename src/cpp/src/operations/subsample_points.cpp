@@ -312,7 +312,7 @@ SubsamplePointsResult subsample_points(const Mesh& rMesh, const SubsamplePointsO
                                    std::to_string(dropped_blocks) +
                                    " blocks (a point cloud has no cells)");
     if (!rMesh.CellDataNames().empty())
-        result.mWarnings.push_back("dropped cell_data with the cells");
+        result.mWarnings.emplace_back("dropped cell_data with the cells");
 
     std::vector<std::int64_t> inverse(n, -1);
     for (std::size_t j = 0; j < count; ++j)

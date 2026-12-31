@@ -25,6 +25,11 @@
 #  modernize-avoid-c-arrays               fixed tables and C-API structs
 #  modernize-use-nodiscard                would touch ~570 installed-header signatures (ABI review)
 #  modernize-use-auto                     explicit types are the house style in readers
+#  modernize-return-braced-init-list      `return {buf, 8}` for `return std::string(buf, 8)` hides the type, and
+#                                         braces pick another constructor for strings and vectors
+#  modernize-raw-string-literal           turns the \n of a text writer into a line break in the source
+#  performance-inefficient-string-concatenation  flags `a + b + c` in a loop, which appends to one temporary
+#                                         since C++11; all 65 hits built messages and names
 #  performance-enum-size                  changes the layout of installed enums (ABI)
 # Not enabled: the cppcoreguidelines ownership/bounds families (they fight the NDArray views).
 ---
@@ -33,14 +38,19 @@ Checks: >
   bugprone-*,-bugprone-easily-swappable-parameters,-bugprone-misplaced-widening-cast,
   cert-*,
   misc-*,-misc-include-cleaner,-misc-const-correctness,-misc-non-private-member-variables-in-classes,-misc-no-recursion,
-  performance-*,-performance-enum-size,
+  performance-*,-performance-enum-size,-performance-inefficient-string-concatenation,
   cppcoreguidelines-init-variables,cppcoreguidelines-slicing,cppcoreguidelines-pro-type-member-init,
-  modernize-*,-modernize-use-trailing-return-type,-modernize-avoid-c-arrays,-modernize-use-nodiscard,-modernize-use-auto,
+  modernize-*,-modernize-use-trailing-return-type,-modernize-avoid-c-arrays,-modernize-use-nodiscard,-modernize-use-auto,-modernize-return-braced-init-list,-modernize-raw-string-literal,
   readability-identifier-naming
-HeaderFilterRegex: '.*/(src/cpp/(include|src)|bindings/c)/.*'
+# bindings/c/include/ is C99 (typedef, snake_case structs), so no C++ check applies to it.
+HeaderFilterRegex: '.*/(src/cpp/(include|src)/.*|bindings/c/[^/]+)$'
 WarningsAsErrors: ''
 FormatStyle: file
 CheckOptions:
+  # A comment that starts so says why nothing is done about an exception.
+  bugprone-empty-catch.IgnoreCatchWithKeywords: 'Ignored:'
+  # std::ranges::reverse_view is missing or broken in the oldest compilers we build with.
+  modernize-loop-convert.UseCxx20ReverseRanges: false
   # House style (AGENTS.md "C++ core"): types and methods PascalCase, members
   # mPascalCase (mpX for pointers), pointer parameters pName, free functions, locals
   # and namespaces snake_case. Parameters and typedefs/aliases stay case-free
@@ -60,5 +70,8 @@ CheckOptions:
   readability-identifier-naming.GlobalFunctionCase: lower_case
   readability-identifier-naming.NamespaceCase: lower_case
   readability-identifier-naming.LocalVariableCase: lower_case
+  # A local constant is named as one at namespace scope (kPi), and a formula's symbol
+  # keeps its letter (E, F, G of the first fundamental form, K0).
+  readability-identifier-naming.LocalVariableIgnoredRegexp: '^(k[A-Z][A-Za-z0-9]*|[A-Z][0-9]?)$'
   readability-identifier-naming.PointerParameterCase: aNy_CasE
   readability-identifier-naming.PointerParameterPrefix: p

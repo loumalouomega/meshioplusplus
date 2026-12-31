@@ -66,7 +66,7 @@ void append_series_write_step(const std::string& rPath, const Mesh& rMesh, std::
             auto in = make_classic_ifstream(scratch, std::ios::binary);
             bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
-        std::remove(scratch.c_str());
+        (void)std::remove(scratch.c_str());
         const std::string extra = rExtractData(bytes);
         auto out = make_classic_ofstream(rPath, std::ios::binary | std::ios::app);
         if (!out)

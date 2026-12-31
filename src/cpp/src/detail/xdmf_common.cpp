@@ -346,7 +346,7 @@ void DataItemStore::OpenExisting() {
     // it holds.
     int next = 0;
     for (const std::string& r_name : h5::link_names(mImpl->mH5File)) {
-        if (r_name.rfind("data", 0) != 0)
+        if (!r_name.starts_with("data"))
             continue;
         const std::string digits = r_name.substr(4);
         if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos)
@@ -399,8 +399,8 @@ std::string DataItemStore::Store(const NDArray& rArr) {
                 detail::snprintf_c(buf, sizeof(buf), f32 ? "%.7e" : "%.16e",
                                    detail::read_double(rArr, i));
             } else {
-                std::snprintf(buf, sizeof(buf), "%lld",
-                              static_cast<long long>(detail::read_int(rArr, i)));
+                (void)std::snprintf(buf, sizeof(buf), "%lld",
+                                    static_cast<long long>(detail::read_int(rArr, i)));
             }
             if (cc)
                 text += " ";

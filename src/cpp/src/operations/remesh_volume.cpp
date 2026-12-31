@@ -92,7 +92,7 @@ struct RvolPosKeyHash {
     }
 };
 RvolPosKey rvol_pos_key(const Vec3& rP) {
-    RvolPosKey key;
+    RvolPosKey key{};
     static_assert(sizeof(double) == sizeof(std::int64_t), "double/int64 size mismatch");
     for (int i = 0; i < 3; ++i) {
         double v = rP[static_cast<std::size_t>(i)];
@@ -162,21 +162,21 @@ RvolLattice rvol_build_lattice(const detail::LatticeSpec& rSpec) {
     const std::array<double, 3>& h = rSpec.mSpacing;
 
     const std::int64_t nax = nx + 1, nay = ny + 1, naz = nz + 1;
-    const std::int64_t numA = nax * nay * naz;
-    const std::int64_t numB = nx * ny * nz;
+    const std::int64_t num_a = nax * nay * naz;
+    const std::int64_t num_b = nx * ny * nz;
 
     auto a_id = [&](std::int64_t i, std::int64_t j, std::int64_t k) {
         return (i * nay + j) * naz + k;
     };
     auto b_id = [&](std::int64_t i, std::int64_t j, std::int64_t k) {
-        return numA + (i * ny + j) * nz + k;
+        return num_a + (i * ny + j) * nz + k;
     };
 
     // Every point and tet has a closed-form index, so both fill in parallel:
     // A point (i, j, k) at a_id, B point at b_id, and cell (i, j, k)'s twelve
     // tets at 12 * ((i * ny + j) * nz + k), in kBccLocalTets order.
-    lat.mPoints.resize(static_cast<std::size_t>(numA + numB));
-    parallel_for(static_cast<std::size_t>(numA), [&](std::size_t id) {
+    lat.mPoints.resize(static_cast<std::size_t>(num_a + num_b));
+    parallel_for(static_cast<std::size_t>(num_a), [&](std::size_t id) {
         const std::int64_t a = static_cast<std::int64_t>(id);
         const std::int64_t k = a % naz;
         const std::int64_t j = (a / naz) % nay;
@@ -185,19 +185,19 @@ RvolLattice rvol_build_lattice(const detail::LatticeSpec& rSpec) {
             Vec3{o[0] + static_cast<double>(i) * h[0], o[1] + static_cast<double>(j) * h[1],
                  o[2] + static_cast<double>(k) * h[2]};
     });
-    parallel_for(static_cast<std::size_t>(numB), [&](std::size_t id) {
+    parallel_for(static_cast<std::size_t>(num_b), [&](std::size_t id) {
         const std::int64_t b = static_cast<std::int64_t>(id);
         const std::int64_t k = b % nz;
         const std::int64_t j = (b / nz) % ny;
         const std::int64_t i = b / (nz * ny);
-        lat.mPoints[static_cast<std::size_t>(numA) + id] =
+        lat.mPoints[static_cast<std::size_t>(num_a) + id] =
             Vec3{o[0] + (static_cast<double>(i) + 0.5) * h[0],
                  o[1] + (static_cast<double>(j) + 0.5) * h[1],
                  o[2] + (static_cast<double>(k) + 0.5) * h[2]};
     });
 
-    lat.mTets.resize(static_cast<std::size_t>(numB) * 12);
-    parallel_for(static_cast<std::size_t>(numB), [&](std::size_t id) {
+    lat.mTets.resize(static_cast<std::size_t>(num_b) * 12);
+    parallel_for(static_cast<std::size_t>(num_b), [&](std::size_t id) {
         const std::int64_t b = static_cast<std::int64_t>(id);
         const std::int64_t k = b % nz;
         const std::int64_t j = (b / nz) % ny;

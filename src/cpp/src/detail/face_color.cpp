@@ -149,7 +149,7 @@ std::vector<ColorFace> color_faces_flat(const Mesh& rMesh) {
         const std::size_t ncols = cols(conn);
         const std::size_t n = cb.NumCells();
         for (std::size_t r = 0; r < n; ++r) {
-            ColorFace face;
+            ColorFace face{};
             face.mNodes = {-1, -1, -1, -1};
             face.mNumNodes = static_cast<std::uint8_t>(ncols < 4 ? ncols : 4);
             for (std::size_t k = 0; k < face.mNumNodes; ++k)

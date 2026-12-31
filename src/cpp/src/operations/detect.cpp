@@ -56,7 +56,7 @@ const std::vector<DetectShared>& detect_shared_extensions() {
     return table;
 }
 
-std::string detect_lower(std::string Text) {
+std::string detect_lower(const std::string& Text) {
     return meshioplusplus::detail::TextUtils::Lower(Text);
 }
 

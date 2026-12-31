@@ -325,8 +325,8 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
         for (std::size_t b = 0; b < nb; ++b) {
             Mesh::CellView cv = rMeshes[m]->Cells(b);
             in_block_base[m][b + 1] = in_block_base[m][b] + cv.NumCells();
-            const std::string type(cv.Type());
-            std::size_t oi;
+            const std::string& type(cv.Type());
+            std::size_t oi = 0;
             const std::pair<std::int64_t, std::string> key(
                 rOpts.block_groups.empty() ? 0 : rOpts.block_groups[m], type);
             auto it = type_index.find(key);
@@ -591,8 +591,8 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
             bool any_missing = false, cols_ok = true, cols_set = false;
             std::size_t cols = 0;
             std::vector<const NDArray*> present;  // for common-dtype resolution
-            for (std::size_t oi = 0; oi < blocks.size(); ++oi) {
-                for (const Contribution& con : blocks[oi].contribs) {
+            for (auto& block : blocks) {
+                for (const Contribution& con : block.contribs) {
                     const Mesh* mesh = rMeshes[con.mesh];
                     const NDArray* a = nullptr;
                     if (mesh->HasCellData(name) && con.in_block < mesh->CellDataNumBlocks(name)) {

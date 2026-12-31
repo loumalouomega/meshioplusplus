@@ -56,19 +56,19 @@ inline std::uint64_t sfc_part1by2(std::uint64_t x) {
 }
 
 /// Morton (Z-order) key of a quantized 3D point.
-inline std::uint64_t sfc_morton_key(const std::uint32_t q[3]) {
-    return sfc_part1by2(q[0]) | (sfc_part1by2(q[1]) << 1) | (sfc_part1by2(q[2]) << 2);
+inline std::uint64_t sfc_morton_key(const std::uint32_t pQ[3]) {
+    return sfc_part1by2(pQ[0]) | (sfc_part1by2(pQ[1]) << 1) | (sfc_part1by2(pQ[2]) << 2);
 }
 
 /// Hilbert distance of a 3D quantized point via Skilling's AxesToTranspose
 /// transform (an in-place Gray-code + rotation), then interleaving the
 /// transpose columns MSB-first into a scalar distance.
-inline std::uint64_t sfc_hilbert_key(const std::uint32_t q[3], int bits) {
-    std::uint32_t X[3] = {q[0], q[1], q[2]};
+inline std::uint64_t sfc_hilbert_key(const std::uint32_t pQ[3], int bits) {
+    std::uint32_t X[3] = {pQ[0], pQ[1], pQ[2]};
     const int n = 3;
     std::uint32_t M = 1u << (bits - 1);
-    std::uint32_t P, Q, t;
-    int i;
+    std::uint32_t P = 0, Q = 0, t = 0;
+    int i = 0;
     // Inverse undo excess work.
     for (Q = M; Q > 1; Q >>= 1) {
         P = Q - 1;

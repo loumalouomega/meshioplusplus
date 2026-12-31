@@ -329,6 +329,7 @@ struct ProvenanceSlotlessWrite {
         try {
             provenance_begin_write();
         } catch (...) {
+            // Ignored: a destructor must not throw, and only notes are lost.
         }
     }
 };

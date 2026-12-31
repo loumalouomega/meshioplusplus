@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -42,7 +43,7 @@ namespace {
 using AaVec = detail::Vec3;
 
 constexpr const char* kAaPrefix = "meshio++: auto_align: ";
-constexpr double kAaPi = 3.14159265358979323846;
+constexpr double kAaPi = std::numbers::pi;
 
 /// The unit normals and areas of the voting facets.
 struct AaFacets {
@@ -163,7 +164,7 @@ AutoAlignResult auto_align(const Mesh& rMesh, const AutoAlignOptions& rOptions) 
         if (b < nb)
             d = aa_orthogonal(aa_refine(f, bins[b], cos_tol), rFirst);
         if (detail::vec3_norm(d) == 0.0) {
-            result.mWarnings.push_back(
+            result.mWarnings.emplace_back(
                 "no surface faces perpendicular to the primary direction; the rotation about "
                 "it is arbitrary");
             AaVec e2{0.0, 0.0, 0.0};

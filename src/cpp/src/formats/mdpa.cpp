@@ -1336,8 +1336,8 @@ bool mdpa_is_int_dtype(DType dt) {
 std::string mdpa_format_value(const NDArray& rArray, std::size_t index) {
     char buf[64];
     if (mdpa_is_int_dtype(rArray.Dtype())) {
-        std::snprintf(buf, sizeof(buf), "%lld",
-                      static_cast<long long>(detail::read_int(rArray, index)));
+        (void)std::snprintf(buf, sizeof(buf), "%lld",
+                            static_cast<long long>(detail::read_int(rArray, index)));
     } else {
         detail::snprintf_c(buf, sizeof(buf), "%.16g", detail::read_double(rArray, index));
     }
@@ -1361,8 +1361,9 @@ public:
     std::string Format(std::size_t index) const {
         char buf[64];
         if (mInts)
-            std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>((*mInts)[index]));
+            (void)std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>((*mInts)[index]));
         else
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): one of the two views is set
             detail::snprintf_c(buf, sizeof(buf), "%.16g", (*mDoubles)[index]);
         return buf;
     }

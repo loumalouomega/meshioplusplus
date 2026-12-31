@@ -916,7 +916,7 @@ void write_nek5000(const std::string& rPath, const Mesh& rMesh) {
     std::size_t nel = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (type != "quad" && type != "hexahedron")
             throw WriteError("meshio++: nek5000: unsupported cell type '" + type +
                              "' (write quad or hexahedron)");

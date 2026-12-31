@@ -48,6 +48,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -1416,7 +1417,7 @@ void AdvRemesher::BuildReference() {
     for (const auto& kv : mStore.mBoundary)
         keys.push_back(kv.first);
     std::sort(keys.begin(), keys.end());
-    mCosNormal = std::cos(mrOptions.mMaxNormalDeviation * 3.14159265358979323846 / 180.0);
+    mCosNormal = std::cos(mrOptions.mMaxNormalDeviation * std::numbers::pi / 180.0);
     const std::size_t n = mStore.NumVertices();
     std::vector<Vec3> points(n);
     for (std::size_t v = 0; v < n; ++v)
@@ -1730,10 +1731,12 @@ double AdvRemesher::BoundaryDeviation() const {
     if (mReference.Empty())
         return 0.0;
     std::vector<TriKey> keys;
+    keys.reserve(mStore.mBoundary.size());
     for (const auto& kv : mStore.mBoundary)
         keys.push_back(kv.first);
     std::sort(keys.begin(), keys.end());
     std::vector<std::array<std::int64_t, 3>> now;
+    now.reserve(keys.size());
     for (const TriKey& k : keys)
         now.push_back(mStore.OrientedFace(k));
     return mReference.Deviation(mStore.mXyz, now);
@@ -1941,6 +1944,7 @@ std::int64_t AdvRemesher::AmipsPass() {
         if (!ok || !(gn > 0.0))
             continue;
         double step = 0.1 * edge / gn;
+        // NOLINTNEXTLINE(cert-flp30-c): k counts; halving is exact
         for (int k = 0; k < 12; ++k, step *= 0.5) {
             const Vec3 p = detail::vec3_sub(p0, detail::vec3_scale(g, step));
             double q = 0.0;

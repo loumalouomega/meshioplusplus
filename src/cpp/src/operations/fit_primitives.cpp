@@ -19,12 +19,14 @@
 // fit_primitives. See operations/fit_primitives.hpp for the contract.
 
 // System includes
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -54,7 +56,7 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kFpPrefix = "meshio++: fit_primitives: ";
-constexpr double kFpPi = 3.14159265358979323846;
+constexpr double kFpPi = std::numbers::pi;
 constexpr std::size_t kFpParams = 10;
 
 // One patch's samples, shifted so the points' mean is the origin.
@@ -196,8 +198,8 @@ FpFit fp_plane(const FpPatch& rP, double Tol) {
     double total[3];
     fp_mean(rP.mNormals, total);
     if (detail::MathUtils::Dot(total, nrm) < 0.0)
-        for (int k = 0; k < 3; ++k)
-            nrm[k] = -nrm[k];
+        for (double& x : nrm)
+            x = -x;
     std::vector<double> dist(n);
     for (std::size_t i = 0; i < n; ++i)
         dist[i] = detail::MathUtils::Dot(&rP.mPts[i * 3], nrm);
@@ -335,8 +337,8 @@ FpFit fp_cone(const FpPatch& rP, double Tol, int MaxIt) {
         return fit;
     double axis[3] = {dir[0], dir[1], dir[2]};
     if (slope < 0.0)
-        for (int k = 0; k < 3; ++k)
-            axis[k] = -axis[k];
+        for (double& x : axis)
+            x = -x;
     const double h0 = -icpt / slope;
     double apex[3];
     for (int k = 0; k < 3; ++k)
@@ -438,7 +440,7 @@ FpFit fp_torus(const FpPatch& rP, double Tol, int MaxIt) {
         for (int j = 0; j < 48; ++j) {
             const double rho = rP.mDiag * std::pow(10.0, -3.0 + 3.0 * j / 47.0);
             const double s = sign == 0 ? rho : -rho;
-            double c[3], ax[3], R, score;
+            double c[3], ax[3], R = NAN, score = NAN;
             if (!fp_torus_guess(rP, s, c, ax, R, score))
                 continue;
             if (!found || score < best) {
@@ -493,7 +495,7 @@ FpFit fp_torus(const FpPatch& rP, double Tol, int MaxIt) {
 
 struct FpOutcome {
     std::int64_t mType = 0;
-    double mParams[kFpParams];
+    double mParams[kFpParams]{};
     double mRms = std::numeric_limits<double>::quiet_NaN();
     double mMax = std::numeric_limits<double>::quiet_NaN();
     double mFraction = 0.0;
@@ -528,8 +530,8 @@ double fp_centre_misfit(std::int64_t Type, const double* pParams, const FpPatch&
 FpOutcome fp_fit_patch(const FpPatch& rP, const FitPrimitivesOptions& rOptions) {
     FpOutcome out;
     const double nan = std::numeric_limits<double>::quiet_NaN();
-    for (std::size_t k = 0; k < kFpParams; ++k)
-        out.mParams[k] = nan;
+    for (double& param : out.mParams)
+        param = nan;
     const double tol = rOptions.mRelative ? rOptions.mTolerance * rP.mDiag : rOptions.mTolerance;
     out.mTol = tol;
     if (rP.NumPoints() == 0 || !(rP.mDiag > 0.0))
@@ -1007,8 +1009,8 @@ FitPrimitivesResult fit_primitives(const Mesh& rMesh, const FitPrimitivesOptions
         !(rOptions.mRimAngleDeg >= 0.0 && rOptions.mRimAngleDeg <= 180.0))
         throw std::invalid_argument(std::string(kFpPrefix) +
                                     "feature_angle and rim_angle must lie in [0, 180] degrees");
-    for (const std::array<double, 3>& rSeed : rOptions.mSeeds)
-        for (double v : rSeed)
+    for (const std::array<double, 3>& r_seed : rOptions.mSeeds)
+        for (double v : r_seed)
             if (!std::isfinite(v))
                 throw std::invalid_argument(std::string(kFpPrefix) + "a seed must be finite");
     const bool seeded = !rOptions.mSeeds.empty();

@@ -85,7 +85,7 @@ std::string flh5_lower(std::string Text) {
 }
 
 std::string flh5_field_name(const std::string& rName) {
-    if (rName.rfind("SV_", 0) != 0)
+    if (!rName.starts_with("SV_"))
         return rName;
     std::string base = rName.substr(3), suffix;
     for (const std::string s : {"_M1", "_M2", "_MEAN", "_RMS"})
@@ -541,7 +541,7 @@ std::map<std::string, detail::FluentField> flh5_data(const Flh5Node& rRoot) {
     std::map<std::string, detail::FluentField> fields;
     const Flh5Node results = flh5_group(rRoot, "results/1");
     for (const std::string& phase : h5::group_links(results.mId)) {
-        if (phase.size() < 7 || phase.rfind("phase-", 0) != 0 ||
+        if (phase.size() < 7 || !phase.starts_with("phase-") ||
             !std::all_of(phase.begin() + 6, phase.end(),
                          [](unsigned char c) { return std::isdigit(c) != 0; }) ||
             !flh5_has(results.mId, phase, H5O_TYPE_GROUP))
@@ -585,7 +585,7 @@ std::string flh5_sibling(const std::string& rPath) {
 std::pair<std::string, std::string> flh5_dataset_name(const std::string& rName) {
     std::string phase = "phase-1", name = rName;
     const std::size_t colon = name.find(':');
-    if (name.rfind("phase-", 0) == 0 && colon != std::string::npos && colon > 6 && colon < 12 &&
+    if (name.starts_with("phase-") && colon != std::string::npos && colon > 6 && colon < 12 &&
         name.find_first_not_of("0123456789", 6) == colon && name.compare(0, colon, phase) != 0) {
         phase = name.substr(0, colon);
         name = name.substr(colon + 1);
@@ -792,6 +792,7 @@ void flh5_put_faces(hid_t MeshGroup, const detail::FluentOut& rOut) {
     }
     flh5_put_attr(group, "nSections", sections, H5T_STD_U64LE);
     std::vector<int> types;
+    types.reserve(rOut.mFaceZones.size());
     for (const detail::FluentOutZone& z : rOut.mFaceZones)
         types.push_back(rOut.FaceType(z));
     flh5_put_zones(faces, rOut.mFaceZones, rOut.mDim, "faceType", types);

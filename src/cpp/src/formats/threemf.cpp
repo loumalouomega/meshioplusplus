@@ -330,7 +330,7 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
     }
     const int rest = static_cast<int>(names.size());
     if (std::find(owner.begin(), owner.end(), -1) != owner.end() || tris.empty())
-        names.push_back("mesh");
+        names.emplace_back("mesh");
     for (int& o : owner)
         if (o < 0)
             o = rest;

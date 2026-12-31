@@ -142,29 +142,30 @@ ConsSimplices cons_extract_simplices(const Mesh& rOriginal, const Mesh& rSimplex
 // signed volume came out negative). The clip kernel's face table assumes
 // this orientation, so this removes any dependence on convert_cells'
 // simplexification always producing positive volumes.
-std::array<detail::Vec3, 4> cons_oriented_tet(const detail::Vec3 v[4]) {
-    if (detail::tet_volume(v[0], v[1], v[2], v[3]) < 0.0)
-        return {v[1], v[0], v[2], v[3]};
-    return {v[0], v[1], v[2], v[3]};
+std::array<detail::Vec3, 4> cons_oriented_tet(const detail::Vec3 pV[4]) {
+    if (detail::tet_volume(pV[0], pV[1], pV[2], pV[3]) < 0.0)
+        return {pV[1], pV[0], pV[2], pV[3]};
+    return {pV[0], pV[1], pV[2], pV[3]};
 }
 
 // Exact overlap area of two triangles, in the xy-plane (z ignored) -- the
 // same planar assumption interpolate.cpp's Barycentric triangle path already
 // documents. Both inputs are first made CCW so the source triangle's three
 // edges define three consistent "inside" half-planes.
-double cons_clip_triangle_triangle_area(const detail::Vec3 tgtIn[3], const detail::Vec3 srcIn[3]) {
-    auto ccw = [](const detail::Vec3 t[3]) -> std::array<detail::Vec3, 3> {
-        const double a2 =
-            (t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[1][1] - t[0][1]) * (t[2][0] - t[0][0]);
-        const detail::Vec3 p0{t[0][0], t[0][1], 0.0};
-        const detail::Vec3 p1{t[1][0], t[1][1], 0.0};
-        const detail::Vec3 p2{t[2][0], t[2][1], 0.0};
+double cons_clip_triangle_triangle_area(const detail::Vec3 pTgtIn[3],
+                                        const detail::Vec3 pSrcIn[3]) {
+    auto ccw = [](const detail::Vec3 pT[3]) -> std::array<detail::Vec3, 3> {
+        const double a2 = (pT[1][0] - pT[0][0]) * (pT[2][1] - pT[0][1]) -
+                          (pT[1][1] - pT[0][1]) * (pT[2][0] - pT[0][0]);
+        const detail::Vec3 p0{pT[0][0], pT[0][1], 0.0};
+        const detail::Vec3 p1{pT[1][0], pT[1][1], 0.0};
+        const detail::Vec3 p2{pT[2][0], pT[2][1], 0.0};
         if (a2 < 0.0)
             return {p0, p2, p1};
         return {p0, p1, p2};
     };
-    const std::array<detail::Vec3, 3> tgt = ccw(tgtIn);
-    const std::array<detail::Vec3, 3> src = ccw(srcIn);
+    const std::array<detail::Vec3, 3> tgt = ccw(pTgtIn);
+    const std::array<detail::Vec3, 3> src = ccw(pSrcIn);
 
     std::vector<detail::Vec3> poly{tgt[0], tgt[1], tgt[2]};
     std::vector<detail::Vec3> clipped;
@@ -200,21 +201,21 @@ struct ConsClipScratch {
     std::vector<std::pair<double, std::size_t>> mOrder;
 };
 
-double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::Vec3 srcIn[4]) {
+double cons_clip_tetra_tetra_volume(const detail::Vec3 pTgtIn[4], const detail::Vec3 pSrcIn[4]) {
     // Recentre on the source tet's own corner average before any arithmetic
     // -- poly_measure's own numerical-stability lesson: this keeps the final
     // divergence-theorem sum (and every plane-classification dot product
     // along the way) accurate for a mesh far from the origin.
     detail::Vec3 c{0.0, 0.0, 0.0};
     for (int i = 0; i < 4; ++i)
-        c = detail::vec3_add(c, srcIn[i]);
+        c = detail::vec3_add(c, pSrcIn[i]);
     c = detail::vec3_scale(c, 0.25);
 
     detail::Vec3 src_raw[4];
     detail::Vec3 tgt_raw[4];
     for (int i = 0; i < 4; ++i) {
-        src_raw[i] = detail::vec3_sub(srcIn[i], c);
-        tgt_raw[i] = detail::vec3_sub(tgtIn[i], c);
+        src_raw[i] = detail::vec3_sub(pSrcIn[i], c);
+        tgt_raw[i] = detail::vec3_sub(pTgtIn[i], c);
     }
     const std::array<detail::Vec3, 4> src = cons_oriented_tet(src_raw);
     const std::array<detail::Vec3, 4> tgt = cons_oriented_tet(tgt_raw);
@@ -284,14 +285,14 @@ double cons_clip_tetra_tetra_volume(const detail::Vec3 tgtIn[4], const detail::V
     // Scratch reused across the calls of a thread (the clip runs once per
     // candidate pair): only the allocations go, every value is computed as
     // before.
-    thread_local ConsClipScratch tScratch;
-    auto& tris = tScratch.mTris;
-    auto& kept = tScratch.mKept;
-    auto& chord = tScratch.mChord;
-    auto& new_pts = tScratch.mNewPts;
-    auto& ring = tScratch.mRing;
-    auto& uniq = tScratch.mUniq;
-    auto& order = tScratch.mOrder;
+    thread_local ConsClipScratch t_scratch;
+    auto& tris = t_scratch.mTris;
+    auto& kept = t_scratch.mKept;
+    auto& chord = t_scratch.mChord;
+    auto& new_pts = t_scratch.mNewPts;
+    auto& ring = t_scratch.mRing;
+    auto& uniq = t_scratch.mUniq;
+    auto& order = t_scratch.mOrder;
     tris.clear();
     for (const auto& f : detail::kTetOutwardFaces)
         tris.push_back({src[static_cast<std::size_t>(f[0])], src[static_cast<std::size_t>(f[1])],
@@ -637,7 +638,7 @@ std::vector<NDArray> cons_accumulate_array(const Mesh& rTarget, const ConsOverla
     out_blocks.reserve(rTarget.NumCellBlocks());
     std::size_t base = 0;
     const NDArray& sample = rValueSource.CellData(rSourceName, 0);
-    std::vector<std::size_t> shape = sample.Shape();
+    const std::vector<std::size_t>& shape = sample.Shape();
     for (const auto cb : rTarget.CellRange()) {
         const std::size_t ncells = cb.NumCells();
         std::vector<std::size_t> block_shape = shape;
@@ -787,8 +788,8 @@ Mesh conservative_interpolate(const Mesh& rSource, const Mesh& rTarget,
         const Mesh src_proxy = point_data_to_cell_data(rSource, pd2c);
 
         Mesh tgt_proxy_scratch = detail::clone_geometry(rTarget);
-        for (std::size_t i = 0; i < point_names.size(); ++i) {
-            const std::string proxy_name = point_names[i] + kProxySuffix;
+        for (const auto& point_name : point_names) {
+            const std::string proxy_name = point_name + kProxySuffix;
             std::vector<NDArray> blocks = cons_accumulate_array(
                 rTarget, overlap, src_proxy, proxy_name, covered_measure, own_measure,
                 kCoverageEpsRel, rOptions.mDefaultValue, uncovered);

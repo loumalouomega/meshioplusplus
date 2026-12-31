@@ -69,14 +69,14 @@ struct PrimitiveGrowPair {
 /// The growth's view of the surface: per face its ring, area, normal and
 /// centroid, its smooth neighbours, and the smooth area it lies in.
 struct PrimitiveGrowInput {
-    const std::vector<std::int64_t>* mStart;
-    const std::vector<std::int64_t>* mNodes;
-    const std::vector<double>* mXyz;
-    const std::vector<double>* mNormals;
-    const std::vector<double>* mCentroid;
-    const std::vector<std::int64_t>* mAdjStart;
-    const std::vector<std::pair<std::int64_t, std::int64_t>>* mAdj;
-    const std::vector<PrimitiveGrowPair>* mPairs;
+    const std::vector<std::int64_t>* mStart{};
+    const std::vector<std::int64_t>* mNodes{};
+    const std::vector<double>* mXyz{};
+    const std::vector<double>* mNormals{};
+    const std::vector<double>* mCentroid{};
+    const std::vector<std::int64_t>* mAdjStart{};
+    const std::vector<std::pair<std::int64_t, std::int64_t>>* mAdj{};
+    const std::vector<PrimitiveGrowPair>* mPairs{};
     std::vector<double> mArea;
     std::vector<std::int64_t> mSmoothArea;
     double mTol = 0.0;

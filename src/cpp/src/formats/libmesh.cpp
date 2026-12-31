@@ -889,7 +889,7 @@ Mesh read_libmesh(const std::string& rPath) {
         }
         auto [it, fresh] = by_type.emplace(t->mCell, std::vector<std::size_t>{});
         if (fresh)
-            block_types.push_back(t->mCell);
+            block_types.emplace_back(t->mCell);
         it->second.push_back(e);
         if (t->mKeep < t->mNodes)
             ++dropped_nodes[t->mName];
@@ -1309,7 +1309,7 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
     std::map<std::string, std::size_t> dropped;
     for (std::size_t b = 0; b < nb; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const int code = cb.IsRagged() ? -1 : lm_code(type);
         if (code < 0) {
             if (cb.NumCells())
@@ -1382,26 +1382,26 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
             for (std::size_t r = 0; r < rMesh.Cells(b).NumCells(); ++r)
                 sid[start[b] + r] = subdomains_of_block[r];
         }
-        for (const Region* pReg : subdomains)
-            if (pReg->mTag >= 0 && pReg->mName != "subdomain_" + std::to_string(pReg->mTag))
-                subdomain_names.emplace(pReg->mTag, pReg->mName);
+        for (const Region* p_reg : subdomains)
+            if (p_reg->mTag >= 0 && p_reg->mName != "subdomain_" + std::to_string(p_reg->mTag))
+                subdomain_names.emplace(p_reg->mTag, p_reg->mName);
     } else {
         std::int64_t next = 0;
-        for (const Region* pReg : subdomains)
-            next = std::max(next, pReg->mTag + 1);
+        for (const Region* p_reg : subdomains)
+            next = std::max(next, p_reg->mTag + 1);
         std::vector<bool> assigned(ncells, false);
-        for (const Region* pReg : subdomains) {
-            const std::int64_t id = pReg->mTag >= 0 ? pReg->mTag : next++;
-            const std::int64_t* e = pReg->mEntries.As<std::int64_t>();
-            for (std::size_t k = 0; k < pReg->mEntries.Size(); ++k) {
+        for (const Region* p_reg : subdomains) {
+            const std::int64_t id = p_reg->mTag >= 0 ? p_reg->mTag : next++;
+            const std::int64_t* e = p_reg->mEntries.As<std::int64_t>();
+            for (std::size_t k = 0; k < p_reg->mEntries.Size(); ++k) {
                 const std::size_t c = static_cast<std::size_t>(e[k]);
                 if (!assigned[c]) {
                     assigned[c] = true;
                     sid[c] = id;
                 }
             }
-            if (pReg->mName != "subdomain_" + std::to_string(id))
-                subdomain_names.emplace(id, pReg->mName);
+            if (p_reg->mName != "subdomain_" + std::to_string(id))
+                subdomain_names.emplace(id, p_reg->mName);
         }
     }
     for (const LmOutElem& el : elems)
@@ -1422,9 +1422,9 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
 
     // Boundary ids: one id space for side, edge and shell-face sets.
     std::int64_t next_bid = 0;
-    for (const auto* pList : {&side_sets, &edge_sets, &shell_sets})
-        for (const Region* pReg : *pList)
-            next_bid = std::max(next_bid, pReg->mTag + 1);
+    for (const auto* p_list : {&side_sets, &edge_sets, &shell_sets})
+        for (const Region* p_reg : *p_list)
+            next_bid = std::max(next_bid, p_reg->mTag + 1);
     std::map<const Region*, std::int64_t> bid;
     std::map<std::int64_t, std::string> sideset_names;
     auto boundary_id = [&](const Region* pReg, const std::string& rBase) {
@@ -1441,10 +1441,10 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
     // Side sets: (element, libMesh side, id), matched by the facet's corners.
     std::set<std::array<std::int64_t, 3>> sides;
     std::size_t sides_lost = 0;
-    for (const Region* pReg : side_sets) {
-        const std::int64_t id = boundary_id(pReg, pReg->mName);
-        const std::int64_t* e = pReg->mEntries.As<std::int64_t>();
-        for (std::size_t k = 0; k + 1 < pReg->mEntries.Size(); k += 2) {
+    for (const Region* p_reg : side_sets) {
+        const std::int64_t id = boundary_id(p_reg, p_reg->mName);
+        const std::int64_t* e = p_reg->mEntries.As<std::int64_t>();
+        for (std::size_t k = 0; k + 1 < p_reg->mEntries.Size(); k += 2) {
             CellType ftype{};
             std::vector<std::int64_t> fnodes;
             if (e[k] < 0 || static_cast<std::size_t>(e[k]) >= ncells ||
@@ -1456,9 +1456,9 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
             const LmOutElem& el =
                 elems[static_cast<std::size_t>(elem_of[static_cast<std::size_t>(e[k])])];
             const std::string& fname = cell_type_name(ftype);
-            const std::size_t corners = cell_type_dimension(ftype) == 1   ? 2
-                                        : fname.rfind("triangle", 0) == 0 ? 3
-                                                                          : 4;
+            const std::size_t corners = cell_type_dimension(ftype) == 1 ? 2
+                                        : fname.starts_with("triangle") ? 3
+                                                                        : 4;
             fnodes.resize(std::min(corners, fnodes.size()));
             std::sort(fnodes.begin(), fnodes.end());
             const auto& table = lm_sides(lm_type(static_cast<std::uint64_t>(el.mCode))->mShape);
@@ -1499,14 +1499,14 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
                     std::make_pair(static_cast<std::int64_t>(i), static_cast<std::int64_t>(k)));
             }
         }
-        for (const Region* pReg : edge_sets) {
-            const std::string base =
-                pReg->mName.substr(0, pReg->mName.size() - std::string_view(kLmEdgeSuffix).size());
-            const std::int64_t id = boundary_id(pReg, base);
-            const std::int64_t* e = pReg->mEntries.As<std::int64_t>();
+        for (const Region* p_reg : edge_sets) {
+            const std::string base = p_reg->mName.substr(
+                0, p_reg->mName.size() - std::string_view(kLmEdgeSuffix).size());
+            const std::int64_t id = boundary_id(p_reg, base);
+            const std::int64_t* e = p_reg->mEntries.As<std::int64_t>();
             // One view per block, made on first use: a region names few blocks.
             std::vector<std::optional<detail::Int64View>> block_conn(nb);
-            for (std::size_t k = 0; k < pReg->mEntries.Size(); ++k) {
+            for (std::size_t k = 0; k < p_reg->mEntries.Size(); ++k) {
                 const std::size_t b = block_of(e[k]);
                 if (!block_conn[b])
                     block_conn[b].emplace(rMesh.Cells(b).Conn());
@@ -1527,28 +1527,28 @@ void write_libmesh(const std::string& rPath, const Mesh& rMesh) {
 
     // Shell faces.
     std::set<std::array<std::int64_t, 3>> shellfaces;
-    for (const Region* pReg : shell_sets) {
+    for (const Region* p_reg : shell_sets) {
         std::string base;
-        const int face = lm_shellface(pReg->mName, &base);
-        const std::int64_t id = boundary_id(pReg, base);
-        const std::int64_t* e = pReg->mEntries.As<std::int64_t>();
-        for (std::size_t k = 0; k < pReg->mEntries.Size(); ++k)
+        const int face = lm_shellface(p_reg->mName, &base);
+        const std::int64_t id = boundary_id(p_reg, base);
+        const std::int64_t* e = p_reg->mEntries.As<std::int64_t>();
+        for (std::size_t k = 0; k < p_reg->mEntries.Size(); ++k)
             if (elem_of[static_cast<std::size_t>(e[k])] >= 0)
                 shellfaces.insert({elem_of[static_cast<std::size_t>(e[k])], face, id});
     }
 
     // Node sets.
     std::int64_t next_nid = 0;
-    for (const Region* pReg : node_sets)
-        next_nid = std::max(next_nid, pReg->mTag + 1);
+    for (const Region* p_reg : node_sets)
+        next_nid = std::max(next_nid, p_reg->mTag + 1);
     std::set<std::array<std::int64_t, 2>> nodesets;
     std::map<std::int64_t, std::string> nodeset_names;
-    for (const Region* pReg : node_sets) {
-        const std::int64_t id = pReg->mTag >= 0 ? pReg->mTag : next_nid++;
-        if (pReg->mName != "nodeset_" + std::to_string(id))
-            nodeset_names.emplace(id, pReg->mName);
-        const std::int64_t* e = pReg->mEntries.As<std::int64_t>();
-        for (std::size_t k = 0; k < pReg->mEntries.Size(); ++k)
+    for (const Region* p_reg : node_sets) {
+        const std::int64_t id = p_reg->mTag >= 0 ? p_reg->mTag : next_nid++;
+        if (p_reg->mName != "nodeset_" + std::to_string(id))
+            nodeset_names.emplace(id, p_reg->mName);
+        const std::int64_t* e = p_reg->mEntries.As<std::int64_t>();
+        for (std::size_t k = 0; k < p_reg->mEntries.Size(); ++k)
             if (e[k] >= 0 && static_cast<std::size_t>(e[k]) < np)
                 nodesets.insert({node_id[static_cast<std::size_t>(e[k])], id});
     }

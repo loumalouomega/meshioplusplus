@@ -624,7 +624,7 @@ void cgns_mll_add_zone_fields(Mesh& rMesh, const std::vector<Mesh>& rZones,
     for (const Mesh& z : rZones)
         for (const auto& n : z.FieldDataNames()) {
             const std::string prefix = kFieldUnitPrefix;
-            if (n.rfind(prefix, 0) == 0 && !rMesh.HasFieldData(n))
+            if (n.starts_with(prefix) && !rMesh.HasFieldData(n))
                 rMesh.AddFieldData(n, z.FieldData(n));
         }
     auto nan_like = [](const NDArray& rTmpl, std::size_t Rows) {

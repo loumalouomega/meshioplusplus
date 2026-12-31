@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -35,7 +36,7 @@
 namespace meshioplusplus::detail {
 
 namespace {
-constexpr double kPgrPi = 3.14159265358979323846;
+constexpr double kPgrPi = std::numbers::pi;
 }  // namespace
 
 PrimitiveGrowInput PrimitiveGrowSurface::Input() const {
@@ -95,7 +96,7 @@ PrimitiveGrowSurface build_primitive_grow_surface(const Mesh& rMesh,
         } else if (u >= 3) {
             ++out.mNumNonManifoldEdges;
         } else if (uses[b].mFace != uses[b + 1].mFace) {
-            PrimitiveGrowPair p;
+            PrimitiveGrowPair p{};
             p.mA = uses[b].mFace;
             p.mB = uses[b + 1].mFace;
             p.mInconsistent = uses[b].mForward == uses[b + 1].mForward;
@@ -244,8 +245,8 @@ PrimitiveFit primitive_grow_fit(const PrimitiveGrowInput& rIn,
     PrimitiveFit fit = fit_primitive_samples(pts, nrm, ctr, rIn.mTol, Types, 1.0, 50);
     if (fit.mType >= 2) {
         bool sane = true;
-        for (int k = 0; k < kPrimitiveParams; ++k)
-            sane = sane && std::isfinite(fit.mParams[k]);
+        for (const double param : fit.mParams)
+            sane = sane && std::isfinite(param);
         if (fit.mType == 4)
             sane = sane && fit.mParams[8] < 85.0;
         else
@@ -456,6 +457,7 @@ PrimitiveGrowRegion primitive_grow_from_seed(const PrimitiveGrowInput& rIn, std:
         chosen = &curved_region;
     else if (plane_region.size() >= 2 && plane_area >= MinPlaneShare * AreaTotal)
         chosen = &plane_region;
+    // NOLINTNEXTLINE(bugprone-branch-clone): the order of the tests matters
     else if (curved_region.size() >= 3)
         chosen = &curved_region;
     PrimitiveGrowRegion out;

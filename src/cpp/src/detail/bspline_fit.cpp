@@ -258,6 +258,7 @@ bool bsf_tdm(BsplineSurface& rS, const BsfSamples& rSamples, double Lambda, doub
 std::vector<double> bsf_insert(const std::vector<double>& rK, int P,
                                const std::vector<std::size_t>& rSpans) {
     std::vector<double> mids;
+    mids.reserve(rSpans.size());
     for (std::size_t s : rSpans)
         mids.push_back(0.5 * (rK[s] + rK[s + 1]));
     std::vector<double> out = rK;
@@ -569,6 +570,7 @@ BsplineFitResult bspline_fit_patch(const std::vector<PatchVec>& rPts,
             // The worst spans first, within the pole budget.
             const auto pick = [&](const std::map<std::size_t, double>& rBad, std::size_t N) {
                 std::vector<std::pair<double, std::size_t>> by;
+                by.reserve(rBad.size());
                 for (const auto& kv : rBad)
                     by.emplace_back(-kv.second, kv.first);
                 std::sort(by.begin(), by.end());

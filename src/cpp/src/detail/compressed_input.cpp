@@ -56,7 +56,7 @@ namespace meshioplusplus::detail {
 
 namespace {
 
-std::string cmpin_lower(std::string Text) {
+std::string cmpin_lower(const std::string& Text) {
     return meshioplusplus::detail::TextUtils::Lower(Text);
 }
 
@@ -246,6 +246,7 @@ bool compression_available(Compression Kind) {
         case Compression::Gzip:
         case Compression::Zip:
             return zlib_available();
+        // NOLINTNEXTLINE(bugprone-branch-clone): one build option each
         case Compression::Bzip2:
 #ifdef MESHIOPLUSPLUS_HAS_BZIP2
             return true;

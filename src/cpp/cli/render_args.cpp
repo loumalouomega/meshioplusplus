@@ -41,7 +41,7 @@ cli_parsed cli_parse(const std::vector<std::string>& rArgs,
         std::string inline_value;
         bool has_inline = false;
         auto eq = tok.find('=');
-        if (tok.rfind("--", 0) == 0 && eq != std::string::npos) {
+        if (tok.starts_with("--") && eq != std::string::npos) {
             name = tok.substr(0, eq);
             inline_value = tok.substr(eq + 1);
             has_inline = true;
@@ -263,6 +263,7 @@ meshioplusplus::RenderCutaway cli_parse_cutaway(const std::string& rText) {
                                         rText + "'");
         const std::size_t k = static_cast<std::size_t>(axis[1] - 'x');
         cut.mPoint = {0.0, 0.0, 0.0};
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above
         cut.mPoint[k] = *offset[0];
         cut.mNormal = {0.0, 0.0, 0.0};
         cut.mNormal[k] = axis[0] == '+' ? 1.0 : -1.0;
@@ -277,7 +278,9 @@ meshioplusplus::RenderCutaway cli_parse_cutaway(const std::string& rText) {
         if (!numbers[k].has_value())
             throw std::invalid_argument("--cutaway expects six numbers, none empty");
     for (std::size_t k = 0; k < 3; ++k) {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above
         cut.mPoint[k] = *numbers[k];
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above
         cut.mNormal[k] = *numbers[3 + k];
     }
     return cut;
@@ -752,6 +755,7 @@ RenderOptions RenderFlags::ToOptions() const {
 
 std::vector<std::string> RenderFlags::Tokens() const {
     std::vector<std::string> names;
+    names.reserve(mValues.size());
     for (const auto& entry : mValues)
         names.push_back(entry.first);
     for (const std::string& name : mFlags)

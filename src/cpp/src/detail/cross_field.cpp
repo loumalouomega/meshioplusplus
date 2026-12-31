@@ -21,6 +21,7 @@
 #include <cmath>
 #include <complex>
 #include <map>
+#include <numbers>
 
 // Project includes
 #include "cross_field.hpp"
@@ -32,7 +33,7 @@ namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kCfPi = 3.14159265358979323846;
+constexpr double kCfPi = std::numbers::pi;
 
 using CfComplex = std::complex<double>;
 

@@ -51,21 +51,21 @@ std::size_t vxp_count(pugi::xml_node node, const char* pName) {
 }
 
 template <class T, std::size_t N>
-std::array<T, N> vxp_attribute(pugi::xml_node node, const char* name, std::array<T, N> fallback,
+std::array<T, N> vxp_attribute(pugi::xml_node node, const char* pName, std::array<T, N> fallback,
                                bool required = false) {
-    const auto attr = node.attribute(name);
+    const auto attr = node.attribute(pName);
     if (!attr) {
         if (required)
-            throw ReadError(std::string("VTK: missing ") + name);
+            throw ReadError(std::string("VTK: missing ") + pName);
         return fallback;
     }
     TextStream in(attr.as_string());
     for (auto& value : fallback)
         if (!(in >> value))
-            throw ReadError(std::string("VTK: malformed ") + name);
+            throw ReadError(std::string("VTK: malformed ") + pName);
     std::string extra;
     if (in >> extra)
-        throw ReadError(std::string("VTK: malformed ") + name);
+        throw ReadError(std::string("VTK: malformed ") + pName);
     return fallback;
 }
 
@@ -76,7 +76,7 @@ std::array<std::int64_t, 3> vxp_dimensions(const std::array<std::int64_t, 6>& rE
                 rExtent[2 * k + 1] == rExtent[2 * k] - 1;
     if (empty)
         return {{0, 0, 0}};
-    std::array<std::int64_t, 3> dims;
+    std::array<std::int64_t, 3> dims{};
     for (std::size_t k = 0; k < 3; ++k) {
         const auto lo = rExtent[2 * k], hi = rExtent[2 * k + 1];
         if (hi < lo || (lo < 0 && hi > std::numeric_limits<std::int64_t>::max() + lo - 1) ||
@@ -321,7 +321,7 @@ void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
                           std::vector<std::int64_t>& rConn, std::vector<std::int64_t>& rOffsets,
                           std::vector<std::int64_t>& rTypes, bool VolumeOnly) {
     std::vector<std::size_t> axes;
-    std::array<std::int64_t, 3> cells;
+    std::array<std::int64_t, 3> cells{};
     for (std::size_t k = 0; k < 3; ++k) {
         if (rDims[k] < 1)
             throw ReadError("VTK: dimensions must be positive");
@@ -460,12 +460,12 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
                 inverse[static_cast<std::size_t>(file_map[n])] = static_cast<std::int64_t>(n);
             auto encoded = regions_to_field_arrays(local, &inverse);
             for (auto& [name, arr] : encoded) {
-                if (name.rfind("region-meta:", 0) == 0) {
+                if (name.starts_with("region-meta:")) {
                     fields.emplace_back(name, std::move(arr));
                     continue;
                 }
-                const bool point = name.rfind("region:point:", 0) == 0;
-                const std::size_t step = name.rfind("region:side:", 0) == 0 ? 2 : 1;
+                const bool point = name.starts_with("region:point:");
+                const std::size_t step = name.starts_with("region:side:") ? 2 : 1;
                 for (std::size_t n = 0; n < arr.Size(); n += step)
                     arr.As<std::int64_t>()[n] +=
                         static_cast<std::int64_t>(point ? point_base : cell_base);
@@ -585,7 +585,7 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
         for (const auto da : holder.child("FieldData").children("DataArray")) {
             const std::string name = da.attribute("Name").as_string();
             if (is_region_field_name(name)) {
-                if (name.rfind("region:", 0) == 0)
+                if (name.starts_with("region:"))
                     region_counts[name] =
                         vxp_sum(region_counts[name], da.attribute("NumberOfTuples").as_ullong());
             } else {
@@ -593,6 +593,7 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
                     dtype_from_vtu(da.attribute("type").as_string());
                     meta.mFieldDataNames.push_back(name);
                 } catch (const ReadError&) {
+                    // Ignored: an array of a type the reader skips is not listed.
                 }
             }
         }

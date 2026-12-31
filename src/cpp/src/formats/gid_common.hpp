@@ -303,7 +303,7 @@ inline const GidGaussCountEntry* gid_find_gauss_counts(const std::string& rMeshi
     const GidGaussCountEntry* best = nullptr;
     for (const GidGaussCountEntry& e : gid_gauss_count_table()) {
         const std::string name = e.mMeshioName;
-        if (rMeshioName.rfind(name, 0) != 0)
+        if (!rMeshioName.starts_with(name))
             continue;
         if (best == nullptr || name.size() > std::string(best->mMeshioName).size())
             best = &e;

@@ -132,8 +132,8 @@ inline IpLayout get_ip_layout(const Mesh& rMesh, const std::string& rName) {
     }
 
     // Legacy 2-element `[points, width]` keys.
-    for (const char* pPrefix : {"abaqus:layout:", "lsdyna_d3plot:layout:"}) {
-        const std::string key = std::string(pPrefix) + rName;
+    for (const char* p_prefix : {"abaqus:layout:", "lsdyna_d3plot:layout:"}) {
+        const std::string key = std::string(p_prefix) + rName;
         if (rMesh.HasFieldData(key)) {
             const NDArray& a = rMesh.FieldData(key);
             if (a.Size() >= 2) {

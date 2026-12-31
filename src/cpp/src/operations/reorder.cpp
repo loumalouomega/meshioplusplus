@@ -329,10 +329,11 @@ ReorderResult reorder_apply(const Mesh& rMesh, std::vector<std::int64_t> node_pe
                     std::int64_t m = std::numeric_limits<std::int64_t>::max();
                     bool any = false;
                     for (std::size_t k = 0; k < npc; ++k) {
-                        std::int64_t id;
+                        std::int64_t id = 0;
                         if constexpr (std::is_floating_point_v<T>)
                             id = conn_v[c * npc + k];  // NaN-safe
                         else
+                            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a number
                             id = static_cast<std::int64_t>(ids[c * npc + k]);
                         if (id < 0 || static_cast<std::size_t>(id) >= n)
                             continue;

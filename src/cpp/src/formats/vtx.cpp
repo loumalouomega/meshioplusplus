@@ -706,7 +706,7 @@ FidesLayout fides_scan(const std::string& rPath) {
         if (first) {
             first = false;
             for (const auto& rEntry : io.AvailableAttributes()) {
-                if (rEntry.first.rfind("Fides_", 0) != 0)
+                if (!rEntry.first.starts_with("Fides_"))
                     continue;
                 const adios2::Attribute<std::string> attr =
                     io.InquireAttribute<std::string>(rEntry.first);

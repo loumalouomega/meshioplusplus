@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -254,7 +255,7 @@ SmoothCellTable smooth_build_cell_table(const Mesh& rMesh, std::size_t n, bool i
             continue;
         const int dim = cell_type_dimension(ct);
 
-        SmoothMeasure measure;
+        SmoothMeasure measure{};
         std::int32_t face_id = -1;
         if (ct == CellType::Tetra) {
             measure = SmoothMeasure::Tet;
@@ -846,8 +847,8 @@ SmoothRings smooth_surface_rings(const Mesh& rMesh, std::size_t n) {
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsPolyhedron())
             continue;
-        const std::string type(cb.Type());
-        const bool polygon = cb.IsRagged() || type.rfind("polygon", 0) == 0;
+        const std::string& type(cb.Type());
+        const bool polygon = cb.IsRagged() || type.starts_with("polygon");
         std::vector<std::uint8_t> corners;
         if (!polygon) {
             const CellType ct = cell_type_from_name(type);
@@ -919,7 +920,7 @@ void smooth_pin_unknown_topology(const Mesh& rMesh, std::size_t n,
     for (const auto cb : rMesh.CellRange()) {
         if (detail::node_edge_topology_known(cb))
             continue;
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (warned.insert(type).second)
             log::warn(
                 "smooth: cell type '{}' has no known edge topology; its nodes are pinned "
@@ -1051,7 +1052,7 @@ std::vector<std::uint8_t> smooth_pin_mask(const Mesh& rMesh, const SmoothOptions
                 // The corners of the boundary polyline, and the creases of the
                 // surface itself (a 2D mesh bent in 3-D space).
                 const double cos_thr =
-                    std::cos(rOptions.mFeatureAngleDeg * 3.14159265358979323846 / 180.0);
+                    std::cos(rOptions.mFeatureAngleDeg * std::numbers::pi / 180.0);
                 smooth_mark_features(facets, n, cos_thr, frozen);
                 smooth_pin_creases(smooth_surface_rings(rMesh, n), rXyz, rOptions.mFeatureAngleDeg,
                                    frozen);
@@ -1372,7 +1373,7 @@ SmoothResult smooth(const Mesh& rMesh, const SmoothOptions& rOptions) {
         out.AddCellData(name, std::move(blocks));
     }
     for (const std::string& name : rMesh.FieldDataNames()) {
-        if (name.rfind("meshio:structured:", 0) == 0 || name == "plot3d:dims")
+        if (name.starts_with("meshio:structured:") || name == "plot3d:dims")
             continue;
         out.AddFieldData(name, detail::data_owned_copy(rMesh.FieldData(name)));
     }

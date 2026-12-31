@@ -26,6 +26,7 @@
 // everything integer -- point order, connectivity, stencils, keys -- exactly.
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -588,7 +589,7 @@ TsKey ts_point_key(const TsLattice& rLat, std::size_t Local, const TsCell& rCell
                     w = cw[order[static_cast<std::size_t>(i)]];
             return w;
         };
-        double u, v;
+        double u = NAN, v = NAN;
         if (nnz == 3) {
             u = w_of(canon[1]);
             v = w_of(canon[2]);
@@ -819,7 +820,7 @@ void ts_emit_block(Mesh& rOut, TsBlock& rBlock, const std::vector<std::int64_t>&
 }
 
 bool ts_reserved_name(const std::string& rName) {
-    return rName.rfind("tessellate:", 0) == 0;
+    return rName.starts_with("tessellate:");
 }
 
 // Facet-use counts over every tetra block of the output.
@@ -1129,8 +1130,7 @@ TessellateResult tessellate(const Mesh& rMesh, const TessellateOptions& rOptions
             for (std::size_t k = 1; k < first->Shape().size(); ++k)
                 row_bytes *= first->Shape()[k];
             std::vector<NDArray> blocks;
-            for (std::size_t ob = 0; ob < block_src.size(); ++ob) {
-                const std::vector<std::int64_t>& srcs = block_src[ob];
+            for (const auto& srcs : block_src) {
                 std::vector<std::size_t> shape = first->Shape();
                 shape[0] = srcs.size();
                 NDArray dst = NDArray::Uninit(first->Dtype(), std::move(shape));

@@ -58,7 +58,7 @@ struct SlfRecords {
 };
 
 std::int32_t slf_i32(std::string_view Rec, std::size_t K) {
-    std::uint32_t u;
+    std::uint32_t u = 0;
     std::memcpy(&u, Rec.data() + K * 4, 4);
     if constexpr (std::endian::native == std::endian::little)
         u = detail::bswap32(u);
@@ -67,13 +67,13 @@ std::int32_t slf_i32(std::string_view Rec, std::size_t K) {
 
 double slf_real(std::string_view Rec, std::size_t K, std::size_t W) {
     if (W == 4) {
-        std::uint32_t u;
+        std::uint32_t u = 0;
         std::memcpy(&u, Rec.data() + K * 4, 4);
         if constexpr (std::endian::native == std::endian::little)
             u = detail::bswap32(u);
         return static_cast<double>(std::bit_cast<float>(u));
     }
-    std::uint64_t u;
+    std::uint64_t u = 0;
     std::memcpy(&u, Rec.data() + K * 8, 8);
     if constexpr (std::endian::native == std::endian::little)
         u = detail::bswap64(u);
@@ -238,8 +238,7 @@ Mesh read_selafin(const std::string& rPath, const ReadOptions& rOptions) {
         // TELEMAC-3D keeps the plane elevations as its first variable.
         if (h.mNplan > 1)
             for (std::size_t v = 0; v < h.mNames.size(); ++v)
-                if (h.mNames[v].rfind("ELEVATION Z", 0) == 0 ||
-                    h.mNames[v].rfind("COTE Z", 0) == 0) {
+                if (h.mNames[v].starts_with("ELEVATION Z") || h.mNames[v].starts_with("COTE Z")) {
                     for (std::size_t k = 0; k < h.mNpoin; ++k)
                         pts.As<double>()[k * 3 + 2] = values[v].As<double>()[k];
                     break;

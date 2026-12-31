@@ -1261,9 +1261,9 @@ HdsPlaced hds_orient_concave_vert_side(HdsInfo Info, const HdsPoint& rCentroid) 
                  " transition vertices and " + std::to_string(o.size()) + " directions");
     std::sort(o.begin(), o.begin() + 2);
     auto is = [&](int A, int B) { return o[0] == A && o[1] == B; };
-    auto unless_at = [&](const char* rAxes) {
+    auto unless_at = [&](const char* pAxes) {
         if (s.At(tv) != Info.mTVerts[0])
-            hds_reflect(v, rAxes);
+            hds_reflect(v, pAxes);
     };
     if (is(kHdsPlusX, kHdsPlusY)) {
         hds_rotate(v, 'y', 1);
@@ -1577,7 +1577,7 @@ HexDualMesh hds_dual(const HdsPrimal& rM, const LinearOctree& rTree) {
             nb[static_cast<std::size_t>(b)]
               [static_cast<std::size_t>(deg[static_cast<std::size_t>(b)]++)] = a;
         }
-        std::array<int, 8> label;
+        std::array<int, 8> label{};
         label.fill(-1);
         if (ok) {
             label[0] = 0;

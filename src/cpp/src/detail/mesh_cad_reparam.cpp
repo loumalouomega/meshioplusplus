@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <set>
 
 // Project includes
@@ -39,7 +40,7 @@ namespace {
 using McrV2 = std::array<double, 2>;
 using detail::Vec3;
 
-constexpr double kMcrPi = 3.14159265358979323846;
+constexpr double kMcrPi = std::numbers::pi;
 
 /// The angle at `rO` of the triangle `rO, rA, rB`, in radians; 0 when an
 /// edge has no length.
@@ -125,6 +126,7 @@ std::array<double, 4> mcr_d(const McadDisc& rD, std::size_t T, const std::array<
 McadDisc::V2 McadDisc::UvAt(std::size_t T, const std::array<double, 3>& rL) const {
     const McadCoarseMesh& r_c = *pCoarse;
     const auto& r_uv = r_c.mCornerUv[T];
+    // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): -1 is no corner
     const int c = r_c.mPoleCorner[T];
     if (c < 0)
         return {rL[0] * r_uv[0][0] + rL[1] * r_uv[1][0] + rL[2] * r_uv[2][0],

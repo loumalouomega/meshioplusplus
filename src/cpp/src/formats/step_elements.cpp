@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <set>
 #include <string>
 #include <utility>
@@ -50,7 +51,7 @@ namespace {
 using SeV3 = detail::Vec3;
 
 constexpr const char* kSePrefix = "meshio++: step: write_step_elements: ";
-constexpr double kSePi = 3.14159265358979323846;
+constexpr double kSePi = std::numbers::pi;
 
 SeV3 se_add(const SeV3& rA, const SeV3& rB, double S) {
     return {rA[0] + S * rB[0], rA[1] + S * rB[1], rA[2] + S * rB[2]};
@@ -145,10 +146,10 @@ std::vector<std::array<double, 2>> se_hull(std::vector<std::array<double, 2>> Pt
         return {};
     std::vector<std::array<double, 2>> h(2 * Pts.size());
     std::size_t k = 0;
-    for (std::size_t i = 0; i < Pts.size(); ++i) {
-        while (k >= 2 && detail::orient2d(h[k - 2].data(), h[k - 1].data(), Pts[i].data()) <= 0.0)
+    for (const auto& p : Pts) {
+        while (k >= 2 && detail::orient2d(h[k - 2].data(), h[k - 1].data(), p.data()) <= 0.0)
             --k;
-        h[k++] = Pts[i];
+        h[k++] = p;
     }
     for (std::size_t i = Pts.size() - 1, t = k + 1; i > 0; --i) {
         while (k >= t &&
@@ -175,6 +176,7 @@ std::vector<std::int64_t> se_write_planes(detail::StepStream& rSt,
         const SePlane& r_pl = rPlanes[k];
         const std::size_t n = r_pl.mCorners.size();
         std::vector<std::int64_t> verts;
+        verts.reserve(r_pl.mCorners.size());
         for (const SeV3& r_c : r_pl.mCorners)
             verts.push_back(rSt.Ent("VERTEX_POINT(''," + StepStream::Ref(point(r_c)) + ")"));
         std::string edges;

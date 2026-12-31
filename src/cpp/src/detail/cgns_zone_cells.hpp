@@ -43,15 +43,14 @@
 #include "meshioplusplus/mesh_api.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The dimension of a cell type name, the face-based `polygon<N>` (2) and `polyhedron<N>`
 /// (3) included, which `cell_type_from_name` does not know.
 inline int cgns_block_dimension(const std::string& rType) {
-    if (rType.rfind("polygon", 0) == 0)
+    if (rType.starts_with("polygon"))
         return 2;
-    if (rType.rfind("polyhedron", 0) == 0)
+    if (rType.starts_with("polyhedron"))
         return 3;
     return cell_type_dimension(cell_type_from_name(rType));
 }
@@ -156,5 +155,4 @@ inline void cgns_scatter_cells(const NDArray& rValues, const std::vector<std::in
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

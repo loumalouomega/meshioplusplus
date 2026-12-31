@@ -80,7 +80,7 @@ std::string rad_trim(std::string_view s) {
     return std::string(rad_trim_view(s));
 }
 
-std::string rad_upper(std::string s) {
+std::string rad_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 
@@ -105,7 +105,7 @@ void rad_collect(const fs::path& rPath, int Depth, std::vector<RadLine>& rOut, b
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
         const std::string lower = rad_upper(line.substr(0, 9));
-        if (lower.rfind("#INCLUDE", 0) == 0) {
+        if (lower.starts_with("#INCLUDE")) {
             std::string name = rad_trim(std::string_view(line).substr(8));
             if (name.size() >= 2 && (name.front() == '"' || name.front() == '\'') &&
                 name.back() == name.front())
@@ -122,7 +122,7 @@ void rad_collect(const fs::path& rPath, int Depth, std::vector<RadLine>& rOut, b
             rad_collect(inc, Depth + 1, rOut, sub_ended);
             continue;
         }
-        if (Depth > 0 && rad_upper(rad_trim(line)).rfind("#ENDDATA", 0) == 0)
+        if (Depth > 0 && rad_upper(rad_trim(line)).starts_with("#ENDDATA"))
             return;
         // Blank lines stay: a blank /PART or group title is still its title line.
         if (!line.empty() && (line[0] == '#' || line[0] == '$'))
@@ -464,7 +464,7 @@ Mesh read_radioss(const std::string& rPath) {
     std::map<std::int64_t, double> unit_length;
     for (std::size_t k = 0; k + 2 < lines.size(); ++k) {
         const std::string t = rad_upper(rad_trim(lines[k].mText));
-        if (t.rfind("/UNIT/", 0) != 0)
+        if (!t.starts_with("/UNIT/"))
             continue;
         const std::string id = rad_trim(std::string_view(t).substr(6));
         if (id.empty() || id.find_first_not_of("0123456789") != std::string::npos)
@@ -744,7 +744,7 @@ Mesh read_radioss(const std::string& rPath) {
                     values.begin() + 1,
                     values.begin() + 1 + static_cast<std::ptrdiff_t>(kind->mNodes));
                 if (key == "BRICK") {
-                    std::array<std::int64_t, 8> a;
+                    std::array<std::int64_t, 8> a{};
                     std::copy(nodes.begin(), nodes.end(), a.begin());
                     detail::CollapsedBrick c = detail::collapse_brick(a);
                     el.mType = c.mType;
@@ -865,8 +865,8 @@ Mesh read_radioss(const std::string& rPath) {
                     if (!f.empty())
                         s.mChildren.push_back(rad_int(f, lines[k]));
             subsets[last_id(head)] = std::move(s);
-        } else if (key.rfind("GR", 0) == 0 || key == "TSHELL" || key == "TSH3N" ||
-                   key == "SHEL16" || key == "SPHCEL" || key == "RIVET" || key == "XELEM") {
+        } else if (key.starts_with("GR") || key == "TSHELL" || key == "TSH3N" || key == "SHEL16" ||
+                   key == "SPHCEL" || key == "RIVET" || key == "XELEM") {
             skipped_keywords.insert("/" + key);
         }
         i = end;
@@ -1112,7 +1112,7 @@ Mesh read_radioss(const std::string& rPath) {
         if (b.mSkew && b.mKind == "RECTA") {
             // Edges along the skew's axes: compare in the skew frame.
             const auto sk = skews.find(b.mSkew);
-            std::array<std::array<double, 3>, 3> axes;
+            std::array<std::array<double, 3>, 3> axes{};
             if (sk == skews.end() || !rad_skew_axes(sk->second, axes)) {
                 skewed_boxes.insert(Id);
                 return false;
@@ -1308,7 +1308,7 @@ Mesh read_radioss(const std::string& rPath) {
             CellType type{};
             std::vector<std::int64_t> fnodes;
             for (std::int64_t f = 0; detail::facet_nodes(mesh, Cell, f, type, fnodes); ++f) {
-                const std::size_t corners = cell_type_name(type).rfind("triangle", 0) == 0 ? 3 : 4;
+                const std::size_t corners = cell_type_name(type).starts_with("triangle") ? 3 : 4;
                 fnodes.resize(std::min(corners, fnodes.size()));
                 std::sort(fnodes.begin(), fnodes.end());
                 out.emplace_back(f, fnodes);
@@ -1476,8 +1476,8 @@ Mesh read_radioss(const std::string& rPath) {
     for (auto& [name, values] : analytic) {
         // An ellipsoid's orientation: its skew's axes (the identity without one).
         const std::int64_t id = std::stoll(name.substr(name.rfind(':') + 1));
-        const auto es = name.rfind("radioss:surf_ellips:", 0) == 0 ? ellipsoid_skew.find(id)
-                                                                   : ellipsoid_skew.end();
+        const auto es = name.starts_with("radioss:surf_ellips:") ? ellipsoid_skew.find(id)
+                                                                 : ellipsoid_skew.end();
         if (es != ellipsoid_skew.end()) {
             std::array<std::array<double, 3>, 3> axes = {
                 std::array<double, 3>{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
@@ -1932,7 +1932,7 @@ void write_radioss(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
     std::map<std::string, RadwIds> group_ids;
     std::vector<RadwGroup> groups;
     struct RadwSurface {
-        std::int64_t mId;
+        std::int64_t mId{};
         std::string mTitle;
         std::vector<std::array<std::int64_t, 4>> mSegs;
     };
@@ -1997,7 +1997,7 @@ void write_radioss(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
                         ++dropped_sides;
                         continue;
                     }
-                    const bool tri = cell_type_name(ftype).rfind("triangle", 0) == 0;
+                    const bool tri = cell_type_name(ftype).starts_with("triangle");
                     nodes.assign(fnodes.begin(), fnodes.begin() + (tri ? 3 : 4));
                 } else {
                     ++dropped_sides;
@@ -2033,7 +2033,7 @@ void write_radioss(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
         if (name == "radioss:version" || name == "radioss:length_scale" ||
             name == detail::kLengthUnitName)
             continue;
-        if (name.rfind(plane_prefix, 0) == 0) {
+        if (name.starts_with(plane_prefix)) {
             const NDArray& v = rMesh.FieldData(name);
             const std::string ident = name.substr(plane_prefix.size());
             const bool digits =
@@ -2078,7 +2078,7 @@ void write_radioss(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
     std::string begin_line;
     radw_i10(begin_line, version);
     radw_i10(begin_line, 0);
-    out.push_back("/BEGIN");
+    out.emplace_back("/BEGIN");
     out.push_back(radw_title(run.empty() ? "meshio" : run).substr(0, 80));
     out.push_back(begin_line);
     out.push_back(units);
@@ -2185,7 +2185,7 @@ void write_radioss(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
         radw_ids_lines(out, s.mChildren);
     }
 
-    out.push_back("/NODE");
+    out.emplace_back("/NODE");
     for (std::size_t p = 0; p < npts; ++p) {
         std::string line;
         radw_i10(line, static_cast<std::int64_t>(p + 1));
@@ -2265,7 +2265,7 @@ void write_radioss(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
         out.push_back(std::move(a));
         out.push_back(std::move(b));
     }
-    out.push_back("/END");
+    out.emplace_back("/END");
 
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)

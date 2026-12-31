@@ -525,8 +525,8 @@ Mesh iga_sample(const NurbsInfo& rInfo, const IgaSampleOptions& rOptions, NurbsI
                 pMapped->mBoundaryCellPatch = std::move(derived.mBoundaryCellPatch);
             }
             return mesh;
-        } catch (const WriteError& rE) {
-            iga_fail(std::string("the patch topology is inconsistent: ") + rE.what());
+        } catch (const WriteError& r_e) {
+            iga_fail(std::string("the patch topology is inconsistent: ") + r_e.what());
         }
     }
     const int S = std::max(rOptions.mSubdivisions, 1);
@@ -616,6 +616,7 @@ Mesh iga_sample(const NurbsInfo& rInfo, const IgaSampleOptions& rOptions, NurbsI
     const std::size_t cols = sdim == 2 ? 2 : 3;
     NDArray points(DType::Float64, {num_points, cols});
     std::vector<NDArray> fields;
+    fields.reserve(comps.size());
     for (const std::size_t c : comps)
         fields.emplace_back(DType::Float64, c == 1 ? std::vector<std::size_t>{num_points}
                                                    : std::vector<std::size_t>{num_points, c});
@@ -1015,11 +1016,11 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
                 if (nfree == 0)
                     break;
                 double step[3] = {0, 0, 0};
-                auto solve_spd = [&](double A[3][3]) -> bool {
+                auto solve_spd = [&](double pA[3][3]) -> bool {
                     double L[3][3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
                     for (std::size_t ri = 0; ri < nfree; ++ri) {
                         for (std::size_t ci = 0; ci <= ri; ++ci) {
-                            double sum = A[free_idx[ri]][free_idx[ci]];
+                            double sum = pA[free_idx[ri]][free_idx[ci]];
                             for (std::size_t mi = 0; mi < ci; ++mi)
                                 sum -= L[ri][mi] * L[ci][mi];
                             if (ri == ci) {
@@ -1061,6 +1062,7 @@ IgaClosestPoint iga_closest_point(const NurbsInfo& rInfo, std::size_t Patch,
                 std::array<double, 3> trial = u;
                 std::array<double, 3> xt{0, 0, 0}, rt{0, 0, 0};
                 double ft = f;
+                // NOLINTNEXTLINE(cert-flp30-c): half counts; halving is exact
                 for (int half = 0; half < 40 && !moved; ++half, alpha *= 0.5) {
                     for (std::size_t k = 0; k < dim; ++k)
                         trial[k] = std::min(std::max(u[k] + alpha * step[k], lo[k]), hi[k]);
@@ -1178,6 +1180,7 @@ Mesh iga_bezier_extract(const NurbsInfo& rInfo, std::size_t Patch) {
     NDArray points(DType::Float64, {npts, cols});
     NDArray weights(DType::Float64, {npts});
     std::vector<NDArray> fields;
+    fields.reserve(sh.mFieldComps.size());
     for (const std::size_t c : sh.mFieldComps)
         fields.emplace_back(DType::Float64, c == 1 ? std::vector<std::size_t>{npts}
                                                    : std::vector<std::size_t>{npts, c});

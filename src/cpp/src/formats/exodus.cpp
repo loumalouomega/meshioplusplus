@@ -66,6 +66,7 @@
 #include "../detail/dtype_table.hpp"
 #include "../detail/ghost_names.hpp"
 #include "../detail/string_field.hpp"
+#include "../detail/text_cursor.hpp"
 
 namespace meshioplusplus {
 
@@ -205,7 +206,8 @@ std::vector<std::int64_t> read_ints(int ncid, int varid) {
 
 // The numeric suffix of a variable name, e.g. "connect12" -> 12, "connect" -> 1.
 int exo_suffix(const std::string& rKey, std::size_t Prefix) {
-    return rKey.size() > Prefix ? std::atoi(rKey.c_str() + Prefix) : 1;
+    return rKey.size() > Prefix ? static_cast<int>(detail::strtoll_token(rKey.c_str() + Prefix))
+                                : 1;
 }
 
 // The file's `time_whole` values, or empty when it records none.
@@ -246,7 +248,7 @@ NDArray exo_number_map(const std::vector<std::int64_t>& rMap, std::size_t Count)
 }
 
 std::vector<double> exo_time_values(int ncid) {
-    int varid;
+    int varid = 0;
     if (nc_inq_varid(ncid, "time_whole", &varid) != NC_NOERR)
         return {};
     std::vector<std::size_t> dims = var_dims(ncid, varid);
@@ -1045,14 +1047,14 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
         ~Closer() { nc_close(mId); }
     } closer{ncid};
 
-    int nvars;
+    int nvars = 0;
     check(nc_inq_nvars(ncid, &nvars), "inq_nvars");
 
     Mesh mesh;
     NDArray points_xyz;  // for coordx/y/z assembly
     std::size_t num_nodes = 0;
     {
-        int dimid;
+        int dimid = 0;
         if (nc_inq_dimid(ncid, "num_nodes", &dimid) == NC_NOERR)
             check(nc_inq_dimlen(ncid, dimid, &num_nodes), "num_nodes");
     }
@@ -1143,23 +1145,23 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             ns_ids = read_ints(ncid, varid);
         } else if (key == "ss_prop1") {
             ss_ids = read_ints(ncid, varid);
-        } else if (key.rfind("node_ns", 0) == 0) {
+        } else if (key.starts_with("node_ns")) {
             node_sets[exo_suffix(key, 7)] = read_ints(ncid, varid);
-        } else if (key.rfind("elem_ss", 0) == 0) {
+        } else if (key.starts_with("elem_ss")) {
             side_elems[exo_suffix(key, 7)] = read_ints(ncid, varid);
-        } else if (key.rfind("side_ss", 0) == 0) {
+        } else if (key.starts_with("side_ss")) {
             side_sides[exo_suffix(key, 7)] = read_ints(ncid, varid);
-        } else if (key.rfind("attrib_name", 0) == 0) {
+        } else if (key.starts_with("attrib_name")) {
             // Tested before "attrib", which is its prefix.
             attrib_names[exo_suffix(key, 11)] = read_names(ncid, varid);
-        } else if (key.rfind("attrib", 0) == 0) {
+        } else if (key.starts_with("attrib")) {
             attribs[exo_suffix(key, 6)] =
                 read_var(ncid, varid, std::vector<std::size_t>(dims.size(), 0), dims);
-        } else if (key.rfind("ebepecnt", 0) == 0) {
+        } else if (key.starts_with("ebepecnt")) {
             ragged_counts[exo_suffix(key, 8)] = read_ints(ncid, varid);
-        } else if (key.rfind("fbepecnt", 0) == 0) {
+        } else if (key.starts_with("fbepecnt")) {
             face_counts[exo_suffix(key, 8)] = read_ints(ncid, varid);
-        } else if (key.rfind("fbconn", 0) == 0) {
+        } else if (key.starts_with("fbconn")) {
             std::vector<std::int64_t> ids = read_ints(ncid, varid);
             for (std::int64_t& v : ids)
                 --v;
@@ -1168,7 +1170,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             if (dims.size() == 2)
                 face_counts.try_emplace(blk, dims[0], static_cast<std::int64_t>(dims[1]));
             face_nodes[blk] = std::move(ids);
-        } else if (key.rfind("facconn", 0) == 0) {
+        } else if (key.starts_with("facconn")) {
             // Beside a connect{k}, the faces of ordinary elements, which their nodes give.
             int connect = 0;
             if (nc_inq_varid(ncid, ("connect" + key.substr(7)).c_str(), &connect) == NC_NOERR)
@@ -1183,7 +1185,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             pending.mType = "polyhedron";
             pending.mKind = 4;
             blocks.emplace_back(blk, std::move(pending));
-        } else if (key.rfind("connect", 0) == 0) {
+        } else if (key.starts_with("connect")) {
             std::string elem_type = read_att_text(ncid, varid, "elem_type");
             std::transform(elem_type.begin(), elem_type.end(), elem_type.begin(),
                            [](unsigned char c) { return std::toupper(c); });
@@ -1196,8 +1198,9 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                 pending.mType = "polygon";
                 pending.mKind = 3;
                 pending.mFlat = std::move(ids);
-                blocks.emplace_back(key.size() > 7 ? std::atoi(key.c_str() + 7) : 1,
-                                    std::move(pending));
+                blocks.emplace_back(
+                    key.size() > 7 ? static_cast<int>(detail::strtoll_token(key.c_str() + 7)) : 1,
+                    std::move(pending));
                 continue;
             }
             const std::string cell_type =
@@ -1227,7 +1230,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             // "exodus" entries of the node-ordering registry.
             if (const detail::NodeOrder* order = detail::node_order("exodus", cell_type))
                 conn = exo_gather_columns(conn, order->mToMeshio);
-            int blk = key.size() > 7 ? std::atoi(key.c_str() + 7) : 1;
+            int blk = key.size() > 7 ? static_cast<int>(detail::strtoll_token(key.c_str() + 7)) : 1;
             blocks.emplace_back(blk, Block{cell_type, std::move(conn)});
         } else if (key == "coord") {
             NDArray coord = read_var(ncid, varid, std::vector<std::size_t>(dims.size(), 0), dims);
@@ -1257,7 +1260,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             });
         } else if (key == "name_nset_var" || key == "name_sset_var") {
             set_var_names[key == "name_nset_var" ? 0 : 1] = read_names(ncid, varid);
-        } else if (key.rfind("vals_nset_var", 0) == 0 || key.rfind("vals_sset_var", 0) == 0) {
+        } else if (key.starts_with("vals_nset_var") || key.starts_with("vals_sset_var")) {
             // `vals_[ns]set_var<v>[ns]s<s>(time_step, entries)`: the selected step's values.
             std::size_t p = 13;
             const std::size_t v_at = p;
@@ -1265,8 +1268,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                 ++p;
             if (p == v_at || p + 2 >= key.size() || key[p + 1] != 's')
                 continue;
-            const int v = std::atoi(key.substr(v_at, p - v_at).c_str());
-            const int set_no = std::atoi(key.c_str() + p + 2);
+            const int v = static_cast<int>(detail::strtoll_token(key.substr(v_at, p - v_at)));
+            const int set_no = static_cast<int>(detail::strtoll_token(key.c_str() + p + 2));
             std::vector<std::size_t> start(dims.size(), 0), count = dims;
             if (!count.empty()) {
                 count[0] = 1;
@@ -1292,8 +1295,10 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                 global_values[i] = vv[i];
         } else if (key == "name_nod_var") {
             point_data_names = read_names(ncid, varid);
-        } else if (key.rfind("vals_nod_var", 0) == 0) {
-            int idx = key.size() == 12 ? 0 : std::atoi(key.c_str() + 12) - 1;
+        } else if (key.starts_with("vals_nod_var")) {
+            int idx = key.size() == 12
+                          ? 0
+                          : static_cast<int>(detail::strtoll_token(key.c_str() + 12)) - 1;
             // dims: (time_step, ...) -> the one requested step
             std::vector<std::size_t> start(dims.size(), 0), count = dims;
             if (!count.empty()) {
@@ -1318,16 +1323,16 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             pd.emplace(idx, std::move(v));
         } else if (key == "name_elem_var") {
             cell_data_names = read_names(ncid, varid);
-        } else if (key.rfind("vals_elem_var", 0) == 0) {
+        } else if (key.starts_with("vals_elem_var")) {
             // vals_elem_var(\d+)?(eb(\d+))?
             std::string rest = key.substr(13);
             int idx = 0, block = 0;
             std::size_t eb = rest.find("eb");
             std::string first = eb == std::string::npos ? rest : rest.substr(0, eb);
             if (!first.empty())
-                idx = std::atoi(first.c_str()) - 1;
+                idx = static_cast<int>(detail::strtoll_token(first)) - 1;
             if (eb != std::string::npos)
-                block = std::atoi(rest.c_str() + eb + 2) - 1;
+                block = static_cast<int>(detail::strtoll_token(rest.c_str() + eb + 2)) - 1;
             std::vector<std::size_t> start(dims.size(), 0), count = dims;
             if (!count.empty()) {
                 count[0] = 1;
@@ -1589,8 +1594,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
         std::size_t title_len = 0;
         if (nc_inq_attlen(ncid, NC_GLOBAL, "title", &title_len) == NC_NOERR && title_len > 0) {
             const std::string title = read_att_text(ncid, NC_GLOBAL, "title");
-            if (!title.empty() && title.rfind("Written by meshio++", 0) != 0 &&
-                title.rfind("Created by meshio++", 0) != 0) {
+            if (!title.empty() && !title.starts_with("Written by meshio++") &&
+                !title.starts_with("Created by meshio++")) {
                 detail::set_field_string(mesh, "title", title);
             }
         }
@@ -1674,7 +1679,7 @@ std::vector<ExoWriteSet> exo_write_sets(const M& rMesh, RegionKind Kind,
         regions.push_back(&region);
     }
     std::sort(regions.begin(), regions.end(),
-              [](const Region* a, const Region* b) { return a->Key() < b->Key(); });
+              [](const Region* pA, const Region* pB) { return pA->Key() < pB->Key(); });
     const auto bases = detail::block_bases(rMesh);
     std::int64_t next_id = 1;
     std::vector<ExoWriteSet> sets;
@@ -1718,7 +1723,7 @@ void exo_put_sets(int Ncid, int StringDim, const std::vector<ExoWriteSet>& rSets
     if (rSets.empty())
         return;
     const std::string prefix = Sides ? "ss" : "ns";
-    int dim, prop, names, status;
+    int dim = 0, prop = 0, names = 0, status = 0;
     check(nc_def_dim(Ncid, Sides ? "num_side_sets" : "num_node_sets", rSets.size(), &dim),
           "set count", true);
     check(nc_def_var(Ncid, (prefix + "_prop1").c_str(), NC_INT64, 1, &dim, &prop), "set ids", true);
@@ -1738,7 +1743,7 @@ void exo_put_sets(int Ncid, int StringDim, const std::vector<ExoWriteSet>& rSets
         if (!set.mName.empty())
             check(nc_put_vara_text(Ncid, names, start, count, set.mName.data()), "set name", true);
         const auto suffix = std::to_string(i + 1);
-        int entry_dim, var;
+        int entry_dim = 0, var = 0;
         const std::string entry_name = (Sides ? "num_side_ss" : "num_nod_ns") + suffix;
         check(nc_def_dim(Ncid, entry_name.c_str(), set.mEntities.size(), &entry_dim), "set size",
               true);
@@ -1774,7 +1779,7 @@ void exo_write_number_map(int Ncid, const M& rMesh, int NodeDim, int ElemDim) {
         for (const std::int64_t v : rIds)
             fits = fits && v >= std::numeric_limits<std::int32_t>::min() &&
                    v <= std::numeric_limits<std::int32_t>::max();
-        int var;
+        int var = 0;
         check(nc_def_var(Ncid, pVar, fits ? NC_INT : NC_INT64, 1, &Dim, &var), pVar, true);
         if (rIds.empty())
             return;
@@ -1986,7 +1991,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
     for (const auto* sets : {&node_sets, &side_sets})
         for (const auto& set : *sets)
             string_size = std::max(string_size, set.mName.size() + 1);
-    int ncid;
+    int ncid = 0;
     check(nc_create(rPath.c_str(), NC_CLOBBER | NC_NETCDF4, &ncid), "create", true);
     struct Closer {
         int mId;
@@ -2036,7 +2041,8 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
     for (const auto cb : rMesh.CellRange())
         total_elems += cb.NumCells();
 
-    int d_nodes, d_dim, d_elem, d_blk, d_str, d_line, d_four, d_time;
+    int d_nodes = 0, d_dim = 0, d_elem = 0, d_blk = 0, d_str = 0, d_line = 0, d_four = 0,
+        d_time = 0;
     check(nc_def_dim(ncid, "num_nodes", npts, &d_nodes), "def num_nodes", true);
     check(nc_def_dim(ncid, "num_dim", pdim, &d_dim), "def num_dim", true);
     check(nc_def_dim(ncid, "num_elem", total_elems, &d_elem), "def num_elem", true);
@@ -2054,7 +2060,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
     // A genuine multi-step writer is a separate object with its own lifecycle,
     // the shape `XdmfTimeSeriesWriter` already has; that remains a follow-up.
     {
-        int var;
+        int var = 0;
         check(nc_def_var(ncid, "time_whole", DoubleTime ? NC_DOUBLE : NC_FLOAT, 1, &d_time, &var),
               "def time_whole", true);
         std::size_t start = 0, count = 1;
@@ -2076,7 +2082,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
     // coor_names
     {
         int dims[2] = {d_dim, d_str};
-        int var;
+        int var = 0;
         check(nc_def_var(ncid, "coor_names", NC_CHAR, 2, dims, &var), "coor_names", true);
         const char* names = "XYZ";
         for (std::size_t c = 0; c < pdim && c < 3; ++c) {
@@ -2088,7 +2094,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
     // coord (num_dim, num_nodes) = points^T
     {
         int dims[2] = {d_dim, d_nodes};
-        int var;
+        int var = 0;
         check(nc_def_var(ncid, "coord", nc_type_of(points.Dtype()), 2, dims, &var), "def coord",
               true);
         if (has_values(points, var)) {
@@ -2105,7 +2111,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
 
     // eb_prop1
     {
-        int var;
+        int var = 0;
         check(nc_def_var(ncid, "eb_prop1", NC_INT, 1, &d_blk, &var), "eb_prop1", true);
         std::vector<int> ids(rMesh.NumCellBlocks());
         for (std::size_t k = 0; k < ids.size(); ++k)
@@ -2125,7 +2131,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                                      [](const std::string& s) { return !s.empty(); });
         if (any) {
             int dims[2] = {d_blk, d_str};
-            int var;
+            int var = 0;
             check(nc_def_var(ncid, "eb_names", NC_CHAR, 2, dims, &var), "def eb_names", true);
             for (std::size_t k = 0; k < block_names.size(); ++k) {
                 if (block_names[k].empty())
@@ -2144,20 +2150,20 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
     std::vector<std::pair<std::size_t, std::vector<std::vector<std::int64_t>>>> face_blocks;
     for (std::size_t k = 0; k < rMesh.NumCellBlocks(); ++k) {
         const auto cb = rMesh.Cells(k);
-        if (cb.IsPolyhedron() || cb.IsRagged() || cb.Type().rfind("polygon", 0) == 0 ||
-            cb.Type().rfind("polyhedron", 0) == 0) {
+        if (cb.IsPolyhedron() || cb.IsRagged() || cb.Type().starts_with("polygon") ||
+            cb.Type().starts_with("polyhedron")) {
             // NSIDED (`connect` holding every element's nodes, `ebepecnt` the count of each) or
             // NFACED (`facconn` holding every element's face ids, `ebepecnt` the count of each;
             // the faces go to a face block of their own, one row per face).
             const std::size_t number = k + 1;
             const std::size_t ne = cb.NumCells();
-            int d_el;
+            int d_el = 0;
             check(nc_def_dim(ncid, ("num_el_in_blk" + std::to_string(number)).c_str(), ne, &d_el),
                   "blk dim", true);
             block_elem_dims[k] = d_el;
             std::vector<std::int32_t> counts(ne);
             std::vector<std::int32_t> ids;
-            if (cb.IsPolyhedron() || cb.Type().rfind("polyhedron", 0) == 0) {
+            if (cb.IsPolyhedron() || cb.Type().starts_with("polyhedron")) {
                 std::size_t first = 0;
                 for (const auto& fb : face_blocks)
                     first += fb.second.size();
@@ -2170,11 +2176,11 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                         ids.push_back(static_cast<std::int32_t>(first + faces.size()));
                     }
                 }
-                int d_fac;
+                int d_fac = 0;
                 check(nc_def_dim(ncid, ("num_fac_per_el" + std::to_string(number)).c_str(),
                                  ids.size(), &d_fac),
                       "blk dim", true);
-                int var;
+                int var = 0;
                 check(nc_def_var(ncid, ("facconn" + std::to_string(number)).c_str(), NC_INT, 1,
                                  &d_fac, &var),
                       "def facconn", true);
@@ -2196,11 +2202,11 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                             static_cast<std::int32_t>(csr ? cb.Row(r)[q] : (*rect)[r * width + q]) +
                             1);
                 }
-                int d_nod;
+                int d_nod = 0;
                 check(nc_def_dim(ncid, ("num_nod_per_el" + std::to_string(number)).c_str(),
                                  ids.size(), &d_nod),
                       "blk dim", true);
-                int var;
+                int var = 0;
                 check(nc_def_var(ncid, ("connect" + std::to_string(number)).c_str(), NC_INT, 1,
                                  &d_nod, &var),
                       "def connect", true);
@@ -2208,7 +2214,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                 if (!ids.empty())
                     check(nc_put_var_int(ncid, var, ids.data()), "connect", true);
             }
-            int count_var;
+            int count_var = 0;
             check(nc_def_var(ncid, ("ebepecnt" + std::to_string(number)).c_str(), NC_INT, 1, &d_el,
                              &count_var),
                   "def ebepecnt", true);
@@ -2222,12 +2228,12 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
         const NDArray& conn = cb.Conn();
         std::string dim1 = "num_el_in_blk" + std::to_string(k + 1);
         std::string dim2 = "num_nod_per_el" + std::to_string(k + 1);
-        int d1, d2;
+        int d1 = 0, d2 = 0;
         check(nc_def_dim(ncid, dim1.c_str(), cb.NumCells(), &d1), "blk dim", true);
         check(nc_def_dim(ncid, dim2.c_str(), detail::cols(conn), &d2), "blk dim", true);
         block_elem_dims[k] = d1;
         int dims[2] = {d1, d2};
-        int var;
+        int var = 0;
         std::string vname = "connect" + std::to_string(k + 1);
         check(nc_def_var(ncid, vname.c_str(), nc_type_of(conn.Dtype()), 2, dims, &var),
               "def connect", true);
@@ -2258,7 +2264,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                     nodes.push_back(static_cast<std::int32_t>(v) + 1);
             }
             const std::string suffix = std::to_string(j + 1);
-            int d_fa, d_nod, var, count_var;
+            int d_fa = 0, d_nod = 0, var = 0, count_var = 0;
             check(nc_def_dim(ncid, ("num_fa_in_blk" + suffix).c_str(), faces.size(), &d_fa),
                   "face dim", true);
             check(nc_def_dim(ncid, ("num_nod_per_fa" + suffix).c_str(), nodes.size(), &d_nod),
@@ -2283,7 +2289,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
         const std::string prefix(kExodusAttributePrefix);
         std::vector<std::string> att_names;
         for (const auto& name : rMesh.CellDataNames())
-            if (name.rfind(prefix, 0) == 0)
+            if (name.starts_with(prefix))
                 att_names.push_back(name);
 
         for (std::size_t k = 0; k < rMesh.NumCellBlocks() && !att_names.empty(); ++k) {
@@ -2319,13 +2325,13 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
 
             std::string dim_el = "num_el_in_blk" + std::to_string(k + 1);
             std::string dim_att = "num_att_in_blk" + std::to_string(k + 1);
-            int d_el, d_att;
+            int d_el = 0, d_att = 0;
             check(nc_inq_dimid(ncid, dim_el.c_str(), &d_el), "num_el_in_blk", true);
             check(nc_def_dim(ncid, dim_att.c_str(), names.size(), &d_att), "def num_att_in_blk",
                   true);
 
             int dims[2] = {d_el, d_att};
-            int var;
+            int var = 0;
             std::string vname = "attrib" + std::to_string(k + 1);
             check(nc_def_var(ncid, vname.c_str(), NC_DOUBLE, 2, dims, &var), "def attrib", true);
             NDArray flat(DType::Float64, {n, names.size()});
@@ -2338,7 +2344,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                 check(nc_put_var(ncid, var, flat.Data()), "attrib", true);
 
             int name_dims[2] = {d_att, d_str};
-            int name_var;
+            int name_var = 0;
             std::string nname = "attrib_name" + std::to_string(k + 1);
             check(nc_def_var(ncid, nname.c_str(), NC_CHAR, 2, name_dims, &name_var),
                   "def attrib_name", true);
@@ -2364,13 +2370,13 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
         const std::string prefix(kExodusAttributePrefix);
         std::vector<std::string> var_names;
         for (const auto& name : rMesh.CellDataNames())
-            if (EmitStep && name.rfind(prefix, 0) != 0 && name != detail::kGlobalCellId)
+            if (EmitStep && !name.starts_with(prefix) && name != detail::kGlobalCellId)
                 var_names.push_back(name);
 
         if (!var_names.empty()) {
-            int d_nev;
+            int d_nev = 0;
             check(nc_def_dim(ncid, "num_elem_var", var_names.size(), &d_nev), "num_elem_var", true);
-            int name_var;
+            int name_var = 0;
             {
                 int dims[2] = {d_nev, d_str};
                 check(nc_def_var(ncid, "name_elem_var", NC_CHAR, 2, dims, &name_var),
@@ -2382,7 +2388,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
             // the variable to be present, so it is written rather than assumed.
             {
                 int dims[2] = {d_blk, d_nev};
-                int tab;
+                int tab = 0;
                 check(nc_def_var(ncid, "elem_var_tab", NC_INT, 2, dims, &tab), "def elem_var_tab",
                       true);
                 std::vector<int> ones(rMesh.NumCellBlocks() * var_names.size(), 1);
@@ -2420,11 +2426,11 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                     for (std::size_t i = 1; i < data.Shape().size(); ++i) {
                         std::string dn = "dim_elem_var" + std::to_string(j) + "_" +
                                          std::to_string(k) + "_" + std::to_string(i);
-                        int di;
+                        int di = 0;
                         check(nc_def_dim(ncid, dn.c_str(), data.Shape()[i], &di), "cd dim", true);
                         dims.push_back(di);
                     }
-                    int var;
+                    int var = 0;
                     std::string vname =
                         "vals_elem_var" + std::to_string(j + 1) + "eb" + std::to_string(k + 1);
                     check(nc_def_var(ncid, vname.c_str(), nc_type_of(data.Dtype()),
@@ -2453,9 +2459,9 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
         if (name != detail::kGlobalNodeId)
             nodal_names.push_back(name);
     if (EmitStep && !nodal_names.empty()) {
-        int d_nnv;
+        int d_nnv = 0;
         check(nc_def_dim(ncid, "num_nod_var", nodal_names.size(), &d_nnv), "num_nod_var", true);
-        int name_var;
+        int name_var = 0;
         {
             int dims[2] = {d_nnv, d_str};
             check(nc_def_var(ncid, "name_nod_var", NC_CHAR, 2, dims, &name_var), "name_nod_var",
@@ -2475,11 +2481,11 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
             std::vector<int> dims = {d_time};
             for (std::size_t i = 0; i < data.Shape().size(); ++i) {
                 std::string dn = "dim_nod_var" + std::to_string(k) + std::to_string(i);
-                int di;
+                int di = 0;
                 check(nc_def_dim(ncid, dn.c_str(), data.Shape()[i], &di), "pd dim", true);
                 dims.push_back(di);
             }
-            int var;
+            int var = 0;
             std::string vname = "vals_nod_var" + std::to_string(k + 1);
             check(nc_def_var(ncid, vname.c_str(), nc_type_of(data.Dtype()),
                              static_cast<int>(dims.size()), dims.data(), &var),
@@ -2506,16 +2512,16 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
         static const std::string kGlobalPrefix = "exodus:global:";
         std::vector<std::pair<std::string, double>> globals;
         for (const auto& name : rMesh.FieldDataNames())
-            if (name.rfind(kGlobalPrefix, 0) == 0 && name.size() > kGlobalPrefix.size()) {
+            if (name.starts_with(kGlobalPrefix) && name.size() > kGlobalPrefix.size()) {
                 const NDArray& gv = rMesh.FieldData(name);
                 if (gv.Size() == 1)
                     globals.emplace_back(name.substr(kGlobalPrefix.size()),
                                          detail::read_double(gv, 0));
             }
         if (!globals.empty()) {
-            int d_ngv;
+            int d_ngv = 0;
             check(nc_def_dim(ncid, "num_glo_var", globals.size(), &d_ngv), "num_glo_var", true);
-            int name_var, vals_var;
+            int name_var = 0, vals_var = 0;
             int ndims[2] = {d_ngv, d_str};
             check(nc_def_var(ncid, "name_glo_var", NC_CHAR, 2, ndims, &name_var), "name_glo_var",
                   true);
@@ -2547,13 +2553,13 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
             const std::string prefix = "exodus:" + label + ":";
             const auto& sets = sides ? side_sets : node_sets;
             struct Entry {
-                std::size_t mSet;
+                std::size_t mSet{};
                 std::string mVar;
                 std::vector<double> mValues;
             };
             std::vector<Entry> entries;
             for (const auto& name : rMesh.FieldDataNames()) {
-                if (name.rfind(prefix, 0) != 0)
+                if (!name.starts_with(prefix))
                     continue;
                 const std::string rest = name.substr(prefix.size());
                 const std::size_t colon = rest.rfind(':');
@@ -2585,7 +2591,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                 if (std::find(var_names.begin(), var_names.end(), e.mVar) == var_names.end())
                     var_names.push_back(e.mVar);
             std::sort(var_names.begin(), var_names.end());
-            int d_nv, name_var;
+            int d_nv = 0, name_var = 0;
             check(nc_def_dim(ncid, ("num_" + label + "_var").c_str(), var_names.size(), &d_nv),
                   "set var dim", true);
             const int ndims[2] = {d_nv, d_str};
@@ -2606,7 +2612,7 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
                     1;
                 const std::string dim_name =
                     std::string(sides ? "num_side_ss" : "num_nod_ns") + std::to_string(e.mSet + 1);
-                int d_entry, var;
+                int d_entry = 0, var = 0;
                 check(nc_inq_dimid(ncid, dim_name.c_str(), &d_entry), "set dim", true);
                 const int vdims[2] = {d_time, d_entry};
                 const std::string vname = "vals_" + label + "_var" + std::to_string(v) +
@@ -2729,7 +2735,7 @@ std::vector<ExoSeriesField> exo_series_fields(const Mesh& rMesh) {
     }
     j = 0;
     for (const auto& name : rMesh.CellDataNames()) {
-        if (name.rfind(kExodusAttributePrefix, 0) == 0 || name == detail::kGlobalCellId)
+        if (name.starts_with(kExodusAttributePrefix) || name == detail::kGlobalCellId)
             continue;
         ++j;
         if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
@@ -2805,7 +2811,7 @@ void ExodusTimeSeriesWriter::WritePointsCells(const Mesh& rMesh) {
         throw WriteError("Exodus: write_points_cells requires a new, open series");
     auto geometry =
         detail::clone_mesh(rMesh, [](DataLocation location, const std::string& name, std::string&) {
-            return location == DataLocation::Cell && name.rfind(kExodusAttributePrefix, 0) == 0;
+            return location == DataLocation::Cell && name.starts_with(kExodusAttributePrefix);
         });
     exo_write_file(mImpl->mPath, geometry, false, true);
     mImpl->mNumPoints = rMesh.NumPoints();
@@ -2860,7 +2866,7 @@ void ExodusTimeSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
     for (const auto& field : mImpl->mFields) {
         const auto& data =
             field.mPoint ? rMesh.PointData(field.mName) : rMesh.CellData(field.mName, field.mBlock);
-        int var;
+        int var = 0;
         check(nc_inq_varid(mImpl->mNcid, field.mVariable.c_str(), &var), "series field", true);
         std::vector<std::size_t> start(data.Shape().size() + 1, 0), count{1};
         start[0] = step;
@@ -2869,7 +2875,7 @@ void ExodusTimeSeriesWriter::WriteData(double Time, const Mesh& rMesh) {
             check(nc_put_vara(mImpl->mNcid, var, start.data(), count.data(), data.Data()),
                   "series field", true);
     }
-    int time_var;
+    int time_var = 0;
     check(nc_inq_varid(mImpl->mNcid, "time_whole", &time_var), "series time", true);
     check(nc_put_var1_double(mImpl->mNcid, time_var, &step, &Time), "series time", true);
     ++mImpl->mNumSteps;

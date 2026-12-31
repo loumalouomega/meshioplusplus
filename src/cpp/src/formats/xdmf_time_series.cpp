@@ -261,8 +261,10 @@ XdmfTimeSeriesWriter::~XdmfTimeSeriesWriter() {
         try {
             log::error("XDMF time series: could not finalize '{}': {}", mImpl->mPath, e.what());
         } catch (...) {
+            // Ignored: a destructor must not throw, and the log just did.
         }
     } catch (...) {
+        // Ignored: a destructor must not throw.
     }
     mImpl.reset();
 }
@@ -276,7 +278,15 @@ XdmfTimeSeriesWriter& XdmfTimeSeriesWriter::operator=(XdmfTimeSeriesWriter&& rOt
             try {
                 Finalize();
             } catch (const std::exception& e) {
-                log::error("XDMF time series: could not finalize '{}': {}", mImpl->mPath, e.what());
+                // Guarded as in the destructor: this must not throw either.
+                try {
+                    log::error("XDMF time series: could not finalize '{}': {}", mImpl->mPath,
+                               e.what());
+                } catch (...) {
+                    // Ignored: the log just threw.
+                }
+            } catch (...) {
+                // Ignored: this must not throw.
             }
         }
         mImpl = std::move(rOther.mImpl);
@@ -384,7 +394,7 @@ void XdmfTimeSeriesWriter::WriteData(double Time, const std::vector<NamedArray>&
     pugi::xml_node grid = mImpl->BeginStep(Time);
 
     const auto emit = [&](const std::vector<NamedArray>& rArrays, std::size_t entities,
-                          const char* p_center, const char* p_what) {
+                          const char* pCenter, const char* pWhat) {
         for (const NamedArray& r_a : rArrays) {
             const std::size_t nc = r_a.mNumComponents ? r_a.mNumComponents : 1;
             // `rows` is `entities` in every normal case. It differs only when
@@ -398,7 +408,7 @@ void XdmfTimeSeriesWriter::WriteData(double Time, const std::vector<NamedArray>&
             if (mImpl->mCountsKnown) {
                 const std::size_t want = entities * nc;
                 if (r_a.mValues.size() != want)
-                    throw WriteError("XDMF time series: " + std::string(p_what) + " array '" +
+                    throw WriteError("XDMF time series: " + std::string(pWhat) + " array '" +
                                      r_a.mName + "' holds " + std::to_string(r_a.mValues.size()) +
                                      " values, expected " + std::to_string(want) + " (" +
                                      std::to_string(entities) + " x " + std::to_string(nc) + ")");
@@ -415,7 +425,7 @@ void XdmfTimeSeriesWriter::WriteData(double Time, const std::vector<NamedArray>&
                 std::memcpy(arr.Data(), r_a.mValues.data(), r_a.mValues.size() * sizeof(double));
             // Through the same helper as the Mesh path, so the attribute type,
             // dtype mapping and DataItem shape cannot drift between the two.
-            xts_add_attribute(grid, *mImpl->mStore, r_a.mName, p_center, arr);
+            xts_add_attribute(grid, *mImpl->mStore, r_a.mName, pCenter, arr);
         }
     };
     emit(rPointData, mImpl->mNumPoints, "Node", "point");

@@ -121,7 +121,7 @@ std::string plain_message(std::string Text) {
     for (const char* prefix : {"meshio++: render: ", "meshio++: tui: ", "meshio++: session: ",
                                "meshio++: "}) {
         const std::string p = prefix;
-        if (Text.rfind(p, 0) == 0) {
+        if (Text.starts_with(p)) {
             Text.erase(0, p.size());
             break;
         }
@@ -189,7 +189,7 @@ std::string scene_key(const RenderOptions& rOptions) {
 std::string cutaway_key(const RenderOptions& rOptions) {
     std::string key;
     for (const std::string& token : RenderFlags::FromOptions(rOptions).Tokens())
-        if (token_name(token).rfind("cutaway", 0) == 0)
+        if (token_name(token).starts_with("cutaway"))
             key += token + "\n";
     return key;
 }
@@ -346,8 +346,8 @@ bool TuiSession::LoadStep(std::size_t Index) {
         return false;
     try {
         mOwnedA = mpSeries->Load(Index);
-    } catch (const std::exception& rErr) {
-        mMessage = "step " + std::to_string(Index + 1) + ": " + plain_message(rErr.what());
+    } catch (const std::exception& r_err) {
+        mMessage = "step " + std::to_string(Index + 1) + ": " + plain_message(r_err.what());
         return false;
     }
     mpMeshA = &mOwnedA;
@@ -932,6 +932,7 @@ std::string TuiSession::Execute(const std::string& rLine) {
                 if (v.size() != 1 || !v[0].has_value())
                     throw std::invalid_argument(
                         "usage: :step N (1-based) | next | prev | first | last");
+                // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above
                 target = std::clamp(static_cast<long long>(*v[0]) - 1, 0LL, count - 1);
             }
             if (target != static_cast<long long>(mStep))
@@ -1032,8 +1033,8 @@ std::string TuiSession::Execute(const std::string& rLine) {
         }
         ApplyFlags(flags);
         return "";
-    } catch (const std::exception& rErr) {
-        return plain_message(rErr.what());
+    } catch (const std::exception& r_err) {
+        return plain_message(r_err.what());
     }
 }
 
@@ -1052,9 +1053,9 @@ void TuiSession::Draw(TuiIo& rIo, const TerminalSize& rSize, bool Full) {
         rIo.Write(at_row(rows) + "\x1b[7m" + fit_columns(" preparing...", cols) + "\x1b[0m");
         try {
             PrepareScenes();
-        } catch (const std::exception& rErr) {
+        } catch (const std::exception& r_err) {
             RollBackPreparation();
-            mMessage = plain_message(rErr.what());
+            mMessage = plain_message(r_err.what());
         }
     }
     if (cols < 8 || rows < 4) {
@@ -1105,8 +1106,8 @@ void TuiSession::Draw(TuiIo& rIo, const TerminalSize& rSize, bool Full) {
                     plain.mNotes = false;
                     graphics = encode_text(pane.mFrame, plain);
                 }
-            } catch (const std::exception& rErr) {
-                mMessage = plain_message(rErr.what());
+            } catch (const std::exception& r_err) {
+                mMessage = plain_message(r_err.what());
                 failed = true;
                 break;
             }
@@ -1142,13 +1143,13 @@ void TuiSession::Draw(TuiIo& rIo, const TerminalSize& rSize, bool Full) {
                                    static_cast<std::size_t>(grid.mRows),
                                TextCell{});
             for (int r = 0; r < grid.mRows; ++r) {
-                for (std::size_t k = 0; k < mPanes.size(); ++k) {
-                    const TextGrid& g = mPanes[k].mGrid;
+                for (const auto& pane : mPanes) {
+                    const TextGrid& g = pane.mGrid;
                     if (g.mRows != grid.mRows)
                         continue;
                     for (int c = 0; c < g.mCols; ++c)
                         grid.mCells[static_cast<std::size_t>(r) * static_cast<std::size_t>(cols) +
-                                    static_cast<std::size_t>(mPanes[k].mColOffset + c)] =
+                                    static_cast<std::size_t>(pane.mColOffset + c)] =
                             g.mCells[static_cast<std::size_t>(r) *
                                          static_cast<std::size_t>(g.mCols) +
                                      static_cast<std::size_t>(c)];
@@ -1359,8 +1360,8 @@ TuiReport TuiSession::Run(TuiIo& rIo) {
     if (!mOptions.mSessionPath.empty()) {
         try {
             SaveSession(mOptions.mSessionPath);
-        } catch (const std::exception& rErr) {
-            mReport.mError = plain_message(rErr.what());
+        } catch (const std::exception& r_err) {
+            mReport.mError = plain_message(r_err.what());
         }
     }
     return mReport;
@@ -1382,9 +1383,9 @@ TuiReport run_on_terminal(const Mesh& rMesh, TuiOptions Options) {
         TerminalIo io(terminal);
         report = session.Run(io);
         terminal.Leave();
-    } catch (const std::exception& rErr) {
+    } catch (const std::exception& r_err) {
         report.mExit = 1;
-        report.mError = rErr.what();
+        report.mError = r_err.what();
     }
     return report;
 }

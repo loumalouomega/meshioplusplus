@@ -17,6 +17,7 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -25,6 +26,7 @@
 #include <initializer_list>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -48,7 +50,7 @@ namespace meshioplusplus {
 
 namespace {
 
-constexpr double kPrimPi = 3.14159265358979323846;
+constexpr double kPrimPi = std::numbers::pi;
 
 // Marks a node whose azimuth is meaningless (a pole, a disk centre): a mid-edge
 // node on an edge to it takes the other end's azimuth.
@@ -328,7 +330,7 @@ void prim_position(const PrimSoup& rSoup, std::size_t Node, double* pOut) {
                 pOut[2] = p[0] == 0.0 ? cz + h + r : cz - h - r;
                 break;
             }
-            double rho, z;
+            double rho = NAN, z = NAN;
             if (p[0] <= kPrimPi / 2.0) {
                 rho = r * std::sin(p[0]);
                 z = h + r * std::cos(p[0]);
@@ -670,8 +672,8 @@ std::vector<std::pair<std::size_t, std::vector<std::size_t>>> prim_centres(CellT
 void prim_complete(PrimSoup& rSoup) {
     std::map<std::vector<std::int64_t>, std::int64_t> ids;
     for (PrimBlock& blk : rSoup.mBlocks) {
-        CellType full;
-        std::size_t width;
+        CellType full{};
+        std::size_t width = 0;
         switch (blk.mType) {
             case CellType::Quad8:
                 full = CellType::Quad9;
@@ -726,8 +728,8 @@ void prim_complete(PrimSoup& rSoup) {
 void prim_lagrange(const char* pShape, PrimSoup& rSoup, int Order) {
     std::map<std::vector<std::int64_t>, std::int64_t> ids;
     for (PrimBlock& blk : rSoup.mBlocks) {
-        lagrange::Shape shape;
-        CellType out;
+        lagrange::Shape shape{};
+        CellType out{};
         switch (blk.mType) {
             case CellType::Line:
                 shape = lagrange::Shape::Line;
@@ -1303,7 +1305,7 @@ Mesh icosa_sphere(double Radius, std::int64_t Subdivisions, const std::array<dou
     prim_check_budget(shape, cells, MaxCells);
 
     PrimSoup soup = prim_soup(PrimMap::Unit, Radius, rCenter);
-    const double t = (1.0 + std::sqrt(5.0)) / 2.0;
+    const double t = std::numbers::phi;
     const double len = std::sqrt(1.0 + t * t);
     const double one = 1.0 / len, tau = t / len;
     const double verts[12][3] = {{-one, tau, 0}, {one, tau, 0}, {-one, -tau, 0}, {one, -tau, 0},
@@ -1703,7 +1705,7 @@ Mesh honeycomb(const std::array<std::int64_t, 2>& rDims, double Edge,
     std::vector<std::int64_t> flat;
     flat.reserve(static_cast<std::size_t>(nx * ny) * 6);
     std::vector<std::int64_t> offsets{0};
-    const double dx = (std::sqrt(3.0) * Edge) / 2.0, dy = Edge / 2.0;
+    const double dx = (std::numbers::sqrt3 * Edge) / 2.0, dy = Edge / 2.0;
     static const std::int64_t kCorner[6][2] = {{0, -2}, {1, -1}, {1, 1}, {0, 2}, {-1, 1}, {-1, -1}};
     for (std::int64_t j = 0; j < ny; ++j)
         for (std::int64_t i = 0; i < nx; ++i) {
@@ -1890,7 +1892,7 @@ Mesh reference_cells(const std::vector<std::string>& rTypes, bool Pairs) {
     std::vector<std::array<double, 3>> points;
     struct Block {
         std::string mName;
-        std::size_t mWidth;
+        std::size_t mWidth{};
         std::vector<std::int64_t> mConn;
         bool mPoly = false;
     };
@@ -2144,6 +2146,7 @@ Mesh prim_seeded_sphere(const char* pShape, const double (&rVerts)[NV][3],
 
 Mesh tetra_sphere(double Radius, std::int64_t Subdivisions, const std::array<double, 3>& rCenter,
                   int Order, std::int64_t MaxCells, bool Complete) {
+    // NOLINTNEXTLINE(modernize-use-std-numbers): std::numbers::inv_sqrt3 is one ulp off
     const double a = 1.0 / std::sqrt(3.0);
     const double verts[4][3] = {{a, a, a}, {a, -a, -a}, {-a, a, -a}, {-a, -a, a}};
     static const std::int64_t kFaces[4][3] = {{0, 1, 2}, {0, 2, 3}, {0, 3, 1}, {1, 3, 2}};
@@ -2310,7 +2313,7 @@ Mesh geo_sphere(double Radius, std::int64_t N, const std::array<double, 3>& rCen
     prim_check_budget(shape, prim_mul(20, prim_mul(N, N)), MaxCells);
 
     PrimSoup soup = prim_soup(PrimMap::Project, Radius, rCenter);
-    const double t = (1.0 + std::sqrt(5.0)) / 2.0;
+    const double t = std::numbers::phi;
     const double len = std::sqrt(1.0 + t * t);
     const double one = 1.0 / len, tau = t / len;
     const double verts[12][3] = {{-one, tau, 0}, {one, tau, 0}, {-one, -tau, 0}, {one, -tau, 0},
@@ -2469,7 +2472,7 @@ Mesh moebius(double Radius, double Width, std::int64_t Nu, std::int64_t Nv, std:
     for (std::int64_t i = 0; i < Nu; ++i)
         for (std::int64_t j = 0; j < Nv; ++j) {
             const std::int64_t a = i * p + j, d = a + 1;
-            std::int64_t b, c;
+            std::int64_t b = 0, c = 0;
             if (i + 1 < Nu) {
                 b = (i + 1) * p + j;
                 c = b + 1;
@@ -2630,7 +2633,7 @@ Mesh capsule(double Radius, double Height, std::int64_t Ntheta, std::int64_t Nz,
     const double side = (2.0 * soup.mHalf) / Radius;
     soup.AddNode(0.0, 0.0, 0.0, kPrimDegenerate);
     for (std::int64_t r = 1; r <= rings; ++r) {
-        double t;
+        double t = NAN;
         if (r <= Ncap)
             t = (kPrimPi * static_cast<double>(r)) / static_cast<double>(2 * Ncap);
         else if (r < Ncap + Nz)
@@ -2657,6 +2660,7 @@ Mesh platonic(const std::string& rName, double Radius, const std::array<double, 
               std::int64_t MaxCells) {
     constexpr const char* shape = "platonic";
     prim_check_positive(shape, "radius", Radius);
+    // NOLINTNEXTLINE(modernize-use-std-numbers): std::numbers::inv_sqrt3 is one ulp off
     const double a = 1.0 / std::sqrt(3.0);
     std::vector<std::array<double, 3>> verts;
     std::vector<std::vector<std::int64_t>> faces;
@@ -2675,7 +2679,7 @@ Mesh platonic(const std::string& rName, double Radius, const std::array<double, 
         faces = {{0, 2, 4}, {0, 3, 5}, {0, 4, 3}, {0, 5, 2},
                  {1, 2, 5}, {1, 3, 4}, {1, 4, 2}, {1, 5, 3}};
     } else if (rName == "dodecahedron") {
-        const double phi = (1.0 + std::sqrt(5.0)) / 2.0;
+        const double phi = std::numbers::phi;
         const double ip = 1.0 / phi;
         for (int z = -1; z <= 1; z += 2)
             for (int y = -1; y <= 1; y += 2)
@@ -2694,7 +2698,7 @@ Mesh platonic(const std::string& rName, double Radius, const std::array<double, 
                  {1, 18, 19, 5, 14}, {2, 13, 15, 3, 10}, {2, 16, 17, 6, 13}, {3, 15, 7, 19, 18},
                  {4, 9, 11, 6, 17},  {4, 12, 14, 5, 9},  {5, 19, 7, 11, 9},  {6, 11, 7, 15, 13}};
     } else if (rName == "icosahedron") {
-        const double t = (1.0 + std::sqrt(5.0)) / 2.0;
+        const double t = std::numbers::phi;
         const double len = std::sqrt(1.0 + t * t);
         const double one = 1.0 / len, tau = t / len;
         verts = {{-one, tau, 0}, {one, tau, 0}, {-one, -tau, 0}, {one, -tau, 0},

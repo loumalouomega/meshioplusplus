@@ -112,13 +112,13 @@ bool vtm_collect_datasets(const pugi::xml_node& rNode, const std::string& rPrefi
 
 // One piece, resolved from its `<DataSet>` element: the path to read (relative
 // to the index file's own directory) and the name to give it.
-struct vtm_piece_ref {
+struct VtmPieceRef {
     fs::path mPath;
     std::string mName;
 };
 
-std::vector<vtm_piece_ref> vtm_parse_index(const std::string& rPath, pugi::xml_document& rDoc,
-                                           std::vector<std::string>* pEmptyGroups = nullptr) {
+std::vector<VtmPieceRef> vtm_parse_index(const std::string& rPath, pugi::xml_document& rDoc,
+                                         std::vector<std::string>* pEmptyGroups = nullptr) {
     const pugi::xml_parse_result parsed = rDoc.load_file(rPath.c_str());
     if (!parsed)
         throw ReadError("Could not parse .vtm XML: " + rPath + ": " + parsed.description());
@@ -139,13 +139,13 @@ std::vector<vtm_piece_ref> vtm_parse_index(const std::string& rPath, pugi::xml_d
         *pEmptyGroups = std::move(empty_groups);
 
     const fs::path base = fs::path(rPath).parent_path();
-    std::vector<vtm_piece_ref> pieces;
+    std::vector<VtmPieceRef> pieces;
     pieces.reserve(datasets.size());
     for (const auto& [prefix, ds] : datasets) {
         const std::string file = ds.attribute("file").as_string("");
         if (file.empty())
             throw ReadError("<DataSet> is missing its 'file' attribute: " + rPath);
-        vtm_piece_ref ref;
+        VtmPieceRef ref;
         ref.mPath = base.empty() ? fs::path(file) : base / file;
         std::string leaf = ds.attribute("name").as_string("");
         if (leaf.empty())
@@ -313,7 +313,7 @@ void write_vtm(const std::string& rPath, const Mesh& rMesh, bool binary, bool zl
 Mesh read_vtm(const std::string& rPath, const ReadOptions& rOpts) {
     pugi::xml_document doc;
     std::vector<std::string> empty_groups;
-    const std::vector<vtm_piece_ref> refs = vtm_parse_index(rPath, doc, &empty_groups);
+    const std::vector<VtmPieceRef> refs = vtm_parse_index(rPath, doc, &empty_groups);
     if (refs.empty()) {
         Mesh empty;
         empty.AssignPoints(NDArray::Uninit(DType::Float64, {0, 3}));
@@ -324,7 +324,7 @@ Mesh read_vtm(const std::string& rPath, const ReadOptions& rOpts) {
 
     std::vector<Mesh> pieces;
     pieces.reserve(refs.size());
-    for (const vtm_piece_ref& ref : refs) {
+    for (const VtmPieceRef& ref : refs) {
         const std::string ext = ref.mPath.extension().string();
         if (ext == ".vtu")
             pieces.push_back(read_vtu(ref.mPath.string(), rOpts));
@@ -356,7 +356,7 @@ Mesh read_vtm(const std::string& rPath, const ReadOptions& rOpts) {
 
 MeshMetadata read_vtm_metadata(const std::string& rPath, const ReadOptions& rOpts) {
     pugi::xml_document doc;
-    const std::vector<vtm_piece_ref> refs = vtm_parse_index(rPath, doc);
+    const std::vector<VtmPieceRef> refs = vtm_parse_index(rPath, doc);
 
     MeshMetadata meta;
     meta.mFormat = "vtm";
@@ -372,7 +372,7 @@ MeshMetadata read_vtm_metadata(const std::string& rPath, const ReadOptions& rOpt
                 rInto.push_back(n);
     };
 
-    for (const vtm_piece_ref& ref : refs) {
+    for (const VtmPieceRef& ref : refs) {
         const std::string ext = ref.mPath.extension().string();
         const MeshMetadata pm = (ext == ".vtp") ? read_vtp_metadata(ref.mPath.string(), rOpts)
                                                  : read_vtu_metadata(ref.mPath.string(), rOpts);

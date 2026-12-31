@@ -16,6 +16,7 @@
 //
 //
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -376,18 +377,18 @@ private:
     }
 
     static std::int32_t BinaryReadInt32(const char* pAt) {
-        std::int32_t v;
+        std::int32_t v = 0;
         std::memcpy(&v, pAt, sizeof(v));
         return v;
     }
 
     static double BinaryReadReal(const char* pAt, std::size_t RealBytes) {
         if (RealBytes == 8) {
-            double v;
+            double v = NAN;
             std::memcpy(&v, pAt, sizeof(v));
             return v;
         }
-        float v;
+        float v = NAN;
         std::memcpy(&v, pAt, sizeof(v));
         return v;
     }
@@ -910,7 +911,7 @@ void frd_put_i32(std::string& rOut, std::int64_t Value, const char* pWhat) {
 
 /// Appends @p Value as eight little-endian bytes (the binary layout's coordinates).
 void frd_put_f64(std::string& rOut, double Value) {
-    std::uint64_t word;
+    std::uint64_t word = 0;
     std::memcpy(&word, &Value, sizeof(word));
     for (int k = 0; k < 8; ++k)
         rOut += static_cast<char>((word >> (8 * k)) & 0xFFu);
@@ -923,7 +924,7 @@ void frd_put_f32(std::string& rOut, double Value) {
         throw WriteError("CalculiX FRD: " + std::to_string(Value) +
                          " does not fit a single-precision binary field");
     const float single = static_cast<float>(Value);
-    std::uint32_t word;
+    std::uint32_t word = 0;
     std::memcpy(&word, &single, sizeof(word));
     for (int k = 0; k < 4; ++k)
         rOut += static_cast<char>((word >> (8 * k)) & 0xFFu);
@@ -1009,9 +1010,9 @@ using detail::frd_writer::FrdWritePlan;
 
 FrdWritePlan frd_plan(const Mesh& rMesh, const FrdWriteOptions& rOpts) {
     // The binary layout holds int32 ids, as many as the long ASCII form.
-    const bool LongIds = rOpts.mLongIds || rOpts.mBinary;
+    const bool long_ids = rOpts.mLongIds || rOpts.mBinary;
     FrdWritePlan plan;
-    plan.mLong = LongIds;
+    plan.mLong = long_ids;
     plan.mBinary = rOpts.mBinary;
     plan.mNpts = rMesh.NumPoints();
     const std::size_t dim = rMesh.PointDim();
@@ -1084,10 +1085,10 @@ FrdWritePlan frd_plan(const Mesh& rMesh, const FrdWriteOptions& rOpts) {
         plan.mNumCells += n;
         plan.mBlocks.push_back(std::move(block));
     }
-    const std::int64_t limit = LongIds ? 2147483647 : frd_max_small;
+    const std::int64_t limit = long_ids ? 2147483647 : frd_max_small;
     if (static_cast<std::int64_t>(std::max(plan.mNpts, plan.mNumCells)) > limit)
         throw WriteError(std::string("CalculiX FRD: too many nodes or elements for the ") +
-                         (LongIds ? "long" : "short") + " format");
+                         (long_ids ? "long" : "short") + " format");
     for (const std::string& t : dropped) {
         log::warn("CalculiX FRD has no '{}' element; those cells are dropped", t);
         detail::provenance_note("cells-dropped", "CalculiX FRD has no '" + t + "' element");
@@ -1473,6 +1474,7 @@ void FrdSeriesWriter::Finalize() {
     if (mpImpl->mSteps == 0)
         throw WriteError("CalculiX FRD series: no step was written to " + mpImpl->mPath);
     mpImpl->mClosed = true;
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): the first step made it
     mpImpl->mOut << frd_terminator(*mpImpl->mPlan);
     mpImpl->mOut.close();
     if (!mpImpl->mOut)

@@ -338,7 +338,7 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
     // interior, squared edge length) -- see the header doc comment.
     using DvHeapEntry =
         std::tuple<int, double, std::int64_t, std::int64_t, std::uint32_t, std::uint32_t>;
-    std::priority_queue<DvHeapEntry, std::vector<DvHeapEntry>, std::greater<DvHeapEntry>> heap;
+    std::priority_queue<DvHeapEntry, std::vector<DvHeapEntry>, std::greater<>> heap;
 
     auto dv_score = [&](std::int64_t a, std::int64_t b) -> std::pair<int, double> {
         if (touches_boundary[static_cast<std::size_t>(a)] ||
@@ -371,7 +371,7 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
                 continue;
             if (!std::isfinite(seed_score[e]))
                 continue;
-            heap.push({seed_regime[e], seed_score[e], a, b, 0, 0});
+            heap.emplace(seed_regime[e], seed_score[e], a, b, 0, 0);
         }
     }
 
@@ -623,8 +623,8 @@ DecimateVolumeResult decimate_volume(const Mesh& rMesh, const DecimateVolumeOpti
             const auto rs = dv_score(lo, hi);
             if (!std::isfinite(rs.second))
                 continue;
-            heap.push({rs.first, rs.second, lo, hi, version[static_cast<std::size_t>(lo)],
-                       version[static_cast<std::size_t>(hi)]});
+            heap.emplace(rs.first, rs.second, lo, hi, version[static_cast<std::size_t>(lo)],
+                         version[static_cast<std::size_t>(hi)]);
         }
     }
 

@@ -63,7 +63,7 @@ SurfaceFem build_surface_fem(const Mesh& rMesh, const std::string& rOp) {
             throw std::invalid_argument(rOp + ": '" + type +
                                         "' cells make a volume; take its surface with "
                                         "extract_surface first");
-        } else if (d == 2 || type.rfind("polygon", 0) == 0) {
+        } else if (d == 2 || type.starts_with("polygon")) {
             throw std::invalid_argument(
                 rOp + ": '" + type +
                 "' cells are not linear triangles; triangulate them with "

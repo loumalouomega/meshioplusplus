@@ -211,14 +211,14 @@ struct XpltView {
     bool mSwap = false;
 
     std::uint32_t U32(std::size_t Pos) const {
-        std::uint32_t v;
+        std::uint32_t v = 0;
         std::memcpy(&v, mData.data() + Pos, 4);
         return mSwap ? detail::bswap32(v) : v;
     }
     std::int32_t I32(std::size_t Pos) const { return static_cast<std::int32_t>(U32(Pos)); }
     float F32(std::size_t Pos) const {
         const std::uint32_t u = U32(Pos);
-        float f;
+        float f = NAN;
         std::memcpy(&f, &u, 4);
         return f;
     }
@@ -319,7 +319,7 @@ struct XpltFile {
         const std::string_view data = mSource.View();
         if (data.size() < 4)
             xplt_fail("file too short");
-        std::uint32_t magic;
+        std::uint32_t magic = 0;
         std::memcpy(&magic, data.data(), 4);
         mRaw.mData = data;
         if (magic == kXpltMagic)
@@ -416,7 +416,8 @@ struct XpltFile {
         if (mVersion < 0x0030 || mVersion > 0x00FF) {
             char buf[16];
             // An integer printed as hex: no text from the file reaches the message.
-            std::snprintf(buf, sizeof(buf), "0x%04x", mVersion);  // NOSONAR(cppsecurity:S5145)
+            (void)std::snprintf(buf, sizeof(buf), "0x%04x",
+                                mVersion);  // NOSONAR(cppsecurity:S5145)
             xplt_fail(std::string("plot file version ") + buf +
                       " is not supported (FEBio 3 and 4 write 0x0030 and later)");
         }
@@ -795,7 +796,7 @@ Mesh read_xplt(const std::string& rPath, const ReadOptions& rOptions) {
             if (!type || nodes.size() != nn)
                 continue;
             if (!by_type.count(type))
-                order.push_back(type);
+                order.emplace_back(type);
             by_type[type].push_back(f);
         }
         std::vector<std::int64_t> cells(surf.mFacets.size(), -1);
@@ -829,7 +830,7 @@ Mesh read_xplt(const std::string& rPath, const ReadOptions& rOptions) {
             if (!type || nodes.size() != nn)
                 continue;
             if (!by_type.count(type))
-                order.push_back(type);
+                order.emplace_back(type);
             by_type[type].push_back(f);
         }
         std::vector<std::int64_t> cells(edge.mFacets.size(), -1);
@@ -1202,7 +1203,7 @@ void xw_u32(std::string& rOut, std::uint32_t V) {
 
 void xw_f32(std::string& rOut, double V) {
     const float f = static_cast<float>(V);
-    std::uint32_t u;
+    std::uint32_t u = 0;
     std::memcpy(&u, &f, 4);
     xw_u32(rOut, u);
 }
@@ -1451,7 +1452,7 @@ public:
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
             const auto cb = rMesh.Cells(b);
             const std::size_t count = cb.NumCells();
-            const std::string type = cb.Type();
+            const std::string& type = cb.Type();
             const bool is_surface = xw_surface_nodes(type) > 0;
             const std::int64_t carrier =
                 is_surface ? xw_marker(rMesh, "xplt:surface", b, count)
@@ -1797,7 +1798,7 @@ private:
             const detail::Int64View entries(reg.mEntries);
             std::size_t dropped = 0;
             for (std::size_t e = 0; e + 1 < reg.mEntries.Size(); e += 2) {
-                CellType type;
+                CellType type{};
                 std::vector<std::int64_t> nodes;
                 if (!detail::facet_nodes(rMesh, entries.Data()[e], entries.Data()[e + 1], type,
                                          nodes)) {
@@ -1867,9 +1868,10 @@ private:
                 mVars[1].push_back({name, w});
         }
         for (const std::string& name : rMesh.CellDataNames()) {
-            if (name.rfind("xplt:", 0) == 0)
+            if (name.starts_with("xplt:"))
                 continue;
             std::vector<std::size_t> domain_blocks;
+            domain_blocks.reserve(mBlocks.size());
             for (const XwBlock& blk : mBlocks)
                 domain_blocks.push_back(blk.mIndex);
             // A variable with a value on a domain is a domain variable; otherwise
@@ -1920,7 +1922,7 @@ private:
                 log::warn("FEBio .xplt: cell data '{}' is not written", name);
         }
         for (const std::string& name : rMesh.FieldDataNames()) {
-            if (name == kSequenceTimeKey || name.rfind("xplt:", 0) == 0)
+            if (name == kSequenceTimeKey || name.starts_with("xplt:"))
                 continue;
             const NDArray& a = rMesh.FieldData(name);
             if (a.Size() > 0)

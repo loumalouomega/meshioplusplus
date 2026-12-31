@@ -30,6 +30,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -228,11 +229,11 @@ std::size_t rnd_corner_count(const std::string& rType, CellType Type) {
         default:
             break;
     }
-    if (rType.rfind("line", 0) == 0)
+    if (rType.starts_with("line"))
         return 2;
-    if (rType.rfind("triangle", 0) == 0)
+    if (rType.starts_with("triangle"))
         return 3;
-    if (rType.rfind("quad", 0) == 0)
+    if (rType.starts_with("quad"))
         return 4;
     return 0;
 }
@@ -299,8 +300,8 @@ RndGeometry rnd_gather(const Mesh& rMesh, Mesh& rSkin, bool& rHasSkin) {
             rSkin = detail::surface_extract(rMesh, /*forceFaceMode=*/true, /*linearize=*/true,
                                             /*recordParentIds=*/true, "render");
             rHasSkin = true;
-        } catch (const std::invalid_argument& rErr) {
-            log::warn("render: no boundary skin drawn ({})", rErr.what());
+        } catch (const std::invalid_argument& r_err) {
+            log::warn("render: no boundary skin drawn ({})", r_err.what());
         }
     }
     if (rHasSkin) {
@@ -473,14 +474,14 @@ void rnd_prepare_source(const RenderOptions& rOpt, const Mesh& rMesh, Mesh& rWor
         try {
             options.location = DataLocation::Point;
             rWork = data_calc(rMesh, rOpt.mExpr, options);
-        } catch (const std::invalid_argument& rAsPoint) {
+        } catch (const std::invalid_argument& r_as_point) {
             try {
                 options.location = DataLocation::Cell;
                 rWork = data_calc(rMesh, rOpt.mExpr, options);
-            } catch (const std::invalid_argument& rAsCell) {
+            } catch (const std::invalid_argument& r_as_cell) {
                 throw std::invalid_argument(std::string(kRndPrefix) + "expression '" + rOpt.mExpr +
-                                            "' failed as point data (" + rAsPoint.what() +
-                                            ") and as cell data (" + rAsCell.what() + ")");
+                                            "' failed as point data (" + r_as_point.what() +
+                                            ") and as cell data (" + r_as_cell.what() + ")");
             }
         }
         rpSrc = &rWork;
@@ -875,9 +876,9 @@ struct RndExtra {
 /// One arrow of the vector layer: its barbs depend on the camera, so only the
 /// shaft is fixed.
 struct RndArrow {
-    double mP[3];
-    double mTip[3];
-    double mDir[3];
+    double mP[3]{};
+    double mTip[3]{};
+    double mDir[3]{};
     double mLen = 0.0;
 };
 
@@ -936,8 +937,8 @@ struct RndPrepared {
             try {
                 mCapInput = std::make_shared<const detail::MarchingInput>(
                     detail::marching_prepare(*mCapMesh));
-            } catch (const std::exception& rErr) {
-                log::warn("render: the cut-away is not capped ({})", rErr.what());
+            } catch (const std::exception& r_err) {
+                log::warn("render: the cut-away is not capped ({})", r_err.what());
             }
         });
         return mCapInput.get();
@@ -1006,7 +1007,7 @@ struct RndPlane {
 std::vector<RndPlane> rnd_planes(const std::vector<RenderCutaway>& rCutaways) {
     std::vector<RndPlane> out;
     for (const RenderCutaway& cut : rCutaways) {
-        RndPlane plane;
+        RndPlane plane{};
         const double len = std::sqrt(cut.mNormal[0] * cut.mNormal[0] +
                                      cut.mNormal[1] * cut.mNormal[1] +
                                      cut.mNormal[2] * cut.mNormal[2]);
@@ -1046,7 +1047,7 @@ void rnd_clip_polygon(const RndPlane& rPlane, std::vector<RndClipCorner>& rPoly)
             out.push_back(a);
         if ((da >= 0.0) != (db >= 0.0)) {
             const double t = da / (da - db);
-            RndClipCorner q;
+            RndClipCorner q{};
             q.mId = -1;
             for (std::size_t k = 0; k < 3; ++k) {
                 q.mX[k] = a.mX[k] + t * (b.mX[k] - a.mX[k]);
@@ -1152,11 +1153,11 @@ RenderOptions rnd_themed(const RenderOptions& rIn) {
 }
 
 std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOptions& rOptIn) {
-    const RenderOptions rOpt = rnd_themed(rOptIn);
-    rnd_validate(rOpt);
+    const RenderOptions r_opt = rnd_themed(rOptIn);
+    rnd_validate(r_opt);
     double azimuth = 0.0;
     double elevation = 0.0;
-    detail::render_view_angles(rOpt, azimuth, elevation);  // rejects an unknown view
+    detail::render_view_angles(r_opt, azimuth, elevation);  // rejects an unknown view
 
     // The array that is coloured: an input array, or one derived from it.
     Mesh work;
@@ -1164,11 +1165,11 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
     std::string color_by;
     std::string label;
     std::optional<int> component;
-    rnd_prepare_source(rOpt, rMesh, work, p_src, color_by, label, component);
+    rnd_prepare_source(r_opt, rMesh, work, p_src, color_by, label, component);
     const Mesh& src = *p_src;
-    if (rOpt.mCategorical && color_by.empty())
+    if (r_opt.mCategorical && color_by.empty())
         throw std::invalid_argument(std::string(kRndPrefix) + "categorical needs color_by");
-    if ((rOpt.mIsolines > 0 || !rOpt.mIsoLevels.empty()) && color_by.empty())
+    if ((r_opt.mIsolines > 0 || !r_opt.mIsoLevels.empty()) && color_by.empty())
         throw std::invalid_argument(std::string(kRndPrefix) +
                                     "isolines need color_by (a point array)");
 
@@ -1197,12 +1198,12 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
     // A warp moves the points before anything is measured from them; the
     // undeformed positions are kept for the outline.
     std::vector<double> xyz_undeformed;
-    if (!rOpt.mWarp.empty()) {
+    if (!r_opt.mWarp.empty()) {
         xyz_undeformed = g.mXyz;
         const std::vector<double> disp =
-            rnd_vertex_array(src, p_skin, num_source_points, rOpt.mWarp, 3, "warp");
+            rnd_vertex_array(src, p_skin, num_source_points, r_opt.mWarp, 3, "warp");
         for (std::size_t i = 0; i < g.mXyz.size(); ++i)
-            g.mXyz[i] += rOpt.mWarpScale * disp[i];
+            g.mXyz[i] += r_opt.mWarpScale * disp[i];
     }
 
     // What a cut-away caps: the volume cells (polyhedra aside), copied at the
@@ -1278,9 +1279,9 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
 
     // --- Values -----------------------------------------------------------
     RndColoring coloring;
-    coloring.mNan = rOpt.mNanColor;
-    coloring.mScale = rOpt.mScale;
-    coloring.mThreshold = rOpt.mScaleThreshold;
+    coloring.mNan = r_opt.mNanColor;
+    coloring.mScale = r_opt.mScale;
+    coloring.mThreshold = r_opt.mScaleThreshold;
     std::vector<double> f_values(num_faces, 0.0);
     std::vector<double> l_values(g.mLines.mIds.size(), 0.0);
     std::vector<double> p_values(g.mPoints.mIds.size(), 0.0);
@@ -1288,19 +1289,19 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
     std::vector<std::string> keys;
     bool continuous = false;
     bool categorical = false;
-    const bool diag_flag = rOpt.mDiagnostic == RenderDiagnostic::Inverted ||
-                           rOpt.mDiagnostic == RenderDiagnostic::Degenerate;
+    const bool diag_flag = r_opt.mDiagnostic == RenderDiagnostic::Inverted ||
+                           r_opt.mDiagnostic == RenderDiagnostic::Degenerate;
     detail::ColorSpec spec;
     spec.mColorBy = color_by;
     spec.mComponent = component;
-    spec.mCmap = rOpt.mCmap;
+    spec.mCmap = r_opt.mCmap;
 
     // The first Cell region that holds each input cell.
     std::vector<std::int32_t> cell_region;
     std::vector<std::string> region_names;
     std::vector<std::size_t> region_counts;
 
-    if (rOpt.mColorRegions) {
+    if (r_opt.mColorRegions) {
         std::size_t total_cells = 0;
         for (const auto cb : src.CellRange())
             total_cells += cb.NumCells();
@@ -1346,7 +1347,7 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
                            std::to_string(region_counts[r]) + " cells)");
         }
     } else if (!color_by.empty()) {
-        coloring.mpTable = detail::colormap_table(rOpt.mCmap);
+        coloring.mpTable = detail::colormap_table(r_opt.mCmap);
         const bool is_point = src.HasPointData(color_by);
         if (!is_point && !src.HasCellData(color_by))
             (void)detail::resolve_face_colors(spec, src, src, {});  // throws the shared message
@@ -1361,17 +1362,17 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
             for (std::vector<double>* p_list : {&f_values, &l_values, &p_values, &cap_values})
                 for (double& v : *p_list)
                     v = std::isfinite(v) && v > 0.5 ? 1.0 : 0.0;
-            coloring.mPalette = {rOpt.mFillColor, {220, 40, 40, 255}};
+            coloring.mPalette = {r_opt.mFillColor, {220, 40, 40, 255}};
             coloring.mFacesOnly = true;
             std::size_t flagged = 0;
             for (double v : f_values)
                 flagged += v > 0.5 ? 1 : 0;
-            keys.push_back(std::string(rOpt.mDiagnostic == RenderDiagnostic::Inverted
+            keys.push_back(std::string(r_opt.mDiagnostic == RenderDiagnostic::Inverted
                                            ? "inverted"
                                            : "degenerate") +
                            ": " + std::to_string(flagged) + " drawn faces in red");
             categorical = true;
-        } else if (rOpt.mCategorical) {
+        } else if (r_opt.mCategorical) {
             std::vector<double> distinct;
             for (const std::vector<double>* p_list : {&f_values, &l_values, &p_values})
                 for (double v : *p_list)
@@ -1406,13 +1407,13 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
                                std::to_string(counts[i]) + " drawn faces)");
             }
             if (coloring.mPalette.empty())
-                coloring.mPalette.push_back(rOpt.mFillColor);
+                coloring.mPalette.push_back(r_opt.mFillColor);
             categorical = true;
         } else {
             continuous = true;
         }
-    } else if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength) {
-        coloring.mpTable = detail::colormap_table(rOpt.mCmap);
+    } else if (r_opt.mDiagnostic == RenderDiagnostic::EdgeLength) {
+        coloring.mpTable = detail::colormap_table(r_opt.mCmap);
         label = "edge length";
         for (std::size_t f = 0; f < num_faces; ++f) {
             const std::int64_t lo = f_start[f];
@@ -1444,31 +1445,31 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
         std::vector<double> finite;
         for (const std::vector<double>* p_list : {&f_values, &l_values, &p_values})
             for (double v : *p_list)
-                if (std::isfinite(v) && (rOpt.mScale != RenderScale::Log || v > 0.0))
+                if (std::isfinite(v) && (r_opt.mScale != RenderScale::Log || v > 0.0))
                     finite.push_back(v);
         double lo = 0.0;
         double hi = 0.0;
         if (!finite.empty()) {
-            if (rOpt.mClipLow.has_value() || rOpt.mClipHigh.has_value()) {
+            if (r_opt.mClipLow.has_value() || r_opt.mClipHigh.has_value()) {
                 std::vector<double> sorted = finite;
-                lo = detail::render_percentile(sorted, rOpt.mClipLow.value_or(0.0));
-                hi = detail::render_percentile(sorted, rOpt.mClipHigh.value_or(100.0));
+                lo = detail::render_percentile(sorted, r_opt.mClipLow.value_or(0.0));
+                hi = detail::render_percentile(sorted, r_opt.mClipHigh.value_or(100.0));
             } else {
                 const auto mm = std::minmax_element(finite.begin(), finite.end());
                 lo = *mm.first;
                 hi = *mm.second;
             }
         }
-        if (rOpt.mSymmetric) {
+        if (r_opt.mSymmetric) {
             const double m = std::max(std::fabs(lo), std::fabs(hi));
             lo = -m;
             hi = m;
         }
-        coloring.mVMin = rOpt.mVMin.value_or(lo);
-        coloring.mVMax = rOpt.mVMax.value_or(hi);
+        coloring.mVMin = r_opt.mVMin.value_or(lo);
+        coloring.mVMax = r_opt.mVMax.value_or(hi);
         if (coloring.mVMin > coloring.mVMax)
             throw std::invalid_argument(std::string(kRndPrefix) + "vmin must not exceed vmax");
-        if (rOpt.mScale == RenderScale::Log && !(coloring.mVMin > 0.0) && !finite.empty())
+        if (r_opt.mScale == RenderScale::Log && !(coloring.mVMin > 0.0) && !finite.empty())
             throw std::invalid_argument(std::string(kRndPrefix) +
                                         "a log scale needs a positive range, not " +
                                         rnd_num(coloring.mVMin) + " .. " + rnd_num(coloring.mVMax));
@@ -1480,7 +1481,7 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
     std::vector<double> xyz = std::move(g.mXyz);
     std::vector<std::int64_t> s_nodes = f_nodes;
     std::vector<double> v_normal;
-    bool smooth = rOpt.mShading == RenderShading::Smooth && num_faces > 0;
+    bool smooth = r_opt.mShading == RenderShading::Smooth && num_faces > 0;
     if (smooth) {
         try {
             Mesh poly;
@@ -1492,7 +1493,7 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
                                  std::vector<std::int64_t>(f_start));
             NormalsOptions normals_options;
             normals_options.mSplit = true;
-            normals_options.mSplitAngle = rOpt.mSplitAngle;
+            normals_options.mSplitAngle = r_opt.mSplitAngle;
             const NormalsResult result = compute_normals(poly, normals_options);
             const Mesh& m = result.mMesh;
             std::vector<double> split_xyz;
@@ -1508,8 +1509,8 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
             for (std::size_t i = 0; i < normals.Size(); ++i)
                 v_normal[i] = detail::read_double(normals, i);
             xyz = std::move(split_xyz);
-        } catch (const std::exception& rErr) {
-            log::warn("render: smooth shading fell back to flat ({})", rErr.what());
+        } catch (const std::exception& r_err) {
+            log::warn("render: smooth shading fell back to flat ({})", r_err.what());
             smooth = false;
             s_nodes = f_nodes;
         }
@@ -1533,21 +1534,21 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
         extras.push_back({a, b, rColor});
     };
 
-    if (rOpt.mIsolines > 0 || !rOpt.mIsoLevels.empty()) {
+    if (r_opt.mIsolines > 0 || !r_opt.mIsoLevels.empty()) {
         if (!src.HasPointData(color_by))
             throw std::invalid_argument(
                 std::string(kRndPrefix) + "isolines need a point array, but '" + color_by +
                 "' is not point data (available: " + rnd_available(src) + ")");
         const std::vector<double> vv = rnd_vertex_scalar(spec, src, p_skin, num_source_points);
-        std::vector<double> levels = rOpt.mIsoLevels;
+        std::vector<double> levels = r_opt.mIsoLevels;
         if (levels.empty()) {
             if (!continuous)
                 throw std::invalid_argument(std::string(kRndPrefix) +
                                             "isolines need a continuous range to divide");
-            for (std::int32_t k = 1; k <= rOpt.mIsolines; ++k)
+            for (std::int32_t k = 1; k <= r_opt.mIsolines; ++k)
                 levels.push_back(coloring.mVMin + (coloring.mVMax - coloring.mVMin) *
                                                       static_cast<double>(k) /
-                                                      static_cast<double>(rOpt.mIsolines + 1));
+                                                      static_cast<double>(r_opt.mIsolines + 1));
         }
         std::vector<std::array<int, 3>> tris;
         for (std::size_t f = 0; f < num_faces; ++f) {
@@ -1566,44 +1567,44 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
                 for (double level : levels) {
                     double seg[6];
                     if (detail::render_triangle_contour(corner, value, level, seg))
-                        add_segment(seg, seg + 3, rOpt.mIsoColor);
+                        add_segment(seg, seg + 3, r_opt.mIsoColor);
                 }
             }
         }
         keys.push_back("isolines: " + std::to_string(levels.size()) + " levels (" +
-                       rnd_hex(rOpt.mIsoColor) + ")");
+                       rnd_hex(r_opt.mIsoColor) + ")");
     }
 
-    if (!rOpt.mStreamlines.empty()) {
+    if (!r_opt.mStreamlines.empty()) {
         const std::vector<double> vec =
-            rnd_vertex_array(src, p_skin, num_source_points, rOpt.mStreamlines, 3, "streamline");
+            rnd_vertex_array(src, p_skin, num_source_points, r_opt.mStreamlines, 3, "streamline");
         detail::StreamlineOptions stream;
-        stream.mSeeds = static_cast<std::size_t>(rOpt.mStreamSeeds);
-        stream.mLength = rOpt.mStreamLength;
+        stream.mSeeds = static_cast<std::size_t>(r_opt.mStreamSeeds);
+        stream.mLength = r_opt.mStreamLength;
         detail::Streamlines lines;
         try {
             lines = detail::trace_streamlines(src, xyz.data(), vec.data(), stream);
-        } catch (const std::invalid_argument& rErr) {
-            throw std::invalid_argument(std::string(kRndPrefix) + rErr.what());
+        } catch (const std::invalid_argument& r_err) {
+            throw std::invalid_argument(std::string(kRndPrefix) + r_err.what());
         }
         for (std::size_t l = 0; l < lines.NumLines(); ++l)
             for (std::size_t k = lines.mStart[l]; k + 1 < lines.mStart[l + 1]; ++k)
-                add_segment(&lines.mXyz[3 * k], &lines.mXyz[3 * (k + 1)], rOpt.mStreamColor);
-        keys.push_back("streamlines: " + rOpt.mStreamlines + ", " +
-                       std::to_string(lines.NumLines()) + " lines (" + rnd_hex(rOpt.mStreamColor) +
+                add_segment(&lines.mXyz[3 * k], &lines.mXyz[3 * (k + 1)], r_opt.mStreamColor);
+        keys.push_back("streamlines: " + r_opt.mStreamlines + ", " +
+                       std::to_string(lines.NumLines()) + " lines (" + rnd_hex(r_opt.mStreamColor) +
                        ")");
     }
 
     const std::size_t extras_before_arrows = extras.size();
     std::vector<RndArrow> arrows;
-    if (!rOpt.mVectors.empty() && num_faces > 0) {
+    if (!r_opt.mVectors.empty() && num_faces > 0) {
         const std::vector<double> vec =
-            rnd_vertex_array(src, p_skin, num_source_points, rOpt.mVectors, 3, "vector");
+            rnd_vertex_array(src, p_skin, num_source_points, r_opt.mVectors, 3, "vector");
         std::vector<std::int64_t> ids(f_nodes);
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
         const std::size_t want =
-            std::min<std::size_t>(ids.size(), static_cast<std::size_t>(rOpt.mVectorCount));
+            std::min<std::size_t>(ids.size(), static_cast<std::size_t>(r_opt.mVectorCount));
         std::vector<std::int64_t> picked;
         for (std::size_t k = 0; k < want; ++k)
             picked.push_back(ids[static_cast<std::size_t>((static_cast<double>(k) + 0.5) *
@@ -1636,7 +1637,7 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
             if (!(mag > 0.0) || !std::isfinite(mag) || !(max_mag > 0.0))
                 continue;
             const double len =
-                rOpt.mVectorLength > 0.0 ? rOpt.mVectorLength : 0.06 * diag * mag / max_mag;
+                r_opt.mVectorLength > 0.0 ? r_opt.mVectorLength : 0.06 * diag * mag / max_mag;
             const double dir[3] = {a[0] / mag, a[1] / mag, a[2] / mag};
             const double* p = &xyz[3 * static_cast<std::size_t>(v)];
             const double tip[3] = {p[0] + dir[0] * len, p[1] + dir[1] * len, p[2] + dir[2] * len};
@@ -1649,31 +1650,31 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
             arrow.mLen = len;
             arrows.push_back(arrow);
         }
-        keys.push_back("vectors: " + rOpt.mVectors + ", " + std::to_string(picked.size()) +
+        keys.push_back("vectors: " + r_opt.mVectors + ", " + std::to_string(picked.size()) +
                        " arrows, longest " + rnd_num(max_mag));
     }
 
-    if (!rOpt.mWarp.empty() && rOpt.mWarpOutline && num_faces > 0) {
+    if (!r_opt.mWarp.empty() && r_opt.mWarpOutline && num_faces > 0) {
         std::vector<double> n0(3 * num_faces, 0.0);
         for (std::size_t f = 0; f < num_faces; ++f)
             detail::ring_unit_normal(xyz_undeformed.data(), f_nodes.data() + f_start[f],
                                      static_cast<std::size_t>(f_start[f + 1] - f_start[f]),
                                      &n0[3 * f]);
         for (const detail::CreaseEdge& e :
-             detail::crease_edges(f_start, f_nodes, n0, rOpt.mFeatureAngle))
+             detail::crease_edges(f_start, f_nodes, n0, r_opt.mFeatureAngle))
             if (e.IsCrease() || e.IsBoundary())
                 add_segment(&xyz_undeformed[3 * static_cast<std::size_t>(e.mLo)],
                             &xyz_undeformed[3 * static_cast<std::size_t>(e.mHi)],
-                            rOpt.mOutlineColor);
-        keys.push_back("warp: " + rOpt.mWarp + " x " + rnd_num(rOpt.mWarpScale) +
-                       ", undeformed outline in " + rnd_hex(rOpt.mOutlineColor));
-    } else if (!rOpt.mWarp.empty()) {
-        keys.push_back("warp: " + rOpt.mWarp + " x " + rnd_num(rOpt.mWarpScale));
+                            r_opt.mOutlineColor);
+        keys.push_back("warp: " + r_opt.mWarp + " x " + rnd_num(r_opt.mWarpScale) +
+                       ", undeformed outline in " + rnd_hex(r_opt.mOutlineColor));
+    } else if (!r_opt.mWarp.empty()) {
+        keys.push_back("warp: " + r_opt.mWarp + " x " + rnd_num(r_opt.mWarpScale));
     }
 
     // Edge overlays that depend on the geometry alone.
     std::vector<detail::RasterLine> edge_lines;
-    if (rOpt.mEdges == RenderEdges::All) {
+    if (r_opt.mEdges == RenderEdges::All) {
         std::vector<std::pair<std::int64_t, std::int64_t>> edges;
         edges.reserve(f_nodes.size());
         for (std::size_t f = 0; f < num_faces; ++f) {
@@ -1689,15 +1690,15 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
         parallel_sort(edges.begin(), edges.end());
         edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
         for (const auto& e : edges)
-            edge_lines.push_back({e.first, e.second, rOpt.mEdgeColor, -1});
-    } else if (rOpt.mEdges == RenderEdges::Feature && num_faces > 0) {
+            edge_lines.push_back({e.first, e.second, r_opt.mEdgeColor, -1});
+    } else if (r_opt.mEdges == RenderEdges::Feature && num_faces > 0) {
         const std::vector<detail::CreaseEdge> edges =
-            detail::crease_edges(f_start, f_nodes, f_normal, rOpt.mFeatureAngle);
+            detail::crease_edges(f_start, f_nodes, f_normal, r_opt.mFeatureAngle);
         for (const detail::CreaseEdge& e : edges)
             if (e.IsCrease() || e.IsBoundary())
-                edge_lines.push_back({e.mLo, e.mHi, rOpt.mEdgeColor, -1});
+                edge_lines.push_back({e.mLo, e.mHi, r_opt.mEdgeColor, -1});
     }
-    if (rOpt.mDiagnostic == RenderDiagnostic::FreeEdges && num_faces > 0) {
+    if (r_opt.mDiagnostic == RenderDiagnostic::FreeEdges && num_faces > 0) {
         const RndColor open_color = {235, 140, 0, 255};
         const RndColor non_manifold_color = {220, 30, 30, 255};
         const RndColor inconsistent_color = {200, 0, 200, 255};
@@ -1721,13 +1722,12 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
             std::to_string(inconsistent) + " inconsistent " + rnd_hex(inconsistent_color));
     }
     bool defer_category_edges = false;
-    if (rOpt.mCategoryEdges) {
-        if (rOpt.mDiagnostic == RenderDiagnostic::Orientation)
+    if (r_opt.mCategoryEdges) {
+        if (r_opt.mDiagnostic == RenderDiagnostic::Orientation)
             defer_category_edges = true;  // its categories depend on the camera
         else
-            rnd_category_edge_lines(rOpt, categorical, f_start, f_nodes, f_values, edge_lines);
+            rnd_category_edge_lines(r_opt, categorical, f_start, f_nodes, f_values, edge_lines);
     }
-
 
     // The bounding sphere of what is drawn, for a fixed fit.
     const std::size_t nv = xyz.size() / 3;
@@ -1771,7 +1771,7 @@ std::shared_ptr<const RndPrepared> rnd_prepare(const Mesh& rMesh, const RenderOp
     }
     prep->mRadius = radius_b > 0.0 ? radius_b : 1.0;
 
-    prep->mOpt = rOpt;
+    prep->mOpt = r_opt;
     prep->mNumFaces = num_faces;
     prep->mFStart = std::move(f_start);
     prep->mFNodes = std::move(f_nodes);
@@ -1812,44 +1812,44 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                std::shared_ptr<const RndPrepared>* pReleasePrep = nullptr) {
     // The field, edge and colour options are the prepared ones; the camera and
     // the frame are the caller's.
-    RenderOptions rOpt = rPrep.mOpt;
-    rOpt.mWidth = rCamera.mWidth;
-    rOpt.mHeight = rCamera.mHeight;
-    rOpt.mPixelAspect = rCamera.mPixelAspect;
-    rOpt.mSupersample = rCamera.mSupersample;
-    rOpt.mAzimuth = rCamera.mAzimuth;
-    rOpt.mElevation = rCamera.mElevation;
-    rOpt.mRoll = rCamera.mRoll;
-    rOpt.mView = rCamera.mView;
-    rOpt.mProjection = rCamera.mProjection;
-    rOpt.mFovDeg = rCamera.mFovDeg;
-    rOpt.mZoom = rCamera.mZoom;
-    rOpt.mPanX = rCamera.mPanX;
-    rOpt.mPanY = rCamera.mPanY;
-    rOpt.mShading = rCamera.mShading;
-    rOpt.mTwoSided = rCamera.mTwoSided;
-    rOpt.mAmbient = rCamera.mAmbient;
-    rOpt.mLightDir = rCamera.mLightDir;
-    rOpt.mBackground = rCamera.mBackground;
-    rOpt.mPointRadius = rCamera.mPointRadius;
-    rOpt.mAxes = rCamera.mAxes;
-    rOpt.mScaleBar = rCamera.mScaleBar;
-    rOpt.mColorbar = rCamera.mColorbar;
-    rOpt.mCutaways = rCamera.mCutaways;
-    rOpt.mCutawayTint = rCamera.mCutawayTint;
-    rOpt.mTheme = rCamera.mTheme;
-    rOpt.mScanlines = rCamera.mScanlines;
-    rOpt.mBloom = rCamera.mBloom;
-    rOpt.mFringe = rCamera.mFringe;
-    rOpt.mGridFloor = rCamera.mGridFloor;
-    rOpt.mThemePhase = rCamera.mThemePhase;
-    rnd_validate(rOpt);
+    RenderOptions r_opt = rPrep.mOpt;
+    r_opt.mWidth = rCamera.mWidth;
+    r_opt.mHeight = rCamera.mHeight;
+    r_opt.mPixelAspect = rCamera.mPixelAspect;
+    r_opt.mSupersample = rCamera.mSupersample;
+    r_opt.mAzimuth = rCamera.mAzimuth;
+    r_opt.mElevation = rCamera.mElevation;
+    r_opt.mRoll = rCamera.mRoll;
+    r_opt.mView = rCamera.mView;
+    r_opt.mProjection = rCamera.mProjection;
+    r_opt.mFovDeg = rCamera.mFovDeg;
+    r_opt.mZoom = rCamera.mZoom;
+    r_opt.mPanX = rCamera.mPanX;
+    r_opt.mPanY = rCamera.mPanY;
+    r_opt.mShading = rCamera.mShading;
+    r_opt.mTwoSided = rCamera.mTwoSided;
+    r_opt.mAmbient = rCamera.mAmbient;
+    r_opt.mLightDir = rCamera.mLightDir;
+    r_opt.mBackground = rCamera.mBackground;
+    r_opt.mPointRadius = rCamera.mPointRadius;
+    r_opt.mAxes = rCamera.mAxes;
+    r_opt.mScaleBar = rCamera.mScaleBar;
+    r_opt.mColorbar = rCamera.mColorbar;
+    r_opt.mCutaways = rCamera.mCutaways;
+    r_opt.mCutawayTint = rCamera.mCutawayTint;
+    r_opt.mTheme = rCamera.mTheme;
+    r_opt.mScanlines = rCamera.mScanlines;
+    r_opt.mBloom = rCamera.mBloom;
+    r_opt.mFringe = rCamera.mFringe;
+    r_opt.mGridFloor = rCamera.mGridFloor;
+    r_opt.mThemePhase = rCamera.mThemePhase;
+    rnd_validate(r_opt);
     double azimuth = 0.0;
     double elevation = 0.0;
-    detail::render_view_angles(rOpt, azimuth, elevation);
-    const detail::CameraBasis cam = detail::camera_basis(azimuth, elevation, rOpt.mRoll);
+    detail::render_view_angles(r_opt, azimuth, elevation);
+    const detail::CameraBasis cam = detail::camera_basis(azimuth, elevation, r_opt.mRoll);
 
-    const bool smooth = rPrep.mSmooth && rOpt.mShading == RenderShading::Smooth;
+    const bool smooth = rPrep.mSmooth && r_opt.mShading == RenderShading::Smooth;
     const std::vector<double>& l_values = rPrep.mLValues;
     const std::vector<double>& p_values = rPrep.mPValues;
     const bool continuous = rPrep.mContinuous;
@@ -1858,7 +1858,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     const std::optional<int>& component = rPrep.mComponent;
     RndColoring coloring = rPrep.mColoring;
     std::vector<std::string> keys = rPrep.mKeys;
-    const bool orientation = rOpt.mDiagnostic == RenderDiagnostic::Orientation;
+    const bool orientation = r_opt.mDiagnostic == RenderDiagnostic::Orientation;
 
     // The extra layers: the prepared ones with the arrows between them, whose
     // barbs lie in the plane of the arrow and the line of sight.
@@ -1896,12 +1896,12 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         }
         for (double& c : perp)
             c /= pl;
-        add_segment(arrow.mP, arrow.mTip, rOpt.mVectorColor);
+        add_segment(arrow.mP, arrow.mTip, r_opt.mVectorColor);
         for (double sign : {1.0, -1.0}) {
             double barb[3];
             for (std::size_t c = 0; c < 3; ++c)
                 barb[c] = arrow.mTip[c] - 0.3 * len * (cos_barb * dir[c] - sign * sin_barb * perp[c]);
-            add_segment(arrow.mTip, barb, rOpt.mVectorColor);
+            add_segment(arrow.mTip, barb, r_opt.mVectorColor);
         }
     }
     for (std::size_t i = rPrep.mExtrasBeforeArrows; i < rPrep.mExtras.size(); ++i)
@@ -1910,7 +1910,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     // Cut-aways: clip the faces, lines and points against the planes. A face the
     // cut leaves whole keeps its vertices; one it crosses is replaced by the
     // polygon on the kept side, with the interpolated corners appended to xyz.
-    const std::vector<RndPlane> planes = rnd_planes(rOpt.mCutaways);
+    const std::vector<RndPlane> planes = rnd_planes(r_opt.mCutaways);
     const bool clip_on = !planes.empty();
     RndClipped clipped;
     std::vector<Extra> extras_unclipped;  // the framing is the whole model's, cut or not
@@ -1946,7 +1946,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             } else {
                 poly.clear();
                 for (std::int64_t k = 0; k < n; ++k) {
-                    RndClipCorner corner;
+                    RndClipCorner corner{};
                     const std::size_t v = static_cast<std::size_t>(ring[k]);
                     for (std::size_t c = 0; c < 3; ++c) {
                         corner.mX[c] = xyz[3 * v + c];
@@ -1987,14 +1987,14 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                 clipped.mFNodes.push_back(new_vertex(corner));
             clipped.mFStart.push_back(static_cast<std::int64_t>(clipped.mFNodes.size()));
             clipped.mFIds.push_back(Id);
-            for (std::size_t k = 0; k < 3; ++k)
-                clipped.mFNormal.push_back(-planes[Own].mN[k]);
+            for (const double x : planes[Own].mN)
+                clipped.mFNormal.push_back(-x);
             clipped.mFValues.push_back(Value);
             clipped.mCap.push_back(Fill ? 2 : 1);
             ++num_caps;
         };
         auto cap_corner = [&](const double* pX, const RndPlane& rPlane) {
-            RndClipCorner corner;
+            RndClipCorner corner{};
             for (std::size_t k = 0; k < 3; ++k) {
                 corner.mX[k] = pX[k];
                 corner.mN[k] = -rPlane.mN[k];
@@ -2068,7 +2068,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                     const double da = rnd_dist(plane, pa);
                     const double db = rnd_dist(plane, pb);
                     const double t = da / (da - db);
-                    std::array<double, 3> x;
+                    std::array<double, 3> x{};
                     for (std::size_t k = 0; k < 3; ++k)
                         x[k] = pa[k] + t * (pb[k] - pa[k]);
                     cut_points.push_back(x);
@@ -2108,8 +2108,8 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
                     }
                 }
                 bool closed = !cut_points.empty();
-                for (const std::vector<std::size_t>& rLink : links)
-                    closed = closed && rLink.size() == 2;
+                for (const std::vector<std::size_t>& r_link : links)
+                    closed = closed && r_link.size() == 2;
                 if (closed) {
                     // In-plane axes with e1 x e2 = -n, so the triangles face
                     // the removed side.
@@ -2197,7 +2197,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         }
         keys.push_back("cutaway: " + std::to_string(planes.size()) + " plane" +
                        (planes.size() == 1 ? "" : "s") + (num_caps > 0 ? ", capped" : "") +
-                       ", inside in " + rnd_hex(rOpt.mCutawayTint));
+                       ", inside in " + rnd_hex(r_opt.mCutawayTint));
     }
     const std::size_t num_faces = clip_on ? clipped.mNumFaces : rPrep.mNumFaces;
     const std::vector<std::int64_t>& f_start = clip_on ? clipped.mFStart : rPrep.mFStart;
@@ -2229,10 +2229,10 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         used[static_cast<std::size_t>(e.mB)] = 1;
     }
 
-    const bool perspective = rOpt.mProjection == RenderProjection::Perspective;
+    const bool perspective = r_opt.mProjection == RenderProjection::Perspective;
     double fit_distance = 0.0;
     std::array<double, 3> eye = {0.0, 0.0, 0.0};
-    const double focal = 1.0 / std::tan(rOpt.mFovDeg * 3.141592653589793 / 360.0);
+    const double focal = 1.0 / std::tan(r_opt.mFovDeg * std::numbers::pi / 360.0);
     if (perspective) {
         // Fit the bounding sphere of the drawn vertices into the field of view.
         std::array<double, 3> lo = {0.0, 0.0, 0.0};
@@ -2250,7 +2250,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             }
             seen = true;
         }
-        std::array<double, 3> centre;
+        std::array<double, 3> centre{};
         for (int k = 0; k < 3; ++k)
             centre[static_cast<std::size_t>(k)] =
                 0.5 * (lo[static_cast<std::size_t>(k)] + hi[static_cast<std::size_t>(k)]);
@@ -2268,7 +2268,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         }
         if (!(radius > 0.0))
             radius = 1.0;
-        const double distance = radius / std::sin(rOpt.mFovDeg * 3.141592653589793 / 360.0);
+        const double distance = radius / std::sin(r_opt.mFovDeg * std::numbers::pi / 360.0);
         fit_distance = distance;
         for (int k = 0; k < 3; ++k)
             eye[static_cast<std::size_t>(k)] = centre[static_cast<std::size_t>(k)] +
@@ -2370,11 +2370,11 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     }
 
     // Fit the drawn geometry to the frame (leaving room for a colour bar).
-    const int ss = rOpt.mSupersample;
-    const double width = static_cast<double>(rOpt.mWidth) * ss;
-    const double height = static_cast<double>(rOpt.mHeight) * ss;
-    const double aspect = rOpt.mPixelAspect;
-    const bool colorbar = rOpt.mColorbar && continuous;
+    const int ss = r_opt.mSupersample;
+    const double width = static_cast<double>(r_opt.mWidth) * ss;
+    const double height = static_cast<double>(r_opt.mHeight) * ss;
+    const double aspect = r_opt.mPixelAspect;
+    const bool colorbar = r_opt.mColorbar && continuous;
     const double usable_w = width * (colorbar ? 0.85 : 1.0);
     const double avail_x = usable_w * (1.0 - 2.0 * kRndMargin);
     const double avail_y = height * aspect * (1.0 - 2.0 * kRndMargin);
@@ -2387,7 +2387,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         scale = std::min(scale, avail_y / extent_y);
     if (!std::isfinite(scale))
         scale = std::min(avail_x, avail_y);
-    scale *= rOpt.mZoom;
+    scale *= r_opt.mZoom;
     const double mid_x = 0.5 * (min_x + max_x);
     const double mid_y = 0.5 * (min_y + max_y);
     const double depth_range = max_z - min_z;
@@ -2396,12 +2396,12 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     scene.mVertices.resize(nv);
     parallel_for(nv, [&](std::size_t i) {
         detail::RasterVertex& v = scene.mVertices[i];
-        v.mX = 0.5 * usable_w + (sx[i] - mid_x) * scale + rOpt.mPanX * width;
-        v.mY = 0.5 * height - (sy[i] - mid_y) * scale / aspect - rOpt.mPanY * height;
+        v.mX = 0.5 * usable_w + (sx[i] - mid_x) * scale + r_opt.mPanX * width;
+        v.mY = 0.5 * height - (sy[i] - mid_y) * scale / aspect - r_opt.mPanY * height;
         v.mDepth = depth_range > 0.0 ? (sz[i] - min_z) / depth_range : 0.5;
     });
     scene.mLineWidth = ss;
-    scene.mPointRadius = rOpt.mPointRadius * ss;
+    scene.mPointRadius = r_opt.mPointRadius * ss;
     // A line samples depth along its own path, a face at pixel centres: on a
     // face seen at an angle the two differ by the depth slope over a pixel or
     // so. The normalized depth spans roughly the frame, so three pixels' worth
@@ -2410,12 +2410,12 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     scene.mDepthBias = 1.0e-3 + 3.0 / std::max(width, height);
 
     // The light, from camera space into world space.
-    std::array<double, 3> light;
+    std::array<double, 3> light{};
     for (int k = 0; k < 3; ++k)
         light[static_cast<std::size_t>(k)] =
-            rOpt.mLightDir[0] * cam.mU[static_cast<std::size_t>(k)] +
-            rOpt.mLightDir[1] * cam.mV[static_cast<std::size_t>(k)] +
-            rOpt.mLightDir[2] * cam.mW[static_cast<std::size_t>(k)];
+            r_opt.mLightDir[0] * cam.mU[static_cast<std::size_t>(k)] +
+            r_opt.mLightDir[1] * cam.mV[static_cast<std::size_t>(k)] +
+            r_opt.mLightDir[2] * cam.mW[static_cast<std::size_t>(k)];
     const double light_len =
         std::sqrt(light[0] * light[0] + light[1] * light[1] + light[2] * light[2]);
     if (light_len > 0.0)
@@ -2454,21 +2454,22 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         const std::int64_t n = f_start[f + 1] - f_start[f];
         if (n < 3)
             continue;
-        RndColor color = coloring.Map(f_values[f], rOpt.mFillColor);
+        RndColor color = coloring.Map(f_values[f], r_opt.mFillColor);
         const std::uint8_t cap = clip_on ? clipped.mCap[f] : 0;
         if (cap == 2 && !orientation)
-            color = rOpt.mFillColor;
+            color = r_opt.mFillColor;
         else if (cap == 0 && clip_on && !orientation && faces_away(f))
-            color = rOpt.mCutawayTint;
-        const double face_i =
-            rOpt.mShading == RenderShading::None ? 1.0 : rnd_lambert(&f_normal[3 * f], light, rOpt);
+            color = r_opt.mCutawayTint;
+        const double face_i = r_opt.mShading == RenderShading::None
+                                  ? 1.0
+                                  : rnd_lambert(&f_normal[3 * f], light, r_opt);
         auto corner_i = [&](std::int64_t v) {
             if (!smooth)
                 return face_i;
             const double* nrm = &v_normal[3 * static_cast<std::size_t>(v)];
             if (!(std::isfinite(nrm[0]) && std::isfinite(nrm[1]) && std::isfinite(nrm[2])))
                 return face_i;
-            return rnd_lambert(nrm, light, rOpt);
+            return rnd_lambert(nrm, light, r_opt);
         };
         // The diagonal of a quad is chosen on the face's own (unsplit) ring, so
         // smooth shading's copies of a point never change it.
@@ -2491,7 +2492,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             detail::RasterLine line;
             line.mA = cut.mA;
             line.mB = cut.mB;
-            line.mColor = coloring.MapOther(l_values[cut.mSource], rOpt.mLineColor);
+            line.mColor = coloring.MapOther(l_values[cut.mSource], r_opt.mLineColor);
             line.mId = rPrep.mLines.mIds[cut.mSource];
             scene.mLines.push_back(line);
         }
@@ -2502,20 +2503,20 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             detail::RasterLine line;
             line.mA = rPrep.mLines.mNodes[static_cast<std::size_t>(rPrep.mLines.mStart[i])];
             line.mB = rPrep.mLines.mNodes[static_cast<std::size_t>(rPrep.mLines.mStart[i]) + 1];
-            line.mColor = coloring.MapOther(l_values[i], rOpt.mLineColor);
+            line.mColor = coloring.MapOther(l_values[i], r_opt.mLineColor);
             line.mId = rPrep.mLines.mIds[i];
             scene.mLines.push_back(line);
         }
         scene.mLines.insert(scene.mLines.end(), rPrep.mEdgeLines.begin(), rPrep.mEdgeLines.end());
     }
     if (rPrep.mDeferCategoryEdges)
-        rnd_category_edge_lines(rOpt, categorical, f_start, f_nodes, f_values, scene.mLines);
+        rnd_category_edge_lines(r_opt, categorical, f_start, f_nodes, f_values, scene.mLines);
     for (const Extra& e : extras)
         scene.mLines.push_back({e.mA, e.mB, e.mColor, -1});
     auto add_point = [&](std::size_t i) {
         detail::RasterPoint point;
         point.mV = rPrep.mPoints.mNodes[static_cast<std::size_t>(rPrep.mPoints.mStart[i])];
-        point.mColor = coloring.MapOther(p_values[i], rOpt.mLineColor);
+        point.mColor = coloring.MapOther(p_values[i], r_opt.mLineColor);
         point.mId = rPrep.mPoints.mIds[i];
         scene.mPoints.push_back(point);
     };
@@ -2530,7 +2531,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     std::size_t non_finite = 0;
     if (continuous) {
         auto off_scale = [&](double v) {
-            return !std::isfinite(v) || (rOpt.mScale == RenderScale::Log && !(v > 0.0));
+            return !std::isfinite(v) || (r_opt.mScale == RenderScale::Log && !(v > 0.0));
         };
         for (std::size_t f = 0; f < f_values.size(); ++f)
             if (off_scale(f_values[f]) && !(clip_on && clipped.mCap[f] == 2))
@@ -2539,32 +2540,32 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             for (double v : *p_list)
                 if (off_scale(v))
                     ++non_finite;
-        if (rOpt.mDiagnostic == RenderDiagnostic::EdgeLength)
+        if (r_opt.mDiagnostic == RenderDiagnostic::EdgeLength)
             non_finite -= std::min(non_finite, l_values.size() + p_values.size());
     }
     // Finish the notes while label and component still refer to the prepared scene.
     Frame frame;
-    frame.mWidth = rOpt.mWidth;
-    frame.mHeight = rOpt.mHeight;
+    frame.mWidth = r_opt.mWidth;
+    frame.mHeight = r_opt.mHeight;
     if (continuous) {
         frame.mColored = true;
         frame.mVMin = coloring.mVMin;
         frame.mVMax = coloring.mVMax;
         std::string text = label;
-        if (component.has_value() && rOpt.mReduce.empty())
+        if (component.has_value() && r_opt.mReduce.empty())
             text += "[" + std::to_string(*component) + "]";
         text +=
-            ": " + rnd_num(coloring.mVMin) + " .. " + rnd_num(coloring.mVMax) + " (" + rOpt.mCmap;
-        if (rOpt.mScale == RenderScale::Log)
+            ": " + rnd_num(coloring.mVMin) + " .. " + rnd_num(coloring.mVMax) + " (" + r_opt.mCmap;
+        if (r_opt.mScale == RenderScale::Log)
             text += ", log";
-        else if (rOpt.mScale == RenderScale::Symlog)
-            text += ", symlog " + rnd_num(rOpt.mScaleThreshold);
+        else if (r_opt.mScale == RenderScale::Symlog)
+            text += ", symlog " + rnd_num(r_opt.mScaleThreshold);
         text += ")";
         frame.mNotes.push_back(text);
         if (non_finite > 0)
             frame.mNotes.push_back(
                 std::to_string(non_finite) + " drawn " + (non_finite == 1 ? "value" : "values") +
-                " with no finite value on this scale, in " + rnd_hex(rOpt.mNanColor));
+                " with no finite value on this scale, in " + rnd_hex(r_opt.mNanColor));
     }
     // Release scene-building temporaries before allocating the output frame
     // buffers so peak live memory stays below 6 MB on tier S.
@@ -2575,31 +2576,31 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     if (pReleasePrep != nullptr)
         pReleasePrep->reset();
 
-    if (!detail::rasterize_downsampled(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground,
-                                       ss, frame.mRgba, frame.mCellIds)) {
+    if (!detail::rasterize_downsampled(scene, r_opt.mWidth * ss, r_opt.mHeight * ss,
+                                       r_opt.mBackground, ss, frame.mRgba, frame.mCellIds)) {
         const detail::RasterTarget target =
-            detail::rasterize(scene, rOpt.mWidth * ss, rOpt.mHeight * ss, rOpt.mBackground);
+            detail::rasterize(scene, r_opt.mWidth * ss, r_opt.mHeight * ss, r_opt.mBackground);
         detail::raster_downsample(target, ss, frame.mRgba, frame.mCellIds);
     }
-    if (rOpt.mTheme == RenderTheme::Synthwave)
-        rnd_theme_background(frame, rOpt);
+    if (r_opt.mTheme == RenderTheme::Synthwave)
+        rnd_theme_background(frame, r_opt);
 
     // Overlays, at the output resolution.
-    const double min_side = static_cast<double>(std::min(rOpt.mWidth, rOpt.mHeight));
+    const double min_side = static_cast<double>(std::min(r_opt.mWidth, r_opt.mHeight));
     const std::int64_t margin =
         std::max<std::int64_t>(1, static_cast<std::int64_t>(min_side * 0.03));
     std::int64_t bar_w = 0;
     if (colorbar) {
-        bar_w = std::max<std::int64_t>(2, rOpt.mWidth / 40);
-        const std::int64_t x1 = rOpt.mWidth - 1 - margin;
+        bar_w = std::max<std::int64_t>(2, r_opt.mWidth / 40);
+        const std::int64_t x1 = r_opt.mWidth - 1 - margin;
         const std::int64_t x0 = x1 - bar_w + 1;
-        const std::int64_t y0 = static_cast<std::int64_t>(rOpt.mHeight * 0.2);
+        const std::int64_t y0 = static_cast<std::int64_t>(r_opt.mHeight * 0.2);
         const std::int64_t y1 =
-            std::max<std::int64_t>(y0 + 1, static_cast<std::int64_t>(rOpt.mHeight * 0.8));
+            std::max<std::int64_t>(y0 + 1, static_cast<std::int64_t>(r_opt.mHeight * 0.8));
         const double s_lo =
-            detail::render_scale_forward(rOpt.mScale, rOpt.mScaleThreshold, coloring.mVMin);
+            detail::render_scale_forward(r_opt.mScale, r_opt.mScaleThreshold, coloring.mVMin);
         const double s_hi =
-            detail::render_scale_forward(rOpt.mScale, rOpt.mScaleThreshold, coloring.mVMax);
+            detail::render_scale_forward(r_opt.mScale, r_opt.mScaleThreshold, coloring.mVMax);
         for (std::int64_t y = y0; y <= y1; ++y) {
             const double t = static_cast<double>(y1 - y) / static_cast<double>(y1 - y0);
             // The bar is linear in the scaled value, so its colour at height t is
@@ -2611,11 +2612,11 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
         }
         // Ticks beside the bar, and the same values as a line of text.
         const std::vector<double> ticks = detail::render_legend_ticks(
-            rOpt.mScale, rOpt.mScaleThreshold, coloring.mVMin, coloring.mVMax, 5);
+            r_opt.mScale, r_opt.mScaleThreshold, coloring.mVMin, coloring.mVMax, 5);
         std::string tick_text;
         const RndColor tick_color = {110, 110, 110, 255};
         for (double v : ticks) {
-            const double s = detail::render_scale_forward(rOpt.mScale, rOpt.mScaleThreshold, v);
+            const double s = detail::render_scale_forward(r_opt.mScale, r_opt.mScaleThreshold, v);
             if (!std::isfinite(s) || !(s_hi > s_lo))
                 continue;
             const double t = (s - s_lo) / (s_hi - s_lo);
@@ -2629,10 +2630,10 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
     }
     for (const std::string& key : keys)
         frame.mNotes.push_back(key);
-    if (rOpt.mAxes) {
+    if (r_opt.mAxes) {
         const double len = std::max(4.0, min_side * 0.12);
         const double ox = static_cast<double>(margin) + len;
-        const double oy = static_cast<double>(rOpt.mHeight - 1 - margin) - len;
+        const double oy = static_cast<double>(r_opt.mHeight - 1 - margin) - len;
         const RndColor axis_colors[3] = {
             {230, 60, 60, 255}, {60, 180, 75, 255}, {70, 110, 240, 255}};
         int order[3] = {0, 1, 2};
@@ -2644,17 +2645,17 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             rnd_line(frame, ox, oy, ox + cam.mU[static_cast<std::size_t>(k)] * len,
                      oy - cam.mV[static_cast<std::size_t>(k)] * len / aspect, axis_colors[k]);
     }
-    if (rOpt.mScaleBar) {
+    if (r_opt.mScaleBar) {
         if (perspective) {
-            frame.mNotes.push_back("scale bar: not drawn with a perspective camera");
+            frame.mNotes.emplace_back("scale bar: not drawn with a perspective camera");
         } else if (any) {
             const double px_per_unit = scale / ss;
-            const double length = rnd_nice_length(0.2 * rOpt.mWidth / px_per_unit);
+            const double length = rnd_nice_length(0.2 * r_opt.mWidth / px_per_unit);
             const double length_px = length * px_per_unit;
             const double x1 =
-                static_cast<double>(rOpt.mWidth - 1 - margin - (bar_w > 0 ? bar_w + margin : 0));
+                static_cast<double>(r_opt.mWidth - 1 - margin - (bar_w > 0 ? bar_w + margin : 0));
             const double x0 = x1 - length_px;
-            const double y = static_cast<double>(rOpt.mHeight - 1 - margin);
+            const double y = static_cast<double>(r_opt.mHeight - 1 - margin);
             const RndColor grey = {128, 128, 128, 255};
             rnd_line(frame, x0, y, x1, y, grey);
             rnd_line(frame, x0, y - 2, x0, y, grey);
@@ -2662,7 +2663,7 @@ Frame rnd_draw(const RndPrepared& rPrep, const RenderOptions& rCamera, bool Fixe
             frame.mNotes.push_back("scale bar: " + rnd_num(length));
         }
     }
-    rnd_theme_post(frame, rOpt);
+    rnd_theme_post(frame, r_opt);
     return frame;
 }
 

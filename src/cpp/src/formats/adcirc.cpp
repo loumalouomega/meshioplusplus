@@ -386,9 +386,9 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Point)
             continue;
-        if (r.mName.rfind("open_boundary", 0) == 0)
+        if (r.mName.starts_with("open_boundary"))
             open.push_back(&r);
-        else if (r.mName.rfind("land_boundary", 0) == 0) {
+        else if (r.mName.starts_with("land_boundary")) {
             if (adc_is_barrier(r.mTag))
                 throw WriteError("meshio++: adcirc: land boundary '" + r.mName + "' has type " +
                                  std::to_string(r.mTag) +

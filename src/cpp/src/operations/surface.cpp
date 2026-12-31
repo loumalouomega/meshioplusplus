@@ -420,6 +420,7 @@ Mesh surface_extract(const Mesh& rMesh, bool forceFaceMode, bool linearize, bool
         for (std::vector<std::int64_t>& row : poly_rows)
             for (std::int64_t& id : row)
                 id = remap[static_cast<std::size_t>(id)];
+        // NOLINTNEXTLINE(performance-move-const-arg): the other mesh backends take it by value
         surface.AddPolygonBlock("polygon", std::move(poly_rows));
         if (recordParentIds) {
             NDArray pblock = NDArray::Uninit(DType::Int64, {poly_parent.size(), 1});
@@ -557,9 +558,9 @@ void gather_cell_data_onto_surface(const Mesh& rSource, Mesh& rSurface) {
             if (comps > 1)
                 shape.push_back(comps);
             NDArray out = NDArray::Uninit(dt, shape);
-            const auto* pIds = reinterpret_cast<const std::int64_t*>(parents.Data());
+            const auto* p_ids = reinterpret_cast<const std::int64_t*>(parents.Data());
             for (std::size_t i = 0; i < n; ++i) {
-                const auto id = static_cast<std::size_t>(pIds[i]);
+                const auto id = static_cast<std::size_t>(p_ids[i]);
                 if (id < n_src_cells)
                     std::memcpy(out.Data() + i * row, flat.data() + id * row, row);
                 else

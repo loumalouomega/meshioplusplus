@@ -80,8 +80,8 @@ template <class TView>
 int cc_block_dimension(const TView& rBlock) {
     if (rBlock.IsPolyhedron())
         return 3;
-    const std::string type(rBlock.Type());
-    if (rBlock.IsRagged() || type.rfind("polygon", 0) == 0)
+    const std::string& type(rBlock.Type());
+    if (rBlock.IsRagged() || type.starts_with("polygon"))
         return 2;
     const int dim = cell_type_dimension(cell_type_from_name(type));
     return dim == 2 || dim == 3 ? dim : -1;
@@ -333,8 +333,8 @@ CcFacets cc_surface_facets(const Mesh& rMesh, std::vector<std::string>& rWarning
         const std::size_t block = b++;
         if (cc_block_dimension(cb) != 2)
             continue;
-        const std::string type(cb.Type());
-        const bool polygon = cb.IsRagged() || type.rfind("polygon", 0) == 0;
+        const std::string& type(cb.Type());
+        const bool polygon = cb.IsRagged() || type.starts_with("polygon");
         std::vector<std::size_t> corners;
         if (!polygon) {
             for (const detail::CellEdgeDef& ed : detail::cell_edges(cell_type_from_name(type)))
@@ -534,7 +534,7 @@ std::vector<std::array<CcUv, 3>> cc_fan(const CcUv* pRing, std::size_t N) {
     if (N >= 3)
         fan.reserve(N - 2);
     for (std::size_t k = 1; k + 1 < N; ++k) {
-        std::array<CcUv, 3> t;
+        std::array<CcUv, 3> t{};
         if (cc_orient_tri(pRing[0], pRing[k], pRing[k + 1], t))
             fan.push_back(t);
     }
@@ -728,7 +728,7 @@ ConformityResult check_conformity(const Mesh& rMesh, const ConformityOptions& rO
     else if (dim == 2)
         facets = cc_surface_facets(rMesh, result.mWarnings);
     else
-        result.mWarnings.push_back("the mesh has no 2-D or 3-D cells; nothing was examined");
+        result.mWarnings.emplace_back("the mesh has no 2-D or 3-D cells; nothing was examined");
     result.mDimension = dim < 2 ? 0 : dim;
     result.mNumNonManifoldFacets = facets.mNumNonManifold;
     const std::size_t nf = facets.Size();

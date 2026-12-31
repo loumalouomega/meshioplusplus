@@ -27,6 +27,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <string>
 #include <unordered_map>
@@ -52,7 +53,7 @@ namespace meshioplusplus::detail {
 namespace {
 
 constexpr const char* kSbPrefix = "meshio++: step: ";
-constexpr double kSbPi = 3.14159265358979323846;
+constexpr double kSbPi = std::numbers::pi;
 constexpr int kSbParams = kPrimitiveParams;
 
 // A unit direction perpendicular to unit pA: the axis least aligned with it,
@@ -817,11 +818,11 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 std::rotate(loop.begin(), loop.begin() + static_cast<std::ptrdiff_t>(at),
                             loop.end());
                 std::vector<std::pair<std::size_t, bool>> entry;
-                for (std::size_t i = 0; i < loop.size(); ++i) {
-                    if (!starts(loop[i]))
+                for (const auto& edge : loop) {
+                    if (!starts(edge))
                         continue;
-                    const auto& so = seg_of.at(sb_key(loop[i].first, loop[i].second));
-                    entry.emplace_back(so.first, (loop[i].first < loop[i].second) == so.second);
+                    const auto& so = seg_of.at(sb_key(edge.first, edge.second));
+                    entry.emplace_back(so.first, (edge.first < edge.second) == so.second);
                 }
                 loops[g].push_back(std::move(entry));
             }
@@ -1526,7 +1527,8 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
                 } else {
                     for (const auto& z : axes) {
                         frame(srf, row->mParams, z.data());
-                        if ((ok = brep_nurbs_face(srf, trims, sense, tol, bf, why)))
+                        ok = brep_nurbs_face(srf, trims, sense, tol, bf, why);
+                        if (ok)
                             break;
                     }
                 }

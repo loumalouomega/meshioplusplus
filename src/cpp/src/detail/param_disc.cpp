@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <utility>
 #include <vector>
@@ -38,7 +39,7 @@ namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kPdPi = 3.14159265358979323846;
+constexpr double kPdPi = std::numbers::pi;
 
 // The vertices the triangles use, ascending.
 std::vector<std::size_t> pd_used(const std::vector<PatchTri>& rTris) {

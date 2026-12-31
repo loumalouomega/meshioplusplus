@@ -92,7 +92,7 @@ const CaTypeSpec* ca_spec_by_type(const std::string& rType) {
     return nullptr;
 }
 
-std::string ca_upper(std::string s) {
+std::string ca_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 
@@ -188,7 +188,7 @@ bool ca_is_block_end(const std::string& rUpper) {
 }
 
 bool ca_is_file_end(const std::string& rUpper) {
-    return rUpper == "FIN" || rUpper.rfind("FIN(", 0) == 0;
+    return rUpper == "FIN" || rUpper.starts_with("FIN(");
 }
 
 // A Fortran real or integer: [sign] digits [. digits] [E|D [sign] digits], with

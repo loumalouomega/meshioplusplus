@@ -61,18 +61,18 @@ namespace {
 
 namespace fs = std::filesystem;
 
-enum class pvtu_kind { Pvtu, Pvtp };
+enum class PvtuKind { Pvtu, Pvtp };
 
-struct pvtu_kind_info {
+struct PvtuKindInfo {
     const char* mFormat;
     const char* mRoot;
     const char* mExt;
 };
 
-const pvtu_kind_info& pvtu_info(pvtu_kind Kind) {
-    static const pvtu_kind_info sPvtu{"pvtu", "PUnstructuredGrid", ".vtu"};
-    static const pvtu_kind_info sPvtp{"pvtp", "PPolyData", ".vtp"};
-    return Kind == pvtu_kind::Pvtu ? sPvtu : sPvtp;
+const PvtuKindInfo& pvtu_info(PvtuKind Kind) {
+    static const PvtuKindInfo s_pvtu{"pvtu", "PUnstructuredGrid", ".vtu"};
+    static const PvtuKindInfo s_pvtp{"pvtp", "PPolyData", ".vtp"};
+    return Kind == PvtuKind::Pvtu ? s_pvtu : s_pvtp;
 }
 
 // vtkDataSetAttributes: DUPLICATECELL = 1, DUPLICATEPOINT = 1. REFINEDCELL (8) and
@@ -82,24 +82,24 @@ constexpr std::uint8_t pvtu_duplicate_point = 1;
 
 // --- declarations ------------------------------------------------------------
 
-struct pvtu_decl {
+struct PvtuDecl {
     std::string mType;
     std::size_t mComp = 1;
 
-    bool operator==(const pvtu_decl& rOther) const {
+    bool operator==(const PvtuDecl& rOther) const {
         return mType == rOther.mType && mComp == rOther.mComp;
     }
-    bool operator!=(const pvtu_decl& rOther) const { return !(*this == rOther); }
+    bool operator!=(const PvtuDecl& rOther) const { return !(*this == rOther); }
 };
 
-struct pvtu_decls {
-    pvtu_decl mPoints;
-    std::map<std::string, pvtu_decl> mPointData;
-    std::map<std::string, pvtu_decl> mCellData;
+struct PvtuDecls {
+    PvtuDecl mPoints;
+    std::map<std::string, PvtuDecl> mPointData;
+    std::map<std::string, PvtuDecl> mCellData;
 };
 
-pvtu_decl pvtu_decl_of(const std::string& rName, const NDArray& rArray) {
-    pvtu_decl d;
+PvtuDecl pvtu_decl_of(const std::string& rName, const NDArray& rArray) {
+    PvtuDecl d;
     // What the piece files write: `vtkGhostType` is always UInt8 on disk (see
     // `detail::vtu_disk_array`), whatever dtype the mesh backend holds it as.
     d.mType = detail::vtu_type_str(detail::vtu_disk_dtype(rName, rArray.Dtype()));
@@ -107,7 +107,7 @@ pvtu_decl pvtu_decl_of(const std::string& rName, const NDArray& rArray) {
     return d;
 }
 
-std::string pvtu_fmt_decl(const pvtu_decl& rDecl) {
+std::string pvtu_fmt_decl(const PvtuDecl& rDecl) {
     return rDecl.mType + " with " + std::to_string(rDecl.mComp) +
            (rDecl.mComp == 1 ? " component" : " components");
 }
@@ -120,17 +120,17 @@ std::size_t pvtu_num_cells(const Mesh& rMesh) {
 }
 
 // What a piece will hold, as `<PDataArray>` declares it.
-pvtu_decls pvtu_declarations_of(const Mesh& rMesh) {
-    pvtu_decls d;
+PvtuDecls pvtu_declarations_of(const Mesh& rMesh) {
+    PvtuDecls d;
     d.mPoints.mType = detail::vtu_type_str(rMesh.Points().Dtype());
     d.mPoints.mComp = 3;
     for (const std::string& name : rMesh.PointDataNames())
         d.mPointData[name] = pvtu_decl_of(name, rMesh.PointData(name));
     for (const std::string& name : rMesh.CellDataNames()) {
         bool have = false;
-        pvtu_decl decl;
+        PvtuDecl decl;
         for (std::size_t b = 0; b < rMesh.CellDataNumBlocks(name); ++b) {
-            const pvtu_decl cur = pvtu_decl_of(name, rMesh.CellData(name, b));
+            const PvtuDecl cur = pvtu_decl_of(name, rMesh.CellData(name, b));
             if (!have) {
                 decl = cur;
                 have = true;
@@ -149,9 +149,9 @@ pvtu_decls pvtu_declarations_of(const Mesh& rMesh) {
 // anything is emitted. Piece 0 is the reference. A piece with no cells is exempt
 // from the cell_data comparison only when it carries no cell arrays (an idle rank
 // legitimately allocated nothing); points are never exempt.
-pvtu_decls pvtu_validate(pvtu_kind Kind, const std::vector<const Mesh*>& rPieces) {
+PvtuDecls pvtu_validate(PvtuKind Kind, const std::vector<const Mesh*>& rPieces) {
     const std::string format = pvtu_info(Kind).mFormat;
-    std::vector<pvtu_decls> decls;
+    std::vector<PvtuDecls> decls;
     decls.reserve(rPieces.size());
     for (const Mesh* p : rPieces)
         decls.push_back(pvtu_declarations_of(*p));
@@ -161,20 +161,20 @@ pvtu_decls pvtu_validate(pvtu_kind Kind, const std::vector<const Mesh*>& rPieces
         "NumberOfComponents)";
     for (std::size_t k = 1; k < decls.size(); ++k) {
         const std::string head = "meshio++: " + format + ": piece " + std::to_string(k);
-        const pvtu_decls& ref = decls[0];
-        const pvtu_decls& cur = decls[k];
+        const PvtuDecls& ref = decls[0];
+        const PvtuDecls& cur = decls[k];
         if (cur.mPoints != ref.mPoints)
             throw WriteError(head + " declares Points as " + pvtu_fmt_decl(cur.mPoints) +
                              ", but piece 0 declares it as " + pvtu_fmt_decl(ref.mPoints) + tail);
 
-        struct section {
+        struct Section {
             const char* mLabel;
-            const std::map<std::string, pvtu_decl>* mRef;
-            const std::map<std::string, pvtu_decl>* mCur;
+            const std::map<std::string, PvtuDecl>* mRef;
+            const std::map<std::string, PvtuDecl>* mCur;
         };
-        const section sections[] = {{"point_data", &ref.mPointData, &cur.mPointData},
+        const Section sections[] = {{"point_data", &ref.mPointData, &cur.mPointData},
                                     {"cell_data", &ref.mCellData, &cur.mCellData}};
-        for (const section& s : sections) {
+        for (const Section& s : sections) {
             if (std::string(s.mLabel) == "cell_data" && s.mCur->empty() &&
                 pvtu_num_cells(*rPieces[k]) == 0)
                 continue;
@@ -333,7 +333,7 @@ std::vector<NDArray> pvtu_piece_labels(const Mesh& rMesh) {
         const Region& reg = rMesh.Region(r);
         if (reg.mKind != RegionKind::Cell)
             continue;
-        if (reg.mName.rfind("piece_", 0) != 0 || reg.mName.size() == 6 ||
+        if (!reg.mName.starts_with("piece_") || reg.mName.size() == 6 ||
             reg.mName.find_first_not_of("0123456789", 6) != std::string::npos)
             return none;
         const std::int64_t k = std::stoll(reg.mName.substr(6));
@@ -370,10 +370,10 @@ std::vector<NDArray> pvtu_piece_labels(const Mesh& rMesh) {
 
 // --- write -------------------------------------------------------------------
 
-void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
+void pvtu_write_pieces(PvtuKind Kind, const std::string& rPath,
                        const std::vector<const Mesh*>& rPieces, bool Binary,
                        detail::VtkCodec Codec) {
-    const pvtu_kind_info& info = pvtu_info(Kind);
+    const PvtuKindInfo& info = pvtu_info(Kind);
     if (rPieces.empty())
         throw WriteError(std::string("meshio++: ") + info.mFormat +
                          ": a parallel index needs at least one piece");
@@ -395,7 +395,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
     }
 
     // Validate before create_directories, so a refusal leaves no half-written tree.
-    const pvtu_decls decls = pvtu_validate(Kind, prepared);
+    const PvtuDecls decls = pvtu_validate(Kind, prepared);
     const std::int64_t level = pvtu_ghost_level(rPieces);
 
     const fs::path index_path(rPath);
@@ -412,7 +412,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
     const detail::VtkCodec piece_codec = Binary ? Codec : detail::VtkCodec::None;
     for (std::size_t i = 0; i < prepared.size(); ++i) {
         const std::string path = (dir / names[i]).string();
-        if (Kind == pvtu_kind::Pvtu)
+        if (Kind == PvtuKind::Pvtu)
             write_vtu_codec(path, *prepared[i], Binary, piece_codec);
         else
             write_vtp_codec(path, *prepared[i], Binary, piece_codec);
@@ -425,7 +425,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
     os << "<VTKFile type=\"" << info.mRoot << "\" version=\"1.0\" byte_order=\"LittleEndian\">\n";
     os << detail::provenance_render_xml_comment(detail::SlotTier::Block) << "\n";
     os << "<" << info.mRoot << " GhostLevel=\"" << level << "\">\n";
-    const std::pair<const char*, const std::map<std::string, pvtu_decl>*> sections[] = {
+    const std::pair<const char*, const std::map<std::string, PvtuDecl>*> sections[] = {
         {"PPointData", &decls.mPointData}, {"PCellData", &decls.mCellData}};
     for (const auto& section : sections) {
         if (section.second->empty())
@@ -450,7 +450,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
         throw WriteError("Failed while writing: " + rPath);
 }
 
-void pvtu_write_mesh(pvtu_kind Kind, const std::string& rPath, const Mesh& rMesh, bool Binary,
+void pvtu_write_mesh(PvtuKind Kind, const std::string& rPath, const Mesh& rMesh, bool Binary,
                      detail::VtkCodec Codec, const std::string& rPartKey) {
     if (rPartKey.empty() || !rMesh.HasCellData(rPartKey)) {
         std::vector<NDArray> labels = pvtu_piece_labels(rMesh);
@@ -469,6 +469,7 @@ void pvtu_write_mesh(pvtu_kind Kind, const std::string& rPath, const Mesh& rMesh
                     return !(Where == DataLocation::Cell && rName == kPvtuPieceKey);
                 });
         std::vector<const Mesh*> ptrs;
+        ptrs.reserve(parts.size());
         for (const Mesh& m : parts)
             ptrs.push_back(&m);
         pvtu_write_pieces(Kind, rPath, ptrs, Binary, Codec);
@@ -484,8 +485,8 @@ void pvtu_write_mesh(pvtu_kind Kind, const std::string& rPath, const Mesh& rMesh
 
 // --- read --------------------------------------------------------------------
 
-std::vector<fs::path> pvtu_parse_index(pvtu_kind Kind, const std::string& rPath) {
-    const pvtu_kind_info& info = pvtu_info(Kind);
+std::vector<fs::path> pvtu_parse_index(PvtuKind Kind, const std::string& rPath) {
+    const PvtuKindInfo& info = pvtu_info(Kind);
     const std::string head = std::string("meshio++: ") + info.mFormat + ": ";
     pugi::xml_document doc;
     const pugi::xml_parse_result parsed = doc.load_file(rPath.c_str());
@@ -515,7 +516,7 @@ Mesh pvtu_read_one(const fs::path& rSource, const ReadOptions& rOpts) {
     return piece;
 }
 
-Mesh pvtu_read(pvtu_kind Kind, const std::string& rPath, const ReadOptions& rOpts) {
+Mesh pvtu_read(PvtuKind Kind, const std::string& rPath, const ReadOptions& rOpts) {
     const std::vector<fs::path> sources = pvtu_parse_index(Kind, rPath);
     if (sources.empty())
         return pidx::empty_mesh();
@@ -530,11 +531,10 @@ Mesh pvtu_read(pvtu_kind Kind, const std::string& rPath, const ReadOptions& rOpt
         names.push_back("piece_" + std::to_string(i));
     }
     return pidx::merge_pieces(std::move(pieces), names,
-                              /*AddPartitionPart=*/Kind == pvtu_kind::Pvtu);
+                              /*AddPartitionPart=*/Kind == PvtuKind::Pvtu);
 }
 
-MeshMetadata pvtu_read_metadata(pvtu_kind Kind, const std::string& rPath,
-                                const ReadOptions& rOpts) {
+MeshMetadata pvtu_read_metadata(PvtuKind Kind, const std::string& rPath, const ReadOptions& rOpts) {
     const std::vector<fs::path> sources = pvtu_parse_index(Kind, rPath);
     std::vector<MeshMetadata> parts;
     parts.reserve(sources.size());
@@ -557,20 +557,20 @@ void write_pvtu(const std::string& rPath, const Mesh& rMesh, bool binary, bool z
 
 void write_pvtu_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
                       detail::VtkCodec codec, const std::string& rPartKey) {
-    pvtu_write_mesh(pvtu_kind::Pvtu, rPath, rMesh, binary, codec, rPartKey);
+    pvtu_write_mesh(PvtuKind::Pvtu, rPath, rMesh, binary, codec, rPartKey);
 }
 
 void write_pvtu_pieces_codec(const std::string& rPath, const std::vector<const Mesh*>& rPieces,
                              bool binary, detail::VtkCodec codec) {
-    pvtu_write_pieces(pvtu_kind::Pvtu, rPath, rPieces, binary, codec);
+    pvtu_write_pieces(PvtuKind::Pvtu, rPath, rPieces, binary, codec);
 }
 
 Mesh read_pvtu(const std::string& rPath, const ReadOptions& rOpts) {
-    return pvtu_read(pvtu_kind::Pvtu, rPath, rOpts);
+    return pvtu_read(PvtuKind::Pvtu, rPath, rOpts);
 }
 
 MeshMetadata read_pvtu_metadata(const std::string& rPath, const ReadOptions& rOpts) {
-    return pvtu_read_metadata(pvtu_kind::Pvtu, rPath, rOpts);
+    return pvtu_read_metadata(PvtuKind::Pvtu, rPath, rOpts);
 }
 
 // --- .pvtp -------------------------------------------------------------------
@@ -581,20 +581,20 @@ void write_pvtp(const std::string& rPath, const Mesh& rMesh, bool binary, bool z
 
 void write_pvtp_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
                       detail::VtkCodec codec, const std::string& rPartKey) {
-    pvtu_write_mesh(pvtu_kind::Pvtp, rPath, rMesh, binary, codec, rPartKey);
+    pvtu_write_mesh(PvtuKind::Pvtp, rPath, rMesh, binary, codec, rPartKey);
 }
 
 void write_pvtp_pieces_codec(const std::string& rPath, const std::vector<const Mesh*>& rPieces,
                              bool binary, detail::VtkCodec codec) {
-    pvtu_write_pieces(pvtu_kind::Pvtp, rPath, rPieces, binary, codec);
+    pvtu_write_pieces(PvtuKind::Pvtp, rPath, rPieces, binary, codec);
 }
 
 Mesh read_pvtp(const std::string& rPath, const ReadOptions& rOpts) {
-    return pvtu_read(pvtu_kind::Pvtp, rPath, rOpts);
+    return pvtu_read(PvtuKind::Pvtp, rPath, rOpts);
 }
 
 MeshMetadata read_pvtp_metadata(const std::string& rPath, const ReadOptions& rOpts) {
-    return pvtu_read_metadata(pvtu_kind::Pvtp, rPath, rOpts);
+    return pvtu_read_metadata(PvtuKind::Pvtp, rPath, rOpts);
 }
 
 }  // namespace meshioplusplus

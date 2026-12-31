@@ -316,7 +316,7 @@ inline bool ragged_csr_from_py(meshioplusplus::CellBlock& rCb, py::handle data_o
         return false;
     const auto parts = csr.cast<py::tuple>();
     using I64 = py::array_t<std::int64_t, py::array::c_style>;
-    const bool polyhedron = rCb.mType.rfind("polyhedron", 0) == 0;
+    const bool polyhedron = rCb.mType.starts_with("polyhedron");
     if (parts.size() != 3 || !py::isinstance<I64>(parts[0]) || !py::isinstance<I64>(parts[1]) ||
         polyhedron == parts[2].is_none() || (polyhedron && !py::isinstance<I64>(parts[2])))
         return false;
@@ -397,7 +397,7 @@ inline meshioplusplus::CellBlock ragged_cellblock_from_py(std::string type, py::
         cb.mRowOffsets.push_back(static_cast<std::int64_t>(cb.mFlat.size()));
     };
     cb.mRowOffsets.push_back(0);
-    if (cb.mType.rfind("polyhedron", 0) == 0) {
+    if (cb.mType.starts_with("polyhedron")) {
         cb.mFaceOffsets.reserve(py::len(data_obj) + 1);
         cb.mFaceOffsets.push_back(0);
         for (py::handle cell : data_obj) {

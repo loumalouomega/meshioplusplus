@@ -147,7 +147,7 @@ Mesh read_avsucd(const std::string& rPath) {
     std::unordered_map<std::int64_t, std::int64_t> cell_ids;
     struct Blk {
         std::string mType;
-        int mN;
+        int mN{};
         std::vector<std::int64_t> mConn;
         std::vector<std::int64_t> mMat;
         std::size_t mCount = 0;

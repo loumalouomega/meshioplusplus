@@ -51,21 +51,18 @@ Mesh read_hmf(const std::string& rPath) {
     std::vector<std::pair<std::string, NDArray>> cell_data_raw;
 
     for (const std::string& key : h5::group_links(grid)) {
-        if (key.rfind("Topology", 0) == 0) {
+        if (key.starts_with("Topology")) {
             h5::Hid d = h5::open_dataset(grid, key);
             if (!d.Valid())
                 throw ReadError("HMF: could not open " + key);
             std::string xt = h5::read_attr_string(d, "TopologyType");
             std::string mt = xdmfcommon::xdmf_to_meshio(xt);
             NDArray data = h5::read_dataset(grid, key);
-            bool replaced = false;
-            for (auto& kv : cells)
-                if (kv.first == mt) {
-                    kv.second = std::move(data);
-                    replaced = true;
-                    break;
-                }
-            if (!replaced)
+            const auto same = std::find_if(cells.begin(), cells.end(),
+                                           [&](const auto& rKv) { return rKv.first == mt; });
+            if (same != cells.end())
+                same->second = std::move(data);
+            else
                 cells.emplace_back(mt, std::move(data));
         } else if (key == "Geometry") {
             h5::Hid d = h5::open_dataset(grid, key);

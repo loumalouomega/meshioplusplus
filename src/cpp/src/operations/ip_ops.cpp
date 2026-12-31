@@ -229,9 +229,9 @@ IpOpResult ip_to_points(const Mesh& rMesh, const IpToPointsOptions& rOptions) {
                     std::vector<double> shape_rows(n_ip_b * npc, 0.0);
                     bool ok = true;
                     std::vector<double> N;
-                    std::vector<std::array<double, 3>> dN;
+                    std::vector<std::array<double, 3>> d_n;
                     for (std::size_t q = 0; q < n_ip_b; ++q) {
-                        if (!detail::eval_reference_shape(ct, npc, rule.mPoints[q], N, dN) ||
+                        if (!detail::eval_reference_shape(ct, npc, rule.mPoints[q], N, d_n) ||
                             N.size() != npc) {
                             ok = false;
                             break;
@@ -407,7 +407,7 @@ IpOpResult points_to_ip(const Mesh& rMesh, const PointsToIpOptions& rOptions) {
     // Precompute shape matrices per block.
     const std::size_t nb = rMesh.NumCellBlocks();
     std::vector<std::size_t> block_nip(nb, 0);
-    std::vector<std::vector<double>> block_M(nb);
+    std::vector<std::vector<double>> block_m(nb);
     std::size_t max_nip = 0;
 
     for (std::size_t b = 0; b < nb; ++b) {
@@ -427,10 +427,10 @@ IpOpResult points_to_ip(const Mesh& rMesh, const PointsToIpOptions& rOptions) {
             const std::size_t n_ip = rule.mPoints.size();
             std::vector<double> M(n_ip * npc, 0.0);
             std::vector<double> N;
-            std::vector<std::array<double, 3>> dN;
+            std::vector<std::array<double, 3>> d_n;
             bool ok = true;
             for (std::size_t q = 0; q < n_ip; ++q) {
-                if (!detail::eval_reference_shape(ct, npc, rule.mPoints[q], N, dN) ||
+                if (!detail::eval_reference_shape(ct, npc, rule.mPoints[q], N, d_n) ||
                     N.size() != npc) {
                     ok = false;
                     break;
@@ -440,7 +440,7 @@ IpOpResult points_to_ip(const Mesh& rMesh, const PointsToIpOptions& rOptions) {
             }
             if (ok) {
                 block_nip[b] = n_ip;
-                block_M[b] = std::move(M);
+                block_m[b] = std::move(M);
                 max_nip = std::max(max_nip, n_ip);
             }
         }
@@ -499,7 +499,7 @@ IpOpResult points_to_ip(const Mesh& rMesh, const PointsToIpOptions& rOptions) {
                             }
                         }
                     } else {
-                        const std::vector<double>& M = block_M[b];
+                        const std::vector<double>& M = block_m[b];
                         for (std::size_t q = 0; q < n_ip; ++q) {
                             for (std::size_t c = 0; c < width; ++c) {
                                 double s = 0.0;

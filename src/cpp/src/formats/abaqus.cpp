@@ -79,7 +79,7 @@ const std::unordered_map<std::string, std::string>& meshio_to_abaqus() {
     return m;
 }
 
-std::string abaqus_upper(std::string s) {
+std::string abaqus_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 std::string_view abaqus_trim_view(std::string_view rS) {
@@ -250,7 +250,7 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
     std::size_t i = 0;
     while (i < rLines.size()) {
         const std::string_view line = rLines[i];
-        if (line.rfind("**", 0) == 0) {  // comment
+        if (line.starts_with("**")) {  // comment
             ++i;
             continue;
         }

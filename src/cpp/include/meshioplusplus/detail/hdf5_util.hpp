@@ -75,7 +75,7 @@ class Hid {
 public:
     using Closer = herr_t (*)(hid_t);
     Hid() = default;
-    Hid(hid_t id, Closer closer) : mId(id), mCloser(closer) {}
+    Hid(hid_t id, Closer pCloser) : mId(id), mCloser(pCloser) {}
     Hid(Hid&& o) noexcept : mId(o.mId), mCloser(o.mCloser) { o.mId = -1; }
     Hid& operator=(Hid&& o) noexcept {
         Reset();

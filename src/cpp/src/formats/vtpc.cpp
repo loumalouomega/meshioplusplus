@@ -524,6 +524,7 @@ Mesh read_vtpc(const std::string& rPath, const ReadOptions& rOptions) {
         if (std::any_of(per_dataset.begin(), per_dataset.end(),
                         [](std::size_t n) { return n > 1; })) {
             std::vector<std::int64_t> parts;
+            parts.reserve(index.mFiles.size());
             for (const VtpcFile& f : index.mFiles)
                 parts.push_back(f.mPartition);
             pidx::tag_partitions(pieces, parts);
@@ -536,6 +537,7 @@ Mesh read_vtpc(const std::string& rPath, const ReadOptions& rOptions) {
             merged.mMesh = std::move(pieces[0]);
         } else {
             std::vector<std::int64_t> datasets;  // whose blocks stay apart
+            datasets.reserve(index.mFiles.size());
             for (const VtpcFile& f : index.mFiles)
                 datasets.push_back(static_cast<std::int64_t>(f.mDataset));
             merged = pidx::merge_shared(std::move(pieces), std::move(datasets));

@@ -40,6 +40,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <numbers>
 #include <vector>
 
 // Project includes
@@ -76,7 +77,7 @@ inline void gauss_legendre(int N, std::vector<double>& rNodes, std::vector<doubl
     rNodes.assign(n, 0.0);
     rWeights.assign(n, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
-        double x = std::cos(3.14159265358979323846 * (static_cast<double>(i) + 0.75) /
+        double x = std::cos(std::numbers::pi * (static_cast<double>(i) + 0.75) /
                             (static_cast<double>(n) + 0.5));
         double dp = 1.0;
         for (int it = 0; it < 100; ++it) {
@@ -107,7 +108,7 @@ inline void gauss_legendre_1d(int N, std::vector<double>& rNodes, std::vector<do
     rWeights.resize(static_cast<std::size_t>(N));
     if (N <= 0)
         return;
-    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kPi = std::numbers::pi;
     const int m = (N + 1) / 2;
     for (int i = 0; i < m; ++i) {
         double z = std::cos(kPi * (static_cast<double>(i) + 0.75) / (static_cast<double>(N) + 0.5));

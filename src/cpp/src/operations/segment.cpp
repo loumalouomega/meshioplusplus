@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -44,7 +45,7 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kSegPrefix = "meshio++: segment: ";
-constexpr double kSegPi = 3.14159265358979323846;
+constexpr double kSegPi = std::numbers::pi;
 
 // The primitive method's patches (steps 1 and 2 of segment.hpp's "Primitive
 // method"): sets rPatch for the faces a primitive claims, returns the count.

@@ -236,11 +236,11 @@ Mesh read_ascii(std::string_view Text, std::string_view Full) {
             },
             1);
         std::size_t total = 0;
-        for (const auto& rPart : parts)
-            total += rPart.size();
+        for (const auto& r_part : parts)
+            total += r_part.size();
         data.reserve(total);
-        for (const auto& rPart : parts)
-            data.insert(data.end(), rPart.begin(), rPart.end());
+        for (const auto& r_part : parts)
+            data.insert(data.end(), r_part.begin(), r_part.end());
     } else {
         stl_ascii_rows(detail::split_lines(Text), data);
     }
@@ -350,6 +350,7 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             }
             rTris.push_back(tri);
             rGlobal.push_back(cell_base + static_cast<std::int64_t>(r));
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): attr says whether it is there
             rAttributes.push_back(attr ? static_cast<std::uint16_t>((*attr)[r]) : 0);
 
             std::array<double, 3> n{};
@@ -447,6 +448,7 @@ void write_stl(const std::string& rPath, const Mesh& rMesh, bool binary, bool sk
         char header[80];
         std::memset(header, '\0', 80);
         const std::string msg = detail::provenance_lines(detail::SlotTier::Bounded)[0];
+        // NOLINTNEXTLINE(bugprone-not-null-terminated-result): the 80 bytes of an STL header
         std::memcpy(header, msg.data(), std::min(msg.size(), sizeof(header)));
         os.write(header, 80);
         std::uint32_t n = static_cast<std::uint32_t>(tris.size());

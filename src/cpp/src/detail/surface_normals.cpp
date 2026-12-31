@@ -24,6 +24,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <numeric>
 #include <vector>
 
@@ -39,7 +40,7 @@ namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kSnPi = 3.14159265358979323846;
+constexpr double kSnPi = std::numbers::pi;
 
 // One edge use of one triangle: the sorted endpoint pair, the triangle, the
 // corner index (3 * triangle + corner) of each endpoint, and whether the
@@ -72,8 +73,8 @@ double sn_corner_weight(const TriangleSoup& rSoup, std::size_t Tri, std::size_t 
                         SdfPseudonormalWeight Weight) {
     if (Weight != SdfPseudonormalWeight::Angle)
         return Len;  // area weighting: |cross| is twice the area, a positive scale
-    const Vec3* pCorner = &rSoup.mCorners[Tri * 3];
-    return corner_angle(pCorner[Corner], pCorner[(Corner + 1) % 3], pCorner[(Corner + 2) % 3]);
+    const Vec3* p_corner = &rSoup.mCorners[Tri * 3];
+    return corner_angle(p_corner[Corner], p_corner[(Corner + 1) % 3], p_corner[(Corner + 2) % 3]);
 }
 
 }  // namespace

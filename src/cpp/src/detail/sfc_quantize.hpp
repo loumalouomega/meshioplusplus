@@ -47,7 +47,7 @@ inline void sfc_axis_scales(const double* pLo, const double* pHi, std::size_t Di
 /// The grid index of a scaled coordinate `T`: rounded, clamped to
 /// `[0, 2^Bits - 1]`.
 inline std::uint32_t sfc_quantize(double T, int Bits) {
-    std::int64_t qi = static_cast<std::int64_t>(T + 0.5);
+    std::int64_t qi = static_cast<std::int64_t>(std::floor(T + 0.5));
     if (qi < 0)
         qi = 0;
     const std::int64_t maxq = (std::int64_t(1) << Bits) - 1;

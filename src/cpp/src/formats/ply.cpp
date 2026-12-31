@@ -161,7 +161,7 @@ Mesh read_ply(const std::string& rPath) {
             if (pos >= buf.size())
                 throw ReadError("PLY: the file ends inside its header");
             std::string l = ply_trim(read_line());
-            if (!l.empty() && l.rfind("comment", 0) != 0)
+            if (!l.empty() && !l.starts_with("comment"))
                 return l;
         }
     };
@@ -169,7 +169,7 @@ Mesh read_ply(const std::string& rPath) {
     if (ply_trim(read_line()) != "ply")
         throw ReadError("Expected 'ply'");
     std::string fmt = next_sig();
-    bool is_binary, big = false;
+    bool is_binary = false, big = false;
     if (fmt == "format ascii 1.0")
         is_binary = false;
     else if (fmt == "format binary_big_endian 1.0") {
@@ -202,7 +202,7 @@ Mesh read_ply(const std::string& rPath) {
             if (ename == "vertex") {
                 num_verts = count;
                 line = next_sig();
-                while (line.rfind("property", 0) == 0) {
+                while (line.starts_with("property")) {
                     detail::TextStream ps(line);
                     std::string p, type, name;
                     ps >> p >> type >> name;
@@ -216,17 +216,17 @@ Mesh read_ply(const std::string& rPath) {
                 have_face = true;
                 line = next_sig();
                 bool got_list = false;
-                while (line.rfind("property", 0) == 0) {
+                while (line.starts_with("property")) {
                     detail::TextStream ps(line);
                     std::string p, kind;
                     ps >> p >> kind;
                     if (kind == "list") {
-                        std::string ct, it_, nm;
-                        ps >> ct >> it_ >> nm;
+                        std::string ct, it, nm;
+                        ps >> ct >> it >> nm;
                         if (got_list)
                             throw ReadError("PLY: more than one list property on the faces");
                         face_count_dt = ply_to_dtype(ct);
-                        face_index_dt = ply_to_dtype(it_);
+                        face_index_dt = ply_to_dtype(it);
                         got_list = true;
                         fprops.push_back({nm, face_index_dt, true});
                     } else {

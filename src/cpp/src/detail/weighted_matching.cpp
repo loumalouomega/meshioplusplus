@@ -39,7 +39,7 @@ using I = std::int64_t;
 class WmState {
 public:
     WmState(I N, const std::vector<MatchingEdge>& rEdges, bool MaxCardinality)
-        : n(N), mMaxCardinality(MaxCardinality) {
+        : mN(N), mMaxCardinality(MaxCardinality) {
         I most = 0;
         for (const MatchingEdge& r_e : rEdges) {
             if (r_e.mA == r_e.mB)
@@ -57,48 +57,48 @@ public:
             mEndpoint[static_cast<std::size_t>(2 * k)] = r_e.mA;
             mEndpoint[static_cast<std::size_t>(2 * k + 1)] = r_e.mB;
         }
-        mNeighbend.Build(static_cast<std::size_t>(n), [&](const auto& rPut) {
+        mNeighbend.Build(static_cast<std::size_t>(mN), [&](const auto& rPut) {
             for (I k = 0; k < m; ++k) {
                 const MatchingEdge& r_e = mEdges[static_cast<std::size_t>(k)];
                 rPut(static_cast<std::size_t>(r_e.mA), 2 * k + 1);
                 rPut(static_cast<std::size_t>(r_e.mB), 2 * k);
             }
         });
-        const auto nn = static_cast<std::size_t>(2 * n);
-        mMate.assign(static_cast<std::size_t>(n), -1);
+        const auto nn = static_cast<std::size_t>(2 * mN);
+        mMate.assign(static_cast<std::size_t>(mN), -1);
         mLabel.assign(nn, 0);
         mLabelEnd.assign(nn, -1);
-        mInBlossom.resize(static_cast<std::size_t>(n));
-        for (I v = 0; v < n; ++v)
+        mInBlossom.resize(static_cast<std::size_t>(mN));
+        for (I v = 0; v < mN; ++v)
             mInBlossom[static_cast<std::size_t>(v)] = v;
         mBlossomParent.assign(nn, -1);
         mBlossomChilds.assign(nn, {});
         mBlossomBase.assign(nn, -1);
-        for (I v = 0; v < n; ++v)
+        for (I v = 0; v < mN; ++v)
             mBlossomBase[static_cast<std::size_t>(v)] = v;
         mBlossomEndps.assign(nn, {});
         mBestEdge.assign(nn, -1);
         mBlossomBestEdges.assign(nn, {});
         mHasBestEdges.assign(nn, 0);
-        for (I b = 2 * n - 1; b >= n; --b)
+        for (I b = 2 * mN - 1; b >= mN; --b)
             mUnused.push_back(b);
         mDual.assign(nn, 0);
-        for (I v = 0; v < n; ++v)
+        for (I v = 0; v < mN; ++v)
             mDual[static_cast<std::size_t>(v)] = most;
         mAllowEdge.assign(static_cast<std::size_t>(m), 0);
     }
 
     std::vector<I> Run() {
-        for (I stage = 0; stage < n; ++stage) {
+        for (I stage = 0; stage < mN; ++stage) {
             std::fill(mLabel.begin(), mLabel.end(), 0);
             std::fill(mBestEdge.begin(), mBestEdge.end(), -1);
-            for (I b = n; b < 2 * n; ++b) {
+            for (I b = mN; b < 2 * mN; ++b) {
                 mBlossomBestEdges[static_cast<std::size_t>(b)].clear();
                 mHasBestEdges[static_cast<std::size_t>(b)] = 0;
             }
             std::fill(mAllowEdge.begin(), mAllowEdge.end(), 0);
             mQueue.clear();
-            for (I v = 0; v < n; ++v)
+            for (I v = 0; v < mN; ++v)
                 if (Mate(v) == -1 && Label(InBlossom(v)) == 0)
                     AssignLabel(v, 1, -1);
             bool augmented = false;
@@ -150,9 +150,9 @@ public:
                 I delta = 0, delta_edge = -1, delta_blossom = -1;
                 if (!mMaxCardinality) {
                     type = 1;
-                    delta = *std::min_element(mDual.begin(), mDual.begin() + n);
+                    delta = *std::min_element(mDual.begin(), mDual.begin() + mN);
                 }
-                for (I v = 0; v < n; ++v)
+                for (I v = 0; v < mN; ++v)
                     if (Label(InBlossom(v)) == 0 && BestEdge(v) != -1) {
                         const I d = Slack(BestEdge(v));
                         if (type == -1 || d < delta) {
@@ -161,7 +161,7 @@ public:
                             delta_edge = BestEdge(v);
                         }
                     }
-                for (I b = 0; b < 2 * n; ++b)
+                for (I b = 0; b < 2 * mN; ++b)
                     if (Parent(b) == -1 && Label(b) == 1 && BestEdge(b) != -1) {
                         const I d = Slack(BestEdge(b)) / 2;
                         if (type == -1 || d < delta) {
@@ -170,7 +170,7 @@ public:
                             delta_edge = BestEdge(b);
                         }
                     }
-                for (I b = n; b < 2 * n; ++b)
+                for (I b = mN; b < 2 * mN; ++b)
                     if (Base(b) >= 0 && Parent(b) == -1 && Label(b) == 2 &&
                         (type == -1 || Dual(b) < delta)) {
                         delta = Dual(b);
@@ -180,16 +180,16 @@ public:
                 if (type == -1) {
                     // Max cardinality and no further progress: stop the run.
                     type = 1;
-                    delta = std::max<I>(0, *std::min_element(mDual.begin(), mDual.begin() + n));
+                    delta = std::max<I>(0, *std::min_element(mDual.begin(), mDual.begin() + mN));
                 }
-                for (I v = 0; v < n; ++v) {
+                for (I v = 0; v < mN; ++v) {
                     const I l = Label(InBlossom(v));
                     if (l == 1)
                         Dual(v) -= delta;
                     else if (l == 2)
                         Dual(v) += delta;
                 }
-                for (I b = n; b < 2 * n; ++b)
+                for (I b = mN; b < 2 * mN; ++b)
                     if (Base(b) >= 0 && Parent(b) == -1) {
                         if (Label(b) == 1)
                             Dual(b) += delta;
@@ -213,19 +213,19 @@ public:
             }
             if (!augmented)
                 break;
-            for (I b = n; b < 2 * n; ++b)
+            for (I b = mN; b < 2 * mN; ++b)
                 if (Parent(b) == -1 && Base(b) >= 0 && Label(b) == 1 && Dual(b) == 0)
                     ExpandBlossom(b, true);
         }
-        std::vector<I> out(static_cast<std::size_t>(n), -1);
-        for (I v = 0; v < n; ++v)
+        std::vector<I> out(static_cast<std::size_t>(mN), -1);
+        for (I v = 0; v < mN; ++v)
             if (Mate(v) >= 0)
                 out[static_cast<std::size_t>(v)] = Endpoint(Mate(v));
         return out;
     }
 
 private:
-    I n = 0;
+    I mN = 0;
     bool mMaxCardinality = false;
     std::vector<MatchingEdge> mEdges;
     std::vector<I> mEndpoint;
@@ -254,7 +254,7 @@ private:
     }
 
     void Leaves(I B, std::vector<I>& rOut) const {
-        if (B < n) {
+        if (B < mN) {
             rOut.push_back(B);
             return;
         }
@@ -355,7 +355,7 @@ private:
         }
         // The least-slack edge from the new blossom to each S-blossom.
         std::vector<I>& best_to = mBestTo;
-        best_to.assign(Z(2 * n), -1);
+        best_to.assign(Z(2 * mN), -1);
         const auto consider = [&](I K2) {
             const I i = Edge(K2).mA, j = InBlossom(Edge(K2).mB) == b ? i : Edge(K2).mB;
             const I bj = InBlossom(j);
@@ -400,7 +400,7 @@ private:
         const std::vector<I> childs = mBlossomChilds[Z(B)];
         for (const I s : childs) {
             Parent(s) = -1;
-            if (s < n) {
+            if (s < mN) {
                 InBlossom(s) = s;
             } else if (EndStage && Dual(s) == 0) {
                 ExpandBlossom(s, EndStage);
@@ -475,7 +475,7 @@ private:
         I t = V;
         while (Parent(t) != B)
             t = Parent(t);
-        if (t >= n)
+        if (t >= mN)
             AugmentBlossom(t, V);
         std::vector<I>& r_childs = mBlossomChilds[Z(B)];
         std::vector<I>& r_endps = mBlossomEndps[Z(B)];
@@ -495,11 +495,11 @@ private:
             j += step;
             t = r_childs[Wrap(j, nc)];
             const I p = r_endps[Wrap(j - trick, nc)] ^ trick;
-            if (t >= n)
+            if (t >= mN)
                 AugmentBlossom(t, Endpoint(p));
             j += step;
             t = r_childs[Wrap(j, nc)];
-            if (t >= n)
+            if (t >= mN)
                 AugmentBlossom(t, Endpoint(p ^ 1));
             Mate(Endpoint(p)) = p ^ 1;
             Mate(Endpoint(p ^ 1)) = p;
@@ -517,7 +517,7 @@ private:
             I p = side == 0 ? 2 * K + 1 : 2 * K;
             for (;;) {
                 const I bs = InBlossom(s);
-                if (bs >= n)
+                if (bs >= mN)
                     AugmentBlossom(bs, s);
                 Mate(s) = p;
                 if (LabelEnd(bs) == -1)
@@ -526,7 +526,7 @@ private:
                 const I bt = InBlossom(t);
                 s = Endpoint(LabelEnd(bt));
                 const I j = Endpoint(LabelEnd(bt) ^ 1);
-                if (bt >= n)
+                if (bt >= mN)
                     AugmentBlossom(bt, j);
                 Mate(j) = LabelEnd(bt);
                 p = LabelEnd(bt) ^ 1;

@@ -115,11 +115,13 @@ struct VtuByteSource {
                 throw ReadError("VTU: base64 data ends early");
             std::uint32_t t = 0;
             int pad = 0;
-            for (int i = 0; i < 4; ++i) {
+            for (const char c : q) {
                 int v = 0;
-                if (q[i] == '=')
+                if (c == '=')
                     ++pad;
-                else if ((v = Base64Value(q[i])) < 0)
+                else
+                    v = Base64Value(c);
+                if (v < 0)
                     throw ReadError("VTU: invalid base64 character");
                 t = (t << 6) | static_cast<std::uint32_t>(v);
             }
@@ -172,8 +174,8 @@ std::vector<unsigned char> vtu_decode_sequential(VtuByteSource& rSrc, detail::Vt
     if (num_blocks > rSrc.Remaining() / HeaderSize)
         throw ReadError("VTU: block count exceeds the data");
     std::vector<std::uint64_t> sizes(static_cast<std::size_t>(num_blocks));
-    for (auto& rSize : sizes)
-        rSize = next();
+    for (auto& r_size : sizes)
+        r_size = next();
     // The blocks' decompressed total, reserved when it is plausible: no codec
     // expands a block by more than about 2^16, as vtk_codec_decompress_block
     // enforces per block.
@@ -407,21 +409,21 @@ using detail::VtuSource;
  * which files they accept -- a metadata summary must never succeed on a file
  * `read_vtu` would reject.
  */
-struct vtu_header {
+struct VtuHeader {
     pugi::xml_node mGrid;
     std::vector<pugi::xml_node> mPieces;
     VtuContext mCtx;
     std::size_t mNumPoints = 0;
 };
 
-vtu_header vtu_parse_header(const VtuSource& rSource) {
+VtuHeader vtu_parse_header(const VtuSource& rSource) {
     pugi::xml_node root = rSource.mDoc.child("VTKFile");
     if (!root)
         throw ReadError("Expected tag 'VTKFile'");
     if (std::string(root.attribute("type").as_string()) != "UnstructuredGrid")
         throw ReadError("Expected type UnstructuredGrid");
 
-    vtu_header h;
+    VtuHeader h;
     h.mCtx = detail::vtk_xml_read_context(rSource, "VTU");
 
     pugi::xml_node grid = root.child("UnstructuredGrid");
@@ -449,21 +451,21 @@ NDArray vtu_concat_rows(std::vector<NDArray>& rParts) {
     const DType dt = rParts[0].Dtype();
     const std::size_t cols = rParts[0].Shape().size() > 1 ? rParts[0].Shape()[1] : 0;
     std::size_t rows = 0;
-    for (const NDArray& rPart : rParts) {
-        const std::size_t c = rPart.Shape().size() > 1 ? rPart.Shape()[1] : 0;
-        if (rPart.Dtype() != dt || c != cols)
+    for (const NDArray& r_part : rParts) {
+        const std::size_t c = r_part.Shape().size() > 1 ? r_part.Shape()[1] : 0;
+        if (r_part.Dtype() != dt || c != cols)
             return NDArray();
-        rows += rPart.Shape().empty() ? 0 : rPart.Shape()[0];
+        rows += r_part.Shape().empty() ? 0 : r_part.Shape()[0];
     }
     std::vector<std::size_t> shape{rows};
     if (cols)
         shape.push_back(cols);
     NDArray out(dt, shape);
     char* dst = reinterpret_cast<char*>(out.Data());
-    for (const NDArray& rPart : rParts) {
-        const std::size_t nbytes = rPart.Size() * dtype_size(dt);
+    for (const NDArray& r_part : rParts) {
+        const std::size_t nbytes = r_part.Size() * dtype_size(dt);
         if (nbytes)
-            std::memcpy(dst, rPart.Data(), nbytes);
+            std::memcpy(dst, r_part.Data(), nbytes);
         dst += nbytes;
     }
     return out;
@@ -493,7 +495,7 @@ const char* vtu_read_marker(const std::string& rSection) {
 std::string vtu_read_marked_name(pugi::xml_node Section, pugi::xml_node Da, bool Warn) {
     const char* marker = vtu_read_marker(Section.name());
     const std::string marked = Section.attribute(marker).as_string();
-    const std::string name = Da.attribute("Name").as_string();
+    std::string name = Da.attribute("Name").as_string();
     if (marked.empty() || marked == marker)
         return name;
     if (name == marked)
@@ -586,12 +588,12 @@ void vtu_read_field_data(const pugi::xml_node& rNode, const VtuContext& rCtx,
  * Numeric only, like `vtu_read_field_data`, so a summary never names an array the
  * read skips.
  */
-std::vector<std::string> vtu_field_data_names(const vtu_header& rHeader) {
+std::vector<std::string> vtu_field_data_names(const VtuHeader& rHeader) {
     std::vector<pugi::xml_node> nodes{rHeader.mGrid};
     nodes.insert(nodes.end(), rHeader.mPieces.begin(), rHeader.mPieces.end());
     std::vector<std::string> names;
-    for (const pugi::xml_node& rNode : nodes)
-        for (pugi::xml_node da : rNode.child("FieldData").children("DataArray"))
+    for (const pugi::xml_node& r_node : nodes)
+        for (pugi::xml_node da : r_node.child("FieldData").children("DataArray"))
             if (vtu_is_numeric_type(da.attribute("type").as_string()) &&
                 !detail::is_region_field_name(da.attribute("Name").as_string()))
                 names.emplace_back(da.attribute("Name").as_string());
@@ -605,7 +607,7 @@ std::vector<std::string> vtu_field_data_names(const vtu_header& rHeader) {
 Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
     VtuSource source;
     vtu_load(rPath, pugi::parse_default, source);
-    const vtu_header h = vtu_parse_header(source);
+    const VtuHeader h = vtu_parse_header(source);
     const VtuContext& ctx = h.mCtx;
     const bool want_data = rOpts.WantsAnyData();
     const bool many = h.mPieces.size() > 1;
@@ -675,7 +677,7 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
             } else if (tag == "PointData" || tag == "CellData") {
                 if (!want_data)
                     continue;
-                auto& rTarget = tag == "PointData" ? point_data : cell_data;
+                auto& r_target = tag == "PointData" ? point_data : cell_data;
                 for (pugi::xml_node da : child.children("DataArray")) {
                     int nc = 0;
                     const std::string name = vtu_read_marked_name(child, da, k == 0);
@@ -691,9 +693,9 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
                     if (nc > 1)
                         arr.Reshape({arr.Size() / static_cast<std::size_t>(nc),
                                      static_cast<std::size_t>(nc)});
-                    auto& rParts = rTarget[name];
-                    if (rParts.size() == k)  // one per piece; a repeat keeps the first
-                        rParts.push_back(std::move(arr));
+                    auto& r_parts = r_target[name];
+                    if (r_parts.size() == k)  // one per piece; a repeat keeps the first
+                        r_parts.push_back(std::move(arr));
                 }
             }
         }
@@ -720,11 +722,11 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
         // piece, offsets by the connectivity before it, face offsets by the
         // face stream before it (-1 marks a cell that is not a polyhedron).
         if (point_base != 0)
-            for (auto& rV : p_conn)
-                rV += point_base;
+            for (auto& r_v : p_conn)
+                r_v += point_base;
         if (conn_base != 0)
-            for (auto& rV : p_offsets)
-                rV += conn_base;
+            for (auto& r_v : p_offsets)
+                r_v += conn_base;
         for (std::size_t i = 0; i < p_faces.size();) {
             const std::int64_t num_faces = p_faces[i++];
             for (std::int64_t f = 0; f < num_faces && i < p_faces.size(); ++f) {
@@ -737,9 +739,9 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
             p_face_offsets.assign(p_types.size(), -1);
         if (!p_face_offsets.empty() && face_offsets.empty() && !types.empty())
             face_offsets.assign(types.size(), -1);
-        for (auto& rV : p_face_offsets)
-            if (rV >= 0)
-                rV += face_base;
+        for (auto& r_v : p_face_offsets)
+            if (r_v >= 0)
+                r_v += face_base;
         point_base += static_cast<std::int64_t>(num_points);
         conn_base += static_cast<std::int64_t>(p_conn.size());
         face_base += static_cast<std::int64_t>(p_faces.size());
@@ -797,8 +799,8 @@ Mesh read_vtu(const std::string& rPath, const ReadOptions& rOpts) {
 
     std::vector<std::pair<std::string, NDArray>> field_arrays;
     vtu_read_field_data(h.mGrid, ctx, rOpts, want_data, field_arrays);
-    for (const pugi::xml_node& rPiece : h.mPieces)
-        vtu_read_field_data(rPiece, ctx, rOpts, want_data, field_arrays);
+    for (const pugi::xml_node& r_piece : h.mPieces)
+        vtu_read_field_data(r_piece, ctx, rOpts, want_data, field_arrays);
 
     detail::check_vtk_cell_arrays(conn.size(), offsets, types, cell_data_raw);
     // A file older than VTK XML 2.2 lists the edges 10 and 11 of higher-order
@@ -825,7 +827,7 @@ MeshMetadata read_vtu_metadata(const std::string& rPath, const ReadOptions&) {
     // touch -- a solid multiple, not an asymptotic change. See read_options.hpp.
     VtuSource source;
     vtu_load(rPath, pugi::parse_minimal, source);
-    const vtu_header h = vtu_parse_header(source);
+    const VtuHeader h = vtu_parse_header(source);
 
     MeshMetadata meta;
     meta.mNumPoints = h.mNumPoints;  // attributes -- free
@@ -848,16 +850,16 @@ MeshMetadata read_vtu_metadata(const std::string& rPath, const ReadOptions&) {
         return std::vector<std::int64_t>();
     };
     std::vector<std::int64_t> types, offsets;
-    for (const pugi::xml_node& rPiece : h.mPieces) {
-        std::vector<std::int64_t> t = piece_array(rPiece, "types");
+    for (const pugi::xml_node& r_piece : h.mPieces) {
+        std::vector<std::int64_t> t = piece_array(r_piece, "types");
         types.insert(types.end(), t.begin(), t.end());
     }
     if (detail::cells_need_offsets(types)) {
         std::int64_t base = 0;
-        for (const pugi::xml_node& rPiece : h.mPieces) {
-            std::vector<std::int64_t> o = piece_array(rPiece, "offsets");
-            for (auto& rV : o)
-                rV += base;
+        for (const pugi::xml_node& r_piece : h.mPieces) {
+            std::vector<std::int64_t> o = piece_array(r_piece, "offsets");
+            for (auto& r_v : o)
+                r_v += base;
             if (!o.empty())
                 base = o.back();
             offsets.insert(offsets.end(), o.begin(), o.end());
@@ -870,8 +872,8 @@ MeshMetadata read_vtu_metadata(const std::string& rPath, const ReadOptions&) {
     meta.mFieldDataNames = vtu_field_data_names(h);
     {
         std::vector<std::pair<std::string, std::size_t>> arrays;
-        for (const pugi::xml_node& rNode : {h.mGrid, h.mPieces[0]})
-            for (pugi::xml_node da : rNode.child("FieldData").children("DataArray"))
+        for (const pugi::xml_node& r_node : {h.mGrid, h.mPieces[0]})
+            for (pugi::xml_node da : r_node.child("FieldData").children("DataArray"))
                 arrays.emplace_back(da.attribute("Name").as_string(),
                                     da.attribute("NumberOfTuples").as_ullong(0));
         meta.mRegions = detail::region_summaries_from_field_names(arrays);

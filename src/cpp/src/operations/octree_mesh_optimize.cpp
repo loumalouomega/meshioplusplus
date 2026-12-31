@@ -269,16 +269,16 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
         if (rO.mDihedralFloorGuard) {
             fine_now.assign(tets.size(), -1);
             const auto spoiled_by_move = [&](const std::size_t T) {
-                const std::array<std::int64_t, 4>& rT = tets[T];
+                const std::array<std::int64_t, 4>& r_t = tets[T];
                 if (fine_now[T] < 0) {
                     const auto [volume_now, tolerance_now] =
-                        octree_mesh_volume_and_tolerance(pts, rT, rO.mZeroVolumeFactor);
+                        octree_mesh_volume_and_tolerance(pts, r_t, rO.mZeroVolumeFactor);
                     fine_now[T] = volume_now > tolerance_now ? 1 : 0;
                 }
                 if (fine_now[T] == 1)
                     return false;
                 const auto [volume_before, tolerance_before] =
-                    octree_mesh_volume_and_tolerance(before, rT, rO.mZeroVolumeFactor);
+                    octree_mesh_volume_and_tolerance(before, r_t, rO.mZeroVolumeFactor);
                 return volume_before > tolerance_before;
             };
             dirty.assign(tets.size(), 1);
@@ -388,10 +388,10 @@ void octree_mesh_optimize(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Octr
     using TetKeyPair = std::pair<std::array<std::int64_t, 4>, std::size_t>;
     std::vector<TetKeyPair> old;
     old.reserve(kept.size());
-    for (std::size_t n = 0; n < kept.size(); ++n) {
-        auto k = rTets.mTets[kept[n]];
+    for (std::size_t& n : kept) {
+        auto k = rTets.mTets[n];
         std::sort(k.begin(), k.end());
-        old.emplace_back(k, kept[n]);
+        old.emplace_back(k, n);
     }
     std::stable_sort(old.begin(), old.end(), [](const TetKeyPair& rA, const TetKeyPair& rB) {
         return rA.first < rB.first;

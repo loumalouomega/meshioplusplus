@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -88,7 +89,7 @@ inline std::vector<double> gll_points(int P) {
     // Chebyshev-Gauss-Lobatto guesses; computed for the lower half and
     // mirrored, so the set is exactly symmetric.
     for (int k = 1; 2 * k <= P; ++k) {
-        long double t = -std::cos(3.14159265358979323846264338327950288L * k / P);
+        long double t = -std::cos(std::numbers::pi_v<long double> * k / P);
         for (int it = 0; it < 100; ++it) {
             // Legendre P_P(t), P'_P(t) by recurrence.
             long double p0 = 1.0L, p1 = t;
@@ -194,8 +195,8 @@ inline int vtk_tetra_index(int* pB, int Ref) {
     static const int kEdgeCount[6] = {0, 1, 3, 2, 2, 2};
     static const int kFaceMin[4] = {1, 3, 0, 2};
     static const int kFaceB[4][3] = {{0, 2, 3}, {2, 0, 1}, {2, 1, 3}, {1, 0, 3}};
-    for (int v = 0; v < 4; ++v) {
-        if (pB[kVertexMax[v]] == max)
+    for (int v : kVertexMax) {
+        if (pB[v] == max)
             return idx;
         ++idx;
     }
@@ -447,6 +448,7 @@ inline std::vector<LatticeNode> lattice_inset(const std::vector<LatticeNode>& rC
 /// The two neighbours of each corner of an `N`-gon.
 inline std::vector<std::vector<int>> lattice_ring(int N) {
     std::vector<std::vector<int>> out;
+    out.reserve(N);
     for (int k = 0; k < N; ++k)
         out.push_back({(k + 1) % N, (k + N - 1) % N});
     return out;
@@ -467,6 +469,7 @@ inline void gmsh_nodes(Shape S, const std::vector<LatticeNode>& rC, int P,
     }
     for (const auto& face : gmsh_faces(S)) {
         std::vector<LatticeNode> v;
+        v.reserve(face.size());
         for (const int i : face)
             v.push_back(rC[static_cast<std::size_t>(i)]);
         const int n = static_cast<int>(face.size());

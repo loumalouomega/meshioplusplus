@@ -171,7 +171,7 @@ public:
 
 private:
     std::size_t mSize;
-    char mSmall[64];
+    char mSmall[64]{};
     std::string mLarge;
 };
 
@@ -425,7 +425,7 @@ void gid_skip_to_end(GidLineCursor& rCur, const char* pWhat) {
     const std::string terminator = std::string("End ") + pWhat;
     std::string line;
     while (rCur.Next(line))
-        if (line.rfind(terminator, 0) == 0)
+        if (line.starts_with(terminator))
             return;
     throw ReadError(std::string("GiD: unterminated ") + pWhat + " block");
 }
@@ -597,7 +597,7 @@ void gid_record_gauss_coords(Mesh& rMesh, const std::string& rMeshioType, const 
  * The component count itself is inferred from the FIRST row's width, since the
  * header cannot supply it.
  */
-void gid_read_values(GidLineCursor& rCur, GidResult& rResult, std::size_t knownWidth = 0) {
+void gid_read_values(GidLineCursor& rCur, GidResult& rResult, std::size_t KnownWidth = 0) {
     std::string line;
     bool first = true;
     std::int64_t last_id = 0;
@@ -611,17 +611,17 @@ void gid_read_values(GidLineCursor& rCur, GidResult& rResult, std::size_t knownW
         if (first) {
             if (tok.size() < 2)
                 throw ReadError("GiD: malformed first Values row: " + line);
-            if (knownWidth != 0) {
+            if (KnownWidth != 0) {
                 // A ResultGroup states every member's width up front, so the
                 // total is known rather than inferred -- and a row that
                 // disagrees means the columns would be mis-associated across
                 // members, which must be an error, never a silent re-split.
-                if (tok.size() - 1 != knownWidth)
+                if (tok.size() - 1 != KnownWidth)
                     throw ReadError("GiD: ResultGroup '" + rResult.mName + "' rows carry " +
                                     std::to_string(tok.size() - 1) +
-                                    " values but its members total " + std::to_string(knownWidth) +
+                                    " values but its members total " + std::to_string(KnownWidth) +
                                     ": " + line);
-                rResult.mNumComponents = knownWidth;
+                rResult.mNumComponents = KnownWidth;
             } else {
                 rResult.mNumComponents = tok.size() - 1;
                 if (!gid_dim_is_legal(rResult.mType, rResult.mNumComponents))
@@ -861,7 +861,7 @@ void gid_parse_res_text(std::string_view text, std::vector<GidResult>& rResults,
             wide.mName = analysis;
             wide.mType = "Scalar";  // suppresses the type/width cross-check below
             wide.mNumComponents = total;
-            gid_read_values(cur, wide, /*known_width=*/total);
+            gid_read_values(cur, wide, /*KnownWidth=*/total);
 
             std::size_t offset = 0;
             for (const GidGroupMember& mem : members) {
@@ -988,8 +988,8 @@ void gid_apply_results(Mesh& rMesh, const GidStaged& rStaged,
         auto slot = pending.find(res.mName);
         if (slot == pending.end()) {
             std::vector<NDArray> blocks;
-            for (std::size_t b = 0; b < rStaged.mBlocks.size(); ++b) {
-                const std::size_t n = rStaged.mBlocks[b].mElemIds.size();
+            for (const auto& block : rStaged.mBlocks) {
+                const std::size_t n = block.mElemIds.size();
                 blocks.emplace_back(DType::Float64, width == 1
                                                         ? std::vector<std::size_t>{n}
                                                         : std::vector<std::size_t>{n, width});
@@ -1085,8 +1085,8 @@ Mesh gid_assemble(const GidStaged& rStagedIn, const std::vector<GidResult>& rRes
 
     GidStaged staged_owned;
     std::vector<GidResult> results_owned;
-    const GidStaged* pStaged = &rStagedIn;
-    const std::vector<GidResult>* pResults = &rResultsIn;
+    const GidStaged* p_staged = &rStagedIn;
+    const std::vector<GidResult>* p_results = &rResultsIn;
     if (any_group) {
         staged_owned.mAnyThirdCoord = rStagedIn.mAnyThirdCoord;
         for (const GidBlock& b : rStagedIn.mBlocks)
@@ -1104,22 +1104,22 @@ Mesh gid_assemble(const GidStaged& rStagedIn, const std::vector<GidResult>& rRes
         for (const GidResult& r : rResultsIn)
             if (r.mGroup == owner)
                 results_owned.push_back(r);
-        pStaged = &staged_owned;
-        pResults = &results_owned;
+        p_staged = &staged_owned;
+        p_results = &results_owned;
     }
-    const GidStaged& rStaged = *pStaged;
-    const std::vector<GidResult>& rResults = *pResults;
+    const GidStaged& r_staged = *p_staged;
+    const std::vector<GidResult>& r_results = *p_results;
 
     // Points, in ascending node id (std::map order). Ids may be gapped and
     // non-contiguous, so connectivity is remapped through this table -- the
     // abaqus/mdpa precedent.
-    const std::size_t dim = rStaged.mAnyThirdCoord ? 3 : 2;
-    NDArray points(DType::Float64, {rStaged.mNodes.size(), dim});
+    const std::size_t dim = r_staged.mAnyThirdCoord ? 3 : 2;
+    NDArray points(DType::Float64, {r_staged.mNodes.size(), dim});
     double* pp = points.As<double>();
     std::map<std::int64_t, std::size_t> node_row;
     {
         std::size_t row = 0;
-        for (const auto& kv : rStaged.mNodes) {
+        for (const auto& kv : r_staged.mNodes) {
             node_row.emplace(kv.first, row);
             for (std::size_t c = 0; c < dim; ++c)
                 pp[row * dim + c] = kv.second[c];
@@ -1128,7 +1128,7 @@ Mesh gid_assemble(const GidStaged& rStagedIn, const std::vector<GidResult>& rRes
     }
     mesh.AssignPoints(std::move(points));
 
-    for (const GidBlock& block : rStaged.mBlocks) {
+    for (const GidBlock& block : r_staged.mBlocks) {
         const std::size_t nn = static_cast<std::size_t>(block.mNumNodes);
         const std::size_t ncells = block.mElemIds.size();
         NDArray conn(DType::Int64, {ncells, nn});
@@ -1161,12 +1161,12 @@ Mesh gid_assemble(const GidStaged& rStagedIn, const std::vector<GidResult>& rRes
     // -- surfacing it as a gmsh:physical array would invent data the source
     // mesh never had, and would make the three flavours disagree on round trip.
     bool any_material = false;
-    for (const GidBlock& b : rStaged.mBlocks)
+    for (const GidBlock& b : r_staged.mBlocks)
         for (std::int64_t v : b.mMaterial)
             any_material = any_material || v != 0;
     if (any_material) {
         std::vector<NDArray> mats;
-        for (const GidBlock& b : rStaged.mBlocks) {
+        for (const GidBlock& b : r_staged.mBlocks) {
             NDArray a(DType::Int64, {b.mElemIds.size()});
             std::int64_t* ap = a.As<std::int64_t>();
             for (std::size_t i = 0; i < b.mElemIds.size(); ++i)
@@ -1176,7 +1176,7 @@ Mesh gid_assemble(const GidStaged& rStagedIn, const std::vector<GidResult>& rRes
         mesh.AddCellData("gmsh:physical", std::move(mats));
     }
 
-    gid_apply_results(mesh, rStaged, node_row, rResults, rGauss, wanted);
+    gid_apply_results(mesh, r_staged, node_row, r_results, rGauss, wanted);
     return mesh;
 }
 
@@ -1254,6 +1254,7 @@ Mesh gid_read_hdf5(const std::string& rPath, const ReadOptions& rOptions) {
                     for (std::size_t r = 0; r < n; ++r) {
                         std::array<double, 3> xyz{0.0, 0.0, 0.0};
                         for (std::size_t k = 0; k + 1 < cols.size() && k < 3; ++k)
+                            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): made above
                             xyz[k] = (*coords[k])[r];
                         staged.mNodes.emplace(ids[r], xyz);
                     }
@@ -1276,6 +1277,7 @@ Mesh gid_read_hdf5(const std::string& rPath, const ReadOptions& rOptions) {
                     const std::size_t used = static_cast<std::size_t>(nnode) + (has_mat ? 2 : 1);
                     for (std::size_t k = 0; k < used; ++k)
                         views[k].emplace(cols[k]);
+                    // NOLINTBEGIN(bugprone-unchecked-optional-access): the used ones were just made
                     for (std::size_t r = 0; r < n; ++r) {
                         block.mElemIds.push_back((*views[0])[r]);
                         for (int k = 0; k < nnode; ++k)
@@ -1283,6 +1285,7 @@ Mesh gid_read_hdf5(const std::string& rPath, const ReadOptions& rOptions) {
                         block.mMaterial.push_back(
                             has_mat ? (*views[static_cast<std::size_t>(nnode) + 1])[r] : 0);
                     }
+                    // NOLINTEND(bugprone-unchecked-optional-access)
                     if (!has_mat)
                         block.mMaterial.clear();
                 }
@@ -1338,6 +1341,7 @@ Mesh gid_read_hdf5(const std::string& rPath, const ReadOptions& rOptions) {
                 for (std::size_t r = 0; r < n; ++r) {
                     res.mIds.push_back(ids[r]);
                     for (std::size_t k = 0; k < res.mNumComponents; ++k)
+                        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): made above
                         res.mValues.push_back((*components[k])[r]);
                 }
             }
@@ -1496,7 +1500,7 @@ private:
 /// The binary block openers carry a `-1 Indexed` suffix the ASCII ones do not.
 bool gid_binary_keyword_is(const std::string& rRecord, const char* pKeyword) {
     const std::string kw(pKeyword);
-    return rRecord == kw || rRecord.rfind(kw + " ", 0) == 0;
+    return rRecord == kw || rRecord.starts_with(kw + " ");
 }
 
 Mesh gid_read_binary(const std::string& rBytes, const ReadOptions& rOptions) {
@@ -1920,7 +1924,7 @@ MeshMetadata read_gid_metadata(const std::string& rPath, const ReadOptions& rOpt
         if (!gid_looks_gzip(res_src.View()))
             meta.mTimeValues = gid_scan_step_values(res_src.View());
     } catch (const ReadError&) {
-        // No results sibling: geometry only, and no steps to report.
+        // Ignored: no results sibling, geometry only, and no steps to report.
     }
     return meta;
 }

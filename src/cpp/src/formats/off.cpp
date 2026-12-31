@@ -116,7 +116,7 @@ Mesh read_off(const std::string& rPath) {
         cur_count = 0;
     };
     for (long long f = 0; f < num_faces; ++f) {
-        long long n;
+        long long n = 0;
         if (!(in >> n))
             throw ReadError("OFF: not enough faces");
         if (n < 3)
@@ -127,7 +127,7 @@ Mesh read_off(const std::string& rPath) {
             cur_n = un;
         }
         for (std::size_t k = 0; k < un; ++k) {
-            std::int64_t idx;
+            std::int64_t idx = 0;
             if (!(in >> idx))
                 throw ReadError("OFF: not enough face vertex indices");
             cur_conn.push_back(idx);

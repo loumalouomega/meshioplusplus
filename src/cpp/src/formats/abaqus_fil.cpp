@@ -59,6 +59,7 @@
 #include "../detail/fortran_number.hpp"
 #include "../detail/abaqus_ip_rules.hpp"
 #include "../detail/integration_points.hpp"
+#include "../detail/text_cursor.hpp"
 
 namespace meshioplusplus {
 
@@ -84,7 +85,7 @@ struct FilData {
 };
 
 std::uint64_t fil_bytes_to_raw(const char* p) {
-    std::uint64_t v;
+    std::uint64_t v = 0;
     std::memcpy(&v, p, 8);
     return v;
 }
@@ -102,7 +103,7 @@ std::int64_t fil_word_int(const FilWord& rWord, bool Swap) {
         case 'A': {
             char s[9] = {};
             std::memcpy(s, &rWord.mRaw, 8);
-            return std::atoll(s);
+            return detail::strtoll_token(s);
         }
         default: {
             // An 8-byte integer, or a 4-byte one in the word's first bytes
@@ -111,7 +112,7 @@ std::int64_t fil_word_int(const FilWord& rWord, bool Swap) {
             const auto wide = static_cast<std::int64_t>(v);
             if (wide >= -2147483648LL && wide <= 2147483647LL)
                 return wide;
-            std::uint32_t lo;
+            std::uint32_t lo = 0;
             std::memcpy(&lo, &rWord.mRaw, 4);
             if (Swap)
                 lo = detail::bswap32(lo);
@@ -141,7 +142,7 @@ std::string fil_word_text(const FilWord& rWord, bool Swap) {
     return std::string(s, 8);
 }
 
-std::string fil_trim(std::string s) {
+std::string fil_trim(const std::string& s) {
     const std::size_t b = s.find_first_not_of(" \t\0", 0, 3);
     if (b == std::string::npos)
         return {};
@@ -209,7 +210,7 @@ void fil_parse_ascii(std::string_view rText, FilData& rOut) {
             const std::size_t first = width.find_first_not_of(' ');
             if (first == std::string::npos)
                 fail("bad integer width");
-            const long n = std::atol(width.c_str() + first);
+            const std::int64_t n = detail::strtoll_token(width);
             if (n < 1 || pos + 3 + static_cast<std::size_t>(n) > s.size())
                 fail("bad integer width");
             const std::string digits = s.substr(pos + 3, static_cast<std::size_t>(n));
@@ -218,7 +219,7 @@ void fil_parse_ascii(std::string_view rText, FilData& rOut) {
                       (k == 0 && (digits[k] == '-' || digits[k] == ' '))))
                     fail("bad integer '" + digits + "'");
             pos += 3 + static_cast<std::size_t>(n);
-            return {'I', static_cast<std::uint64_t>(std::atoll(digits.c_str()))};
+            return {'I', static_cast<std::uint64_t>(detail::strtoll_token(digits))};
         }
         if (tag == 'D' || tag == 'E') {
             if (pos + 23 > s.size())
@@ -959,7 +960,7 @@ Mesh read_abaqus_fil(const std::string& rPath, const ReadOptions& rOpts) {
                                       : fil_word_real(w[k], sw));
             auto [it, fresh] = modal_rows.emplace(g, std::vector<std::vector<double>>{});
             if (fresh)
-                modal_order.push_back(g);
+                modal_order.emplace_back(g);
             it->second.push_back(std::move(row));
             continue;
         }
@@ -1375,13 +1376,13 @@ std::string filw_binary_bytes(const std::vector<FilwRecord>& rRecords, bool BigE
             put(len, rec_words.size() + pad, 8);
             rec_words[0] = len;
             for (std::size_t k = 0; k < pad; ++k)
-                rec_words.push_back(std::string(8, '\0'));
+                rec_words.emplace_back(8, '\0');
         }
         words.insert(words.end(), rec_words.begin(), rec_words.end());
     }
     const std::size_t tail = (kBlock - words.size() % kBlock) % kBlock;
     for (std::size_t k = 0; k < tail; ++k)
-        words.push_back(std::string(8, '\0'));
+        words.emplace_back(8, '\0');
     std::string marker;
     put(marker, 8 * kBlock, static_cast<std::size_t>(MarkerSize));
     std::string out;
@@ -2451,8 +2452,10 @@ void AbaqusFilSeriesWriter::Finalize() {
     if (mpImpl->mIncrements.empty())
         filw_fail("series: no step was written to " + mpImpl->mPath);
     mpImpl->mDone = true;
+    // NOLINTBEGIN(bugprone-unchecked-optional-access): the first step made it
     filw_warn_dropped(*mpImpl->mModel, mpImpl->mIncrements);
     std::vector<FilwRecord> records = mpImpl->mModel->Records();
+    // NOLINTEND(bugprone-unchecked-optional-access)
     for (const FilwIncrement& inc : mpImpl->mIncrements)
         records.insert(records.end(), inc.mRecords.begin(), inc.mRecords.end());
     filw_save(mpImpl->mPath, filw_encode(mpImpl->mOptions, records));

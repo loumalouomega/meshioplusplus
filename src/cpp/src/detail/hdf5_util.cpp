@@ -760,7 +760,7 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
     if (shape.empty())
         shape.push_back(1);  // scalar -> length-1
 
-    DType mdt;
+    DType mdt{};
     if (H5Tget_class(dt) == H5T_ARRAY) {
         Hid base(H5Tget_super(dt), H5Tclose);
         mdt = dtype_from_h5(base);
@@ -985,7 +985,7 @@ std::string read_attr_string(hid_t loc, const std::string& rName) {
         Hid mt(H5Tcopy(H5T_C_S1), H5Tclose);
         H5Tset_size(mt, H5T_VARIABLE);
         H5Tset_cset(mt, H5Tget_cset(t));
-        if (H5Aread(a, mt, &p) < 0 || p == nullptr)
+        if (H5Aread(a, mt, reinterpret_cast<void*>(&p)) < 0 || p == nullptr)
             throw ReadError("HDF5: failed reading attribute '" + rName + "'");
         std::string out(p);
         H5free_memory(p);
@@ -1019,7 +1019,7 @@ void write_attr_string(hid_t loc, const std::string& rName, const std::string& r
     if (!a.Valid())
         throw WriteError("HDF5: could not create attribute '" + rName + "'");
     const char* p = rValue.c_str();
-    H5Awrite(a, t, &p);
+    H5Awrite(a, t, reinterpret_cast<const void*>(&p));
 }
 
 void write_attr_string_fixed(hid_t loc, const std::string& rName, const std::string& rValue) {

@@ -87,7 +87,7 @@ struct P3dStream {
         }
         if (At + 4 > mBytes.size())
             return std::nullopt;
-        std::uint32_t u;
+        std::uint32_t u = 0;
         std::memcpy(&u, mBytes.data() + At, 4);
         if (Big != (std::endian::native == std::endian::big))
             u = detail::bswap32(u);
@@ -106,13 +106,13 @@ struct P3dStream {
         }
         const bool swap = Big != (std::endian::native == std::endian::big);
         if (W == 4) {
-            std::uint32_t u;
+            std::uint32_t u = 0;
             std::memcpy(&u, mBytes.data() + At, 4);
             if (swap)
                 u = detail::bswap32(u);
             return static_cast<double>(std::bit_cast<float>(u));
         }
-        std::uint64_t u;
+        std::uint64_t u = 0;
         std::memcpy(&u, mBytes.data() + At, 8);
         if (swap)
             u = detail::bswap64(u);
@@ -171,7 +171,7 @@ P3dStream p3d_load(const std::string& rPath) {
                 return s;
             }
         } catch (const ReadError&) {
-            // not a Fortran file after all: a raw stream
+            // Ignored: not a Fortran file after all, but a raw stream
         }
     }
     s.mBytes.assign(data.data(), data.size());

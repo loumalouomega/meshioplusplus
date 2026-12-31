@@ -60,6 +60,7 @@
 #ifndef ARROW_C_DATA_INTERFACE
 #define ARROW_C_DATA_INTERFACE
 
+// NOLINTBEGIN(modernize-macro-to-enum,readability-identifier-naming): the specification's own text
 #define ARROW_FLAG_DICTIONARY_ORDERED 1
 #define ARROW_FLAG_NULLABLE 2
 #define ARROW_FLAG_MAP_KEYS_SORTED 4
@@ -111,6 +112,7 @@ struct ArrowArrayStream {
 }  // extern "C"
 
 #endif  // ARROW_C_STREAM_INTERFACE
+// NOLINTEND(modernize-macro-to-enum,readability-identifier-naming)
 
 namespace meshioplusplus {
 
@@ -141,7 +143,7 @@ using ArrowMetadata = std::vector<std::pair<std::string, std::string>>;
  * caller (or the consumer they are passed to) must call their `release`. On an
  * exception neither needs releasing.
  */
-MESHIOPLUSPLUS_API void export_ndarray_to_arrow(const NDArray& rArray, ArrowOwner pOwner,
+MESHIOPLUSPLUS_API void export_ndarray_to_arrow(const NDArray& rArray, const ArrowOwner& rOwner,
                                                 ArrowSchema* pSchema, ArrowArray* pArray);
 
 /**
@@ -150,7 +152,7 @@ MESHIOPLUSPLUS_API void export_ndarray_to_arrow(const NDArray& rArray, ArrowOwne
  * @throws std::out_of_range when there is no such block.
  */
 MESHIOPLUSPLUS_API void export_cells_to_arrow(const Mesh& rMesh, std::size_t Block,
-                                              ArrowOwner pOwner, ArrowSchema* pSchema,
+                                              const ArrowOwner& rOwner, ArrowSchema* pSchema,
                                               ArrowArray* pArray);
 
 /**

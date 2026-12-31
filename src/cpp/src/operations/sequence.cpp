@@ -706,7 +706,7 @@ public:
 /// (`Write`) -- it writes the model with the first step, keeps the steps until it
 /// is finalized, or (`.pvd`, Radioss animation) writes a file per step -- so
 /// `WritePointsCells` has nothing to do.
-template <class TWriter, bool kStaticGrid>
+template <class TWriter, bool KStaticGrid>
 class SeqSink final : public SeqSeriesSink {
 public:
     // Constrained so it never stands in for SeqSink's own copy or move.
@@ -715,11 +715,11 @@ public:
                    (std::is_same_v<std::remove_cvref_t<TArgs>, SeqSink> && ...)))
     explicit SeqSink(TArgs&&... rArgs) : mWriter(std::forward<TArgs>(rArgs)...) {}
     void WritePointsCells(const Mesh& rMesh) override {
-        if constexpr (kStaticGrid)
+        if constexpr (KStaticGrid)
             mWriter.WritePointsCells(rMesh);
     }
     void WriteData(double Time, const Mesh& rMesh) override {
-        if constexpr (kStaticGrid)
+        if constexpr (KStaticGrid)
             mWriter.WriteData(Time, rMesh);
         else
             mWriter.Write(Time, rMesh);
@@ -948,7 +948,7 @@ SequenceMode sequence_resolve_mode(const std::vector<SequenceEntry>& rEntries,
         if (i == 0 || rEntries[i].mPath != rEntries[i - 1].mPath)
             ++files;
 
-    SequenceMode inferred;
+    SequenceMode inferred{};
     if (token) {
         inferred =
             (files == 1 && rEntries.size() > 1) ? SequenceMode::FanOut : SequenceMode::Sequence;
@@ -1157,6 +1157,7 @@ namespace {
 PipelineReport seq_run_resampled(const SequencePipeline& rPipeline,
                                  const std::vector<SequenceEntry>& rEntries,
                                  PipelineReport report) {
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): called only for a resampled run
     SequenceResample rs = *rPipeline.mResample;
     if (rs.mTimes.empty()) {
         if (rs.mTimesFrom.empty())
@@ -1333,7 +1334,7 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
             "sequence: no time value found for " + std::to_string(index_fallbacks) + " of " +
             std::to_string(entries.size()) + " entr(ies); using the integer index for those");
     if (rPipeline.mParallel)
-        report.mWarnings.push_back(
+        report.mWarnings.emplace_back(
             "sequence: Parallel is a Python-driver feature; this engine runs the steps "
             "serially (every operation already parallelizes internally)");
     if (rPipeline.mResample)

@@ -75,7 +75,7 @@ struct EmWorkDir {
             try {
                 log::info("external mesher: kept '{}'", mPath);
             } catch (...) {
-                // a destructor must not throw: formatting or the log sink failed
+                // Ignored: a destructor must not throw; formatting or the log sink failed
             }
             return;
         }
@@ -384,7 +384,7 @@ TetMeshRegionResult em_tetgen(const std::string& rExe, const TetMeshRegionReques
     if (rRequest.mMaxSize > 0.0) {
         // The volume of a regular tetrahedron of that edge.
         const double h = rRequest.mMaxSize;
-        switches += "a" + em_num(h * h * h / (6.0 * std::sqrt(2.0)));
+        switches += "a" + em_num(h * h * h / (6.0 * std::numbers::sqrt2));
     }
     em_run("tetgen", {rExe, switches, in}, dir);
     std::vector<Vec3> pts;
@@ -434,7 +434,7 @@ TetMeshRegionResult em_gmsh(const std::string& rExe, const TetMeshRegionRequest&
     std::vector<std::string> argv = {rExe,      "-3",    "-v", "2",
                                      "-format", "msh41", "-o", dir.File("out.msh")};
     if (rRequest.mMaxSize > 0.0) {
-        argv.push_back("-clmax");
+        argv.emplace_back("-clmax");
         argv.push_back(em_num(rRequest.mMaxSize));
     }
     argv.push_back(dir.File("in.geo"));
@@ -460,12 +460,12 @@ TetMeshRegionResult em_ftetwild(const std::string& rExe, const TetMeshRegionRequ
     std::vector<std::string> argv = {rExe,      "-i", dir.File("in.obj"), "-o", dir.File("out.msh"),
                                      "--level", "6",  "--no-color"};
     if (rRequest.mMaxSize > 0.0) {
-        argv.push_back("-a");
+        argv.emplace_back("-a");
         argv.push_back(em_num(rRequest.mMaxSize));
     }
     if (rRequest.mOptimizeSteps <= 0) {
-        argv.push_back("--max-its");
-        argv.push_back("0");
+        argv.emplace_back("--max-its");
+        argv.emplace_back("0");
     }
     em_run("ftetwild", argv, dir);
     TetMeshRegionResult result;
@@ -642,11 +642,11 @@ QuadRemeshResult em_quadriflow(const std::string& rExe, const QuadRemeshRequest&
     em_write_obj(dir.File("in.obj"), rRequest.mPoints, rRequest.mTriangles);
     std::vector<std::string> argv = {rExe};
     if (rRequest.mSharp)
-        argv.push_back("-sharp");
+        argv.emplace_back("-sharp");
     if (rRequest.mBoundary)
-        argv.push_back("-boundary");
+        argv.emplace_back("-boundary");
     if (rRequest.mAdaptive)
-        argv.push_back("-adaptive");
+        argv.emplace_back("-adaptive");
     argv.insert(argv.end(),
                 {"-seed", std::to_string(rRequest.mSeed), "-i", dir.File("in.obj"), "-o",
                  dir.File("out.obj"), "-f", std::to_string(rRequest.mTargetFaces)});
@@ -662,12 +662,12 @@ QuadRemeshResult em_instant_meshes(const std::string& rExe, const QuadRemeshRequ
     std::vector<std::string> argv = {
         rExe, "-d", "-o", dir.File("out.obj"), "-f", std::to_string(rRequest.mTargetFaces)};
     if (rRequest.mDominant)
-        argv.push_back("-D");
+        argv.emplace_back("-D");
     if (rRequest.mBoundary)
-        argv.push_back("-b");
+        argv.emplace_back("-b");
     if (rRequest.mSharp) {
-        argv.push_back("-c");
-        argv.push_back("30");
+        argv.emplace_back("-c");
+        argv.emplace_back("30");
     }
     argv.push_back(dir.File("in.obj"));
     em_run("instant_meshes", argv, dir);

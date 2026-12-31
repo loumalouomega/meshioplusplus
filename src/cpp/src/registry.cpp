@@ -909,7 +909,7 @@ const std::vector<RegistryRow>& registry_rows() {
          // UnstructuredGrid with the oldest covering version; PolyData and the
          // composite types are reached through write_vtkhdf's `Type` argument.
          .mWrite = [](const std::string& p,
-                      const Mesh& mm) { meshioplusplus::write_vtkhdf(p, mm, /*gzip_level=*/4); },
+                      const Mesh& mm) { meshioplusplus::write_vtkhdf(p, mm, /*GzipLevel=*/4); },
          // VTKHDF honours mTimeStep (a step of a transient file), mPiece/mPieceSet
          // (one partition or composite block instead of the merged mesh), mLenient
          // (skip poly-vertex/poly-line/strip cells) and the narrowing options.
@@ -1438,7 +1438,7 @@ MeshMetadata registry_read_metadata(const std::string& rPath, const std::string&
             fill_provenance(meta);
             return meta;
         } catch (const meshioplusplus::ReadError&) {
-            // A native summary can legitimately decline a construct it cannot
+            // Ignored: a native summary can legitimately decline a construct it cannot
             // describe cheaply but the full reader handles fine (XDMF `Mixed`
             // topology is the motivating case: per-block counts are only
             // knowable after reading the topology array). Declining must cost a

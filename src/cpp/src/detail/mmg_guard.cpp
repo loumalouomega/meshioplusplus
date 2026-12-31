@@ -84,7 +84,7 @@ MmgStdoutSilencer::MmgStdoutSilencer(bool Active) {
 #if defined(__unix__) || defined(__APPLE__)
     if (!Active)
         return;
-    std::fflush(stdout);
+    (void)std::fflush(stdout);
     const int null_fd = ::open("/dev/null", O_WRONLY);
     if (null_fd < 0)
         return;
@@ -103,7 +103,7 @@ MmgStdoutSilencer::~MmgStdoutSilencer() {
 #if defined(__unix__) || defined(__APPLE__)
     if (mSaved < 0)
         return;
-    std::fflush(stdout);
+    (void)std::fflush(stdout);
     ::dup2(mSaved, 1);
     ::close(mSaved);
 #endif

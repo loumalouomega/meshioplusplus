@@ -381,7 +381,8 @@ std::string pyfr_text(hid_t File, const std::string& rName) {
         H5Tset_size(mem, H5T_VARIABLE);
         H5Tset_cset(mem, H5Tget_cset(dtype));
         char* raw = nullptr;
-        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, static_cast<void*>(&raw)) < 0 || !raw)
+        if (H5Dread(dset, mem, H5S_ALL, H5S_ALL, H5P_DEFAULT, reinterpret_cast<void*>(&raw)) < 0 ||
+            !raw)
             return {};
         out = raw;
         H5free_memory(raw);
@@ -1171,7 +1172,7 @@ PyfrOut pyfr_collect(const Mesh& rMesh) {
     bool any = false;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
-        const std::string type(cells.Type());
+        const std::string& type(cells.Type());
         known.push_back(pyfr_from_cell(type, cells.IsRagged() ? 0 : cells.NodesPerCell()));
         const int etype = known.back().mEtype;
         if (etype < 0 && type != "vertex" && !type.starts_with("line"))
@@ -1709,7 +1710,7 @@ void write_pyfr(const std::string& rPath, const Mesh& rMesh) {
              pyfr_reference(e.mEtype, e.mOrder, pyfr_std_lattice(e.mEtype, e.mOrder)))
             points.insert(points.end(), x.begin(), x.begin() + static_cast<std::ptrdiff_t>(dim));
         pyfr_write_attribute(eles, name, "pts", H5T_IEEE_F64LE, {nn, dim}, points.data());
-        for (const char want : {0, 1})
+        for (const char want : {'\0', '\1'})
             for (std::size_t i = 0; i < e.Count(); ++i)
                 if (straight[k][i] == want)
                     parts.push_back(static_cast<std::int64_t>(i));

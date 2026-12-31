@@ -572,7 +572,7 @@ AnsysElementTypes ansys_element_types(const Mesh& rMesh, std::string_view What) 
     };
     for (std::size_t b = 0; b < n_blocks; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const int fallback = ansys_default_routine(type);
         if (cb.IsRagged() || fallback < 0)
             throw WriteError(std::string(What) + ": cell type '" + type + "' has no element type");

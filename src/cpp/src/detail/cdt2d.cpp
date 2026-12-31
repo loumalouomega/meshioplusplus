@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <queue>
 #include <set>
 #include <stdexcept>
@@ -63,14 +64,14 @@ public:
     std::int64_t Key(double U, double V) const {
         const auto i = static_cast<std::int64_t>(std::floor((U - mU0) / mCell));
         const auto j = static_cast<std::int64_t>(std::floor((V - mV0) / mCell));
-        return (i << 32) ^ (j & 0xffffffffll);
+        return (i << 32) ^ (j & 0xffffffffLL);
     }
     std::pair<std::int64_t, std::int64_t> Cell(double U, double V) const {
         return {static_cast<std::int64_t>(std::floor((U - mU0) / mCell)),
                 static_cast<std::int64_t>(std::floor((V - mV0) / mCell))};
     }
     static std::int64_t Join(std::int64_t I, std::int64_t J) {
-        return (I << 32) ^ (J & 0xffffffffll);
+        return (I << 32) ^ (J & 0xffffffffLL);
     }
     void Add(double U, double V, std::int64_t Id) { mCells[Key(U, V)].push_back(Id); }
     const std::vector<std::int64_t>* At(std::int64_t K) const {
@@ -1425,8 +1426,8 @@ void Cdt2dRefiner::SetUpBalls() {
                 continue;
             const double ax = P(r_w[0])[0] - P(V)[0], ay = P(r_w[0])[1] - P(V)[1];
             const double bx = P(r_w[1])[0] - P(V)[0], by = P(r_w[1])[1] - P(V)[1];
-            deg = std::min(deg, std::atan2(ax * by - ay * bx, ax * bx + ay * by) *
-                                    (180.0 / 3.14159265358979323846));
+            deg = std::min(
+                deg, std::atan2(ax * by - ay * bx, ax * bx + ay * by) * (180.0 / std::numbers::pi));
         }
         return deg;
     };
@@ -1463,6 +1464,7 @@ void Cdt2dRefiner::SetUpBalls() {
     // The plane abscissae, to find the nearest input point (lfs0) with the
     // plane's distance; the caller's is searched in full.
     std::vector<std::pair<double, std::int64_t>> by_x;
+    by_x.reserve(pts.size());
     for (const std::int64_t p : pts)
         by_x.emplace_back(P(p)[0], p);
     std::sort(by_x.begin(), by_x.end());
@@ -1493,7 +1495,7 @@ void Cdt2dRefiner::SetUpBalls() {
         const double l = lfs0(p);
         if (!(l > 0.0) || !std::isfinite(l))
             continue;
-        double d = (std::sqrt(2.0) - 1.0) * l;
+        double d = (std::numbers::sqrt2 - 1.0) * l;
         const auto it = carried.find(p);
         if (it != carried.end())
             d = std::min(d, it->second);
@@ -1532,7 +1534,7 @@ double Cdt2dRefiner::MinAngleDeg(const Tri& rT) const {
         const double ux = p[0] - o[0], uy = p[1] - o[1];
         const double vx = q[0] - o[0], vy = q[1] - o[1];
         m = std::min(m, std::atan2(std::fabs(ux * vy - uy * vx), ux * vx + uy * vy) *
-                            (180.0 / 3.14159265358979323846));
+                            (180.0 / std::numbers::pi));
     }
     return m;
 }
@@ -1609,7 +1611,7 @@ void Cdt2dRefiner::FindSmallAngles() {
             const double ax = P(a)[0] - P(v)[0], ay = P(a)[1] - P(v)[1];
             const double bx = P(b)[0] - P(v)[0], by = P(b)[1] - P(v)[1];
             const double deg =
-                std::atan2(ax * by - ay * bx, ax * bx + ay * by) * (180.0 / 3.14159265358979323846);
+                std::atan2(ax * by - ay * bx, ax * bx + ay * by) * (180.0 / std::numbers::pi);
             auto [it, fresh] = mApex.emplace(v, deg);
             if (!fresh)
                 it->second = std::min(it->second, deg);
@@ -1936,7 +1938,7 @@ Cdt2dRefineReport Cdt2dRefiner::Run() {
         cdt2d_internal("Refine before Classify");
     if (!(mO.mMinAngleDeg > 0.0 && mO.mMinAngleDeg < 60.0))
         throw std::invalid_argument("meshio++: cdt2d: min_angle must lie in (0, 60) degrees");
-    mBound = 1.0 / (2.0 * std::sin(mO.mMinAngleDeg * (3.14159265358979323846 / 180.0)));
+    mBound = 1.0 / (2.0 * std::sin(mO.mMinAngleDeg * (std::numbers::pi / 180.0)));
     mBudget = mO.mMaxPoints;
     FindSmallAngles();
     if (mO.mLopCorners)
@@ -2053,17 +2055,17 @@ Cdt2dRefineReport Cdt2dRefiner::Run() {
 }
 
 double cdt2d_lop_bound_deg(double DeltaT) {
-    constexpr double k_pi = 3.14159265358979323846;
+    constexpr double k_pi = std::numbers::pi;
     if (!(DeltaT >= 0.0) || DeltaT > k_pi / 3.0)
         return 0.0;
     const double t = std::tan(0.5 * DeltaT);
     const double eta = (1.0 + t) / (1.0 - t);
     const double mu = 1.0 / (1.0 - t);
     // zeta tends to sqrt 2 as the turning vanishes (0 / 0 at 0).
-    const double zeta = DeltaT < 1e-6 ? std::sqrt(2.0)
-                                      : std::sqrt(2.0) * std::sin(0.5 * DeltaT) /
+    const double zeta = DeltaT < 1e-6 ? std::numbers::sqrt2
+                                      : std::numbers::sqrt2 * std::sin(0.5 * DeltaT) /
                                             (std::sqrt(1.0 + std::sin(DeltaT)) - 1.0);
-    const double k = std::min(std::asin(1.0 / (2.0 * std::sqrt(2.0) * mu)),
+    const double k = std::min(std::asin(1.0 / (2.0 * std::numbers::sqrt2 * mu)),
                               std::asin(std::min(1.0, 1.0 / (2.0 * zeta * eta))));
     return k * (180.0 / k_pi);
 }
@@ -2308,7 +2310,7 @@ Cdt2dPolygon cdt2d_triangulate_polygon(const std::vector<std::vector<Cdt2d::Vec2
             segs.Add(0.5 * (r_a[0] + r_b[0]), 0.5 * (r_a[1] + r_b[1]),
                      static_cast<std::int64_t>(s));
         }
-        const double dy = h * std::sqrt(3.0) / 2.0;
+        const double dy = h * std::numbers::sqrt3 / 2.0;
         const auto rows = static_cast<std::int64_t>(std::floor((hi[1] - lo[1]) / dy));
         const auto cols = static_cast<std::int64_t>(std::floor((hi[0] - lo[0]) / h)) + 1;
         for (std::int64_t j = 1; j <= rows; ++j) {

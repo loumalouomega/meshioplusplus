@@ -160,7 +160,7 @@ bool nas_is_quietly_skipped(const std::string& rKeyword) {
         "SUPORT", "DAREA", "DLOAD", "RLOAD", "TLOAD", "SPOINT", "ASET",   "OMIT",  "INCLUDE",
     };
     for (const char* p : prefixes)
-        if (rKeyword.rfind(p, 0) == 0)
+        if (rKeyword.starts_with(p))
             return true;
     return false;
 }
@@ -174,7 +174,7 @@ std::string nas_strip(std::string_view rS) {
 }
 
 bool nas_is_comment(std::string_view rLine) {
-    return rLine.size() < 3 || rLine[0] == '$' || rLine[0] == '#' || rLine.rfind("//", 0) == 0;
+    return rLine.size() < 3 || rLine[0] == '$' || rLine[0] == '#' || rLine.starts_with("//");
 }
 
 // One raw field of a card line; `mNone` marks a continuation marker, which is
@@ -431,7 +431,7 @@ struct NasHyperMesh {
     }
 
     void Feed(const std::string& rLine) {
-        if (rLine.rfind("$HMMOVE", 0) == 0) {
+        if (rLine.starts_with("$HMMOVE")) {
             const std::string id = nas_strip(rLine.substr(7, 9));
             mHasActive = !id.empty() && id.find_first_not_of("0123456789") == std::string::npos;
             if (mHasActive) {
@@ -450,7 +450,7 @@ struct NasHyperMesh {
         std::int64_t id = 0;
         std::string name;
         std::size_t end = 0;
-        if (rLine.rfind("$HMNAME COMP ", 0) == 0 && QuotedAfter(rLine, 13, id, name, &end)) {
+        if (rLine.starts_with("$HMNAME COMP ") && QuotedAfter(rLine, 13, id, name, &end)) {
             mComponentNames[id] = name;
             std::size_t k = end;
             while (k < rLine.size() && rLine[k] == ' ')
@@ -461,7 +461,7 @@ struct NasHyperMesh {
             if (e > k)
                 mComponentProperties[id] =
                     std::strtoll(rLine.substr(k, e - k).c_str(), nullptr, 10);
-        } else if (rLine.rfind("$HMSET ", 0) == 0) {
+        } else if (rLine.starts_with("$HMSET ")) {
             // $HMSET <id> <type> "name"
             std::size_t k = 7;
             while (k < rLine.size() && rLine[k] == ' ')
@@ -543,7 +543,7 @@ std::string nastran_float(double v) {
     }
     std::size_t epos = best.find('E');
     std::string mant = best.substr(0, epos);
-    int exp = std::atoi(best.c_str() + epos + 1);
+    int exp = static_cast<int>(detail::strtoll_token(best.c_str() + epos + 1));
     std::size_t dot = mant.find('.');
     if (dot == std::string::npos) {
         mant += ".";
@@ -617,7 +617,7 @@ std::string nas_hypermesh_block(const Mesh& rMesh) {
         std::replace(name.begin(), name.end(), '"', '\'');
         out += "$\n";
         if (reg.NumEntries() > 0) {
-            std::snprintf(buf, sizeof(buf), "$HMMOVE %8lld\n", static_cast<long long>(comp));
+            (void)std::snprintf(buf, sizeof(buf), "$HMMOVE %8lld\n", static_cast<long long>(comp));
             out += buf;
             const std::int64_t* e = reg.Entries();
             std::string singles;
@@ -635,12 +635,13 @@ std::string nas_hypermesh_block(const Mesh& rMesh) {
                     ++run;
                 if (run > j) {
                     flush();
-                    std::snprintf(buf, sizeof(buf), "$       %8lldTHRU    %8lld\n",
-                                  static_cast<long long>(e[j] + 1),
-                                  static_cast<long long>(e[run] + 1));
+                    (void)std::snprintf(buf, sizeof(buf), "$       %8lldTHRU    %8lld\n",
+                                        static_cast<long long>(e[j] + 1),
+                                        static_cast<long long>(e[run] + 1));
                     out += buf;
                 } else {
-                    std::snprintf(buf, sizeof(buf), "%8lld", static_cast<long long>(e[j] + 1));
+                    (void)std::snprintf(buf, sizeof(buf), "%8lld",
+                                        static_cast<long long>(e[j] + 1));
                     singles += buf;
                     if (++nsingles == 8)
                         flush();
@@ -649,7 +650,7 @@ std::string nas_hypermesh_block(const Mesh& rMesh) {
             }
             flush();
         }
-        std::snprintf(buf, sizeof(buf), "$HMNAME COMP%20lld", static_cast<long long>(comp));
+        (void)std::snprintf(buf, sizeof(buf), "$HMNAME COMP%20lld", static_cast<long long>(comp));
         out += buf;
         out += "\"" + name + "\"\n";
     }
@@ -698,8 +699,9 @@ void write_nastran(const std::string& rPath, const Mesh& rMesh) {
             if (v != 0)
                 ref = std::to_string(v);
         }
-        std::snprintf(buf, sizeof(buf), "GRID*   %-16d%-16s%16s%16s\n*       %16s\n",
-                      static_cast<int>(i + 1), ref.c_str(), sx.c_str(), sy.c_str(), sz.c_str());
+        (void)std::snprintf(buf, sizeof(buf), "GRID*   %-16d%-16s%16s%16s\n*       %16s\n",
+                            static_cast<int>(i + 1), ref.c_str(), sx.c_str(), sy.c_str(),
+                            sz.c_str());
         os << buf;
     }
 
@@ -730,30 +732,30 @@ void write_nastran(const std::string& rPath, const Mesh& rMesh) {
                     ref = std::to_string(v);
             }
             // first line: type, id, ref, up to 6 nodes
-            std::snprintf(buf, sizeof(buf), "%-8s%-8d%-8s", ntype.c_str(),
-                          static_cast<int>(cell_id), ref.c_str());
+            (void)std::snprintf(buf, sizeof(buf), "%-8s%-8d%-8s", ntype.c_str(),
+                                static_cast<int>(cell_id), ref.c_str());
             std::string line = buf;
             std::size_t nipl1 = 6, nipl2 = 14;
             for (std::size_t j = 0; j < k && j < nipl1; ++j) {
-                std::snprintf(buf, sizeof(buf), "%-8lld", nodes[j]);
+                (void)std::snprintf(buf, sizeof(buf), "%-8lld", nodes[j]);
                 line += buf;
             }
             if (k > nipl1) {
-                std::snprintf(buf, sizeof(buf), "+1%-6x", static_cast<unsigned>(cell_id));
+                (void)std::snprintf(buf, sizeof(buf), "+1%-6x", static_cast<unsigned>(cell_id));
                 os << line << buf << "\n";
-                std::snprintf(buf, sizeof(buf), "+1%-6x", static_cast<unsigned>(cell_id));
+                (void)std::snprintf(buf, sizeof(buf), "+1%-6x", static_cast<unsigned>(cell_id));
                 std::string l2 = buf;
                 for (std::size_t j = nipl1; j < k && j < nipl2; ++j) {
-                    std::snprintf(buf, sizeof(buf), "%-8lld", nodes[j]);
+                    (void)std::snprintf(buf, sizeof(buf), "%-8lld", nodes[j]);
                     l2 += buf;
                 }
                 if (k > nipl2) {
-                    std::snprintf(buf, sizeof(buf), "+2%-6x", static_cast<unsigned>(cell_id));
+                    (void)std::snprintf(buf, sizeof(buf), "+2%-6x", static_cast<unsigned>(cell_id));
                     os << l2 << buf << "\n";
-                    std::snprintf(buf, sizeof(buf), "+2%-6x", static_cast<unsigned>(cell_id));
+                    (void)std::snprintf(buf, sizeof(buf), "+2%-6x", static_cast<unsigned>(cell_id));
                     std::string l3 = buf;
                     for (std::size_t j = nipl2; j < k; ++j) {
-                        std::snprintf(buf, sizeof(buf), "%-8lld", nodes[j]);
+                        (void)std::snprintf(buf, sizeof(buf), "%-8lld", nodes[j]);
                         l3 += buf;
                     }
                     os << l3 << "\n";
@@ -789,10 +791,10 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
         if (!l.empty() && l.back() == '\r')
             l.remove_suffix(1);
         if (!bulk) {
-            bulk = nas_strip_view(l).rfind("BEGIN BULK", 0) == 0;
+            bulk = nas_strip_view(l).starts_with("BEGIN BULK");
             continue;
         }
-        if (l.rfind("ENDDATA", 0) == 0)
+        if (l.starts_with("ENDDATA"))
             break;
         if (!l.empty() && l[0] == '$')
             hm.Feed(std::string(l));

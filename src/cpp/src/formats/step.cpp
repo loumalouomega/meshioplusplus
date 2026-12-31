@@ -99,8 +99,8 @@ void detail::write_step_report(const std::string& rPath, const Mesh& rMesh,
     detail::ClosedFacets shell;
     try {
         shell = detail::closed_facets(surface, kStepPrefix);
-    } catch (const std::invalid_argument& rErr) {
-        throw WriteError(rErr.what());
+    } catch (const std::invalid_argument& r_err) {
+        throw WriteError(r_err.what());
     }
     if (shell.mNumSkipped > 0) {
         log::warn("step: {} cell(s) that are not surface facets (lines, vertices) are dropped",

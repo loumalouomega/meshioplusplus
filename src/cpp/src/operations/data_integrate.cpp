@@ -151,7 +151,7 @@ DataIntegrateReport dint_core(const Mesh& rMesh, const DataIntegrateOptions& rOp
         for (std::size_t e = 0; e < n; ++e) {
             const auto [b, row] = detail::global_to_block_row(bases, entries[e]);
             if (b != static_cast<std::size_t>(-1))
-                rc.mCells.push_back({b, row});
+                rc.mCells.emplace_back(b, row);
         }
         region_defs.push_back(std::move(rc));
     }
@@ -233,7 +233,7 @@ struct DintMode {
 };
 
 bool dint_starts_with(const std::string& s, const char* p) {
-    return s.rfind(p, 0) == 0;
+    return s.starts_with(p);
 }
 
 DintMode dint_parse(const Mesh& rMesh, const std::string& rName) {

@@ -557,7 +557,7 @@ int grad_mesh_dimension(const Mesh& rMesh) {
     for (const auto cb : rMesh.CellRange()) {
         if (cb.NumCells() == 0)
             continue;
-        int d;
+        int d = 0;
         if (cb.IsPolyhedron())
             d = 3;
         else if (cb.IsRagged())

@@ -17,6 +17,8 @@
 //
 
 // System includes
+
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -114,11 +116,11 @@ inline std::int64_t stream_read_int(std::istream& rIn, int size, bool swap) {
     if (swap)
         swap_bytes(tmp, size);
     if (size == 4) {
-        std::int32_t v;
+        std::int32_t v = 0;
         std::memcpy(&v, tmp, 4);
         return v;
     }
-    std::int64_t v;
+    std::int64_t v = 0;
     std::memcpy(&v, tmp, 8);
     return v;
 }
@@ -213,9 +215,9 @@ inline void bulk_read_floats(std::istream& rIn, std::size_t count, NDArray& rDst
                             static_cast<std::size_t>(float_size));
                 if (swap)
                     swap_bytes(tmp, float_size);
-                double v;
+                double v = NAN;
                 if (float_size == 4) {
-                    float t;
+                    float t = NAN;
                     std::memcpy(&t, tmp, 4);
                     v = t;
                 } else {
@@ -274,9 +276,9 @@ inline void bulk_read_ints(std::istream& rIn, std::size_t nrows, std::size_t k, 
                                 static_cast<std::size_t>(int_size));
                     if (swap)
                         swap_bytes(tmp, int_size);
-                    std::int64_t v;
+                    std::int64_t v = 0;
                     if (int_size == 4) {
-                        std::int32_t t;
+                        std::int32_t t = 0;
                         std::memcpy(&t, tmp, 4);
                         v = t;
                     } else {
@@ -351,11 +353,11 @@ Mesh read_ugrid(const std::string& rPath) {
         if (swap)
             swap_bytes(tmp, ft.mFloatSize);
         if (ft.mFloatSize == 4) {
-            float t;
+            float t = NAN;
             std::memcpy(&t, tmp, 4);
             return t;
         }
-        double v;
+        double v = NAN;
         std::memcpy(&v, tmp, 8);
         return v;
     };
@@ -366,8 +368,8 @@ Mesh read_ugrid(const std::string& rPath) {
 
     skip_marker();
     std::int64_t counts[7];
-    for (int i = 0; i < 7; ++i)
-        counts[i] = next_int();
+    for (std::int64_t& count : counts)
+        count = next_int();
     skip_marker();
 
     // Every count sizes a table of at least one byte per entry.
@@ -442,8 +444,7 @@ Mesh read_ugrid(const std::string& rPath) {
     }
 
     // Surface boundary tags -> ugrid:ref.
-    for (int s = 0; s < 2; ++s) {
-        std::int64_t n = surf_n[s];
+    for (std::int64_t n : surf_n) {
         if (n == 0)
             continue;
         NDArray ref(DType::Int64, {static_cast<std::size_t>(n)});
@@ -515,8 +516,8 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
         block_of[t] = static_cast<int>(i);
     }
 
-    auto count_of = [&](const char* t) -> std::int64_t {
-        auto it = block_of.find(t);
+    auto count_of = [&](const char* pT) -> std::int64_t {
+        auto it = block_of.find(pT);
         return it == block_of.end()
                    ? 0
                    : static_cast<std::int64_t>(
@@ -561,12 +562,12 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
             }
         }
         const std::pair<const char*, int> surf[] = {{"triangle", 3}, {"quad", 4}};
-        for (int s = 0; s < 2; ++s) {
-            if (count_of(surf[s].first) == 0)
+        for (const auto& s : surf) {
+            if (count_of(s.first) == 0)
                 continue;
-            const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[surf[s].first]));
+            const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[s.first]));
             const NDArray& conn_array = cb.Conn();
-            int k = surf[s].second;
+            int k = s.second;
             std::int64_t n = static_cast<std::int64_t>(detail::rows(conn_array));
             const detail::Int64View conn(conn_array);
             for (std::int64_t i = 0; i < n; ++i)
@@ -574,8 +575,8 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
                     os << (conn[static_cast<std::size_t>(i * k + j)] + 1)
                        << (j + 1 == k ? '\n' : ' ');
         }
-        for (int s = 0; s < 2; ++s) {
-            const char* t = surf[s].first;
+        for (const auto& s : surf) {
+            const char* t = s.first;
             std::int64_t n = count_of(t);
             if (n == 0)
                 continue;
@@ -587,13 +588,13 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
             for (std::int64_t i = 0; i < n; ++i)
                 os << (lab ? (*lab)[static_cast<std::size_t>(i)] : 1) << '\n';
         }
-        for (int vi = 0; vi < 4; ++vi) {
-            const char* t = kVolume[vi].mType;
+        for (auto vi : kVolume) {
+            const char* t = vi.mType;
             if (count_of(t) == 0)
                 continue;
             const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[t]));
             const NDArray& conn_array = cb.Conn();
-            int k = kVolume[vi].mNverts;
+            int k = vi.mNverts;
             std::int64_t n = static_cast<std::int64_t>(detail::rows(conn_array));
             const detail::Int64View conn(conn_array);
             for (std::int64_t i = 0; i < n; ++i) {
@@ -620,7 +621,7 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
 
     // Fortran record-length markers; values are not validated on read, so we
     // emit each record's nominal byte length in the file representation.
-    const std::int64_t header_bytes = 7 * ft.mIntSize;
+    const std::int64_t header_bytes = std::int64_t{7} * ft.mIntSize;
     std::int64_t body_bytes = npoints * 3 * ft.mFloatSize;
     const std::int64_t conn_ints = counts[1] * 3 + counts[2] * 4 + counts[3] * 4 + counts[4] * 5 +
                                    counts[5] * 6 + counts[6] * 8;
@@ -640,8 +641,8 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
 
     if (ft.mFortran)
         put_int(header_bytes);
-    for (int i = 0; i < 7; ++i)
-        put_int(counts[i]);
+    for (const std::int64_t count : counts)
+        put_int(count);
     if (ft.mFortran)
         put_int(header_bytes);
 
@@ -652,19 +653,19 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
     off += static_cast<std::size_t>(npoints) * ncols * fs;
 
     const std::pair<const char*, int> surf[] = {{"triangle", 3}, {"quad", 4}};
-    for (int s = 0; s < 2; ++s) {
-        std::int64_t n = count_of(surf[s].first);
+    for (const auto& s : surf) {
+        std::int64_t n = count_of(s.first);
         if (n == 0)
             continue;
-        const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[surf[s].first]));
+        const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[s.first]));
         const NDArray& conn = cb.Conn();
-        const std::size_t k = static_cast<std::size_t>(surf[s].second);
+        const std::size_t k = static_cast<std::size_t>(s.second);
         bulk_write_ints(out.data() + off, conn, static_cast<std::size_t>(n), k, nullptr,
                         ft.mIntSize, swap, +1);
         off += static_cast<std::size_t>(n) * k * is;
     }
-    for (int s = 0; s < 2; ++s) {
-        const char* t = surf[s].first;
+    for (const auto& s : surf) {
+        const char* t = s.first;
         std::int64_t n = count_of(t);
         if (n == 0)
             continue;
@@ -691,14 +692,14 @@ void write_ugrid(const std::string& rPath, const Mesh& rMesh) {
     }
     // meshio -> ugrid pyramid node order.
     static const int pyramid_perm_w[5] = {1, 0, 4, 2, 3};
-    for (int vi = 0; vi < 4; ++vi) {
-        const char* t = kVolume[vi].mType;
+    for (auto vi : kVolume) {
+        const char* t = vi.mType;
         std::int64_t n = count_of(t);
         if (n == 0)
             continue;
         const auto cb = rMesh.Cells(static_cast<std::size_t>(block_of[t]));
         const NDArray& conn = cb.Conn();
-        const std::size_t k = static_cast<std::size_t>(kVolume[vi].mNverts);
+        const std::size_t k = static_cast<std::size_t>(vi.mNverts);
         const int* perm = (std::strcmp(t, "pyramid") == 0) ? pyramid_perm_w : nullptr;
         bulk_write_ints(out.data() + off, conn, static_cast<std::size_t>(n), k, perm, ft.mIntSize,
                         swap, +1);

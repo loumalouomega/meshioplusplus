@@ -104,9 +104,11 @@ public:
     ArenaAllocator(const ArenaAllocator<U>& rOther) noexcept : mpArena(rOther.Arena()) {}  // NOLINT
 
     T* allocate(std::size_t N) {
+        // NOLINTBEGIN(bugprone-sizeof-expression): T may be a pointer
         if (N > static_cast<std::size_t>(-1) / sizeof(T))
             throw std::bad_alloc();
         return static_cast<T*>(mpArena->Allocate(N * sizeof(T)));
+        // NOLINTEND(bugprone-sizeof-expression)
     }
     void deallocate(T*, std::size_t) noexcept {}
 

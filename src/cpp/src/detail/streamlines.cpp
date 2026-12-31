@@ -52,7 +52,7 @@ struct SlCut {
 };
 
 bool sl_cut(const std::string& rType, SlCut& rCut) {
-    auto starts = [&](const char* pPrefix) { return rType.rfind(pPrefix, 0) == 0; };
+    auto starts = [&](const char* pPrefix) { return rType.starts_with(pPrefix); };
     if (starts("triangle")) {
         rCut = {2, 3, {{0, 1, 2, -1}}};
     } else if (starts("quad")) {
@@ -105,7 +105,7 @@ SlSoup sl_collect(const Mesh& rMesh) {
         std::vector<SlSimplex>& dest = by_dim[cut.mDim - 2];
         for (std::size_t r = 0; r < n; ++r)
             for (const std::array<int, 4>& s : cut.mSimplices) {
-                SlSimplex simplex;
+                SlSimplex simplex{};
                 simplex.mNode = {-1, -1, -1, -1};
                 for (std::size_t k = 0; k < static_cast<std::size_t>(cut.mDim) + 1; ++k)
                     simplex.mNode[k] = read_int(conn, r * cols + static_cast<std::size_t>(s[k]));
@@ -402,8 +402,8 @@ void sl_trace(const SlField& rField, double Floor, const Vec3& rSeed, double Sig
         double q[3] = {p[0], p[1], p[2]};
         if (!(keep && it > 0 ? sl_unit(Floor, at_p, k1) : sl_direction(rField, Floor, q, k1)))
             return;
-        for (std::size_t c = 0; c < 3; ++c)
-            k1[c] *= Sign;
+        for (double& x : k1)
+            x *= Sign;
         auto stage = [&](const double* pK, double Scale, double* pOut) {
             double x[3] = {p[0] + Scale * Step * pK[0], p[1] + Scale * Step * pK[1],
                            p[2] + Scale * Step * pK[2]};
@@ -648,7 +648,7 @@ StreamlineEnd sl_trace_timed(const SlField& rField, double Floor, const Vec3& rS
         t += used;
         p = next;
         v = vnext;
-        SlTimePoint pt;
+        SlTimePoint pt{};
         pt.mP = p;
         pt.mV = {Sign * vnext[0], Sign * vnext[1], Sign * vnext[2]};  // the field's own velocity
         pt.mT = Sign * t;

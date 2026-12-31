@@ -321,26 +321,26 @@ inline double stod_c(const std::string& rText) {
  * Same contract as `std::vsnprintf`. Callers that know the locale's decimal
  * point is already `.` call `std::vsnprintf` instead, as `snprintf_c` does.
  */
-inline int vsnprintf_classic(char* pBuf, std::size_t cap, const char* pFmt, va_list args) {
+inline int vsnprintf_classic(char* pBuf, std::size_t cap, const char* pFmt, va_list pArgs) {
 #if defined(MESHIOPLUSPLUS_HAS_LOCALE_T) && defined(_MSC_VER)
     if (const locale_t c = c_numeric_locale()) {
         va_list measure;
-        va_copy(measure, args);
+        va_copy(measure, pArgs);
         const int n = _vscprintf_l(pFmt, c, measure);
         va_end(measure);
         if (cap > 0)
-            _vsnprintf_s_l(pBuf, cap, _TRUNCATE, pFmt, c, args);
+            _vsnprintf_s_l(pBuf, cap, _TRUNCATE, pFmt, c, pArgs);
         return n;
     }
 #elif defined(MESHIOPLUSPLUS_HAS_LOCALE_T) && !defined(__EMSCRIPTEN__)
     if (const locale_t c = c_numeric_locale()) {
         const locale_t previous = uselocale(c);
-        const int n = std::vsnprintf(pBuf, cap, pFmt, args);
+        const int n = std::vsnprintf(pBuf, cap, pFmt, pArgs);
         uselocale(previous);
         return n;
     }
 #endif
-    const int n = std::vsnprintf(pBuf, cap, pFmt, args);
+    const int n = std::vsnprintf(pBuf, cap, pFmt, pArgs);
     const char* dp = localeconv()->decimal_point;
     if (n <= 0 || cap == 0 || dp == nullptr || dp[0] == '\0' || dp[1] != '\0')
         return n;  // no separator to swap unless it is exactly one character
@@ -375,6 +375,7 @@ inline int vsnprintf_classic(char* pBuf, std::size_t cap, const char* pFmt, va_l
  * encoding error.
  */
 MESHIOPLUSPLUS_PRINTF_LIKE(3, 4)
+// NOLINTNEXTLINE(cert-dcl50-cpp): a drop-in for snprintf, format-checked by the compiler
 inline int snprintf_c(char* pBuf, std::size_t cap, const char* pFmt, ...) {
     va_list args;
     va_start(args, pFmt);

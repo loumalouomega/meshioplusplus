@@ -202,13 +202,13 @@ void write_vtp_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
     }
     os << "</DataArray>\n</Points>\n";
 
-    auto emit_section = [&](const char* tag, const VtpSectionData& rSec) {
+    auto emit_section = [&](const char* pTag, const VtpSectionData& rSec) {
         if (rSec.mOffsets.empty())
             return;
-        os << "<" << tag << ">\n";
+        os << "<" << pTag << ">\n";
         emit.Int64s("connectivity", rSec.mConn);
         emit.Int64s("offsets", rSec.mOffsets);
-        os << "</" << tag << ">\n";
+        os << "</" << pTag << ">\n";
     };
     emit_section("Verts", verts);
     emit_section("Lines", lines);

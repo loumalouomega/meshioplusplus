@@ -175,7 +175,7 @@ void write_field_block(std::ostream& rOs, const std::string& rName, DType dt,
 
 void write_vtk(const std::string& rPath, const Mesh& rMesh, bool binary, bool v51) {
     for (const auto cb : rMesh.CellRange())
-        if (cb.Type().rfind("polyhedron", 0) == 0)
+        if (cb.Type().starts_with("polyhedron"))
             throw WriteError("C++ VTK writer does not support polyhedron cells");
 
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);

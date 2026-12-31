@@ -95,7 +95,7 @@ std::vector<std::string_view> permas_split_ws(std::string_view rS) {
     return detail::split_blanks(rS);
 }
 
-std::string permas_upper(std::string s) {
+std::string permas_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 
@@ -131,7 +131,7 @@ Mesh read_permas(const std::string& rPath) {
         }
         std::string kw = keyword_of(cur);
         ++pos;
-        if (kw.rfind("COOR", 0) == 0) {
+        if (kw.starts_with("COOR")) {
             while (pos < n) {
                 const std::string_view l = lines[pos];
                 if (!l.empty() && (l[0] == '!' || l[0] == '$'))
@@ -151,7 +151,7 @@ Mesh read_permas(const std::string& rPath) {
                     points.push_back(detail::parse_double_prefix(e[j]));
                 ++pos;
             }
-        } else if (kw.rfind("ELEMENT", 0) == 0) {
+        } else if (kw.starts_with("ELEMENT")) {
             // parse TYPE=<etype>
             std::size_t eq = kw.find('=');
             if (eq == std::string::npos)

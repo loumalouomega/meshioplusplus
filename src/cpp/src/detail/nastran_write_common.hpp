@@ -186,7 +186,7 @@ template <class TCards>
 NastranValues nastran_property_values(const Mesh& rMesh, const TCards& rCards, const char* pWho) {
     NastranValues out;
     for (const std::string& name : rMesh.FieldDataNames()) {
-        if (name.rfind("nastran:", 0) != 0)
+        if (!name.starts_with("nastran:"))
             continue;
         const std::size_t colon = name.rfind(':');
         const std::size_t under = name.rfind('_', colon);

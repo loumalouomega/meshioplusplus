@@ -59,7 +59,7 @@ struct FluentFace {
 
 /// One range of cell ids.
 struct FluentCellZone {
-    std::int64_t mZone, mFirst, mLast;
+    std::int64_t mZone = 0, mFirst = 0, mLast = 0;
     std::int64_t mType = 1;
 };
 
@@ -132,7 +132,7 @@ void add_fluent_fields(Mesh& rMesh, const FluentIds& rIds,
                        const std::map<std::string, FluentField>& rFields);
 
 /// `field_data` of this prefix and a zone's name holds the zone's type.
-inline const std::string kFluentZoneType = "fluent:zone_type:";
+inline constexpr const char* kFluentZoneType = "fluent:zone_type:";
 
 /// One face of a written case.
 struct FluentOutFace {

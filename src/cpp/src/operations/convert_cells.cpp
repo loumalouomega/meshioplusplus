@@ -108,9 +108,9 @@ CellType ccells_linear_base(CellType type) {
 // One decomposition template: `mNumChildren` simplices of `mChildType`, each
 // listing `mNodesPerChild` local node indices into the parent's connectivity.
 struct CcellsSimplexTemplate {
-    CellType mChildType;
-    std::uint8_t mNodesPerChild;
-    std::uint8_t mNumChildren;
+    CellType mChildType{};
+    std::uint8_t mNodesPerChild{};
+    std::uint8_t mNumChildren{};
     std::vector<std::uint8_t> mNodes;  // mNumChildren * mNodesPerChild entries
 };
 
@@ -157,8 +157,8 @@ bool ccells_is_simplex(CellType type) {
 // corner count, and its edges **in the order the target's mid-node slots
 // expect** (target node `mNumCorners + k` is the midpoint of edge `k`).
 struct CcellsElevateSpec {
-    CellType mTarget;
-    std::uint8_t mNumCorners;
+    CellType mTarget{};
+    std::uint8_t mNumCorners{};
     std::vector<std::array<std::uint8_t, 2>> mEdges;
 };
 
@@ -743,7 +743,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
         const detail::DoubleView points_v(points);
         const std::size_t dim = detail::cols(points);
         out.AssignPoints(
-            detail::append_rows(points, num_points, num_new, dim, [&](double* const new_xyz) {
+            detail::append_rows(points, num_points, num_new, dim, [&](double* const pNewXyz) {
                 parallel_for_bw(num_new, [&](std::size_t i) {
                     const std::int64_t* src = src_nodes.data() + src_start[i];
                     const std::size_t count = src_start[i + 1] - src_start[i];
@@ -751,7 +751,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
                         double sum = 0.0;
                         for (std::size_t j = 0; j < count; ++j)
                             sum += points_v[static_cast<std::size_t>(src[j]) * dim + d];
-                        new_xyz[i * dim + d] = sum / static_cast<double>(count);
+                        pNewXyz[i * dim + d] = sum / static_cast<double>(count);
                     }
                 });
             }));
@@ -770,7 +770,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
             const std::size_t ncomp = num_points == 0 ? 0 : a.Size() / num_points;
             new_point_data.emplace_back(
                 name,
-                detail::append_rows(a, num_points, num_new, ncomp, [&](double* const new_vals) {
+                detail::append_rows(a, num_points, num_new, ncomp, [&](double* const pNewVals) {
                     parallel_for_bw(num_new, [&](std::size_t i) {
                         const std::int64_t* src = src_nodes.data() + src_start[i];
                         const std::size_t count = src_start[i + 1] - src_start[i];
@@ -778,7 +778,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
                             double sum = 0.0;
                             for (std::size_t j = 0; j < count; ++j)
                                 sum += a_v[static_cast<std::size_t>(src[j]) * ncomp + k];
-                            new_vals[i * ncomp + k] = sum / static_cast<double>(count);
+                            pNewVals[i * ncomp + k] = sum / static_cast<double>(count);
                         }
                     });
                 }));
@@ -911,12 +911,12 @@ ConvertCellsResult ccells_elevate(const Mesh& rMesh, bool RecordParentIds) {
     const detail::DoubleView points_v(points);
     const std::size_t dim = detail::cols(points);
     out.AssignPoints(
-        detail::append_rows(points, num_points, new_edges.size(), dim, [&](double* const mid_xyz) {
+        detail::append_rows(points, num_points, new_edges.size(), dim, [&](double* const pMidXyz) {
             parallel_for_bw(new_edges.size(), [&](std::size_t i) {
                 const std::size_t a = static_cast<std::size_t>(new_edges[i].first);
                 const std::size_t b = static_cast<std::size_t>(new_edges[i].second);
                 for (std::size_t k = 0; k < dim; ++k)
-                    mid_xyz[i * dim + k] = 0.5 * (points_v[a * dim + k] + points_v[b * dim + k]);
+                    pMidXyz[i * dim + k] = 0.5 * (points_v[a * dim + k] + points_v[b * dim + k]);
             });
         }));
 
@@ -959,12 +959,12 @@ ConvertCellsResult ccells_elevate(const Mesh& rMesh, bool RecordParentIds) {
         const std::size_t ncomp = num_points == 0 ? 0 : a.Size() / num_points;
         out.AddPointData(
             name, detail::append_rows(
-                      a, num_points, new_edges.size(), ncomp, [&](double* const mid_vals) {
+                      a, num_points, new_edges.size(), ncomp, [&](double* const pMidVals) {
                           parallel_for_bw(new_edges.size(), [&](std::size_t i) {
                               const std::size_t p = static_cast<std::size_t>(new_edges[i].first);
                               const std::size_t q = static_cast<std::size_t>(new_edges[i].second);
                               for (std::size_t k = 0; k < ncomp; ++k)
-                                  mid_vals[i * ncomp + k] =
+                                  pMidVals[i * ncomp + k] =
                                       0.5 * (a_v[p * ncomp + k] + a_v[q * ncomp + k]);
                           });
                       }));
@@ -990,7 +990,6 @@ std::size_t ccells_shape_corners(lagrange::Shape s) {
         case lagrange::Shape::Triangle:
             return 3;
         case lagrange::Shape::Quad:
-            return 4;
         case lagrange::Shape::Tetra:
             return 4;
         case lagrange::Shape::Hexahedron:
@@ -1119,7 +1118,7 @@ std::vector<std::array<int, 3>> ccells_lattice_ijk(const std::string& rType, lag
                                                    int p, bool vtk_order) {
     if (vtk_order)
         return lagrange::vtk_lattice(s, p);
-    const auto gmsh = lagrange::gmsh_lattice(s, p);
+    auto gmsh = lagrange::gmsh_lattice(s, p);
     const detail::NodeOrder* order = p == 2 ? detail::node_order("gmsh", rType) : nullptr;
     if (order == nullptr)
         return gmsh;

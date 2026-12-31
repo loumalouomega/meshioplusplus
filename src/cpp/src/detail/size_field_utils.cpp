@@ -91,10 +91,10 @@ std::int64_t SizeFieldUtils::Grade(const std::vector<double>& rXyz,
         return std::sqrt(dx * dx + dy * dy + dz * dz);
     };
     using Entry = std::pair<double, std::int64_t>;
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> heap;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> heap;
     for (std::size_t v = 0; v < n; ++v)
         if (start[v + 1] > start[v] && rSize[v] > 0.0)
-            heap.push({rSize[v], static_cast<std::int64_t>(v)});
+            heap.emplace(rSize[v], static_cast<std::int64_t>(v));
     std::vector<std::uint8_t> lowered(n, 0);
     while (!heap.empty()) {
         const auto [h, v] = heap.top();
@@ -108,7 +108,7 @@ std::int64_t SizeFieldUtils::Grade(const std::vector<double>& rXyz,
             if (cand < rSize[static_cast<std::size_t>(u)]) {
                 rSize[static_cast<std::size_t>(u)] = cand;
                 lowered[static_cast<std::size_t>(u)] = 1;
-                heap.push({cand, u});
+                heap.emplace(cand, u);
             }
         }
     }

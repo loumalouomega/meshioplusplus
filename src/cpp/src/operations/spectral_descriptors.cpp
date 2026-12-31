@@ -134,7 +134,7 @@ SpectralDescriptorsResult spectral_descriptors(const Mesh& rMesh,
 
     if (rOptions.mKind == SpectralDescriptorKind::Hks) {
         // Sun, Ovsjanikov & Guibas (2009): t in [4 ln 10 / lam_max, 4 ln 10 / lam_min]
-        const double c = 4.0 * std::log(10.0);
+        const double c = 4.0 * std::numbers::ln10;
         const double t_min = c / lam_max;
         const double t_max = c / lam_min;
         const double log_min = std::log(t_min);

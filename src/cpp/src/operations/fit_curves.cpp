@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -42,7 +43,7 @@ namespace meshioplusplus {
 namespace {
 
 using FcV2 = std::array<double, 2>;
-constexpr double kFcPi = 3.14159265358979323846;
+constexpr double kFcPi = std::numbers::pi;
 // An arc or a circle steps at most this far between its points (30 degrees,
 // a twelve-sided tessellation); a coarser one is a polygon, its sides lines.
 constexpr double kFcMaxArcStep = kFcPi / 6.0 + 1e-9;
@@ -487,7 +488,7 @@ FitCurvesResult fit_curves(const Mesh& rSections, const FitCurvesOptions& rOptio
             detail::lsq_sym3_eigen(cov.data(), w.data(), v.data());
             n = {v[0], v[1], v[2]};
         }
-        FcFrame f;
+        FcFrame f{};
         f.mN = n;
         f.mO = detail::vec3_scale(n, detail::vec3_dot(n, c));
         detail::lsq_frame(n.data(), f.mE1.data(), f.mE2.data());

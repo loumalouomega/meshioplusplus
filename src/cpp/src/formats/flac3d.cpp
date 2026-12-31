@@ -17,7 +17,9 @@
 //
 
 // System includes
+
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -122,14 +124,14 @@ const std::vector<int>& m2f_order2(const std::string& rKey) {
 
 // little-endian binary scalar I/O (host assumed little-endian)
 std::uint32_t ru32(std::istream& rIn) {
-    std::uint32_t v;
+    std::uint32_t v = 0;
     rIn.read(reinterpret_cast<char*>(&v), 4);
     if (rIn.gcount() != 4)
         throw ReadError("FLAC3D: unexpected end of file");
     return v;
 }
 double rf64(std::istream& rIn) {
-    double v;
+    double v = NAN;
     rIn.read(reinterpret_cast<char*>(&v), 8);
     if (rIn.gcount() != 8)
         throw ReadError("FLAC3D: unexpected end of file");
@@ -170,7 +172,7 @@ struct Flac3dGroup {
 };
 
 std::uint16_t flac3d_ru16(std::istream& rIn) {
-    std::uint16_t v;
+    std::uint16_t v = 0;
     rIn.read(reinterpret_cast<char*>(&v), 2);
     if (rIn.gcount() != 2)
         throw ReadError("FLAC3D: unexpected end of file");

@@ -132,7 +132,7 @@ PlanarSkin collect_planar_skin(const Mesh& rMesh, const char* pPrefix, const Pla
         boundary;
     std::vector<std::array<std::int64_t, 2>> order;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const bool line = type == "line";
         const bool surf = type == "triangle" || type == "quad";
         if (!line && !surf)
@@ -180,7 +180,7 @@ PlanarSkin collect_planar_skin(const Mesh& rMesh, const char* pPrefix, const Pla
 bool mesh_is_polyline_only(const Mesh& rMesh) {
     bool any_line = false;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (type == "line")
             any_line = true;
         else if (type != "vertex")

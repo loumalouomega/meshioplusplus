@@ -98,7 +98,7 @@ struct RstTri {
 };
 
 struct RstSeg {
-    double mAx, mAy, mAz, mBx, mBy, mBz;
+    double mAx{}, mAy{}, mAz{}, mBx{}, mBy{}, mBz{};
     std::int64_t mSteps = 1;
     std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
 };

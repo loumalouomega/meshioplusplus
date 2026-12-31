@@ -17,7 +17,9 @@
 //
 
 // System includes
+
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -261,7 +263,7 @@ public:
         for (int k = 7; k >= 0; --k)
             u = (u << 8) | static_cast<unsigned char>(mBytes[mPos + static_cast<std::size_t>(k)]);
         mPos += 8;
-        double v;
+        double v = NAN;
         std::memcpy(&v, &u, sizeof(v));
         return v;
     }
@@ -679,7 +681,7 @@ public:
     }
     void Real(const double* pV, std::size_t N) override {
         for (std::size_t k = 0; k < N; ++k) {
-            std::uint64_t u;
+            std::uint64_t u = 0;
             std::memcpy(&u, &pV[k], sizeof(u));
             for (int b = 0; b < 8; ++b)
                 mOut += static_cast<char>((u >> (8 * b)) & 0xFF);

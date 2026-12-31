@@ -133,7 +133,7 @@ SidesToCellsResult sides_to_cells(const Mesh& rMesh, const SidesToCellsOptions& 
                                     rOptions.mRegion + "'");
 
     struct FacetBlockBuild {
-        CellType mType;
+        CellType mType{};
         std::string mRegionName;
         std::vector<std::int64_t> mConn;
         std::vector<std::int64_t> mSideOf;  // (global_cell, local_facet) pairs
@@ -245,7 +245,7 @@ SidesToCellsResult sides_to_cells(const Mesh& rMesh, const SidesToCellsOptions& 
         const std::string sset_prefix = "exodus:sset:";
         std::map<std::string, std::map<std::string, const NDArray*>> var_by_region;
         for (const std::string& fn : rMesh.FieldDataNames()) {
-            if (fn.rfind(sset_prefix, 0) != 0)
+            if (!fn.starts_with(sset_prefix))
                 continue;
             const std::string rest = fn.substr(sset_prefix.size());
             const std::size_t sep = rest.rfind(':');

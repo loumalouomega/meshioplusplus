@@ -23,6 +23,7 @@
 // src/python/meshioplusplus/ansys_rst/_ansys_rst.py.
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -100,7 +101,7 @@ public:
     std::int32_t Word(std::uint64_t K) const {
         if (K >= mWords)
             rst_fail("word " + std::to_string(K) + " is outside the file");
-        std::int32_t v;
+        std::int32_t v = 0;
         std::memcpy(&v, mSource.Data() + K * 4, 4);
         return v;
     }
@@ -133,26 +134,26 @@ public:
         const std::size_t bytes = static_cast<std::size_t>(n) * 4;
         const auto value = [&](std::size_t Offset) -> double {
             if (is_int && prec) {
-                std::int16_t v;
+                std::int16_t v = 0;
                 std::memcpy(&v, raw + Offset, 2);
                 return v;
             }
             if (is_int) {
-                std::int32_t v;
+                std::int32_t v = 0;
                 std::memcpy(&v, raw + Offset, 4);
                 return v;
             }
             if (prec) {
-                float v;
+                float v = NAN;
                 std::memcpy(&v, raw + Offset, 4);
                 return v;
             }
-            double v;
+            double v = NAN;
             std::memcpy(&v, raw + Offset, 8);
             return v;
         };
         const auto word = [&](std::size_t K) {
-            std::int32_t v;
+            std::int32_t v = 0;
             std::memcpy(&v, raw + K * 4, 4);
             return v;
         };
@@ -1929,6 +1930,7 @@ public:
     }
     std::size_t Ints(const std::vector<std::int64_t>& rValues, std::size_t Size = 0) {
         std::vector<std::int32_t> data;
+        data.reserve(rValues.size());
         for (const std::int64_t v : rValues)
             data.push_back(rstw_i32(v));
         if (Size > data.size())
@@ -2004,7 +2006,7 @@ public:
             detail::ansys_element_types(rMesh, "Ansys .rst writer");
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
             const auto cb = rMesh.Cells(b);
-            const std::string type(cb.Type());
+            const std::string& type(cb.Type());
             mHasResults.push_back(type != "vertex" && type != "line" && type != "line3");
             const std::size_t k = cb.NodesPerCell();
             const detail::Int64View conn(cb.Conn());
@@ -2600,6 +2602,7 @@ std::vector<std::int32_t> rstw_file(const RstwModel& rModel, const std::vector<R
         bases.push_back(
             static_cast<std::int64_t>(rstw_set_records(f, *rMeshes[i], rModel, rSets[i])));
     std::vector<std::int64_t> dsi;
+    dsi.reserve(bases.size());
     for (const std::int64_t b : bases)
         dsi.push_back(b & 0xFFFFFFFFLL);
     dsi.resize(static_cast<std::size_t>(resmax), 0);
@@ -2608,6 +2611,7 @@ std::vector<std::int32_t> rstw_file(const RstwModel& rModel, const std::vector<R
     dsi.resize(static_cast<std::size_t>(2 * resmax), 0);
     const std::size_t dsi_ptr = f.Ints(dsi);
     std::vector<double> times;
+    times.reserve(rSets.size());
     for (const RstwSet& s : rSets)
         times.push_back(s.mTime);
     times.resize(static_cast<std::size_t>(resmax), 0.0);
@@ -2623,6 +2627,7 @@ std::vector<std::int32_t> rstw_file(const RstwModel& rModel, const std::vector<R
     if (std::any_of(rSets.begin(), rSets.end(), [](const RstwSet& S) { return S.mHarmonic; })) {
         // A modal cyclic-symmetry file: the harmonic index of every set, analysis type 2.
         std::vector<std::int64_t> harmonic;
+        harmonic.reserve(rSets.size());
         for (const RstwSet& s : rSets)
             harmonic.push_back(s.mHarmonic.value_or(0));
         harmonic.resize(static_cast<std::size_t>(resmax), 0);
@@ -2719,6 +2724,7 @@ void AnsysRstSeriesWriter::Finalize() {
         rstw_fail("series: no step was written");
     s.mDone = true;
     std::vector<const Mesh*> meshes;
+    meshes.reserve(s.mMeshes.size());
     for (const auto& m : s.mMeshes)
         meshes.push_back(m.get());
     rstw_save(s.mPath, rstw_file(*s.mModel, s.mSets, meshes));

@@ -20,6 +20,7 @@
 // order with the same arithmetic, so the two write identical bytes.
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -240,7 +241,7 @@ public:
             mBytes += static_cast<char>((Value >> (8 * k)) & 0xFFu);
     }
     void F32(float Value) {
-        std::uint32_t bits;
+        std::uint32_t bits = 0;
         std::memcpy(&bits, &Value, sizeof(bits));
         U32(bits);
     }
@@ -337,7 +338,7 @@ detail::Rgb gltf_parse_color(const std::string& rText) {
 
 float gltf_linear(std::uint8_t Byte) {
     const std::uint32_t bits = detail::srgb_to_linear_bits()[Byte];
-    float out;
+    float out = NAN;
     std::memcpy(&out, &bits, sizeof(out));
     return out;
 }
@@ -542,8 +543,8 @@ GltfRendered gltf_render(const Mesh& rMesh, const GltfWriteOptions& rOpt, bool B
     const bool color_rgb = color_active && rOpt.mColorBy == "rgb" && !rMesh.HasPointData("rgb") &&
                            !rMesh.HasCellData("rgb");
     auto has_rgb = [&](bool Point) {
-        for (const char* pName : {"red", "green", "blue"})
-            if (Point ? !rMesh.HasPointData(pName) : !rMesh.HasCellData(pName))
+        for (const char* p_name : {"red", "green", "blue"})
+            if (Point ? !rMesh.HasPointData(p_name) : !rMesh.HasCellData(p_name))
                 return false;
         return true;
     };

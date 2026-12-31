@@ -392,13 +392,13 @@ public:
         if (!mTransient)
             return {0, Total};
         std::optional<I64> nparts = Scalar("NumberOfParts", K);
-        std::size_t np;
+        std::size_t np = 0;
         if (nparts)
             np = vtkhdf_to_size(*nparts, "NumberOfParts");
         else
             np = (Total >= mCount && Total % mCount == 0) ? Total / mCount : Total;
         std::optional<I64> part0 = Scalar("PartOffsets", K);
-        std::size_t p0;
+        std::size_t p0 = 0;
         if (part0)
             p0 = vtkhdf_to_size(*part0, "PartOffsets");
         else
@@ -702,7 +702,7 @@ VtkhdfLeaf vtkhdf_read_leaf(hid_t G, const std::string& rKind, const VtkhdfSteps
                 leaf.mConn.push_back(conn_all[static_cast<std::size_t>(r.mStart + i)]);
             acc += r.mSize;
             leaf.mEnds.push_back(acc);
-            I64 t;
+            I64 t = 0;
             if (r.mCat == 0)
                 t = r.mSize == 1 ? 1 : 2;
             else if (r.mCat == 1)
@@ -1042,9 +1042,9 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
     std::vector<VtkhdfBlock> blocks;
     std::vector<std::string> empty_groups;
     if (h5::exists(G, "Assembly")) {
-        Hid asm_ = h5::open_group(G, "Assembly");
-        vtkhdf_walk_assembly(asm_, rKind == "PartitionedDataSetCollection", "", "", "", 0, blocks,
-                             empty_groups);
+        Hid assembly = h5::open_group(G, "Assembly");
+        vtkhdf_walk_assembly(assembly, rKind == "PartitionedDataSetCollection", "", "", "", 0,
+                             blocks, empty_groups);
     } else {
         for (const auto& name : h5::group_links_crt(G)) {
             if (name == "Assembly" || name == "Steps" || name == "FieldData")
@@ -1398,7 +1398,7 @@ VtkhdfCells vtkhdf_collect(const Mesh& rMesh, const std::vector<std::size_t>& rB
     for (std::size_t bi : rBlockOrder) {
         const auto cb = rMesh.Cells(bi);
         const std::size_t nc = cb.NumCells();
-        const std::string type = cb.Type();
+        const std::string& type = cb.Type();
         auto wanted = [&](std::size_t r) { return !pMask || (*pMask)[rBases[bi] + r] != 0; };
         if (cb.IsPolyhedron()) {
             out.mHasPoly = true;
@@ -1422,7 +1422,7 @@ VtkhdfCells vtkhdf_collect(const Mesh& rMesh, const std::vector<std::size_t>& rB
             }
             continue;
         }
-        const bool polygon = type.rfind("polygon", 0) == 0;
+        const bool polygon = type.starts_with("polygon");
         if (cb.IsRagged()) {
             for (std::size_t r = 0; r < nc; ++r) {
                 if (!wanted(r))
@@ -1452,6 +1452,7 @@ VtkhdfCells vtkhdf_collect(const Mesh& rMesh, const std::vector<std::size_t>& rB
                 out.mConn.push_back(conn[r * k + col]);
             }
             out.mSizes.push_back(static_cast<I64>(k));
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above
             out.mTypes.push_back(*vtk_type);
             out.mFacesPerCell.push_back(0);
             out.mRows.push_back(rBases[bi] + r);
@@ -1616,7 +1617,7 @@ int vtkhdf_pd_category(const std::string& rType) {
         return 0;
     if (rType == "line")
         return 1;
-    if (rType == "triangle" || rType == "quad" || rType.rfind("polygon", 0) == 0)
+    if (rType == "triangle" || rType == "quad" || rType.starts_with("polygon"))
         return 2;
     throw WriteError("meshio++: vtkhdf: PolyData cannot hold '" + rType +
                      "' cells (only vertex, line, triangle, quad and polygon); write "
@@ -1650,7 +1651,7 @@ void vtkhdf_write_polydata_group(hid_t Grp, const Mesh& rMesh, int Gzip,
         if (!cb.IsRagged())
             block_conn.emplace(cb.Conn());
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-            std::size_t k;
+            std::size_t k = 0;
             if (cb.IsRagged()) {
                 k = cb.RowSize(r);
                 for (std::size_t j = 0; j < k; ++j)
@@ -2126,21 +2127,21 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
                 h5::write_attr_int(bg, "Index", static_cast<I64>(i));
             vtkhdf_write_ug_group(bg, rMesh, &pieces[i].mCells, GzipLevel, ver, ShareFaces);
         }
-        Hid asm_ = h5::create_group_crt(root, "Assembly");
+        Hid assembly = h5::create_group_crt(root, "Assembly");
         if (!has_hierarchy) {
             for (std::size_t i = 0; i < pieces.size(); ++i) {
                 const std::string target = std::string("/") + kVtkhdfRoot + "/" + root_names[i];
                 if (pdc) {
-                    Hid node = h5::create_group_crt(asm_, pieces[i].mName);
+                    Hid node = h5::create_group_crt(assembly, pieces[i].mName);
                     h5::create_soft_link(node, pieces[i].mName, target);
                 } else {
-                    h5::create_soft_link(asm_, pieces[i].mName, target);
+                    h5::create_soft_link(assembly, pieces[i].mName, target);
                 }
             }
         } else {
             auto ensure_asm_group = [&](const std::vector<std::string>& rSegs,
                                         std::size_t Depth) -> Hid {
-                hid_t cur_id = asm_.Get();
+                hid_t cur_id = assembly.Get();
                 Hid owned;
                 for (std::size_t d = 0; d < Depth; ++d) {
                     const std::string& seg = rSegs[d];
@@ -2157,10 +2158,10 @@ void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel, Vt
                 if (segs.size() <= 1) {
                     const std::string leaf = segs.empty() ? root_names[i] : segs[0];
                     if (pdc) {
-                        Hid node = h5::create_group_crt(asm_, leaf);
+                        Hid node = h5::create_group_crt(assembly, leaf);
                         h5::create_soft_link(node, leaf, target);
                     } else {
-                        h5::create_soft_link(asm_, leaf, target);
+                        h5::create_soft_link(assembly, leaf, target);
                     }
                 } else {
                     Hid parent = ensure_asm_group(segs, segs.size() - 1);
@@ -2386,6 +2387,7 @@ Mesh vtkhdf_read_amr(hid_t Root, const ReadOptions& rOpts) {
         for (std::size_t li = 0; li < levels.size(); ++li)
             parts.push_back(fill(per, li, blocks[li].mNumNodes));
         std::vector<const NDArray*> ptrs;
+        ptrs.reserve(parts.size());
         for (const NDArray& p : parts)
             ptrs.push_back(&p);
         mesh.AddPointData(name, vtkhdf_concat_rows(ptrs, name));
@@ -2985,7 +2987,7 @@ VtkhdfTimeSeriesWriter::~VtkhdfTimeSeriesWriter() {
         h5::SilenceErrors silence;
         mImpl->Finalize();
     } catch (...) {
-        // an exception must not leave a destructor; Finalize() is how a caller sees it
+        // Ignored: an exception must not leave a destructor; Finalize() is how a caller sees it
     }
     mImpl.reset();
 }
@@ -2999,6 +3001,7 @@ VtkhdfTimeSeriesWriter& VtkhdfTimeSeriesWriter::operator=(
             if (mImpl)
                 mImpl->Finalize();
         } catch (...) {
+            // Ignored: as in the destructor.
         }
         mImpl = std::move(rOther.mImpl);
     }

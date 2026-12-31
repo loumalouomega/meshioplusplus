@@ -24,17 +24,19 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 // Project includes (private, not installed)
 #include "primitive_geom.hpp"
+
 #include "lsq_fit.hpp"
 #include "math_utils.hpp"
 
 namespace meshioplusplus::detail {
 namespace {
 
-constexpr double kPgPi = 3.14159265358979323846;
+constexpr double kPgPi = std::numbers::pi;
 
 // The radial unit vector of pP about the axis (pX, pD), its height along the
 // axis and its distance from it; false on the axis.
@@ -108,7 +110,7 @@ bool primitive_project(std::int64_t Type, const double* pParams, const double* p
             return true;
         }
         case 3: {
-            double r[3], h, rho;
+            double r[3], h = NAN, rho = NAN;
             if (!pg_radial(x, d, pP, r, h, rho))
                 return false;
             for (int k = 0; k < 3; ++k)
@@ -116,7 +118,7 @@ bool primitive_project(std::int64_t Type, const double* pParams, const double* p
             return true;
         }
         case 4: {
-            double r[3], h, rho;
+            double r[3], h = NAN, rho = NAN;
             if (!pg_radial(x, d, pP, r, h, rho))
                 return false;
             const double a = pParams[8] * kPgPi / 180.0;
@@ -131,7 +133,7 @@ bool primitive_project(std::int64_t Type, const double* pParams, const double* p
             return true;
         }
         case 5: {
-            double r[3], h, rho;
+            double r[3], h = NAN, rho = NAN;
             if (!pg_radial(x, d, pP, r, h, rho))
                 return false;
             double q[3], w[3];
@@ -169,11 +171,11 @@ bool primitive_normal(std::int64_t Type, const double* pParams, const double* pP
             return true;
         }
         case 3: {
-            double h, rho;
+            double h = NAN, rho = NAN;
             return pg_radial(x, d, pP, pOut, h, rho);
         }
         case 4: {
-            double r[3], h, rho;
+            double r[3], h = NAN, rho = NAN;
             if (!pg_radial(x, d, pP, r, h, rho))
                 return false;
             const double a = pParams[8] * kPgPi / 180.0;
@@ -182,7 +184,7 @@ bool primitive_normal(std::int64_t Type, const double* pParams, const double* pP
             return true;
         }
         case 5: {
-            double r[3], h, rho;
+            double r[3], h = NAN, rho = NAN;
             if (!pg_radial(x, d, pP, r, h, rho))
                 return false;
             double w[3];
@@ -251,8 +253,8 @@ PrimitiveFormMetrics primitive_form_metrics(std::int64_t Type, const double* pPa
         for (std::size_t i = 0; i < N; ++i)
             for (int k = 0; k < 3; ++k)
                 mean[k] += pPts[3 * i + static_cast<std::size_t>(k)];
-        for (int k = 0; k < 3; ++k)
-            mean[k] /= static_cast<double>(N);
+        for (double& x : mean)
+            x /= static_cast<double>(N);
         double cov[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
         for (std::size_t i = 0; i < N; ++i) {
             const double q[3] = {pPts[3 * i] - mean[0], pPts[3 * i + 1] - mean[1],
@@ -264,7 +266,7 @@ PrimitiveFormMetrics primitive_form_metrics(std::int64_t Type, const double* pPa
         double w[3], vec[9];
         detail::lsq_sym3_eigen(cov, w, vec);
         for (int e = 0; e < 2; ++e) {
-            const double* u = vec + 3 * (2 - e);  // largest eigenvalue first
+            const double* u = vec + std::ptrdiff_t{3} * (2 - e);  // largest eigenvalue first
             double a = std::numeric_limits<double>::infinity(), b = -a;
             for (std::size_t i = 0; i < N; ++i) {
                 const double t = detail::MathUtils::Dot(pPts + 3 * i, u);

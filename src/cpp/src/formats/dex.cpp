@@ -66,7 +66,7 @@ double dex_real_token(std::string_view Text) {
         return detail::parse_double_prefix(Text);
     char text_buf[96];
     std::string large;
-    char* first;
+    char* first = nullptr;
     if (Text.size() < sizeof text_buf) {
         Text.copy(text_buf, Text.size());
         text_buf[Text.size()] = '\0';
@@ -113,11 +113,11 @@ Mesh read_dex(const std::string& rPath) {
         field = "dex:field";
     std::string ncomp_s = header_value(head, "NB_COMP");
     std::string npoint_s = header_value(head, "NB_POINT");
-    int ncomp = ncomp_s.empty() ? 1 : std::atoi(ncomp_s.c_str());
+    int ncomp = ncomp_s.empty() ? 1 : static_cast<int>(detail::strtoll_token(ncomp_s));
     if (ncomp < 1)
         ncomp = 1;
     std::size_t npoint =
-        npoint_s.empty() ? 0 : static_cast<std::size_t>(std::atoll(npoint_s.c_str()));
+        npoint_s.empty() ? 0 : static_cast<std::size_t>(detail::strtoll_token(npoint_s));
 
     std::vector<std::vector<double>> rows;
     std::vector<std::string_view> tokens;

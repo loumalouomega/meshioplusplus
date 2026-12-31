@@ -57,13 +57,13 @@ constexpr const char* kNrmPrefix = "meshio++: normals: ";
 // refuses the same blocks, but with a message about distances.
 void nrm_check_surface(const Mesh& rMesh, const std::string& rRegion) {
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const CellType ct = cell_type_from_name(type);
         if (cb.IsPolyhedron() || cell_type_dimension(ct) == 3)
             throw std::invalid_argument(std::string(kNrmPrefix) + "cell block '" + type +
                                         "' is a volume; normals are defined on a surface (run "
                                         "extract_surface first)");
-        const bool polygon = type.rfind("polygon", 0) == 0;
+        const bool polygon = type.starts_with("polygon");
         if (!polygon && cell_type_dimension(ct) == 2 && ct != CellType::Triangle &&
             ct != CellType::Quad)
             throw std::invalid_argument(std::string(kNrmPrefix) + "cell block '" + type +

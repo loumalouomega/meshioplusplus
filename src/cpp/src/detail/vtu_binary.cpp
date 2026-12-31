@@ -106,7 +106,7 @@ const std::array<int8_t, 256>& vtub_b64_inverse() {
     // hand-rolled "static bool init" it replaces was a data race when two
     // threads decoded at once (C, Fortran, Julia or R callers).
     static const std::array<int8_t, 256> inv = [] {
-        std::array<int8_t, 256> t;
+        std::array<int8_t, 256> t{};
         t.fill(-1);
         const char* tbl = b64_table();
         for (int i = 0; i < 64; ++i)
@@ -272,11 +272,11 @@ const char* vtk_codec_name(VtkCodec codec) {
 std::vector<unsigned char> zlib_compress_block(const unsigned char* pSrc, std::size_t n) {
     uLongf bound = compressBound(static_cast<uLong>(n));
     std::vector<unsigned char> out(bound);
-    uLongf destLen = bound;
-    int r = compress(out.data(), &destLen, pSrc, static_cast<uLong>(n));
+    uLongf dest_len = bound;
+    int r = compress(out.data(), &dest_len, pSrc, static_cast<uLong>(n));
     if (r != Z_OK)
         throw WriteError("zlib compression failed");
-    out.resize(destLen);
+    out.resize(dest_len);
     return out;
 }
 
@@ -288,11 +288,11 @@ std::vector<unsigned char> zlib_compress_block(const unsigned char* pSrc, std::s
 std::vector<unsigned char> zlib_decompress(const unsigned char* pSrc, std::size_t n,
                                            std::size_t expected) {
     std::vector<unsigned char> out(expected);
-    uLongf destLen = static_cast<uLongf>(expected);
-    int r = uncompress(out.data(), &destLen, pSrc, static_cast<uLong>(n));
+    uLongf dest_len = static_cast<uLongf>(expected);
+    int r = uncompress(out.data(), &dest_len, pSrc, static_cast<uLong>(n));
     if (r != Z_OK)
         throw ReadError("zlib decompression failed");
-    out.resize(destLen);
+    out.resize(dest_len);
     return out;
 }
 #endif  // MESHIOPLUSPLUS_HAS_ZLIB
@@ -415,6 +415,7 @@ std::vector<unsigned char> lzma_decompress(const unsigned char* pSrc, std::size_
 
 bool vtk_codec_available(VtkCodec codec) {
     switch (codec) {
+        // NOLINTNEXTLINE(bugprone-branch-clone): one build option each
         case VtkCodec::None:
             return true;
         case VtkCodec::Zlib:
@@ -423,6 +424,7 @@ bool vtk_codec_available(VtkCodec codec) {
 #else
             return false;
 #endif
+        // NOLINTNEXTLINE(bugprone-branch-clone): one build option each
         case VtkCodec::LZ4:
 #ifdef MESHIOPLUSPLUS_HAS_LZ4
             return true;
@@ -694,7 +696,7 @@ std::string vtub_b64encode_pair(const unsigned char* pHead, std::size_t nHead,
     std::string out(((len + 2) / 3) * 4, '\0');
     parallel_for(ngroups, [&](std::size_t g) {
         const std::size_t i = g * 3;
-        unsigned v;
+        unsigned v = 0;
         if (i >= nHead) {
             const unsigned char* d = pData + (i - nHead);
             v = (unsigned(d[0]) << 16) | (unsigned(d[1]) << 8) | unsigned(d[2]);

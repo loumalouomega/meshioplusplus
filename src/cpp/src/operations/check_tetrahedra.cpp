@@ -55,7 +55,7 @@ TetrahedraCheckResult check_tetrahedra(const Mesh& rMesh, const TetrahedraCheckO
     std::size_t block = 0;
     for (const auto cb : rMesh.CellRange()) {
         const std::size_t index = block++;
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (cb.NumCells() == 0 || (type != "tetra" && type != "tetra10"))
             continue;
         if (cb.IsRagged()) {
@@ -80,7 +80,7 @@ TetrahedraCheckResult check_tetrahedra(const Mesh& rMesh, const TetrahedraCheckO
 
     result.mNumTetrahedra = static_cast<std::int64_t>(tets.size());
     if (tets.empty()) {
-        result.mWarnings.push_back("the mesh has no tetrahedra; nothing was examined");
+        result.mWarnings.emplace_back("the mesh has no tetrahedra; nothing was examined");
         return result;
     }
     result.mMinVolume = std::numeric_limits<double>::infinity();

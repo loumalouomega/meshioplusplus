@@ -405,7 +405,7 @@ struct FebReader {
             }
         }
         // meshio++'s own MeshData sets (`meshdata:<array>`) carry an array, not a group.
-        if (name.rfind("meshdata:", 0) != 0) {
+        if (!name.starts_with("meshdata:")) {
             FebGroup& g = Group(name, RegionKind::Point);
             g.mEntries.insert(g.mEntries.end(), members.begin(), members.end());
         }
@@ -421,7 +421,7 @@ struct FebReader {
         for (const pugi::xml_node& c : rSet.children())
             if (c.type() == pugi::node_element)
                 members.push_back(Element(feb_need_int(c.attribute("id").value(), "element id")));
-        if (name.rfind("meshdata:", 0) != 0) {
+        if (!name.starts_with("meshdata:")) {
             FebGroup& g = Group(name, RegionKind::Cell);
             g.mEntries.insert(g.mEntries.end(), members.begin(), members.end());
         }
@@ -808,7 +808,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
     std::vector<int> dims(n_blocks);
     for (std::size_t b = 0; b < n_blocks; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (cb.IsRagged() || (type != "vertex" && !feb_write_type(type)))
             throw WriteError("FEBio .feb writer: cell type '" + type +
                              "' has no FEBio element type");
@@ -1061,7 +1061,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         if (kinds[b] == FebBlockKind::Dropped)
             continue;
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const char* ftype = feb_write_type(type);
         const detail::NodeOrder* order = detail::node_order("febio", type);
         const detail::Int64View conn(cb.Conn());

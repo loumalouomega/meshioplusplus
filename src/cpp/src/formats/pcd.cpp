@@ -261,7 +261,7 @@ void pcd_store(NDArray& rColumn, std::size_t index, double value, long long ival
     }
 }
 
-std::string pcd_upper(std::string s) {
+std::string pcd_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 
@@ -301,7 +301,7 @@ public:
 
 private:
     std::size_t mSize;
-    char mSmall[64];
+    char mSmall[64]{};
     std::string mLarge;
 };
 
@@ -579,6 +579,7 @@ NDArray pcd_unpack_colour(const NDArray& rColumn, char type, bool alpha) {
         if (type == 'F')
             std::memcpy(&packed, &rColumn.Data()[i * sizeof(float)], sizeof(packed));
         else
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): set for the types but F
             packed = static_cast<std::uint32_t>((*integers)[i]);
         std::uint8_t* row = dst + i * (alpha ? 4 : 3);
         row[0] = static_cast<std::uint8_t>((packed >> 16) & 255);
@@ -778,6 +779,7 @@ public:
     std::string Value(std::size_t index) const {
         char buf[64];
         if (mType == 'F') {
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): set for type F
             const double v = (*mDoubles)[index];
             if (std::isnan(v))
                 return "nan";
@@ -851,7 +853,7 @@ void write_pcd(const std::string& rPath, const Mesh& rMesh, PcdData data, bool f
         detail::provenance_note("data-dropped", "cell data has no PCD equivalent");
     std::string extra;
     for (const std::string& name : rMesh.FieldDataNames()) {
-        if (name.rfind("pcd:", 0) == 0)
+        if (name.starts_with("pcd:"))
             continue;
         if (!extra.empty())
             extra += ", ";

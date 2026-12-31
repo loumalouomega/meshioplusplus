@@ -17,9 +17,11 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -179,7 +181,7 @@ std::vector<std::string> split(const std::string& rS) {
     return out;
 }
 
-std::string vtk_upper(std::string s) {
+std::string vtk_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 
@@ -193,8 +195,10 @@ std::vector<std::int64_t> vtk_to_int64(const NDArray& rA) {
             for (std::size_t i = 0; i < rA.Size(); ++i)
                 dst[i] = detail::checked_integer<std::int64_t>(src[i], "VTK");
         } else {
-            parallel_for_bw(rA.Size(),
-                            [&](std::size_t i) { dst[i] = static_cast<std::int64_t>(src[i]); });
+            parallel_for_bw(
+                rA.Size(),
+                // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): T is a number, not text
+                [&](std::size_t i) { dst[i] = static_cast<std::int64_t>(src[i]); });
         }
     });
     return v;
@@ -210,12 +214,12 @@ Mesh read_vtk(const std::string& rPath) try {
     VtkCursor cur(source.View());
 
     std::string header = cur.ReadLine();
-    if (header.rfind("# vtk DataFile Version", 0) != 0)
+    if (!header.starts_with("# vtk DataFile Version"))
         throw ReadError("Illegal VTK header");
     const bool is_v5 = header.find("Version 5") != std::string::npos;
     cur.ReadLine();  // title
     std::string dtype_line = vtk_upper(cur.ReadLine());
-    bool is_ascii;
+    bool is_ascii = false;
     if (dtype_line.find("ASCII") != std::string::npos)
         is_ascii = true;
     else if (dtype_line.find("BINARY") != std::string::npos)
@@ -307,7 +311,7 @@ Mesh read_vtk(const std::string& rPath) try {
                 std::size_t num_off = std::stoull(tok[1]);
                 std::size_t num_idx = std::stoull(tok[2]);
                 std::string l = cur.ReadLine();
-                if (vtk_upper(l).rfind("OFFSETS", 0) != 0)
+                if (!vtk_upper(l).starts_with("OFFSETS"))
                     throw ReadError("Expected OFFSETS (VTK 5.1 layout)");
                 const std::vector<std::string> otok = split(l);
                 detail::need_tokens(otok, 2, "VTK");
@@ -315,7 +319,7 @@ Mesh read_vtk(const std::string& rPath) try {
                 std::vector<std::int64_t> off_all =
                     vtk_to_int64(cur.ReadValues(odt, num_off, is_ascii));
                 l = cur.ReadLine();
-                if (vtk_upper(l).rfind("CONNECTIVITY", 0) != 0)
+                if (!vtk_upper(l).starts_with("CONNECTIVITY"))
                     throw ReadError("Expected CONNECTIVITY");
                 const std::vector<std::string> ctok = split(l);
                 detail::need_tokens(ctok, 2, "VTK");
@@ -486,7 +490,7 @@ Mesh read_vtk(const std::string& rPath) try {
                          row / static_cast<std::size_t>(dims[static_cast<std::size_t>(0)]) /
                          static_cast<std::size_t>(dims[static_cast<std::size_t>(1)]))}};
                 for (std::size_t axis = 0; axis < 3; ++axis) {
-                    double value;
+                    double value = NAN;
                     if (dataset == "STRUCTURED_POINTS") {
                         // Match the Python reference's linspace endpoints.
                         const double last =
@@ -572,10 +576,9 @@ Mesh read_vtk(const std::string& rPath) try {
         }
     }
     if (!moved) {
-        // NOLINTNEXTLINE(bugprone-use-after-move): conn_nd is read here only when it was never
-        // moved (!moved)
-        detail::check_vtk_cell_arrays(conn_owned ? conn_nd.Size() : conn.size(), offsets, types,
-                                      cell_data_raw);
+        // NOLINTNEXTLINE(bugprone-use-after-move): not moved from, by `!moved`
+        const std::size_t conn_size = conn_owned ? conn_nd.Size() : conn.size();
+        detail::check_vtk_cell_arrays(conn_size, offsets, types, cell_data_raw);
         // A file older than 5.1 lists the edges 10 and 11 of higher-order
         // hexahedra the other way round (detail/vtk_hex_order.hpp).
         if (!is_v5 && !conn_owned) {
@@ -589,8 +592,8 @@ Mesh read_vtk(const std::string& rPath) try {
     return mesh;
 } catch (const ReadError&) {
     throw;
-} catch (const std::exception& rError) {
-    throw ReadError(std::string("VTK: ") + rError.what());
+} catch (const std::exception& r_error) {
+    throw ReadError(std::string("VTK: ") + r_error.what());
 }
 
 }  // namespace meshioplusplus

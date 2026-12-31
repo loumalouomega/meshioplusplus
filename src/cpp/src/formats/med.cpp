@@ -321,7 +321,7 @@ std::string med_default_component_names(std::size_t ncomponents) {
     out.reserve(16 * ncomponents);
     for (std::size_t i = 0; i < ncomponents; ++i) {
         char buf[24];
-        std::snprintf(buf, sizeof(buf), "%-16s", ("V" + std::to_string(i + 1)).c_str());
+        (void)std::snprintf(buf, sizeof(buf), "%-16s", ("V" + std::to_string(i + 1)).c_str());
         out += buf;
     }
     return out;
@@ -454,7 +454,7 @@ h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const st
     write_attr_bytes(field, "NOM", med_default_component_names(ncomponents));
 
     char step_name[64];
-    std::snprintf(step_name, sizeof(step_name), "%020lld%020lld", 1LL, -1LL);
+    (void)std::snprintf(step_name, sizeof(step_name), "%020lld%020lld", 1LL, -1LL);
     h5::Hid ts = h5::create_group_crt(field, step_name);
     h5::write_attr_int(ts, "NDT", 1);
     h5::write_attr_int(ts, "NOR", -1);
@@ -1100,7 +1100,7 @@ bool med_point_regions_to_tags(const Mesh& rMesh, NDArray& rFamArray,
         if (groups[i].empty())
             continue;
         auto it = combo_to_fam.find(groups[i]);
-        std::int64_t fid;
+        std::int64_t fid = 0;
         if (it == combo_to_fam.end()) {
             fid = next_fam++;
             combo_to_fam.emplace(groups[i], fid);
@@ -1197,7 +1197,7 @@ bool med_cell_regions_to_tags(const Mesh& rMesh, std::vector<NDArray>& rFamBlock
         if (groups[g].empty())
             continue;
         auto it = combo_to_fam.find(groups[g]);
-        std::int64_t fid;
+        std::int64_t fid = 0;
         if (it == combo_to_fam.end()) {
             fid = next_fam--;
             combo_to_fam.emplace(groups[g], fid);
@@ -1486,8 +1486,8 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
         };
         std::vector<LocRule> loc_rules;
         for (const std::string& supp : supports) {
-            const bool is_mai = (supp.rfind("MAI.", 0) == 0);
-            const bool is_noe_el = (supp.rfind("NOE.", 0) == 0);
+            const bool is_mai = (supp.starts_with("MAI."));
+            const bool is_noe_el = (supp.starts_with("NOE."));
             if (!is_mai && !is_noe_el) {
                 med_reject_or_skip(
                     "field '" + field_name + "' support '" + supp + "' (unsupported support kind)",
@@ -2222,7 +2222,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         std::string nom;
         for (std::size_t c = 0; c < dim && c < 3; ++c) {
             char buf[20];
-            std::snprintf(buf, sizeof(buf), "%-16s", names[c]);
+            (void)std::snprintf(buf, sizeof(buf), "%-16s", names[c]);
             nom += buf;
         }
         write_attr_bytes(med_mesh, "NOM", nom);
@@ -2289,7 +2289,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         // polyhedron5 and polyhedron8 -- an invalid file, and a group-creation
         // failure rather than a clean error. The node count is a meshio++
         // bucketing convention, not part of the MED type.
-        if (ctype.rfind("polyhedron", 0) == 0)
+        if (ctype.starts_with("polyhedron"))
             ctype = "polyhedron";
         if (meshio_to_med().find(ctype) == meshio_to_med().end())
             throw WriteError(detail::format_compat("MED: unsupported cell type {}", ctype));
@@ -2601,7 +2601,7 @@ std::vector<std::string> med_series_fields(hid_t file) {
 /// The step subgroup name MED gives a `(ndt, nor)` pair: both zero-padded to 20 digits.
 std::string med_step_name(long long Ndt, long long Nor) {
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%020lld%020lld", Ndt, Nor);
+    (void)std::snprintf(buf, sizeof(buf), "%020lld%020lld", Ndt, Nor);
     return buf;
 }
 
@@ -2671,7 +2671,7 @@ void MedSeriesWriter::Write(double Time, const Mesh& rMesh) {
             h5::Hid src = h5::open_file_read(scratch);
             h5::Hid dst = h5::open_file_rw(s.mPath);
             if (med_series_fields(src) != s.mFields) {
-                std::remove(scratch.c_str());
+                (void)std::remove(scratch.c_str());
                 throw WriteError("MED series: step " + std::to_string(s.mSteps) +
                                  "'s fields differ from the first step's");
             }
@@ -2682,14 +2682,14 @@ void MedSeriesWriter::Write(double Time, const Mesh& rMesh) {
                 const std::string new_name = med_step_name(ndt, -1);
                 if (H5Ocopy(src_field, med_step_name(1, -1).c_str(), dst_field, new_name.c_str(),
                             H5P_DEFAULT, H5P_DEFAULT) < 0) {
-                    std::remove(scratch.c_str());
+                    (void)std::remove(scratch.c_str());
                     throw WriteError("MED series: could not copy step " + std::to_string(s.mSteps));
                 }
                 h5::Hid copy = h5::open_group(dst_field, new_name);
                 med_set_step_attrs(copy, ndt, -1, Time);
             }
         }
-        std::remove(scratch.c_str());
+        (void)std::remove(scratch.c_str());
     }
     ++s.mSteps;
 }

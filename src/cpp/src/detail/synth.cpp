@@ -21,6 +21,7 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
@@ -98,7 +99,7 @@ constexpr std::array<std::array<int, 4>, 3> kArp = {{{0, 1, 2, 1}, {0, 2, 1, 2},
 
 std::size_t synth_samples_per_beat(const SynthOptions& rOptions) {
     return static_cast<std::size_t>(
-        static_cast<double>(rOptions.mSampleRate) * 60.0 / rOptions.mTempo + 0.5);
+        std::floor(static_cast<double>(rOptions.mSampleRate) * 60.0 / rOptions.mTempo + 0.5));
 }
 
 std::size_t synth_length(const SynthOptions& rOptions) {
@@ -195,8 +196,10 @@ std::vector<std::int16_t> synth_synthwave(const SynthOptions& rOptions) {
             const std::int64_t in_beat = static_cast<std::int64_t>(i % spb);
             const std::int64_t kick_len = static_cast<std::int64_t>(rate) / 4;
             const std::int64_t sweep = static_cast<std::int64_t>(rate) / 8;
+            constexpr std::int64_t kKickHigh = std::int64_t{140} * 256;  // Hz, times 256
+            constexpr std::int64_t kKickLow = std::int64_t{45} * 256;
             const std::int64_t f_q8 =
-                (in_beat < sweep ? 140 * 256 - (140 - 45) * 256 * in_beat / sweep : 45 * 256);
+                in_beat < sweep ? kKickHigh - (kKickHigh - kKickLow) * in_beat / sweep : kKickLow;
             kick_phase += static_cast<std::uint32_t>(((static_cast<std::uint64_t>(f_q8)) << 24) /
                                                      static_cast<std::uint64_t>(rate));
             drums += (synth_sine(kick_phase) * synth_decay(in_beat, kick_len) >> 15) * 9 / 10;

@@ -43,6 +43,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 // Project includes
@@ -54,7 +55,7 @@ namespace meshioplusplus::detail {
 /// Static vector and small-matrix helpers over `Vec3` and flat `double` triples.
 struct MathUtils {
     /// pi, as the copies spelled it (`3.14159265358979323846`).
-    static constexpr double kPi = 3.14159265358979323846;
+    static constexpr double kPi = std::numbers::pi;
 
     ///@name Vectors
     ///@{

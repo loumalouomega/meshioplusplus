@@ -229,6 +229,7 @@ Mesh sections(const Mesh& rMesh, const SectionsOptions& rOptions) {
     if (parts.size() == 1)
         return std::move(parts[0]);
     std::vector<const Mesh*> ptrs;
+    ptrs.reserve(parts.size());
     for (const Mesh& r_p : parts)
         ptrs.push_back(&r_p);
     MergeOptions mo;

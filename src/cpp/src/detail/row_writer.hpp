@@ -75,6 +75,7 @@ public:
     CNumber() : mClassic(!is_c_decimal_point(std::localeconv()->decimal_point)) {}
 
     /// `snprintf_c(pBuf, Cap, pFmt, ...)`: the same bytes and return value.
+    // NOLINTNEXTLINE(cert-dcl50-cpp): a drop-in for snprintf, format-checked by the compiler
     int Print(char* pBuf, std::size_t Cap, const char* pFmt, ...) const {
         va_list args;
         va_start(args, pFmt);
@@ -120,7 +121,7 @@ private:
                 return false;
             ++p;
         }
-        std::chars_format format;
+        std::chars_format format{};
         if (*p == 'e')
             format = std::chars_format::scientific;
         else if (*p == 'g')

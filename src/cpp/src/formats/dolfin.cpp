@@ -120,7 +120,7 @@ Mesh read_dolfin(const std::string& rPath) {
         for (int j = 0; j < npc; ++j) {
             char tag[16];  // "v" + up to 11 digits (INT_MIN) + '\0'; GCC's static
                            // format-truncation analysis cannot prove j is small
-            std::snprintf(tag, sizeof(tag), "v%d", j);
+            (void)std::snprintf(tag, sizeof(tag), "v%d", j);
             dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)] =
                 c.attribute(tag).as_llong();
             if (dp[k * static_cast<std::size_t>(npc) + static_cast<std::size_t>(j)] < 0 ||
@@ -301,21 +301,21 @@ void write_dolfin(const std::string& rPath, const Mesh& rMesh) {
         if (!cf)
             throw WriteError("Could not open file for writing: " + fn);
         std::size_t sz = 0;
-        for (const NDArray* pArr : rBlocks)
-            sz += pArr->Shape().empty() ? 0 : pArr->Shape()[0];
+        for (const NDArray* p_arr : rBlocks)
+            sz += p_arr->Shape().empty() ? 0 : p_arr->Shape()[0];
         const bool is_float = !rBlocks.empty() && detail::is_float_dtype(rBlocks.front()->Dtype());
         const char* type = is_float ? "float" : "int";
         cf << "<dolfin><mesh_function type=\"" << type << "\" dim=\"" << Dim << "\" size=\"" << sz
            << "\">";
         std::size_t inner_idx = 0;
-        for (const NDArray* pArr : rBlocks) {
-            const std::size_t n = pArr->Shape().empty() ? 0 : pArr->Shape()[0];
+        for (const NDArray* p_arr : rBlocks) {
+            const std::size_t n = p_arr->Shape().empty() ? 0 : p_arr->Shape()[0];
             std::optional<detail::DoubleView> reals;
             std::optional<detail::Int64View> ints;
             if (is_float)
-                reals.emplace(*pArr);
+                reals.emplace(*p_arr);
             else
-                ints.emplace(*pArr);
+                ints.emplace(*p_arr);
             for (std::size_t k = 0; k < n; ++k, ++inner_idx) {
                 cf << "<entity index=\"" << inner_idx << "\" value=\"";
                 if (is_float) {

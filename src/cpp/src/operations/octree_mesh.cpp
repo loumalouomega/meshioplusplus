@@ -609,6 +609,7 @@ void octree_mesh_flood(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOption
             const double x = rSetup.mWindingSign * w[k];
             const double rounded = std::round(x);
             if (!(std::abs(x - rounded) < 0.1) || std::abs(rounded) > 1e6)
+                // NOLINTNEXTLINE(bugprone-branch-clone): the order of the tests matters
                 agree = false;
             else if (q == 0)
                 v = static_cast<std::int32_t>(rounded);

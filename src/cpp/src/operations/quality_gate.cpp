@@ -63,7 +63,7 @@ const char* const kQgFvmMetrics[] = {
 };
 
 bool qg_is_fvm(const std::string& rMetric) {
-    return rMetric.rfind("fvm:", 0) == 0;
+    return rMetric.starts_with("fvm:");
 }
 
 std::string qg_full_name(const std::string& rMetric) {
@@ -72,7 +72,7 @@ std::string qg_full_name(const std::string& rMetric) {
             if (rMetric == m)
                 return rMetric;
     }
-    const std::string full = rMetric.rfind("quality:", 0) == 0 ? rMetric : "quality:" + rMetric;
+    const std::string full = rMetric.starts_with("quality:") ? rMetric : "quality:" + rMetric;
     for (const char* m : kQgMetrics)
         if (full == m)
             return full;
@@ -106,7 +106,7 @@ std::string qg_g(double v) {
 }
 
 std::string qg_name(const std::string& rMetric, double Min, double Max, double Fraction) {
-    const std::string m = rMetric.rfind("quality:", 0) == 0 ? rMetric.substr(8) : rMetric;
+    const std::string m = rMetric.starts_with("quality:") ? rMetric.substr(8) : rMetric;
     std::string s;
     if (!std::isnan(Min) && !std::isnan(Max))
         s = qg_g(Min) + " <= " + m + " <= " + qg_g(Max);
@@ -124,25 +124,25 @@ std::string qg_name(const std::string& rMetric, double Min, double Max, double F
 std::vector<QualityThreshold> parse_quality_thresholds(const std::string& rText) {
     // Strip `#` comments to the end of their line; a newline separates
     // clauses like `;` and `,` do, so a gate file is one clause per line.
-    std::string rSpec;
+    std::string r_spec;
     bool comment = false;
     for (const char ch : rText) {
         if (ch == '\n') {
             comment = false;
-            rSpec += ';';
+            r_spec += ';';
         } else if (ch == '#') {
             comment = true;
         } else if (!comment) {
-            rSpec += ch;
+            r_spec += ch;
         }
     }
     std::vector<QualityThreshold> out;
     std::size_t start = 0;
-    while (start <= rSpec.size()) {
-        std::size_t stop = rSpec.find_first_of(";,", start);
+    while (start <= r_spec.size()) {
+        std::size_t stop = r_spec.find_first_of(";,", start);
         if (stop == std::string::npos)
-            stop = rSpec.size();
-        const std::string clause = qg_trim(rSpec.substr(start, stop - start));
+            stop = r_spec.size();
+        const std::string clause = qg_trim(r_spec.substr(start, stop - start));
         start = stop + 1;
         if (clause.empty())
             continue;
@@ -279,7 +279,7 @@ std::string quality_gate_summary(const QualityGateResult& rResult) {
         s += std::string("  ") + (c.mPassed ? "pass" : "FAIL") + "  " + c.mName + ": " +
              std::to_string(c.mViolations) + " of " + std::to_string(c.mEvaluated) +
              " cells violate";
-        if ((c.mMetric.rfind("quality:", 0) == 0 || qg_is_fvm(c.mMetric)) && c.mWorstCell >= 0)
+        if ((c.mMetric.starts_with("quality:") || qg_is_fvm(c.mMetric)) && c.mWorstCell >= 0)
             s += ", worst " + qg_g(c.mWorst) + " at cell " + std::to_string(c.mWorstCell);
         s += "\n";
     }

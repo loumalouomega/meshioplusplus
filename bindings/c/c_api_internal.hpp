@@ -229,7 +229,7 @@ struct mio_mesh {
     mio_mesh() = default;
     mio_mesh(meshioplusplus::Mesh Mesh) : mMesh(std::move(Mesh)) {}  // NOLINT(*-explicit-*)
     mio_mesh(mio_mesh&&) = default;
-    mio_mesh& operator=(mio_mesh&& rOther) {
+    mio_mesh& operator=(mio_mesh&& rOther) noexcept {
         if (this != &rOther) {
             KeepForExports();
             mMesh = std::move(rOther.mMesh);
