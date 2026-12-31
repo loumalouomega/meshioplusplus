@@ -117,14 +117,18 @@ def _pump(read: Callable, cancel: Cancel) -> Iterator:
     streams: list = []
 
     def work():
+        # Whatever ends the thread, the loop below has to hear of it.
+        last = ("error", RuntimeError("Reading the answer broke off."))
         try:
             for item in read(streams.append):
                 if cancel:
                     return
                 items.put(("item", item))
-            items.put(("end", None))
-        except BaseException as exc:
-            items.put(("error", exc))
+            last = ("end", None)
+        except Exception as exc:
+            last = ("error", exc)
+        finally:
+            items.put(last)
 
     threading.Thread(target=work, name="chat-stream", daemon=True).start()
     while not cancel:
