@@ -19,7 +19,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [12. Provenance & datasets](#provenance-remote) | Remote datasets and provenance | [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md) |
 | [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
 | [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
-| [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
 
@@ -831,20 +830,8 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
-| Mesh generators | 23.15 | the native tetrahedra leave no flat cell in the Thingi10K sample that the surface does not force |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 
 Full format and standard bibliography lives in [Specification index](./roadmap_details/spec_index.md).
-
-## 23. Mesh generation {#mesh-generation}
-
-Full context, code anchors, and probes: [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md).
-
-### 23.15 Native tetrahedra: the flat cells still left **M** {#native-tetrahedra-limits}
-
-- **State today.** `tetrahedralize(backend="native")` meshes 207 of the 300 surfaces of the Thingi10K sample. Of the 93 it refuses, 63 cross themselves, 29 are not closed, manifold and oriented, and 518035 needs more than the 5 million tetrahedra the sample run allows (a higher `max_cells` meshes it); none is refused for a limit of the mesher. Flat tetrahedra (an angle under 1 degree) that the surface does not force are cleared, by turns of new points around them and cavities, by caps that take the triangles with no room behind them off the surface first, and for the last ones by moving the points around them together or meshing their surroundings anew: 107,475 became 35 on 204 models, 14 of them proved forced, and 197 models have none that is not. Of the tetrahedra with an angle under 5 degrees nearly four in five go as well. The hardest model, 135077, takes about 3 minutes on four threads. `split_surface=True` clears some of what is left by putting points on the surface. On the models TetGen meshes too the median time is 1.8 times TetGen's by the best of five runs and 1.7 times by their median ([numbers](./tetrahedralize_native_plan.md#since-then)).
-- **Steps.**
-  - **23.15.3** Clear the flat tetrahedra that are left with the surface held, or prove them forced: 21 on 7 of the 206 other models, one to six each, and 29 on 135077, which keeps 184 points on its surface too. Three kinds are left. In gaps 1.4 times as high as one good tetrahedron needs (72191, 6, and 131091, 2) what follows above it no longer fits. Edges with room for a fan, but a tight one (442385, 4), get no good mesh around that fan. Among needles (36086, 4; 96662 and 226772, 2 each) every whole mesh with another grading has about as many, so a proof that takes in more than one edge or triangle is the likelier way there. The one of 116292 is only missed. The 184 points have no place to move to before the tetrahedra around them change ([tried](./tetrahedralize_native_plan.md#tried-and-left-out)). **M**
-- **Done when.** The weekly sample still shows no refusal or time limit of the mesher's own, and a flat tetrahedron is left only where the surface forces it, with the median time on the models both mesh still at most twice that of TetGen. ([Details →](./roadmap_details/23_mesh_generation.md#native-tetrahedra-limits))

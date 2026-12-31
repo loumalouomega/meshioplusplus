@@ -157,6 +157,36 @@ The table above is as measured then. Clearing the flat tetrahedra (step 9), the 
     65281 is slower: step 9 used to clear all of its flat tetrahedra, and now leaves three for step 11 to take away. The saving has a price that this sample does not show. Twelve turned copies of 76581 end with 22 to 24 flat tetrahedra in all, against 19 before, for 300 s instead of 543, and six of 65281 with one instead of none. In thin shapes like these any small change moves the count by a few, even that of a setting that should not matter.
 - **On a busy machine** threads that share short loops wait for each other. With two other programs on the four processors 36086 took 78 s and 96074 62 s; loops too short to be worth a thread now run on one, and they take 22 and 20 s.
 
+## Known limits
+
+The mesher left the roadmap with these open (December 2026, [decision](./roadmap_details/non_goals.md)).
+
+**Flat tetrahedra that nothing proves forced.** The surface may force them; it is only not shown.
+
+| Model | Flat left | Why | What might settle it |
+| --- | ---: | --- | --- |
+| 135077 | 29 | 439 needles side by side around a hole | not known |
+| 72191 | 6 | a gap 1.4 times as high as one good tetrahedron needs | a proof over several triangles |
+| 442385 | 4 | narrow edges with room for a fan, but a tight one | a mesh around the fan that is no worse than what it saves |
+| 36086 | 4 | needles; none of 34 whole meshes had fewer | a proof |
+| 131091 | 2 | a gap, as in 72191 | a proof |
+| 96662 | 2 | needles; all of 48 whole meshes had two | a proof |
+| 226772 | 2 | needles; all of 25 whole meshes had two, one with caps one | a proof, or a better search |
+| 116292 | 1 | under a gap 8 times that height; only missed | a better search |
+
+**Points left on the surface.** 186559, 1504272 and 135077 keep 6, 198 and 184 (`boundary_subdivided`). On 135077 none of the 184 can move inside before the tetrahedra around it change.
+
+**Small angles.** 94,526 of 26.7 million tetrahedra of the sample have an angle under 5 degrees, and the surface provably forces 71 of them. The rest are not shown to be either forced or avoidable.
+
+**Speed.**
+
+- It is about 1.8 times as slow as TetGen at the median, measured before the last speed-up, and makes about three times as many tetrahedra.
+- Fans of several hundred needles take minutes. 135077 takes about 3 minutes on four threads, against the 300 seconds of the weekly run, so a much slower machine may not finish it.
+- 65281 became slower with the last speed-up (4.5 to 8.3 s), and turned copies of 76581 and 65281 end with a few more or a few fewer flat tetrahedra than before.
+- On a machine busy with other programs, OpenMP threads that wait by spinning slow each other down. With two other programs on the four processors 36086 and 96074 took 23 and 18 s on four threads, 9 and 4 s on two, and 7 and 3 s with the environment variable `OMP_WAIT_POLICY=passive` (7.8 and 2.6 s on an idle machine; one run of each).
+
+**Refusals of the sample.** 63 surfaces cross or touch themselves and 29 are not closed, manifold and oriented. 518035 needs more than the 5,000,000 tetrahedra the run allows. 57854 is among those refused for a reason that is not the mesher's: [`clean`](./clean.md) with `weld=True` also drops a triangle of area 2e-14, which leaves three open edges. As read, it meshes into 175 tetrahedra, one of them flat.
+
 ## What it does not do
 
 - Surfaces that cross or touch themselves are refused unless `resolve_intersections` is given, which meshes another surface.
