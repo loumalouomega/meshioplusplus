@@ -177,6 +177,8 @@ def _write(out, value, indent, level):
         out.append(format_number(value))
     elif isinstance(value, str):
         out.append(_string(value))
+    elif isinstance(value, dict):
+        _write(out, JsonObject(value.items()), indent, level)
     elif isinstance(value, JsonObject):
         if not value:
             out.append("{}")

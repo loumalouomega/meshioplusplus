@@ -2623,6 +2623,7 @@ def iges_read(
     angular_deflection: typing.SupportsFloat | typing.SupportsIndex = 0.5,
     heal: bool = False,
     sew_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    geometry: str = "auto",
 ) -> typing.Any: ...
 def interpolate(
     source: typing.Any,
@@ -3989,6 +3990,7 @@ def step_read(
     angular_deflection: typing.SupportsFloat | typing.SupportsIndex = 0.5,
     heal: bool = False,
     sew_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    geometry: str = "auto",
 ) -> typing.Any: ...
 def step_write(
     path: str,

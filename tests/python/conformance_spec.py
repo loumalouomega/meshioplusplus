@@ -2179,8 +2179,8 @@ ENGINE_EXEMPT = {
         "OpenCASCADE kernel, which only the core links."
     ),
     ("step", "read"): (
-        "Exempt, not a gap (roadmap non-goals: every format reads and writes): reading a CAD model needs the "
-        "OpenCASCADE kernel, which only the core links."
+        "Exempt, not a gap (roadmap non-goals: every format reads and writes): reading the B-rep of a CAD model needs the "
+        "OpenCASCADE kernel, which only the core links; the Python twin reads the triangles an AP242 file stores."
     ),
     ("openfoam", "write"): (
         "Exempt, not a gap (roadmap non-goals: every format reads and writes): the OpenFOAM case writer (polyMesh, "

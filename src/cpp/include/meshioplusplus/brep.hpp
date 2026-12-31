@@ -208,6 +208,21 @@ struct MESHIOPLUSPLUS_API BrepInfo {
     std::string mExtra;
 };
 
+/// Which geometry of a STEP file is read (`CadReadOptions::mGeometry`).
+enum class CadGeometry : std::int32_t {
+    /// The B-rep through the CAD kernel; the triangles an AP242 file stores when
+    /// it holds no B-rep, or the build has no kernel.
+    Auto = 0,
+    /// The B-rep, which needs a CAD kernel.
+    Brep = 1,
+    /// The stored triangles, which need none.
+    Tessellated = 2,
+};
+
+/// The geometry named `"auto"`, `"brep"` or `"tessellated"`.
+/// @throws std::invalid_argument on any other name.
+MESHIOPLUSPLUS_API CadGeometry cad_geometry_from_name(const std::string& rName);
+
 /// How a STEP or IGES B-rep is triangulated (`read_step`, `read_iges`).
 struct CadReadOptions {
     /// The chordal deflection, as a length; at most 0 takes 1e-3 of the
@@ -224,6 +239,8 @@ struct CadReadOptions {
     /// most 1e-3 of the diagonal) when `mHeal` is set; a positive value sews
     /// even without `mHeal`.
     double mSewTolerance = 0.0;
+    /// STEP only: the B-rep, or the triangles the file stores.
+    CadGeometry mGeometry = CadGeometry::Auto;
 };
 
 /// Whether this build reads STEP and IGES (it carries the OpenCASCADE backend,

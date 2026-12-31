@@ -3718,7 +3718,9 @@ module meshioplusplus
         real(c_double) :: deflection = 0.0_c_double
         real(c_double) :: angular_deflection = 0.5_c_double
         integer(c_int32_t) :: heal = 0
-        integer(c_int32_t) :: reserved32 = 0
+        !> STEP only: 0 automatic, 1 the B-rep, 2 the triangles the file stores.
+        !> The former `reserved32`; size unchanged.
+        integer(c_int32_t) :: geometry = 0
         real(c_double) :: sew_tolerance = 0.0_c_double
         integer(c_int64_t) :: reserved(4) = 0
     end type
@@ -22633,9 +22635,12 @@ contains
     !> A format without one reads as `m%read` and leaves `info` invalid.
     !> STEP and IGES take `deflection`, `angular_deflection` (radians), `heal`
     !> and `sew_tolerance` (see mio_cad_read_opts); the heal report is the
-    !> "heal" member of the MIO_BREP_FILE string.
+    !> "heal" member of the MIO_BREP_FILE string. STEP also takes `geometry`:
+    !> 'brep' (needs OpenCASCADE), 'tessellated' (the triangles an AP242 file
+    !> stores) or 'auto', the default.
     subroutine mesh_read_with_info(self, path, info, format, lenient, stat, errmsg, &
-                                   deflection, angular_deflection, heal, sew_tolerance)
+                                   deflection, angular_deflection, heal, sew_tolerance, &
+                                   geometry)
         class(mio_mesh), intent(inout) :: self
         character(*), intent(in) :: path
         class(mio_format_info), intent(inout) :: info
@@ -22646,6 +22651,7 @@ contains
         character(:), allocatable, intent(out), optional :: errmsg
         real(c_double), intent(in), optional :: deflection, angular_deflection, sew_tolerance
         logical, intent(in), optional :: heal
+        character(*), intent(in), optional :: geometry
         character(:), allocatable :: fmt
         type(mio_read_opts_t), target :: opts
         type(mio_cad_read_opts_t), target :: cad
@@ -22665,6 +22671,20 @@ contains
         if (present(sew_tolerance)) cad%sew_tolerance = sew_tolerance
         if (present(heal)) then
             if (heal) cad%heal = 1
+        end if
+        if (present(geometry)) then
+            select case (geometry)
+            case ('auto')
+                cad%geometry = 0
+            case ('brep')
+                cad%geometry = 1
+            case ('tessellated')
+                cad%geometry = 2
+            case default
+                call handle_failure('read_with_info', &
+                    "geometry must be 'auto', 'brep' or 'tessellated'", stat, errmsg)
+                return
+            end select
         end if
         h = c_mio_read_with_info2(c_str(path), c_str(fmt), c_loc(opts), c_loc(cad), ih)
         if (.not. c_associated(h)) then

@@ -45,6 +45,7 @@
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 #include "../detail/math_utils.hpp"
+#include "../detail/measure_pmi.hpp"
 
 namespace meshioplusplus {
 
@@ -162,6 +163,12 @@ std::vector<std::string> ms_names(const JsonValue& rObj, const char* pKey,
     return out;
 }
 
+/// An element or check of a callout: what cannot be measured is reported.
+bool ms_optional(const JsonValue& rObj) {
+    const JsonValue* v = ms_find(rObj, "optional");
+    return v && v->IsBool() && v->mBool;
+}
+
 // --- geometry -----------------------------------------------------------------
 
 double ms_point_line(const Vec3& rP, const Vec3& rA, const Vec3& rD) {
@@ -227,6 +234,8 @@ struct MsRun {
     MeasureElement Construct(const JsonValue& rSpec, const std::string& rName);
     MeasureCheck Dimension(const JsonValue& rSpec, std::size_t K);
     MeasureCheck Tolerance(const JsonValue& rSpec, std::size_t K);
+    double NominalOffset(const JsonValue& rSpec, const MeasureElement& rFeature, bool Position,
+                         const std::string& rWhere) const;
 };
 
 MeasureElement MsRun::Fit(const JsonValue& rSpec, const std::string& rName) {
@@ -306,6 +315,8 @@ MeasureElement MsRun::Fit(const JsonValue& rSpec, const std::string& rName) {
     for (const std::string& w : r.mWarnings)
         mWarnings.push_back(where + ": " + w);
     const Mesh& m = r.mMesh;
+    if (m.FieldData("fit:patch_type").Size() == 0)
+        ms_refuse(where + ": region '" + o.mRegion + "' has no surface cells");
     if (!patch)
         mask = detail::cell_region_mask(m, region.empty() ? out_region : region, ncells, kMsPrefix);
     const std::int64_t t = detail::read_int(m.FieldData("fit:patch_type"), 0);
@@ -509,11 +520,16 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
     const std::string where = "dimension '" + c.mName + "'";
     c.mType = ms_text(rSpec, "type", where);
     c.mOf = ms_names(rSpec, "between", where);
-    if (c.mOf.size() != 2)
-        ms_refuse(where + ": 'between' names two elements");
+    const bool size = c.mType == "diameter" || c.mType == "radius";
+    if (c.mOf.size() != (size ? 1 : 2))
+        ms_refuse(where + ": 'between' names " + (size ? "one element" : "two elements"));
     const MeasureElement& a = Get(c.mOf[0], where);
-    const MeasureElement& b = Get(c.mOf[1], where);
-    if (c.mType == "distance") {
+    const MeasureElement& b = Get(c.mOf.back(), where);
+    if (size) {
+        if (a.mKind != ElementKind::Cylinder && a.mKind != ElementKind::Sphere)
+            ms_refuse(where + ": '" + c.mType + "' takes a cylinder or a sphere");
+        c.mValue = c.mType == "radius" ? a.mRadius : 2.0 * a.mRadius;
+    } else if (c.mType == "distance") {
         const bool pa = ms_point_like(a), pb = ms_point_like(b);
         const bool la = ms_line_like(a), lb = ms_line_like(b);
         const bool qa = a.mKind == ElementKind::Plane, qb = b.mKind == ElementKind::Plane;
@@ -562,7 +578,7 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
             deg = 90.0 - deg;
         c.mValue = deg;
     } else {
-        ms_refuse(where + ": 'type' must be distance or angle");
+        ms_refuse(where + ": 'type' must be distance, angle, diameter or radius");
     }
     if (const JsonValue* n = ms_find(rSpec, "nominal")) {
         if (!n->IsNumber())
@@ -572,15 +588,60 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
         c.mDeviation = c.mValue - c.mNominal;
     }
     if (const JsonValue* t = ms_find(rSpec, "tolerance")) {
-        if (!t->IsNumber() || !(t->mNumber >= 0.0))
-            ms_refuse(where + ": 'tolerance' must be a number >= 0");
+        const bool pair = t->IsArray() && t->mItems.size() == 2 && t->mItems[0].IsNumber() &&
+                          t->mItems[1].IsNumber() && t->mItems[0].mNumber <= t->mItems[1].mNumber;
+        if (!pair && (!t->IsNumber() || !(t->mNumber >= 0.0)))
+            ms_refuse(where + ": 'tolerance' must be a number >= 0, or [lower, upper]");
         if (!c.mHasNominal)
             ms_refuse(where + ": a 'tolerance' needs a 'nominal'");
         c.mHasTolerance = true;
-        c.mTolerance = t->mNumber;
-        c.mPass = std::fabs(c.mDeviation) <= c.mTolerance;
+        c.mTolerance = pair ? t->mItems[1].mNumber : t->mNumber;
+        c.mLower = pair ? t->mItems[0].mNumber : -t->mNumber;
+        c.mPass = c.mDeviation >= c.mLower && c.mDeviation <= c.mTolerance;
     }
     return c;
+}
+
+/// How far @p rFeature lies from the `"nominal"` element: its axis or centre
+/// (@p Position), or its points from the nominal surface.
+double MsRun::NominalOffset(const JsonValue& rSpec, const MeasureElement& rFeature, bool Position,
+                            const std::string& rWhere) const {
+    const JsonValue* n = ms_find(rSpec, "nominal");
+    if (!n || !n->IsObject() || !ms_find(*n, "point"))
+        ms_refuse(rWhere + ": it needs a 'nominal' element (kind, point, dir, radius)");
+    const ElementKind kind = ms_kind_from(ms_text(*n, "kind", rWhere));
+    const Vec3 point = ms_vec3(*n->Find("point"), rWhere);
+    const JsonValue* d = ms_find(*n, "dir");
+    const Vec3 dir = d ? ms_unit(ms_vec3(*d, rWhere)) : Vec3{0.0, 0.0, 0.0};
+    const double radius = ms_number(*n, "radius", rWhere, 0.0);
+    const bool line =
+        kind == ElementKind::Line || kind == ElementKind::Cylinder || kind == ElementKind::Cone;
+    if ((line || kind == ElementKind::Plane) && !(detail::MathUtils::Norm(dir) > 0.0))
+        ms_refuse(rWhere + ": a nominal " + ms_kind_name(kind) + " needs a 'dir'");
+    auto off = [&](const Vec3& rP) {
+        const Vec3 v = detail::MathUtils::Sub(rP, point);
+        return kind == ElementKind::Plane ? std::fabs(detail::MathUtils::Dot(v, dir))
+               : line                     ? ms_point_line(rP, point, dir)
+                                          : detail::MathUtils::Norm(v);
+    };
+    if (Position && ms_line_like(rFeature) && line) {
+        const auto [e0, e1] = ms_axis_ends(rFeature);
+        return std::max(off(e0), off(e1));
+    }
+    if (Position && ms_point_like(rFeature))
+        return off(rFeature.mPoint);
+    const bool surface =
+        kind == ElementKind::Plane || kind == ElementKind::Cylinder || kind == ElementKind::Sphere;
+    if (!surface || rFeature.mKind != kind || rFeature.mPoints.empty())
+        ms_refuse(rWhere + ": a " + ms_kind_name(rFeature.mKind) +
+                  " cannot be compared with a nominal " + ms_kind_name(kind));
+    double worst = 0.0;
+    for (std::size_t i = 0; i + 2 < rFeature.mPoints.size(); i += 3)
+        worst = std::max(
+            worst,
+            std::fabs(off({rFeature.mPoints[i], rFeature.mPoints[i + 1], rFeature.mPoints[i + 2]}) -
+                      radius));
+    return worst;
 }
 
 MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
@@ -698,6 +759,8 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
                           ": 'concentricity' takes a centre (a sphere, a point or an axis)");
             c.mValue = 2.0 * dist(f.mPoint);
         }
+    } else if (t == "position" || t == "surface_profile") {
+        c.mValue = 2.0 * NominalOffset(rSpec, f, t == "position", where);
     } else {
         ms_refuse(where + ": unknown tolerance '" + t + "'");
     }
@@ -752,6 +815,8 @@ JsonValue ms_check_json(const MeasureCheck& rC) {
     o.Add("value", JsonValue::Number(rC.mValue));
     o.Add("nominal", rC.mHasNominal ? JsonValue::Number(rC.mNominal) : JsonValue::Null());
     o.Add("tolerance", rC.mHasTolerance ? JsonValue::Number(rC.mTolerance) : JsonValue::Null());
+    o.Add("lower",
+          rC.mHasNominal && rC.mHasTolerance ? JsonValue::Number(rC.mLower) : JsonValue::Null());
     o.Add("deviation", rC.mHasNominal ? JsonValue::Number(rC.mDeviation) : JsonValue::Null());
     o.Add("pass", JsonValue::Boolean(rC.mPass));
     return o;
@@ -784,10 +849,34 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
     }
     if (!spec.IsObject())
         ms_refuse("the spec is a JSON object (elements, dimensions, tolerances)");
-    MsRun run{rMesh, FitCriterion::LeastSquares, {}, {}, {}, {}};
+    // The callouts of a CAD file, written out as elements and checks.
+    detail::PmiPlan plan;
+    if (ms_find(spec, "pmi")) {
+        plan = detail::plan_pmi(rMesh, spec);
+        spec = std::move(plan.mSpec);
+    }
+    const Mesh& r_scan = plan.mMesh ? *plan.mMesh : rMesh;
+    MsRun run{r_scan, FitCriterion::LeastSquares, {}, {}, {}, {}};
     const std::string crit = ms_text(spec, "criterion", "the spec", "least_squares");
     run.mCriterion = fit_criterion_from_name(crit);
     MeasureResult result;
+    result.mSkipped = std::move(plan.mSkipped);
+    // Elements of callouts the scan does not show: the checks on them are
+    // reported as skipped.
+    std::map<std::string, std::string> unfitted;
+    auto shown = [&](const JsonValue& rCheck) {
+        if (!ms_optional(rCheck) || unfitted.empty())
+            return true;
+        std::vector<std::string> of = ms_names(rCheck, "between", "a check");
+        of.push_back(ms_text(rCheck, "feature", "a check"));
+        of.push_back(ms_text(rCheck, "datum", "a check"));
+        for (const std::string& r_name : of)
+            if (const auto it = unfitted.find(r_name); it != unfitted.end()) {
+                result.mSkipped.emplace_back(ms_text(rCheck, "name", "a check"), it->second);
+                return false;
+            }
+        return true;
+    };
     if (const JsonValue* els = ms_find(spec, "elements")) {
         if (!els->IsArray())
             ms_refuse("'elements' is a list");
@@ -798,7 +887,14 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
             if (run.mIndex.count(name))
                 ms_refuse("two elements are named '" + name + "'");
             MeasureElement e;
-            if (ms_find(r_e, "fit")) {
+            if (ms_find(r_e, "fit") && ms_optional(r_e)) {
+                try {
+                    e = run.Fit(r_e, name);
+                } catch (const std::invalid_argument& r_err) {
+                    unfitted.emplace(name, r_err.what());
+                    continue;
+                }
+            } else if (ms_find(r_e, "fit")) {
                 e = run.Fit(r_e, name);
             } else if (ms_find(r_e, "construct")) {
                 e = run.Construct(r_e, name);
@@ -819,13 +915,15 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
         if (!dims->IsArray())
             ms_refuse("'dimensions' is a list");
         for (std::size_t k = 0; k < dims->mItems.size(); ++k)
-            result.mDimensions.push_back(run.Dimension(dims->mItems[k], k));
+            if (shown(dims->mItems[k]))
+                result.mDimensions.push_back(run.Dimension(dims->mItems[k], k));
     }
     if (const JsonValue* tols = ms_find(spec, "tolerances")) {
         if (!tols->IsArray())
             ms_refuse("'tolerances' is a list");
         for (std::size_t k = 0; k < tols->mItems.size(); ++k)
-            result.mTolerances.push_back(run.Tolerance(tols->mItems[k], k));
+            if (shown(tols->mItems[k]))
+                result.mTolerances.push_back(run.Tolerance(tols->mItems[k], k));
     }
     for (const MeasureCheck& r_c : result.mDimensions)
         result.mNumFail += r_c.mPass ? 0 : 1;
@@ -833,7 +931,7 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
         result.mNumFail += r_c.mPass ? 0 : 1;
 
     result.mMesh = detail::clone_mesh(
-        rMesh, [](DataLocation, const std::string&, std::string&) { return true; });
+        r_scan, [](DataLocation, const std::string&, std::string&) { return true; });
     for (auto& [name, cells] : run.mRegions) {
         NDArray e = NDArray::Uninit(DType::Int64, {cells.size()});
         std::copy(cells.begin(), cells.end(), e.As<std::int64_t>());
@@ -857,6 +955,14 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
     for (const std::string& w : run.mWarnings)
         warns.Push(JsonValue::String(w));
     rep.Add("warnings", std::move(warns));
+    JsonValue skipped = JsonValue::Array();
+    for (const auto& [name, reason] : result.mSkipped) {
+        JsonValue o = JsonValue::Object();
+        o.Add("name", JsonValue::String(name));
+        o.Add("reason", JsonValue::String(reason));
+        skipped.Push(std::move(o));
+    }
+    rep.Add("skipped", std::move(skipped));
     result.mReportJson = detail::write_json(rep, 0);
     result.mElements = std::move(run.mElements);
     result.mWarnings = std::move(run.mWarnings);

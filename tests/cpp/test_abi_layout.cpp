@@ -358,7 +358,7 @@ MIO_ABI_LAYOUT(meshioplusplus::TikzWriteOptions, 328, 8);
 // ABI 42 (roadmap 8.3): the raw array of the XDMF and VTKHDF series writers.
 MIO_ABI_LAYOUT(meshioplusplus::SeriesNamedArray, 64, 8);
 // ABI 38 (roadmap 7.7.1): `mHeal` and `mSewTolerance` appended, 16 -> 32 bytes.
-MIO_ABI_LAYOUT(meshioplusplus::CadReadOptions, 32, 8);
+MIO_ABI_LAYOUT(meshioplusplus::CadReadOptions, 40, 8);
 // v18.0.0 (roadmap 4.7): the CAD kernel a provider registers. Two `std::string`s
 // and three `std::function`s, 32 bytes each with libstdc++. The add-on wheels
 // pin the base wheel's exact version, so this only has to hold within a release.

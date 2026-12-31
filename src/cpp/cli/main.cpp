@@ -46,6 +46,8 @@ const CliVerb kCliVerbs[] = {
      "                            --drop-ghosts removes a .pvtu/.pvd halo (vtkGhostType)\n"
      "                            --heal [--sew-tolerance T] heals a STEP/IGES shape\n"
      "                            (ShapeFix, then sewing) before it is read\n"
+     "                            --cad-geometry auto|brep|tessellated picks a STEP\n"
+     "                            file's B-rep or the triangles it stores (AP242)\n"
      "                            --appended writes a .vtu's arrays as raw binary in\n"
      "                            one <AppendedData> section (no base64)\n"
      "                            --share-faces stores a polyhedron face shared by two\n"

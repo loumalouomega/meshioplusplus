@@ -42,7 +42,7 @@ static mxArray *ofi_mesh_and_info(mio_mesh *mesh, mio_format_info *info, const c
 }
 
 /* read_with_info(path, format, lenient, deflection, angular_deflection, heal,
- *                sew_tolerance) */
+ *                sew_tolerance, geometry) */
 static mxArray *O_mio_read_with_info(const mxArray **a) {
     mio_read_opts opts;
     mio_read_opts_init(&opts);
@@ -53,6 +53,7 @@ static mxArray *O_mio_read_with_info(const mxArray **a) {
     cad.angular_deflection = mio_o_double(a[4], "angular_deflection");
     cad.heal = mio_o_bool(a[5], "heal");
     cad.sew_tolerance = mio_o_double(a[6], "sew_tolerance");
+    cad.geometry = (int32_t)mio_o_double(a[7], "geometry");
     mio_format_info *info = NULL;
     mio_mesh *m = mio_read_with_info2(mio_o_string(a[0], "path"), mio_o_opt_string(a[1]), &opts,
                                       &cad, &info);
@@ -1359,7 +1360,7 @@ static mxArray *O_mio_brep_info(const mxArray **a) {
 /* --- table --------------------------------------------------------------- */
 
 static const mio_o_entry kEntries[] = {
-    MIO_O_ENTRY(mio_read_with_info, 7),      MIO_O_ENTRY(mio_write_with_info, 4),
+    MIO_O_ENTRY(mio_read_with_info, 8),      MIO_O_ENTRY(mio_write_with_info, 4),
     MIO_O_ENTRY(mio_format_info_release, 1), MIO_O_ENTRY(mio_format_info_is_open, 1),
     MIO_O_ENTRY(mio_format_info_format, 1),  MIO_O_ENTRY(mio_gmsh_info, 1),
     MIO_O_ENTRY(mio_nurbs_info, 1),          MIO_O_ENTRY(mio_iga_refine, 7),

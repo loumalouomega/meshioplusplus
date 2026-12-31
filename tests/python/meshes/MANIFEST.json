@@ -7094,6 +7094,33 @@
    "source": "tests/python/meshes/radioss_th/column/README.md"
   },
   {
+   "path": "tests/python/meshes/step_ap242/plate_assembly.step",
+   "bytes": 32392,
+   "sha256": "291dee84d8046218c61552284921a3511f8f38c6bf3191f5f113146cc0314f6a",
+   "readme": "tests/python/meshes/step_ap242/README.md",
+   "producer": "OpenCASCADE 8.0 STEP writer",
+   "licence": "MIT",
+   "source": "tools/gen_step_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/step_ap242/plate_pmi.step",
+   "bytes": 34026,
+   "sha256": "208fcc44d58c005959b2574ba8e81f7c41d22b9388b4d24e449b1d1ba26fab62",
+   "readme": "tests/python/meshes/step_ap242/README.md",
+   "producer": "OpenCASCADE 8.0 STEP writer",
+   "licence": "MIT",
+   "source": "tools/gen_step_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/step_ap242/plate_shell.step",
+   "bytes": 12848,
+   "sha256": "a784d5576036ba651ef752da1c87a8a18e99d81ec8824eef6dbf7a300cd99876",
+   "readme": "tests/python/meshes/step_ap242/README.md",
+   "producer": "OpenCASCADE 8.0 STEP writer",
+   "licence": "MIT",
+   "source": "tools/gen_step_fixtures.py"
+  },
+  {
    "path": "tests/python/meshes/su2/mixgrid.su2",
    "bytes": 4871,
    "sha256": "762370a2dec30b52b989794f1f06146f0331cb1f91efdd6674a907549b38e0e4",

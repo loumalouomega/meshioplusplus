@@ -25,6 +25,7 @@ src/cpp/src/formats/ansysinp.cpp	log::warn	Ansys .cdb
 src/cpp/src/formats/ansysinp.cpp	log::warn	Ansys .cdb writer
 src/cpp/src/formats/ansysinp.cpp	log::warn	Ansys .cdb: nodal rotation angles are not kept
 src/cpp/src/formats/avsucd.cpp	log::warn	AVS-UCD can only write one cell-data array as the integer material id. Using
+src/cpp/src/formats/cad_read.cpp	log::warn	step: stored triangles are read as they are: healing is for a B-rep
 src/cpp/src/formats/cgns.cpp	log::warn	CGNS: BC '
 src/cpp/src/formats/cgns.cpp	log::warn	CGNS: BCDataSet array '
 src/cpp/src/formats/cgns.cpp	log::warn	CGNS: FlowSolution '

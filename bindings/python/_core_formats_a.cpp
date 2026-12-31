@@ -153,9 +153,12 @@ void bind_core_formats_a(py::module_& m) {
                 options.mFaces = meshioplusplus::StepFaces::Fitted;
             else if (faces == "facet")
                 options.mFaces = meshioplusplus::StepFaces::Facet;
+            else if (faces == "tessellated")
+                options.mFaces = meshioplusplus::StepFaces::Tessellated;
             else
                 throw py::value_error(
-                    "meshio++: step: faces must be 'auto', 'planar', 'fitted' or 'facet'");
+                    "meshio++: step: faces must be 'auto', 'planar', 'fitted', 'facet' or "
+                    "'tessellated'");
             options.mTolerance = tolerance;
             meshioplusplus_py::PyMeshRefs refs;
             core_nogil([&, mesh = meshioplusplus_py::py_to_mesh(pymesh, refs,
@@ -1150,18 +1153,20 @@ void bind_core_formats_a(py::module_& m) {
     }
 
     // STEP and IGES through the optional OpenCASCADE backend: the triangulated
-    // shape, its B-rep as `mesh.info["brep"]`. Unsupported (NotImplementedError)
+    // shape, its B-rep as `mesh.info["brep"]`; and the triangles a STEP file
+    // stores, which need none. Unsupported (NotImplementedError) for a B-rep
     // without the backend; there is no Python twin of a CAD kernel.
     for (const char* fmt : {"step", "iges"}) {
         const bool iges = std::string(fmt) == "iges";
         m.def((std::string(fmt) + "_read").c_str(),
               [iges](const std::string& path, double deflection, double angular, bool heal,
-                     double sew_tolerance) {
+                     double sew_tolerance, const std::string& geometry) {
                   meshioplusplus::CadReadOptions opts;
                   opts.mDeflection = deflection;
                   opts.mAngularDeflection = angular;
                   opts.mHeal = heal;
                   opts.mSewTolerance = sew_tolerance;
+                  opts.mGeometry = meshioplusplus::cad_geometry_from_name(geometry);
                   if (!std::isfinite(deflection) || !(angular > 0.0) || !std::isfinite(angular))
                       throw py::value_error(
                           "meshio++: the deflection must be finite and the "
@@ -1180,7 +1185,8 @@ void bind_core_formats_a(py::module_& m) {
                   })(path);
               },
               py::arg("path"), py::arg("deflection") = 0.0, py::arg("angular_deflection") = 0.5,
-              py::arg("heal") = false, py::arg("sew_tolerance") = 0.0);
+              py::arg("heal") = false, py::arg("sew_tolerance") = 0.0,
+              py::arg("geometry") = "auto");
     }
 
     m.def(

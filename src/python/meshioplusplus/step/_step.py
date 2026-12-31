@@ -199,8 +199,80 @@ def _length_unit_entities(ent, unit):
     )
 
 
-def _render(name, pts, rings, unit=None):
+_AP214 = (
+    "AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }",
+    "core data for automotive mechanical design processes",
+    "automotive_design",
+    2000,
+)
+_AP242 = (
+    "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 1 1 4 }",
+    "managed model based 3d engineering",
+    "ap242_managed_model_based_3d_engineering",
+    2014,
+)
+
+
+class _Entities(list):
+    """The lines of the data section; calling it adds an entity."""
+
+    def __call__(self, body):
+        self.append(f"#{len(self) + 1}={body};\n")
+        return len(self)
+
+
+def _triple(v):
+    return f"({_real(v[0])},{_real(v[1])},{_real(v[2])})"
+
+
+def _frame(ent, name, description, unit, ap242=False):
+    """The file round the geometry, as ``StepStream`` writes it: the header's text
+    and the ids of the product's shape, the context and the world placement."""
     from .. import _provenance
+
+    head = ["ISO-10303-21;\n/*\n"]
+    for line in _provenance.lines(_provenance.SlotTier.BLOCK):
+        head.append(line.replace("*/", "* /") + "\n")
+    head.append("*/\nHEADER;\n")
+    head.append(f"FILE_DESCRIPTION(('{description}'),'2;1');\n")
+    head.append(
+        f"FILE_NAME('{name}','1970-01-01T00:00:00',(''),(''),'meshio++','meshio++','');\n"
+    )
+    schema, context, protocol, year = _AP242 if ap242 else _AP214
+    head.append(f"FILE_SCHEMA(('{schema}'));\nENDSEC;\nDATA;\n")
+
+    app = ent(f"APPLICATION_CONTEXT('{context}')")
+    ent(
+        "APPLICATION_PROTOCOL_DEFINITION('international standard',"
+        f"'{protocol}',{year},#{app})"
+    )
+    pctx = ent(f"PRODUCT_CONTEXT('',#{app},'mechanical')")
+    pdctx = ent(f"PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')")
+    prod = ent(f"PRODUCT('{name}','{name}','',(#{pctx}))")
+    ent(f"PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{prod}))")
+    form = ent(f"PRODUCT_DEFINITION_FORMATION('','',#{prod})")
+    pdef = ent(f"PRODUCT_DEFINITION('design','',#{form},#{pdctx})")
+    pshape = ent(f"PRODUCT_DEFINITION_SHAPE('','',#{pdef})")
+    len_unit = _length_unit_entities(ent, unit)
+    ang_unit = ent("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))")
+    sol_unit = ent("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())")
+    unc = ent(
+        f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#{len_unit},"
+        "'distance_accuracy_value','confusion accuracy')"
+    )
+    gctx = ent(
+        f"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))"
+        f"GLOBAL_UNIT_ASSIGNED_CONTEXT((#{len_unit},#{ang_unit},#{sol_unit}))"
+        "REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"
+    )
+    o_pt = ent("CARTESIAN_POINT('',(0.,0.,0.))")
+    o_z = ent("DIRECTION('',(0.,0.,1.))")
+    o_x = ent("DIRECTION('',(1.,0.,0.))")
+    origin = ent(f"AXIS2_PLACEMENT_3D('',#{o_pt},#{o_z},#{o_x})")
+    return "".join(head), pshape, gctx, origin
+
+
+def _render(name, pts, rings, unit=None):
     from .._common import warn
 
     piece_of, npieces = _pieces(rings)
@@ -231,59 +303,9 @@ def _render(name, pts, rings, unit=None):
     used = sorted({v for r in rings for v in r})
     used_index = {v: i for i, v in enumerate(used)}
 
-    out = []
-    counter = [0]
-
-    def ent(body):
-        counter[0] += 1
-        out.append(f"#{counter[0]}={body};\n")
-        return counter[0]
-
-    def triple(v):
-        return f"({_real(v[0])},{_real(v[1])},{_real(v[2])})"
-
-    head = ["ISO-10303-21;\n/*\n"]
-    for line in _provenance.lines(_provenance.SlotTier.BLOCK):
-        head.append(line.replace("*/", "* /") + "\n")
-    head.append("*/\nHEADER;\n")
-    head.append("FILE_DESCRIPTION(('meshio++ faceted B-rep'),'2;1');\n")
-    head.append(
-        f"FILE_NAME('{name}','1970-01-01T00:00:00',(''),(''),'meshio++','meshio++','');\n"
-    )
-    head.append(
-        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n"
-    )
-
-    app = ent(
-        "APPLICATION_CONTEXT('core data for automotive mechanical design processes')"
-    )
-    ent(
-        "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',"
-        f"2000,#{app})"
-    )
-    pctx = ent(f"PRODUCT_CONTEXT('',#{app},'mechanical')")
-    pdctx = ent(f"PRODUCT_DEFINITION_CONTEXT('part definition',#{app},'design')")
-    prod = ent(f"PRODUCT('{name}','{name}','',(#{pctx}))")
-    ent(f"PRODUCT_RELATED_PRODUCT_CATEGORY('part',$,(#{prod}))")
-    form = ent(f"PRODUCT_DEFINITION_FORMATION('','',#{prod})")
-    pdef = ent(f"PRODUCT_DEFINITION('design','',#{form},#{pdctx})")
-    pshape = ent(f"PRODUCT_DEFINITION_SHAPE('','',#{pdef})")
-    len_unit = _length_unit_entities(ent, unit)
-    ang_unit = ent("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))")
-    sol_unit = ent("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())")
-    unc = ent(
-        f"UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-07),#{len_unit},"
-        "'distance_accuracy_value','confusion accuracy')"
-    )
-    gctx = ent(
-        f"(GEOMETRIC_REPRESENTATION_CONTEXT(3)GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{unc}))"
-        f"GLOBAL_UNIT_ASSIGNED_CONTEXT((#{len_unit},#{ang_unit},#{sol_unit}))"
-        "REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'))"
-    )
-    o_pt = ent("CARTESIAN_POINT('',(0.,0.,0.))")
-    o_z = ent("DIRECTION('',(0.,0.,1.))")
-    o_x = ent("DIRECTION('',(1.,0.,0.))")
-    origin = ent(f"AXIS2_PLACEMENT_3D('',#{o_pt},#{o_z},#{o_x})")
+    ent = _Entities()
+    triple = _triple
+    head, pshape, gctx, origin = _frame(ent, name, "meshio++ faceted B-rep", unit)
 
     point_id, vertex_id = [], []
     for v in used:
@@ -344,17 +366,20 @@ def _render(name, pts, rings, unit=None):
         solids += f",#{solid}"
     rep = ent(f"ADVANCED_BREP_SHAPE_REPRESENTATION('',(#{origin}{solids}),#{gctx})")
     ent(f"SHAPE_DEFINITION_REPRESENTATION(#{pshape},#{rep})")
-    out.append("ENDSEC;\nEND-ISO-10303-21;\n")
-    return "".join(head) + "".join(out)
+    return head + "".join(ent) + "ENDSEC;\nEND-ISO-10303-21;\n"
 
 
 def write(filename, mesh):
     """Write a closed surface (or a volume mesh's skin) as a STEP faceted solid."""
     xyz, pts, rings = _facets(mesh)
     _check_closed(xyz, rings)
+    _save(filename, lambda name: _render(name, pts, rings, length_unit(mesh)))
+
+
+def _save(filename, render):
     buffer = is_buffer(filename, "w")
     name = _string(_basename(getattr(filename, "name", "") if buffer else filename))
-    text = _render(name, pts, rings, length_unit(mesh)).encode("ascii")
+    text = render(name).encode("ascii")
     if buffer:
         try:
             filename.write(text)

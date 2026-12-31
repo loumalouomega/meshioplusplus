@@ -552,13 +552,15 @@ def _cache_invalidate(path=None):
             _CACHE_BYTES[0] -= _CACHE.pop(key)[1]
 
 
-def _heal_kwargs(heal, sew_tolerance):
-    """The STEP/IGES healing options for `_load`, only when asked for."""
+def _heal_kwargs(heal, sew_tolerance, cad_geometry="auto"):
+    """The STEP/IGES read options for `_load`, only when asked for."""
     out = {}
     if heal:
         out["heal"] = True
     if sew_tolerance:
         out["sew_tolerance"] = float(sew_tolerance)
+    if cad_geometry != "auto":
+        out["cad_geometry"] = str(cad_geometry)
     return out
 
 
@@ -618,7 +620,8 @@ def _load(input_path, input_format=None, *, readonly=False, **read_kwargs):
                 return _hand_out(hit[0], readonly)
     heal = bool(read_kwargs.pop("heal", False))
     sew_tolerance = float(read_kwargs.pop("sew_tolerance", 0.0) or 0.0)
-    if heal or sew_tolerance > 0.0:
+    cad_geometry = read_kwargs.pop("cad_geometry", "auto")
+    if heal or sew_tolerance > 0.0 or cad_geometry != "auto":
         # STEP and IGES healing (roadmap 7.7.1) goes through the CAD reader.
         from ..step import _read_healed
 
@@ -633,10 +636,10 @@ def _load(input_path, input_format=None, *, readonly=False, **read_kwargs):
         chosen += sorted(k for k in read_kwargs if k not in defaults)
         if chosen:
             raise ValueError(
-                "meshio++: heal/sew_tolerance cannot be combined with "
+                "meshio++: heal/sew_tolerance/cad_geometry cannot be combined with "
                 f"{', '.join(chosen)}"
             )
-        mesh = _read_healed(resolved, input_format, heal, sew_tolerance)
+        mesh = _read_healed(resolved, input_format, heal, sew_tolerance, cad_geometry)
     else:
         mesh = read(resolved, file_format=input_format, **read_kwargs)
     if key is not None:
@@ -1627,6 +1630,7 @@ def tool_convert(
     heal=False,
     sew_tolerance=0.0,
     share_faces=False,
+    cad_geometry="auto",
 ):
     """Convert between mesh formats, optionally selecting variant/compression.
 
@@ -1652,7 +1656,9 @@ def tool_convert(
 
     ``heal`` (STEP and IGES) heals the shape before it is read
     (``ShapeFix_Shape``, then sewing at ``sew_tolerance``, at most 0 automatic;
-    a positive ``sew_tolerance`` sews without ``heal``).
+    a positive ``sew_tolerance`` sews without ``heal``). ``cad_geometry`` (STEP)
+    is ``"brep"``, ``"tessellated"`` (the triangles an AP242 file stores, which
+    need no CAD kernel) or ``"auto"``.
 
     ``share_faces`` (VTU and VTKHDF output) stores a polyhedron face shared by
     two cells once."""
@@ -1691,7 +1697,7 @@ def tool_convert(
             time_step=time_step,
             piece=piece,
             ghosts=ghosts,
-            **_heal_kwargs(heal, sew_tolerance),
+            **_heal_kwargs(heal, sew_tolerance, cad_geometry),
         )
     out_fmt = output_format
     if out_fmt is None:

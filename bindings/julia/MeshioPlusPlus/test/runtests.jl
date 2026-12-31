@@ -1897,6 +1897,30 @@ end
     end
 end
 
+@testset "STEP stored triangles" begin
+    mktempdir() do dir
+        path = joinpath(dir, "face.step")
+        write(path, join([
+            "ISO-10303-21;",
+            "HEADER;",
+            "ENDSEC;",
+            "DATA;",
+            "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));",
+            "#2=TRIANGULATED_FACE('',#1,3,(),\$,(),((1,2,3)));",
+            "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),\$);",
+            "ENDSEC;",
+            "END-ISO-10303-21;",
+        ], "\n"))
+        for geometry in ("auto", "tessellated")
+            mesh, info = read_with_info(path; geometry=geometry)
+            @test num_points(mesh) == 3
+            close(mesh)
+            info === nothing || close(info)
+        end
+        @test_throws Exception read_with_info(path; geometry="mesh")
+    end
+end
+
 # MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES: tests/python/meshes/exodus_vtk/Assembly-Example.g.
 @testset "Exodus side channel" begin
     format_writable("exodus") && mktempdir() do dir

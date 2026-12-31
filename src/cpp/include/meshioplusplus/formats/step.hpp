@@ -75,6 +75,11 @@
  *  - `Auto` (the default): `Fitted` when the mesh carries `segment:patch` and
  *    the `fit:patch_*` table, else `Planar`.
  *
+ *  - `Tessellated`: no B-rep but the triangles, as AP242 `TRIANGULATED_FACE`s
+ *    over one `COORDINATES_LIST` per edge-connected piece: a `TESSELLATED_SOLID`
+ *    when the piece is closed, else a `TESSELLATED_SHELL`. A piece has one face
+ *    per `cad:index` (else per `segment:patch`, else one).
+ *
  * No CAD kernel is involved: see `detail/step_brep.hpp` for how the faces,
  * edges and loops are built, and `fit_cad` for the OpenCASCADE route.
  */
@@ -101,6 +106,9 @@ enum class StepFaces : std::int32_t {
     Fitted = 2,
     /// One planar face per facet.
     Facet = 3,
+    /// The triangles themselves, as AP242 tessellated solids and shells: an
+    /// open surface is written too, and `read_step` needs no CAD kernel for it.
+    Tessellated = 4,
 };
 
 /// Options of `write_step` (since v17.9.0).

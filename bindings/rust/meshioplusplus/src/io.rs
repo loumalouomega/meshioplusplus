@@ -141,14 +141,16 @@ pub fn read(path: impl AsRef<Path>, format: Option<&str>) -> Result<Mesh> {
 }
 
 /// Read a mesh from `path` with explicit [`ReadOptions`].
-pub fn read_ex(
-    path: impl AsRef<Path>,
-    format: Option<&str>,
-    opts: &ReadOptions,
-) -> Result<Mesh> {
+pub fn read_ex(path: impl AsRef<Path>, format: Option<&str>, opts: &ReadOptions) -> Result<Mesh> {
     let cpath = path_to_cstring(path)?;
     let cfmt = opt_cstring(format)?;
-    unsafe { Mesh::from_raw(sys::mio_read_ex(cpath.as_ptr(), opt_ptr(&cfmt), opts.as_raw())) }
+    unsafe {
+        Mesh::from_raw(sys::mio_read_ex(
+            cpath.as_ptr(),
+            opt_ptr(&cfmt),
+            opts.as_raw(),
+        ))
+    }
 }
 
 /// Write `mesh` to `path`, inferring the format from the extension when `format` is `None`.
@@ -296,7 +298,8 @@ impl FormatInfo {
         }
         for i in 0..count(EXODUS_QA_RECORDS)? {
             let part = |field| text(EXODUS_QA_RECORDS, i, field);
-            out.qa_records.push([part(0)?, part(1)?, part(2)?, part(3)?]);
+            out.qa_records
+                .push([part(0)?, part(1)?, part(2)?, part(3)?]);
         }
         for i in 0..count(EXODUS_ASSEMBLIES)? {
             out.assemblies.push(ExodusAssembly {
@@ -339,6 +342,76 @@ pub fn read_with_info(
     Ok((mesh, info))
 }
 
+/// Which geometry of a STEP file [`read_cad`] takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CadGeometry {
+    /// The B-rep when the file holds one and the build has OpenCASCADE, else the
+    /// triangles the file stores.
+    #[default]
+    Auto,
+    /// The B-rep, which needs OpenCASCADE.
+    Brep,
+    /// The triangles an AP242 file stores, which need no CAD kernel.
+    Tessellated,
+}
+
+/// How [`read_cad`] reads a STEP or IGES file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CadReadOptions {
+    /// The chordal deflection, a length; at most 0 is automatic.
+    pub deflection: f64,
+    /// The angular deflection, in radians.
+    pub angular_deflection: f64,
+    /// Heal the shape before it is extracted.
+    pub heal: bool,
+    /// The sewing tolerance, a length; 0 is automatic when healing, and a
+    /// positive value sews without `heal`.
+    pub sew_tolerance: f64,
+    /// STEP only: the B-rep, or the triangles the file stores.
+    pub geometry: CadGeometry,
+}
+
+impl Default for CadReadOptions {
+    fn default() -> Self {
+        Self {
+            deflection: 0.0,
+            angular_deflection: 0.5,
+            heal: false,
+            sew_tolerance: 0.0,
+            geometry: CadGeometry::Auto,
+        }
+    }
+}
+
+/// [`read_with_info`] with the STEP and IGES read options.
+pub fn read_cad(
+    path: impl AsRef<Path>,
+    format: Option<&str>,
+    cad: &CadReadOptions,
+) -> Result<(Mesh, Option<FormatInfo>)> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    let mut info_ptr: *mut sys::mio_format_info = std::ptr::null_mut();
+    let mesh = unsafe {
+        let mut raw: sys::mio_cad_read_opts = std::mem::zeroed();
+        sys::mio_cad_read_opts_init(&mut raw);
+        raw.deflection = cad.deflection;
+        raw.angular_deflection = cad.angular_deflection;
+        raw.heal = i32::from(cad.heal);
+        raw.sew_tolerance = cad.sew_tolerance;
+        raw.geometry = cad.geometry as i32;
+        Mesh::from_raw(sys::mio_read_with_info2(
+            cpath.as_ptr(),
+            opt_ptr(&cfmt),
+            std::ptr::null(),
+            &raw,
+            &mut info_ptr,
+        ))?
+    };
+    let info = NonNull::new(info_ptr).map(|ptr| FormatInfo { ptr });
+    Ok((mesh, info))
+}
+
 /// Write a mesh together with its [`FormatInfo`] side channel.
 pub fn write_with_info(
     path: impl AsRef<Path>,
@@ -372,9 +445,8 @@ impl ReadMetadata {
     pub fn open(path: impl AsRef<Path>, format: Option<&str>) -> Result<Self> {
         let cpath = path_to_cstring(path)?;
         let cfmt = opt_cstring(format)?;
-        let ptr = check_ptr(unsafe {
-            sys::mio_read_metadata_create(cpath.as_ptr(), opt_ptr(&cfmt))
-        })?;
+        let ptr =
+            check_ptr(unsafe { sys::mio_read_metadata_create(cpath.as_ptr(), opt_ptr(&cfmt)) })?;
         Ok(Self { ptr })
     }
 
@@ -395,9 +467,7 @@ impl ReadMetadata {
     }
 
     pub fn time_values(&self) -> Result<Vec<f64>> {
-        let n = check_nonneg(unsafe {
-            sys::mio_read_metadata_num_time_values(self.ptr.as_ptr())
-        })?;
+        let n = check_nonneg(unsafe { sys::mio_read_metadata_num_time_values(self.ptr.as_ptr()) })?;
         let mut out = vec![0.0f64; n];
         if n > 0 {
             check_nonneg(unsafe {

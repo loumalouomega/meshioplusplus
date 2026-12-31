@@ -151,6 +151,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "tests/python/meshes/3mf_consortium/README.md",
         "third_party": True,
     },
+    "tests/python/meshes/step_ap242": {
+        "producer": "OpenCASCADE 8.0 STEP writer",
+        "licence": "MIT",
+        "source": "tools/gen_step_fixtures.py",
+        "third_party": False,
+    },
     "tests/python/meshes/plot3d_vtk": {
         "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
         "licence": "BSD-3-Clause",

@@ -59,7 +59,9 @@ void occt_check_read_options(const char* pFmt, const CadReadOptions& rOptions) {
                                     ": the sewing tolerance must be finite and at least 0");
 }
 
-Mesh occt_finalize_shape(TopoDS_Shape Shape, BrepInfo& rInfo, const CadReadOptions& rOptions) {
+/// @p pFaces: the STEP faces of the shape as read, or null.
+Mesh occt_finalize_shape(TopoDS_Shape Shape, BrepInfo& rInfo, const CadReadOptions& rOptions,
+                         const detail::OcctStepFaces* pFaces = nullptr) {
     const bool heal = rOptions.mHeal || rOptions.mSewTolerance > 0.0;
     detail::OcctHealReport report;
     if (heal)
@@ -77,6 +79,8 @@ Mesh occt_finalize_shape(TopoDS_Shape Shape, BrepInfo& rInfo, const CadReadOptio
     }
     Mesh mesh = detail::occt_tessellate(nurbs.mShape, nurbs.mInfo, rOptions.mDeflection,
                                         rOptions.mAngularDeflection);
+    if (pFaces)
+        detail::occt_add_step_faces(Shape, nurbs.mShape, *pFaces, mesh);
     rInfo = std::move(nurbs.mInfo);
     return mesh;
 }
@@ -88,8 +92,11 @@ Mesh occt_read_shape(const std::string& rPath, bool Iges, BrepInfo& rInfo,
     detail::LibraryLock lock;
     detail::OcctQuiet quiet;
     try {
-        TopoDS_Shape shape = detail::occt_read_cad_file(rPath, Iges, fmt);
-        return occt_finalize_shape(std::move(shape), rInfo, rOptions);
+        // Healing replaces faces: only an untouched one is still the file's, by
+        // its TShape.
+        detail::OcctStepFaces faces;
+        TopoDS_Shape shape = detail::occt_read_cad_file(rPath, Iges, fmt, Iges ? nullptr : &faces);
+        return occt_finalize_shape(std::move(shape), rInfo, rOptions, Iges ? nullptr : &faces);
     } catch (const Standard_Failure& rErr) {
         // Never OpenCASCADE's own exception, which is no std::exception.
         throw ReadError(std::string("meshio++: ") + fmt + ": OpenCASCADE failed converting '" +

@@ -7359,6 +7359,12 @@ TEST(CApi, StepReadOptionsHealAndValidate) {
     EXPECT_EQ(defaults.angular_deflection, 0.5);
     EXPECT_EQ(defaults.heal, 0);
     EXPECT_EQ(defaults.sew_tolerance, 0.0);
+    EXPECT_EQ(defaults.geometry, MIO_CAD_GEOMETRY_AUTO);
+    mio_cad_read_opts wrong = defaults;
+    wrong.geometry = static_cast<mio_cad_geometry>(7);
+    mio_format_info* none = nullptr;
+    EXPECT_EQ(mio_read_with_info2("part.step", nullptr, nullptr, &wrong, &none), nullptr);
+    EXPECT_NE(std::string(mio_last_error()).find("geometry"), std::string::npos);
     if (!mio_has_occt())
         return;
     mio_mesh* m = capi_cube_surface();

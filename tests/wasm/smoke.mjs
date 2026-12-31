@@ -2975,11 +2975,30 @@ step('availableFormats reports what this build can read and write', () => {
     // Emscripten build never links: compiled out, like KaHIP.
     for (const fmt of ['vtx', 'szplt'])
         assert.ok(!readers.includes(fmt) && !writers.includes(fmt), `unexpected format: ${fmt}`);
-    // STEP is written as a faceted solid by every build; STEP and IGES are
-    // read only where OpenCASCADE is linked, the full artifact (roadmap 6.2.1).
+    // STEP goes both ways in every build (a B-rep is read by the full one); IGES
+    // is read only where OpenCASCADE is linked, the full artifact (roadmap 6.2.1).
     assert.ok(writers.includes('step') && !writers.includes('iges'));
-    for (const fmt of ['step', 'iges'])
-        assert.equal(readers.includes(fmt), full, `${fmt} reader in the ${full ? 'full' : 'lean'} build`);
+    assert.ok(readers.includes('step'));
+    assert.equal(readers.includes('iges'), full, `iges reader in the ${full ? 'full' : 'lean'} build`);
+});
+
+step('STEP: the triangles a file stores need no CAD kernel', () => {
+    m.FS.writeFile('/face.step', [
+        "ISO-10303-21;",
+        "HEADER;",
+        "ENDSEC;",
+        "DATA;",
+        "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));",
+        "#2=TRIANGULATED_FACE('',#1,3,(),$,(),((1,2,3)));",
+        "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),$);",
+        "ENDSEC;",
+        "END-ISO-10303-21;",
+    ].join('\n'));
+    for (const geometry of ['auto', 'tessellated']) {
+        const mesh = m.readMeshSelective('/face.step', { cadRead: { geometry } });
+        assert.equal(mesh.points.length, 9);
+    }
+    assert.throws(() => m.readMeshSelective('/face.step', { cadRead: { geometry: 'mesh' } }), /tessellated/);
 });
 
 step('MMG: the full artifact remeshes, the lean one names it (roadmap 3.1.8)', () => {

@@ -70,7 +70,8 @@ std::string step_string(const std::string& rText) {
     return out;
 }
 
-StepStream::StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit)
+StepStream::StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit,
+                       StepSchema Schema)
     : mPath(rPath) {
     const std::string name = step_string(ss_basename(rPath));
     mOut += "ISO-10303-21;\n/*\n";
@@ -82,11 +83,19 @@ StepStream::StepStream(const std::string& rPath, const std::string& rDescription
     mOut += "*/\nHEADER;\n";
     mOut += "FILE_DESCRIPTION(('" + step_string(rDescription) + "'),'2;1');\n";
     mOut += "FILE_NAME('" + name + "','1970-01-01T00:00:00',(''),(''),'meshio++','meshio++','');\n";
-    mOut += "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n";
+    const bool ap242 = Schema == StepSchema::Ap242;
+    mOut += ap242
+                ? "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF "
+                  "{ 1 0 10303 442 1 1 4 }'));\nENDSEC;\nDATA;\n"
+                : "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n";
 
     const std::int64_t app =
-        Ent("APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
-    Ent("APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000," +
+        Ent(ap242 ? "APPLICATION_CONTEXT('managed model based 3d engineering')"
+                  : "APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
+    Ent((ap242 ? "APPLICATION_PROTOCOL_DEFINITION('international standard',"
+                 "'ap242_managed_model_based_3d_engineering',2014,"
+               : "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',"
+                 "2000,") +
         Ref(app) + ")");
     const std::int64_t pctx = Ent("PRODUCT_CONTEXT(''," + Ref(app) + ",'mechanical')");
     const std::int64_t pdctx =
@@ -196,6 +205,19 @@ void StepStream::FinishMixed(const std::vector<std::int64_t>& rSolids,
             Ent("SHAPE_REPRESENTATION_RELATIONSHIP('',''," + Ref(rep) + "," + Ref(main) + ")");
         }
     }
+    Write();
+}
+
+void StepStream::FinishTessellated(const std::vector<std::int64_t>& rItems) {
+    const std::int64_t main =
+        Ent("SHAPE_REPRESENTATION('',(" + Ref(mOrigin) + ")," + Ref(mContext) + ")");
+    Ent("SHAPE_DEFINITION_REPRESENTATION(" + Ref(mShape) + "," + Ref(main) + ")");
+    std::string items;
+    for (const std::int64_t i : rItems)
+        items += (items.empty() ? "" : ",") + Ref(i);
+    const std::int64_t rep =
+        Ent("TESSELLATED_SHAPE_REPRESENTATION('',(" + items + ")," + Ref(mContext) + ")");
+    Ent("SHAPE_REPRESENTATION_RELATIONSHIP('',''," + Ref(rep) + "," + Ref(main) + ")");
     Write();
 }
 

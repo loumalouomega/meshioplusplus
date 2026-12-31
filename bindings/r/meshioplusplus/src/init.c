@@ -354,7 +354,7 @@ extern SEXP R_mio_pipeline_run_json(SEXP);
 extern SEXP R_mio_pipeline_has_json(void);
 
 /* format_info.c */
-extern SEXP R_mio_read_with_info(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_read_with_info(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_with_info(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_format_info_release(SEXP);
 extern SEXP R_mio_format_info_is_open(SEXP);
@@ -687,7 +687,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_sequence_pipeline_run_json, 1),
                                               CALLDEF(R_mio_pipeline_run_json, 1),
                                               CALLDEF(R_mio_pipeline_has_json, 0),
-                                              CALLDEF(R_mio_read_with_info, 7),
+                                              CALLDEF(R_mio_read_with_info, 8),
                                               CALLDEF(R_mio_write_with_info, 4),
                                               CALLDEF(R_mio_format_info_release, 1),
                                               CALLDEF(R_mio_format_info_is_open, 1),

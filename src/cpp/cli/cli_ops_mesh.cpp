@@ -433,6 +433,8 @@ int cmd_measure(const std::vector<std::string>& rArgs) {
                 std::cout << (c.mPass ? "  PASS" : "  FAIL");
             std::cout << "\n";
         }
+    for (const auto& [name, reason] : r.mSkipped)
+        std::cout << "skipped: " << name << ": " << reason << "\n";
     for (const std::string& w : r.mWarnings)
         std::cout << "warning: " << w << "\n";
     return r.mNumFail > 0 ? 1 : 0;

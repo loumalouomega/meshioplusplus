@@ -6147,6 +6147,21 @@ struct MESHIOPLUSPLUS_API BrepInfo {
     std::string mExtra;
 };
 
+/// Which geometry of a STEP file is read (`CadReadOptions::mGeometry`).
+enum class CadGeometry : std::int32_t {
+    /// The B-rep through the CAD kernel; the triangles an AP242 file stores when
+    /// it holds no B-rep, or the build has no kernel.
+    Auto = 0,
+    /// The B-rep, which needs a CAD kernel.
+    Brep = 1,
+    /// The stored triangles, which need none.
+    Tessellated = 2,
+};
+
+/// The geometry named `"auto"`, `"brep"` or `"tessellated"`.
+/// @throws std::invalid_argument on any other name.
+MESHIOPLUSPLUS_API CadGeometry cad_geometry_from_name(const std::string& rName);
+
 /// How a STEP or IGES B-rep is triangulated (`read_step`, `read_iges`).
 struct CadReadOptions {
     /// The chordal deflection, as a length; at most 0 takes 1e-3 of the
@@ -6163,6 +6178,8 @@ struct CadReadOptions {
     /// most 1e-3 of the diagonal) when `mHeal` is set; a positive value sews
     /// even without `mHeal`.
     double mSewTolerance = 0.0;
+    /// STEP only: the B-rep, or the triangles the file stores.
+    CadGeometry mGeometry = CadGeometry::Auto;
 };
 
 /// Whether this build reads STEP and IGES (it carries the OpenCASCADE backend,
@@ -25323,6 +25340,11 @@ private:
  *  - `Auto` (the default): `Fitted` when the mesh carries `segment:patch` and
  *    the `fit:patch_*` table, else `Planar`.
  *
+ *  - `Tessellated`: no B-rep but the triangles, as AP242 `TRIANGULATED_FACE`s
+ *    over one `COORDINATES_LIST` per edge-connected piece: a `TESSELLATED_SOLID`
+ *    when the piece is closed, else a `TESSELLATED_SHELL`. A piece has one face
+ *    per `cad:index` (else per `segment:patch`, else one).
+ *
  * No CAD kernel is involved: see `detail/step_brep.hpp` for how the faces,
  * edges and loops are built, and `fit_cad` for the OpenCASCADE route.
  */
@@ -25346,6 +25368,9 @@ enum class StepFaces : std::int32_t {
     Fitted = 2,
     /// One planar face per facet.
     Facet = 3,
+    /// The triangles themselves, as AP242 tessellated solids and shells: an
+    /// open surface is written too, and `read_step` needs no CAD kernel for it.
+    Tessellated = 4,
 };
 
 /// Options of `write_step` (since v17.9.0).
@@ -38852,12 +38877,15 @@ MESHIOPLUSPLUS_API MassPropertiesReport mass_properties(const Mesh& rMesh,
  *    literal `"point"`. A constructed element records its construction, so a
  *    run re-evaluates the whole spec in order and a refit propagates;
  *  - **dimensions**: `"distance"` and `"angle"` between two elements, with an
- *    optional `"nominal"` and `"tolerance"` (PASS when within);
+ *    optional `"nominal"` and `"tolerance"` (PASS when within; a number, or
+ *    `[lower, upper]`), and `"diameter"` and `"radius"` of one;
  *  - **tolerances**: form (`"flatness"`, `"cylindricity"`, `"sphericity"`,
  *    `"circularity"`), orientation (`"parallelism"`, `"perpendicularity"`,
  *    `"angularity"` at a `"basic_angle"`) and location (`"coaxiality"`,
- *    `"concentricity"`) of a `"feature"` against a `"datum"`, with an optional
- *    `"limit"` (PASS when within);
+ *    `"concentricity"`) of a `"feature"` against a `"datum"`, and
+ *    `"position"` and `"surface_profile"` against a `"nominal"` element, with
+ *    an optional `"limit"` (PASS when within);
+ *  - `"pmi"`: the callouts a STEP file carries, as elements and checks;
  *  - `"criterion"`: the reference the form tolerances are measured against
  *    (`fit_primitives`' criterion; least squares by default).
  *
@@ -38921,8 +38949,9 @@ struct MeasureCheck {
     double mValue = 0.0;
     bool mHasNominal = false;
     double mNominal = 0.0;
-    bool mHasTolerance = false;  ///< dimensions: +- tolerance; tolerances: the limit
-    double mTolerance = 0.0;
+    bool mHasTolerance = false;  ///< dimensions: within the limits; tolerances: the limit
+    double mTolerance = 0.0;     ///< dimensions: the upper limit of the deviation
+    double mLower = 0.0;         ///< dimensions: its lower limit, `-mTolerance` as a rule
     double mDeviation = 0.0;  ///< dimensions: value - nominal
     bool mPass = true;        ///< true without a nominal or limit
 };
@@ -38936,6 +38965,8 @@ struct MeasureResult {
     std::string mTableJson;   ///< the element table
     std::string mReportJson;  ///< elements, dimensions, tolerances, num_fail
     std::vector<std::string> mWarnings;
+    /// The `"pmi"` callouts that were not measured: name and reason.
+    std::vector<std::pair<std::string, std::string>> mSkipped;
 };
 
 /**
@@ -52950,9 +52981,23 @@ private:
 
 namespace meshioplusplus::detail {
 
-/// The shape a STEP (or, with @p Iges, an IGES) file transfers to.
+/// The instance number of the STEP face each face came from, by its `TShape`
+/// (which the occurrences of an assembly's part share).
+using OcctStepFaces = std::unordered_map<const void*, std::int64_t>;
+
+/// The shape a STEP (or, with @p Iges, an IGES) file transfers to; a STEP
+/// file's faces are added to @p pFaces when it is given.
 /// @throws ReadError when OpenCASCADE cannot read or transfer it.
-TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat);
+TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat,
+                                OcctStepFaces* pFaces = nullptr);
+
+/**
+ * @brief Adds the cell data `step:face` (the face's instance number in the
+ * file, or -1) and `step:body` (the solid, or free shell, it bounds, or -1) to
+ * the mesh `occt_tessellate` made of @p rNurbs, the NURBS form of @p rShape.
+ */
+void occt_add_step_faces(const TopoDS_Shape& rShape, const TopoDS_Shape& rNurbs,
+                         const OcctStepFaces& rFaces, Mesh& rMesh);
 
 /// What `occt_heal_shape` did to a shape read from a STEP or IGES file.
 struct OcctHealReport {
@@ -72206,6 +72251,51 @@ inline std::vector<double> lumped_point_measures(const Mesh& rMesh, int Dim) {
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/lumped_measures.hpp =====
+// ===== begin src/cpp/src/detail/measure_pmi.hpp =====
+/**
+ * @file detail/measure_pmi.hpp
+ * @brief The `"pmi"` member of a `measure` spec: a CAD file's own callouts
+ * (`step:pmi`, `detail/step_pmi.hpp`) as elements, dimensions and tolerances.
+ *
+ * A **core-private** header: no installed header names it, and it adds nothing
+ * to the API or the ABI.
+ */
+
+// System includes
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// A spec with its callouts written out.
+struct PmiPlan {
+    JsonValue mSpec;
+    /// The scan with the reference's regions, when the callouts are another file's.
+    std::optional<Mesh> mMesh;
+    /// Callouts that cannot be measured, with the reason.
+    std::vector<std::pair<std::string, std::string>> mSkipped;
+};
+
+/**
+ * @brief Expand `rSpec`'s `"pmi"` for the scan @p rMesh.
+ *
+ * `true` takes the callouts and regions @p rMesh carries. A path, or an object
+ * with `"reference"` (and `"max_distance"`, `"max_angle"`, `"tolerance"`),
+ * takes another file's: the scan, already registered to it, gets its regions by
+ * the nearest surface. Every element the expansion adds is marked
+ * `"optional"`: one that cannot be fitted is reported, not thrown.
+ * @throws std::invalid_argument on a malformed member or a reference without callouts.
+ */
+PmiPlan plan_pmi(const Mesh& rMesh, const JsonValue& rSpec);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/measure_pmi.hpp =====
 // ===== begin src/cpp/src/detail/merge_by_global_id.hpp =====
 /**
  * @file detail/merge_by_global_id.hpp
@@ -76844,6 +76934,166 @@ MIO_ALWAYS_INLINE void emit_flat_or_polygon(Mesh& rOut, TBlock& rBlock) {
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/staged_block.hpp =====
+// ===== begin src/cpp/src/detail/step_part21.hpp =====
+/**
+ * @file detail/step_part21.hpp
+ * @brief The instances of a STEP file (ISO 10303-21) and a cursor over their
+ * parameters: what the kernel-free readers of tessellated geometry and of
+ * tolerances (`detail/step_ap242.hpp`) are written on. It knows the exchange
+ * structure's grammar and no schema.
+ *
+ * A **core-private** header: no installed header names it, and it adds nothing
+ * to the API or the ABI.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief Reads the parameters of one instance from left to right.
+ *
+ * Every reading member skips blanks and comments first, and leaves the cursor
+ * where it was when what follows is something else, so a caller tries one kind
+ * after the other. `Item` steps through a list.
+ */
+class StepCursor {
+public:
+    explicit StepCursor(std::string_view Text) : mText(Text) {}
+
+    /// Consumes @p C when it is next.
+    bool Accept(char C);
+    /// `(`: enters a list.
+    bool Open() { return Accept('('); }
+    /// Whether the list the cursor is in has another item: consumes the comma
+    /// before it, or the closing parenthesis when there is none. Call it before
+    /// every item, the first included.
+    /// @throws ReadError when neither follows.
+    bool Item();
+    /// `#123`.
+    bool Ref(std::int64_t& rId);
+    /// A number, REAL or INTEGER, also inside a type name: `LENGTH_MEASURE(2.)`.
+    bool Real(double& rValue);
+    bool Integer(std::int64_t& rValue);
+    /// A string, its escapes decoded to UTF-8.
+    bool String(std::string& rValue);
+    /// `.NAME.`, without the dots.
+    bool Enum(std::string_view& rName);
+    /// `$` or `*`.
+    bool Unset();
+    /// A keyword.
+    bool Keyword(std::string_view& rName);
+    /// Passes over one parameter of any kind, or over an empty place.
+    void Skip();
+    /// Passes over @p Count items of the list the cursor is in.
+    /// @return false when the list ends before.
+    bool SkipItems(int Count);
+    /// The references of a list, other members passed over; none when the
+    /// parameter is no list.
+    std::vector<std::int64_t> Refs();
+
+private:
+    void Blanks();
+    std::string_view mText;
+    std::size_t mPos = 0;
+    bool mFirst = true;  // nothing of the current list was read yet
+};
+
+/// The instances of the data sections of a file, by number.
+class StepFile {
+public:
+    /// One instance: `#mId = KEYWORD(...)`, or `#mId = (A(...) B(...))` when
+    /// `mKeyword` is empty.
+    struct Instance {
+        std::int64_t mId = 0;
+        std::string_view mKeyword;
+        std::string_view mBody;  ///< from the opening parenthesis on
+    };
+
+    /// @throws ReadError when the file is no STEP file or an instance is malformed.
+    explicit StepFile(const std::string& rPath);
+
+    /// In file order.
+    const std::vector<Instance>& Instances() const { return mInstances; }
+    /// Null when no instance has the number.
+    const Instance* Find(std::int64_t Id) const;
+    /// Whether the instance is a @p Keyword, or a complex one with that part.
+    bool Is(std::int64_t Id, std::string_view Keyword) const;
+    static bool Is(const Instance& rInstance, std::string_view Keyword);
+    /// A cursor in front of the first parameter of @p Keyword, or nothing when
+    /// the instance is none.
+    static std::optional<StepCursor> Args(const Instance& rInstance, std::string_view Keyword);
+    std::optional<StepCursor> Args(std::int64_t Id, std::string_view Keyword) const;
+    /// The keywords of a complex instance, or the one of a simple one.
+    static std::vector<std::string_view> Keywords(const Instance& rInstance);
+    std::size_t Size() const { return mSource.Size(); }
+
+private:
+    FileSource mSource;
+    std::vector<Instance> mInstances;
+    std::vector<std::size_t> mById;  // indices into mInstances, ascending ids
+};
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_part21.hpp =====
+// ===== begin src/cpp/src/detail/step_ap242.hpp =====
+/**
+ * @file detail/step_ap242.hpp
+ * @brief The tessellated geometry of an AP242 STEP file, read without a CAD
+ * kernel (ISO 10303-42's `TESSELLATED_SOLID`, `TESSELLATED_SHELL` and the
+ * faces under them), with its assembly structure.
+ *
+ * A **core-private** header: no installed header names it, and it adds nothing
+ * to the API or the ABI. Python twin: `step/_tessellated.py`.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// What kinds of geometry a STEP file holds.
+struct StepContent {
+    bool mTessellated = false;  ///< triangulated faces or surface sets
+    bool mBrep = false;         ///< solids, shells or wires a CAD kernel evaluates
+};
+
+StepContent step_content(const StepFile& rFile);
+
+/**
+ * @brief The file's triangulated faces as one `triangle` block, in millimetres.
+ *
+ * A body (a solid, a shell, a set, or a face on its own) is read once for each
+ * place the assembly puts it, its coincident points welded, and becomes a cell
+ * region. Cell data: `cad:id`, `cad:index`, `cad:kind` (0) as `read_step` gives
+ * them, `step:body`, and `step:face`, the instance number of the B-rep face a
+ * triangle lies on, or of its own face when the file links none.
+ * @throws ReadError when the file holds no triangle, or on a malformed one.
+ */
+Mesh read_step_tessellation(const StepFile& rFile);
+
+/// The B-rep face the tessellated face @p Id lies on, or @p Id itself.
+std::int64_t step_linked_face(const StepFile& rFile, std::int64_t Id);
+
+/// The unit @p Unit in millimetres (a length) or radians (a plane angle), 0
+/// when it is neither.
+double step_unit_factor(const StepFile& rFile, std::int64_t Unit);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_ap242.hpp =====
 // ===== begin src/cpp/src/detail/step_stream.hpp =====
 /**
  * @file detail/step_stream.hpp
@@ -76871,6 +77121,10 @@ std::string step_real(double V);
 /// A STEP string body: printable ASCII, apostrophes doubled.
 std::string step_string(const std::string& rText);
 
+/// The application protocol a file states: AP214 for a B-rep, AP242 (edition 1)
+/// for tessellated geometry, which AP214 has none of.
+enum class StepSchema : std::uint8_t { Ap214, Ap242 };
+
 /// The entities of one STEP file, written to memory and then to disk.
 class StepStream {
 public:
@@ -76884,8 +77138,10 @@ public:
      *        (1, 0.01, 0.001, 1e-6, 1000), else a `CONVERSION_BASED_UNIT` on
      *        the millimetre ('INCH', 'FOOT', or 'LENGTH UNIT'); at most 0 is
      *        millimetres, as before units were connected.
+     * @param Schema the application protocol the header and the context name.
      */
-    StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit = -1.0);
+    StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit = -1.0,
+               StepSchema Schema = StepSchema::Ap214);
 
     /// Add an entity; returns its id.
     std::int64_t Ent(const std::string& rBody);
@@ -76907,6 +77163,9 @@ public:
     void FinishMixed(const std::vector<std::int64_t>& rSolids,
                      const std::vector<std::int64_t>& rSurfaces,
                      const std::vector<std::int64_t>& rCurveSets);
+    /// Close over tessellated solids and shells: a `TESSELLATED_SHAPE_REPRESENTATION`
+    /// tied to the product's plain `SHAPE_REPRESENTATION`.
+    void FinishTessellated(const std::vector<std::int64_t>& rItems);
     /// The world `AXIS2_PLACEMENT_3D`.
     std::int64_t Origin() const { return mOrigin; }
 
@@ -77348,6 +77607,68 @@ std::int64_t step_fan_next(const std::vector<std::int64_t>& rStart,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/step_brep.hpp =====
+// ===== begin src/cpp/src/detail/step_pmi.hpp =====
+/**
+ * @file detail/step_pmi.hpp
+ * @brief The semantic product and manufacturing information of an AP242 (or
+ * AP214, AP203) STEP file: datums, geometric tolerances and dimensions, tied
+ * to the cells of the faces they are on.
+ *
+ * `attach_step_pmi` adds the field data `step:pmi`, JSON text as UInt8 bytes
+ * (the `measure:table` convention), and a cell region `pmi:<name>` for each set
+ * of faces a callout names. Lengths are millimetres and angles degrees:
+ *
+ *     {"datums":     [{"name": "A", "region": "pmi:A"}],
+ *      "tolerances": [{"name": "position_1", "type": "position", "limit": 0.2,
+ *                      "region": "pmi:face402", "datums": ["A", "B"],
+ *                      "modifiers": ["maximum_material_requirement"],
+ *                      "zone": "cylindrical or circular"}],
+ *      "dimensions": [{"name": "diameter_1", "type": "diameter",
+ *                      "regions": ["pmi:face402"], "nominal": 12.0,
+ *                      "lower": -0.05, "upper": 0.1}]}
+ *
+ * A **core-private** header: no installed header names it, and it adds nothing
+ * to the API or the ABI. Python twin: `step/_pmi.py`.
+ */
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+/// The field data the callouts are kept in.
+inline constexpr const char* kStepPmiName = "step:pmi";
+
+/// Adds @p rFile's callouts to @p rMesh, whose cell data `step:face` tells the
+/// B-rep face of each cell; nothing when the file has none.
+void attach_step_pmi(Mesh& rMesh, const StepFile& rFile);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_pmi.hpp =====
+// ===== begin src/cpp/src/detail/step_tessellated.hpp =====
+/**
+ * @file detail/step_tessellated.hpp
+ * @brief The `StepFaces::Tessellated` writer: a surface's triangles as an AP242
+ * file. Python twin: `step/_tessellated.py`, byte for byte.
+ *
+ * A **core-private** header: no installed header names it, and it adds nothing
+ * to the API or the ABI.
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// Writes the 2-D cells of @p rSurface, the unit being @p LengthUnit metres.
+/// @throws WriteError when there are none, or a coordinate is not finite.
+void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, double LengthUnit);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_tessellated.hpp =====
 // ===== begin src/cpp/src/detail/step_wireframe.hpp =====
 /**
  * @file detail/step_wireframe.hpp
@@ -158666,6 +158987,805 @@ SparseSolveReport csr_bicgstab(const SparseCsr& rA, const double* pB, double* pX
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/sparse_solve.cpp =====
+// ===== begin src/cpp/src/detail/step_ap242.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <map>
+#include <optional>
+#include <set>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+[[noreturn]] void ap242_fail(const std::string& rWhat) {
+    throw ReadError("meshio++: step: " + rWhat);
+}
+
+std::string ap242_ref(std::int64_t Id) {
+    return "#" + std::to_string(Id);
+}
+
+/// How deep items, units and assemblies may nest.
+constexpr int kAp242MaxDepth = 256;
+
+/// A kind of triangulated face: its keyword, and what its parameters are.
+struct Ap242FaceKind {
+    std::string_view mKeyword;
+    bool mLink;    ///< it names the B-rep face it lies on
+    bool mStrips;  ///< strips and fans instead of triangles
+};
+
+constexpr std::array<Ap242FaceKind, 4> kAp242Faces{{
+    {"TRIANGULATED_FACE", true, false},
+    {"COMPLEX_TRIANGULATED_FACE", true, true},
+    {"TRIANGULATED_SURFACE_SET", false, false},
+    {"COMPLEX_TRIANGULATED_SURFACE_SET", false, true},
+}};
+
+const Ap242FaceKind* ap242_face_kind(std::string_view Keyword) {
+    for (const auto& r_kind : kAp242Faces)
+        if (r_kind.mKeyword == Keyword)
+            return &r_kind;
+    return nullptr;
+}
+
+/// A rigid placement: `p -> R p + t`, the rotation row by row.
+struct Ap242Frame {
+    std::array<double, 9> mR{1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::array<double, 3> mT{0, 0, 0};
+
+    std::array<double, 3> Apply(const double* pP) const {
+        std::array<double, 3> out{};
+        for (std::size_t i = 0; i < 3; ++i)
+            out[i] = mR[3 * i] * pP[0] + mR[3 * i + 1] * pP[1] + mR[3 * i + 2] * pP[2] + mT[i];
+        return out;
+    }
+    /// This placement after @p rInner.
+    Ap242Frame After(const Ap242Frame& rInner) const {
+        Ap242Frame out;
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j)
+                out.mR[3 * i + j] = mR[3 * i] * rInner.mR[j] + mR[3 * i + 1] * rInner.mR[3 + j] +
+                                    mR[3 * i + 2] * rInner.mR[6 + j];
+        out.mT = Apply(rInner.mT.data());
+        return out;
+    }
+    Ap242Frame Inverse() const {
+        Ap242Frame out;
+        for (std::size_t i = 0; i < 3; ++i)
+            for (std::size_t j = 0; j < 3; ++j)
+                out.mR[3 * i + j] = mR[3 * j + i];
+        out.mT = {0, 0, 0};
+        const std::array<double, 3> t = out.Apply(mT.data());
+        out.mT = {-t[0], -t[1], -t[2]};
+        return out;
+    }
+};
+
+/// The triangles of one item, in millimetres of its own coordinates.
+struct Ap242Body {
+    std::string mName;
+    std::vector<double> mXyz;
+    std::vector<std::int64_t> mTriangles;  ///< three points each
+    std::vector<std::int64_t> mFaceOf;     ///< per triangle: a position in mFaces
+    std::vector<std::int64_t> mFaces;      ///< per face: its `step:face`
+};
+
+/// A representation of a shape: its items and its context.
+struct Ap242Rep {
+    std::vector<std::int64_t> mItems;
+    double mScale = 1.0;  ///< its length unit, in millimetres
+};
+
+/// One placement of a group of representations in another.
+struct Ap242Child {
+    std::size_t mGroup = 0;
+    Ap242Frame mFrame;
+};
+
+/// A relationship between two representations, by position.
+struct Ap242Link {
+    std::int64_t mId = 0;
+    std::size_t mFirst = 0;
+    std::size_t mSecond = 0;
+};
+
+class Ap242Reader {
+public:
+    explicit Ap242Reader(const StepFile& rFile) : mrFile(rFile) {}
+    Mesh Read();
+
+private:
+    void CollectReps();
+    void CollectRelations();
+    void Place(const Ap242Link& rLink, std::int64_t Component);
+    const std::vector<double>& Coordinates(std::int64_t Id);
+    std::size_t RepIndex(std::int64_t Id) const;
+    std::size_t Group(std::size_t Rep) { return UnionFind<std::size_t>::FindIn(mGroupOf, Rep); }
+    std::optional<Ap242Frame> Placement(std::int64_t Id, double Scale) const;
+    bool Direction(std::int64_t Id, double* pOut) const;
+    std::int64_t ProductOf(std::int64_t Shape) const;
+    std::string ProductName(std::int64_t Definition) const;
+
+    void EmitGroup(std::size_t GroupId, const Ap242Frame& rFrame, bool OnlyNew, int Depth);
+    void EmitItem(std::int64_t Item, double Scale, const Ap242Frame& rFrame,
+                  const std::string& rProduct, bool OnlyNew, int Depth);
+    void EmitBody(const Ap242Body& rBody, const Ap242Frame& rFrame, const std::string& rProduct);
+    Ap242Body ReadBody(std::int64_t Item, double Scale);
+    void ReadFaces(std::int64_t Item, double Scale, Ap242Body& rBody, int Depth);
+    void ReadFace(const StepFile::Instance& rFace, const Ap242FaceKind& rKind, double Scale,
+                  Ap242Body& rBody);
+    void Orient(Ap242Body& rBody);
+    void Weld(Ap242Body& rBody);
+    void Skipped(const std::string& rWhat) {
+        if (mSkipped.insert(rWhat).second)
+            log::warn("step: {}", rWhat);
+    }
+
+    const StepFile& mrFile;
+    std::vector<Ap242Rep> mReps;
+    std::unordered_map<std::int64_t, std::size_t> mRepOf;  // instance -> index
+    std::vector<std::size_t> mGroupOf;                     // union-find over mReps
+    std::vector<std::vector<std::size_t>> mMembers;        // per group: its representations
+    std::vector<std::int64_t> mProductOf;                  // per rep and group: a PRODUCT_DEFINITION, or 0
+    std::map<std::size_t, std::vector<Ap242Child>> mChildren;  // per group
+    std::set<std::size_t> mPlaced;                             // groups that are children
+    std::vector<std::uint8_t> mActive;                         // per group: being emitted
+    std::map<std::pair<std::int64_t, double>, Ap242Body> mBodies;
+    std::set<std::int64_t> mEmitted;  // items emitted so far
+    std::set<std::string> mSkipped;
+    std::int64_t mCoordinatesId = -1;
+    std::vector<double> mCoordinates;
+    std::size_t mNumTurned = 0;  // triangles turned to agree with their neighbours
+
+    // The mesh.
+    std::vector<double> mXyz;
+    std::vector<std::int64_t> mTriangles;
+    std::vector<std::int64_t> mFaceOf;  // per triangle, over the whole mesh
+    std::vector<std::int64_t> mStepFace;
+    std::vector<std::int64_t> mBodyOf;
+    std::vector<std::string> mBodyNames;
+    std::set<std::string> mNamesUsed;
+    std::int64_t mNumFaces = 0;
+    std::size_t mNumVisits = 0;
+};
+
+std::size_t Ap242Reader::RepIndex(std::int64_t Id) const {
+    const auto it = mRepOf.find(Id);
+    return it == mRepOf.end() ? mReps.size() : it->second;
+}
+
+/// Every `*SHAPE_REPRESENTATION*(name, (items), context)`.
+void Ap242Reader::CollectReps() {
+    for (const auto& r_instance : mrFile.Instances()) {
+        const bool complex = r_instance.mKeyword.empty();
+        bool shape = false;
+        for (const std::string_view name : StepFile::Keywords(r_instance))
+            shape = shape || (name.find("SHAPE_REPRESENTATION") != std::string_view::npos &&
+                              name.find("RELATIONSHIP") == std::string_view::npos &&
+                              name != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION");
+        if (!shape)
+            continue;
+        auto args =
+            StepFile::Args(r_instance, complex ? std::string_view("REPRESENTATION") : r_instance.mKeyword);
+        if (!args || !args->SkipItems(1) || !args->Item())
+            continue;
+        Ap242Rep rep;
+        rep.mItems = args->Refs();
+        std::int64_t context = 0;
+        if (args->Item() && args->Ref(context)) {
+            if (auto units = mrFile.Args(context, "GLOBAL_UNIT_ASSIGNED_CONTEXT"); units && units->Item())
+                for (const std::int64_t unit : units->Refs())
+                    if (mrFile.Is(unit, "LENGTH_UNIT"))
+                        if (const double f = step_unit_factor(mrFile, unit); f > 0.0)
+                            rep.mScale = f;
+        }
+        if (mRepOf.emplace(r_instance.mId, mReps.size()).second)
+            mReps.push_back(std::move(rep));
+    }
+    mGroupOf.resize(mReps.size());
+    for (std::size_t i = 0; i < mGroupOf.size(); ++i)
+        mGroupOf[i] = i;
+    mProductOf.assign(mReps.size(), 0);
+}
+
+/// The PRODUCT_DEFINITION a PRODUCT_DEFINITION_SHAPE is of, or 0.
+std::int64_t Ap242Reader::ProductOf(std::int64_t Shape) const {
+    auto args = mrFile.Args(Shape, "PRODUCT_DEFINITION_SHAPE");
+    std::int64_t definition = 0;
+    if (args && args->SkipItems(2) && args->Item())
+        args->Ref(definition);
+    return definition;
+}
+
+std::string Ap242Reader::ProductName(std::int64_t Definition) const {
+    std::int64_t id = 0;
+    std::string name;
+    auto args = mrFile.Args(Definition, "PRODUCT_DEFINITION");
+    if (!args)
+        args = mrFile.Args(Definition, "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS");
+    if (!args || !args->SkipItems(2) || !args->Item() || !args->Ref(id))
+        return name;
+    const StepFile::Instance* p_formation = mrFile.Find(id);
+    if (!p_formation || p_formation->mKeyword.empty())
+        return name;
+    args = StepFile::Args(*p_formation, p_formation->mKeyword);
+    if (!args->SkipItems(2) || !args->Item() || !args->Ref(id))
+        return name;
+    args = mrFile.Args(id, "PRODUCT");
+    if (args && args->Item()) {
+        std::string label;
+        args->String(label);
+        if (args->Item())
+            args->String(name);
+        if (name.empty())
+            name = label;
+    }
+    return name;
+}
+
+bool Ap242Reader::Direction(std::int64_t Id, double* pOut) const {
+    auto args = mrFile.Args(Id, "DIRECTION");
+    if (!args || !args->SkipItems(1) || !args->Item() || !args->Open())
+        return false;
+    for (int k = 0; k < 3; ++k)
+        if (!args->Item() || !args->Real(pOut[k]))
+            return false;
+    return true;
+}
+
+std::optional<Ap242Frame> Ap242Reader::Placement(std::int64_t Id, double Scale) const {
+    auto args = mrFile.Args(Id, "AXIS2_PLACEMENT_3D");
+    std::int64_t point = 0;
+    if (!args || !args->SkipItems(1) || !args->Item() || !args->Ref(point))
+        return std::nullopt;
+    auto coords = mrFile.Args(point, "CARTESIAN_POINT");
+    if (!coords || !coords->SkipItems(1) || !coords->Item() || !coords->Open())
+        return std::nullopt;
+    Ap242Frame out;
+    for (double& r_t : out.mT) {
+        if (!coords->Item() || !coords->Real(r_t))
+            return std::nullopt;
+        r_t *= Scale;
+    }
+    double z[3] = {0, 0, 1}, x[3] = {1, 0, 0};
+    std::int64_t direction = 0;
+    if (args->Item()) {
+        if (args->Ref(direction) && !Direction(direction, z))
+            return std::nullopt;
+        args->Skip();
+        if (args->Item() && args->Ref(direction) && !Direction(direction, x))
+            return std::nullopt;
+    }
+    const double nz = std::sqrt(MathUtils::Dot(z, z));
+    if (!(nz > 0.0))
+        return std::nullopt;
+    for (double& r_v : z)
+        r_v /= nz;
+    // The reference direction made perpendicular to the axis; one along the
+    // axis gives way to a coordinate direction (ISO 10303-42, first_proj_axis).
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        const double h = MathUtils::Dot(x, z);
+        double p[3] = {x[0] - h * z[0], x[1] - h * z[1], x[2] - h * z[2]};
+        const double np = std::sqrt(MathUtils::Dot(p, p));
+        const double nx = std::sqrt(MathUtils::Dot(x, x));
+        if (np > 1e-9 * nx) {
+            for (std::size_t k = 0; k < 3; ++k)
+                x[k] = p[k] / np;
+            break;
+        }
+        const bool along_x = std::fabs(z[0]) > 0.9;
+        x[0] = along_x ? 0.0 : 1.0;
+        x[1] = along_x ? 1.0 : 0.0;
+        x[2] = 0.0;
+    }
+    const double y[3] = {z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2],
+                         z[0] * x[1] - z[1] * x[0]};
+    out.mR = {x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]};
+    return out;
+}
+
+/// One component in its assembly: @p rLink's two representations are related
+/// by a transformation from the first one's coordinates to the second's.
+void Ap242Reader::Place(const Ap242Link& rLink, std::int64_t Component) {
+    std::int64_t transform = 0, from = 0, to = 0;
+    std::optional<Ap242Frame> first, second;
+    auto with = mrFile.Args(rLink.mId, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION");
+    if (with->Item() && with->Ref(transform)) {
+        auto items = mrFile.Args(transform, "ITEM_DEFINED_TRANSFORMATION");
+        if (items && items->SkipItems(2) && items->Item() && items->Ref(from) && items->Item() &&
+            items->Ref(to)) {
+            first = Placement(from, mReps[rLink.mFirst].mScale);
+            second = Placement(to, mReps[rLink.mSecond].mScale);
+        }
+    }
+    // The first is the component, unless the occurrence names the second's product.
+    std::size_t child = Group(rLink.mFirst), parent = Group(rLink.mSecond);
+    if (Component != 0 && mProductOf[parent] == Component && mProductOf[child] != Component) {
+        std::swap(child, parent);
+        std::swap(first, second);
+    }
+    mPlaced.insert(child);
+    if (!first || !second) {
+        Skipped("a component is left out: its placement is not a pair of AXIS2_PLACEMENT_3D");
+        return;
+    }
+    mChildren[parent].push_back({child, second->After(first->Inverse())});
+}
+
+void Ap242Reader::CollectRelations() {
+    std::unordered_map<std::int64_t, std::int64_t> component;  // relationship -> its product
+    std::vector<Ap242Link> links;
+    for (const auto& r_instance : mrFile.Instances()) {
+        std::int64_t shape = 0, other = 0;
+        if (auto args = StepFile::Args(r_instance, "SHAPE_DEFINITION_REPRESENTATION")) {
+            if (args->Item() && args->Ref(shape) && args->Item() && args->Ref(other))
+                if (const std::size_t rep = RepIndex(other); rep != mReps.size())
+                    mProductOf[rep] = ProductOf(shape);
+            continue;
+        }
+        if (auto args = StepFile::Args(r_instance, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")) {
+            std::int64_t child = 0;
+            if (args->Item() && args->Ref(other) && args->Item() && args->Ref(shape))
+                if (auto usage = mrFile.Args(ProductOf(shape), "NEXT_ASSEMBLY_USAGE_OCCURRENCE");
+                    usage && usage->SkipItems(4) && usage->Item() && usage->Ref(child))
+                    component[other] = child;
+            continue;
+        }
+        auto args = StepFile::Args(r_instance, r_instance.mKeyword.empty()
+                                                   ? "REPRESENTATION_RELATIONSHIP"
+                                                   : "SHAPE_REPRESENTATION_RELATIONSHIP");
+        if (!args || !args->SkipItems(2) || !args->Item() || !args->Ref(shape) || !args->Item() ||
+            !args->Ref(other))
+            continue;
+        const Ap242Link link{r_instance.mId, RepIndex(shape), RepIndex(other)};
+        if (link.mFirst == mReps.size() || link.mSecond == mReps.size())
+            continue;
+        if (StepFile::Is(r_instance, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")) {
+            links.push_back(link);
+        } else {  // two representations of one shape
+            const std::size_t a = Group(link.mFirst), b = Group(link.mSecond);
+            mGroupOf[std::max(a, b)] = std::min(a, b);
+        }
+    }
+    for (std::size_t i = 0; i < mReps.size(); ++i)
+        if (const std::size_t g = Group(i); mProductOf[g] == 0)
+            mProductOf[g] = mProductOf[i];
+    for (const Ap242Link& r_link : links) {
+        const auto it = component.find(r_link.mId);
+        Place(r_link, it == component.end() ? 0 : it->second);
+    }
+}
+
+/// Reads the triangles of @p rFace into @p rBody, one point per corner.
+void Ap242Reader::ReadFace(const StepFile::Instance& rFace, const Ap242FaceKind& rKind,
+                           double Scale, Ap242Body& rBody) {
+    const std::string what = std::string(rKind.mKeyword) + " " + ap242_ref(rFace.mId);
+    StepCursor args = *StepFile::Args(rFace, rKind.mKeyword);
+    std::int64_t coordinates = 0, link = rFace.mId;
+    if (!args.SkipItems(1) || !args.Item() || !args.Ref(coordinates))
+        ap242_fail(what + " names no coordinates");
+    // Past the number of points and the normals.
+    if (!args.SkipItems(2) || !args.Item())
+        ap242_fail(what + " ends before its triangles");
+    if (rKind.mLink) {
+        if (!args.Ref(link))
+            args.Skip();
+        if (!args.Item())
+            ap242_fail(what + " ends before its triangles");
+    }
+    std::vector<std::int64_t> index;
+    if (args.Open()) {
+        while (args.Item()) {
+            std::int64_t i = 0;
+            if (!args.Integer(i))
+                ap242_fail(what + " holds a point index that is no integer");
+            index.push_back(i);
+        }
+    } else {
+        args.Skip();
+    }
+
+    const std::vector<double>& xyz = Coordinates(coordinates);
+    const auto num_points = static_cast<std::int64_t>(xyz.size() / 3);
+    const auto face = static_cast<std::int64_t>(rBody.mFaces.size());
+    std::vector<std::int64_t> corners;
+    auto corner = [&]() {
+        std::int64_t i = 0;
+        if (!args.Integer(i))
+            ap242_fail(what + " holds a corner that is no integer");
+        if (!index.empty()) {
+            if (i < 1 || i > static_cast<std::int64_t>(index.size()))
+                ap242_fail(what + " has a corner outside its point index");
+            i = index[static_cast<std::size_t>(i - 1)];
+        }
+        if (i < 1 || i > num_points)
+            ap242_fail(what + " has a corner outside its coordinates");
+        return i - 1;
+    };
+    auto triangle = [&](std::int64_t A, std::int64_t B, std::int64_t C) {
+        if (A == B || B == C || A == C)
+            return;  // what joins two strips
+        for (const std::int64_t p : {A, B, C}) {
+            const double* p_point = &xyz[static_cast<std::size_t>(p) * 3];
+            for (int k = 0; k < 3; ++k)
+                rBody.mXyz.push_back(p_point[k] * Scale);
+        }
+        rBody.mFaceOf.push_back(face);
+    };
+    // The lists: triangles, or strips and then fans.
+    for (int list = 0; list < (rKind.mStrips ? 2 : 1); ++list) {
+        if (!args.Item())
+            ap242_fail(what + " ends before its triangles");
+        if (!args.Open()) {
+            args.Skip();
+            continue;
+        }
+        while (args.Item()) {
+            if (!args.Open())
+                ap242_fail(what + " has a triangle that is no list");
+            corners.clear();
+            while (args.Item())
+                corners.push_back(corner());
+            if (corners.size() < 3 || (!rKind.mStrips && corners.size() != 3))
+                ap242_fail(what + " has a triangle without three corners");
+            for (std::size_t k = 2; k < corners.size(); ++k) {
+                if (list == 1)
+                    triangle(corners[0], corners[k - 1], corners[k]);
+                else if (k % 2 == 0)
+                    triangle(corners[k - 2], corners[k - 1], corners[k]);
+                else
+                    triangle(corners[k - 1], corners[k - 2], corners[k]);
+            }
+        }
+    }
+    rBody.mFaces.push_back(link);
+}
+
+/// The points of a COORDINATES_LIST; the last one read is kept, for the faces
+/// of a body that share it.
+const std::vector<double>& Ap242Reader::Coordinates(std::int64_t Id) {
+    if (mCoordinatesId == Id)
+        return mCoordinates;
+    mCoordinatesId = Id;
+    mCoordinates.clear();
+    auto args = mrFile.Args(Id, "COORDINATES_LIST");
+    if (!args || !args->SkipItems(2) || !args->Item() || !args->Open())
+        ap242_fail(ap242_ref(Id) + " is no COORDINATES_LIST");
+    while (args->Item()) {
+        if (!args->Open())
+            ap242_fail(ap242_ref(Id) + " has a point that is no list");
+        for (int k = 0; k < 3; ++k) {
+            double v = 0.0;
+            if (!args->Item() || !args->Real(v) || !std::isfinite(v))
+                ap242_fail(ap242_ref(Id) + " has a point without three finite coordinates");
+            mCoordinates.push_back(v);
+        }
+        if (args->Item())
+            ap242_fail(ap242_ref(Id) + " has a point without three finite coordinates");
+    }
+    return mCoordinates;
+}
+
+void Ap242Reader::ReadFaces(std::int64_t Item, double Scale, Ap242Body& rBody, int Depth) {
+    const StepFile::Instance* p_item = mrFile.Find(Item);
+    if (!p_item || Depth > kAp242MaxDepth)
+        return;
+    if (const Ap242FaceKind* p_kind = ap242_face_kind(p_item->mKeyword)) {
+        // An item listed again and again must not multiply a small file.
+        check_expansion((rBody.mXyz.size() + mXyz.size()) * sizeof(double) + ++mNumVisits * 64,
+                        mrFile.Size(), "a STEP tessellation");
+        ReadFace(*p_item, *p_kind, Scale, rBody);
+    } else if (p_item->mKeyword == "TESSELLATED_GEOMETRIC_SET" ||
+               p_item->mKeyword == "TESSELLATED_SOLID" || p_item->mKeyword == "TESSELLATED_SHELL") {
+        StepCursor args = *StepFile::Args(*p_item, p_item->mKeyword);
+        if (args.SkipItems(1) && args.Item())
+            for (const std::int64_t id : args.Refs())
+                ReadFaces(id, Scale, rBody, Depth + 1);
+    } else if (!p_item->mKeyword.empty()) {
+        Skipped(std::string(p_item->mKeyword) + " is not read");
+    } else {
+        Skipped("a complex tessellated item is not read");
+    }
+}
+
+Ap242Body Ap242Reader::ReadBody(std::int64_t Item, double Scale) {
+    Ap242Body body;
+    const StepFile::Instance* p_item = mrFile.Find(Item);
+    if (auto args = StepFile::Args(*p_item, p_item->mKeyword); args && args->Item())
+        args->String(body.mName);
+    ReadFaces(Item, Scale, body, 0);
+    Weld(body);
+    Orient(body);
+    return body;
+}
+
+/// One point per place, and no triangle left without area by that.
+void Ap242Reader::Weld(Ap242Body& rBody) {
+    const ExactWeld weld =
+        exact_weld(rBody.mXyz.data(), rBody.mXyz.size() / 3, 3, ExactWeldMode::Values);
+    std::vector<double> xyz(weld.NumIds() * 3);
+    for (std::size_t i = 0; i < weld.NumIds(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            xyz[3 * i + k] = rBody.mXyz[3 * weld.mFirstRow[i] + k];
+    rBody.mXyz = std::move(xyz);
+    std::size_t kept = 0;
+    for (std::size_t t = 0; t < rBody.mFaceOf.size(); ++t) {
+        const std::int64_t* p = &weld.mIdOfRow[3 * t];
+        if (p[0] == p[1] || p[1] == p[2] || p[0] == p[2])
+            continue;
+        rBody.mTriangles.insert(rBody.mTriangles.end(), p, p + 3);
+        rBody.mFaceOf[kept++] = rBody.mFaceOf[t];
+    }
+    rBody.mFaceOf.resize(kept);
+}
+
+/// Turns the triangles that disagree with their neighbours, and a body that is
+/// inside out. Writers leave the triangles of a reversed B-rep face as they are.
+void Ap242Reader::Orient(Ap242Body& rBody) {
+    const std::size_t nt = rBody.mFaceOf.size();
+    if (nt == 0)
+        return;
+    Mesh mesh;
+    NDArray points(DType::Float64, {rBody.mXyz.size() / 3, 3});
+    std::copy(rBody.mXyz.begin(), rBody.mXyz.end(), points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    NDArray cells(DType::Int64, {nt, 3});
+    std::copy(rBody.mTriangles.begin(), rBody.mTriangles.end(), cells.As<std::int64_t>());
+    mesh.AddCellBlock("triangle", std::move(cells));
+    const RepairStepResult turned = orient_surface_cells(mesh, true);
+    const auto turned_cells = turned.mMesh.Cells(0);
+    const NDArray& r_conn = turned_cells.Conn();
+    for (std::size_t t = 0; t < nt; ++t) {
+        bool same = true;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::int64_t p = read_int(r_conn, 3 * t + k);
+            same = same && p == rBody.mTriangles[3 * t + k];
+            rBody.mTriangles[3 * t + k] = p;
+        }
+        mNumTurned += same ? 0 : 1;
+    }
+}
+
+void Ap242Reader::EmitBody(const Ap242Body& rBody, const Ap242Frame& rFrame,
+                           const std::string& rProduct) {
+    if (rBody.mFaceOf.empty())
+        return;
+    check_expansion((mXyz.size() + rBody.mXyz.size() + mTriangles.size() + rBody.mTriangles.size()) *
+                        sizeof(double),
+                    mrFile.Size(), "a STEP assembly");
+    const auto first = static_cast<std::int64_t>(mXyz.size() / 3);
+    for (std::size_t i = 0; i < rBody.mXyz.size(); i += 3)
+        for (const double v : rFrame.Apply(&rBody.mXyz[i]))
+            mXyz.push_back(v);
+    for (const std::int64_t p : rBody.mTriangles)
+        mTriangles.push_back(first + p);
+    const auto body = static_cast<std::int64_t>(mBodyNames.size());
+    for (const std::int64_t f : rBody.mFaceOf) {
+        mFaceOf.push_back(mNumFaces + f);
+        mStepFace.push_back(rBody.mFaces[static_cast<std::size_t>(f)]);
+        mBodyOf.push_back(body);
+    }
+    mNumFaces += static_cast<std::int64_t>(rBody.mFaces.size());
+    std::string name = !rBody.mName.empty() ? rBody.mName : rProduct;
+    if (name.empty())
+        name = "body";
+    std::string unique = name;
+    for (std::size_t k = 2; !mNamesUsed.insert(unique).second; ++k)
+        unique = name + "_" + std::to_string(k);
+    mBodyNames.push_back(std::move(unique));
+}
+
+void Ap242Reader::EmitItem(std::int64_t Item, double Scale, const Ap242Frame& rFrame,
+                           const std::string& rProduct, bool OnlyNew, int Depth) {
+    const StepFile::Instance* p_item = mrFile.Find(Item);
+    if (!p_item || Depth > kAp242MaxDepth)
+        return;
+    if (p_item->mKeyword == "MAPPED_ITEM") {
+        // (name, #map, #target): the mapped representation, its origin on the target.
+        StepCursor args = *StepFile::Args(*p_item, p_item->mKeyword);
+        std::int64_t map = 0, target = 0, origin = 0, mapped = 0;
+        if (!args.SkipItems(1) || !args.Item() || !args.Ref(map) || !args.Item() ||
+            !args.Ref(target))
+            return;
+        auto source = mrFile.Args(map, "REPRESENTATION_MAP");
+        if (!source || !source->Item() || !source->Ref(origin) || !source->Item() ||
+            !source->Ref(mapped))
+            return;
+        const std::size_t rep = RepIndex(mapped);
+        if (rep == mReps.size())
+            return;
+        const auto to = Placement(target, Scale), from = Placement(origin, mReps[rep].mScale);
+        if (!to || !from) {
+            Skipped("a mapped item is left out: its placement is not a pair of AXIS2_PLACEMENT_3D");
+            return;
+        }
+        EmitGroup(Group(rep), rFrame.After(to->After(from->Inverse())), OnlyNew, Depth + 1);
+        return;
+    }
+    if (!p_item->mKeyword.starts_with("TESSELLATED_") && !ap242_face_kind(p_item->mKeyword)) {
+        if (p_item->mKeyword.empty() && StepFile::Is(*p_item, "TESSELLATED_ITEM"))
+            Skipped("a repositioned tessellated item is not read");
+        return;
+    }
+    if (OnlyNew && mEmitted.count(Item) != 0)
+        return;
+    mEmitted.insert(Item);
+    const auto key = std::make_pair(Item, Scale);
+    auto it = mBodies.find(key);
+    if (it == mBodies.end())
+        it = mBodies.emplace(key, ReadBody(Item, Scale)).first;
+    EmitBody(it->second, rFrame, rProduct);
+}
+
+/// The items of every representation of one shape, then its components.
+void Ap242Reader::EmitGroup(std::size_t GroupId, const Ap242Frame& rFrame, bool OnlyNew,
+                            int Depth) {
+    check_expansion(++mNumVisits * 64, mrFile.Size(), "a STEP assembly");
+    if (mActive[GroupId] != 0 || Depth > kAp242MaxDepth) {
+        Skipped("an assembly contains itself; the inner one is left out");
+        return;
+    }
+    mActive[GroupId] = 1;
+    const std::string product = ProductName(mProductOf[GroupId]);
+    std::set<std::int64_t> seen;  // an item may be listed in two representations
+    for (const std::size_t rep : mMembers[GroupId])
+        for (const std::int64_t item : mReps[rep].mItems)
+            if (seen.insert(item).second)
+                EmitItem(item, mReps[rep].mScale, rFrame, product, OnlyNew, Depth);
+    if (const auto it = mChildren.find(GroupId); it != mChildren.end())
+        for (const Ap242Child& r_child : it->second)
+            EmitGroup(r_child.mGroup, rFrame.After(r_child.mFrame), OnlyNew, Depth + 1);
+    mActive[GroupId] = 0;
+}
+
+Mesh Ap242Reader::Read() {
+    CollectReps();
+    CollectRelations();
+    mActive.assign(mReps.size(), 0);
+    mMembers.resize(mReps.size());
+    for (std::size_t i = 0; i < mReps.size(); ++i)
+        mMembers[Group(i)].push_back(i);
+    // The products nothing contains, then what no product reached: some writers
+    // put the tessellation in a representation of its own.
+    for (const bool product : {true, false})
+        for (std::size_t g = 0; g < mReps.size(); ++g)
+            if (!mMembers[g].empty() && mPlaced.count(g) == 0 && (mProductOf[g] != 0) == product)
+                EmitGroup(g, Ap242Frame{}, !product, 0);
+    if (mTriangles.empty())
+        ap242_fail("the file holds no triangulated face a shape representation reaches");
+    if (mNumTurned > 0)
+        log::info("step: {} triangle(s) turned to agree with their neighbours", mNumTurned);
+
+    Mesh mesh;
+    NDArray points(DType::Float64, {mXyz.size() / 3, 3});
+    std::copy(mXyz.begin(), mXyz.end(), points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    const std::size_t nt = mTriangles.size() / 3;
+    NDArray cells(DType::Int64, {nt, 3});
+    std::copy(mTriangles.begin(), mTriangles.end(), cells.As<std::int64_t>());
+    mesh.AddCellBlock("triangle", std::move(cells));
+    auto column = [&mesh, nt](const char* pName, auto&& rValue) {
+        NDArray a(DType::Int64, {nt});
+        for (std::size_t t = 0; t < nt; ++t)
+            a.As<std::int64_t>()[t] = rValue(t);
+        std::vector<NDArray> blocks;
+        blocks.push_back(std::move(a));
+        mesh.AddCellData(pName, std::move(blocks));
+    };
+    column("cad:id", [&](std::size_t T) { return mFaceOf[T] + 1; });
+    column("cad:index", [&](std::size_t T) { return mFaceOf[T]; });
+    column("cad:kind", [](std::size_t) { return std::int64_t{0}; });
+    column("step:body", [&](std::size_t T) { return mBodyOf[T]; });
+    column("step:face", [&](std::size_t T) { return mStepFace[T]; });
+    // One region per body; its triangles are contiguous.
+    for (std::size_t b = 0, t = 0; b < mBodyNames.size(); ++b) {
+        const std::size_t first = t;
+        while (t < nt && mBodyOf[t] == static_cast<std::int64_t>(b))
+            ++t;
+        NDArray entries(DType::Int64, {t - first});
+        for (std::size_t k = first; k < t; ++k)
+            entries.As<std::int64_t>()[k - first] = static_cast<std::int64_t>(k);
+        mesh.AddRegion(Region(mBodyNames[b], RegionKind::Cell, 2, static_cast<std::int64_t>(b),
+                              std::move(entries)));
+    }
+    set_mesh_length_unit(mesh, 1e-3);
+    return mesh;
+}
+
+double ap242_unit_factor(const StepFile& rFile, std::int64_t Unit, int Depth) {
+    static constexpr std::array<std::pair<std::string_view, double>, 9> prefixes{{
+        {"KILO", 1e6},
+        {"HECTO", 1e5},
+        {"DECA", 1e4},
+        {"DECI", 100.0},
+        {"CENTI", 10.0},
+        {"MILLI", 1.0},
+        {"MICRO", 1e-3},
+        {"NANO", 1e-6},
+        {"PICO", 1e-9},
+    }};
+    if (Depth > kAp242MaxDepth)
+        return 0.0;
+    if (auto si = rFile.Args(Unit, "SI_UNIT")) {
+        std::string_view prefix, name;
+        if (!si->Item())
+            return 0.0;
+        si->Enum(prefix);
+        si->Skip();
+        if (!si->Item() || !si->Enum(name))
+            return 0.0;
+        if (name == "RADIAN" && prefix.empty())
+            return 1.0;
+        if (name != "METRE")
+            return 0.0;
+        if (prefix.empty())
+            return 1000.0;
+        for (const auto& [text, factor] : prefixes)
+            if (text == prefix)
+                return factor;
+        return 0.0;
+    }
+    std::int64_t measure = 0, base = 0;
+    double value = 0.0;
+    auto conversion = rFile.Args(Unit, "CONVERSION_BASED_UNIT");
+    if (!conversion || !conversion->SkipItems(1) || !conversion->Item() ||
+        !conversion->Ref(measure))
+        return 0.0;
+    for (const char* p_keyword : {"LENGTH_MEASURE_WITH_UNIT", "PLANE_ANGLE_MEASURE_WITH_UNIT",
+                                  "MEASURE_WITH_UNIT"})
+        if (auto args = rFile.Args(measure, p_keyword);
+            args && args->Item() && args->Real(value) && args->Item() && args->Ref(base))
+            return value * ap242_unit_factor(rFile, base, Depth + 1);
+    return 0.0;
+}
+
+}  // namespace
+
+StepContent step_content(const StepFile& rFile) {
+    StepContent out;
+    for (const auto& r_instance : rFile.Instances()) {
+        const std::string_view k = r_instance.mKeyword;
+        out.mTessellated = out.mTessellated || ap242_face_kind(k) != nullptr;
+        out.mBrep = out.mBrep || k == "ADVANCED_FACE" || k == "FACE_SURFACE" ||
+                    k == "FACETED_BREP" || k == "GEOMETRIC_CURVE_SET" || k == "GEOMETRIC_SET" ||
+                    k == "EDGE_BASED_WIREFRAME_MODEL" || k == "SHELL_BASED_WIREFRAME_MODEL";
+    }
+    return out;
+}
+
+Mesh read_step_tessellation(const StepFile& rFile) {
+    return Ap242Reader(rFile).Read();
+}
+
+std::int64_t step_linked_face(const StepFile& rFile, std::int64_t Id) {
+    const StepFile::Instance* p_face = rFile.Find(Id);
+    const Ap242FaceKind* p_kind = p_face ? ap242_face_kind(p_face->mKeyword) : nullptr;
+    std::int64_t link = Id;
+    if (p_kind && p_kind->mLink) {
+        StepCursor args = *StepFile::Args(*p_face, p_kind->mKeyword);
+        if (args.SkipItems(4) && args.Item())
+            args.Ref(link);
+    }
+    return link;
+}
+
+double step_unit_factor(const StepFile& rFile, std::int64_t Unit) {
+    return ap242_unit_factor(rFile, Unit, 0);
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_ap242.cpp =====
 // ===== begin src/cpp/src/detail/step_brep.cpp =====
 #include <algorithm>
 #include <array>
@@ -160292,6 +161412,887 @@ StepBrepResult step_brep_write(const std::string& rPath, const Mesh& rSurface,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/step_brep.cpp =====
+// ===== begin src/cpp/src/detail/step_part21.cpp =====
+#include <algorithm>
+#include <charconv>
+#include <cstring>
+#include <system_error>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+[[noreturn]] void p21_fail(const std::string& rWhat) {
+    throw ReadError("meshio++: step: " + rWhat);
+}
+
+bool p21_keyword_char(char C) {
+    return (C >= 'A' && C <= 'Z') || (C >= 'a' && C <= 'z') || (C >= '0' && C <= '9') || C == '_' ||
+           C == '!';
+}
+
+bool p21_digit(char C) {
+    return C >= '0' && C <= '9';
+}
+
+/// The position after the string, comment or single character at @p Pos.
+std::size_t p21_step(std::string_view Text, std::size_t Pos) {
+    const char c = Text[Pos];
+    if (c == '\'' || c == '"') {
+        const std::size_t end = Text.find(c, Pos + 1);
+        if (end == std::string_view::npos)
+            p21_fail("a string is not closed");
+        return end + 1;  // a doubled apostrophe starts the next string
+    }
+    if (c == '/' && Pos + 1 < Text.size() && Text[Pos + 1] == '*') {
+        const std::size_t end = Text.find("*/", Pos + 2);
+        if (end == std::string_view::npos)
+            p21_fail("a comment is not closed");
+        return end + 2;
+    }
+    return Pos + 1;
+}
+
+std::size_t p21_blanks(std::string_view Text, std::size_t Pos) {
+    while (Pos < Text.size() &&
+           (text_is_blank(Text[Pos]) ||
+            (Text[Pos] == '/' && Pos + 1 < Text.size() && Text[Pos + 1] == '*')))
+        Pos = p21_step(Text, Pos);
+    return Pos;
+}
+
+/// The position after the parenthesis that closes the one at @p Pos.
+std::size_t p21_close(std::string_view Text, std::size_t Pos) {
+    std::size_t depth = 0;
+    while (Pos < Text.size()) {
+        const char c = Text[Pos];
+        depth += c == '(' ? 1 : 0;
+        if (c == ')' && --depth == 0)
+            return Pos + 1;
+        Pos = p21_step(Text, Pos);
+    }
+    p21_fail("a parenthesis is not closed");
+}
+
+std::string_view p21_word(std::string_view Text, std::size_t Pos) {
+    std::size_t end = Pos;
+    while (end < Text.size() && p21_keyword_char(Text[end]))
+        ++end;
+    return Text.substr(Pos, end - Pos);
+}
+
+/// Calls `Visit(name, position of its parenthesis)` for the parts of a complex
+/// instance, `( A(...) B(...) )`, until it returns false.
+template <class F>
+void p21_parts(std::string_view Body, F&& rVisit) {
+    std::size_t pos = p21_blanks(Body, 1);
+    while (pos < Body.size() && Body[pos] != ')') {
+        const std::string_view name = p21_word(Body, pos);
+        pos = p21_blanks(Body, pos + name.size());
+        if (name.empty() || pos >= Body.size() || Body[pos] != '(' || !rVisit(name, pos))
+            return;
+        pos = p21_blanks(Body, p21_close(Body, pos));
+    }
+}
+
+int p21_hex(char C) {
+    if (p21_digit(C))
+        return C - '0';
+    if (C >= 'A' && C <= 'F')
+        return C - 'A' + 10;
+    return C >= 'a' && C <= 'f' ? C - 'a' + 10 : -1;
+}
+
+/// Reads @p Digits hexadecimal digits at @p rPos; -1 when they are not there.
+std::int64_t p21_code(std::string_view Text, std::size_t& rPos, int Digits) {
+    if (rPos + static_cast<std::size_t>(Digits) > Text.size())
+        return -1;
+    std::int64_t code = 0;
+    for (int k = 0; k < Digits; ++k) {
+        const int h = p21_hex(Text[rPos + static_cast<std::size_t>(k)]);
+        if (h < 0)
+            return -1;
+        code = code * 16 + h;
+    }
+    rPos += static_cast<std::size_t>(Digits);
+    return code;
+}
+
+/// Decodes the control directives of clause 6.4.3: `\X\hh`, `\X2\...\X0\`,
+/// `\X4\...\X0\` and `\S\c`; any other backslash stays.
+std::string p21_decode(std::string_view Text) {
+    std::string out;
+    std::size_t pos = 0;
+    while (pos < Text.size()) {
+        const std::string_view rest = Text.substr(pos);
+        if (rest.starts_with("\'\'")) {
+            out += '\'';
+            pos += 2;
+        } else if (rest.starts_with("\\\\")) {
+            out += '\\';
+            pos += 2;
+        } else if (rest.starts_with("\\X2\\") || rest.starts_with("\\X4\\")) {
+            const int digits = rest[2] == '2' ? 4 : 8;
+            pos += 4;
+            while (true) {
+                std::int64_t code = p21_code(Text, pos, digits);
+                if (code < 0)
+                    break;
+                if (digits == 4 && code >= 0xD800 && code < 0xDC00) {  // a surrogate pair
+                    const std::int64_t low = p21_code(Text, pos, digits);
+                    code = low < 0xDC00 || low > 0xDFFF
+                               ? 0xFFFD
+                               : 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                }
+                utf8_append(out, code > 0x10FFFF ? 0xFFFDu : static_cast<std::uint32_t>(code));
+            }
+            if (Text.substr(pos).starts_with("\\X0\\"))
+                pos += 4;
+        } else if (rest.starts_with("\\X\\") && rest.size() >= 5 && p21_hex(rest[3]) >= 0 &&
+                   p21_hex(rest[4]) >= 0) {
+            utf8_append(out, static_cast<std::uint32_t>(p21_hex(rest[3]) * 16 + p21_hex(rest[4])));
+            pos += 5;
+        } else if (rest.starts_with("\\S\\") && rest.size() >= 4) {
+            utf8_append(out, static_cast<std::uint32_t>(static_cast<unsigned char>(rest[3])) + 128u);
+            pos += 4;
+        } else {
+            out += Text[pos++];
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+void StepCursor::Blanks() {
+    mPos = p21_blanks(mText, mPos);
+}
+
+bool StepCursor::Accept(char C) {
+    Blanks();
+    if (mPos >= mText.size() || mText[mPos] != C)
+        return false;
+    ++mPos;
+    if (C == '(')
+        mFirst = true;
+    return true;
+}
+
+bool StepCursor::Item() {
+    if (Accept(')')) {
+        mFirst = false;
+        return false;
+    }
+    if (mFirst) {
+        mFirst = false;
+        return true;
+    }
+    if (!Accept(','))
+        p21_fail("a list has neither a comma nor its end after an item");
+    return true;
+}
+
+bool StepCursor::Ref(std::int64_t& rId) {
+    Blanks();
+    if (mPos >= mText.size() || mText[mPos] != '#')
+        return false;
+    std::int64_t id = 0;
+    const char* first = mText.data() + mPos + 1;
+    const auto r = std::from_chars(first, mText.data() + mText.size(), id);
+    if (r.ec != std::errc{} || r.ptr == first || id < 0)
+        return false;
+    mPos = static_cast<std::size_t>(r.ptr - mText.data());
+    rId = id;
+    return true;
+}
+
+bool StepCursor::Real(double& rValue) {
+    Blanks();
+    const std::size_t start = mPos;
+    std::string_view name;
+    const bool typed = Keyword(name) && Accept('(');
+    if (!typed)
+        mPos = start;
+    Blanks();
+    const bool number = mPos < mText.size() && (p21_digit(mText[mPos]) || mText[mPos] == '-' ||
+                                                mText[mPos] == '+' || mText[mPos] == '.');
+    TextCursor text(mText);
+    text.Seek(mPos);
+    double value = 0.0;
+    if (!number || !text.DoublePrefix(value)) {
+        mPos = start;
+        return false;
+    }
+    mPos = text.Pos();
+    if (typed && !Accept(')')) {
+        mPos = start;
+        return false;
+    }
+    mFirst = false;
+    rValue = value;
+    return true;
+}
+
+bool StepCursor::Integer(std::int64_t& rValue) {
+    Blanks();
+    const char* first = mText.data() + mPos;
+    const char* last = mText.data() + mText.size();
+    if (first != last && *first == '+')
+        ++first;
+    std::int64_t value = 0;
+    const auto r = std::from_chars(first, last, value);
+    if (r.ec != std::errc{})
+        return false;
+    mPos = static_cast<std::size_t>(r.ptr - mText.data());
+    rValue = value;
+    return true;
+}
+
+bool StepCursor::String(std::string& rValue) {
+    Blanks();
+    if (mPos >= mText.size() || mText[mPos] != '\'')
+        return false;
+    std::size_t end = p21_step(mText, mPos);
+    while (end < mText.size() && mText[end] == '\'')
+        end = p21_step(mText, end);
+    rValue = utf8_or_latin1(p21_decode(mText.substr(mPos + 1, end - mPos - 2)));
+    mPos = end;
+    return true;
+}
+
+bool StepCursor::Enum(std::string_view& rName) {
+    Blanks();
+    if (mPos >= mText.size() || mText[mPos] != '.')
+        return false;
+    const std::string_view word = p21_word(mText, mPos + 1);
+    const std::size_t end = mPos + 1 + word.size();
+    if (word.empty() || end >= mText.size() || mText[end] != '.')
+        return false;
+    rName = word;
+    mPos = end + 1;
+    return true;
+}
+
+bool StepCursor::Unset() {
+    return Accept('$') || Accept('*');
+}
+
+bool StepCursor::Keyword(std::string_view& rName) {
+    Blanks();
+    const std::string_view word = p21_word(mText, mPos);
+    if (word.empty() || p21_digit(word[0]))
+        return false;
+    rName = word;
+    mPos += word.size();
+    return true;
+}
+
+void StepCursor::Skip() {
+    Blanks();
+    while (mPos < mText.size() && mText[mPos] != ',' && mText[mPos] != ')')
+        mPos = mText[mPos] == '(' ? p21_close(mText, mPos) : p21_step(mText, mPos);
+}
+
+bool StepCursor::SkipItems(int Count) {
+    for (int k = 0; k < Count; ++k) {
+        if (!Item())
+            return false;
+        Skip();
+    }
+    return true;
+}
+
+std::vector<std::int64_t> StepCursor::Refs() {
+    std::vector<std::int64_t> out;
+    const std::size_t start = mPos;
+    std::string_view name;
+    if (!Keyword(name))  // a typed list: COMMON_DATUM_LIST((#1,#2))
+        mPos = start;
+    if (!Open()) {
+        mPos = start;
+        return out;
+    }
+    while (Item()) {
+        std::int64_t id = 0;
+        if (Ref(id)) {
+            out.push_back(id);
+        } else if (Accept('(')) {
+            --mPos;
+            const std::vector<std::int64_t> inner = Refs();
+            out.insert(out.end(), inner.begin(), inner.end());
+        } else {
+            Skip();
+        }
+    }
+    mFirst = false;
+    return out;
+}
+
+StepFile::StepFile(const std::string& rPath) : mSource(rPath) {
+    const std::string_view text = mSource.View();
+    std::size_t pos = p21_blanks(text, 0);
+    if (text.substr(pos).starts_with("\xEF\xBB\xBF"))
+        pos = p21_blanks(text, pos + 3);
+    if (!text.substr(pos).starts_with("ISO-10303-21"))
+        p21_fail("the file does not start with ISO-10303-21");
+    // Statements end at a semicolon; an instance is `#id = ...;`.
+    while (true) {
+        pos = p21_blanks(text, pos);
+        if (pos >= text.size())
+            break;
+        const std::size_t start = pos;
+        while (pos < text.size() && text[pos] != ';')
+            pos = p21_step(text, pos);
+        const std::string_view statement = text.substr(start, pos - start);
+        ++pos;
+        if (statement.empty() || statement[0] != '#')
+            continue;
+        StepCursor cursor(statement);
+        Instance instance;
+        if (!cursor.Ref(instance.mId) || !cursor.Accept('='))
+            continue;  // a reference section's `#id = <...>` has no body to read
+        std::size_t body = p21_blanks(statement, statement.find('=') + 1);
+        instance.mKeyword = p21_word(statement, body);
+        body = p21_blanks(statement, body + instance.mKeyword.size());
+        if (body >= statement.size() || statement[body] != '(')
+            continue;
+        instance.mBody = statement.substr(body, p21_close(statement, body) - body);
+        mInstances.push_back(instance);
+    }
+    mById.resize(mInstances.size());
+    for (std::size_t i = 0; i < mById.size(); ++i)
+        mById[i] = i;
+    std::stable_sort(mById.begin(), mById.end(), [this](std::size_t A, std::size_t B) {
+        return mInstances[A].mId < mInstances[B].mId;
+    });
+}
+
+const StepFile::Instance* StepFile::Find(std::int64_t Id) const {
+    const auto it = std::lower_bound(
+        mById.begin(), mById.end(), Id,
+        [this](std::size_t I, std::int64_t Value) { return mInstances[I].mId < Value; });
+    return it == mById.end() || mInstances[*it].mId != Id ? nullptr : &mInstances[*it];
+}
+
+std::vector<std::string_view> StepFile::Keywords(const Instance& rInstance) {
+    if (!rInstance.mKeyword.empty())
+        return {rInstance.mKeyword};
+    std::vector<std::string_view> out;
+    p21_parts(rInstance.mBody, [&](std::string_view Name, std::size_t) {
+        out.push_back(Name);
+        return true;
+    });
+    return out;
+}
+
+std::optional<StepCursor> StepFile::Args(const Instance& rInstance, std::string_view Keyword) {
+    if (!rInstance.mKeyword.empty()) {
+        if (rInstance.mKeyword != Keyword)
+            return std::nullopt;
+        StepCursor cursor(rInstance.mBody);
+        cursor.Open();
+        return cursor;
+    }
+    std::optional<StepCursor> out;
+    p21_parts(rInstance.mBody, [&](std::string_view Name, std::size_t Pos) {
+        if (Name != Keyword)
+            return true;
+        out.emplace(rInstance.mBody.substr(Pos));
+        out->Open();
+        return false;
+    });
+    return out;
+}
+
+std::optional<StepCursor> StepFile::Args(std::int64_t Id, std::string_view Keyword) const {
+    const Instance* p_instance = Find(Id);
+    return p_instance ? Args(*p_instance, Keyword) : std::nullopt;
+}
+
+bool StepFile::Is(const Instance& rInstance, std::string_view Keyword) {
+    return rInstance.mKeyword.empty() ? Args(rInstance, Keyword).has_value()
+                                      : rInstance.mKeyword == Keyword;
+}
+
+bool StepFile::Is(std::int64_t Id, std::string_view Keyword) const {
+    const Instance* p_instance = Find(Id);
+    return p_instance && Is(*p_instance, Keyword);
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_part21.cpp =====
+// ===== begin src/cpp/src/detail/step_pmi.cpp =====
+#include <algorithm>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+using PmiInstance = StepFile::Instance;
+
+/// The keyword of each tolerance and the type `measure` and the drawing use.
+constexpr std::pair<std::string_view, const char*> kPmiTolerances[] = {
+    {"ANGULARITY_TOLERANCE", "angularity"},
+    {"CIRCULAR_RUNOUT_TOLERANCE", "circular_runout"},
+    {"COAXIALITY_TOLERANCE", "coaxiality"},
+    {"CONCENTRICITY_TOLERANCE", "concentricity"},
+    {"CYLINDRICITY_TOLERANCE", "cylindricity"},
+    {"FLATNESS_TOLERANCE", "flatness"},
+    {"LINE_PROFILE_TOLERANCE", "line_profile"},
+    {"PARALLELISM_TOLERANCE", "parallelism"},
+    {"PERPENDICULARITY_TOLERANCE", "perpendicularity"},
+    {"POSITION_TOLERANCE", "position"},
+    {"ROUNDNESS_TOLERANCE", "circularity"},
+    {"STRAIGHTNESS_TOLERANCE", "straightness"},
+    {"SURFACE_PROFILE_TOLERANCE", "surface_profile"},
+    {"SYMMETRY_TOLERANCE", "symmetry"},
+    {"TOTAL_RUNOUT_TOLERANCE", "total_runout"},
+};
+
+std::string pmi_lower(std::string_view Text) {
+    std::string out(Text);
+    for (char& r_c : out)
+        if (r_c >= 'A' && r_c <= 'Z')
+            r_c = static_cast<char>(r_c - 'A' + 'a');
+    return out;
+}
+
+JsonValue pmi_names(const std::vector<std::string>& rNames) {
+    JsonValue out = JsonValue::Array();
+    for (const std::string& r_name : rNames)
+        out.Push(JsonValue::String(r_name));
+    return out;
+}
+
+/// Reads the callouts of one file into JSON and the regions of one mesh.
+class PmiReader {
+public:
+    PmiReader(const StepFile& rFile, Mesh& rMesh) : mrFile(rFile), mrMesh(rMesh) {}
+    void Read();
+
+private:
+    void Index();
+    void Datums();
+    void Tolerance(const PmiInstance& rInstance, const char* pType);
+    void Dimension(const PmiInstance& rInstance, std::string_view Keyword);
+    void Faces(std::int64_t Aspect, std::set<std::int64_t>& rOut, int Depth) const;
+    /// The region of the faces @p Aspect stands for, named @p rName when it is
+    /// new and that is given; empty when the mesh has none of them.
+    std::string RegionOf(std::int64_t Aspect, const std::string& rName);
+    std::optional<double> Measure(std::int64_t Id) const;
+    std::string DatumText(std::int64_t Id, int Depth) const;
+    std::string Unique(const std::string& rName, const char* pType);
+
+    const StepFile& mrFile;
+    Mesh& mrMesh;
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>> mItemsOf;   // aspect -> items
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>> mRelated;   // relating -> related
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>> mRelating;  // related -> relating
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>>
+        mDimValues;  // dimension -> measures
+    std::unordered_map<std::int64_t, std::pair<std::int64_t, std::int64_t>> mDimLimits;
+    std::unordered_map<std::int64_t, std::string> mZoneOf;                 // tolerance -> zone form
+    std::unordered_map<std::int64_t, std::vector<std::int64_t>> mCellsOf;  // face -> cells
+    std::map<std::vector<std::int64_t>, std::string> mRegionOf;            // faces -> region
+    std::set<std::string> mNames;
+    std::size_t mNumUnplaced = 0;
+    JsonValue mDatums = JsonValue::Array();
+    JsonValue mTolerances = JsonValue::Array();
+    JsonValue mDimensions = JsonValue::Array();
+};
+
+/// A value with its unit, in millimetres or degrees.
+std::optional<double> PmiReader::Measure(std::int64_t Id) const {
+    const PmiInstance* p_measure = mrFile.Find(Id);
+    if (!p_measure)
+        return std::nullopt;
+    double value = 0.0;
+    std::int64_t unit = 0;
+    for (const std::string_view keyword : StepFile::Keywords(*p_measure)) {
+        const bool item = keyword == "MEASURE_REPRESENTATION_ITEM";
+        if (!item && !keyword.ends_with("MEASURE_WITH_UNIT"))
+            continue;
+        StepCursor args = StepFile::Args(*p_measure, keyword).value_or(StepCursor({}));
+        // Alone, a representation item starts with its name.
+        if (item && !args.SkipItems(1))
+            continue;
+        if (!args.Item() || !args.Real(value) || !args.Item() || !args.Ref(unit))
+            continue;
+        const double factor = step_unit_factor(mrFile, unit);
+        if (!(factor > 0.0))
+            return std::nullopt;
+        return value *
+               (mrFile.Is(unit, "PLANE_ANGLE_UNIT") ? factor * 180.0 / MathUtils::kPi : factor);
+    }
+    return std::nullopt;
+}
+
+void PmiReader::Index() {
+    std::map<std::int64_t, std::size_t> body_of;  // a face's first body
+    for (std::size_t b = 0, cell = 0; b < mrMesh.NumCellBlocks(); ++b) {
+        const NDArray& r_faces = mrMesh.CellData("step:face", b);
+        const bool bodies = mrMesh.HasCellData("step:body");
+        for (std::size_t c = 0; c < r_faces.Size(); ++c, ++cell) {
+            // A part placed several times has its callouts on the first.
+            const std::int64_t face = read_int(r_faces, c);
+            const auto body =
+                static_cast<std::size_t>(bodies ? read_int(mrMesh.CellData("step:body", b), c) : 0);
+            if (body_of.emplace(face, body).first->second == body)
+                mCellsOf[face].push_back(static_cast<std::int64_t>(cell));
+        }
+    }
+    for (const PmiInstance& r_instance : mrFile.Instances()) {
+        const std::string_view keyword = r_instance.mKeyword;
+        std::int64_t first = 0, second = 0;
+        if (keyword == "GEOMETRIC_ITEM_SPECIFIC_USAGE" ||
+            keyword == "ITEM_IDENTIFIED_REPRESENTATION_USAGE") {
+            StepCursor args = StepFile::Args(r_instance, keyword).value_or(StepCursor({}));
+            if (!args.SkipItems(2) || !args.Item() || !args.Ref(first) || !args.SkipItems(1) ||
+                !args.Item())
+                continue;
+            std::vector<std::int64_t> items = args.Refs();
+            if (items.empty() && args.Ref(second))
+                items.push_back(second);
+            auto& r_items = mItemsOf[first];
+            r_items.insert(r_items.end(), items.begin(), items.end());
+        } else if (keyword == "SHAPE_ASPECT_RELATIONSHIP" ||
+                   keyword == "FEATURE_FOR_DATUM_TARGET_RELATIONSHIP") {
+            StepCursor args = StepFile::Args(r_instance, keyword).value_or(StepCursor({}));
+            if (args.SkipItems(2) && args.Item() && args.Ref(first) && args.Item() &&
+                args.Ref(second)) {
+                mRelated[first].push_back(second);
+                mRelating[second].push_back(first);
+            }
+        } else if (keyword == "DIMENSIONAL_CHARACTERISTIC_REPRESENTATION") {
+            StepCursor args = StepFile::Args(r_instance, keyword).value_or(StepCursor({}));
+            if (!args.Item() || !args.Ref(first) || !args.Item() || !args.Ref(second))
+                continue;
+            if (auto values = mrFile.Args(second, "SHAPE_DIMENSION_REPRESENTATION");
+                values && values->SkipItems(1) && values->Item())
+                mDimValues[first] = values->Refs();
+        } else if (keyword == "PLUS_MINUS_TOLERANCE") {
+            StepCursor args = StepFile::Args(r_instance, keyword).value_or(StepCursor({}));
+            if (!args.Item() || !args.Ref(first) || !args.Item() || !args.Ref(second))
+                continue;
+            std::int64_t lower = 0, upper = 0;
+            if (auto range = mrFile.Args(first, "TOLERANCE_VALUE");
+                range && range->Item() && range->Ref(lower) && range->Item() && range->Ref(upper))
+                mDimLimits[second] = {lower, upper};
+        } else if (keyword == "TOLERANCE_ZONE") {
+            StepCursor args = StepFile::Args(r_instance, keyword).value_or(StepCursor({}));
+            if (!args.SkipItems(4) || !args.Item())
+                continue;
+            const std::vector<std::int64_t> tolerances = args.Refs();
+            std::string form;
+            if (args.Item() && args.Ref(first))
+                if (auto name = mrFile.Args(first, "TOLERANCE_ZONE_FORM"); name && name->Item())
+                    name->String(form);
+            for (const std::int64_t id : tolerances)
+                mZoneOf[id] = form;
+        }
+    }
+}
+
+/// The faces @p Aspect is on: its own, else those of the aspects it is made of
+/// or, for a datum, established by.
+void PmiReader::Faces(std::int64_t Aspect, std::set<std::int64_t>& rOut, int Depth) const {
+    if (Depth > 16)
+        return;
+    if (const auto it = mItemsOf.find(Aspect); it != mItemsOf.end()) {
+        for (const std::int64_t item : it->second) {
+            // A set of items is a list in one of its own.
+            const PmiInstance* p_item = mrFile.Find(item);
+            const bool set = p_item && (p_item->mKeyword == "SET_REPRESENTATION_ITEM" ||
+                                        p_item->mKeyword == "COMPOUND_REPRESENTATION_ITEM");
+            if (!set) {
+                rOut.insert(step_linked_face(mrFile, item));
+                continue;
+            }
+            StepCursor args = StepFile::Args(*p_item, p_item->mKeyword).value_or(StepCursor({}));
+            if (args.SkipItems(1) && args.Item())
+                for (const std::int64_t id : args.Refs())
+                    rOut.insert(step_linked_face(mrFile, id));
+        }
+        return;
+    }
+    const auto& r_links = mrFile.Is(Aspect, "DATUM") ? mRelating : mRelated;
+    if (const auto it = r_links.find(Aspect); it != r_links.end())
+        for (const std::int64_t other : it->second)
+            if (!mrFile.Is(other, "DATUM"))
+                Faces(other, rOut, Depth + 1);
+}
+
+std::string PmiReader::RegionOf(std::int64_t Aspect, const std::string& rName) {
+    std::set<std::int64_t> all;
+    Faces(Aspect, all, 0);
+    std::vector<std::int64_t> faces;
+    for (const std::int64_t face : all)
+        if (mCellsOf.count(face) != 0)
+            faces.push_back(face);
+    if (faces.empty())
+        return {};
+    if (const auto it = mRegionOf.find(faces); it != mRegionOf.end())
+        return it->second;
+    std::string name = "pmi:" + (rName.empty() ? "face" + std::to_string(faces[0]) : rName);
+    if (rName.empty() && faces.size() > 1)
+        name += "+" + std::to_string(faces.size() - 1);
+    while (mrMesh.HasRegion(name, RegionKind::Cell))
+        name += "_";
+    std::vector<std::int64_t> cells;
+    for (const std::int64_t face : faces) {
+        const auto& r_cells = mCellsOf[face];
+        cells.insert(cells.end(), r_cells.begin(), r_cells.end());
+    }
+    std::sort(cells.begin(), cells.end());
+    NDArray entries(DType::Int64, {cells.size()});
+    std::copy(cells.begin(), cells.end(), entries.As<std::int64_t>());
+    mrMesh.AddRegion(Region(name, RegionKind::Cell, 2, faces[0], std::move(entries)));
+    mRegionOf.emplace(std::move(faces), name);
+    return name;
+}
+
+/// `rName`, or the type and a number; a name used before gets a number too.
+std::string PmiReader::Unique(const std::string& rName, const char* pType) {
+    std::string out = rName;
+    for (std::size_t k = rName.empty() ? 1 : 2; out.empty() || mNames.count(out) != 0; ++k)
+        out = (rName.empty() ? std::string(pType) : rName) + "_" + std::to_string(k);
+    mNames.insert(out);
+    return out;
+}
+
+/// The letter of a datum, or `A-B` for a common one.
+std::string PmiReader::DatumText(std::int64_t Id, int Depth) const {
+    const PmiInstance* p_instance = mrFile.Find(Id);
+    std::string out;
+    if (!p_instance || Depth > 8)
+        return out;
+    if (auto args = StepFile::Args(*p_instance, "DATUM")) {
+        if (args->SkipItems(4) && args->Item())
+            args->String(out);
+        return out;
+    }
+    std::int64_t datum = 0;
+    if (auto args = StepFile::Args(*p_instance, "DATUM_REFERENCE")) {  // (precedence, datum)
+        if (args->SkipItems(1) && args->Item() && args->Ref(datum))
+            out = DatumText(datum, Depth + 1);
+        return out;
+    }
+    for (const char* p_keyword : {"DATUM_REFERENCE_COMPARTMENT", "DATUM_REFERENCE_ELEMENT"}) {
+        auto args = StepFile::Args(*p_instance, p_keyword);
+        if (!args || !args->SkipItems(4) || !args->Item())
+            continue;
+        if (args->Ref(datum))
+            return DatumText(datum, Depth + 1);
+        for (const std::int64_t id : args->Refs()) {  // COMMON_DATUM_LIST((...))
+            const std::string text = DatumText(id, Depth + 1);
+            out += (out.empty() || text.empty() ? "" : "-") + text;
+        }
+        return out;
+    }
+    return out;
+}
+
+void PmiReader::Datums() {
+    std::map<std::string, std::int64_t> letters;  // sorted, the first of each
+    for (const PmiInstance& r_instance : mrFile.Instances())
+        if (StepFile::Is(r_instance, "DATUM"))
+            if (const std::string letter = DatumText(r_instance.mId, 0); !letter.empty())
+                letters.emplace(letter, r_instance.mId);
+    for (const auto& [letter, id] : letters) {
+        const std::string region = RegionOf(id, letter);
+        mNumUnplaced += region.empty() ? 1 : 0;
+        JsonValue datum = JsonValue::Object();
+        datum.Add("name", JsonValue::String(letter));
+        datum.Add("region", JsonValue::String(region));
+        mDatums.Push(std::move(datum));
+    }
+}
+
+void PmiReader::Tolerance(const PmiInstance& rInstance, const char* pType) {
+    // Alone, the tolerance holds the inherited parameters itself.
+    const bool complex = rInstance.mKeyword.empty();
+    auto args = StepFile::Args(
+        rInstance, complex ? std::string_view("GEOMETRIC_TOLERANCE") : rInstance.mKeyword);
+    std::int64_t magnitude = 0, aspect = 0;
+    std::string name;
+    if (!args || !args->Item())
+        return;
+    args->String(name);
+    args->Skip();
+    if (!args->SkipItems(1) || !args->Item() || !args->Ref(magnitude) || !args->Item())
+        return;
+    args->Ref(aspect);
+    const std::optional<double> limit = Measure(magnitude);
+    if (!limit)
+        return;
+    std::optional<StepCursor> with;
+    if (complex)
+        with = StepFile::Args(rInstance, "GEOMETRIC_TOLERANCE_WITH_DATUM_REFERENCE");
+    else
+        with = args;
+    std::vector<std::string> datums, modifiers;
+    if (with && with->Item())
+        for (const std::int64_t id : with->Refs()) {
+            std::vector<std::int64_t> compartments{id};
+            if (auto system = mrFile.Args(id, "DATUM_SYSTEM"))
+                compartments = system->SkipItems(4) && system->Item() ? system->Refs()
+                                                                      : std::vector<std::int64_t>{};
+            for (const std::int64_t compartment : compartments)
+                if (std::string text = DatumText(compartment, 0); !text.empty())
+                    datums.push_back(std::move(text));
+        }
+    if (auto list = StepFile::Args(rInstance, "GEOMETRIC_TOLERANCE_WITH_MODIFIERS");
+        list && list->Item() && list->Open())
+        while (list->Item()) {
+            std::string_view modifier;
+            if (list->Enum(modifier))
+                modifiers.push_back(pmi_lower(modifier));
+            list->Skip();
+        }
+    const std::string region = RegionOf(aspect, "");
+    mNumUnplaced += region.empty() ? 1 : 0;
+    JsonValue out = JsonValue::Object();
+    out.Add("name", JsonValue::String(Unique(name, pType)));
+    out.Add("type", JsonValue::String(pType));
+    out.Add("limit", JsonValue::Number(*limit));
+    out.Add("region", JsonValue::String(region));
+    out.Add("datums", pmi_names(datums));
+    out.Add("modifiers", pmi_names(modifiers));
+    const auto zone = mZoneOf.find(rInstance.mId);
+    out.Add("zone", JsonValue::String(zone == mZoneOf.end() ? "" : zone->second));
+    mTolerances.Push(std::move(out));
+}
+
+void PmiReader::Dimension(const PmiInstance& rInstance, std::string_view Keyword) {
+    StepCursor args = StepFile::Args(rInstance, Keyword).value_or(StepCursor({}));
+    const bool size = Keyword.ends_with("_SIZE");
+    const bool angular = Keyword.starts_with("ANGULAR");
+    std::string name;
+    std::vector<std::int64_t> aspects;
+    std::int64_t id = 0;
+    if (size) {  // (aspect, name)
+        if (args.Item() && args.Ref(id))
+            aspects.push_back(id);
+        if (args.Item())
+            args.String(name);
+    } else if (args.Item()) {  // (name, description, relating, related)
+        args.String(name);
+        args.Skip();
+        if (args.SkipItems(1))
+            while (aspects.size() < 2 && args.Item() && args.Ref(id))
+                aspects.push_back(id);
+    }
+    const std::string label = pmi_lower(name);
+    const std::string type = angular                                                ? "angle"
+                             : label.find("diameter") != std::string::npos          ? "diameter"
+                             : label.find("radius") != std::string::npos            ? "radius"
+                             : !size || label.find("distance") != std::string::npos ? "distance"
+                             : label.empty()                                        ? "size"
+                                                                                    : label;
+    // The nominal value and the limits, by the names of the measures.
+    std::optional<double> nominal, lower, upper;
+    for (const std::int64_t measure : mDimValues[rInstance.mId]) {
+        const PmiInstance* p_measure = mrFile.Find(measure);
+        std::string what;
+        if (p_measure && p_measure->mKeyword.empty()) {
+            if (auto item = StepFile::Args(*p_measure, "REPRESENTATION_ITEM"); item && item->Item())
+                item->String(what);
+        } else if (p_measure) {
+            if (StepCursor item =
+                    StepFile::Args(*p_measure, p_measure->mKeyword).value_or(StepCursor({}));
+                item.Item())
+                item.String(what);
+        }
+        const std::optional<double> value = Measure(measure);
+        if (!value)
+            continue;
+        if (what == "upper limit")
+            upper = value;
+        else if (what == "lower limit")
+            lower = value;
+        else if (!nominal)
+            nominal = value;
+    }
+    if (!nominal && lower && upper)
+        nominal = 0.5 * (*lower + *upper);
+    if (nominal) {
+        lower = lower ? std::optional<double>(*lower - *nominal) : std::nullopt;
+        upper = upper ? std::optional<double>(*upper - *nominal) : std::nullopt;
+    }
+    if (const auto it = mDimLimits.find(rInstance.mId); it != mDimLimits.end()) {
+        lower = Measure(it->second.first);
+        upper = Measure(it->second.second);
+    }
+    std::vector<std::string> regions;
+    for (const std::int64_t aspect : aspects) {
+        regions.push_back(RegionOf(aspect, ""));
+        mNumUnplaced += regions.back().empty() ? 1 : 0;
+    }
+    auto number = [](const std::optional<double>& rValue) {
+        return rValue ? JsonValue::Number(*rValue) : JsonValue::Null();
+    };
+    JsonValue out = JsonValue::Object();
+    out.Add("name", JsonValue::String(Unique("", type.c_str())));
+    out.Add("type", JsonValue::String(type));
+    out.Add("regions", pmi_names(regions));
+    out.Add("nominal", number(nominal));
+    out.Add("lower", number(lower));
+    out.Add("upper", number(upper));
+    mDimensions.Push(std::move(out));
+}
+
+void PmiReader::Read() {
+    Index();
+    Datums();
+    for (const PmiInstance& r_instance : mrFile.Instances())
+        for (const std::string_view keyword : StepFile::Keywords(r_instance)) {
+            for (const auto& [name, p_type] : kPmiTolerances)
+                if (keyword == name)
+                    Tolerance(r_instance, p_type);
+            if (keyword == "DIMENSIONAL_SIZE" || keyword == "ANGULAR_SIZE" ||
+                keyword == "DIMENSIONAL_LOCATION" || keyword == "ANGULAR_LOCATION" ||
+                keyword == "DIRECTED_DIMENSIONAL_LOCATION")
+                Dimension(r_instance, keyword);
+        }
+    if (mDatums.mItems.empty() && mTolerances.mItems.empty() && mDimensions.mItems.empty())
+        return;
+    if (mNumUnplaced > 0)
+        log::warn("step: {} callout reference(s) name no face of the mesh", mNumUnplaced);
+    JsonValue table = JsonValue::Object();
+    table.Add("datums", std::move(mDatums));
+    table.Add("tolerances", std::move(mTolerances));
+    table.Add("dimensions", std::move(mDimensions));
+    const std::string text = write_json(table, 0);
+    NDArray bytes(DType::UInt8, {text.size()});
+    std::copy(text.begin(), text.end(), bytes.As<std::uint8_t>());
+    mrMesh.AddFieldData(kStepPmiName, std::move(bytes));
+}
+
+}  // namespace
+
+void attach_step_pmi(Mesh& rMesh, const StepFile& rFile) {
+    if (rMesh.HasCellData("step:face"))
+        PmiReader(rFile, rMesh).Read();
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_pmi.cpp =====
 // ===== begin src/cpp/src/detail/step_stream.cpp =====
 #include <cstdint>
 #include <ios>
@@ -160339,7 +162340,8 @@ std::string step_string(const std::string& rText) {
     return out;
 }
 
-StepStream::StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit)
+StepStream::StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit,
+                       StepSchema Schema)
     : mPath(rPath) {
     const std::string name = step_string(ss_basename(rPath));
     mOut += "ISO-10303-21;\n/*\n";
@@ -160351,11 +162353,19 @@ StepStream::StepStream(const std::string& rPath, const std::string& rDescription
     mOut += "*/\nHEADER;\n";
     mOut += "FILE_DESCRIPTION(('" + step_string(rDescription) + "'),'2;1');\n";
     mOut += "FILE_NAME('" + name + "','1970-01-01T00:00:00',(''),(''),'meshio++','meshio++','');\n";
-    mOut += "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n";
+    const bool ap242 = Schema == StepSchema::Ap242;
+    mOut += ap242
+                ? "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF "
+                  "{ 1 0 10303 442 1 1 4 }'));\nENDSEC;\nDATA;\n"
+                : "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\nENDSEC;\nDATA;\n";
 
     const std::int64_t app =
-        Ent("APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
-    Ent("APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',2000," +
+        Ent(ap242 ? "APPLICATION_CONTEXT('managed model based 3d engineering')"
+                  : "APPLICATION_CONTEXT('core data for automotive mechanical design processes')");
+    Ent((ap242 ? "APPLICATION_PROTOCOL_DEFINITION('international standard',"
+                 "'ap242_managed_model_based_3d_engineering',2014,"
+               : "APPLICATION_PROTOCOL_DEFINITION('international standard','automotive_design',"
+                 "2000,") +
         Ref(app) + ")");
     const std::int64_t pctx = Ent("PRODUCT_CONTEXT(''," + Ref(app) + ",'mechanical')");
     const std::int64_t pdctx =
@@ -160468,6 +162478,19 @@ void StepStream::FinishMixed(const std::vector<std::int64_t>& rSolids,
     Write();
 }
 
+void StepStream::FinishTessellated(const std::vector<std::int64_t>& rItems) {
+    const std::int64_t main =
+        Ent("SHAPE_REPRESENTATION('',(" + Ref(mOrigin) + ")," + Ref(mContext) + ")");
+    Ent("SHAPE_DEFINITION_REPRESENTATION(" + Ref(mShape) + "," + Ref(main) + ")");
+    std::string items;
+    for (const std::int64_t i : rItems)
+        items += (items.empty() ? "" : ",") + Ref(i);
+    const std::int64_t rep =
+        Ent("TESSELLATED_SHAPE_REPRESENTATION('',(" + items + ")," + Ref(mContext) + ")");
+    Ent("SHAPE_REPRESENTATION_RELATIONSHIP('',''," + Ref(rep) + "," + Ref(main) + ")");
+    Write();
+}
+
 void StepStream::Write() {
     mOut += "ENDSEC;\nEND-ISO-10303-21;\n";
     if (mPath.empty())
@@ -160480,6 +162503,211 @@ void StepStream::Write() {
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/step_stream.cpp =====
+// ===== begin src/cpp/src/detail/step_tessellated.cpp =====
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr const char* kStepTessPrefix = "meshio++: step: ";
+
+/// One use of an edge by a triangle, ordered by the edge.
+struct StepTessUse {
+    std::int64_t mLo;
+    std::int64_t mHi;
+    std::size_t mTriangle;
+    bool mForward;
+
+    bool operator<(const StepTessUse& rOther) const {
+        if (mLo != rOther.mLo)
+            return mLo < rOther.mLo;
+        return mHi != rOther.mHi ? mHi < rOther.mHi : mTriangle < rOther.mTriangle;
+    }
+};
+
+/// Per triangle, the face it goes to: its `cad:index`, else its `segment:patch`.
+std::vector<std::int64_t> step_tess_faces(const Mesh& rSurface,
+                                          const std::vector<std::int64_t>& rCellOf) {
+    std::vector<std::int64_t> per_cell, out(rCellOf.size(), 0);
+    for (const char* p_name : {"cad:index", "segment:patch"}) {
+        if (!rSurface.HasCellData(p_name))
+            continue;
+        for (std::size_t b = 0; b < rSurface.NumCellBlocks(); ++b) {
+            const NDArray& r_values = rSurface.CellData(p_name, b);
+            if (r_values.Size() != rSurface.Cells(b).NumCells())
+                return out;
+            for (std::size_t c = 0; c < r_values.Size(); ++c)
+                per_cell.push_back(read_int(r_values, c));
+        }
+        for (std::size_t t = 0; t < out.size(); ++t)
+            out[t] = per_cell[static_cast<std::size_t>(rCellOf[t])];
+        break;
+    }
+    return out;
+}
+
+}  // namespace
+
+void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, double LengthUnit) {
+    std::size_t total = 0;
+    for (const auto cb : rSurface.CellRange())
+        total += cb.NumCells();
+    SurfaceRings rings;
+    try {
+        rings = surface_rings(rSurface, std::vector<std::uint8_t>(total, 1), kStepTessPrefix);
+    } catch (const std::invalid_argument& r_err) {
+        throw WriteError(r_err.what());
+    }
+    if (rings.NumFaces() < total) {
+        log::warn("step: {} cell(s) that are not surface facets (lines, vertices) are dropped",
+                  total - rings.NumFaces());
+        provenance_note("cells-dropped", "cells that are not surface facets");
+    }
+    const std::vector<double> xyz = surface_xyz(rSurface);
+    // Triangles, a larger ring fanned from its first corner.
+    std::vector<std::int64_t> start{0}, nodes, cell_of;
+    for (std::size_t f = 0; f < rings.NumFaces(); ++f) {
+        const auto first = static_cast<std::size_t>(rings.mStart[f]);
+        const auto last = static_cast<std::size_t>(rings.mStart[f + 1]);
+        for (std::size_t k = first + 1; k + 1 < last; ++k) {
+            const std::int64_t a = rings.mNodes[first], b = rings.mNodes[k], c = rings.mNodes[k + 1];
+            if (a == b || b == c || a == c)
+                continue;
+            nodes.insert(nodes.end(), {a, b, c});
+            start.push_back(static_cast<std::int64_t>(nodes.size()));
+            cell_of.push_back(rings.mCell[f]);
+        }
+    }
+    const std::size_t nt = cell_of.size();
+    if (nt == 0)
+        throw WriteError(std::string(kStepTessPrefix) + "no surface facets to write");
+
+    // The pieces joined across edges, and which of them are closed.
+    std::vector<StepTessUse> uses;
+    uses.reserve(3 * nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::int64_t u = nodes[3 * t + k], v = nodes[3 * t + (k + 1) % 3];
+            uses.push_back({std::min(u, v), std::max(u, v), t, u < v});
+        }
+    std::sort(uses.begin(), uses.end());
+    std::vector<std::size_t> parent(nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        parent[t] = t;
+    std::vector<std::size_t> open;  // a triangle of each edge that closes nothing
+    for (std::size_t i = 0, j = 0; i < uses.size(); i = j) {
+        for (j = i + 1; j < uses.size() && uses[j].mLo == uses[i].mLo && uses[j].mHi == uses[i].mHi;
+             ++j) {
+            const std::size_t a = UnionFind<std::size_t>::FindIn(parent, uses[i].mTriangle);
+            const std::size_t b = UnionFind<std::size_t>::FindIn(parent, uses[j].mTriangle);
+            parent[std::max(a, b)] = std::min(a, b);
+        }
+        if (j - i != 2 || uses[i].mForward == uses[i + 1].mForward)
+            open.push_back(uses[i].mTriangle);
+    }
+    std::vector<std::size_t> piece_of;
+    std::vector<double> volume;
+    const std::size_t npieces = step_piece_volumes(
+        nt, [&](std::size_t T) { return UnionFind<std::size_t>::FindIn(parent, T); }, start, nodes,
+        xyz, piece_of, volume);
+    std::vector<std::uint8_t> closed(npieces, 1);
+    for (const std::size_t t : open)
+        closed[piece_of[t]] = 0;
+    std::size_t flipped = 0;
+    for (std::size_t p = 0; p < npieces; ++p)
+        flipped += closed[p] != 0 && volume[p] < 0.0 ? 1 : 0;
+    if (flipped > 0)
+        log::warn("step: {} piece(s) of the surface are wound inwards; written reversed", flipped);
+
+    const std::vector<std::int64_t> face_of = step_tess_faces(rSurface, cell_of);
+    std::vector<std::size_t> order(nt);
+    for (std::size_t t = 0; t < nt; ++t)
+        order[t] = t;
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t A, std::size_t B) {
+        return piece_of[A] != piece_of[B] ? piece_of[A] < piece_of[B] : face_of[A] < face_of[B];
+    });
+
+    StepStream st(rPath, "meshio++ tessellation", LengthUnit, StepSchema::Ap242);
+    std::vector<std::int64_t> items;
+    // The place of a point in the list written last, looked up by point id.
+    std::vector<std::int64_t> place(xyz.size() / 3, 0);
+    auto listed = [&](std::size_t First, std::size_t Last) {
+        std::vector<std::int64_t> points;
+        for (std::size_t i = First; i < Last; ++i)
+            for (std::size_t k = 0; k < 3; ++k)
+                points.push_back(nodes[3 * order[i] + k]);
+        std::sort(points.begin(), points.end());
+        points.erase(std::unique(points.begin(), points.end()), points.end());
+        return points;
+    };
+    std::size_t solids = 0, shells = 0;
+    for (std::size_t i = 0, end = 0; i < nt; i = end) {
+        const std::size_t piece = piece_of[order[i]];
+        for (end = i; end < nt && piece_of[order[end]] == piece;)
+            ++end;
+        const std::vector<std::int64_t> points = listed(i, end);
+        std::string text;
+        for (const std::int64_t p : points) {
+            const double* p_point = &xyz[static_cast<std::size_t>(p) * 3];
+            for (int k = 0; k < 3; ++k)
+                if (!std::isfinite(p_point[k]))
+                    throw WriteError(std::string(kStepTessPrefix) + "a coordinate is not finite");
+            text += (text.empty() ? "" : ",") + StepStream::Triple(p_point);
+        }
+        const std::int64_t coordinates = st.Ent(
+            "COORDINATES_LIST(''," + std::to_string(points.size()) + ",(" + text + "))");
+        const bool reverse = closed[piece] != 0 && volume[piece] < 0.0;
+        std::string faces;
+        for (std::size_t j = i, stop = i; j < end; j = stop) {
+            const std::int64_t face = face_of[order[j]];
+            for (stop = j; stop < end && face_of[order[stop]] == face;)
+                ++stop;
+            // The face's points, as places in the piece's list, then its
+            // corners, as places among the face's points.
+            const std::vector<std::int64_t> used = listed(j, stop);
+            for (std::size_t k = 0; k < points.size(); ++k)
+                place[static_cast<std::size_t>(points[k])] = static_cast<std::int64_t>(k + 1);
+            std::string index, triangles;
+            for (const std::int64_t p : used)
+                index += (index.empty() ? "" : ",") +
+                         std::to_string(place[static_cast<std::size_t>(p)]);
+            for (std::size_t k = 0; k < used.size(); ++k)
+                place[static_cast<std::size_t>(used[k])] = static_cast<std::int64_t>(k + 1);
+            for (std::size_t k = j; k < stop; ++k) {
+                const std::int64_t* p = &nodes[3 * order[k]];
+                triangles += triangles.empty() ? "(" : ",(";
+                for (std::size_t c = 0; c < 3; ++c)
+                    triangles +=
+                        (c ? "," : "") +
+                        std::to_string(place[static_cast<std::size_t>(p[reverse ? 2 - c : c])]);
+                triangles += ")";
+            }
+            const std::int64_t id =
+                st.Ent("TRIANGULATED_FACE(''," + StepStream::Ref(coordinates) + "," +
+                       std::to_string(used.size()) + ",(),$,(" + index + "),(" + triangles + "))");
+            faces += (faces.empty() ? "" : ",") + StepStream::Ref(id);
+        }
+        const bool solid = closed[piece] != 0;
+        const std::string name =
+            solid ? "solid" + std::to_string(++solids) : "shell" + std::to_string(++shells);
+        items.push_back(st.Ent(std::string(solid ? "TESSELLATED_SOLID" : "TESSELLATED_SHELL") +
+                               "('" + name + "',(" + faces + "),$)"));
+    }
+    st.FinishTessellated(items);
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/step_tessellated.cpp =====
 // ===== begin src/cpp/src/detail/step_wireframe.cpp =====
 #include <array>
 #include <cmath>
@@ -193907,21 +196135,26 @@ void write_cad_json(const std::string& rPath, const Mesh& rMesh, const BrepInfo&
 // ===== end src/cpp/src/formats/cad_json.cpp =====
 // ===== begin src/cpp/src/formats/cad_read.cpp =====
 #include <functional>
+#include <optional>
+#include <stdexcept>
 #include <string>
 
 // Project includes
+
+// Project includes (private, not installed)
 
 namespace meshioplusplus {
 
 namespace {
 
 [[noreturn]] void cad_read_unsupported(const char* pFormat) {
-    throw Unsupported(std::string("meshio++: ") + pFormat +
-                      ": reading needs a CAD kernel (OpenCASCADE), which the release binaries "
-                      "carry and the Python wheels provide through the meshioplusplus-occt "
-                      "package (pip install meshioplusplus[occt]); a source build needs "
-                      "-DMESHIOPLUSPLUS_WITH_OCCT=ON (OpenCASCADE 7.6 or later, "
-                      "build/build-occt.sh builds one)");
+    throw Unsupported(
+        std::string("meshio++: ") + pFormat +
+        ": reading a B-rep needs a CAD kernel (OpenCASCADE), which the release binaries "
+        "carry and the Python wheels provide through the meshioplusplus-occt "
+        "package (pip install meshioplusplus[occt]); a source build needs "
+        "-DMESHIOPLUSPLUS_WITH_OCCT=ON (OpenCASCADE 7.6 or later, "
+        "build/build-occt.sh builds one)");
 }
 
 Mesh cad_read(const char* pFormat, bool Iges, const std::string& rPath, BrepInfo& rInfo,
@@ -193938,6 +196171,16 @@ Mesh cad_read(const char* pFormat, bool Iges, const std::string& rPath, BrepInfo
 
 }  // namespace
 
+CadGeometry cad_geometry_from_name(const std::string& rName) {
+    if (rName == "auto")
+        return CadGeometry::Auto;
+    if (rName == "brep")
+        return CadGeometry::Brep;
+    if (rName == "tessellated")
+        return CadGeometry::Tessellated;
+    throw std::invalid_argument("meshio++: step: geometry must be 'auto', 'brep' or 'tessellated'");
+}
+
 bool cad_read_has_occt() noexcept {
     return cad_kernel() != nullptr;
 }
@@ -193948,7 +196191,40 @@ Mesh read_step(const std::string& rPath) {
 }
 
 Mesh read_step(const std::string& rPath, BrepInfo& rInfo, const CadReadOptions& rOptions) {
-    return cad_read("step", false, rPath, rInfo, rOptions);
+    const auto p_kernel = cad_kernel();
+    const bool kernel = p_kernel && p_kernel->mReadStep;
+    if (rOptions.mGeometry == CadGeometry::Brep && !kernel)
+        return cad_read("step", false, rPath, rInfo, rOptions);  // refuses, saying why
+    // The scan costs a few passes over the text; a kernel takes far longer.
+    std::optional<detail::StepFile> file;
+    try {
+        file.emplace(rPath);
+    } catch (const ReadError&) {
+        if (!kernel || rOptions.mGeometry == CadGeometry::Tessellated)
+            throw;
+        return cad_read("step", false, rPath, rInfo, rOptions);
+    }
+    const detail::StepContent content = detail::step_content(*file);
+    auto read_brep = [&] {
+        Mesh mesh = cad_read("step", false, rPath, rInfo, rOptions);
+        detail::attach_step_pmi(mesh, *file);
+        return mesh;
+    };
+    if (rOptions.mGeometry == CadGeometry::Tessellated && !content.mTessellated)
+        throw ReadError("meshio++: step: '" + rPath + "' stores no triangles");
+    if (rOptions.mGeometry == CadGeometry::Tessellated ||
+        (rOptions.mGeometry == CadGeometry::Auto && content.mTessellated &&
+         (!kernel || !content.mBrep))) {
+        if (content.mBrep && rOptions.mGeometry == CadGeometry::Auto)
+            log::info("step: no CAD kernel: the triangles the file stores are read, not its B-rep");
+        if (rOptions.mHeal || rOptions.mSewTolerance > 0.0)
+            log::warn("step: stored triangles are read as they are: healing is for a B-rep");
+        rInfo = BrepInfo{};
+        Mesh mesh = detail::read_step_tessellation(*file);
+        detail::attach_step_pmi(mesh, *file);
+        return mesh;
+    }
+    return read_brep();
 }
 
 Mesh read_iges(const std::string& rPath) {
@@ -281423,9 +283699,10 @@ void detail::write_step_report(const std::string& rPath, const Mesh& rMesh,
                                const std::vector<StepFreeformFace>* pFreeform,
                                const std::vector<StepEdgeCurve>* pEdgeCurves, bool BuildBrep) {
     if (rOptions.mFaces != StepFaces::Auto && rOptions.mFaces != StepFaces::Planar &&
-        rOptions.mFaces != StepFaces::Fitted && rOptions.mFaces != StepFaces::Facet)
+        rOptions.mFaces != StepFaces::Fitted && rOptions.mFaces != StepFaces::Facet &&
+        rOptions.mFaces != StepFaces::Tessellated)
         throw WriteError(std::string(kStepPrefix) +
-                         "faces must be 'auto', 'planar', 'fitted' or 'facet'");
+                         "faces must be 'auto', 'planar', 'fitted', 'facet' or 'tessellated'");
     if (std::isnan(rOptions.mTolerance) || std::isinf(rOptions.mTolerance))
         throw WriteError(std::string(kStepPrefix) + "the tolerance must be finite");
     // A line mesh is curves (roadmap 7.6.5): a sketch's pieces, else polylines.
@@ -281439,6 +283716,10 @@ void detail::write_step_report(const std::string& rPath, const Mesh& rMesh,
     if (volume)
         skin = extract_skin(rMesh, /*linearize=*/true);
     const Mesh& surface = volume ? skin : rMesh;
+    if (rOptions.mFaces == StepFaces::Tessellated) {
+        detail::write_step_tessellation(rPath, surface, detail::mesh_length_unit(rMesh));
+        return;
+    }
     detail::ClosedFacets shell;
     try {
         shell = detail::closed_facets(surface, kStepPrefix);
@@ -348735,6 +351016,12 @@ std::vector<std::string> ms_names(const JsonValue& rObj, const char* pKey,
     return out;
 }
 
+/// An element or check of a callout: what cannot be measured is reported.
+bool ms_optional(const JsonValue& rObj) {
+    const JsonValue* v = ms_find(rObj, "optional");
+    return v && v->IsBool() && v->mBool;
+}
+
 // --- geometry -----------------------------------------------------------------
 
 double ms_point_line(const Vec3& rP, const Vec3& rA, const Vec3& rD) {
@@ -348800,6 +351087,8 @@ struct MsRun {
     MeasureElement Construct(const JsonValue& rSpec, const std::string& rName);
     MeasureCheck Dimension(const JsonValue& rSpec, std::size_t K);
     MeasureCheck Tolerance(const JsonValue& rSpec, std::size_t K);
+    double NominalOffset(const JsonValue& rSpec, const MeasureElement& rFeature, bool Position,
+                         const std::string& rWhere) const;
 };
 
 MeasureElement MsRun::Fit(const JsonValue& rSpec, const std::string& rName) {
@@ -348879,6 +351168,8 @@ MeasureElement MsRun::Fit(const JsonValue& rSpec, const std::string& rName) {
     for (const std::string& w : r.mWarnings)
         mWarnings.push_back(where + ": " + w);
     const Mesh& m = r.mMesh;
+    if (m.FieldData("fit:patch_type").Size() == 0)
+        ms_refuse(where + ": region '" + o.mRegion + "' has no surface cells");
     if (!patch)
         mask = detail::cell_region_mask(m, region.empty() ? out_region : region, ncells, kMsPrefix);
     const std::int64_t t = detail::read_int(m.FieldData("fit:patch_type"), 0);
@@ -349082,11 +351373,16 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
     const std::string where = "dimension '" + c.mName + "'";
     c.mType = ms_text(rSpec, "type", where);
     c.mOf = ms_names(rSpec, "between", where);
-    if (c.mOf.size() != 2)
-        ms_refuse(where + ": 'between' names two elements");
+    const bool size = c.mType == "diameter" || c.mType == "radius";
+    if (c.mOf.size() != (size ? 1 : 2))
+        ms_refuse(where + ": 'between' names " + (size ? "one element" : "two elements"));
     const MeasureElement& a = Get(c.mOf[0], where);
-    const MeasureElement& b = Get(c.mOf[1], where);
-    if (c.mType == "distance") {
+    const MeasureElement& b = Get(c.mOf.back(), where);
+    if (size) {
+        if (a.mKind != ElementKind::Cylinder && a.mKind != ElementKind::Sphere)
+            ms_refuse(where + ": '" + c.mType + "' takes a cylinder or a sphere");
+        c.mValue = c.mType == "radius" ? a.mRadius : 2.0 * a.mRadius;
+    } else if (c.mType == "distance") {
         const bool pa = ms_point_like(a), pb = ms_point_like(b);
         const bool la = ms_line_like(a), lb = ms_line_like(b);
         const bool qa = a.mKind == ElementKind::Plane, qb = b.mKind == ElementKind::Plane;
@@ -349135,7 +351431,7 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
             deg = 90.0 - deg;
         c.mValue = deg;
     } else {
-        ms_refuse(where + ": 'type' must be distance or angle");
+        ms_refuse(where + ": 'type' must be distance, angle, diameter or radius");
     }
     if (const JsonValue* n = ms_find(rSpec, "nominal")) {
         if (!n->IsNumber())
@@ -349145,15 +351441,60 @@ MeasureCheck MsRun::Dimension(const JsonValue& rSpec, std::size_t K) {
         c.mDeviation = c.mValue - c.mNominal;
     }
     if (const JsonValue* t = ms_find(rSpec, "tolerance")) {
-        if (!t->IsNumber() || !(t->mNumber >= 0.0))
-            ms_refuse(where + ": 'tolerance' must be a number >= 0");
+        const bool pair = t->IsArray() && t->mItems.size() == 2 && t->mItems[0].IsNumber() &&
+                          t->mItems[1].IsNumber() && t->mItems[0].mNumber <= t->mItems[1].mNumber;
+        if (!pair && (!t->IsNumber() || !(t->mNumber >= 0.0)))
+            ms_refuse(where + ": 'tolerance' must be a number >= 0, or [lower, upper]");
         if (!c.mHasNominal)
             ms_refuse(where + ": a 'tolerance' needs a 'nominal'");
         c.mHasTolerance = true;
-        c.mTolerance = t->mNumber;
-        c.mPass = std::fabs(c.mDeviation) <= c.mTolerance;
+        c.mTolerance = pair ? t->mItems[1].mNumber : t->mNumber;
+        c.mLower = pair ? t->mItems[0].mNumber : -t->mNumber;
+        c.mPass = c.mDeviation >= c.mLower && c.mDeviation <= c.mTolerance;
     }
     return c;
+}
+
+/// How far @p rFeature lies from the `"nominal"` element: its axis or centre
+/// (@p Position), or its points from the nominal surface.
+double MsRun::NominalOffset(const JsonValue& rSpec, const MeasureElement& rFeature, bool Position,
+                            const std::string& rWhere) const {
+    const JsonValue* n = ms_find(rSpec, "nominal");
+    if (!n || !n->IsObject() || !ms_find(*n, "point"))
+        ms_refuse(rWhere + ": it needs a 'nominal' element (kind, point, dir, radius)");
+    const ElementKind kind = ms_kind_from(ms_text(*n, "kind", rWhere));
+    const Vec3 point = ms_vec3(*n->Find("point"), rWhere);
+    const JsonValue* d = ms_find(*n, "dir");
+    const Vec3 dir = d ? ms_unit(ms_vec3(*d, rWhere)) : Vec3{0.0, 0.0, 0.0};
+    const double radius = ms_number(*n, "radius", rWhere, 0.0);
+    const bool line =
+        kind == ElementKind::Line || kind == ElementKind::Cylinder || kind == ElementKind::Cone;
+    if ((line || kind == ElementKind::Plane) && !(detail::MathUtils::Norm(dir) > 0.0))
+        ms_refuse(rWhere + ": a nominal " + ms_kind_name(kind) + " needs a 'dir'");
+    auto off = [&](const Vec3& rP) {
+        const Vec3 v = detail::MathUtils::Sub(rP, point);
+        return kind == ElementKind::Plane ? std::fabs(detail::MathUtils::Dot(v, dir))
+               : line                     ? ms_point_line(rP, point, dir)
+                                          : detail::MathUtils::Norm(v);
+    };
+    if (Position && ms_line_like(rFeature) && line) {
+        const auto [e0, e1] = ms_axis_ends(rFeature);
+        return std::max(off(e0), off(e1));
+    }
+    if (Position && ms_point_like(rFeature))
+        return off(rFeature.mPoint);
+    const bool surface =
+        kind == ElementKind::Plane || kind == ElementKind::Cylinder || kind == ElementKind::Sphere;
+    if (!surface || rFeature.mKind != kind || rFeature.mPoints.empty())
+        ms_refuse(rWhere + ": a " + ms_kind_name(rFeature.mKind) +
+                  " cannot be compared with a nominal " + ms_kind_name(kind));
+    double worst = 0.0;
+    for (std::size_t i = 0; i + 2 < rFeature.mPoints.size(); i += 3)
+        worst = std::max(
+            worst,
+            std::fabs(off({rFeature.mPoints[i], rFeature.mPoints[i + 1], rFeature.mPoints[i + 2]}) -
+                      radius));
+    return worst;
 }
 
 MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
@@ -349271,6 +351612,8 @@ MeasureCheck MsRun::Tolerance(const JsonValue& rSpec, std::size_t K) {
                           ": 'concentricity' takes a centre (a sphere, a point or an axis)");
             c.mValue = 2.0 * dist(f.mPoint);
         }
+    } else if (t == "position" || t == "surface_profile") {
+        c.mValue = 2.0 * NominalOffset(rSpec, f, t == "position", where);
     } else {
         ms_refuse(where + ": unknown tolerance '" + t + "'");
     }
@@ -349325,6 +351668,8 @@ JsonValue ms_check_json(const MeasureCheck& rC) {
     o.Add("value", JsonValue::Number(rC.mValue));
     o.Add("nominal", rC.mHasNominal ? JsonValue::Number(rC.mNominal) : JsonValue::Null());
     o.Add("tolerance", rC.mHasTolerance ? JsonValue::Number(rC.mTolerance) : JsonValue::Null());
+    o.Add("lower",
+          rC.mHasNominal && rC.mHasTolerance ? JsonValue::Number(rC.mLower) : JsonValue::Null());
     o.Add("deviation", rC.mHasNominal ? JsonValue::Number(rC.mDeviation) : JsonValue::Null());
     o.Add("pass", JsonValue::Boolean(rC.mPass));
     return o;
@@ -349357,10 +351702,34 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
     }
     if (!spec.IsObject())
         ms_refuse("the spec is a JSON object (elements, dimensions, tolerances)");
-    MsRun run{rMesh, FitCriterion::LeastSquares, {}, {}, {}, {}};
+    // The callouts of a CAD file, written out as elements and checks.
+    detail::PmiPlan plan;
+    if (ms_find(spec, "pmi")) {
+        plan = detail::plan_pmi(rMesh, spec);
+        spec = std::move(plan.mSpec);
+    }
+    const Mesh& r_scan = plan.mMesh ? *plan.mMesh : rMesh;
+    MsRun run{r_scan, FitCriterion::LeastSquares, {}, {}, {}, {}};
     const std::string crit = ms_text(spec, "criterion", "the spec", "least_squares");
     run.mCriterion = fit_criterion_from_name(crit);
     MeasureResult result;
+    result.mSkipped = std::move(plan.mSkipped);
+    // Elements of callouts the scan does not show: the checks on them are
+    // reported as skipped.
+    std::map<std::string, std::string> unfitted;
+    auto shown = [&](const JsonValue& rCheck) {
+        if (!ms_optional(rCheck) || unfitted.empty())
+            return true;
+        std::vector<std::string> of = ms_names(rCheck, "between", "a check");
+        of.push_back(ms_text(rCheck, "feature", "a check"));
+        of.push_back(ms_text(rCheck, "datum", "a check"));
+        for (const std::string& r_name : of)
+            if (const auto it = unfitted.find(r_name); it != unfitted.end()) {
+                result.mSkipped.emplace_back(ms_text(rCheck, "name", "a check"), it->second);
+                return false;
+            }
+        return true;
+    };
     if (const JsonValue* els = ms_find(spec, "elements")) {
         if (!els->IsArray())
             ms_refuse("'elements' is a list");
@@ -349371,7 +351740,14 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
             if (run.mIndex.count(name))
                 ms_refuse("two elements are named '" + name + "'");
             MeasureElement e;
-            if (ms_find(r_e, "fit")) {
+            if (ms_find(r_e, "fit") && ms_optional(r_e)) {
+                try {
+                    e = run.Fit(r_e, name);
+                } catch (const std::invalid_argument& r_err) {
+                    unfitted.emplace(name, r_err.what());
+                    continue;
+                }
+            } else if (ms_find(r_e, "fit")) {
                 e = run.Fit(r_e, name);
             } else if (ms_find(r_e, "construct")) {
                 e = run.Construct(r_e, name);
@@ -349392,13 +351768,15 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
         if (!dims->IsArray())
             ms_refuse("'dimensions' is a list");
         for (std::size_t k = 0; k < dims->mItems.size(); ++k)
-            result.mDimensions.push_back(run.Dimension(dims->mItems[k], k));
+            if (shown(dims->mItems[k]))
+                result.mDimensions.push_back(run.Dimension(dims->mItems[k], k));
     }
     if (const JsonValue* tols = ms_find(spec, "tolerances")) {
         if (!tols->IsArray())
             ms_refuse("'tolerances' is a list");
         for (std::size_t k = 0; k < tols->mItems.size(); ++k)
-            result.mTolerances.push_back(run.Tolerance(tols->mItems[k], k));
+            if (shown(tols->mItems[k]))
+                result.mTolerances.push_back(run.Tolerance(tols->mItems[k], k));
     }
     for (const MeasureCheck& r_c : result.mDimensions)
         result.mNumFail += r_c.mPass ? 0 : 1;
@@ -349406,7 +351784,7 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
         result.mNumFail += r_c.mPass ? 0 : 1;
 
     result.mMesh = detail::clone_mesh(
-        rMesh, [](DataLocation, const std::string&, std::string&) { return true; });
+        r_scan, [](DataLocation, const std::string&, std::string&) { return true; });
     for (auto& [name, cells] : run.mRegions) {
         NDArray e = NDArray::Uninit(DType::Int64, {cells.size()});
         std::copy(cells.begin(), cells.end(), e.As<std::int64_t>());
@@ -349430,6 +351808,14 @@ MeasureResult measure(const Mesh& rMesh, const std::string& rSpecJson) {
     for (const std::string& w : run.mWarnings)
         warns.Push(JsonValue::String(w));
     rep.Add("warnings", std::move(warns));
+    JsonValue skipped = JsonValue::Array();
+    for (const auto& [name, reason] : result.mSkipped) {
+        JsonValue o = JsonValue::Object();
+        o.Add("name", JsonValue::String(name));
+        o.Add("reason", JsonValue::String(reason));
+        skipped.Push(std::move(o));
+    }
+    rep.Add("skipped", std::move(skipped));
     result.mReportJson = detail::write_json(rep, 0);
     result.mElements = std::move(run.mElements);
     result.mWarnings = std::move(run.mWarnings);
@@ -349585,6 +351971,395 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/operations/measure.cpp =====
+// ===== begin src/cpp/src/operations/measure_pmi.cpp =====
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <stdexcept>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+[[noreturn]] void mp_refuse(const std::string& rWhy) {
+    throw std::invalid_argument("meshio++: measure: pmi: " + rWhy);
+}
+
+std::string mp_text(const JsonValue& rObject, const char* pKey) {
+    const JsonValue* v = rObject.Find(pKey);
+    return v && v->IsString() ? v->mString : std::string();
+}
+
+double mp_number(const JsonValue& rObject, const char* pKey, double Fallback) {
+    const JsonValue* v = rObject.Find(pKey);
+    if (!v)
+        return Fallback;
+    if (!v->IsNumber() || !(v->mNumber > 0.0))
+        mp_refuse(std::string("'") + pKey + "' must be a positive number");
+    return v->mNumber;
+}
+
+const std::vector<JsonValue>& mp_items(const JsonValue& rTable, const char* pKey) {
+    static const std::vector<JsonValue> none;
+    const JsonValue* v = rTable.Find(pKey);
+    return v && v->IsArray() ? v->mItems : none;
+}
+
+JsonValue mp_table(const Mesh& rReference, const std::string& rWhat) {
+    if (!rReference.HasFieldData(kStepPmiName))
+        mp_refuse(rWhat + " carries no callouts (step:pmi)");
+    const NDArray& bytes = rReference.FieldData(kStepPmiName);
+    std::string text(bytes.Size(), '\0');
+    for (std::size_t i = 0; i < bytes.Size(); ++i)
+        text[i] = static_cast<char>(read_int(bytes, i));
+    JsonValue table = parse_json(text, kStepPmiName);
+    if (!table.IsObject())
+        mp_refuse(rWhat + "'s step:pmi is not a table");
+    return table;
+}
+
+/// 1% of the bounding box's diagonal: how far a scan strays from its reference
+/// before it is another part.
+double mp_reach(const Mesh& rScan) {
+    const std::vector<double> xyz = surface_xyz(rScan);
+    auto box = BoundingBoxUtils::EmptyFlat();
+    for (std::size_t i = 0; i < xyz.size(); ++i)
+        BoundingBoxUtils::ExpandAxis(box, i % 3, xyz[i]);
+    double square = 0.0;
+    for (std::size_t d = 0; d < 3 && !xyz.empty(); ++d)
+        square += (box[3 + d] - box[d]) * (box[3 + d] - box[d]);
+    return 0.01 * std::sqrt(square);
+}
+
+/// The scan with @p rReference's `pmi:` regions: a cell belongs to the face its
+/// centre is nearest to, when that is near and faces the same way, or the
+/// opposite one.
+Mesh mp_label(const Mesh& rScan, const Mesh& rReference, double MaxDistance, double MaxAngleDeg) {
+    const TriangleSoup soup = build_triangle_soup(rReference, "");
+    const DistanceQuery query = build_distance_query(soup, SurfaceDistanceOptions{});
+    std::map<std::int64_t, std::size_t> triangle_of;  // a reference cell's first triangle
+    for (std::size_t t = 0; t < soup.NumTriangles(); ++t)
+        triangle_of.emplace(soup.mSourceCell[t], t);
+    std::size_t ncells = 0;
+    for (const auto cb : rScan.CellRange())
+        ncells += cb.NumCells();
+    const SurfaceRings rings = surface_rings(rScan, std::vector<std::uint8_t>(ncells, 1),
+                                             "meshio++: measure: pmi: ", VolumeBlocks::Skip);
+    const std::vector<double> xyz = surface_xyz(rScan);
+    std::vector<Vec3> centres(rings.NumFaces()), normals(rings.NumFaces());
+    for (std::size_t f = 0; f < rings.NumFaces(); ++f) {
+        const auto first = static_cast<std::size_t>(rings.mStart[f]);
+        const auto last = static_cast<std::size_t>(rings.mStart[f + 1]);
+        Vec3 sum{0.0, 0.0, 0.0}, normal{0.0, 0.0, 0.0};
+        auto point = [&](std::size_t K) {
+            const double* p = &xyz[static_cast<std::size_t>(rings.mNodes[K]) * 3];
+            return Vec3{p[0], p[1], p[2]};
+        };
+        for (std::size_t k = first; k < last; ++k) {
+            const Vec3 p = point(k), q = point(k + 1 < last ? k + 1 : first);
+            const Vec3 c = MathUtils::Cross(MathUtils::Sub(p, point(first)),
+                                            MathUtils::Sub(q, point(first)));
+            for (std::size_t i = 0; i < 3; ++i) {
+                sum[i] += p[i];
+                normal[i] += c[i];
+            }
+        }
+        for (double& r_v : sum)
+            r_v /= static_cast<double>(last - first);
+        centres[f] = sum;
+        normals[f] = normal;
+    }
+    const std::vector<ClosestPointHit> hits = query_closest_points(query, centres);
+    const double min_cos = std::cos(MaxAngleDeg * MathUtils::kPi / 180.0);
+    std::map<std::int64_t, std::vector<std::int64_t>> scan_of;  // reference cell -> scan cells
+    for (std::size_t f = 0; f < hits.size(); ++f) {
+        if (!hits[f].mFound || !(hits[f].mDistance <= MaxDistance))
+            continue;
+        const Vec3& n = query.mFaceNormal[triangle_of.at(hits[f].mSourceCell)];
+        const double scale = MathUtils::Norm(n) * MathUtils::Norm(normals[f]);
+        if (std::fabs(MathUtils::Dot(n, normals[f])) >= min_cos * scale && scale > 0.0)
+            scan_of[hits[f].mSourceCell].push_back(rings.mCell[f]);
+    }
+    Mesh out =
+        clone_mesh(rScan, [](DataLocation, const std::string&, std::string&) { return true; });
+    for (std::size_t r = out.NumRegions(); r-- > 0;)
+        if (out.Region(r).mName.starts_with("pmi:"))
+            out.RemoveRegion(r);
+    for (std::size_t r = 0; r < rReference.NumRegions(); ++r) {
+        const meshioplusplus::Region& r_region = rReference.Region(r);
+        if (r_region.mKind != RegionKind::Cell || !r_region.mName.starts_with("pmi:"))
+            continue;
+        std::set<std::int64_t> cells;
+        for (std::size_t i = 0; i < r_region.NumEntries(); ++i)
+            if (const auto it = scan_of.find(r_region.Entries()[i]); it != scan_of.end())
+                cells.insert(it->second.begin(), it->second.end());
+        NDArray entries(DType::Int64, {cells.size()});
+        std::copy(cells.begin(), cells.end(), entries.As<std::int64_t>());
+        out.AddRegion(Region(r_region.mName, RegionKind::Cell, 2, -1, std::move(entries)));
+    }
+    return out;
+}
+
+/// Writes the callouts out as `measure`'s own checks.
+class PmiPlanner {
+public:
+    /// @p FitTolerance is a length: how far a feature of the scan may stray from
+    /// its fit and still be measured, which has to be further than a part that
+    /// is to fail its check strays.
+    PmiPlanner(const Mesh& rReference, JsonValue Table, double FitTolerance, PmiPlan& rPlan)
+        : mrReference(rReference), mTable(std::move(Table)), mFitTolerance(FitTolerance),
+          mrPlan(rPlan) {}
+
+    void Run() {
+        for (const JsonValue& r_d : mp_items(mTable, "dimensions"))
+            Dimension(r_d);
+        for (const JsonValue& r_t : mp_items(mTable, "tolerances"))
+            Tolerance(r_t);
+        // After the author's own elements and checks.
+        Append("elements", std::move(mElements));
+        Append("dimensions", std::move(mDimensions));
+        Append("tolerances", std::move(mTolerances));
+    }
+
+private:
+    void Append(const char* pKey, JsonValue Items) {
+        for (JsonMember& r_member : mrPlan.mSpec.mMembers)
+            if (r_member.mKey == pKey && r_member.mValue.IsArray()) {
+                for (JsonValue& r_item : Items.mItems)
+                    r_member.mValue.Push(std::move(r_item));
+                return;
+            }
+        mrPlan.mSpec.Add(pKey, std::move(Items));
+    }
+
+    void Skip(const JsonValue& rCallout, const std::string& rWhy) {
+        mrPlan.mSkipped.emplace_back(mp_text(rCallout, "name"), rWhy);
+    }
+
+    /// The nominal element of a region, fitted on the reference; null (and
+    /// @p rCallout skipped) when nothing simple fits.
+    const MeasureElement* Element(const std::string& rRegion, const JsonValue& rCallout) {
+        if (rRegion.empty()) {
+            Skip(rCallout, "it names no face of the reference");
+            return nullptr;
+        }
+        const std::string name = rRegion.substr(rRegion.find(':') + 1);
+        const auto it = mNominal.find(name);
+        if (it != mNominal.end()) {
+            if (it->second.mName.empty())
+                Skip(rCallout, "its feature is no plane, cylinder, cone or sphere");
+            return it->second.mName.empty() ? nullptr : &it->second;
+        }
+        JsonValue element = JsonValue::Object(), list = JsonValue::Array();
+        element.Add("name", JsonValue::String(name));
+        element.Add("fit", JsonValue::String("auto"));
+        element.Add("region", JsonValue::String(rRegion));
+        list.Push(element);
+        JsonValue spec = JsonValue::Object();
+        spec.Add("elements", std::move(list));
+        MeasureElement nominal;
+        try {
+            nominal = measure(mrReference, write_json(spec, 0)).mElements.at(0);
+        } catch (const std::invalid_argument&) {
+            mNominal.emplace(name, MeasureElement{});
+            Skip(rCallout, "its feature is no plane, cylinder, cone or sphere");
+            return nullptr;
+        }
+        const char* p_kind = Kind(nominal);
+        // The author's own element of that name stands for it.
+        bool taken = false;
+        for (const JsonValue& r_e : mp_items(mrPlan.mSpec, "elements"))
+            taken = taken || mp_text(r_e, "name") == name;
+        if (!taken) {
+            element.mMembers[1].mValue = JsonValue::String(p_kind);
+            element.Add("tolerance", JsonValue::Number(mFitTolerance));
+            element.Add("absolute", JsonValue::Boolean(true));
+            element.Add("optional", JsonValue::Boolean(true));
+            mElements.Push(std::move(element));
+        }
+        return &mNominal.emplace(name, std::move(nominal)).first->second;
+    }
+
+    static const char* Kind(const MeasureElement& rElement) {
+        return rElement.mKind == ElementKind::Plane      ? "plane"
+               : rElement.mKind == ElementKind::Sphere   ? "sphere"
+               : rElement.mKind == ElementKind::Cylinder ? "cylinder"
+                                                         : "cone";
+    }
+
+    void Dimension(const JsonValue& rCallout) {
+        const std::string type = mp_text(rCallout, "type");
+        const bool size = type == "diameter" || type == "radius";
+        if (!size && type != "distance" && type != "angle") {
+            Skip(rCallout, "a dimension of type '" + type + "' is not measured");
+            return;
+        }
+        const std::vector<JsonValue>& regions = mp_items(rCallout, "regions");
+        if (regions.size() != (size ? 1u : 2u)) {
+            Skip(rCallout, "a " + type + " takes " + (size ? "one feature" : "two features"));
+            return;
+        }
+        const JsonValue* p_nominal = rCallout.Find("nominal");
+        if (!p_nominal || !p_nominal->IsNumber()) {
+            Skip(rCallout, "it states no value");
+            return;
+        }
+        JsonValue between = JsonValue::Array();
+        for (const JsonValue& r_region : regions) {
+            const MeasureElement* p_element = Element(r_region.mString, rCallout);
+            if (!p_element)
+                return;
+            if (size && p_element->mKind != ElementKind::Cylinder &&
+                p_element->mKind != ElementKind::Sphere) {
+                Skip(rCallout, "a " + type + " takes a cylinder or a sphere");
+                return;
+            }
+            between.Push(JsonValue::String(p_element->mName));
+        }
+        JsonValue out = Check(rCallout, type);
+        out.Add("between", std::move(between));
+        out.Add("nominal", *p_nominal);
+        const JsonValue *p_lower = rCallout.Find("lower"), *p_upper = rCallout.Find("upper");
+        if (p_lower && p_lower->IsNumber() && p_upper && p_upper->IsNumber()) {
+            JsonValue limits = JsonValue::Array();
+            limits.Push(*p_lower);
+            limits.Push(*p_upper);
+            out.Add("tolerance", std::move(limits));
+        }
+        mDimensions.Push(std::move(out));
+    }
+
+    void Tolerance(const JsonValue& rCallout) {
+        const std::string type = mp_text(rCallout, "type");
+        const bool form = type == "flatness" || type == "cylindricity" || type == "circularity";
+        const bool oriented =
+            type == "parallelism" || type == "perpendicularity" || type == "angularity";
+        const bool about = type == "coaxiality" || type == "concentricity";
+        const bool nominal = type == "position" || type == "surface_profile";
+        if (!form && !oriented && !about && !nominal) {
+            Skip(rCallout, "a tolerance of type '" + type + "' is not measured");
+            return;
+        }
+        const MeasureElement* p_feature = Element(mp_text(rCallout, "region"), rCallout);
+        if (!p_feature)
+            return;
+        const ElementKind kind = p_feature->mKind;
+        const std::string feature = p_feature->mName;
+        if (form && kind != (type == "flatness" ? ElementKind::Plane : ElementKind::Cylinder)) {
+            Skip(rCallout, "'" + type + "' is on a " + Kind(*p_feature));
+            return;
+        }
+        if (nominal && kind == ElementKind::Cone) {
+            Skip(rCallout, "'" + type + "' is on a cone");
+            return;
+        }
+        JsonValue out = Check(rCallout, type);
+        out.Add("feature", JsonValue::String(feature));
+        if (const JsonValue* p_limit = rCallout.Find("limit"))
+            out.Add("limit", *p_limit);
+        if (nominal) {
+            // The reference is the nominal geometry: its own feature is the
+            // theoretically exact one.
+            JsonValue exact = JsonValue::Object();
+            exact.Add("kind", JsonValue::String(Kind(*p_feature)));
+            exact.Add("point", Vector(p_feature->mPoint));
+            exact.Add("dir", Vector(p_feature->mDir));
+            exact.Add("radius", JsonValue::Number(p_feature->mRadius));
+            out.Add("nominal", std::move(exact));
+        }
+        if (oriented || about) {
+            const std::vector<JsonValue>& datums = mp_items(rCallout, "datums");
+            std::string region;
+            for (const JsonValue& r_d : mp_items(mTable, "datums"))
+                if (!datums.empty() && mp_text(r_d, "name") == datums[0].mString)
+                    region = mp_text(r_d, "region");
+            const MeasureElement* p_datum = Element(region, rCallout);
+            if (!p_datum)
+                return;
+            out.Add("datum", JsonValue::String(p_datum->mName));
+            if (type == "angularity") {
+                const MeasureElement& f = mNominal.at(feature);
+                double angle =
+                    std::acos(std::min(1.0, std::fabs(MathUtils::Dot(f.mDir, p_datum->mDir)))) *
+                    180.0 / MathUtils::kPi;
+                if ((f.mKind == ElementKind::Plane) != (p_datum->mKind == ElementKind::Plane))
+                    angle = 90.0 - angle;
+                out.Add("basic_angle", JsonValue::Number(angle));
+            }
+        }
+        mTolerances.Push(std::move(out));
+    }
+
+    static JsonValue Vector(const Vec3& rV) {
+        JsonValue out = JsonValue::Array();
+        for (const double v : rV)
+            out.Push(JsonValue::Number(v));
+        return out;
+    }
+
+    static JsonValue Check(const JsonValue& rCallout, const std::string& rType) {
+        JsonValue out = JsonValue::Object();
+        out.Add("name", JsonValue::String(mp_text(rCallout, "name")));
+        out.Add("type", JsonValue::String(rType));
+        out.Add("optional", JsonValue::Boolean(true));
+        return out;
+    }
+
+    const Mesh& mrReference;
+    JsonValue mTable;
+    double mFitTolerance;
+    PmiPlan& mrPlan;
+    std::map<std::string, MeasureElement> mNominal;  // by name; unnamed when nothing fits
+    JsonValue mElements = JsonValue::Array();
+    JsonValue mDimensions = JsonValue::Array();
+    JsonValue mTolerances = JsonValue::Array();
+};
+
+}  // namespace
+
+PmiPlan plan_pmi(const Mesh& rMesh, const JsonValue& rSpec) {
+    PmiPlan plan;
+    plan.mSpec = JsonValue::Object();
+    const JsonValue* p_pmi = nullptr;
+    for (const JsonMember& r_member : rSpec.mMembers) {
+        if (r_member.mKey == "pmi")
+            p_pmi = &r_member.mValue;
+        else
+            plan.mSpec.Add(r_member.mKey, r_member.mValue);
+    }
+    if (!p_pmi || (p_pmi->IsBool() && !p_pmi->mBool) || p_pmi->IsNull())
+        return plan;
+    static const JsonValue none = JsonValue::Object();
+    const JsonValue& r_options = p_pmi->IsObject() ? *p_pmi : none;
+    if (!p_pmi->IsObject() && !p_pmi->IsString() && !p_pmi->IsBool())
+        mp_refuse("it is true, the path of a file, or an object with a 'reference'");
+    for (const JsonMember& r_member : r_options.mMembers)
+        if (r_member.mKey != "reference" && r_member.mKey != "max_distance" &&
+            r_member.mKey != "max_angle" && r_member.mKey != "tolerance")
+            mp_refuse("unknown key '" + r_member.mKey + "'");
+    const std::string path =
+        p_pmi->IsString() ? p_pmi->mString : mp_text(r_options, "reference");
+    const double reach = mp_number(r_options, "max_distance", mp_reach(rMesh));
+    const double fit = mp_number(r_options, "tolerance", reach);
+    if (path.empty()) {
+        PmiPlanner(rMesh, mp_table(rMesh, "the mesh"), fit, plan).Run();
+        return plan;
+    }
+    const Mesh reference = registry_read(path, resolve_format(path, ""), ReadOptions{});
+    JsonValue table = mp_table(reference, "'" + path + "'");
+    plan.mMesh = mp_label(rMesh, reference, reach, mp_number(r_options, "max_angle", 45.0));
+    PmiPlanner(reference, std::move(table), fit, plan).Run();
+    return plan;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/operations/measure_pmi.cpp =====
 // ===== begin src/cpp/src/operations/merge.cpp =====
 #include <algorithm>
 #include <cstddef>
@@ -429754,6 +432529,7 @@ void FcRun::BuildAndDemote() {
 #include <Interface_Static.hxx>
 #include <TCollection_HAsciiString.hxx>
 #include <StepData_StepModel.hxx>
+#include <StepShape_FaceSurface.hxx>
 #include <StepBasic_Product.hxx>
 #include <STEPControl_Writer.hxx>
 #include <APIHeaderSection_MakeHeader.hxx>
@@ -429780,6 +432556,10 @@ void FcRun::BuildAndDemote() {
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <TransferBRep.hxx>
+#include <Transfer_TransientProcess.hxx>
+#include <XSControl_TransferReader.hxx>
+#include <XSControl_WorkSession.hxx>
 #include <gp_Pnt2d.hxx>
 
 // Project includes
@@ -430154,7 +432934,71 @@ OcctQuiet::~OcctQuiet() {
     delete mpImpl;
 }
 
-TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat) {
+namespace {
+
+void ob_collect_step_faces(const STEPControl_Reader& rReader, OcctStepFaces& rFaces) {
+    const auto model = ObHandle<StepData_StepModel>::DownCast(rReader.Model());
+    const auto process = rReader.WS()->TransferReader()->TransientProcess();
+    if (model.IsNull() || process.IsNull())
+        return;
+    for (int i = 1; i <= model->NbEntities(); ++i) {
+        const auto entity = model->Value(i);
+        if (!entity->IsKind(STANDARD_TYPE(StepShape_FaceSurface)))
+            continue;
+        const TopoDS_Shape shape = TransferBRep::ShapeResult(process, entity);
+        // Shape processing may have split a face into several.
+        for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+            rFaces.emplace(ex.Current().TShape().get(), model->IdentLabel(entity));
+    }
+}
+
+}  // namespace
+
+void occt_add_step_faces(const TopoDS_Shape& rShape, const TopoDS_Shape& rNurbs,
+                         const OcctStepFaces& rFaces, Mesh& rMesh) {
+    if (!rMesh.HasCellData("cad:id"))
+        return;
+    TopTools_IndexedMapOfShape before, after;
+    TopExp::MapShapes(rShape, TopAbs_FACE, before);
+    TopExp::MapShapes(rNurbs, TopAbs_FACE, after);
+    // The conversion keeps the faces and their order.
+    if (before.Extent() != after.Extent()) {
+        log::debug("occt: {} face(s) became {}; step:face is not kept", before.Extent(),
+                   after.Extent());
+        return;
+    }
+    const auto count = static_cast<std::size_t>(after.Extent()) + 1;
+    std::vector<std::int64_t> face(count, -1), body(count, -1);
+    for (int f = 1; f <= before.Extent(); ++f)
+        if (const auto it = rFaces.find(before(f).TShape().get()); it != rFaces.end())
+            face[static_cast<std::size_t>(f)] = it->second;
+    std::int64_t num_bodies = 0;
+    auto number = [&](TopExp_Explorer Bodies) {
+        for (; Bodies.More(); Bodies.Next(), ++num_bodies)
+            for (TopExp_Explorer ex(Bodies.Current(), TopAbs_FACE); ex.More(); ex.Next())
+                body[static_cast<std::size_t>(after.FindIndex(ex.Current()))] = num_bodies;
+    };
+    number(TopExp_Explorer(rNurbs, TopAbs_SOLID));
+    number(TopExp_Explorer(rNurbs, TopAbs_SHELL, TopAbs_SOLID));
+    const NDArray& r_ids = rMesh.CellData("cad:id", 0);
+    const std::size_t cells = r_ids.Size();
+    std::vector<NDArray> faces, bodies;
+    faces.emplace_back(DType::Int64, std::vector<std::size_t>{cells});
+    bodies.emplace_back(DType::Int64, std::vector<std::size_t>{cells});
+    for (std::size_t c = 0; c < cells; ++c) {
+        const std::int64_t id = r_ids.As<std::int64_t>()[c];
+        const std::size_t at = id > 0 && static_cast<std::size_t>(id) < count
+                                   ? static_cast<std::size_t>(id)
+                                   : 0;
+        faces[0].As<std::int64_t>()[c] = face[at];
+        bodies[0].As<std::int64_t>()[c] = body[at];
+    }
+    rMesh.AddCellData("step:face", std::move(faces));
+    rMesh.AddCellData("step:body", std::move(bodies));
+}
+
+TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat,
+                                OcctStepFaces* pFaces) {
     const std::string prefix = std::string("meshio++: ") + pFormat + ": ";
     try {
         TopoDS_Shape shape;
@@ -430175,6 +433019,8 @@ TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char*
                 throw ReadError(prefix + "OpenCASCADE cannot read '" + rPath + "'");
             reader.TransferRoots();
             shape = reader.OneShape();
+            if (pFaces)
+                ob_collect_step_faces(reader, *pFaces);
         }
         if (shape.IsNull())
             throw ReadError(prefix + "'" + rPath + "' holds no shape OpenCASCADE can transfer");
@@ -431540,7 +434386,9 @@ void occt_check_read_options(const char* pFmt, const CadReadOptions& rOptions) {
                                     ": the sewing tolerance must be finite and at least 0");
 }
 
-Mesh occt_finalize_shape(TopoDS_Shape Shape, BrepInfo& rInfo, const CadReadOptions& rOptions) {
+/// @p pFaces: the STEP faces of the shape as read, or null.
+Mesh occt_finalize_shape(TopoDS_Shape Shape, BrepInfo& rInfo, const CadReadOptions& rOptions,
+                         const detail::OcctStepFaces* pFaces = nullptr) {
     const bool heal = rOptions.mHeal || rOptions.mSewTolerance > 0.0;
     detail::OcctHealReport report;
     if (heal)
@@ -431558,6 +434406,8 @@ Mesh occt_finalize_shape(TopoDS_Shape Shape, BrepInfo& rInfo, const CadReadOptio
     }
     Mesh mesh = detail::occt_tessellate(nurbs.mShape, nurbs.mInfo, rOptions.mDeflection,
                                         rOptions.mAngularDeflection);
+    if (pFaces)
+        detail::occt_add_step_faces(Shape, nurbs.mShape, *pFaces, mesh);
     rInfo = std::move(nurbs.mInfo);
     return mesh;
 }
@@ -431569,8 +434419,11 @@ Mesh occt_read_shape(const std::string& rPath, bool Iges, BrepInfo& rInfo,
     detail::LibraryLock lock;
     detail::OcctQuiet quiet;
     try {
-        TopoDS_Shape shape = detail::occt_read_cad_file(rPath, Iges, fmt);
-        return occt_finalize_shape(std::move(shape), rInfo, rOptions);
+        // Healing replaces faces: only an untouched one is still the file's, by
+        // its TShape.
+        detail::OcctStepFaces faces;
+        TopoDS_Shape shape = detail::occt_read_cad_file(rPath, Iges, fmt, Iges ? nullptr : &faces);
+        return occt_finalize_shape(std::move(shape), rInfo, rOptions, Iges ? nullptr : &faces);
     } catch (const Standard_Failure& rErr) {
         // Never OpenCASCADE's own exception, which is no std::exception.
         throw ReadError(std::string("meshio++: ") + fmt + ": OpenCASCADE failed converting '" +

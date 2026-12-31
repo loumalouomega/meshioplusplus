@@ -138,17 +138,6 @@ The declarative pipeline runner ([pipeline](../pipeline.md)) already publishes a
   - **4.25.1 SchemaStore submission.** Open a PR to `SchemaStore/schemastore` registering `https://loumalouomega.github.io/meshioplusplus/pipeline.schema.json` (and/or `https://meshioplusplus.org/pipeline.schema.json`) for `*.meshioplusplus.json` and `*.pipeline.json` file globs, with positive and negative test fixtures from `tests/python/test_pipeline_spec.py`.
 - **Done when.** Opening a `*.pipeline.json` file in VS Code or JetBrains automatically fetches the schema from SchemaStore, autocompletes step names and parameters with hover descriptions, and flags unknown keys or wrong types inline.
 
-### 4.26 One add-on wheel per platform **S** {#addon-wheels}
-
-Found by the [nanobind spike](../spikes.md#nanobind-formerly-roadmap-4-17) while counting wheels. An add-on (`meshioplusplus-occt`, `-netgen`, `-mmg`, `-manifold`, `-openvdb`) exposes no class and takes no argument: its module calls `register_<provider>()` and sets `__version__` and the library's version. Everything else in the wheel is the same bytes for every Python version.
-
-- **State today.** `src/cpp/providers/*/addon/module_*.cpp` (five files of about 40 lines) use `PYBIND11_MODULE`, so `wheels.yml` builds each add-on for `cp311` to `cp315` and `cp314t`. On PyPI, v23.1.1 of `meshioplusplus-occt` is 35 files and 0.92 GB, and the project's releases together 4.2 GB, where PyPI's default limit is 10 GB for a project.
-- **Key files.** `src/cpp/providers/*/addon/module_*.cpp`, `cmake/addon_common.cmake` and `cmake/addon_*.cmake`, `packages/python/meshioplusplus-*/pyproject.toml`, the `build_*_addon` jobs of `.github/workflows/wheels.yml`, `src/paraview/build_bundle.py` (its `--addon-wheel` patterns name the Python version).
-- **Steps.**
-  - **4.26.1 A module on the limited API.** One private header under `src/cpp/providers/` with the module definition (multi-phase initialization, the free-threading slot, C++ exceptions turned into `ImportError`), used by the five modules; `python_add_library(... USE_SABI 3.11 WITH_SOABI)` in place of `pybind11_add_module`, and `wheel.py-api = "cp311"` in scikit-build-core. pybind11 leaves the add-ons' build requirements.
-  - **4.26.2 Build and test it.** `CIBW_BUILD` keeps `cp311-*` and the free-threaded versions (their stable ABI starts with 3.15), and a step installs the one `abi3` wheel beside the base wheel of the newest Python and runs its smoke test. The bundle script accepts the new tag.
-- **Done when.** A release builds at most three wheels per add-on and platform, and each add-on's smoke test (`tests/wheel_*_smoke.py`) passes with the same file on Python 3.11 and 3.15.
-
 ---
 
 [← Back to Roadmap overview](../roadmap.md)

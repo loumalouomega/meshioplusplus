@@ -51,6 +51,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                                           {"no-sequence", {}, false},
                                           {"heal", {}, false},
                                           {"sew-tolerance", {}, true},
+                                          {"cad-geometry", {}, true},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("convert requires exactly INFILE and OUTFILE");
@@ -183,14 +184,19 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                 // NOLINTNEXTLINE(bugprone-empty-catch): the formats are resolved below
             } catch (const std::exception&) {
             }
-            const meshioplusplus::CadReadOptions cad = cli_cad_read_options(p);
+            meshioplusplus::CadReadOptions cad = cli_cad_read_options(p);
             const bool healing = cad.mHeal || cad.mSewTolerance > 0.0;
+            const bool chosen = cad.mGeometry != meshioplusplus::CadGeometry::Auto;
+            if (chosen && from != "step")
+                throw std::invalid_argument("--cad-geometry applies to STEP inputs");
             if (healing && from != "step" && from != "iges" && from != "openscad")
                 throw std::invalid_argument(
                     "--heal/--sew-tolerance apply to STEP, IGES and OpenSCAD inputs");
             if (to == "cad_json" &&
                 (from == "cad_json" || from == "step" || from == "iges" || from == "openscad")) {
                 brep.emplace();
+                if (!chosen)  // CAD JSON holds a B-rep only
+                    cad.mGeometry = meshioplusplus::CadGeometry::Brep;
                 if (from == "cad_json")
                     return meshioplusplus::read_cad_json(infile, *brep);
                 if (from == "step")
@@ -201,7 +207,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                 scad_opts.mCad = cad;
                 return meshioplusplus::read_openscad(infile, *brep, scad_opts);
             }
-            if (healing) {
+            if (healing || chosen) {
                 meshioplusplus::BrepInfo info;
                 if (from == "step")
                     return meshioplusplus::read_step(infile, info, cad);

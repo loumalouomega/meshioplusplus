@@ -10,6 +10,7 @@ function tests = test_format_info()
         'the isogeometric layer refines a trimmed face and tests inside', @t_iga_trimmed
         'an mdpa side channel survives read_with_info / write_with_info', @t_mdpa
         'the Exodus side channel reads and writes back', @t_exodus
+        'the triangles a STEP file stores need no CAD kernel', @t_step_geometry
         'mesh_cad_surface meshes a trimmed face and reports it', @t_mesh_cad_surface
         'format info handles display, release and reject misuse', @t_handles
     };
@@ -192,6 +193,28 @@ function t_mfem_nurbs()
     expect_error(@() mio.gmsh_info(r.info));
     mio.release(r.mesh);
     mio.format_info_release(r.info);
+end
+
+function t_step_geometry()
+    path = [tempname() '.step'];
+    cleanup = onCleanup(@() delete_files({path}));
+    write_lines(path, { ...
+        'ISO-10303-21;', ...
+        'HEADER;', ...
+        'ENDSEC;', ...
+        'DATA;', ...
+        '#1=COORDINATES_LIST('''',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));', ...
+        '#2=TRIANGULATED_FACE('''',#1,3,(),$,(),((1,2,3)));', ...
+        '#3=TESSELLATED_SHAPE_REPRESENTATION('''',(#2),$);', ...
+        'ENDSEC;', ...
+        'END-ISO-10303-21;'});
+    names = {'auto', 'tessellated'};
+    for i = 1:numel(names)
+        r = mio.read_with_info(path, 'geometry', names{i});
+        expect_equal(mio.num_points(r.mesh), 3);
+        mio.release(r.mesh);
+    end
+    expect_error(@() mio.read_with_info(path, 'geometry', 'mesh'), 'tessellated');
 end
 
 % MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES:

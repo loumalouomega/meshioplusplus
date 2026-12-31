@@ -22,14 +22,25 @@ function r = read_with_info(path, varargin)
 %     'sew_tolerance'       STEP/IGES: sewing tolerance; <= 0 is automatic
 %                           when healing, a positive value sews without
 %                           'heal' (0)
+%     'geometry'            STEP: 'brep' (needs OpenCASCADE), 'tessellated'
+%                           (the triangles an AP242 file stores), or 'auto',
+%                           the first when the file holds a B-rep and the
+%                           build has OpenCASCADE ('auto')
 %
 %   R is a struct with fields 'mesh' (a mio.MeshHandle) and 'info' (a
 %   mio.FormatInfo, or [] for a format with no side channel). The handle is
 %   freed when cleared, or now by mio.format_info_release.
 
     o = mio.internal.opts(varargin, {'format', [], 'lenient', false, 'deflection', 0, ...
-        'angular_deflection', 0.5, 'heal', false, 'sew_tolerance', 0}, 'mio.read_with_info');
+        'angular_deflection', 0.5, 'heal', false, 'sew_tolerance', 0, ...
+        'geometry', 'auto'}, 'mio.read_with_info');
+    geometry = find(strcmp(o.geometry, {'auto', 'brep', 'tessellated'}));
+    if isempty(geometry)
+        error('mio:invalidArgument', ...
+              'mio.read_with_info: geometry must be auto, brep or tessellated');
+    end
     r = meshioplusplus_mex('mio_read_with_info', mio.internal.str(path, 'path'), ...
         mio.internal.str(o.format, 'format'), logical(o.lenient), double(o.deflection), ...
-        double(o.angular_deflection), logical(o.heal), double(o.sew_tolerance));
+        double(o.angular_deflection), logical(o.heal), double(o.sew_tolerance), ...
+        double(geometry - 1));
 end

@@ -5011,6 +5011,9 @@ mio_data_integrate <- function(mesh, names = NULL) {
 #'   `"heal"` member of the B-rep's file-level JSON (`mio_brep_info()`).
 #' @param sew_tolerance STEP and IGES: the sewing tolerance, as a length; at
 #'   most 0 is automatic when healing, and a positive value sews without `heal`.
+#' @param geometry STEP: `"brep"`, which needs OpenCASCADE, `"tessellated"`, the
+#'   triangles an AP242 file stores, or `"auto"`, the first when the file holds a
+#'   B-rep and the build has OpenCASCADE.
 #' @param mesh A `mio_mesh`.
 #' @param info A `mio_format_info`, or `NULL` (then `mio_write_with_info()` is
 #'   exactly [mio_write()]).
@@ -5028,10 +5031,12 @@ mio_data_integrate <- function(mesh, names = NULL) {
 #' }
 #' @export
 mio_read_with_info <- function(path, format = NULL, lenient = FALSE, deflection = 0,
-                               angular_deflection = 0.5, heal = FALSE, sew_tolerance = 0) {
+                               angular_deflection = 0.5, heal = FALSE, sew_tolerance = 0,
+                               geometry = c("auto", "brep", "tessellated")) {
+  geometry <- match.arg(geometry)
   .Call(R_mio_read_with_info, as.character(path), format, isTRUE(lenient),
         as.numeric(deflection), as.numeric(angular_deflection), isTRUE(heal),
-        as.numeric(sew_tolerance))
+        as.numeric(sew_tolerance), match(geometry, c("auto", "brep", "tessellated")) - 1L)
 }
 
 #' @rdname mio_read_with_info

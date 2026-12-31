@@ -1608,7 +1608,7 @@ Mesh read_with_info(const std::string& rPath, const std::string& rFormat,
         rInfoOut = brep_info_to_val(info);
         return mesh;
     }
-#ifdef MESHIOPLUSPLUS_HAS_OCCT
+    // STEP in every artifact: the triangles an AP242 file stores need no kernel.
     if (rFormat == "step" || rFormat == "iges" || rFormat == "openscad") {
         meshioplusplus::BrepInfo info;
         meshioplusplus::OpenScadReadOptions scad_opts;
@@ -1619,7 +1619,6 @@ Mesh read_with_info(const std::string& rPath, const std::string& rFormat,
         rInfoOut = brep_info_to_val(info);
         return mesh;
     }
-#endif
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "med") {
         meshioplusplus::MedInfo info;

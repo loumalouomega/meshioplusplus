@@ -198,7 +198,9 @@ CliIgaModel cli_iga_read(const std::string& rPath, const std::string& rFormat,
         if (m.mFormat == "cad_json") {
             m.mMesh = meshioplusplus::read_cad_json(rPath, *m.mBrep);
         } else if (m.mFormat == "step") {
-            m.mMesh = meshioplusplus::read_step(rPath, *m.mBrep, rCad);
+            meshioplusplus::CadReadOptions cad = rCad;
+            cad.mGeometry = meshioplusplus::CadGeometry::Brep;
+            m.mMesh = meshioplusplus::read_step(rPath, *m.mBrep, cad);
         } else if (m.mFormat == "iges") {
             m.mMesh = meshioplusplus::read_iges(rPath, *m.mBrep, rCad);
         } else {

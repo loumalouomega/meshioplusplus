@@ -135,14 +135,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
 
 Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-smaller-losses-one-fix-each).
 
-#### 2.3.11 STEP AP242 tessellated geometry and semantic GD&T PMI **M** {#step-ap242-pmi}
-
-- **State today.** `src/cpp/src/formats/step.cpp` and `src/cpp/src/detail/step_brep.{hpp,cpp}` write AP214 faceted/analytic `ADVANCED_FACE` B-reps without OpenCASCADE, while reading STEP delegates unconditionally to `providers.hpp` (`cad_kernel()`, `src/cpp/providers/occt/`).
-- **Steps.**
-  - **2.3.11.1 Kernel-free AP242 tessellated reader and writer (`faces="ap242_tessellated"`).** Add a lightweight ISO 10303-21 instance scanner in `detail/step_ap242.{hpp,cpp}` and `step/_step.py`: when a STEP file contains `TRIANGULATED_FACE` / `COMPLEX_TRIANGULATED_FACE` / `TESSELLATED_SURFACE_SET` over `COORDINATES_LIST` (and either OpenCASCADE is absent or `ReadOptions` / `prefer_tessellated=True` asks for it), decode vertices, per-vertex normals (`pnindex` / `normals`), triangle lists (`triangles` / `triangle_strips` / `triangle_fans`), and face IDs (`step:face_id` cell regions) directly in both engines with no CAD kernel dependency.
-  - **2.3.11.2 Semantic PMI GD&T extraction for `measure`.** Decode AP242 semantic PMI entities (`DATUM_FEATURE`, `DATUM`, `FLATNESS_TOLERANCE`, `CYLINDRICITY_TOLERANCE`, `PERPENDICULARITY_TOLERANCE`, `PARALLELISM_TOLERANCE`, `COAXIALITY_TOLERANCE`, `POSITION_TOLERANCE`, `SURFACE_PROFILE_TOLERANCE`, `PLUS_MINUS_TOLERANCE`) linked via `GEOMETRIC_ITEM_SPECIFIC_USAGE` to face IDs into structured `field_data["step:pmi:*"]` arrays, and add a helper in `measure` to evaluate a registered scan against every PMI callout on the reference STEP mesh automatically.
-- **Done when.** An AP242 tessellated STEP model reads and writes in both engines on a build with `-DMESHIOPLUSPLUS_WITH_OCCT=OFF` (and in lean WASM), and NIST MBE PMI callouts decode to the exact tolerance… ([Details →](./roadmap_details/02_format_reach.md#step-ap242-pmi))
-
 ### 2.4 New formats {#new-formats}
 
 
@@ -362,14 +354,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.25.1 SchemaStore submission.** Register `https://meshioplusplus.org/pipeline.schema.json` in SchemaStore for `*.meshioplusplus.json` and `*.pipeline.json` globs so VS Code, JetBrains, and Neovim provide automatic completion and validation.
 - **Done when.** Opening a `*.pipeline.json` file in VS Code shows inline step/key completions and flags unknown keys using the published schema. ([Details →](./roadmap_details/04_ecosystem_reach.md#ide-pipeline-schema))
 
-### 4.26 One add-on wheel per platform **S** {#addon-wheels}
-
-- **State today.** Each add-on wheel holds an extension that only registers a provider and sets two version strings, yet a release builds one per Python version: 35 files and 0.92 GB on PyPI for `meshioplusplus-occt` 23.1.1.
-- **Steps.**
-  - **4.26.1 A module on the limited API.** Replace the pybind11 entry point of `src/cpp/providers/*/addon/module_*.cpp` with one shared helper that uses only Python's limited API (3.11).
-  - **4.26.2 Build and test it.** `cp311-abi3` for every GIL build plus one wheel per free-threaded version, tested on the oldest and the newest Python.
-- **Done when.** A release builds at most three wheels per add-on and platform, and each add-on's smoke test passes with the same file on Python 3.11 and 3.15. ([Details →](./roadmap_details/04_ecosystem_reach.md#addon-wheels))
-
 ---
 
 ## 5. Performance {#performance}
@@ -486,12 +470,12 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
-2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, the upstream solver fixture checks (2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
+2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Of 2.4, the upstream solver fixture checks (2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings and front ends** — IDE pipeline schema registration (4.25), one add-on wheel per platform (4.26).
+7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
 8. **The embeddable MCP server (4.9)** — its design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
 10. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
@@ -516,13 +500,13 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
-| Format depth and new domains | 1.1.2, 2.3.3 to 2.3.11, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; STEP AP242 tessellated round-trip in both engines |
+| Format depth and new domains | 1.1.2, 2.3.3 to 2.3.9, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files |
 | Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
-| Reach and outreach | 4.1, 4.25, 4.26, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
+| Reach and outreach | 4.1, 4.25, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 

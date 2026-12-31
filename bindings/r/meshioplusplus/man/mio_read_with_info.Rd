@@ -17,7 +17,8 @@ mio_read_with_info(
   deflection = 0,
   angular_deflection = 0.5,
   heal = FALSE,
-  sew_tolerance = 0
+  sew_tolerance = 0,
+  geometry = "auto"
 )
 
 mio_write_with_info(mesh, info, path, format = NULL)
@@ -50,6 +51,10 @@ triangulation, as a length; at most 0 is automatic.}
 
 \item{sew_tolerance}{STEP and IGES: the sewing tolerance, as a length; at
 most 0 is automatic when healing, and a positive value sews without `heal`.}
+
+\item{geometry}{STEP: `"brep"`, which needs OpenCASCADE, `"tessellated"`, the
+  triangles an AP242 file stores, or `"auto"`, the first when the file holds a
+  B-rep and the build has OpenCASCADE.}
 
 \item{mesh}{A `mio_mesh`.}
 

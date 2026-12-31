@@ -27,8 +27,9 @@ pub use block_writer::{BlockWriter, BlockWriterBuilder};
 pub use error::{last_error, Error, Result};
 pub use graph::{multiscale_graph, GraphArray, MultiscaleGraph, MultiscaleGraphOptions};
 pub use io::{
-    convert, format_readable, format_writable, read, read_ex, read_with_info, sniff_format, write,
-    write_ex, write_with_info, ExodusAssembly, ExodusInfo, FormatInfo, ReadMetadata, ReadOptions, WriteOptions,
+    convert, format_readable, format_writable, read, read_cad, read_ex, read_with_info,
+    sniff_format, write, write_ex, write_with_info, CadGeometry, CadReadOptions, ExodusAssembly,
+    ExodusInfo, FormatInfo, ReadMetadata, ReadOptions, WriteOptions,
 };
 pub use mesh::{ArrayRef, CellBlockInfo, Mesh, Region};
 pub use provenance::ProvenanceScope;

@@ -71,7 +71,8 @@ end
 
 """
     read_with_info(path; format="", options=nothing, deflection=0.0,
-                   angular_deflection=0.5, heal=false, sew_tolerance=0.0)
+                   angular_deflection=0.5, heal=false, sew_tolerance=0.0,
+                   geometry="auto")
         -> (Mesh, Union{FormatInfo,Nothing})
 
 Read a mesh, keeping what it cannot hold. For a format with a side channel
@@ -85,14 +86,22 @@ before it is extracted (`ShapeFix_Shape`, then sewing at `sew_tolerance`, at
 most 0 automatic; a positive `sew_tolerance` sews without `heal`). The heal
 report is the `"heal"` member of the file-level JSON string of the B-rep side
 channel.
+
+STEP also takes `geometry`: `"brep"`, which needs OpenCASCADE, `"tessellated"`,
+the triangles an AP242 file stores, or `"auto"`, the first when the file holds a
+B-rep and the build has OpenCASCADE.
 """
 function read_with_info(path::AbstractString; format::AbstractString="",
                         options::Union{Nothing,ReadOptions}=nothing,
                         deflection::Real=0.0, angular_deflection::Real=0.5,
-                        heal::Bool=false, sew_tolerance::Real=0.0)
+                        heal::Bool=false, sew_tolerance::Real=0.0,
+                        geometry::AbstractString="auto")
+    code = findfirst(==(geometry), ("auto", "brep", "tessellated"))
+    code === nothing &&
+        throw(ArgumentError("geometry must be \"auto\", \"brep\" or \"tessellated\""))
     info = Ref{Ptr{Cvoid}}(C_NULL)
     cad = Ref(_CCadReadOpts(Float64(deflection), Float64(angular_deflection),
-                            heal ? Int32(1) : Int32(0), Int32(0), Float64(sew_tolerance),
+                            heal ? Int32(1) : Int32(0), Int32(code - 1), Float64(sew_tolerance),
                             (0, 0, 0, 0)))
     ptr = _with_read_opts(options === nothing ? ReadOptions() : options) do ref
         ccall(_sym(:mio_read_with_info2), Ptr{Cvoid},

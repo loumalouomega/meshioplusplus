@@ -33,7 +33,8 @@ static const mio_format_info *info_of(SEXP x, int allow_null) {
 }
 
 SEXP R_mio_read_with_info(SEXP path, SEXP format, SEXP lenient, SEXP deflection,
-                          SEXP angular_deflection, SEXP heal, SEXP sew_tolerance) {
+                          SEXP angular_deflection, SEXP heal, SEXP sew_tolerance,
+                          SEXP geometry) {
     mio_read_opts opts;
     mio_read_opts_init(&opts);
     opts.lenient = mio_r_bool(lenient, "lenient");
@@ -43,6 +44,7 @@ SEXP R_mio_read_with_info(SEXP path, SEXP format, SEXP lenient, SEXP deflection,
     cad.angular_deflection = mio_r_double(angular_deflection, "angular_deflection");
     cad.heal = mio_r_bool(heal, "heal");
     cad.sew_tolerance = mio_r_double(sew_tolerance, "sew_tolerance");
+    cad.geometry = Rf_asInteger(geometry);
     mio_format_info *info = NULL;
     mio_mesh *m = mio_read_with_info2(mio_r_string(path, "path"), mio_r_opt_string(format), &opts,
                                       &cad, &info);

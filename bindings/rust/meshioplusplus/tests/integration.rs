@@ -608,6 +608,32 @@ fn deform_arap_and_cage() {
     }
 }
 
+#[test]
+fn step_stored_triangles_need_no_cad_kernel() {
+    let path = tmp_path("face.step");
+    let lines = [
+        "ISO-10303-21;",
+        "HEADER;",
+        "ENDSEC;",
+        "DATA;",
+        "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));",
+        "#2=TRIANGULATED_FACE('',#1,3,(),$,(),((1,2,3)));",
+        "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),$);",
+        "ENDSEC;",
+        "END-ISO-10303-21;",
+    ];
+    std::fs::write(&path, lines.join("\n")).unwrap();
+    let mut options = meshioplusplus::CadReadOptions::default();
+    for geometry in [
+        meshioplusplus::CadGeometry::Auto,
+        meshioplusplus::CadGeometry::Tessellated,
+    ] {
+        options.geometry = geometry;
+        let (mesh, _) = meshioplusplus::read_cad(&path, None, &options).unwrap();
+        assert_eq!(mesh.num_points(), 3);
+    }
+}
+
 /// `MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES`: tests/python/meshes/exodus_vtk/Assembly-Example.g.
 #[test]
 fn exodus_side_channel_reads_and_writes_back() {
@@ -644,7 +670,8 @@ fn arrow_exports_share_and_outlive_the_mesh() {
     use arrow_array::{Array, Int32Array, StringArray};
 
     let mut m = make_tet_mesh();
-    m.add_point_data_f64("T", &[1.0, 2.0, 3.0, 4.0], &[4]).unwrap();
+    m.add_point_data_f64("T", &[1.0, 2.0, 3.0, 4.0], &[4])
+        .unwrap();
     m.add_polygon_block("polygon", &[0, 3, 7], &[0, 1, 2, 0, 1, 2, 3])
         .unwrap();
     m.append_cell_data_arrow("id", &Int32Array::from(vec![7]))

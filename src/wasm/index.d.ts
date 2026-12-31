@@ -2791,7 +2791,9 @@ export interface MeshioPlusPlusModule {
    * the shape before it is extracted (`ShapeFix_Shape`, then sewing at
    * `sewTolerance`, at most 0 automatic; a positive `sewTolerance` sews without
    * `heal`). The heal report is the `heal` member of `JSON.parse` of the B-rep
-   * side channel's file-level `extra` (with `info: true`).
+   * side channel's file-level `extra` (with `info: true`). STEP also takes
+   * `geometry`: `'brep'`, `'tessellated'` (the triangles an AP242 file stores,
+   * which every artifact reads) or `'auto'`, the default.
    *
    * @throws {Error} on an out-of-range `timeStep` or `piece`.
    */
@@ -2811,6 +2813,7 @@ export interface MeshioPlusPlusModule {
         angularDeflection?: number;
         heal?: boolean;
         sewTolerance?: number;
+        geometry?: 'auto' | 'brep' | 'tessellated';
       } | null;
     }
   ): Mesh;

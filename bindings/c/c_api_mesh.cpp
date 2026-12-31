@@ -625,6 +625,7 @@ extern "C" {
 
 static_assert(sizeof(mio_cad_read_opts) == 64, "mio_cad_read_opts layout");
 static_assert(offsetof(mio_cad_read_opts, heal) == 16, "mio_cad_read_opts layout");
+static_assert(offsetof(mio_cad_read_opts, geometry) == 20, "mio_cad_read_opts layout");
 static_assert(offsetof(mio_cad_read_opts, sew_tolerance) == 24, "mio_cad_read_opts layout");
 static_assert(offsetof(mio_cad_read_opts, reserved) == 32, "mio_cad_read_opts layout");
 
@@ -691,6 +692,11 @@ mio_mesh* mio_read_with_info2(const char* path, const char* format, const mio_re
                 cad.mAngularDeflection = cad_opts->angular_deflection;
                 cad.mHeal = cad_opts->heal != 0;
                 cad.mSewTolerance = cad_opts->sew_tolerance;
+                if (cad_opts->geometry < MIO_CAD_GEOMETRY_AUTO ||
+                    cad_opts->geometry > MIO_CAD_GEOMETRY_TESSELLATED)
+                    throw std::invalid_argument(
+                        "meshio++: mio_cad_read_opts.geometry is no mio_cad_geometry");
+                cad.mGeometry = static_cast<meshioplusplus::CadGeometry>(cad_opts->geometry);
             }
             meshioplusplus::OpenScadReadOptions scad_opts;
             scad_opts.mCad = cad;

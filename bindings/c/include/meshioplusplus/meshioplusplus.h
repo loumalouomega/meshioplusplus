@@ -661,6 +661,18 @@ typedef struct mio_format_info mio_format_info;
 MIO_API mio_mesh* mio_read_with_info(const char* path, const char* format,
                                      const mio_read_opts* opts, mio_format_info** info);
 
+/** Which geometry of a STEP file is read (mio_cad_read_opts.geometry; unreleased,
+ *  after v23.1.1). */
+typedef enum mio_cad_geometry {
+    /** The B-rep through OpenCASCADE; the triangles an AP242 file stores when it
+     *  holds no B-rep, or the build has no OpenCASCADE. */
+    MIO_CAD_GEOMETRY_AUTO = 0,
+    /** The B-rep, which needs OpenCASCADE. */
+    MIO_CAD_GEOMETRY_BREP = 1,
+    /** The stored triangles, which need none. */
+    MIO_CAD_GEOMETRY_TESSELLATED = 2
+} mio_cad_geometry;
+
 /**
  * How a STEP or IGES file is read (`CadReadOptions`, brep.hpp; unreleased,
  * after v18.0.0). Fill it with mio_cad_read_opts_init(): the defaults are not
@@ -676,7 +688,8 @@ typedef struct mio_cad_read_opts {
      *  sewing at sew_tolerance. What it did is the "heal" member of the
      *  MIO_BREP_FILE string (compact JSON). */
     int32_t heal;
-    int32_t reserved32;
+    /** STEP only: a mio_cad_geometry (the former `reserved32`; size unchanged). */
+    int32_t geometry;
     /** The sewing tolerance, as a length (>= 0). 0 takes 1e-5 of the
      *  bounding-box diagonal (raised to the shape's own largest tolerance, at
      *  most 1e-3 of the diagonal) when healing; a positive value sews even

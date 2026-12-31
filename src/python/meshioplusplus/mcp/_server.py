@@ -618,6 +618,7 @@ def _register_conversion(server: FastMCP) -> None:
         heal: bool = False,
         sew_tolerance: float = 0.0,
         share_faces: bool = False,
+        cad_geometry: str = "auto",
     ) -> dict:
         """Convert a mesh between formats (formats inferred from extensions
         unless given). grid_functions ({name: path}) reads MFEM .gf fields onto
@@ -647,7 +648,8 @@ def _register_conversion(server: FastMCP) -> None:
         True refuses anything else. heal (STEP/IGES) heals the shape before it
         is read (ShapeFix_Shape, then sewing at sew_tolerance, a length; 0 is
         1e-5 of the bounding-box diagonal, and a positive value sews without
-        heal). share_faces (VTU/VTKHDF output) stores a polyhedron face shared
+        heal). cad_geometry (STEP) is brep (needs OpenCASCADE), tessellated (the
+        triangles an AP242 file stores) or auto. share_faces (VTU/VTKHDF output) stores a polyhedron face shared
         by two cells once: smaller, but only recent VTK reads it."""
 
     @server.tool()

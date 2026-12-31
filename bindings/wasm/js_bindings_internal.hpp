@@ -286,12 +286,13 @@ void js_fill_from(const val& rJsArr, T* pDst, std::size_t n) {
 Mesh val_to_mesh(const val& rObj);
 
 // Whether `rFormat` is a CAD format whose reader needs the OpenCASCADE kernel
-// this artifact lacks. The registry keeps `step`/`iges` readers in every build
-// (they throw Unsupported naming the CMake flag, which the native surfaces
-// want), so in WASM the lean artifact filters them out of its own reader set
-// and points at the full artifact instead.
+// this artifact lacks. The registry keeps the `iges` reader in every build (it
+// throws Unsupported naming the CMake flag, which the native surfaces want), so
+// in WASM the lean artifact filters it out of its own reader set and points at
+// the full artifact instead. `step` stays: the triangles an AP242 file stores
+// need no kernel.
 inline bool wasm_cad_reader_absent(const std::string& rFormat) {
-    return (rFormat == "step" || rFormat == "iges") && !meshioplusplus::cad_read_has_occt();
+    return rFormat == "iges" && !meshioplusplus::cad_read_has_occt();
 }
 
 // " (this build has no HDF5 support)" for extensions like `.med` whose format

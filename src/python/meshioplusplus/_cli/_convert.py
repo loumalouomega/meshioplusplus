@@ -145,6 +145,16 @@ def add_args(parser):
             "value sews even without --heal"
         ),
     )
+    parser.add_argument(
+        "--cad-geometry",
+        choices=["auto", "brep", "tessellated"],
+        default="auto",
+        help=(
+            "STEP: read the B-rep, which needs OpenCASCADE, or the triangles an "
+            "AP242 file stores; auto (default) takes the B-rep when the file "
+            "holds one and OpenCASCADE is there"
+        ),
+    )
     seq = parser.add_argument_group(
         "transient sequences (multi-file datasets)",
         "Treat a set of files, or the steps inside one file, as one ordered "
@@ -547,11 +557,19 @@ def convert(args):
                 "--mesh-name cannot be combined with selective arrays or pieces"
             )
         mesh = med.read(args.infile, time_step=args.time_step, mesh_name=args.mesh_name)
-    elif getattr(args, "heal", False) or getattr(args, "sew_tolerance", 0.0) > 0.0:
+    elif (
+        getattr(args, "heal", False)
+        or getattr(args, "sew_tolerance", 0.0) > 0.0
+        or getattr(args, "cad_geometry", "auto") != "auto"
+    ):
         from ..step import _read_healed
 
         mesh = _read_healed(
-            args.infile, args.input_format, args.heal, args.sew_tolerance
+            args.infile,
+            args.input_format,
+            args.heal,
+            args.sew_tolerance,
+            args.cad_geometry,
         )
     else:
         mesh = read(

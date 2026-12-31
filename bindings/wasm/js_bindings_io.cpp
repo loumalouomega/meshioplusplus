@@ -242,7 +242,7 @@ void med_write_multi_js(const std::string& rPath, const val& rMeshes, const val&
  *   path with or without info, exactly as they have none without `info`.
  *
  * @param rCadRead STEP and IGES (the full artifact, with OpenCASCADE):
- *   `{deflection, angularDeflection, heal, sewTolerance}`, each optional --
+ *   `{deflection, angularDeflection, heal, sewTolerance, geometry}`, each optional --
  *   `CadReadOptions`; the heal report is the `heal` member of the B-rep's
  *   file-level JSON in `.info`.
  *
@@ -270,7 +270,7 @@ val read_mesh_selective(const std::string& rPath, const std::string& rFormat, bo
             throw meshioplusplus::ReadError("meshio++ (wasm): unknown or unsupported format '" +
                                             fmt + "'" + compiled_out_hint(fmt));
         // `cadRead` (STEP and IGES): `{deflection, angularDeflection, heal,
-        // sewTolerance}`, each optional.
+        // sewTolerance, geometry}`, each optional.
         meshioplusplus::CadReadOptions cad;
         if (!rCadRead.isNull() && !rCadRead.isUndefined()) {
             const auto num = [&](const char* pKey, double& rOut) {
@@ -283,9 +283,12 @@ val read_mesh_selective(const std::string& rPath, const std::string& rFormat, bo
             num("sewTolerance", cad.mSewTolerance);
             const val heal = rCadRead["heal"];
             cad.mHeal = !heal.isNull() && !heal.isUndefined() && heal.as<bool>();
+            const val geometry = rCadRead["geometry"];
+            if (!geometry.isNull() && !geometry.isUndefined())
+                cad.mGeometry = meshioplusplus::cad_geometry_from_name(geometry.as<std::string>());
         }
-        if ((cad.mHeal || cad.mSewTolerance != 0.0 || cad.mDeflection != 0.0 ||
-             cad.mAngularDeflection != 0.5) &&
+        if ((cad.mHeal || cad.mGeometry != meshioplusplus::CadGeometry::Auto ||
+             cad.mSewTolerance != 0.0 || cad.mDeflection != 0.0 || cad.mAngularDeflection != 0.5) &&
             (fmt == "step" || fmt == "iges") && !info) {
             // The CAD options reach the info-bearing reader only.
             val info_val;

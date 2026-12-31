@@ -3284,6 +3284,19 @@ def test_remesh_quads_tool(tmp_path):
     assert {c.type for c in meshioplusplus.read(out).cells} == {"quad"}
 
 
+def test_convert_reads_the_triangles_a_step_file_stores(tmp_path):
+    """Roadmap 2.3.11: cad_geometry picks them, with no CAD kernel."""
+    meshes = pathlib.Path(__file__).parent / "meshes"
+    fixture = meshes / "step_ap242" / "plate_shell.step"
+    out = tmp_path / "plate.vtu"
+    _tools.tool_convert(str(fixture), str(out), cad_geometry="tessellated")
+    assert meshioplusplus.read(out).cells[0].type == "triangle"
+    with pytest.raises(ValueError, match="STEP"):
+        _tools.tool_convert(
+            str(out), str(tmp_path / "x.vtk"), cad_geometry="tessellated"
+        )
+
+
 def test_heal_on_cad_reads(tmp_path):
     """Roadmap 7.7.1: convert and mesh_cad_surface heal a STEP input as it is
     read; on another input the options are refused."""

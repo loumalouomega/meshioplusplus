@@ -463,12 +463,14 @@ int convert_sequence(const CliParsed& rParsed, const std::string& rInfile,
     return 0;
 }
 
-// --heal and --sew-tolerance: how a STEP or IGES input is healed at read time.
+// --heal, --sew-tolerance and --cad-geometry: how a STEP or IGES input is read.
 meshioplusplus::CadReadOptions cli_cad_read_options(const CliParsed& rP) {
     meshioplusplus::CadReadOptions cad;
     cad.mHeal = has_flag(rP, "heal");
     if (has_opt(rP, "sew-tolerance"))
         cad.mSewTolerance = meshioplusplus::detail::stod_c(opt_value(rP, "sew-tolerance"));
+    if (has_opt(rP, "cad-geometry"))
+        cad.mGeometry = meshioplusplus::cad_geometry_from_name(opt_value(rP, "cad-geometry"));
     return cad;
 }
 

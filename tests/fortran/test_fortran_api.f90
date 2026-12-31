@@ -154,6 +154,30 @@ program test_fortran_api
         close (unit, status='delete')
     end block
 
+    ! ---- the triangles a STEP file stores, without a CAD kernel ---------
+    block
+        type(mio_mesh) :: step_mesh
+        type(mio_format_info) :: info
+        integer :: unit
+
+        open (newunit=unit, file=prefix//'_face.step', status='replace', action='write')
+        write (unit, '(a)') 'ISO-10303-21;', 'HEADER;', 'ENDSEC;', 'DATA;'
+        write (unit, '(a)') "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));"
+        write (unit, '(a)') "#2=TRIANGULATED_FACE('',#1,3,(),$,(),((1,2,3)));"
+        write (unit, '(a)') "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),$);"
+        write (unit, '(a)') 'ENDSEC;', 'END-ISO-10303-21;'
+        close (unit)
+        call step_mesh%read_with_info(prefix//'_face.step', info, geometry='tessellated', stat=ierr)
+        call check(ierr == 0, 'step tessellated read succeeds')
+        if (ierr == 0) call check(step_mesh%num_points() == 3, 'step tessellated points')
+        call step_mesh%free()
+        call info%free()
+        call step_mesh%read_with_info(prefix//'_face.step', info, geometry='mesh', stat=ierr)
+        call check(ierr /= 0, 'step geometry name is checked')
+        open (newunit=unit, file=prefix//'_face.step', status='old')
+        close (unit, status='delete')
+    end block
+
     ! ---- the Exodus side channel ----------------------------------------
     ! MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES: tests/python/meshes/exodus_vtk/Assembly-Example.g
     block
