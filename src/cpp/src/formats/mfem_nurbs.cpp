@@ -21,11 +21,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <initializer_list>
-#include <ios>
-#include <iterator>
 #include <limits>
 #include <optional>
 #include <map>
@@ -33,28 +30,15 @@
 #include <set>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
 // Project includes
 #include "meshioplusplus/formats/mfem.hpp"
-#include "meshioplusplus/cell_type.hpp"
-#include "meshioplusplus/detail/classic_stream.hpp"
-#include "meshioplusplus/detail/facet_index.hpp"
-#include "meshioplusplus/detail/fast_number.hpp"
-#include "meshioplusplus/detail/provenance.hpp"
-#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 #include "../detail/reference_element.hpp"
-#include "../detail/open_source.hpp"
-#include "../detail/text_cursor.hpp"
-#include "../detail/typed_view.hpp"
-#include "../detail/ghost_names.hpp"
-#include "../detail/hash_utils.hpp"
-#include "meshioplusplus/detail/geometry.hpp"
 
 #include "mfem_internal.hpp"
 
@@ -1267,6 +1251,216 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
     };
     add_sets(rF.mSets, false);
     add_sets(rF.mBdrSets, true);
+}
+
+// --- NURBS meshes read: sampled at their cells' lattices --------------------------
+
+namespace {
+
+// The rows of `rTable` (`Cols` per control point, MFEM's global numbering) over
+// patch P's own control lattice, direction 0 fastest: what the `patches` form
+// would list.
+NDArray mf_nurbs_gather(const MfNurbs& rN, std::size_t P, const std::vector<double>& rTable,
+                        std::size_t Cols) {
+    const auto& kvs = rN.mCompr[P];
+    std::int64_t n[3] = {1, 1, 1};
+    for (std::size_t d = 0; d < kvs.size(); ++d)
+        n[d] = static_cast<std::int64_t>(kvs[d].mNumCp);
+    const MfPatchMap m = rN.PatchMap(P, true);
+    NDArray out(DType::Float64, {static_cast<std::size_t>(n[0] * n[1] * n[2]), Cols});
+    double* dst = out.As<double>();
+    for (std::int64_t k = 0; k < n[2]; ++k)
+        for (std::int64_t j = 0; j < n[1]; ++j)
+            for (std::int64_t i = 0; i < n[0]; ++i, dst += Cols) {
+                const std::int64_t idx[3] = {i, j, k};
+                const auto g = static_cast<std::size_t>(m.At(idx, rN.mDim));
+                std::copy(rTable.begin() + static_cast<std::ptrdiff_t>(g * Cols),
+                          rTable.begin() + static_cast<std::ptrdiff_t>((g + 1) * Cols), dst);
+            }
+    return out;
+}
+
+// An Int64 `(Rows, Cols)` array from MFEM rows of vertices.
+NDArray mf_nurbs_rows(const std::vector<MfElement>& rRows, std::size_t Cols) {
+    NDArray out(DType::Int64, {rRows.size(), Cols});
+    for (std::size_t r = 0; r < rRows.size(); ++r)
+        for (std::size_t c = 0; c < Cols; ++c)
+            out.As<std::int64_t>()[r * Cols + c] = rRows[r].mVertices[c];
+    return out;
+}
+
+// The side channel of a sampled NURBS mesh: per patch its degrees, knot
+// vectors, control net, weights and field control values; the patch topology;
+// each element cell's patch and knot span, each boundary cell's patch.
+NurbsInfo mf_nurbs_info(const MfNurbs& rN, const std::vector<double>& rWeights,
+                        const std::vector<double>& rXyz, std::size_t SpaceDim,
+                        const std::vector<std::string>& rNames,
+                        const std::vector<std::vector<double>>& rTables,
+                        const std::vector<std::size_t>& rComponents,
+                        const std::vector<MfNurbsElement>& rElements,
+                        const std::vector<std::int64_t>& rBdrPatch) {
+    NurbsInfo info;
+    for (std::size_t p = 0; p < rN.mPatches.size(); ++p) {
+        NurbsPatch patch;
+        for (const MfKnotVector& kv : rN.mCompr[p]) {
+            patch.mDegrees.push_back(kv.mOrder);
+            patch.mKnots.push_back(kv.mKnots);
+        }
+        patch.mControlPoints = mf_nurbs_gather(rN, p, rXyz, SpaceDim);
+        NDArray w = mf_nurbs_gather(rN, p, rWeights, 1);
+        w.Reshape({w.Size()});
+        patch.mWeights = std::move(w);
+        for (std::size_t k = 0; k < rTables.size(); ++k)
+            patch.mFields.push_back(mf_nurbs_gather(rN, p, rTables[k], rComponents[k]));
+        info.mPatches.push_back(std::move(patch));
+    }
+    info.mFieldNames = rNames;
+    const auto d = static_cast<std::size_t>(rN.mDim);
+    NurbsTopology& t = info.mTopology;
+    t.mDimension = rN.mDim;
+    t.mNumVertices = static_cast<std::int64_t>(rN.mNumTopoVertices);
+    t.mPatchVertices = mf_nurbs_rows(rN.mPatches, std::size_t{1} << d);
+    t.mBoundaryVertices = mf_nurbs_rows(rN.mBPatches, std::size_t{1} << (d - 1));
+    t.mPatchAttributes = NDArray(DType::Int64, {rN.mPatches.size()});
+    for (std::size_t p = 0; p < rN.mPatches.size(); ++p)
+        t.mPatchAttributes.As<std::int64_t>()[p] = rN.mPatches[p].mAttribute;
+    t.mBoundaryAttributes = NDArray(DType::Int64, {rN.mBPatches.size()});
+    for (std::size_t b = 0; b < rN.mBPatches.size(); ++b)
+        t.mBoundaryAttributes.As<std::int64_t>()[b] = rN.mBPatches[b].mAttribute;
+    t.mEdges = NDArray(DType::Int64, {rN.mEdgeRows.size(), 3});
+    for (std::size_t e = 0; e < rN.mEdgeRows.size(); ++e)
+        for (std::size_t c = 0; c < 3; ++c)
+            t.mEdges.As<std::int64_t>()[e * 3 + c] = rN.mEdgeRows[e][c];
+    info.mCellPatch = NDArray(DType::Int64, {rElements.size()});
+    info.mCellSpan = NDArray(DType::Int64, {rElements.size(), 3});
+    for (std::size_t e = 0; e < rElements.size(); ++e) {
+        info.mCellPatch.As<std::int64_t>()[e] = static_cast<std::int64_t>(rElements[e].mPatch);
+        for (std::size_t c = 0; c < 3; ++c)
+            info.mCellSpan.As<std::int64_t>()[e * 3 + c] = rElements[e].mSpan[c];
+    }
+    info.mBoundaryCellPatch = NDArray(DType::Int64, {rBdrPatch.size()});
+    std::copy(rBdrPatch.begin(), rBdrPatch.end(), info.mBoundaryCellPatch.As<std::int64_t>());
+    if (rN.mNcPatch) {
+        NurbsPatchTopology pt;
+        const std::size_t cols = rN.mDim == 3 ? 7 : 4;
+        pt.mVertexToKnotSpan = NDArray(DType::Int64, {rN.mVertexToKnotSpan.size(), cols});
+        for (std::size_t i = 0; i < rN.mVertexToKnotSpan.size(); ++i)
+            for (std::size_t c = 0; c < cols; ++c)
+                pt.mVertexToKnotSpan.As<std::int64_t>()[i * cols + c] = rN.mVertexToKnotSpan[i][c];
+        if (!rN.mNcCoords.empty() && rN.mNcSpaceDim > 0) {
+            const auto sd = static_cast<std::size_t>(rN.mNcSpaceDim);
+            pt.mCoordinates = NDArray(DType::Float64, {rN.mNcCoords.size() / sd, sd});
+            std::copy(rN.mNcCoords.begin(), rN.mNcCoords.end(), pt.mCoordinates.As<double>());
+        }
+        info.mPatchTopology = std::move(pt);
+    }
+    return info;
+}
+
+}  // namespace
+
+// A NURBS mesh as its knot-span elements: VTK Lagrange cells (or linear and
+// quadratic ones) of the highest knot-vector order, their nodes the rational
+// patch geometry at the cell's lattice; NURBS grid functions on the mesh's own
+// space the same way, element-wise ones as cell data. `rGfs` are parsed and
+// already sorted into those two kinds; `pInfo`, when given, gets the patches.
+Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
+                     const std::string& rPath, NurbsInfo* pInfo) {
+    const std::vector<MfNurbsElement> elements = rN.Elements();
+    std::vector<double> weights, xyz;
+    int sdim = 0;
+    rN.ControlPoints(weights, xyz, sdim);
+    int order = 1;
+    for (const auto& row : rN.mCompr)
+        for (const MfKnotVector& kv : row)
+            order = std::max(order, kv.mOrder);
+    std::vector<std::vector<double>> tables;  // NURBS grid functions, dof-major
+    std::vector<std::string> names;
+    std::vector<std::size_t> components = {static_cast<std::size_t>(sdim)};
+    const auto ndofs = static_cast<std::size_t>(rN.NumDofs());
+    for (const MfGridData& g : rGfs) {
+        if (g.mSpace.mKind != MfSpace::Nurbs)
+            continue;
+        const auto vdim = static_cast<std::size_t>(g.mSpace.mVDim);
+        std::vector<double> t(ndofs * vdim);
+        for (std::size_t d = 0; d < ndofs; ++d)
+            for (std::size_t c = 0; c < vdim; ++c)
+                t[d * vdim + c] = mf_value(g.mValues, g.mSpace, ndofs, d, c);
+        tables.push_back(std::move(t));
+        names.push_back(g.mName);
+        components.push_back(vdim);
+    }
+    MfFile f;
+    f.mDim = rN.mDim;
+    f.mSpaceDim = sdim;
+    f.mNumVertices = static_cast<std::size_t>(rN.NumVertices());
+    for (const MfNurbsElement& el : elements)
+        f.mElements.push_back(el.mElement);
+    std::vector<std::int64_t> bdr_patch;
+    f.mBoundary = rN.Boundary(&bdr_patch);
+
+    const lagrange::Shape shape = mf_shape(mf_nurbs_geom(rN.mDim));
+    std::vector<std::array<double, 3>> refs;
+    for (const auto& ijk : lagrange::vtk_lattice(shape, order))
+        refs.push_back({static_cast<double>(ijk[0]) / order, static_cast<double>(ijk[1]) / order,
+                        static_cast<double>(ijk[2]) / order});
+    std::vector<const std::vector<double>*> nurbs_tables;  // the coordinates, then each field
+    nurbs_tables.push_back(&xyz);
+    for (const auto& t : tables)
+        nurbs_tables.push_back(&t);
+
+    MfPart part;
+    part.mpF = &f;
+    for (const MfGridData& g : rGfs)
+        part.mGfs.push_back(&g);
+    part.mGlobal.resize(f.mNumVertices);
+    for (std::size_t v = 0; v < f.mNumVertices; ++v)
+        part.mGlobal[v] = static_cast<std::int64_t>(v);
+    part.mEvalComponents = components;
+    part.mEval = [&](std::size_t E, std::vector<std::vector<double>>& rOut) {
+        rOut.resize(nurbs_tables.size());
+        for (std::size_t k = 0; k < nurbs_tables.size(); ++k)
+            rN.Evaluate(weights, *nurbs_tables[k], components[k], elements[E], refs, rOut[k]);
+    };
+    Mesh mesh = mf_read_parts({part}, f.mNumVertices, order, false, rPath);
+    if (!rN.mHangingVertices.empty()) {
+        const std::size_t npts = mesh.NumPoints();
+        NDArray flags = NDArray::Uninit(DType::Int64, {npts, std::size_t{1}});
+        auto* dst = flags.As<std::int64_t>();
+        std::fill(dst, dst + npts, std::int64_t{0});
+        for (std::int64_t v : rN.mHangingVertices)
+            if (v >= 0 && static_cast<std::size_t>(v) < npts)
+                dst[static_cast<std::size_t>(v)] = 1;
+        mesh.AddPointData("refine:hanging", std::move(flags));
+    }
+    if (pInfo)
+        *pInfo = mf_nurbs_info(rN, weights, xyz, static_cast<std::size_t>(sdim), names, tables,
+                               std::vector<std::size_t>(components.begin() + 1, components.end()),
+                               elements, bdr_patch);
+    return mesh;
+}
+
+// The grid functions a NURBS mesh reads with it: NURBS ones on its own space
+// and element-wise ones; any other is skipped with a warning.
+Mesh mf_read_nurbs(const MfNurbs& rN, const std::vector<MfemGridFunction>& rGridFunctions,
+                   const std::string& rPath, NurbsInfo* pInfo) {
+    std::vector<MfGridData> gfs;
+    const auto ndofs = static_cast<std::size_t>(rN.NumDofs());
+    for (const MfemGridFunction& gf : rGridFunctions) {
+        MfGridData g = mf_parse_gf(gf);
+        const auto vdim = static_cast<std::size_t>(g.mSpace.mVDim);
+        if ((g.mSpace.mKind == MfSpace::Nurbs && g.mValues.size() == ndofs * vdim) ||
+            ((g.mSpace.mKind == MfSpace::L2 || g.mSpace.mKind == MfSpace::L2T1) &&
+             g.mSpace.mOrder == 0)) {
+            gfs.push_back(std::move(g));
+        } else {
+            log::warn(
+                "MFEM grid function '{}': the '{}' space is not the NURBS mesh's own nor "
+                "element-wise; skipped",
+                gf.mPath, g.mSpace.mCollection);
+        }
+    }
+    return mf_sample_nurbs(rN, gfs, rPath, pInfo);
 }
 
 }  // namespace meshioplusplus::detail::mfem_detail

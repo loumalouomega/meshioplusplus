@@ -28,11 +28,9 @@
 // System includes
 #include <cstdint>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// 0 (the default) keeps index order.
 void mesh_cad_set_face_order_seed(std::uint64_t Seed);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

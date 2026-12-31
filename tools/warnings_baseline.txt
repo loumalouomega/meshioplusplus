@@ -168,6 +168,7 @@ src/cpp/src/formats/mfem.cpp	log::warn	MFEM grid function '
 src/cpp/src/formats/mfem.cpp	log::warn	MFEM mesh: '
 src/cpp/src/formats/mfem.cpp	log::warn	MFEM mesh: nodes in '
 src/cpp/src/formats/mfem.cpp	log::warn	MFEM mesh: nodes of
+src/cpp/src/formats/mfem_nurbs.cpp	log::warn	MFEM grid function '
 src/cpp/src/formats/mfem_parse.cpp	log::warn	MFEM mesh: the non-conforming mesh
 src/cpp/src/formats/mfem_write.cpp	log::warn	MFEM NURBS writer: point data '
 src/cpp/src/formats/mfem_write.cpp	log::warn	MFEM NURBS writer: region '
@@ -180,11 +181,11 @@ src/cpp/src/formats/mfem_write.cpp	log::warn	MFEM mesh writer: field data has no
 src/cpp/src/formats/nastran.cpp	log::warn	Nastran: SET
 src/cpp/src/formats/nastran.cpp	log::warn	Nastran: cell region '
 src/cpp/src/formats/nastran.cpp	log::warn	Nastran: skipped
-src/cpp/src/formats/nastran_h5.cpp	log::warn	MSC Nastran HDF5: result table
-src/cpp/src/formats/nastran_h5.cpp	log::warn	MSC Nastran HDF5: skipped element tables with no cell type
 src/cpp/src/formats/nastran_h5.cpp	log::warn	Nastran HDF5: arrays without a place in the file are not written
 src/cpp/src/formats/nastran_h5.cpp	log::warn	Nastran HDF5: cell blocks with no element card are not written
 src/cpp/src/formats/nastran_h5.cpp	log::warn	Nastran HDF5: element cards with no table here are left out
+src/cpp/src/formats/nastran_h5_domains.cpp	log::warn	MSC Nastran HDF5: result table
+src/cpp/src/formats/nastran_h5_domains.cpp	log::warn	MSC Nastran HDF5: skipped element tables with no cell type
 src/cpp/src/formats/nastran_op2_write_results.cpp	log::warn	Nastran OP2: arrays without a place in the file are not written
 src/cpp/src/formats/nastran_op2_write_results.cpp	log::warn	Nastran OP2: cell blocks with no element card are not written
 src/cpp/src/formats/nastran_op2_write_results.cpp	log::warn	Nastran OP2: element cards not written yet, their elements are left out

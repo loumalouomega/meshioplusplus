@@ -88,6 +88,26 @@ The third pass took C++ to 19,411 of 249,708 (7.8%) and Python to 6,500 of 132,4
 
 What remains at the top is mostly structure the report cannot tell apart from copying: the explicit `py::arg` signatures of `bindings/python/_core.cpp`, the `extern "C"` entry points of `bindings/c/c_api.cpp`, the argument tables of the native CLI and the typed MCP tool signatures. The rest is listed in roadmap 3.4.8 to 3.4.12.
 
+## Split units {#split-units}
+
+Nine translation units of several thousand lines were split along internal seams: each has an `*_internal.hpp` and three to nine units. The target is 1,600 lines of code and a cognitive complexity of 1,200 per unit. The first table is SonarCloud's count on `master` (December 2026). The second is a local estimate for units split since: the sum of clang-tidy's `readability-function-cognitive-complexity` at threshold 0, which reads up to a fifth higher than SonarCloud's.
+
+| Units on `master` | Lines of code | Cognitive complexity |
+| --- | --- | --- |
+| `fit_cad_occt` / `_primitives` / `_freeform` / `_topology` | 764 / 1,280 / 726 / 1,432 | 235 / 608 / 325 / 740 |
+| `nastran_op2` / `_tables` / `_write` / `_write_results` | 1,268 / 1,165 / 1,073 / 913 | 811 / 671 / 513 / 501 |
+| `openfoam` / `_parse` / `_write` | 1,143 / 1,568 / 1,533 | 723 / 753 / 646 |
+| `mesh_cad_assemble` / `_curve` / `_face` | 1,330 / 762 / 1,818 | 1,087 / 373 / 1,178 |
+| `mfem_parse` / `_write` | 745 / 1,234 | 384 / 792 |
+| `pipeline` / `_dispatch_a` / `_dispatch_b` / `_json` | 1,277 / 1,509 / 1,718 / 448 | 452 / 424 / 370 / 190 |
+| `c_api_ops_geo` / `_mesh` / `_render` / `_field` / `_cad` / `_surface` | 2,124 / 1,792 / 1,808 / 1,607 / 1,596 / 1,036 | 628 / 546 / 519 / 464 / 451 / 217 |
+
+| Units split since, estimated | Lines of code | Cognitive complexity |
+| --- | --- | --- |
+| `nastran_h5` / `_domains` / `_results` / `_write` / `_write_results` | 145 / 772 / 505 / 1,425 / 726 | 29 / 355 / 266 / 555 / 534 |
+| `mesh_cad` / `_edges` / `_refine` | 528 / 852 / 793 | 203 / 567 / 839 |
+| `mfem` / `_nurbs` | 1,513 / 1,336 | 972 / 853 |
+
 ## Python API dump
 
 `tools/api/python_api.json` lists every name of `meshioplusplus.__all__` with its kind and, where Python can read one, its signature (parameters with their kinds and defaults; a class also lists its public methods). `python tools/gen_api_dump.py` rewrites it from an editable install with the extras the CI `test` job installs, and `--check` fails when it is stale; `tests/python/test_api_dump.py` checks the same when the extension is built. A pull request that changes a public name, parameter or default regenerates the dump in the same change.

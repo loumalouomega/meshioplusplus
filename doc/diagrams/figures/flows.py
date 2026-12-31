@@ -1070,7 +1070,7 @@ def roadmap_map():
                 ("3.15 platform matrix", "S"),
                 ("3.17 build ergonomics", "S"),
                 ("3.22 kahip wheel pin", "S"),
-                ("3.24 split nastran_h5", "M"),
+                ("3.24 oversized units", "S"),
                 ("3.27 cross-ISA floats", "S"),
                 ("3.28 backend parity", "M"),
                 ("3.30 Safe C++ spike", "S"),

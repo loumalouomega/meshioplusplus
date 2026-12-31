@@ -131,6 +131,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Added:** the format `amrex`, AMReX plotfiles: both engines read and write the directories (`plt00100/`) that AMReX and BoxLib codes write, every level with its values, covered cells flagged as in VTKHDF's `OverlappingAMR` (to which they convert, and back), nodal multifabs as point data. A sequence over `plt*` takes its times from the files. See [the format page](doc/formats/amrex.md).
 - **Fixed:** sequences: a directory given by a pattern now has the times of its format in Python as in C++, and the C++ engine takes the steps of a Selafin file, as Python did.
 - **Added:** the [Arrow C Data Interface](doc/interop.md#arrow-c-data): points, connectivity (polygons and polyhedra included) and data arrays go to pyarrow, polars, DuckDB, arrow-rs or nanoarrow without copying a value and without linking Arrow. `arrow_view()` in Python, `meshioplusplus/arrow_c_data.hpp` in C++, `mio_mesh_export_points_arrow`, `mio_mesh_export_cells_arrow`, `mio_mesh_export_data_arrow` and `mio_mesh_import_data_arrow` in C, the crate feature `arrow` in Rust, `mio_to_nanoarrow()` and `mio_from_nanoarrow()` in R.
+- The Nastran HDF5 reader and writer (`nastran_h5.cpp`, 3,833 lines) is split into five units, `mesh_cad.cpp`'s 1,800-line meshing function into the phases of one class over three units, and MFEM's NURBS reading joins `mfem_nurbs.cpp`. No output changes; [static analysis](doc/static_analysis.md#split-units) lists each unit's size and complexity.
 
 ## v23.1.1 (2026-12-27)
 

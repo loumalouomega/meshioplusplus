@@ -85562,10 +85562,28 @@ int mf_nurbs_bdr_geom(int Dim);
 std::int64_t mf_unsign(std::int64_t K);
 MfFile mf_parse(const std::string& rPath);
 MfGridData mf_parse_gf(const MfemGridFunction& rGf);
+Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
+                     const std::string& rPath, NurbsInfo* pInfo);
+Mesh mf_read_nurbs(const MfNurbs& rN, const std::vector<MfemGridFunction>& rGridFunctions,
+                   const std::string& rPath, NurbsInfo* pInfo);
 void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_t>& rCellAttr,
                     const std::vector<bool>& rCellIsBoundary);
 
 // mfem.cpp
+// One part of the mesh to read: a whole serial file, or one rank of a parallel
+// mesh, with its local vertices' output numbers.
+struct MfPart {
+    const MfFile* mpF = nullptr;
+    std::vector<const MfGridData*> mGfs;  // the grid functions, in the caller's order
+    bool mNodesH1 = false;                // coordinates from H1 nodes, else the vertices
+    std::vector<double> mVertexXyz;       // local vertices, SpaceDim each
+    std::vector<std::int64_t> mGlobal;    // local vertex -> output vertex
+    // A part whose values it computes itself (a NURBS mesh): per element, every
+    // field's values at the cell's lattice nodes (mEvalComponents each).
+    std::function<void(std::size_t, std::vector<std::vector<double>>&)> mEval;
+    std::vector<std::size_t> mEvalComponents;
+};
+
 lagrange::Shape mf_shape(int Geom);
 MfEntities mf_entities(const std::vector<MfElement>& rElements, int Dim);
 MfDofs mf_dofs(const MfFile& rF, const MfEntities& rEnt, int Q, MfSpace::Points Points);
@@ -85574,11 +85592,321 @@ void mf_element_dofs(const MfElement& rEl, int Dim, const MfEntities* pEnt, cons
 std::vector<MfPos> mf_canonical(int Geom, int Dim, const MfDofs& rD, MfPosIndex& rIndex);
 std::vector<MfPos> mf_vtk_positions(int Geom, int Order);
 int mf_cell_order(int Geom, std::size_t NumNodes);
-Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
-                     const std::string& rPath, NurbsInfo* pInfo);
+Mesh mf_read_parts(const std::vector<MfPart>& rParts, std::size_t NumVertices, int Order,
+                   bool Labels, const std::string& rPath);
 
 }  // namespace meshioplusplus::detail::mfem_detail
 // ===== end src/cpp/src/formats/mfem_internal.hpp =====
+// ===== begin src/cpp/src/formats/nastran_h5_internal.hpp =====
+/**
+ * @file formats/nastran_h5_internal.hpp
+ * @brief Internal types and helpers shared across the MSC Nastran HDF5 format units.
+ *
+ * Format-private (not installed). `nastran_h5.cpp` holds the public functions,
+ * `nastran_h5_domains.cpp` the file's structure and the model (`/NASTRAN/INPUT`),
+ * `nastran_h5_results.cpp` one step of results (`/NASTRAN/RESULT`), `nastran_h5_write.cpp` the
+ * tables and the model written, `nastran_h5_write_results.cpp` the steps written.
+ */
+
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail::nh5_detail {
+
+// -- reading: the file's structure ---------------------------------------------------------
+
+constexpr const char* kNh5Grid = "/NASTRAN/INPUT/NODE/GRID";
+constexpr const char* kNh5Elements = "/NASTRAN/INPUT/ELEMENT";
+constexpr const char* kNh5Properties = "/NASTRAN/INPUT/PROPERTY";
+constexpr const char* kNh5Materials = "/NASTRAN/INPUT/MATERIAL";
+constexpr const char* kNh5Domains = "/NASTRAN/RESULT/DOMAINS";
+constexpr const char* kNh5Nodal = "/NASTRAN/RESULT/NODAL";
+constexpr const char* kNh5Elemental = "/NASTRAN/RESULT/ELEMENTAL";
+
+[[noreturn]] void nh5_fail(const std::string& rMessage);
+
+// The property and material members `nastran:<CARD>_<id>:<MEMBER>` field data sets and
+// reads: the field data name, the table's column when it is called otherwise, whether it is an
+// integer (the MID ones), and the value the writer gives a member the mesh has none for.
+struct Nh5Member {
+    const char* mName;
+    const char* mColumn;  // null: the same
+    bool mInt;
+    double mDefault;
+};
+struct Nh5ValueCard {
+    const char* mCard;
+    const char* mKey;  // the id column
+    std::vector<Nh5Member> mMembers;
+};
+
+/// The property and material tables whose values become field data.
+const std::vector<Nh5ValueCard>& nh5_value_cards();
+
+/// `<rParent>/<rName>`, the path of a table or group.
+std::string nh5_path(const std::string& rParent, const std::string& rName);
+
+bool nh5_has_member(const std::vector<h5::CompoundMember>& rMembers, const std::string& rName);
+bool nh5_is_dataset(hid_t loc, const std::string& rName);
+bool nh5_is_group(hid_t loc, const std::string& rName);
+bool nh5_is_float(const h5::CompoundMember& rM);
+
+/** An integer member, all rows, as int64 (shape kept). */
+std::vector<std::int64_t> nh5_int_member(hid_t file, const std::string& rPath,
+                                         const std::string& rMember, std::size_t Row0,
+                                         std::size_t Count, std::size_t* pWidth = nullptr);
+/** A float member as double, reduced to its first entry per row when it is an array. */
+std::vector<double> nh5_float_member(hid_t file, const std::string& rPath,
+                                     const std::string& rMember, std::size_t Row0,
+                                     std::size_t Count);
+/** A float member as double, every entry: (Count * width) values and the width. */
+std::vector<double> nh5_float_member_all(hid_t file, const std::string& rPath,
+                                         const std::string& rMember, std::size_t Row0,
+                                         std::size_t Count, std::size_t& rWidth);
+
+/** One row of /NASTRAN/RESULT/DOMAINS. */
+struct Nh5Domain {
+    std::int64_t mId = 0;
+    std::int64_t mSubcase = 0;
+    std::int64_t mStep = 0;
+    std::int64_t mAnalysis = 0;
+    double mTimeFreqEigr = 0.0;
+    double mEigi = 0.0;
+    std::int64_t mMode = 0;
+};
+
+/** One result table and its INDEX: domain id -> (position, length). */
+struct Nh5ResultTable {
+    std::string mPath;   // /NASTRAN/RESULT/NODAL/<T> or .../ELEMENTAL/<G>/<T>
+    std::string mGroup;  // "" for a nodal table, <G> for an elemental one
+    std::string mName;   // <T>
+    bool mNodal = true;
+    std::string mKey;  // "ID" or "EID"
+    std::vector<h5::CompoundMember> mMembers;
+    std::map<std::int64_t, std::pair<std::size_t, std::size_t>> mIndex;
+};
+
+/** The file's structure: everything but the result payloads. */
+struct Nh5File {
+    h5::Hid mFile;
+    std::vector<std::int64_t> mGridIds;
+    std::unordered_map<std::int64_t, std::size_t> mGridIndex;
+    std::unordered_set<std::int64_t> mScalarPoints;  // SPOINT/EPOINT ids
+    std::vector<Nh5Domain> mSteps;                   // result domains, DOMAINS-row order
+    std::vector<Nh5ResultTable> mTables;
+
+    explicit Nh5File(const std::string& rPath);
+
+private:
+    void ReadGrids();
+    void AddTable(const std::string& rPath, const std::string& rGroup, const std::string& rName,
+                  bool Nodal);
+    void ReadResultTables();
+};
+
+/** The model as read, and what the results need of it. */
+struct Nh5ReadModel {
+    Mesh mMesh;
+    detail::NastranCoordSystems mSystems;
+    std::vector<std::int64_t> mCd;  // the output system of each GRID
+    NDArray mBasic;                 // the GRIDs in the basic system
+    detail::NastranCells mCells;
+};
+
+/// Points, cells, regions and property values: everything but the results.
+Nh5ReadModel nh5_read_model(const Nh5File& rFile, const ReadOptions& rOpts);
+
+/// The step `rOpts` asks for, added to the mesh of `rModel`.
+void nh5_read_step(const Nh5File& rFile, const ReadOptions& rOpts, Nh5ReadModel& rModel);
+
+// -- writing -------------------------------------------------------------------------------
+
+[[noreturn]] void nh5w_fail(const std::string& rMessage);
+
+enum Nh5wProp {
+    kNh5wNoProp = -1,
+    kNh5wProd = 0,
+    kNh5wPshell,
+    kNh5wPsolid,
+    kNh5wPtube,
+    kNh5wPbar,
+    kNh5wPbeam,
+    kNh5wPelas,
+    kNh5wPdamp,
+    kNh5wPvisc,
+    kNh5wPshear,
+    kNh5wPcomp,
+    kNh5wNumProps
+};
+// The property cards' names, in the order of `Nh5wProp`.
+constexpr const char* kNh5wPropNames[] = {"PROD",  "PSHELL", "PSOLID", "PTUBE",  "PBAR", "PBEAM",
+                                          "PELAS", "PDAMP",  "PVISC",  "PSHEAR", "PCOMP"};
+
+constexpr int kNh5wHexa20[20] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+                                 10, 11, 16, 17, 18, 19, 12, 13, 14, 15};
+constexpr int kNh5wPenta15[15] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11};
+
+struct Nh5wCard {
+    const char* mName;
+    std::int64_t mCode;   // the card's type number: `nastran:card`
+    std::size_t mLinear;  // nodes of the linear card
+    std::size_t mWidth;   // columns of G
+    const int* mPerm;     // quadratic cell -> Nastran's order
+    Nh5wProp mProp;
+    const char* mFamily;  // result tables' name; null: no results
+    bool mHasPid;
+};
+
+// In card-name order.
+constexpr Nh5wCard kNh5wCards[] = {
+    {"CBAR", 24, 2, 2, nullptr, kNh5wPbar, "BARS", true},
+    {"CBEAM", 54, 2, 2, nullptr, kNh5wPbeam, "BEAM", true},
+    {"CDAMP1", 2, 2, 2, nullptr, kNh5wPdamp, nullptr, true},
+    {"CDAMP2", 3, 2, 2, nullptr, kNh5wNoProp, nullptr, false},
+    {"CELAS1", 6, 2, 2, nullptr, kNh5wPelas, "ELAS1", true},
+    {"CELAS2", 7, 2, 2, nullptr, kNh5wNoProp, "ELAS2", false},
+    {"CHEXA", 73, 8, 20, kNh5wHexa20, kNh5wPsolid, "HEXA", true},
+    {"CONM2", 15, 1, 1, nullptr, kNh5wNoProp, nullptr, false},
+    {"CONROD", 16, 2, 2, nullptr, kNh5wNoProp, "CONROD", false},
+    {"CPENTA", 41, 6, 15, kNh5wPenta15, kNh5wPsolid, "PENTA", true},
+    {"CPYRAM", 172, 5, 13, nullptr, kNh5wPsolid, "PYRAM", true},
+    {"CQUAD", 91, 4, 9, nullptr, kNh5wPshell, "QUADR", true},
+    {"CQUAD4", 51, 4, 4, nullptr, kNh5wPshell, "QUAD4", true},
+    {"CQUAD8", 47, 4, 8, nullptr, kNh5wPshell, "QUAD8", true},
+    {"CROD", 30, 2, 2, nullptr, kNh5wProd, "ROD", true},
+    {"CSHEAR", 31, 4, 4, nullptr, kNh5wPshear, "SHEAR", true},
+    {"CTETRA", 55, 4, 10, nullptr, kNh5wPsolid, "TETRA", true},
+    {"CTRIA3", 59, 3, 3, nullptr, kNh5wPshell, "TRIA3", true},
+    {"CTRIA6", 48, 3, 6, nullptr, kNh5wPshell, "TRIA6", true},
+    {"CTUBE", 37, 2, 2, nullptr, kNh5wPtube, "TUBE", true},
+    {"CVISC", 39, 2, 2, nullptr, kNh5wPvisc, nullptr, true},
+    {"PLOTEL", 52, 2, 2, nullptr, kNh5wNoProp, nullptr, false},
+};
+constexpr std::size_t kNh5wNumCards = sizeof(kNh5wCards) / sizeof(kNh5wCards[0]);
+
+/// The columns of a row's card fields: a CBAR's X1..X3, G0, PA, PB and W1A..W3B (12), a CELAS2's
+/// K, GE and S, a CDAMP2's B (the card's first columns).
+constexpr std::size_t kNh5wBarWidth = 12;
+
+using Nh5wBlock = detail::NastranWriteBlock;
+using Nh5wRow = detail::NastranWriteRow;
+using Nh5wValues = detail::NastranValues;
+using Nh5wArrays = detail::NastranArrays;
+
+/// The mesh as the file holds it: GRIDs, element cards and properties.
+class Nh5wModel {
+public:
+    explicit Nh5wModel(const Mesh& rMesh);
+
+    const detail::NastranSignature& Signature() const { return mSignature; }
+    std::size_t NumPoints() const { return mNpoints; }
+    const std::vector<double>& Points() const { return mPoints; }
+    const std::vector<std::int64_t>& NodeIds() const { return mNodeIds; }
+    const Nh5wValues& Values() const { return mValues; }
+    const detail::NastranPlies& Plies() const { return mPlies; }
+    const Nh5wArrays& Beams() const { return mBeams; }
+    const std::vector<Nh5wBlock>& Blocks() const { return mBlocks; }
+    const std::vector<Nh5wRow>& Rows(std::size_t Card) const { return mRows[Card]; }
+    const std::set<std::int64_t>& Props(int Prop) const { return mProps[Prop]; }
+    const std::set<std::string>& Skipped() const { return mSkipped; }
+    const std::set<std::string>& Unwritten() const { return mUnwritten; }
+
+    /// The card of each material id the field data gives (`nastran:MAT1_<id>:*`, `MAT2` or
+    /// `MAT4`); an id given as two cards is an error. An id with none is a MAT1.
+    std::map<std::int64_t, std::string> MaterialCards() const;
+
+private:
+    detail::NastranSignature mSignature;
+    std::size_t mNpoints = 0;
+    std::vector<double> mPoints;
+    std::vector<std::int64_t> mNodeIds;
+    Nh5wValues mValues;
+    detail::NastranPlies mPlies;
+    Nh5wArrays mBeams;
+    std::vector<Nh5wBlock> mBlocks;
+    std::vector<std::vector<Nh5wRow>> mRows;
+    std::set<std::int64_t> mProps[kNh5wNumProps];
+    std::set<std::string> mSkipped;
+    std::set<std::string> mUnwritten;  // element cards the file has no table for
+    std::set<std::pair<std::string, std::int64_t>> mOtherMaterials;
+};
+
+/// A column of an HDF5 table: int64 or float64 values, or a 4-byte string per row, with
+/// `mArity` entries per row.
+struct Nh5wColumn {
+    std::string mName;
+    bool mFloat = false;
+    bool mString = false;  // a fixed 4-byte string per row (mS holds the bytes)
+    std::size_t mArity = 1;
+    std::vector<std::int64_t> mI;
+    std::vector<double> mF;
+    std::string mS;
+    std::size_t Rows() const {
+        return (mString ? mS.size() / 4 : mFloat ? mF.size() : mI.size()) / mArity;
+    }
+    std::size_t Bytes() const { return mString ? 4 * mArity : 8 * mArity; }
+};
+
+Nh5wColumn nh5w_ints(std::string Name, std::vector<std::int64_t> Values, std::size_t Arity = 1);
+Nh5wColumn nh5w_string4(std::string Name, const std::string& rValue, std::size_t Rows);
+Nh5wColumn nh5w_floats(std::string Name, std::vector<double> Values, std::size_t Arity = 1);
+Nh5wColumn* nh5w_find(std::vector<Nh5wColumn>& rColumns, const std::string& rName);
+
+/// Create the group at an absolute path, with the groups above it, unless it exists.
+void nh5w_require_group(hid_t File, const std::string& rPath);
+/// A compound dataset at an absolute path, from its columns (equal row counts).
+void nh5w_write_table(hid_t File, const std::string& rPath,
+                      const std::vector<Nh5wColumn>& rColumns);
+/// The columns of the table at @p rPath (below `/NASTRAN`) as MSC's schema has them.
+std::vector<Nh5wColumn> nh5w_fill(const std::string& rPath, std::vector<Nh5wColumn> Provided,
+                                  std::size_t Rows);
+/// The `/NASTRAN/INPUT` tables.
+void nh5w_write_model(hid_t File, const Nh5wModel& rModel);
+
+using Nh5wMembers = std::vector<std::pair<std::string, std::vector<double>>>;
+
+/// One element result table of a step: its rows' element ids and its columns (`GRID` and
+/// `PLY` as integers, the members as floats; arity 1 or the array's length).
+struct Nh5wTable {
+    std::vector<std::int64_t> mEid;
+    std::vector<Nh5wColumn> mColumns;
+};
+
+using Nh5wKey = std::tuple<std::string, std::size_t, std::string>;  // group, card, variant
+
+struct Nh5wStep {
+    std::int64_t mDomain = 1, mSubcase = 1, mStep = 0, mAnalysis = 1, mMode = 1;
+    double mTime = 0.0, mEigi = 0.0;
+    std::map<std::string, Nh5wMembers> mNodal;  // table -> members
+    std::map<Nh5wKey, Nh5wTable> mElemental;
+    std::string mSignature;  // the tables and their members, in a canonical text
+};
+
+/// The time a mesh carries, 0 without one.
+double nh5w_time_of(const Mesh& rMesh);
+/// Step `Index` at `Time`, from the mesh's data; `rTaken` gathers the names it used.
+Nh5wStep nh5w_make_step(const Mesh& rMesh, const Nh5wModel& rModel, double Time, std::size_t Index,
+                        std::set<std::string>& rTaken);
+/// The `/NASTRAN/RESULT` tables and their `/INDEX` twins.
+void nh5w_write_results(hid_t File, const Nh5wModel& rModel, const std::vector<Nh5wStep>& rSteps);
+
+}  // namespace meshioplusplus::detail::nh5_detail
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
+// ===== end src/cpp/src/formats/nastran_h5_internal.hpp =====
 // ===== begin src/cpp/src/formats/nastran_op2_internal.hpp =====
 /**
  * @file formats/nastran_op2_internal.hpp
@@ -86992,14 +87320,12 @@ BoundaryLayerResult boundary_layer_curved(const Mesh& rSurface,
 // System includes
 #include <cstdint>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// 0 (the default) keeps index order.
 void mesh_cad_set_face_order_seed(std::uint64_t Seed);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/operations/mesh_cad_testing.hpp =====
 // ===== begin src/cpp/src/operations/mesh_cad_internal.hpp =====
 /**
@@ -87440,6 +87766,105 @@ struct McadAssembleInput {
 };
 
 MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn);
+
+/// Meshing with the folded elements noted, and some faces meshed smaller.
+struct McadFoldRun {
+    std::vector<McadFold> mFolds;                     ///< out: the elements straightened
+    std::vector<char> mFiner;                         ///< the faces meshed by `pSize`
+    const detail::MeshCadSizeField* pSize = nullptr;  ///< and the edges about them; null for none
+};
+
+/// One meshing of a B-rep's faces. `Run` goes through the phases in the order they are declared;
+/// the methods after them are what several phases share.
+class McadSurfaceRun {
+public:
+    McadSurfaceRun(const BrepInfo& rBrep, const MeshCadSurfaceOptions& rOptions,
+                   const MeshCadSurfaceExtras& rExtras)
+        : mrBrep(rBrep), mrOptions(rOptions), mExtras(rExtras), mTargetSize(rOptions.mTargetSize) {}
+
+    MeshCadSurfaceResult Run();
+
+    const detail::MeshCadSizeField* mpSize = nullptr;
+    const detail::MeshCadSizeField* mpFiner = nullptr;  ///< the smaller field of `mpFolds`
+    const detail::MeshCadMetricField* mpMetric = nullptr;
+    std::vector<detail::MeshCadSizeSample>* mpSamples = nullptr;
+    std::vector<std::vector<std::int64_t>>* mpChains = nullptr;
+    MeshCadSurfaceExtrasReport* mpExtrasReport = nullptr;
+    McadFoldRun* mpFolds = nullptr;
+    bool mVirtualEdges = false;
+    int mQuadOrder = 1;
+
+private:
+    // mesh_cad_edges.cpp
+    void SetTolerance();
+    void ReadFaces();
+    void ReadEdges();
+    void ReadModelTolerance();
+    void PairTrims();
+    void DeclaredTolerances();
+    void RotateClosedEdges();
+    void JoinCorners();
+    void SampleEdges();
+    void SuppressCorners();
+    void SeparateLoops();
+    // mesh_cad_refine.cpp
+    void SetQuality();
+    void MergeSlivers();
+    void RefineBoundary();
+
+    void Warn(const std::string& rMessage);
+    /// The trace of a use that has one (`Live`, or of a usable face).
+    const detail::TrimTrace& Trace(std::size_t U) const {
+        return *mTraces[U];  // NOLINT(bugprone-unchecked-optional-access): see above
+    }
+    bool Live(std::size_t U) const {
+        return mFaces[mUses[U].mFace].mUsable && mTraces[U].has_value();
+    }
+    void Accepted(std::int64_t E, double Gap, const char* pWhere, double Declared);
+    bool Closed3d(std::size_t U) const;
+    Vec3 EndPoint(std::size_t U, int End) const;
+    void Carry(std::size_t E);
+    void AssignIds();
+    void Separate(std::vector<char> check);
+    void ResetFace(std::size_t F);
+    void MeshFaces(bool Defer, bool Again, const std::vector<char>* pOnly = nullptr);
+
+    const BrepInfo& mrBrep;
+    const MeshCadSurfaceOptions& mrOptions;
+    const MeshCadSurfaceExtras mExtras;
+    const double mTargetSize;
+    MeshCadSurfaceResult mResult;
+    double mTol = 0.0;
+    double mGapFail = 0.0;
+    double mModelTol = 0.0;
+    double mMaxGap = 0.0;
+
+    std::vector<McadFace> mFaces;
+    std::vector<McadUse> mUses;
+    std::vector<std::optional<detail::TrimTrace>> mTraces;  // one per use
+    std::unordered_map<std::int64_t, std::size_t> mFaceById;
+    std::unordered_map<std::string, std::size_t> mFaceByName;
+    std::map<std::pair<std::size_t, std::int64_t>, std::size_t> mUseByTrim;
+    std::vector<McadEdge> mEdges;
+    // (edge, gap): trims paired only under the model's tolerance.
+    std::vector<std::pair<std::size_t, double>> mPairingAccepted;
+    std::vector<double> mEdgeTol;    // per edge
+    std::vector<double> mCornerTol;  // per edge
+    // (edge, where): the largest gap a declared tolerance accepted there,
+    // and the tolerance that accepted it.
+    std::map<std::pair<std::size_t, std::string>, std::pair<double, double>> mTolAccepted;
+    std::vector<double> mProjectionAccepted;                 // per edge
+    std::vector<std::pair<std::size_t, double>> mVertexTol;  // (slot, tolerance)
+    std::vector<std::int64_t> mCornerId;                     // per slot
+    std::vector<Vec3> mBoundary;                             // corners, then the edges' interiors
+    std::size_t mNumCorners = 0;
+    std::vector<double> mEdgeGap;   // per edge
+    std::vector<char> mSuppressed;  // per corner, with `mVirtualEdges`
+    McadQuality mQuality;
+    std::map<Vec3, double> mLopRadius;
+    std::vector<MeshCadMergedFace> mMergedFound;
+    std::int64_t mBoundaryRefinement = 0;
+};
 
 }  // namespace meshioplusplus::detail::mcad_detail
 // ===== end src/cpp/src/operations/mesh_cad_internal.hpp =====
@@ -241743,15 +242168,10 @@ void write_medit(const std::string& rPath, const Mesh& rMesh) {
 #include <filesystem>
 #include <functional>
 #include <initializer_list>
-#include <ios>
-#include <iterator>
 #include <limits>
-#include <optional>
 #include <map>
-#include <memory>
 #include <set>
 #include <string>
-#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -242297,20 +242717,6 @@ struct MfField {
     std::function<double(std::size_t, std::size_t)> mValue;  // (dof, component)
 };
 
-// One part of the mesh to read: a whole serial file, or one rank of a parallel
-// mesh, with its local vertices' output numbers.
-struct MfPart {
-    const MfFile* mpF = nullptr;
-    std::vector<const MfGridData*> mGfs;  // the grid functions, in the caller's order
-    bool mNodesH1 = false;                // coordinates from H1 nodes, else the vertices
-    std::vector<double> mVertexXyz;       // local vertices, SpaceDim each
-    std::vector<std::int64_t> mGlobal;    // local vertex -> output vertex
-    // A part whose values it computes itself (a NURBS mesh): per element, every
-    // field's values at the cell's lattice nodes (mEvalComponents each).
-    std::function<void(std::size_t, std::vector<std::vector<double>>&)> mEval;
-    std::vector<std::size_t> mEvalComponents;
-};
-
 // The output type of a cell: VTK Lagrange at order 3 and up, else the linear or
 // complete quadratic type (their node order is VTK's order-1 and order-2
 // Lagrange order).
@@ -242708,210 +243114,6 @@ Mesh mf_read_high_order(const MfFile& rF, const std::vector<MfGridData>& rGfs, b
     for (std::size_t v = 0; v < rF.mNumVertices; ++v)
         part.mGlobal[v] = static_cast<std::int64_t>(v);
     return mf_read_parts({part}, rF.mNumVertices, Order, false, rPath);
-}
-
-// The rows of `rTable` (`Cols` per control point, MFEM's global numbering) over
-// patch P's own control lattice, direction 0 fastest: what the `patches` form
-// would list.
-NDArray mf_nurbs_gather(const MfNurbs& rN, std::size_t P, const std::vector<double>& rTable,
-                        std::size_t Cols) {
-    const auto& kvs = rN.mCompr[P];
-    std::int64_t n[3] = {1, 1, 1};
-    for (std::size_t d = 0; d < kvs.size(); ++d)
-        n[d] = static_cast<std::int64_t>(kvs[d].mNumCp);
-    const MfPatchMap m = rN.PatchMap(P, true);
-    NDArray out(DType::Float64, {static_cast<std::size_t>(n[0] * n[1] * n[2]), Cols});
-    double* dst = out.As<double>();
-    for (std::int64_t k = 0; k < n[2]; ++k)
-        for (std::int64_t j = 0; j < n[1]; ++j)
-            for (std::int64_t i = 0; i < n[0]; ++i, dst += Cols) {
-                const std::int64_t idx[3] = {i, j, k};
-                const auto g = static_cast<std::size_t>(m.At(idx, rN.mDim));
-                std::copy(rTable.begin() + static_cast<std::ptrdiff_t>(g * Cols),
-                          rTable.begin() + static_cast<std::ptrdiff_t>((g + 1) * Cols), dst);
-            }
-    return out;
-}
-
-// An Int64 `(Rows, Cols)` array from MFEM rows of vertices.
-NDArray mf_nurbs_rows(const std::vector<MfElement>& rRows, std::size_t Cols) {
-    NDArray out(DType::Int64, {rRows.size(), Cols});
-    for (std::size_t r = 0; r < rRows.size(); ++r)
-        for (std::size_t c = 0; c < Cols; ++c)
-            out.As<std::int64_t>()[r * Cols + c] = rRows[r].mVertices[c];
-    return out;
-}
-
-// The side channel of a sampled NURBS mesh: per patch its degrees, knot
-// vectors, control net, weights and field control values; the patch topology;
-// each element cell's patch and knot span, each boundary cell's patch.
-NurbsInfo mf_nurbs_info(const MfNurbs& rN, const std::vector<double>& rWeights,
-                        const std::vector<double>& rXyz, std::size_t SpaceDim,
-                        const std::vector<std::string>& rNames,
-                        const std::vector<std::vector<double>>& rTables,
-                        const std::vector<std::size_t>& rComponents,
-                        const std::vector<MfNurbsElement>& rElements,
-                        const std::vector<std::int64_t>& rBdrPatch) {
-    NurbsInfo info;
-    for (std::size_t p = 0; p < rN.mPatches.size(); ++p) {
-        NurbsPatch patch;
-        for (const MfKnotVector& kv : rN.mCompr[p]) {
-            patch.mDegrees.push_back(kv.mOrder);
-            patch.mKnots.push_back(kv.mKnots);
-        }
-        patch.mControlPoints = mf_nurbs_gather(rN, p, rXyz, SpaceDim);
-        NDArray w = mf_nurbs_gather(rN, p, rWeights, 1);
-        w.Reshape({w.Size()});
-        patch.mWeights = std::move(w);
-        for (std::size_t k = 0; k < rTables.size(); ++k)
-            patch.mFields.push_back(mf_nurbs_gather(rN, p, rTables[k], rComponents[k]));
-        info.mPatches.push_back(std::move(patch));
-    }
-    info.mFieldNames = rNames;
-    const auto d = static_cast<std::size_t>(rN.mDim);
-    NurbsTopology& t = info.mTopology;
-    t.mDimension = rN.mDim;
-    t.mNumVertices = static_cast<std::int64_t>(rN.mNumTopoVertices);
-    t.mPatchVertices = mf_nurbs_rows(rN.mPatches, std::size_t{1} << d);
-    t.mBoundaryVertices = mf_nurbs_rows(rN.mBPatches, std::size_t{1} << (d - 1));
-    t.mPatchAttributes = NDArray(DType::Int64, {rN.mPatches.size()});
-    for (std::size_t p = 0; p < rN.mPatches.size(); ++p)
-        t.mPatchAttributes.As<std::int64_t>()[p] = rN.mPatches[p].mAttribute;
-    t.mBoundaryAttributes = NDArray(DType::Int64, {rN.mBPatches.size()});
-    for (std::size_t b = 0; b < rN.mBPatches.size(); ++b)
-        t.mBoundaryAttributes.As<std::int64_t>()[b] = rN.mBPatches[b].mAttribute;
-    t.mEdges = NDArray(DType::Int64, {rN.mEdgeRows.size(), 3});
-    for (std::size_t e = 0; e < rN.mEdgeRows.size(); ++e)
-        for (std::size_t c = 0; c < 3; ++c)
-            t.mEdges.As<std::int64_t>()[e * 3 + c] = rN.mEdgeRows[e][c];
-    info.mCellPatch = NDArray(DType::Int64, {rElements.size()});
-    info.mCellSpan = NDArray(DType::Int64, {rElements.size(), 3});
-    for (std::size_t e = 0; e < rElements.size(); ++e) {
-        info.mCellPatch.As<std::int64_t>()[e] = static_cast<std::int64_t>(rElements[e].mPatch);
-        for (std::size_t c = 0; c < 3; ++c)
-            info.mCellSpan.As<std::int64_t>()[e * 3 + c] = rElements[e].mSpan[c];
-    }
-    info.mBoundaryCellPatch = NDArray(DType::Int64, {rBdrPatch.size()});
-    std::copy(rBdrPatch.begin(), rBdrPatch.end(), info.mBoundaryCellPatch.As<std::int64_t>());
-    if (rN.mNcPatch) {
-        NurbsPatchTopology pt;
-        const std::size_t cols = rN.mDim == 3 ? 7 : 4;
-        pt.mVertexToKnotSpan = NDArray(DType::Int64, {rN.mVertexToKnotSpan.size(), cols});
-        for (std::size_t i = 0; i < rN.mVertexToKnotSpan.size(); ++i)
-            for (std::size_t c = 0; c < cols; ++c)
-                pt.mVertexToKnotSpan.As<std::int64_t>()[i * cols + c] = rN.mVertexToKnotSpan[i][c];
-        if (!rN.mNcCoords.empty() && rN.mNcSpaceDim > 0) {
-            const auto sd = static_cast<std::size_t>(rN.mNcSpaceDim);
-            pt.mCoordinates = NDArray(DType::Float64, {rN.mNcCoords.size() / sd, sd});
-            std::copy(rN.mNcCoords.begin(), rN.mNcCoords.end(), pt.mCoordinates.As<double>());
-        }
-        info.mPatchTopology = std::move(pt);
-    }
-    return info;
-}
-
-// A NURBS mesh as its knot-span elements: VTK Lagrange cells (or linear and
-// quadratic ones) of the highest knot-vector order, their nodes the rational
-// patch geometry at the cell's lattice; NURBS grid functions on the mesh's own
-// space the same way, element-wise ones as cell data. `rGfs` are parsed and
-// already sorted into those two kinds; `pInfo`, when given, gets the patches.
-Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
-                     const std::string& rPath, NurbsInfo* pInfo) {
-    const std::vector<MfNurbsElement> elements = rN.Elements();
-    std::vector<double> weights, xyz;
-    int sdim = 0;
-    rN.ControlPoints(weights, xyz, sdim);
-    int order = 1;
-    for (const auto& row : rN.mCompr)
-        for (const MfKnotVector& kv : row)
-            order = std::max(order, kv.mOrder);
-    std::vector<std::vector<double>> tables;  // NURBS grid functions, dof-major
-    std::vector<std::string> names;
-    std::vector<std::size_t> components = {static_cast<std::size_t>(sdim)};
-    const auto ndofs = static_cast<std::size_t>(rN.NumDofs());
-    for (const MfGridData& g : rGfs) {
-        if (g.mSpace.mKind != MfSpace::Nurbs)
-            continue;
-        const auto vdim = static_cast<std::size_t>(g.mSpace.mVDim);
-        std::vector<double> t(ndofs * vdim);
-        for (std::size_t d = 0; d < ndofs; ++d)
-            for (std::size_t c = 0; c < vdim; ++c)
-                t[d * vdim + c] = mf_value(g.mValues, g.mSpace, ndofs, d, c);
-        tables.push_back(std::move(t));
-        names.push_back(g.mName);
-        components.push_back(vdim);
-    }
-    MfFile f;
-    f.mDim = rN.mDim;
-    f.mSpaceDim = sdim;
-    f.mNumVertices = static_cast<std::size_t>(rN.NumVertices());
-    for (const MfNurbsElement& el : elements)
-        f.mElements.push_back(el.mElement);
-    std::vector<std::int64_t> bdr_patch;
-    f.mBoundary = rN.Boundary(&bdr_patch);
-
-    const lagrange::Shape shape = mf_shape(mf_nurbs_geom(rN.mDim));
-    std::vector<std::array<double, 3>> refs;
-    for (const auto& ijk : lagrange::vtk_lattice(shape, order))
-        refs.push_back({static_cast<double>(ijk[0]) / order, static_cast<double>(ijk[1]) / order,
-                        static_cast<double>(ijk[2]) / order});
-    std::vector<const std::vector<double>*> nurbs_tables;  // the coordinates, then each field
-    nurbs_tables.push_back(&xyz);
-    for (const auto& t : tables)
-        nurbs_tables.push_back(&t);
-
-    MfPart part;
-    part.mpF = &f;
-    for (const MfGridData& g : rGfs)
-        part.mGfs.push_back(&g);
-    part.mGlobal.resize(f.mNumVertices);
-    for (std::size_t v = 0; v < f.mNumVertices; ++v)
-        part.mGlobal[v] = static_cast<std::int64_t>(v);
-    part.mEvalComponents = components;
-    part.mEval = [&](std::size_t E, std::vector<std::vector<double>>& rOut) {
-        rOut.resize(nurbs_tables.size());
-        for (std::size_t k = 0; k < nurbs_tables.size(); ++k)
-            rN.Evaluate(weights, *nurbs_tables[k], components[k], elements[E], refs, rOut[k]);
-    };
-    Mesh mesh = mf_read_parts({part}, f.mNumVertices, order, false, rPath);
-    if (!rN.mHangingVertices.empty()) {
-        const std::size_t npts = mesh.NumPoints();
-        NDArray flags = NDArray::Uninit(DType::Int64, {npts, std::size_t{1}});
-        auto* dst = flags.As<std::int64_t>();
-        std::fill(dst, dst + npts, std::int64_t{0});
-        for (std::int64_t v : rN.mHangingVertices)
-            if (v >= 0 && static_cast<std::size_t>(v) < npts)
-                dst[static_cast<std::size_t>(v)] = 1;
-        mesh.AddPointData("refine:hanging", std::move(flags));
-    }
-    if (pInfo)
-        *pInfo = mf_nurbs_info(rN, weights, xyz, static_cast<std::size_t>(sdim), names, tables,
-                               std::vector<std::size_t>(components.begin() + 1, components.end()),
-                               elements, bdr_patch);
-    return mesh;
-}
-
-// The grid functions a NURBS mesh reads with it: NURBS ones on its own space
-// and element-wise ones; any other is skipped with a warning.
-Mesh mf_read_nurbs(const MfNurbs& rN, const std::vector<MfemGridFunction>& rGridFunctions,
-                   const std::string& rPath, NurbsInfo* pInfo) {
-    std::vector<MfGridData> gfs;
-    const auto ndofs = static_cast<std::size_t>(rN.NumDofs());
-    for (const MfemGridFunction& gf : rGridFunctions) {
-        MfGridData g = mf_parse_gf(gf);
-        const auto vdim = static_cast<std::size_t>(g.mSpace.mVDim);
-        if ((g.mSpace.mKind == MfSpace::Nurbs && g.mValues.size() == ndofs * vdim) ||
-            ((g.mSpace.mKind == MfSpace::L2 || g.mSpace.mKind == MfSpace::L2T1) &&
-             g.mSpace.mOrder == 0)) {
-            gfs.push_back(std::move(g));
-        } else {
-            log::warn(
-                "MFEM grid function '{}': the '{}' space is not the NURBS mesh's own nor "
-                "element-wise; skipped",
-                gf.mPath, g.mSpace.mCollection);
-        }
-    }
-    return mf_sample_nurbs(rN, gfs, rPath, pInfo);
 }
 
 // `<prefix>.NNNNNN`: the rank a parallel-mesh file name carries, or -1.
@@ -243637,11 +243839,8 @@ Mesh read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>& rG
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <filesystem>
 #include <functional>
 #include <initializer_list>
-#include <ios>
-#include <iterator>
 #include <limits>
 #include <optional>
 #include <map>
@@ -243649,7 +243848,6 @@ Mesh read_mfem(const std::string& rPath, const std::vector<MfemGridFunction>& rG
 #include <set>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -244865,6 +245063,216 @@ void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_
     };
     add_sets(rF.mSets, false);
     add_sets(rF.mBdrSets, true);
+}
+
+// --- NURBS meshes read: sampled at their cells' lattices --------------------------
+
+namespace {
+
+// The rows of `rTable` (`Cols` per control point, MFEM's global numbering) over
+// patch P's own control lattice, direction 0 fastest: what the `patches` form
+// would list.
+NDArray mf_nurbs_gather(const MfNurbs& rN, std::size_t P, const std::vector<double>& rTable,
+                        std::size_t Cols) {
+    const auto& kvs = rN.mCompr[P];
+    std::int64_t n[3] = {1, 1, 1};
+    for (std::size_t d = 0; d < kvs.size(); ++d)
+        n[d] = static_cast<std::int64_t>(kvs[d].mNumCp);
+    const MfPatchMap m = rN.PatchMap(P, true);
+    NDArray out(DType::Float64, {static_cast<std::size_t>(n[0] * n[1] * n[2]), Cols});
+    double* dst = out.As<double>();
+    for (std::int64_t k = 0; k < n[2]; ++k)
+        for (std::int64_t j = 0; j < n[1]; ++j)
+            for (std::int64_t i = 0; i < n[0]; ++i, dst += Cols) {
+                const std::int64_t idx[3] = {i, j, k};
+                const auto g = static_cast<std::size_t>(m.At(idx, rN.mDim));
+                std::copy(rTable.begin() + static_cast<std::ptrdiff_t>(g * Cols),
+                          rTable.begin() + static_cast<std::ptrdiff_t>((g + 1) * Cols), dst);
+            }
+    return out;
+}
+
+// An Int64 `(Rows, Cols)` array from MFEM rows of vertices.
+NDArray mf_nurbs_rows(const std::vector<MfElement>& rRows, std::size_t Cols) {
+    NDArray out(DType::Int64, {rRows.size(), Cols});
+    for (std::size_t r = 0; r < rRows.size(); ++r)
+        for (std::size_t c = 0; c < Cols; ++c)
+            out.As<std::int64_t>()[r * Cols + c] = rRows[r].mVertices[c];
+    return out;
+}
+
+// The side channel of a sampled NURBS mesh: per patch its degrees, knot
+// vectors, control net, weights and field control values; the patch topology;
+// each element cell's patch and knot span, each boundary cell's patch.
+NurbsInfo mf_nurbs_info(const MfNurbs& rN, const std::vector<double>& rWeights,
+                        const std::vector<double>& rXyz, std::size_t SpaceDim,
+                        const std::vector<std::string>& rNames,
+                        const std::vector<std::vector<double>>& rTables,
+                        const std::vector<std::size_t>& rComponents,
+                        const std::vector<MfNurbsElement>& rElements,
+                        const std::vector<std::int64_t>& rBdrPatch) {
+    NurbsInfo info;
+    for (std::size_t p = 0; p < rN.mPatches.size(); ++p) {
+        NurbsPatch patch;
+        for (const MfKnotVector& kv : rN.mCompr[p]) {
+            patch.mDegrees.push_back(kv.mOrder);
+            patch.mKnots.push_back(kv.mKnots);
+        }
+        patch.mControlPoints = mf_nurbs_gather(rN, p, rXyz, SpaceDim);
+        NDArray w = mf_nurbs_gather(rN, p, rWeights, 1);
+        w.Reshape({w.Size()});
+        patch.mWeights = std::move(w);
+        for (std::size_t k = 0; k < rTables.size(); ++k)
+            patch.mFields.push_back(mf_nurbs_gather(rN, p, rTables[k], rComponents[k]));
+        info.mPatches.push_back(std::move(patch));
+    }
+    info.mFieldNames = rNames;
+    const auto d = static_cast<std::size_t>(rN.mDim);
+    NurbsTopology& t = info.mTopology;
+    t.mDimension = rN.mDim;
+    t.mNumVertices = static_cast<std::int64_t>(rN.mNumTopoVertices);
+    t.mPatchVertices = mf_nurbs_rows(rN.mPatches, std::size_t{1} << d);
+    t.mBoundaryVertices = mf_nurbs_rows(rN.mBPatches, std::size_t{1} << (d - 1));
+    t.mPatchAttributes = NDArray(DType::Int64, {rN.mPatches.size()});
+    for (std::size_t p = 0; p < rN.mPatches.size(); ++p)
+        t.mPatchAttributes.As<std::int64_t>()[p] = rN.mPatches[p].mAttribute;
+    t.mBoundaryAttributes = NDArray(DType::Int64, {rN.mBPatches.size()});
+    for (std::size_t b = 0; b < rN.mBPatches.size(); ++b)
+        t.mBoundaryAttributes.As<std::int64_t>()[b] = rN.mBPatches[b].mAttribute;
+    t.mEdges = NDArray(DType::Int64, {rN.mEdgeRows.size(), 3});
+    for (std::size_t e = 0; e < rN.mEdgeRows.size(); ++e)
+        for (std::size_t c = 0; c < 3; ++c)
+            t.mEdges.As<std::int64_t>()[e * 3 + c] = rN.mEdgeRows[e][c];
+    info.mCellPatch = NDArray(DType::Int64, {rElements.size()});
+    info.mCellSpan = NDArray(DType::Int64, {rElements.size(), 3});
+    for (std::size_t e = 0; e < rElements.size(); ++e) {
+        info.mCellPatch.As<std::int64_t>()[e] = static_cast<std::int64_t>(rElements[e].mPatch);
+        for (std::size_t c = 0; c < 3; ++c)
+            info.mCellSpan.As<std::int64_t>()[e * 3 + c] = rElements[e].mSpan[c];
+    }
+    info.mBoundaryCellPatch = NDArray(DType::Int64, {rBdrPatch.size()});
+    std::copy(rBdrPatch.begin(), rBdrPatch.end(), info.mBoundaryCellPatch.As<std::int64_t>());
+    if (rN.mNcPatch) {
+        NurbsPatchTopology pt;
+        const std::size_t cols = rN.mDim == 3 ? 7 : 4;
+        pt.mVertexToKnotSpan = NDArray(DType::Int64, {rN.mVertexToKnotSpan.size(), cols});
+        for (std::size_t i = 0; i < rN.mVertexToKnotSpan.size(); ++i)
+            for (std::size_t c = 0; c < cols; ++c)
+                pt.mVertexToKnotSpan.As<std::int64_t>()[i * cols + c] = rN.mVertexToKnotSpan[i][c];
+        if (!rN.mNcCoords.empty() && rN.mNcSpaceDim > 0) {
+            const auto sd = static_cast<std::size_t>(rN.mNcSpaceDim);
+            pt.mCoordinates = NDArray(DType::Float64, {rN.mNcCoords.size() / sd, sd});
+            std::copy(rN.mNcCoords.begin(), rN.mNcCoords.end(), pt.mCoordinates.As<double>());
+        }
+        info.mPatchTopology = std::move(pt);
+    }
+    return info;
+}
+
+}  // namespace
+
+// A NURBS mesh as its knot-span elements: VTK Lagrange cells (or linear and
+// quadratic ones) of the highest knot-vector order, their nodes the rational
+// patch geometry at the cell's lattice; NURBS grid functions on the mesh's own
+// space the same way, element-wise ones as cell data. `rGfs` are parsed and
+// already sorted into those two kinds; `pInfo`, when given, gets the patches.
+Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
+                     const std::string& rPath, NurbsInfo* pInfo) {
+    const std::vector<MfNurbsElement> elements = rN.Elements();
+    std::vector<double> weights, xyz;
+    int sdim = 0;
+    rN.ControlPoints(weights, xyz, sdim);
+    int order = 1;
+    for (const auto& row : rN.mCompr)
+        for (const MfKnotVector& kv : row)
+            order = std::max(order, kv.mOrder);
+    std::vector<std::vector<double>> tables;  // NURBS grid functions, dof-major
+    std::vector<std::string> names;
+    std::vector<std::size_t> components = {static_cast<std::size_t>(sdim)};
+    const auto ndofs = static_cast<std::size_t>(rN.NumDofs());
+    for (const MfGridData& g : rGfs) {
+        if (g.mSpace.mKind != MfSpace::Nurbs)
+            continue;
+        const auto vdim = static_cast<std::size_t>(g.mSpace.mVDim);
+        std::vector<double> t(ndofs * vdim);
+        for (std::size_t d = 0; d < ndofs; ++d)
+            for (std::size_t c = 0; c < vdim; ++c)
+                t[d * vdim + c] = mf_value(g.mValues, g.mSpace, ndofs, d, c);
+        tables.push_back(std::move(t));
+        names.push_back(g.mName);
+        components.push_back(vdim);
+    }
+    MfFile f;
+    f.mDim = rN.mDim;
+    f.mSpaceDim = sdim;
+    f.mNumVertices = static_cast<std::size_t>(rN.NumVertices());
+    for (const MfNurbsElement& el : elements)
+        f.mElements.push_back(el.mElement);
+    std::vector<std::int64_t> bdr_patch;
+    f.mBoundary = rN.Boundary(&bdr_patch);
+
+    const lagrange::Shape shape = mf_shape(mf_nurbs_geom(rN.mDim));
+    std::vector<std::array<double, 3>> refs;
+    for (const auto& ijk : lagrange::vtk_lattice(shape, order))
+        refs.push_back({static_cast<double>(ijk[0]) / order, static_cast<double>(ijk[1]) / order,
+                        static_cast<double>(ijk[2]) / order});
+    std::vector<const std::vector<double>*> nurbs_tables;  // the coordinates, then each field
+    nurbs_tables.push_back(&xyz);
+    for (const auto& t : tables)
+        nurbs_tables.push_back(&t);
+
+    MfPart part;
+    part.mpF = &f;
+    for (const MfGridData& g : rGfs)
+        part.mGfs.push_back(&g);
+    part.mGlobal.resize(f.mNumVertices);
+    for (std::size_t v = 0; v < f.mNumVertices; ++v)
+        part.mGlobal[v] = static_cast<std::int64_t>(v);
+    part.mEvalComponents = components;
+    part.mEval = [&](std::size_t E, std::vector<std::vector<double>>& rOut) {
+        rOut.resize(nurbs_tables.size());
+        for (std::size_t k = 0; k < nurbs_tables.size(); ++k)
+            rN.Evaluate(weights, *nurbs_tables[k], components[k], elements[E], refs, rOut[k]);
+    };
+    Mesh mesh = mf_read_parts({part}, f.mNumVertices, order, false, rPath);
+    if (!rN.mHangingVertices.empty()) {
+        const std::size_t npts = mesh.NumPoints();
+        NDArray flags = NDArray::Uninit(DType::Int64, {npts, std::size_t{1}});
+        auto* dst = flags.As<std::int64_t>();
+        std::fill(dst, dst + npts, std::int64_t{0});
+        for (std::int64_t v : rN.mHangingVertices)
+            if (v >= 0 && static_cast<std::size_t>(v) < npts)
+                dst[static_cast<std::size_t>(v)] = 1;
+        mesh.AddPointData("refine:hanging", std::move(flags));
+    }
+    if (pInfo)
+        *pInfo = mf_nurbs_info(rN, weights, xyz, static_cast<std::size_t>(sdim), names, tables,
+                               std::vector<std::size_t>(components.begin() + 1, components.end()),
+                               elements, bdr_patch);
+    return mesh;
+}
+
+// The grid functions a NURBS mesh reads with it: NURBS ones on its own space
+// and element-wise ones; any other is skipped with a warning.
+Mesh mf_read_nurbs(const MfNurbs& rN, const std::vector<MfemGridFunction>& rGridFunctions,
+                   const std::string& rPath, NurbsInfo* pInfo) {
+    std::vector<MfGridData> gfs;
+    const auto ndofs = static_cast<std::size_t>(rN.NumDofs());
+    for (const MfemGridFunction& gf : rGridFunctions) {
+        MfGridData g = mf_parse_gf(gf);
+        const auto vdim = static_cast<std::size_t>(g.mSpace.mVDim);
+        if ((g.mSpace.mKind == MfSpace::Nurbs && g.mValues.size() == ndofs * vdim) ||
+            ((g.mSpace.mKind == MfSpace::L2 || g.mSpace.mKind == MfSpace::L2T1) &&
+             g.mSpace.mOrder == 0)) {
+            gfs.push_back(std::move(g));
+        } else {
+            log::warn(
+                "MFEM grid function '{}': the '{}' space is not the NURBS mesh's own nor "
+                "element-wise; skipped",
+                gf.mPath, g.mSpace.mCollection);
+        }
+    }
+    return mf_sample_nurbs(rN, gfs, rPath, pInfo);
 }
 
 }  // namespace meshioplusplus::detail::mfem_detail
@@ -249219,21 +249627,13 @@ Mesh nastran_read_deck(const std::string& rPath, std::vector<std::int64_t>& rGri
 
 // System includes
 #include <algorithm>
-#include <array>
-#include <cctype>
-#include <cmath>
 #include <cstddef>
-#include <cstdint>
-#include <cstring>
-#include <limits>
-#include <map>
+#include <iterator>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
-#include <tuple>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -249241,34 +249641,167 @@ Mesh nastran_read_deck(const std::string& rPath, std::vector<std::int64_t>& rGri
 
 namespace meshioplusplus {
 
-namespace {
+using namespace detail::nh5_detail;  // NOLINT(google-build-using-namespace): the format's own units
 
-constexpr const char* kNh5Grid = "/NASTRAN/INPUT/NODE/GRID";
-constexpr const char* kNh5Elements = "/NASTRAN/INPUT/ELEMENT";
-constexpr const char* kNh5Properties = "/NASTRAN/INPUT/PROPERTY";
-constexpr const char* kNh5Materials = "/NASTRAN/INPUT/MATERIAL";
-constexpr const char* kNh5Domains = "/NASTRAN/RESULT/DOMAINS";
-constexpr const char* kNh5Nodal = "/NASTRAN/RESULT/NODAL";
-constexpr const char* kNh5Elemental = "/NASTRAN/RESULT/ELEMENTAL";
-
-[[noreturn]] void nh5_fail(const std::string& rMessage) {
-    throw ReadError("MSC Nastran HDF5: " + rMessage);
+Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
+    detail::LibraryLock lock;
+    const Nh5File file(rPath);
+    Nh5ReadModel model = nh5_read_model(file, rOpts);
+    if (file.mSteps.empty())
+        rOpts.ResolveTimeStep(0);  // refuses anything but the first/last "step" of no steps
+    else
+        nh5_read_step(file, rOpts, model);
+    return std::move(model.mMesh);
 }
 
-// The property and material members `nastran:<CARD>_<id>:<MEMBER>` field data sets and
-// reads: the field data name, the table's column when it is called otherwise, whether it is an
-// integer (the MID ones), and the value the writer gives a member the mesh has none for.
-struct Nh5Member {
-    const char* mName;
-    const char* mColumn;  // null: the same
-    bool mInt;
-    double mDefault;
+MeshMetadata read_nastran_h5_metadata(const std::string& rPath, const ReadOptions& /*rOpts*/) {
+    detail::LibraryLock lock;
+    const Nh5File file(rPath);
+    // No header-only path: the model is read in full, with step 0's results.
+    MeshMetadata meta = metadata_from_mesh(read_nastran_h5(rPath, ReadOptions{}));
+    meta.mFellBackToFullRead = true;
+    meta.mFormat = "nastran_h5";
+    meta.mTimeValues.clear();
+    for (const Nh5Domain& d : file.mSteps)
+        meta.mTimeValues.push_back(d.mTimeFreqEigr);
+    return meta;
+}
+
+namespace {
+
+void nh5w_warn_dropped(const Mesh& rMesh, const Nh5wModel& rModel,
+                       const std::set<std::string>& rTaken) {
+    static const char* const quiet_names[] = {
+        "nastran:eid", "nastran:pid", "nastran:card", "nastran:c1", "nastran:c2",
+        "nastran:x",   "nastran:g0",  "nastran:pin",  "nastran:w",  "nastran:k",
+        "nastran:ge",  "nastran:s",   "nastran:b"};
+    std::set<std::string> names;
+    for (const std::string& n : rMesh.PointDataNames())
+        if (!rTaken.count(n) && n != "nastran:cp" && n != "nastran:cd" && n != "nastran:nid")
+            names.insert(n);
+    for (const std::string& n : rMesh.CellDataNames())
+        if (!rTaken.count(n) &&
+            std::find(std::begin(quiet_names), std::end(quiet_names), n) == std::end(quiet_names))
+            names.insert(n);
+    for (const std::string& n : rMesh.FieldDataNames())
+        if (n != kSequenceTimeKey && !std::string_view(n).starts_with("nastran:") &&
+            !rTaken.count(n))
+            names.insert(n);
+    if (!names.empty()) {
+        const std::string joined = detail::nastran_join(names);
+        log::warn("Nastran HDF5: arrays without a place in the file are not written: {}", joined);
+    }
+    if (!rModel.Skipped().empty()) {
+        const std::string joined = detail::nastran_join(rModel.Skipped());
+        log::warn("Nastran HDF5: cell blocks with no element card are not written: {}", joined);
+    }
+    if (!rModel.Unwritten().empty()) {
+        const std::string joined = detail::nastran_join(rModel.Unwritten());
+        log::warn("Nastran HDF5: element cards with no table here are left out: {}", joined);
+    }
+}
+
+void nh5w_assemble(const std::string& rPath, const Nh5wModel& rModel,
+                   const std::vector<Nh5wStep>& rSteps) {
+    detail::LibraryLock lock;
+    h5::SilenceErrors quiet;
+    h5::Hid file = h5::create_file(rPath);
+    if (!file.Valid())
+        nh5w_fail("could not create " + rPath);
+    h5::write_attr_int_array(file, "SCHEMA", {20200});
+    nh5w_write_model(file, rModel);
+    nh5w_write_results(file, rModel, rSteps);
+}
+
+}  // namespace
+
+void write_nastran_h5(const std::string& rPath, const Mesh& rMesh) {
+    const detail::ProvenanceSlotlessWrite slotless;
+    const Nh5wModel model(rMesh);
+    std::set<std::string> taken;
+    std::vector<Nh5wStep> steps;
+    steps.push_back(nh5w_make_step(rMesh, model, nh5w_time_of(rMesh), 0, taken));
+    nh5w_warn_dropped(rMesh, model, taken);
+    nh5w_assemble(rPath, model, steps);
+}
+
+struct NastranH5SeriesWriter::Impl {
+    std::string mPath;
+    std::optional<Nh5wModel> mModel;
+    std::vector<Nh5wStep> mSteps;
+    bool mDone = false;
 };
-struct Nh5ValueCard {
-    const char* mCard;
-    const char* mKey;  // the id column
-    std::vector<Nh5Member> mMembers;
-};
+
+NastranH5SeriesWriter::NastranH5SeriesWriter(const std::string& rPath)
+    : mpImpl(std::make_unique<Impl>()) {
+    mpImpl->mPath = rPath;
+}
+
+NastranH5SeriesWriter::~NastranH5SeriesWriter() = default;
+NastranH5SeriesWriter::NastranH5SeriesWriter(NastranH5SeriesWriter&&) noexcept = default;
+NastranH5SeriesWriter& NastranH5SeriesWriter::operator=(NastranH5SeriesWriter&&) noexcept = default;
+
+void NastranH5SeriesWriter::Write(double Time, const Mesh& rMesh) {
+    if (!mpImpl)
+        nh5w_fail("series: the writer was moved from");
+    Impl& s = *mpImpl;
+    const std::size_t index = s.mSteps.size();
+    if (!s.mModel) {
+        s.mModel.emplace(rMesh);
+    } else if (s.mModel->Signature() != detail::nastran_signature(rMesh)) {
+        nh5w_fail("series: step " + std::to_string(index) +
+                  "'s points or cells differ from the first step's; a results file holds one "
+                  "model -- write one file per step with '{step}'");
+    }
+    std::set<std::string> taken;
+    Nh5wStep step = nh5w_make_step(rMesh, *s.mModel, Time, index, taken);
+    if (s.mSteps.empty()) {
+        nh5w_warn_dropped(rMesh, *s.mModel, taken);
+    } else if (step.mSignature != s.mSteps.front().mSignature) {
+        nh5w_fail("series: step " + std::to_string(index) +
+                  "'s result arrays differ from the first step's; a result table holds the same "
+                  "members in every domain");
+    }
+    s.mSteps.push_back(std::move(step));
+}
+
+std::size_t NastranH5SeriesWriter::NumSteps() const noexcept {
+    return mpImpl ? mpImpl->mSteps.size() : 0;
+}
+
+void NastranH5SeriesWriter::Finalize() {
+    if (!mpImpl || mpImpl->mDone)
+        return;
+    if (mpImpl->mSteps.empty() || !mpImpl->mModel)
+        nh5w_fail("series: no step was written to " + mpImpl->mPath);
+    mpImpl->mDone = true;
+    nh5w_assemble(mpImpl->mPath, *mpImpl->mModel, mpImpl->mSteps);
+}
+
+}  // namespace meshioplusplus
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
+// ===== end src/cpp/src/formats/nastran_h5.cpp =====
+// ===== begin src/cpp/src/formats/nastran_h5_domains.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+
+// System includes
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail::nh5_detail {
+
 const std::vector<Nh5ValueCard>& nh5_value_cards() {
     static const std::vector<Nh5ValueCard> cards = {
         {"PSHELL",
@@ -249362,9 +249895,15 @@ const std::vector<Nh5ValueCard>& nh5_value_cards() {
     return cards;
 }
 
-/// Whether @p rCard is a material card (its table is below /MATERIAL).
-bool nh5_is_material(const std::string& rCard) {
-    return rCard.compare(0, 3, "MAT") == 0;
+[[noreturn]] void nh5_fail(const std::string& rMessage) {
+    throw ReadError("MSC Nastran HDF5: " + rMessage);
+}
+
+std::string nh5_path(const std::string& rParent, const std::string& rName) {
+    std::string path = rParent;
+    path += '/';
+    path += rName;
+    return path;
 }
 
 bool nh5_has_member(const std::vector<h5::CompoundMember>& rMembers, const std::string& rName) {
@@ -249386,29 +249925,10 @@ bool nh5_is_group(hid_t loc, const std::string& rName) {
     return obj.Valid() && H5Iget_type(obj) == H5I_GROUP;
 }
 
-/** Sorted names of the datasets (or groups) directly under a path; none if it is absent. */
-std::vector<std::string> nh5_children(hid_t file, const std::string& rPath, bool Groups) {
-    std::vector<std::string> out;
-    if (!h5::exists(file, rPath) || !nh5_is_group(file, rPath))
-        return out;
-    const h5::Hid g = h5::open_group(file, rPath);
-    for (const std::string& name : h5::link_names(g)) {
-        const std::string full = rPath + "/" + name;
-        if (Groups ? nh5_is_group(file, full) : nh5_is_dataset(file, full))
-            out.push_back(name);
-    }
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
-std::size_t nh5_rows(hid_t file, const std::string& rPath) {
-    return h5::dataset_num_rows(file, rPath);
-}
-
 /** An integer member, all rows, as int64 (shape kept). */
 std::vector<std::int64_t> nh5_int_member(hid_t file, const std::string& rPath,
                                          const std::string& rMember, std::size_t Row0,
-                                         std::size_t Count, std::size_t* pWidth = nullptr) {
+                                         std::size_t Count, std::size_t* pWidth) {
     const DType as = DType::Int64;
     const NDArray a = h5::read_compound_member(file, rPath, rMember, Row0, Count, &as);
     const std::int64_t* p = a.As<std::int64_t>();
@@ -249418,7 +249938,7 @@ std::vector<std::int64_t> nh5_int_member(hid_t file, const std::string& rPath,
             width *= a.Shape()[k];
         *pWidth = width;
     }
-    return std::vector<std::int64_t>(p, p + a.Size());
+    return {p, p + a.Size()};
 }
 
 /** A float member as double, reduced to its first entry per row when it is an array. */
@@ -249443,293 +249963,47 @@ std::vector<double> nh5_float_member_all(hid_t file, const std::string& rPath,
     const NDArray a = h5::read_compound_member(file, rPath, rMember, Row0, Count, &as);
     rWidth = Count == 0 ? 1 : a.Size() / Count;
     const double* p = a.As<double>();
-    return std::vector<double>(p, p + a.Size());
-}
-
-/** A fixed-length string member, trailing blanks and NULs removed. */
-std::vector<std::string> nh5_string_member(hid_t file, const std::string& rPath,
-                                           const std::string& rMember, std::size_t Row0,
-                                           std::size_t Count) {
-    h5::Hid d(H5Dopen2(file, rPath.c_str(), H5P_DEFAULT), H5Dclose);
-    // This read is a raw H5Dread, so the chunks it reaches are verified here, as hdf5_util does.
-    h5::verify_chunk_rows(d, rPath, Row0, Count);
-    h5::Hid ftype(H5Dget_type(d), H5Tclose);
-    const int index = H5Tget_member_index(ftype, rMember.c_str());
-    if (index < 0)
-        nh5_fail(rPath + " has no " + rMember + " column");
-    h5::Hid mtype(H5Tget_member_type(ftype, static_cast<unsigned>(index)), H5Tclose);
-    if (H5Tget_class(mtype) != H5T_STRING || H5Tis_variable_str(mtype) > 0)
-        nh5_fail(rPath + " " + rMember + " is not a fixed-length string");
-    const std::size_t len = H5Tget_size(mtype);
-    std::vector<std::string> out(Count);
-    if (Count == 0)
-        return out;
-    h5::Hid str(H5Tcopy(H5T_C_S1), H5Tclose);
-    H5Tset_size(str, len);
-    H5Tset_strpad(str, H5T_STR_NULLPAD);
-    h5::Hid mem_type(H5Tcreate(H5T_COMPOUND, len), H5Tclose);
-    if (!mem_type.Valid() || H5Tinsert(mem_type, rMember.c_str(), 0, str) < 0)
-        nh5_fail("could not build a memory type for " + rPath + " " + rMember);
-    h5::Hid space(H5Dget_space(d), H5Sclose);
-    const hsize_t start = Row0;
-    const hsize_t count = Count;
-    H5Sselect_hyperslab(space, H5S_SELECT_SET, &start, nullptr, &count, nullptr);
-    h5::Hid mem(H5Screate_simple(1, &count, nullptr), H5Sclose);
-    std::vector<char> buf(len * Count);
-    if (H5Dread(d, mem_type, mem, space, H5P_DEFAULT, buf.data()) < 0)
-        nh5_fail("failed reading " + rPath + " " + rMember);
-    for (std::size_t i = 0; i < Count; ++i) {
-        std::string v(buf.data() + i * len, len);
-        while (!v.empty() && (v.back() == ' ' || v.back() == '\0'))
-            v.pop_back();
-        out[i] = std::move(v);
-    }
-    return out;
+    return {p, p + a.Size()};
 }
 
 bool nh5_is_float(const h5::CompoundMember& rM) {
     return rM.mNumeric && (rM.mDtype == DType::Float32 || rM.mDtype == DType::Float64);
 }
 
-/** One row of /NASTRAN/RESULT/DOMAINS. */
-struct Nh5Domain {
-    std::int64_t mId = 0;
-    std::int64_t mSubcase = 0;
-    std::int64_t mStep = 0;
-    std::int64_t mAnalysis = 0;
-    double mTimeFreqEigr = 0.0;
-    double mEigi = 0.0;
-    std::int64_t mMode = 0;
-};
+namespace {
 
-/** One result table and its INDEX: domain id -> (position, length). */
-struct Nh5ResultTable {
-    std::string mPath;   // /NASTRAN/RESULT/NODAL/<T> or .../ELEMENTAL/<G>/<T>
-    std::string mGroup;  // "" for a nodal table, <G> for an elemental one
-    std::string mName;   // <T>
-    bool mNodal = true;
-    std::string mKey;  // "ID" or "EID"
-    std::vector<h5::CompoundMember> mMembers;
-    std::map<std::int64_t, std::pair<std::size_t, std::size_t>> mIndex;
-};
+/// Whether @p rCard is a material card (its table is below /MATERIAL).
+bool nh5_is_material(const std::string& rCard) {
+    return rCard.compare(0, 3, "MAT") == 0;
+}
 
-/** The file's structure: everything but the result payloads. */
-struct Nh5File {
-    h5::Hid mFile;
-    std::vector<std::int64_t> mGridIds;
-    std::unordered_map<std::int64_t, std::size_t> mGridIndex;
-    std::unordered_set<std::int64_t> mScalarPoints;  // SPOINT/EPOINT ids
-    std::vector<Nh5Domain> mSteps;                   // result domains, DOMAINS-row order
-    std::vector<Nh5ResultTable> mTables;
-
-    explicit Nh5File(const std::string& rPath) {
-        {
-            h5::SilenceErrors quiet;
-            try {
-                mFile = h5::open_file_read(rPath);
-            } catch (const ReadError&) {
-                nh5_fail("'" + rPath + "' is not an HDF5 file that can be opened");
-            }
-        }
-        if (!h5::exists(mFile, "/NASTRAN") || !h5::exists(mFile, "/NASTRAN/INPUT") ||
-            !h5::exists(mFile, "/NASTRAN/INPUT/NODE") || !nh5_is_dataset(mFile, kNh5Grid))
-            nh5_fail("'" + rPath +
-                     "' has no /NASTRAN/INPUT/NODE/GRID table; it is not an MSC Nastran HDF5 "
-                     "result file");
-        {
-            const h5::Hid nastran = h5::open_group(mFile, "/NASTRAN");
-            if (h5::has_attr(nastran, "VERSION")) {
-                std::string version = h5::read_attr_string(nastran, "VERSION");
-                std::string lower = version;
-                std::transform(lower.begin(), lower.end(), lower.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-                const auto first = lower.find_first_not_of(" \t");
-                if (first == std::string::npos || lower.compare(first, 3, "msc") != 0)
-                    nh5_fail("'" + rPath + "' was written by '" + version +
-                             "', not MSC Nastran; other vendors' HDF5 schemas are not supported");
-            }
-        }
-        ReadGrids();
-        ReadResultTables();
+/** Sorted names of the datasets (or groups) directly under a path; none if it is absent. */
+std::vector<std::string> nh5_children(hid_t file, const std::string& rPath, bool Groups) {
+    std::vector<std::string> out;
+    if (!h5::exists(file, rPath) || !nh5_is_group(file, rPath))
+        return out;
+    const h5::Hid g = h5::open_group(file, rPath);
+    for (const std::string& name : h5::link_names(g)) {
+        const std::string full = nh5_path(rPath, name);
+        if (Groups ? nh5_is_group(file, full) : nh5_is_dataset(file, full))
+            out.push_back(name);
     }
-
-    void ReadGrids() {
-        const std::size_t n = nh5_rows(mFile, kNh5Grid);
-        mGridIds = nh5_int_member(mFile, kNh5Grid, "ID", 0, n);
-        mGridIndex.reserve(n);
-        for (std::size_t i = 0; i < n; ++i)
-            if (!mGridIndex.emplace(mGridIds[i], i).second)
-                nh5_fail("GRID " + std::to_string(mGridIds[i]) + " is defined twice");
-        for (const char* table : {"/NASTRAN/INPUT/NODE/SPOINT", "/NASTRAN/INPUT/NODE/EPOINT"}) {
-            if (!nh5_is_dataset(mFile, table) ||
-                !nh5_has_member(h5::compound_members(mFile, table), "ID"))
-                continue;
-            for (std::int64_t id : nh5_int_member(mFile, table, "ID", 0, nh5_rows(mFile, table)))
-                mScalarPoints.insert(id);
-        }
-    }
-
-    void AddTable(const std::string& rPath, const std::string& rGroup, const std::string& rName,
-                  bool Nodal) {
-        Nh5ResultTable t;
-        t.mPath = rPath;
-        t.mGroup = rGroup;
-        t.mName = rName;
-        t.mNodal = Nodal;
-        t.mMembers = h5::compound_members(mFile, rPath);
-        // A table without DOMAIN_ID is a lookup table (ENERGY/IDENT), not a result.
-        if (!nh5_has_member(t.mMembers, "DOMAIN_ID"))
-            return;
-        if (!Nodal && nh5_has_member(t.mMembers, "EID"))
-            t.mKey = "EID";
-        else if (nh5_has_member(t.mMembers, "ID"))
-            t.mKey = "ID";
-        else {
-            log::warn("MSC Nastran HDF5: result table {} has no ID/EID column; skipped", rPath);
-            return;
-        }
-        const std::string index = "/INDEX" + rPath;
-        if (!nh5_is_dataset(mFile, index)) {
-            log::warn("MSC Nastran HDF5: result table {} has no {} table; skipped", rPath, index);
-            return;
-        }
-        const std::size_t n = nh5_rows(mFile, index);
-        const auto dom = nh5_int_member(mFile, index, "DOMAIN_ID", 0, n);
-        const auto pos = nh5_int_member(mFile, index, "POSITION", 0, n);
-        const auto len = nh5_int_member(mFile, index, "LENGTH", 0, n);
-        const std::size_t rows = nh5_rows(mFile, rPath);
-        for (std::size_t i = 0; i < n; ++i) {
-            if (pos[i] < 0 || len[i] < 0 ||
-                static_cast<std::size_t>(pos[i]) + static_cast<std::size_t>(len[i]) > rows)
-                nh5_fail(index + " gives rows outside " + rPath);
-            t.mIndex[dom[i]] = {static_cast<std::size_t>(pos[i]), static_cast<std::size_t>(len[i])};
-        }
-        mTables.push_back(std::move(t));
-    }
-
-    void ReadResultTables() {
-        for (const std::string& name : nh5_children(mFile, kNh5Nodal, false))
-            AddTable(std::string(kNh5Nodal) + "/" + name, "", name, true);
-        for (const std::string& group : nh5_children(mFile, kNh5Elemental, true)) {
-            const std::string gpath = std::string(kNh5Elemental) + "/" + group;
-            for (const std::string& name : nh5_children(mFile, gpath, false))
-                AddTable(gpath + "/" + name, group, name, false);
-        }
-        if (mTables.empty())
-            return;
-        if (!nh5_is_dataset(mFile, kNh5Domains))
-            nh5_fail("the file has result tables but no /NASTRAN/RESULT/DOMAINS table");
-        const std::size_t n = nh5_rows(mFile, kNh5Domains);
-        const auto members = h5::compound_members(mFile, kNh5Domains);
-        auto ints = [&](const char* pName) {
-            return nh5_has_member(members, pName) ? nh5_int_member(mFile, kNh5Domains, pName, 0, n)
-                                                  : std::vector<std::int64_t>(n, 0);
-        };
-        auto reals = [&](const char* pName) {
-            return nh5_has_member(members, pName)
-                       ? nh5_float_member(mFile, kNh5Domains, pName, 0, n)
-                       : std::vector<double>(n, 0.0);
-        };
-        if (!nh5_has_member(members, "ID"))
-            nh5_fail("/NASTRAN/RESULT/DOMAINS has no ID column");
-        const auto id = ints("ID");
-        const auto subcase = ints("SUBCASE");
-        const auto step = ints("STEP");
-        const auto analysis = ints("ANALYSIS");
-        const auto mode = ints("MODE");
-        const auto tfe = reals("TIME_FREQ_EIGR");
-        const auto eigi = reals("EIGI");
-        std::set<std::int64_t> used;
-        for (const Nh5ResultTable& t : mTables)
-            for (const auto& kv : t.mIndex)
-                used.insert(kv.first);
-        std::set<std::int64_t> known;
-        for (std::size_t i = 0; i < n; ++i) {
-            known.insert(id[i]);
-            if (used.count(id[i]) == 0)
-                continue;
-            Nh5Domain d;
-            d.mId = id[i];
-            d.mSubcase = subcase[i];
-            d.mStep = step[i];
-            d.mAnalysis = analysis[i];
-            d.mTimeFreqEigr = tfe[i];
-            d.mEigi = eigi[i];
-            d.mMode = mode[i];
-            mSteps.push_back(d);
-            used.erase(id[i]);  // a repeated DOMAINS row is one step
-        }
-        for (std::int64_t missing : used)
-            if (known.count(missing) == 0)
-                nh5_fail("a result table names domain " + std::to_string(missing) +
-                         ", which /NASTRAN/RESULT/DOMAINS does not define");
-    }
-};
-
-NDArray nh5_scalar(DType Type, double Value) {
-    NDArray out(Type, {std::size_t{1}});
-    if (Type == DType::Float64)
-        *out.As<double>() = Value;
-    else
-        *out.As<std::int64_t>() = static_cast<std::int64_t>(Value);
+    std::sort(out.begin(), out.end());
     return out;
 }
 
-[[maybe_unused]] NDArray nh5_int_array(const std::vector<std::int64_t>& rV) {
-    NDArray out(DType::Int64, {rV.size()});
-    std::copy(rV.begin(), rV.end(), out.As<std::int64_t>());
-    return out;
-}
-
-/** The nodal arrays a table yields: output name -> member names (1 or 3). */
-std::vector<std::pair<std::string, std::vector<std::string>>> nh5_nodal_outputs(
-    const Nh5ResultTable& rT) {
-    std::vector<std::pair<std::string, std::vector<std::string>>> out;
-    std::set<std::string> taken{rT.mKey, "DOMAIN_ID"};
-    std::set<std::string> floats;
-    for (const h5::CompoundMember& m : rT.mMembers)
-        if (nh5_is_float(m) && taken.count(m.mName) == 0)
-            floats.insert(m.mName);
-    const std::string suffix = "_CPLX";
-    const bool cplx = rT.mName.size() > suffix.size() &&
-                      rT.mName.compare(rT.mName.size() - suffix.size(), suffix.size(), suffix) == 0;
-    const std::string base = cplx ? rT.mName.substr(0, rT.mName.size() - suffix.size()) : rT.mName;
-    auto group = [&](const std::string& rName, std::vector<std::string> members) {
-        for (const std::string& m : members)
-            if (floats.count(m) == 0)
-                return;
-        for (const std::string& m : members)
-            floats.erase(m);
-        out.emplace_back(rName, std::move(members));
-    };
-    if (cplx) {
-        group(base + "_real", {"XR", "YR", "ZR"});
-        group(base + "_imag", {"XI", "YI", "ZI"});
-        group(base + "_ROT_real", {"RXR", "RYR", "RZR"});
-        group(base + "_ROT_imag", {"RXI", "RYI", "RZI"});
-    } else {
-        group(base, {"X", "Y", "Z"});
-        group(base + "_ROT", {"RX", "RY", "RZ"});
-    }
-    if (floats.size() == 1 && *floats.begin() == "VALUE") {
-        out.emplace_back(rT.mName, std::vector<std::string>{"VALUE"});
-        floats.clear();
-    }
-    // Remaining members in declaration order.
-    for (const h5::CompoundMember& m : rT.mMembers)
-        if (floats.count(m.mName) != 0)
-            out.emplace_back(rT.mName + ":" + m.mName, std::vector<std::string>{m.mName});
-    return out;
+std::size_t nh5_rows(hid_t file, const std::string& rPath) {
+    return h5::dataset_num_rows(file, rPath);
 }
 
 /** The CORD1R/C/S and CORD2R/C/S tables of /NASTRAN/INPUT/COORDINATE_SYSTEM. */
 std::vector<detail::NastranCoordCard> nh5_coord_cards(hid_t File) {
-    constexpr const char* kDir = "/NASTRAN/INPUT/COORDINATE_SYSTEM";
+    const std::string dir = "/NASTRAN/INPUT/COORDINATE_SYSTEM";
     std::vector<detail::NastranCoordCard> out;
-    static const std::pair<const char*, int> kTables[] = {
+    static const std::pair<const char*, int> tables[] = {
         {"CORD2R", 1}, {"CORD2C", 2}, {"CORD2S", 3}, {"CORD1R", 1}, {"CORD1C", 2}, {"CORD1S", 3}};
-    for (const auto& [name, type] : kTables) {
-        const std::string path = std::string(kDir) + "/" + name;
+    for (const auto& [name, type] : tables) {
+        const std::string path = nh5_path(dir, name);
         if (!nh5_is_dataset(File, path))
             continue;
         const auto members = h5::compound_members(File, path);
@@ -249782,40 +250056,94 @@ std::string nh5_join(const std::vector<std::string>& rV) {
     return out;
 }
 
-}  // namespace
+/// The element tables: the rows of each card, with its components and its card fields.
+struct Nh5ElementTables {
+    std::vector<detail::NastranCardRows> mCards;
+    std::vector<std::vector<std::int64_t>> mComps;  // per card: two components per element
+    std::vector<std::vector<double>> mBars;         // per card: 21 doubles per element, or none
+};
 
-Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
-    detail::LibraryLock lock;
-    const Nh5File file(rPath);
-    const hid_t f = file.mFile;
-    Mesh mesh;
-
-    // --- points ---------------------------------------------------------------
-    const std::size_t npts = file.mGridIds.size();
-    detail::NastranCoordSystems systems;
-    std::vector<std::int64_t> cd;
-    {
-        const DType as = DType::Float64;
-        NDArray x = h5::read_compound_member(f, kNh5Grid, "X", 0, npts, &as);
-        if (x.Shape().size() != 2 || x.Shape()[1] != 3)
-            nh5_fail("GRID X is not a 3-vector");
-        mesh.AssignPoints(std::move(x));
-        const auto members = h5::compound_members(f, kNh5Grid);
-        auto frame = [&](const char* pName) {
-            return nh5_has_member(members, pName) ? nh5_int_member(f, kNh5Grid, pName, 0, npts)
-                                                  : std::vector<std::int64_t>(npts, 0);
-        };
-        cd = frame("CD");
-        systems = detail::nastran_apply_frames(mesh, nh5_coord_cards(f), file.mGridIds, frame("CP"),
-                                               cd, "MSC Nastran HDF5");
+// A spring's or damper's components; the values the cell data keep: a CBAR's and
+// CBEAM's orientation, G0, pins and offsets (the CBAR layout of the shared model),
+// a CELAS2's K, GE and S, a CDAMP2's B. Each element takes 21 columns.
+void nh5_read_card_fields(hid_t f, const std::string& rCard, const std::string& rPath,
+                          const std::vector<h5::CompoundMember>& rMembers, std::size_t n,
+                          Nh5ElementTables& rTables) {
+    const auto ints = [&](const char* pName) {
+        return nh5_has_member(rMembers, pName) ? nh5_int_member(f, rPath, pName, 0, n)
+                                               : std::vector<std::int64_t>(n, 0);
+    };
+    const auto floats = [&](const char* pName, std::size_t Width) {
+        std::size_t w = 1;
+        if (!nh5_has_member(rMembers, pName))
+            return std::vector<double>(n * Width, 0.0);
+        std::vector<double> v = nh5_float_member_all(f, rPath, pName, 0, n, w);
+        v.resize(n * Width, 0.0);
+        return v;
+    };
+    std::vector<std::int64_t> c(2 * n, 0);
+    std::vector<double> bar;
+    if (rCard == "CELAS1" || rCard == "CDAMP1" || rCard == "CELAS2" || rCard == "CDAMP2") {
+        const auto c1 = ints("C1");
+        const auto c2 = ints("C2");
+        for (std::size_t i = 0; i < n; ++i) {
+            c[2 * i] = c1[i];
+            c[2 * i + 1] = c2[i];
+        }
     }
-    const NDArray basic_points = mesh.Points();
-    const double* basic = basic_points.As<double>();
+    const auto put = [&](std::size_t I, const std::vector<double>& rRow) {
+        bar.resize((I + 1) * 21, 0.0);
+        std::copy(rRow.begin(), rRow.end(), bar.begin() + static_cast<long>(I * 21));
+    };
+    if (rCard == "CELAS2") {
+        const auto k = floats("K", 1), ge = floats("GE", 1), sv = floats("S", 1);
+        for (std::size_t i = 0; i < n; ++i)
+            put(i, {k[i], ge[i], sv[i]});
+    } else if (rCard == "CDAMP2") {
+        const auto b = floats("B", 1);
+        for (std::size_t i = 0; i < n; ++i)
+            put(i, {b[i]});
+    } else if (rCard == "CBAR") {
+        const auto flag = ints("FLAG"), go = ints("GO"), pa = ints("PA"), pb = ints("PB");
+        const auto x1 = floats("X1", 1), x2 = floats("X2", 1), x3 = floats("X3", 1);
+        const char* const w_names[6] = {"W1A", "W2A", "W3A", "W1B", "W2B", "W3B"};
+        std::vector<std::vector<double>> w;
+        for (const char* name : w_names)
+            w.push_back(floats(name, 1));
+        for (std::size_t i = 0; i < n; ++i) {
+            const bool g0 = flag[i] == 2;
+            std::vector<double> row = {
+                g0 ? 0.0 : x1[i],           g0 ? 0.0 : x2[i],
+                g0 ? 0.0 : x3[i],           g0 ? static_cast<double>(go[i]) : 0.0,
+                static_cast<double>(pa[i]), static_cast<double>(pb[i])};
+            for (std::size_t k = 0; k < 6; ++k)
+                row.push_back(w[k][i]);
+            put(i, row);
+        }
+    } else if (rCard == "CBEAM") {
+        const auto flag = ints("F"), g0v = ints("G0"), pa = ints("PA"), pb = ints("PB");
+        const auto x = floats("X", 3), wa = floats("WA", 3), wb = floats("WB", 3);
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::int64_t low = flag[i] & 3;
+            std::vector<double> row;
+            for (std::size_t k = 0; k < 3; ++k)
+                row.push_back(low <= 1 ? x[3 * i + k] : 0.0);
+            row.push_back(low == 2 ? static_cast<double>(g0v[i]) : 0.0);
+            row.push_back(static_cast<double>(pa[i]));
+            row.push_back(static_cast<double>(pb[i]));
+            for (std::size_t k = 0; k < 3; ++k)
+                row.push_back(wa[3 * i + k]);
+            for (std::size_t k = 0; k < 3; ++k)
+                row.push_back(wb[3 * i + k]);
+            put(i, row);
+        }
+    }
+    rTables.mComps.push_back(std::move(c));
+    rTables.mBars.push_back(std::move(bar));
+}
 
-    // --- cells and property regions ------------------------------------------------
-    std::vector<detail::NastranCardRows> cards;
-    std::vector<std::vector<std::int64_t>> comps;  // per card: two components per element
-    std::vector<std::vector<double>> bars;         // per card: 21 doubles per element, or none
+Nh5ElementTables nh5_read_elements(hid_t f) {
+    Nh5ElementTables tables;
     std::vector<std::string> skipped_cards;
     for (const std::string& card : nh5_children(f, kNh5Elements, false)) {
         const detail::NastranCardSpec* spec = detail::nastran_card_spec(card);
@@ -249823,7 +250151,7 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
             skipped_cards.push_back(card);
             continue;
         }
-        const std::string path = std::string(kNh5Elements) + "/" + card;
+        const std::string path = nh5_path(kNh5Elements, card);
         const auto members = h5::compound_members(f, path);
         const std::size_t n = nh5_rows(f, path);
         if (!nh5_has_member(members, "EID"))
@@ -249850,92 +250178,46 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
             }
         }
         if (rows.mWidth < spec->mLinearNodes)
-            nh5_fail(path + " has " + std::to_string(rows.mWidth) + " node columns, " + card +
-                     " needs " + std::to_string(spec->mLinearNodes));
-        {
-            // A spring's or damper's components; the values the cell data keep: a CBAR's and
-            // CBEAM's orientation, G0, pins and offsets (the CBAR layout of the shared model),
-            // a CELAS2's K, GE and S, a CDAMP2's B. Each element takes 21 columns.
-            const auto ints = [&](const char* pName) {
-                return nh5_has_member(members, pName) ? nh5_int_member(f, path, pName, 0, n)
-                                                      : std::vector<std::int64_t>(n, 0);
-            };
-            const auto floats = [&](const char* pName, std::size_t Width) {
-                std::size_t w = 1;
-                if (!nh5_has_member(members, pName))
-                    return std::vector<double>(n * Width, 0.0);
-                std::vector<double> v = nh5_float_member_all(f, path, pName, 0, n, w);
-                v.resize(n * Width, 0.0);
-                return v;
-            };
-            std::vector<std::int64_t> c(2 * n, 0);
-            std::vector<double> bar;
-            if (card == "CELAS1" || card == "CDAMP1" || card == "CELAS2" || card == "CDAMP2") {
-                const auto c1 = ints("C1");
-                const auto c2 = ints("C2");
-                for (std::size_t i = 0; i < n; ++i) {
-                    c[2 * i] = c1[i];
-                    c[2 * i + 1] = c2[i];
-                }
-            }
-            const auto put = [&](std::size_t I, const std::vector<double>& rRow) {
-                bar.resize((I + 1) * 21, 0.0);
-                std::copy(rRow.begin(), rRow.end(), bar.begin() + static_cast<long>(I * 21));
-            };
-            if (card == "CELAS2") {
-                const auto k = floats("K", 1), ge = floats("GE", 1), sv = floats("S", 1);
-                for (std::size_t i = 0; i < n; ++i)
-                    put(i, {k[i], ge[i], sv[i]});
-            } else if (card == "CDAMP2") {
-                const auto b = floats("B", 1);
-                for (std::size_t i = 0; i < n; ++i)
-                    put(i, {b[i]});
-            } else if (card == "CBAR") {
-                const auto flag = ints("FLAG"), go = ints("GO"), pa = ints("PA"), pb = ints("PB");
-                const auto x1 = floats("X1", 1), x2 = floats("X2", 1), x3 = floats("X3", 1);
-                const char* const w_names[6] = {"W1A", "W2A", "W3A", "W1B", "W2B", "W3B"};
-                std::vector<std::vector<double>> w;
-                for (const char* name : w_names)
-                    w.push_back(floats(name, 1));
-                for (std::size_t i = 0; i < n; ++i) {
-                    const bool g0 = flag[i] == 2;
-                    std::vector<double> row = {
-                        g0 ? 0.0 : x1[i],           g0 ? 0.0 : x2[i],
-                        g0 ? 0.0 : x3[i],           g0 ? static_cast<double>(go[i]) : 0.0,
-                        static_cast<double>(pa[i]), static_cast<double>(pb[i])};
-                    for (std::size_t k = 0; k < 6; ++k)
-                        row.push_back(w[k][i]);
-                    put(i, row);
-                }
-            } else if (card == "CBEAM") {
-                const auto flag = ints("F"), g0v = ints("G0"), pa = ints("PA"), pb = ints("PB");
-                const auto x = floats("X", 3), wa = floats("WA", 3), wb = floats("WB", 3);
-                for (std::size_t i = 0; i < n; ++i) {
-                    const std::int64_t low = flag[i] & 3;
-                    std::vector<double> row;
-                    for (std::size_t k = 0; k < 3; ++k)
-                        row.push_back(low <= 1 ? x[3 * i + k] : 0.0);
-                    row.push_back(low == 2 ? static_cast<double>(g0v[i]) : 0.0);
-                    row.push_back(static_cast<double>(pa[i]));
-                    row.push_back(static_cast<double>(pb[i]));
-                    for (std::size_t k = 0; k < 3; ++k)
-                        row.push_back(wa[3 * i + k]);
-                    for (std::size_t k = 0; k < 3; ++k)
-                        row.push_back(wb[3 * i + k]);
-                    put(i, row);
-                }
-            }
-            comps.push_back(std::move(c));
-            bars.push_back(std::move(bar));
-        }
-        cards.push_back(std::move(rows));
+            nh5_fail(std::string(path)
+                         .append(" has ")
+                         .append(std::to_string(rows.mWidth))
+                         .append(" node columns, ")
+                         .append(card)
+                         .append(" needs ")
+                         .append(std::to_string(spec->mLinearNodes)));
+        nh5_read_card_fields(f, card, path, members, n, tables);
+        tables.mCards.push_back(std::move(rows));
     }
     if (!skipped_cards.empty())
         log::warn("MSC Nastran HDF5: skipped element tables with no cell type: {}",
                   nh5_join(skipped_cards));
+    return tables;
+}
+
+void nh5_read_points(const Nh5File& rFile, Nh5ReadModel& rModel) {
+    const hid_t f = rFile.mFile;
+    const std::size_t npts = rFile.mGridIds.size();
+    const DType as = DType::Float64;
+    NDArray x = h5::read_compound_member(f, kNh5Grid, "X", 0, npts, &as);
+    if (x.Shape().size() != 2 || x.Shape()[1] != 3)
+        nh5_fail("GRID X is not a 3-vector");
+    rModel.mMesh.AssignPoints(std::move(x));
+    const auto members = h5::compound_members(f, kNh5Grid);
+    auto frame = [&](const char* pName) {
+        return nh5_has_member(members, pName) ? nh5_int_member(f, kNh5Grid, pName, 0, npts)
+                                              : std::vector<std::int64_t>(npts, 0);
+    };
+    rModel.mCd = frame("CD");
+    rModel.mSystems = detail::nastran_apply_frames(rModel.mMesh, nh5_coord_cards(f), rFile.mGridIds,
+                                                   frame("CP"), rModel.mCd, "MSC Nastran HDF5");
+    rModel.mBasic = rModel.mMesh.Points();
+}
+
+/// The property card of each property id.
+std::map<std::int64_t, std::string> nh5_property_cards(hid_t f) {
     std::map<std::int64_t, std::string> ptype;
     for (const std::string& prop : nh5_children(f, kNh5Properties, false)) {
-        const std::string path = std::string(kNh5Properties) + "/" + prop;
+        const std::string path = nh5_path(kNh5Properties, prop);
         if (!nh5_has_member(h5::compound_members(f, path), "PID"))
             continue;
         for (std::int64_t p : nh5_int_member(f, path, "PID", 0, nh5_rows(f, path)))
@@ -249943,16 +250225,23 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
     }
     // Grouped properties (PCOMP/IDENTITY) live one level deeper.
     for (const std::string& prop : nh5_children(f, kNh5Properties, true)) {
-        const std::string path = std::string(kNh5Properties) + "/" + prop + "/IDENTITY";
+        const std::string path = nh5_path(kNh5Properties, prop + "/IDENTITY");
         if (!nh5_is_dataset(f, path) || !nh5_has_member(h5::compound_members(f, path), "PID"))
             continue;
         for (std::int64_t p : nh5_int_member(f, path, "PID", 0, nh5_rows(f, path)))
             ptype.emplace(p, prop);
     }
+    return ptype;
+}
+
+void nh5_read_cells(const Nh5File& rFile, Nh5ReadModel& rModel) {
+    const Nh5ElementTables tables = nh5_read_elements(rFile.mFile);
+    const std::map<std::int64_t, std::string> ptype = nh5_property_cards(rFile.mFile);
+    Mesh& mesh = rModel.mMesh;
     detail::NastranCellIds ids;
-    const detail::NastranCells model =
-        detail::nastran_add_cells(mesh, cards, file.mGridIndex, file.mScalarPoints, ptype,
-                                  "MSC Nastran HDF5", comps, bars, &ids);
+    rModel.mCells =
+        detail::nastran_add_cells(mesh, tables.mCards, rFile.mGridIndex, rFile.mScalarPoints, ptype,
+                                  "MSC Nastran HDF5", tables.mComps, tables.mBars, &ids);
     if (!ids.mCard.empty()) {
         mesh.AddCellData("nastran:card", std::move(ids.mCard));
         mesh.AddCellData("nastran:c1", std::move(ids.mC1));
@@ -249971,9 +250260,11 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
     }
     if (ids.mHasDamper)
         mesh.AddCellData("nastran:b", std::move(ids.mB));
-    const auto& cell_index = model.mCellIndex;
-    const std::size_t ncells = model.mNumCells;
-    for (const Nh5ValueCard& card : nh5_value_cards()) {  // property and material values
+}
+
+// The property and material values (`nh5_value_cards`).
+void nh5_read_values(hid_t f, Mesh& rMesh) {
+    for (const Nh5ValueCard& card : nh5_value_cards()) {
         const std::string path = (nh5_is_material(card.mCard) ? std::string(kNh5Materials)
                                                               : std::string(kNh5Properties)) +
                                  "/" + card.mCard;
@@ -249999,21 +250290,24 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
             for (std::size_t r = 0; r < inner_ids.size(); ++r) {
                 const std::string name = std::string("nastran:") + card.mCard + "_" +
                                          std::to_string(inner_ids[r]) + ":" + member;
-                if (mesh.HasFieldData(name))
+                if (rMesh.HasFieldData(name))
                     continue;
                 NDArray a(is_int ? DType::Int64 : DType::Float64, {1});
                 if (is_int)
                     a.As<std::int64_t>()[0] = ints[r];
                 else
                     a.As<double>()[0] = floats[r];
-                mesh.AddFieldData(name, std::move(a));
+                rMesh.AddFieldData(name, std::move(a));
             }
         }
     }
-    // PBEAM: MID, NSEG (NSEGS) and CCF, then SO, XXB, A, I1, I2, I12, J and NSM per station and
-    // the outline points C1, C2, D1 and D2 as (n, 2) rows (the columns C1/C2, D1/D2, E1/E2,
-    // F1/F2). The stations are NSEGS + 1: the first in slot 0, the last in slot 10, any
-    // between them in the slots after the first.
+}
+
+// PBEAM: MID, NSEG (NSEGS) and CCF, then SO, XXB, A, I1, I2, I12, J and NSM per station and
+// the outline points C1, C2, D1 and D2 as (n, 2) rows (the columns C1/C2, D1/D2, E1/E2,
+// F1/F2). The stations are NSEGS + 1: the first in slot 0, the last in slot 10, any
+// between them in the slots after the first.
+void nh5_read_pbeam(hid_t f, Mesh& rMesh) {
     if (const std::string path = std::string(kNh5Properties) + "/PBEAM"; nh5_is_dataset(f, path)) {
         const auto members = h5::compound_members(f, path);
         const std::size_t rows = nh5_rows(f, path);
@@ -250045,7 +250339,7 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
                     }
             for (std::size_t r = 0; r < rows; ++r) {
                 const std::string prefix = "nastran:PBEAM_" + std::to_string(pid[r]) + ":";
-                if (nsegs[r] < 1 || nsegs[r] > 10 || mesh.HasFieldData(prefix + "MID"))
+                if (nsegs[r] < 1 || nsegs[r] > 10 || rMesh.HasFieldData(prefix + "MID"))
                     continue;
                 const auto n = static_cast<std::size_t>(nsegs[r]) + 1;
                 const auto slot = [&](std::size_t I) {
@@ -250054,7 +250348,7 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
                 const auto put_int = [&](const char* pName, std::int64_t V) {
                     NDArray a(DType::Int64, {1});
                     a.As<std::int64_t>()[0] = V;
-                    mesh.AddFieldData(prefix + pName, std::move(a));
+                    rMesh.AddFieldData(prefix + pName, std::move(a));
                 };
                 put_int("MID", mid[r]);
                 put_int("NSEG", nsegs[r]);
@@ -250066,7 +250360,7 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
                     NDArray a(DType::Float64, {n});
                     for (std::size_t i = 0; i < n; ++i)
                         a.As<double>()[i] = it->second[r * 11 + slot(i)];
-                    mesh.AddFieldData(prefix + name, std::move(a));
+                    rMesh.AddFieldData(prefix + name, std::move(a));
                 }
                 for (std::size_t p = 0; p < 4; ++p) {
                     const auto u = columns.find(points[p][0]);
@@ -250078,481 +250372,820 @@ Mesh read_nastran_h5(const std::string& rPath, const ReadOptions& rOpts) {
                         a.As<double>()[2 * i] = u->second[r * 11 + slot(i)];
                         a.As<double>()[2 * i + 1] = v->second[r * 11 + slot(i)];
                     }
-                    mesh.AddFieldData(prefix + point_names[p], std::move(a));
+                    rMesh.AddFieldData(prefix + point_names[p], std::move(a));
                 }
             }
         }
     }
-    // PCOMP (the grouped IDENTITY and PLY tables): Z0, NSM, SB, TREF, GE, FT and SYM (0), and
-    // PLY, the plies as (n, 4) rows of MID, T, THETA and SOUT.
-    {
-        const std::string ident = std::string(kNh5Properties) + "/PCOMP/IDENTITY";
-        const std::string plies = std::string(kNh5Properties) + "/PCOMP/PLY";
-        if (nh5_is_dataset(f, ident) && nh5_is_dataset(f, plies)) {
-            const auto members = h5::compound_members(f, ident);
-            const auto ply_members = h5::compound_members(f, plies);
-            if (nh5_has_member(members, "PID") && nh5_has_member(members, "PLY_POS") &&
-                nh5_has_member(members, "PLY_LEN") && nh5_has_member(ply_members, "MID") &&
-                nh5_has_member(ply_members, "T") && nh5_has_member(ply_members, "THETA") &&
-                nh5_has_member(ply_members, "SOUT")) {
-                const std::size_t rows = nh5_rows(f, ident);
-                const std::size_t total = nh5_rows(f, plies);
-                const auto pid = nh5_int_member(f, ident, "PID", 0, rows);
-                const auto pos = nh5_int_member(f, ident, "PLY_POS", 0, rows);
-                const auto len = nh5_int_member(f, ident, "PLY_LEN", 0, rows);
-                const auto mid = nh5_int_member(f, plies, "MID", 0, total);
-                const auto t = nh5_float_member(f, plies, "T", 0, total);
-                const auto theta = nh5_float_member(f, plies, "THETA", 0, total);
-                const auto sout = nh5_int_member(f, plies, "SOUT", 0, total);
-                const char* const scalars[] = {"Z0", "NSM", "SB", "TREF", "GE"};
-                std::map<std::string, std::vector<double>> columns;
-                for (const char* name : scalars)
-                    if (nh5_has_member(members, name))
-                        columns[name] = nh5_float_member(f, ident, name, 0, rows);
-                const auto ft = nh5_has_member(members, "FT")
-                                    ? nh5_int_member(f, ident, "FT", 0, rows)
-                                    : std::vector<std::int64_t>(rows, 0);
-                for (std::size_t r = 0; r < rows; ++r) {
-                    const std::string prefix = "nastran:PCOMP_" + std::to_string(pid[r]) + ":";
-                    if (mesh.HasFieldData(prefix + "PLY") || len[r] <= 0 || pos[r] < 0 ||
-                        static_cast<std::size_t>(pos[r] + len[r]) > total)
+}
+
+// PCOMP (the grouped IDENTITY and PLY tables): Z0, NSM, SB, TREF, GE, FT and SYM (0), and
+// PLY, the plies as (n, 4) rows of MID, T, THETA and SOUT.
+void nh5_read_pcomp(hid_t f, Mesh& rMesh) {
+    const std::string ident = std::string(kNh5Properties) + "/PCOMP/IDENTITY";
+    const std::string plies = std::string(kNh5Properties) + "/PCOMP/PLY";
+    if (nh5_is_dataset(f, ident) && nh5_is_dataset(f, plies)) {
+        const auto members = h5::compound_members(f, ident);
+        const auto ply_members = h5::compound_members(f, plies);
+        if (nh5_has_member(members, "PID") && nh5_has_member(members, "PLY_POS") &&
+            nh5_has_member(members, "PLY_LEN") && nh5_has_member(ply_members, "MID") &&
+            nh5_has_member(ply_members, "T") && nh5_has_member(ply_members, "THETA") &&
+            nh5_has_member(ply_members, "SOUT")) {
+            const std::size_t rows = nh5_rows(f, ident);
+            const std::size_t total = nh5_rows(f, plies);
+            const auto pid = nh5_int_member(f, ident, "PID", 0, rows);
+            const auto pos = nh5_int_member(f, ident, "PLY_POS", 0, rows);
+            const auto len = nh5_int_member(f, ident, "PLY_LEN", 0, rows);
+            const auto mid = nh5_int_member(f, plies, "MID", 0, total);
+            const auto t = nh5_float_member(f, plies, "T", 0, total);
+            const auto theta = nh5_float_member(f, plies, "THETA", 0, total);
+            const auto sout = nh5_int_member(f, plies, "SOUT", 0, total);
+            const char* const scalars[] = {"Z0", "NSM", "SB", "TREF", "GE"};
+            std::map<std::string, std::vector<double>> columns;
+            for (const char* name : scalars)
+                if (nh5_has_member(members, name))
+                    columns[name] = nh5_float_member(f, ident, name, 0, rows);
+            const auto ft = nh5_has_member(members, "FT") ? nh5_int_member(f, ident, "FT", 0, rows)
+                                                          : std::vector<std::int64_t>(rows, 0);
+            for (std::size_t r = 0; r < rows; ++r) {
+                const std::string prefix = "nastran:PCOMP_" + std::to_string(pid[r]) + ":";
+                if (rMesh.HasFieldData(prefix + "PLY") || len[r] <= 0 || pos[r] < 0 ||
+                    static_cast<std::size_t>(pos[r]) + static_cast<std::size_t>(len[r]) > total)
+                    continue;
+                const auto count = static_cast<std::size_t>(len[r]);
+                NDArray a(DType::Float64, {count, std::size_t{4}});
+                for (std::size_t j = 0; j < count; ++j) {
+                    const auto at = static_cast<std::size_t>(pos[r]) + j;
+                    a.As<double>()[4 * j] = static_cast<double>(mid[at]);
+                    a.As<double>()[4 * j + 1] = t[at];
+                    a.As<double>()[4 * j + 2] = theta[at];
+                    a.As<double>()[4 * j + 3] = static_cast<double>(sout[at]);
+                }
+                rMesh.AddFieldData(prefix + "PLY", std::move(a));
+                for (const char* name : scalars) {
+                    const auto it = columns.find(name);
+                    if (it == columns.end())
                         continue;
-                    const auto count = static_cast<std::size_t>(len[r]);
-                    NDArray a(DType::Float64, {count, std::size_t{4}});
-                    for (std::size_t j = 0; j < count; ++j) {
-                        const auto at = static_cast<std::size_t>(pos[r]) + j;
-                        a.As<double>()[4 * j] = static_cast<double>(mid[at]);
-                        a.As<double>()[4 * j + 1] = t[at];
-                        a.As<double>()[4 * j + 2] = theta[at];
-                        a.As<double>()[4 * j + 3] = static_cast<double>(sout[at]);
-                    }
-                    mesh.AddFieldData(prefix + "PLY", std::move(a));
-                    for (const char* name : scalars) {
-                        const auto it = columns.find(name);
-                        if (it == columns.end())
-                            continue;
-                        NDArray v(DType::Float64, {1});
-                        v.As<double>()[0] = it->second[r];
-                        mesh.AddFieldData(prefix + name, std::move(v));
-                    }
-                    NDArray f_t(DType::Int64, {1});
-                    f_t.As<std::int64_t>()[0] = ft[r];
-                    mesh.AddFieldData(prefix + "FT", std::move(f_t));
-                    NDArray sym(DType::Int64, {1});
-                    sym.As<std::int64_t>()[0] = 0;
-                    mesh.AddFieldData(prefix + "SYM", std::move(sym));
+                    NDArray v(DType::Float64, {1});
+                    v.As<double>()[0] = it->second[r];
+                    rMesh.AddFieldData(prefix + name, std::move(v));
                 }
+                NDArray f_t(DType::Int64, {1});
+                f_t.As<std::int64_t>()[0] = ft[r];
+                rMesh.AddFieldData(prefix + "FT", std::move(f_t));
+                NDArray sym(DType::Int64, {1});
+                sym.As<std::int64_t>()[0] = 0;
+                rMesh.AddFieldData(prefix + "SYM", std::move(sym));
             }
         }
     }
+}
+
+}  // namespace
+
+Nh5File::Nh5File(const std::string& rPath) {
+    {
+        h5::SilenceErrors quiet;
+        try {
+            mFile = h5::open_file_read(rPath);
+        } catch (const ReadError&) {
+            nh5_fail("'" + rPath + "' is not an HDF5 file that can be opened");
+        }
+    }
+    if (!h5::exists(mFile, "/NASTRAN") || !h5::exists(mFile, "/NASTRAN/INPUT") ||
+        !h5::exists(mFile, "/NASTRAN/INPUT/NODE") || !nh5_is_dataset(mFile, kNh5Grid))
+        nh5_fail("'" + rPath +
+                 "' has no /NASTRAN/INPUT/NODE/GRID table; it is not an MSC Nastran HDF5 "
+                 "result file");
+    {
+        const h5::Hid nastran = h5::open_group(mFile, "/NASTRAN");
+        if (h5::has_attr(nastran, "VERSION")) {
+            std::string version = h5::read_attr_string(nastran, "VERSION");
+            std::string lower = version;
+            std::transform(lower.begin(), lower.end(), lower.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const auto first = lower.find_first_not_of(" \t");
+            if (first == std::string::npos || lower.compare(first, 3, "msc") != 0)
+                nh5_fail("'" + rPath + "' was written by '" + version +
+                         "', not MSC Nastran; other vendors' HDF5 schemas are not supported");
+        }
+    }
+    ReadGrids();
+    ReadResultTables();
+}
+
+void Nh5File::ReadGrids() {
+    const std::size_t n = nh5_rows(mFile, kNh5Grid);
+    mGridIds = nh5_int_member(mFile, kNh5Grid, "ID", 0, n);
+    mGridIndex.reserve(n);
+    for (std::size_t i = 0; i < n; ++i)
+        if (!mGridIndex.emplace(mGridIds[i], i).second)
+            nh5_fail("GRID " + std::to_string(mGridIds[i]) + " is defined twice");
+    for (const char* table : {"/NASTRAN/INPUT/NODE/SPOINT", "/NASTRAN/INPUT/NODE/EPOINT"}) {
+        if (!nh5_is_dataset(mFile, table) ||
+            !nh5_has_member(h5::compound_members(mFile, table), "ID"))
+            continue;
+        for (std::int64_t id : nh5_int_member(mFile, table, "ID", 0, nh5_rows(mFile, table)))
+            mScalarPoints.insert(id);
+    }
+}
+
+void Nh5File::AddTable(const std::string& rPath, const std::string& rGroup,
+                       const std::string& rName, bool Nodal) {
+    Nh5ResultTable t;
+    t.mPath = rPath;
+    t.mGroup = rGroup;
+    t.mName = rName;
+    t.mNodal = Nodal;
+    t.mMembers = h5::compound_members(mFile, rPath);
+    // A table without DOMAIN_ID is a lookup table (ENERGY/IDENT), not a result.
+    if (!nh5_has_member(t.mMembers, "DOMAIN_ID"))
+        return;
+    if (!Nodal && nh5_has_member(t.mMembers, "EID"))
+        t.mKey = "EID";
+    else if (nh5_has_member(t.mMembers, "ID"))
+        t.mKey = "ID";
+    else {
+        log::warn("MSC Nastran HDF5: result table {} has no ID/EID column; skipped", rPath);
+        return;
+    }
+    const std::string index = "/INDEX" + rPath;
+    if (!nh5_is_dataset(mFile, index)) {
+        log::warn("MSC Nastran HDF5: result table {} has no {} table; skipped", rPath, index);
+        return;
+    }
+    const std::size_t n = nh5_rows(mFile, index);
+    const auto dom = nh5_int_member(mFile, index, "DOMAIN_ID", 0, n);
+    const auto pos = nh5_int_member(mFile, index, "POSITION", 0, n);
+    const auto len = nh5_int_member(mFile, index, "LENGTH", 0, n);
+    const std::size_t rows = nh5_rows(mFile, rPath);
+    for (std::size_t i = 0; i < n; ++i) {
+        if (pos[i] < 0 || len[i] < 0 ||
+            static_cast<std::size_t>(pos[i]) + static_cast<std::size_t>(len[i]) > rows)
+            nh5_fail(std::string(index).append(" gives rows outside ").append(rPath));
+        t.mIndex[dom[i]] = {static_cast<std::size_t>(pos[i]), static_cast<std::size_t>(len[i])};
+    }
+    mTables.push_back(std::move(t));
+}
+
+void Nh5File::ReadResultTables() {
+    for (const std::string& name : nh5_children(mFile, kNh5Nodal, false))
+        AddTable(nh5_path(kNh5Nodal, name), "", name, true);
+    for (const std::string& group : nh5_children(mFile, kNh5Elemental, true)) {
+        const std::string gpath = nh5_path(kNh5Elemental, group);
+        for (const std::string& name : nh5_children(mFile, gpath, false))
+            AddTable(nh5_path(gpath, name), group, name, false);
+    }
+    if (mTables.empty())
+        return;
+    if (!nh5_is_dataset(mFile, kNh5Domains))
+        nh5_fail("the file has result tables but no /NASTRAN/RESULT/DOMAINS table");
+    const std::size_t n = nh5_rows(mFile, kNh5Domains);
+    const auto members = h5::compound_members(mFile, kNh5Domains);
+    auto ints = [&](const char* pName) {
+        return nh5_has_member(members, pName) ? nh5_int_member(mFile, kNh5Domains, pName, 0, n)
+                                              : std::vector<std::int64_t>(n, 0);
+    };
+    auto reals = [&](const char* pName) {
+        return nh5_has_member(members, pName) ? nh5_float_member(mFile, kNh5Domains, pName, 0, n)
+                                              : std::vector<double>(n, 0.0);
+    };
+    if (!nh5_has_member(members, "ID"))
+        nh5_fail("/NASTRAN/RESULT/DOMAINS has no ID column");
+    const auto id = ints("ID");
+    const auto subcase = ints("SUBCASE");
+    const auto step = ints("STEP");
+    const auto analysis = ints("ANALYSIS");
+    const auto mode = ints("MODE");
+    const auto tfe = reals("TIME_FREQ_EIGR");
+    const auto eigi = reals("EIGI");
+    std::set<std::int64_t> used;
+    for (const Nh5ResultTable& t : mTables)
+        for (const auto& kv : t.mIndex)
+            used.insert(kv.first);
+    std::set<std::int64_t> known;
+    for (std::size_t i = 0; i < n; ++i) {
+        known.insert(id[i]);
+        if (used.count(id[i]) == 0)
+            continue;
+        Nh5Domain d;
+        d.mId = id[i];
+        d.mSubcase = subcase[i];
+        d.mStep = step[i];
+        d.mAnalysis = analysis[i];
+        d.mTimeFreqEigr = tfe[i];
+        d.mEigi = eigi[i];
+        d.mMode = mode[i];
+        mSteps.push_back(d);
+        used.erase(id[i]);  // a repeated DOMAINS row is one step
+    }
+    for (std::int64_t missing : used)
+        if (known.count(missing) == 0)
+            nh5_fail("a result table names domain " + std::to_string(missing) +
+                     ", which /NASTRAN/RESULT/DOMAINS does not define");
+}
+
+Nh5ReadModel nh5_read_model(const Nh5File& rFile, const ReadOptions& rOpts) {
+    Nh5ReadModel model;
+    nh5_read_points(rFile, model);
+    nh5_read_cells(rFile, model);
+    nh5_read_values(rFile.mFile, model.mMesh);
+    nh5_read_pbeam(rFile.mFile, model.mMesh);
+    nh5_read_pcomp(rFile.mFile, model.mMesh);
     // GRID ids that are not 1 to n, as point data: only when point data is wanted
     // (`points_only` drops it, and `arrays` names what to keep).
     if (rOpts.WantsAnyData() && rOpts.WantsArray("nastran:nid"))
-        for (std::size_t i = 0; i < file.mGridIds.size(); ++i)
-            if (file.mGridIds[i] != static_cast<std::int64_t>(i + 1)) {  // not 1 to n: keep them
-                NDArray nid(DType::Int64, {file.mGridIds.size()});
-                std::copy(file.mGridIds.begin(), file.mGridIds.end(), nid.As<std::int64_t>());
-                mesh.AddPointData("nastran:nid", std::move(nid));
+        for (std::size_t i = 0; i < rFile.mGridIds.size(); ++i)
+            if (rFile.mGridIds[i] != static_cast<std::int64_t>(i + 1)) {  // not 1 to n: keep them
+                NDArray nid(DType::Int64, {rFile.mGridIds.size()});
+                std::copy(rFile.mGridIds.begin(), rFile.mGridIds.end(), nid.As<std::int64_t>());
+                model.mMesh.AddPointData("nastran:nid", std::move(nid));
                 break;
             }
+    return model;
+}
 
-    // --- the step -------------------------------------------------------------
-    if (file.mSteps.empty()) {
-        rOpts.ResolveTimeStep(0);  // refuses anything but the first/last "step" of no steps
-        return mesh;
+}  // namespace meshioplusplus::detail::nh5_detail
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
+// ===== end src/cpp/src/formats/nastran_h5_domains.cpp =====
+// ===== begin src/cpp/src/formats/nastran_h5_results.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail::nh5_detail {
+
+namespace {
+
+/** A fixed-length string member, trailing blanks and NULs removed. */
+std::vector<std::string> nh5_string_member(hid_t file, const std::string& rPath,
+                                           const std::string& rMember, std::size_t Row0,
+                                           std::size_t Count) {
+    h5::Hid d(H5Dopen2(file, rPath.c_str(), H5P_DEFAULT), H5Dclose);
+    // This read is a raw H5Dread, so the chunks it reaches are verified here, as hdf5_util does.
+    h5::verify_chunk_rows(d, rPath, Row0, Count);
+    h5::Hid ftype(H5Dget_type(d), H5Tclose);
+    const int index = H5Tget_member_index(ftype, rMember.c_str());
+    if (index < 0)
+        nh5_fail(rPath + " has no " + rMember + " column");
+    h5::Hid mtype(H5Tget_member_type(ftype, static_cast<unsigned>(index)), H5Tclose);
+    if (H5Tget_class(mtype) != H5T_STRING || H5Tis_variable_str(mtype) > 0)
+        nh5_fail(rPath + " " + rMember + " is not a fixed-length string");
+    const std::size_t len = H5Tget_size(mtype);
+    std::vector<std::string> out(Count);
+    if (Count == 0)
+        return out;
+    h5::Hid str(H5Tcopy(H5T_C_S1), H5Tclose);
+    H5Tset_size(str, len);
+    H5Tset_strpad(str, H5T_STR_NULLPAD);
+    h5::Hid mem_type(H5Tcreate(H5T_COMPOUND, len), H5Tclose);
+    if (!mem_type.Valid() || H5Tinsert(mem_type, rMember.c_str(), 0, str) < 0)
+        nh5_fail("could not build a memory type for " + rPath + " " + rMember);
+    h5::Hid space(H5Dget_space(d), H5Sclose);
+    const hsize_t start = Row0;
+    const hsize_t count = Count;
+    H5Sselect_hyperslab(space, H5S_SELECT_SET, &start, nullptr, &count, nullptr);
+    h5::Hid mem(H5Screate_simple(1, &count, nullptr), H5Sclose);
+    std::vector<char> buf(len * Count);
+    if (H5Dread(d, mem_type, mem, space, H5P_DEFAULT, buf.data()) < 0)
+        nh5_fail("failed reading " + rPath + " " + rMember);
+    for (std::size_t i = 0; i < Count; ++i) {
+        std::string v(buf.data() + i * len, len);
+        while (!v.empty() && (v.back() == ' ' || v.back() == '\0'))
+            v.pop_back();
+        out[i] = std::move(v);
     }
-    const Nh5Domain& dom = file.mSteps[rOpts.ResolveTimeStep(file.mSteps.size())];
-    mesh.AddFieldData(kSequenceTimeKey, nh5_scalar(DType::Float64, dom.mTimeFreqEigr));
-    mesh.AddFieldData("nastran:domain", nh5_scalar(DType::Int64, static_cast<double>(dom.mId)));
-    mesh.AddFieldData("nastran:subcase",
-                      nh5_scalar(DType::Int64, static_cast<double>(dom.mSubcase)));
-    mesh.AddFieldData("nastran:step", nh5_scalar(DType::Int64, static_cast<double>(dom.mStep)));
-    mesh.AddFieldData("nastran:analysis",
-                      nh5_scalar(DType::Int64, static_cast<double>(dom.mAnalysis)));
-    mesh.AddFieldData("nastran:mode", nh5_scalar(DType::Int64, static_cast<double>(dom.mMode)));
-    mesh.AddFieldData("nastran:eigi", nh5_scalar(DType::Float64, dom.mEigi));
-    if (!rOpts.WantsAnyData())
-        return mesh;
+    return out;
+}
 
-    const double nan = std::numeric_limits<double>::quiet_NaN();
-    std::vector<std::string> used_point_names;
-    // Elemental arrays accumulate across tables: <G>:<M> -> per-global-cell values.
-    std::map<std::string, std::vector<double>> cell_arrays;
-    std::vector<std::string> cell_order;
-    // Multi-valued cell arrays (per ply, per station, per corner or element
-    // node) gather (cell, column, value) and are laid out once every table is
-    // read, as (cells, columns) with NaN where a cell has no value.
+NDArray nh5_scalar(DType Type, double Value) {
+    NDArray out(Type, {std::size_t{1}});
+    if (Type == DType::Float64)
+        *out.As<double>() = Value;
+    else
+        *out.As<std::int64_t>() = static_cast<std::int64_t>(Value);
+    return out;
+}
+
+/** The nodal arrays a table yields: output name -> member names (1 or 3). */
+std::vector<std::pair<std::string, std::vector<std::string>>> nh5_nodal_outputs(
+    const Nh5ResultTable& rT) {
+    std::vector<std::pair<std::string, std::vector<std::string>>> out;
+    std::set<std::string> taken{rT.mKey, "DOMAIN_ID"};
+    std::set<std::string> floats;
+    for (const h5::CompoundMember& m : rT.mMembers)
+        if (nh5_is_float(m) && taken.count(m.mName) == 0)
+            floats.insert(m.mName);
+    const std::string suffix = "_CPLX";
+    const bool cplx = rT.mName.size() > suffix.size() &&
+                      rT.mName.compare(rT.mName.size() - suffix.size(), suffix.size(), suffix) == 0;
+    const std::string base = cplx ? rT.mName.substr(0, rT.mName.size() - suffix.size()) : rT.mName;
+    auto group = [&](const std::string& rName, std::vector<std::string> members) {
+        for (const std::string& m : members)
+            if (floats.count(m) == 0)
+                return;
+        for (const std::string& m : members)
+            floats.erase(m);
+        out.emplace_back(rName, std::move(members));
+    };
+    if (cplx) {
+        group(base + "_real", {"XR", "YR", "ZR"});
+        group(base + "_imag", {"XI", "YI", "ZI"});
+        group(base + "_ROT_real", {"RXR", "RYR", "RZR"});
+        group(base + "_ROT_imag", {"RXI", "RYI", "RZI"});
+    } else {
+        group(base, {"X", "Y", "Z"});
+        group(base + "_ROT", {"RX", "RY", "RZ"});
+    }
+    if (floats.size() == 1 && *floats.begin() == "VALUE") {
+        out.emplace_back(rT.mName, std::vector<std::string>{"VALUE"});
+        floats.clear();
+    }
+    // Remaining members in declaration order.
+    for (const h5::CompoundMember& m : rT.mMembers)
+        if (floats.count(m.mName) != 0)
+            out.emplace_back(rT.mName + ":" + m.mName, std::vector<std::string>{m.mName});
+    return out;
+}
+
+bool nh5_has_int_member(const Nh5ResultTable& rT, const char* pName, std::size_t Dims) {
+    for (const h5::CompoundMember& m : rT.mMembers)
+        if (m.mName == pName && m.mNumeric && m.mDtype != DType::Float32 &&
+            m.mDtype != DType::Float64 && m.mDims.size() == Dims)
+            return true;
+    return false;
+}
+
+constexpr std::size_t kNpos = std::numeric_limits<std::size_t>::max();
+constexpr double kNan = std::numeric_limits<double>::quiet_NaN();
+
+/// Reads the result tables of one step into a model's mesh.
+class Nh5StepReader {
+public:
+    Nh5StepReader(const Nh5File& rFile, const ReadOptions& rOpts, Nh5ReadModel& rModel)
+        : mrFile(rFile),
+          mrOpts(rOpts),
+          mrModel(rModel),
+          mpBasic(rModel.mBasic.As<double>()),
+          mNumPoints(rFile.mGridIds.size()) {}
+
+    void Read(std::int64_t DomainId) {
+        for (const Nh5ResultTable& t : mrFile.mTables) {
+            const auto it = t.mIndex.find(DomainId);
+            if (it == t.mIndex.end())
+                continue;
+            const auto [row0, count] = it->second;
+            if (!ReadMulti(t, row0, count))
+                ReadPlain(t, row0, count);
+        }
+        AddCellArrays();
+        AddWideArrays();
+    }
+
+private:
+    // Multi-valued cell arrays (per ply, per station, per corner or element node) gather
+    // (cell, column, value) and are laid out once every table is read, as (cells, columns)
+    // with NaN where a cell has no value.
     struct Wide {
         std::vector<std::size_t> mCell, mCol;
         std::vector<double> mValue;
     };
-    std::map<std::string, Wide> wide;
-    auto push = [&](const std::string& rName, std::size_t Cell, std::size_t Col, double V) {
-        Wide& w = wide[rName];
+
+    void Push(const std::string& rName, std::size_t Cell, std::size_t Col, double V) {
+        Wide& w = mWide[rName];
         w.mCell.push_back(Cell);
         w.mCol.push_back(Col);
         w.mValue.push_back(V);
-    };
-    // The position of GRID `Grid` in the connectivity of global cell `Cell`.
-    constexpr std::size_t npos = std::numeric_limits<std::size_t>::max();
-    auto node_position = [&](std::size_t Cell, std::int64_t Grid) -> std::size_t {
-        const auto g = file.mGridIndex.find(Grid);
-        if (g == file.mGridIndex.end())
-            return npos;
-        const std::size_t b = static_cast<std::size_t>(
-            std::upper_bound(model.mOffsets.begin(), model.mOffsets.end(), Cell) -
-            model.mOffsets.begin() - 1);
-        const NDArray& conn = mesh.Cells(b).Conn();
-        const std::size_t width = conn.Shape()[1];
-        const std::size_t row = Cell - model.mOffsets[b];
-        for (std::size_t k = 0; k < width; ++k)
-            if (static_cast<std::size_t>(detail::read_int(conn, row * width + k)) == g->second)
-                return k;
-        return npos;
-    };
-    auto has_int_member = [](const Nh5ResultTable& rT, const char* pName, std::size_t Dims) {
-        for (const h5::CompoundMember& m : rT.mMembers)
-            if (m.mName == pName && m.mNumeric && m.mDtype != DType::Float32 &&
-                m.mDtype != DType::Float64 && m.mDims.size() == Dims)
-                return true;
+    }
+    std::size_t NodePosition(std::size_t Cell, std::int64_t Grid) const;
+    bool ReadMulti(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count);
+    void ReadGridForce(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count,
+                       const std::vector<std::string>& rFloats,
+                       const std::vector<std::int64_t>& rKeys);
+    void ReadRows(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count, bool Ply,
+                  const std::vector<std::string>& rFloats, const std::vector<std::int64_t>& rKeys,
+                  const std::vector<std::size_t>& rTarget);
+    void ReadArrays(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count,
+                    const std::vector<std::string>& rFloats, const std::vector<std::int64_t>& rKeys,
+                    const std::vector<std::size_t>& rTarget);
+    void ReadPlain(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count);
+    void AddCellArrays();
+    void AddWideArrays();
+
+    const Nh5File& mrFile;
+    const ReadOptions& mrOpts;
+    Nh5ReadModel& mrModel;
+    const double* mpBasic;
+    std::size_t mNumPoints;
+    std::vector<std::string> mUsedPointNames;
+    // Elemental arrays accumulate across tables: <G>:<M> -> per-global-cell values.
+    std::map<std::string, std::vector<double>> mCellArrays;
+    std::vector<std::string> mCellOrder;
+    std::map<std::string, Wide> mWide;
+};
+
+/// The position of GRID `Grid` in the connectivity of global cell `Cell`.
+std::size_t Nh5StepReader::NodePosition(std::size_t Cell, std::int64_t Grid) const {
+    const auto g = mrFile.mGridIndex.find(Grid);
+    if (g == mrFile.mGridIndex.end())
+        return kNpos;
+    const std::size_t b = static_cast<std::size_t>(
+        std::upper_bound(mrModel.mCells.mOffsets.begin(), mrModel.mCells.mOffsets.end(), Cell) -
+        mrModel.mCells.mOffsets.begin() - 1);
+    const auto block = mrModel.mMesh.Cells(b);
+    const NDArray& conn = block.Conn();
+    const std::size_t width = conn.Shape()[1];
+    const std::size_t row = Cell - mrModel.mCells.mOffsets[b];
+    for (std::size_t k = 0; k < width; ++k)
+        if (static_cast<std::size_t>(detail::read_int(conn, row * width + k)) == g->second)
+            return k;
+    return kNpos;
+}
+
+/// The tables with several values per element or node: false when `rT` is not one.
+bool Nh5StepReader::ReadMulti(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count) {
+    const bool ply = !rT.mNodal && nh5_has_int_member(rT, "PLY", 0);
+    const bool inner_bars = !rT.mNodal && (rT.mName == "BARS" || rT.mName == "BARS_CPLX");
+    const bool arrays = !rT.mNodal && nh5_has_int_member(rT, "GRID", 1);
+    const bool grid_force = rT.mNodal && rT.mName == "GRID_FORCE" &&
+                            nh5_has_int_member(rT, "EID", 0) &&
+                            nh5_has_member(rT.mMembers, "ELNAME");
+    if (!ply && !inner_bars && !arrays && !grid_force)
         return false;
-    };
-    auto starts = [](const std::string& rName, const char* pPrefix) {
-        return rName.rfind(pPrefix, 0) == 0;
-    };
+    std::vector<std::string> floats;
+    for (const h5::CompoundMember& m : rT.mMembers)
+        if (nh5_is_float(m) && m.mName != rT.mKey && m.mName != "DOMAIN_ID")
+            floats.push_back(m.mName);
+    const auto keys = nh5_int_member(mrFile.mFile, rT.mPath, rT.mKey, Row0, Count);
+    if (grid_force) {
+        ReadGridForce(rT, Row0, Count, floats, keys);
+        return true;
+    }
+    std::vector<std::size_t> target(Count, kNpos);
+    for (std::size_t r = 0; r < Count; ++r) {
+        const auto c = mrModel.mCells.mCellIndex.find(keys[r]);
+        if (c != mrModel.mCells.mCellIndex.end())
+            target[r] = c->second;
+    }
+    if (ply || inner_bars)
+        ReadRows(rT, Row0, Count, ply, floats, keys, target);
+    else
+        ReadArrays(rT, Row0, Count, floats, keys, target);
+    return true;
+}
 
-    // The tables with several values per element or node: false when `rT` is not one.
-    auto read_multi = [&](const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count) -> bool {
-        const bool ply = !rT.mNodal && has_int_member(rT, "PLY", 0);
-        const bool inner_bars = !rT.mNodal && (rT.mName == "BARS" || rT.mName == "BARS_CPLX");
-        const bool arrays = !rT.mNodal && has_int_member(rT, "GRID", 1);
-        const bool grid_force = rT.mNodal && rT.mName == "GRID_FORCE" &&
-                                has_int_member(rT, "EID", 0) &&
-                                nh5_has_member(rT.mMembers, "ELNAME");
-        if (!ply && !inner_bars && !arrays && !grid_force)
-            return false;
-        std::vector<std::string> floats;
-        for (const h5::CompoundMember& m : rT.mMembers)
-            if (nh5_is_float(m) && m.mName != rT.mKey && m.mName != "DOMAIN_ID")
-                floats.push_back(m.mName);
-        const auto keys = nh5_int_member(f, rT.mPath, rT.mKey, Row0, Count);
-
-        if (grid_force) {
-            // Element rows (EID > 0) are the forces on each element node, as
-            // (cells, nodes) in the cell's node order; the others (*TOTALS*,
-            // APP-LOAD, F-OF-SPC, ...) are point data named after ELNAME.
-            // Both are in the GRID's output system (CD), rotated to basic.
-            const auto eids = nh5_int_member(f, rT.mPath, "EID", Row0, Count);
-            const auto elname = nh5_string_member(f, rT.mPath, "ELNAME", Row0, Count);
-            std::vector<std::vector<double>> v;
-            v.reserve(floats.size());
-            for (const std::string& m : floats)
-                v.push_back(nh5_float_member(f, rT.mPath, m, Row0, Count));
-            const bool triplets = floats.size() == 6;
-            std::map<std::string, std::vector<double>> totals;
-            std::vector<std::string> total_order;
-            for (std::size_t r = 0; r < Count; ++r) {
-                const auto g = file.mGridIndex.find(keys[r]);
-                if (g == file.mGridIndex.end())
-                    continue;
-                const std::size_t p = g->second;
-                std::vector<double> row(floats.size());
-                for (std::size_t c = 0; c < floats.size(); ++c)
-                    row[c] = v[c][r];
-                if (triplets)
-                    detail::nastran_rotate_to_basic(systems, cd[p], basic + 3 * p, row.data(), 2);
-                if (eids[r] > 0) {
-                    const auto c = cell_index.find(eids[r]);
-                    if (c == cell_index.end())
-                        continue;
-                    const std::size_t pos = node_position(c->second, keys[r]);
-                    if (pos == npos)
-                        continue;
-                    for (std::size_t k = 0; k < floats.size(); ++k) {
-                        const std::string name = rT.mName + ":" + floats[k];
-                        if (rOpts.WantsArray(name))
-                            push(name, c->second, pos, row[k]);
-                    }
-                    continue;
-                }
-                std::string label;
-                for (char ch : elname[r])
-                    if (ch != ' ' && ch != '*')
-                        label += ch;
-                for (std::size_t k = 0; k < floats.size(); ++k) {
-                    const std::string name = rT.mName + ":" + label + ":" + floats[k];
-                    if (!rOpts.WantsArray(name))
-                        continue;
-                    auto& values = totals[name];
-                    if (values.empty()) {
-                        values.assign(npts, std::numeric_limits<double>::quiet_NaN());
-                        total_order.push_back(name);
-                    }
-                    values[p] = row[k];
-                }
+/// Element rows (EID > 0) are the forces on each element node, as (cells, nodes) in the cell's
+/// node order; the others (*TOTALS*, APP-LOAD, F-OF-SPC, ...) are point data named after
+/// ELNAME. Both are in the GRID's output system (CD), rotated to basic.
+void Nh5StepReader::ReadGridForce(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count,
+                                  const std::vector<std::string>& rFloats,
+                                  const std::vector<std::int64_t>& rKeys) {
+    const auto eids = nh5_int_member(mrFile.mFile, rT.mPath, "EID", Row0, Count);
+    const auto elname = nh5_string_member(mrFile.mFile, rT.mPath, "ELNAME", Row0, Count);
+    std::vector<std::vector<double>> v;
+    v.reserve(rFloats.size());
+    for (const std::string& m : rFloats)
+        v.push_back(nh5_float_member(mrFile.mFile, rT.mPath, m, Row0, Count));
+    const bool triplets = rFloats.size() == 6;
+    std::map<std::string, std::vector<double>> totals;
+    std::vector<std::string> total_order;
+    for (std::size_t r = 0; r < Count; ++r) {
+        const auto g = mrFile.mGridIndex.find(rKeys[r]);
+        if (g == mrFile.mGridIndex.end())
+            continue;
+        const std::size_t p = g->second;
+        std::vector<double> row(rFloats.size());
+        for (std::size_t c = 0; c < rFloats.size(); ++c)
+            row[c] = v[c][r];
+        if (triplets)
+            detail::nastran_rotate_to_basic(mrModel.mSystems, mrModel.mCd[p], mpBasic + 3 * p,
+                                            row.data(), 2);
+        if (eids[r] > 0) {
+            const auto c = mrModel.mCells.mCellIndex.find(eids[r]);
+            if (c == mrModel.mCells.mCellIndex.end())
+                continue;
+            const std::size_t pos = NodePosition(c->second, rKeys[r]);
+            if (pos == kNpos)
+                continue;
+            for (std::size_t k = 0; k < rFloats.size(); ++k) {
+                const std::string name = rT.mName + ":" + rFloats[k];
+                if (mrOpts.WantsArray(name))
+                    Push(name, c->second, pos, row[k]);
             }
-            for (const std::string& name : total_order) {
-                NDArray a(DType::Float64, {npts});
-                std::copy(totals[name].begin(), totals[name].end(), a.As<double>());
-                mesh.AddPointData(name, std::move(a));
-            }
-            return true;
+            continue;
         }
+        std::string label;
+        for (char ch : elname[r])
+            if (ch != ' ' && ch != '*')
+                label += ch;
+        for (std::size_t k = 0; k < rFloats.size(); ++k) {
+            const std::string name = rT.mName + ":" + label + ":" + rFloats[k];
+            if (!mrOpts.WantsArray(name))
+                continue;
+            auto& values = totals[name];
+            if (values.empty()) {
+                values.assign(mNumPoints, std::numeric_limits<double>::quiet_NaN());
+                total_order.push_back(name);
+            }
+            values[p] = row[k];
+        }
+    }
+    for (const std::string& name : total_order) {
+        NDArray a(DType::Float64, {mNumPoints});
+        std::copy(totals[name].begin(), totals[name].end(), a.As<double>());
+        mrModel.mMesh.AddPointData(name, std::move(a));
+    }
+}
 
-        std::vector<std::size_t> target(Count, npos);
+/// One row per ply (column PLY - 1) or per station along a bar (columns in row order).
+void Nh5StepReader::ReadRows(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count,
+                             bool Ply, const std::vector<std::string>& rFloats,
+                             const std::vector<std::int64_t>& rKeys,
+                             const std::vector<std::size_t>& rTarget) {
+    std::vector<std::size_t> column(Count, 0);
+    if (Ply) {
+        const auto plies = nh5_int_member(mrFile.mFile, rT.mPath, "PLY", Row0, Count);
+        for (std::size_t r = 0; r < Count; ++r)
+            column[r] = plies[r] >= 1 ? static_cast<std::size_t>(plies[r] - 1) : kNpos;
+    } else {
+        std::unordered_map<std::int64_t, std::size_t> seen;
+        for (std::size_t r = 0; r < Count; ++r)
+            column[r] = seen[rKeys[r]]++;
+    }
+    const std::string prefix = rT.mGroup + ":";
+    const char* const suffix = Ply ? "@ply" : "@station";
+    for (const std::string& m : rFloats) {
+        const std::string name = (prefix + m).append(suffix);
+        if (!mrOpts.WantsArray(name))
+            continue;
+        const auto v = nh5_float_member(mrFile.mFile, rT.mPath, m, Row0, Count);
+        for (std::size_t r = 0; r < Count; ++r)
+            if (rTarget[r] != kNpos && column[r] != kNpos)
+                Push(name, rTarget[r], column[r], v[r]);
+    }
+}
+
+/// One row per element with arrays: entry 0 is the centre (or end A of a beam), which stays
+/// the plain `<G>:<M>` value. A BEAM's entries are its 11 stations; the others' entries 1..
+/// are corners, placed at their GRID's position in the cell.
+void Nh5StepReader::ReadArrays(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count,
+                               const std::vector<std::string>& rFloats,
+                               const std::vector<std::int64_t>& rKeys,
+                               const std::vector<std::size_t>& rTarget) {
+    {
+        std::unordered_set<std::int64_t> once;
+        for (std::int64_t k : rKeys)
+            if (!once.insert(k).second) {
+                log::warn("MSC Nastran HDF5: {} has several rows per element; skipped", rT.mPath);
+                return;
+            }
+    }
+    const bool beam = rT.mName.starts_with("BEAM");
+    std::size_t gw = 1;
+    const auto grids = nh5_int_member(mrFile.mFile, rT.mPath, "GRID", Row0, Count, &gw);
+    // A beam station with no GRID and no distance (SD) was not output.
+    std::size_t sw = 0;
+    const auto sd = beam && nh5_has_member(rT.mMembers, "SD")
+                        ? nh5_float_member_all(mrFile.mFile, rT.mPath, "SD", Row0, Count, sw)
+                        : std::vector<double>();
+    for (const std::string& m : rFloats) {
+        const std::string centre = rT.mGroup + ":" + m;
+        const std::string name = centre + (beam ? "@station" : "@corner");
+        const bool want_centre = mrOpts.WantsArray(centre);
+        const bool want_wide = mrOpts.WantsArray(name);
+        if (!want_centre && !want_wide)
+            continue;
+        std::size_t w = 1;
+        const auto v = nh5_float_member_all(mrFile.mFile, rT.mPath, m, Row0, Count, w);
+        if (want_centre) {
+            auto& values = mCellArrays[centre];
+            if (values.empty()) {
+                values.assign(mrModel.mCells.mNumCells, std::numeric_limits<double>::quiet_NaN());
+                mCellOrder.push_back(centre);
+            }
+            for (std::size_t r = 0; r < Count; ++r)
+                if (rTarget[r] != kNpos)
+                    values[rTarget[r]] = v[r * w];
+        }
+        if (!want_wide || w < 2)
+            continue;
         for (std::size_t r = 0; r < Count; ++r) {
-            const auto c = cell_index.find(keys[r]);
-            if (c != cell_index.end())
+            if (rTarget[r] == kNpos)
+                continue;
+            for (std::size_t k = beam ? 0 : 1; k < w; ++k) {
+                std::size_t col = k;
+                if (beam && k > 0 && w == gw && sw == w && grids[r * gw + k] == 0 &&
+                    sd[r * sw + k] == 0.0)
+                    continue;
+                if (!beam) {
+                    if (w != gw || grids[r * gw + k] <= 0)
+                        continue;
+                    col = NodePosition(rTarget[r], grids[r * gw + k]);
+                    if (col == kNpos)
+                        continue;
+                }
+                Push(name, rTarget[r], col, v[r * w + k]);
+            }
+        }
+    }
+}
+
+/// The tables with one value per row: point data, or a value per cell.
+void Nh5StepReader::ReadPlain(const Nh5ResultTable& rT, std::size_t Row0, std::size_t Count) {
+    // Which outputs of this table are wanted, before any payload is read.
+    std::vector<std::pair<std::string, std::vector<std::string>>> outputs;
+    if (rT.mNodal) {
+        for (auto& o : nh5_nodal_outputs(rT)) {
+            std::string name = o.first;
+            for (int k = 2; std::find(mUsedPointNames.begin(), mUsedPointNames.end(), name) !=
+                            mUsedPointNames.end();
+                 ++k)
+                name = o.first + "_" + std::to_string(k);
+            if (mrOpts.WantsArray(name))
+                outputs.emplace_back(name, std::move(o.second));
+        }
+    } else {
+        for (const h5::CompoundMember& m : rT.mMembers)
+            if (nh5_is_float(m) && m.mName != rT.mKey && m.mName != "DOMAIN_ID" &&
+                mrOpts.WantsArray(rT.mGroup + ":" + m.mName))
+                outputs.emplace_back(rT.mGroup + ":" + m.mName, std::vector<std::string>{m.mName});
+    }
+    if (outputs.empty())
+        return;
+
+    const auto keys = nh5_int_member(mrFile.mFile, rT.mPath, rT.mKey, Row0, Count);
+    {
+        std::unordered_set<std::int64_t> seen;
+        bool repeated = false;
+        for (std::int64_t k : keys)
+            repeated = repeated || !seen.insert(k).second;
+        if (repeated) {
+            log::warn("MSC Nastran HDF5: {} has several rows per {}; skipped", rT.mPath,
+                      rT.mNodal ? "node" : "element");
+            return;
+        }
+    }
+    // Row -> target index (point or global cell), or kNpos when not in the mesh.
+    std::vector<std::size_t> target(Count, kNpos);
+    std::size_t mapped = 0;
+    for (std::size_t r = 0; r < Count; ++r) {
+        if (rT.mNodal) {
+            const auto g = mrFile.mGridIndex.find(keys[r]);
+            if (g != mrFile.mGridIndex.end())
+                target[r] = g->second;
+        } else {
+            const auto c = mrModel.mCells.mCellIndex.find(keys[r]);
+            if (c != mrModel.mCells.mCellIndex.end())
                 target[r] = c->second;
         }
-        if (ply || inner_bars) {
-            // One row per ply (column PLY - 1) or per station along a bar
-            // (columns in row order).
-            std::vector<std::size_t> column(Count, 0);
-            if (ply) {
-                const auto plies = nh5_int_member(f, rT.mPath, "PLY", Row0, Count);
-                for (std::size_t r = 0; r < Count; ++r)
-                    column[r] = plies[r] >= 1 ? static_cast<std::size_t>(plies[r] - 1) : npos;
-            } else {
-                std::unordered_map<std::int64_t, std::size_t> seen;
-                for (std::size_t r = 0; r < Count; ++r)
-                    column[r] = seen[keys[r]]++;
-            }
-            const std::string suffix = ply ? "@ply" : "@station";
-            for (const std::string& m : floats) {
-                const std::string name = rT.mGroup + ":" + m + suffix;
-                if (!rOpts.WantsArray(name))
-                    continue;
-                const auto v = nh5_float_member(f, rT.mPath, m, Row0, Count);
-                for (std::size_t r = 0; r < Count; ++r)
-                    if (target[r] != npos && column[r] != npos)
-                        push(name, target[r], column[r], v[r]);
-            }
-            return true;
-        }
+        mapped += target[r] != kNpos ? 1U : 0U;
+    }
+    if (mapped == 0)
+        return;
 
-        // One row per element with arrays: entry 0 is the centre (or end A of
-        // a beam), which stays the plain `<G>:<M>` value. A BEAM's entries are
-        // its 11 stations; the others' entries 1.. are corners, placed at their
-        // GRID's position in the cell.
-        {
-            std::unordered_set<std::int64_t> once;
-            for (std::int64_t k : keys)
-                if (!once.insert(k).second) {
-                    log::warn("MSC Nastran HDF5: {} has several rows per element; skipped",
-                              rT.mPath);
-                    return true;
-                }
-        }
-        const bool beam = starts(rT.mName, "BEAM");
-        std::size_t gw = 1;
-        const auto grids = nh5_int_member(f, rT.mPath, "GRID", Row0, Count, &gw);
-        // A beam station with no GRID and no distance (SD) was not output.
-        std::size_t sw = 0;
-        const auto sd = beam && nh5_has_member(rT.mMembers, "SD")
-                            ? nh5_float_member_all(f, rT.mPath, "SD", Row0, Count, sw)
-                            : std::vector<double>();
-        for (const std::string& m : floats) {
-            const std::string centre = rT.mGroup + ":" + m;
-            const std::string name = centre + (beam ? "@station" : "@corner");
-            const bool want_centre = rOpts.WantsArray(centre);
-            const bool want_wide = rOpts.WantsArray(name);
-            if (!want_centre && !want_wide)
-                continue;
-            std::size_t w = 1;
-            const auto v = nh5_float_member_all(f, rT.mPath, m, Row0, Count, w);
-            if (want_centre) {
-                auto& values = cell_arrays[centre];
-                if (values.empty()) {
-                    values.assign(ncells, std::numeric_limits<double>::quiet_NaN());
-                    cell_order.push_back(centre);
-                }
+    for (auto& [name, members] : outputs) {
+        const std::size_t nc = members.size();
+        if (rT.mNodal) {
+            NDArray data = nc == 1 ? NDArray(DType::Float64, {mNumPoints})
+                                   : NDArray(DType::Float64, {mNumPoints, nc});
+            double* out = data.As<double>();
+            std::fill(out, out + data.Size(), kNan);
+            for (std::size_t c = 0; c < nc; ++c) {
+                const auto v = nh5_float_member(mrFile.mFile, rT.mPath, members[c], Row0, Count);
                 for (std::size_t r = 0; r < Count; ++r)
-                    if (target[r] != npos)
-                        values[target[r]] = v[r * w];
+                    if (target[r] != kNpos)
+                        out[target[r] * nc + c] = v[r];
             }
-            if (!want_wide || w < 2)
-                continue;
-            for (std::size_t r = 0; r < Count; ++r) {
-                if (target[r] == npos)
-                    continue;
-                for (std::size_t k = beam ? 0 : 1; k < w; ++k) {
-                    std::size_t col = k;
-                    if (beam && k > 0 && w == gw && sw == w && grids[r * gw + k] == 0 &&
-                        sd[r * sw + k] == 0.0)
-                        continue;
-                    if (!beam) {
-                        if (w != gw || grids[r * gw + k] <= 0)
-                            continue;
-                        col = node_position(target[r], grids[r * gw + k]);
-                        if (col == npos)
-                            continue;
-                    }
-                    push(name, target[r], col, v[r * w + k]);
-                }
-            }
-        }
-        return true;
-    };
-
-    for (const Nh5ResultTable& t : file.mTables) {
-        const auto it = t.mIndex.find(dom.mId);
-        if (it == t.mIndex.end())
-            continue;
-        const auto [row0, count] = it->second;
-        if (read_multi(t, row0, count))
-            continue;
-
-        // Which outputs of this table are wanted, before any payload is read.
-        std::vector<std::pair<std::string, std::vector<std::string>>> outputs;
-        if (t.mNodal) {
-            for (auto& o : nh5_nodal_outputs(t)) {
-                std::string name = o.first;
-                for (int k = 2; std::find(used_point_names.begin(), used_point_names.end(), name) !=
-                                used_point_names.end();
-                     ++k)
-                    name = o.first + "_" + std::to_string(k);
-                if (rOpts.WantsArray(name))
-                    outputs.emplace_back(name, std::move(o.second));
-            }
+            // Vector results are in each GRID's output system (CD).
+            if (nc == 3)
+                for (std::size_t r = 0; r < Count; ++r)
+                    if (target[r] != kNpos)
+                        detail::nastran_rotate_to_basic(mrModel.mSystems, mrModel.mCd[target[r]],
+                                                        mpBasic + 3 * target[r],
+                                                        out + 3 * target[r], 1);
+            mUsedPointNames.push_back(name);
+            mrModel.mMesh.AddPointData(name, std::move(data));
         } else {
-            for (const h5::CompoundMember& m : t.mMembers)
-                if (nh5_is_float(m) && m.mName != t.mKey && m.mName != "DOMAIN_ID" &&
-                    rOpts.WantsArray(t.mGroup + ":" + m.mName))
-                    outputs.emplace_back(t.mGroup + ":" + m.mName,
-                                         std::vector<std::string>{m.mName});
-        }
-        if (outputs.empty())
-            continue;
-
-        const auto keys = nh5_int_member(f, t.mPath, t.mKey, row0, count);
-        {
-            std::unordered_set<std::int64_t> seen;
-            bool repeated = false;
-            for (std::int64_t k : keys)
-                repeated = repeated || !seen.insert(k).second;
-            if (repeated) {
-                log::warn("MSC Nastran HDF5: {} has several rows per {}; skipped", t.mPath,
-                          t.mNodal ? "node" : "element");
-                continue;
+            auto& values = mCellArrays[name];
+            if (values.empty()) {
+                values.assign(mrModel.mCells.mNumCells, kNan);
+                mCellOrder.push_back(name);
             }
-        }
-        // Row -> target index (point or global cell), or npos when not in the mesh.
-        std::vector<std::size_t> target(count, npos);
-        std::size_t mapped = 0;
-        for (std::size_t r = 0; r < count; ++r) {
-            if (t.mNodal) {
-                const auto g = file.mGridIndex.find(keys[r]);
-                if (g != file.mGridIndex.end())
-                    target[r] = g->second;
-            } else {
-                const auto c = cell_index.find(keys[r]);
-                if (c != cell_index.end())
-                    target[r] = c->second;
-            }
-            mapped += target[r] != npos ? 1U : 0U;
-        }
-        if (mapped == 0)
-            continue;
-
-        for (auto& [name, members] : outputs) {
-            const std::size_t nc = members.size();
-            if (t.mNodal) {
-                NDArray data =
-                    nc == 1 ? NDArray(DType::Float64, {npts}) : NDArray(DType::Float64, {npts, nc});
-                double* out = data.As<double>();
-                std::fill(out, out + data.Size(), nan);
-                for (std::size_t c = 0; c < nc; ++c) {
-                    const auto v = nh5_float_member(f, t.mPath, members[c], row0, count);
-                    for (std::size_t r = 0; r < count; ++r)
-                        if (target[r] != npos)
-                            out[target[r] * nc + c] = v[r];
-                }
-                // Vector results are in each GRID's output system (CD).
-                if (nc == 3)
-                    for (std::size_t r = 0; r < count; ++r)
-                        if (target[r] != npos)
-                            detail::nastran_rotate_to_basic(systems, cd[target[r]],
-                                                            basic + 3 * target[r],
-                                                            out + 3 * target[r], 1);
-                used_point_names.push_back(name);
-                mesh.AddPointData(name, std::move(data));
-            } else {
-                auto& values = cell_arrays[name];
-                if (values.empty()) {
-                    values.assign(ncells, nan);
-                    cell_order.push_back(name);
-                }
-                const auto v = nh5_float_member(f, t.mPath, members[0], row0, count);
-                for (std::size_t r = 0; r < count; ++r)
-                    if (target[r] != npos)
-                        values[target[r]] = v[r];
-            }
+            const auto v = nh5_float_member(mrFile.mFile, rT.mPath, members[0], Row0, Count);
+            for (std::size_t r = 0; r < Count; ++r)
+                if (target[r] != kNpos)
+                    values[target[r]] = v[r];
         }
     }
-    for (const std::string& name : cell_order) {
-        const std::vector<double>& values = cell_arrays[name];
+}
+
+void Nh5StepReader::AddCellArrays() {
+    for (const std::string& name : mCellOrder) {
+        const std::vector<double>& values = mCellArrays[name];
         std::vector<NDArray> per_block;
-        for (std::size_t b = 0; b < model.mSizes.size(); ++b) {
-            NDArray a(DType::Float64, {model.mSizes[b]});
-            std::copy(
-                values.begin() + static_cast<std::ptrdiff_t>(model.mOffsets[b]),
-                values.begin() + static_cast<std::ptrdiff_t>(model.mOffsets[b] + model.mSizes[b]),
-                a.As<double>());
+        for (std::size_t b = 0; b < mrModel.mCells.mSizes.size(); ++b) {
+            NDArray a(DType::Float64, {mrModel.mCells.mSizes[b]});
+            std::copy(values.begin() + static_cast<std::ptrdiff_t>(mrModel.mCells.mOffsets[b]),
+                      values.begin() + static_cast<std::ptrdiff_t>(mrModel.mCells.mOffsets[b] +
+                                                                   mrModel.mCells.mSizes[b]),
+                      a.As<double>());
             per_block.push_back(std::move(a));
         }
-        mesh.AddCellData(name, std::move(per_block));
+        mrModel.mMesh.AddCellData(name, std::move(per_block));
     }
-    for (const auto& [name, w] : wide) {
+}
+
+void Nh5StepReader::AddWideArrays() {
+    for (const auto& [name, w] : mWide) {
         std::size_t width = 0;
         for (std::size_t col : w.mCol)
             width = std::max(width, col + 1);
         std::vector<NDArray> per_block;
-        for (std::size_t b = 0; b < model.mSizes.size(); ++b) {
-            NDArray a(DType::Float64, {model.mSizes[b], width});
-            std::fill(a.As<double>(), a.As<double>() + a.Size(), nan);
+        for (const std::size_t rows : mrModel.mCells.mSizes) {
+            NDArray a(DType::Float64, {rows, width});
+            std::fill(a.As<double>(), a.As<double>() + a.Size(), kNan);
             per_block.push_back(std::move(a));
         }
         for (std::size_t i = 0; i < w.mCell.size(); ++i) {
             const std::size_t b = static_cast<std::size_t>(
-                std::upper_bound(model.mOffsets.begin(), model.mOffsets.end(), w.mCell[i]) -
-                model.mOffsets.begin() - 1);
-            per_block[b].As<double>()[(w.mCell[i] - model.mOffsets[b]) * width + w.mCol[i]] =
+                std::upper_bound(mrModel.mCells.mOffsets.begin(), mrModel.mCells.mOffsets.end(),
+                                 w.mCell[i]) -
+                mrModel.mCells.mOffsets.begin() - 1);
+            per_block[b]
+                .As<double>()[(w.mCell[i] - mrModel.mCells.mOffsets[b]) * width + w.mCol[i]] =
                 w.mValue[i];
         }
-        mesh.AddCellData(name, std::move(per_block));
+        mrModel.mMesh.AddCellData(name, std::move(per_block));
         NDArray layout(DType::Int64, {std::size_t{2}});
         layout.As<std::int64_t>()[0] = static_cast<std::int64_t>(width);
         layout.As<std::int64_t>()[1] = 1;
-        mesh.AddFieldData("nastran:layout:" + name, std::move(layout));
+        mrModel.mMesh.AddFieldData("nastran:layout:" + name, std::move(layout));
     }
-    return mesh;
 }
 
-MeshMetadata read_nastran_h5_metadata(const std::string& rPath, const ReadOptions& /*rOpts*/) {
-    detail::LibraryLock lock;
-    const Nh5File file(rPath);
-    // No header-only path: the model is read in full, with step 0's results.
-    MeshMetadata meta = metadata_from_mesh(read_nastran_h5(rPath, ReadOptions{}));
-    meta.mFellBackToFullRead = true;
-    meta.mFormat = "nastran_h5";
-    meta.mTimeValues.clear();
-    for (const Nh5Domain& d : file.mSteps)
-        meta.mTimeValues.push_back(d.mTimeFreqEigr);
-    return meta;
+}  // namespace
+
+void nh5_read_step(const Nh5File& rFile, const ReadOptions& rOpts, Nh5ReadModel& rModel) {
+    const Nh5Domain& dom = rFile.mSteps[rOpts.ResolveTimeStep(rFile.mSteps.size())];
+    rModel.mMesh.AddFieldData(kSequenceTimeKey, nh5_scalar(DType::Float64, dom.mTimeFreqEigr));
+    rModel.mMesh.AddFieldData("nastran:domain",
+                              nh5_scalar(DType::Int64, static_cast<double>(dom.mId)));
+    rModel.mMesh.AddFieldData("nastran:subcase",
+                              nh5_scalar(DType::Int64, static_cast<double>(dom.mSubcase)));
+    rModel.mMesh.AddFieldData("nastran:step",
+                              nh5_scalar(DType::Int64, static_cast<double>(dom.mStep)));
+    rModel.mMesh.AddFieldData("nastran:analysis",
+                              nh5_scalar(DType::Int64, static_cast<double>(dom.mAnalysis)));
+    rModel.mMesh.AddFieldData("nastran:mode",
+                              nh5_scalar(DType::Int64, static_cast<double>(dom.mMode)));
+    rModel.mMesh.AddFieldData("nastran:eigi", nh5_scalar(DType::Float64, dom.mEigi));
+    if (rOpts.WantsAnyData())
+        Nh5StepReader(rFile, rOpts, rModel).Read(dom.mId);
 }
 
-// ---------------------------------------------------------------------------
-// Writing
-// ---------------------------------------------------------------------------
-//
-// The twin of `nastran_h5/_write.py`: the same tables from the same rules.
+}  // namespace meshioplusplus::detail::nh5_detail
 
-namespace {
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
+// ===== end src/cpp/src/formats/nastran_h5_results.cpp =====
+// ===== begin src/cpp/src/formats/nastran_h5_write.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <initializer_list>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail::nh5_detail {
 
 [[noreturn]] void nh5w_fail(const std::string& rMessage) {
     throw WriteError("Nastran HDF5: " + rMessage);
 }
+
+namespace {
 
 /// MSC's table column sets, frozen from the fixtures (`tools/gen_nastran_h5_schema.py`): the
 /// path below `/NASTRAN` and the columns as `NAME:i8`, `f8`, `S4` or `S8`, with `[n]` for an
@@ -250960,79 +251593,10 @@ constexpr Nh5wSchemaEntry kNh5wSchema[] = {
 };
 // END GENERATED SCHEMA
 
-enum Nh5wProp {
-    kNh5wNoProp = -1,
-    kNh5wProd = 0,
-    kNh5wPshell,
-    kNh5wPsolid,
-    kNh5wPtube,
-    kNh5wPbar,
-    kNh5wPbeam,
-    kNh5wPelas,
-    kNh5wPdamp,
-    kNh5wPvisc,
-    kNh5wPshear,
-    kNh5wPcomp,
-    kNh5wNumProps
-};
-// The property cards' names, in the order of `Nh5wProp`.
-constexpr const char* kNh5wPropNames[] = {"PROD",  "PSHELL", "PSOLID", "PTUBE",  "PBAR", "PBEAM",
-                                          "PELAS", "PDAMP",  "PVISC",  "PSHEAR", "PCOMP"};
 // The order a clash between two families' property ids is reported in.
 constexpr int kNh5wUsedOrder[] = {kNh5wPshell, kNh5wPsolid, kNh5wProd,  kNh5wPtube,
                                   kNh5wPbar,   kNh5wPbeam,  kNh5wPelas, kNh5wPdamp,
                                   kNh5wPvisc,  kNh5wPshear, kNh5wPcomp};
-
-constexpr int kNh5wHexa20[20] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
-                                 10, 11, 16, 17, 18, 19, 12, 13, 14, 15};
-constexpr int kNh5wPenta15[15] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11};
-
-struct Nh5wCard {
-    const char* mName;
-    std::int64_t mCode;   // the card's type number: `nastran:card`
-    std::size_t mLinear;  // nodes of the linear card
-    std::size_t mWidth;   // columns of G
-    const int* mPerm;     // quadratic cell -> Nastran's order
-    Nh5wProp mProp;
-    const char* mFamily;  // result tables' name; null: no results
-    bool mHasPid;
-};
-
-// In card-name order.
-constexpr Nh5wCard kNh5wCards[] = {
-    {"CBAR", 24, 2, 2, nullptr, kNh5wPbar, "BARS", true},
-    {"CBEAM", 54, 2, 2, nullptr, kNh5wPbeam, "BEAM", true},
-    {"CDAMP1", 2, 2, 2, nullptr, kNh5wPdamp, nullptr, true},
-    {"CDAMP2", 3, 2, 2, nullptr, kNh5wNoProp, nullptr, false},
-    {"CELAS1", 6, 2, 2, nullptr, kNh5wPelas, "ELAS1", true},
-    {"CELAS2", 7, 2, 2, nullptr, kNh5wNoProp, "ELAS2", false},
-    {"CHEXA", 73, 8, 20, kNh5wHexa20, kNh5wPsolid, "HEXA", true},
-    {"CONM2", 15, 1, 1, nullptr, kNh5wNoProp, nullptr, false},
-    {"CONROD", 16, 2, 2, nullptr, kNh5wNoProp, "CONROD", false},
-    {"CPENTA", 41, 6, 15, kNh5wPenta15, kNh5wPsolid, "PENTA", true},
-    {"CPYRAM", 172, 5, 13, nullptr, kNh5wPsolid, "PYRAM", true},
-    {"CQUAD", 91, 4, 9, nullptr, kNh5wPshell, "QUADR", true},
-    {"CQUAD4", 51, 4, 4, nullptr, kNh5wPshell, "QUAD4", true},
-    {"CQUAD8", 47, 4, 8, nullptr, kNh5wPshell, "QUAD8", true},
-    {"CROD", 30, 2, 2, nullptr, kNh5wProd, "ROD", true},
-    {"CSHEAR", 31, 4, 4, nullptr, kNh5wPshear, "SHEAR", true},
-    {"CTETRA", 55, 4, 10, nullptr, kNh5wPsolid, "TETRA", true},
-    {"CTRIA3", 59, 3, 3, nullptr, kNh5wPshell, "TRIA3", true},
-    {"CTRIA6", 48, 3, 6, nullptr, kNh5wPshell, "TRIA6", true},
-    {"CTUBE", 37, 2, 2, nullptr, kNh5wPtube, "TUBE", true},
-    {"CVISC", 39, 2, 2, nullptr, kNh5wPvisc, nullptr, true},
-    {"PLOTEL", 52, 2, 2, nullptr, kNh5wNoProp, nullptr, false},
-};
-constexpr std::size_t kNh5wNumCards = sizeof(kNh5wCards) / sizeof(kNh5wCards[0]);
-
-/// The columns of a row's card fields: a CBAR's X1..X3, G0, PA, PB and W1A..W3B (12), a CELAS2's
-/// K, GE and S, a CDAMP2's B (the card's first columns).
-constexpr std::size_t kNh5wBarWidth = 12;
-
-using Nh5wBlock = detail::NastranWriteBlock;
-using Nh5wRow = detail::NastranWriteRow;
-
-using Nh5wValues = detail::NastranValues;
 
 Nh5wValues nh5w_property_values(const Mesh& rMesh) {
     return detail::nastran_property_values(rMesh, nh5_value_cards(), "Nastran HDF5");
@@ -251043,7 +251607,7 @@ Nh5wValues nh5w_pcomp_values(const Mesh& rMesh) {
     Nh5wValues out;
     for (const std::string& name : rMesh.FieldDataNames()) {
         static const std::string prefix = "nastran:PCOMP_";
-        if (name.rfind(prefix, 0) != 0)
+        if (!name.starts_with(prefix))
             continue;
         const std::size_t colon = name.find(':', prefix.size());
         if (colon == std::string::npos)
@@ -251066,258 +251630,204 @@ Nh5wValues nh5w_pcomp_values(const Mesh& rMesh) {
     return out;
 }
 
-using Nh5wArrays = detail::NastranArrays;
+}  // namespace
 
-/// The mesh as the file holds it: GRIDs, element cards and properties.
-class Nh5wModel {
-public:
-    explicit Nh5wModel(const Mesh& rMesh) {
-        mSignature = detail::nastran_signature(rMesh);
-        mValues = nh5w_property_values(rMesh);
-        for (auto& [key, members] : nh5w_pcomp_values(rMesh))
-            mValues[key].insert(members.begin(), members.end());
-        mPlies = detail::nastran_plies(rMesh, "Nastran HDF5");
-        mBeams = detail::nastran_named_arrays(rMesh, "PBEAM");
-        // MAT5, MAT8 and MAT9 values have no table here: their ids are MAT1s.
-        for (const std::string& name : rMesh.FieldDataNames())
-            for (const char* card : {"MAT5", "MAT8", "MAT9"}) {
-                const std::string prefix = std::string("nastran:") + card + "_";
-                if (name.rfind(prefix, 0) != 0)
-                    continue;
-                const std::size_t colon = name.find(':', prefix.size());
-                if (colon == std::string::npos)
-                    continue;
-                const std::string digits = name.substr(prefix.size(), colon - prefix.size());
-                if (!digits.empty() && digits.size() <= 15 &&
-                    digits.find_first_not_of("0123456789") == std::string::npos)
-                    mOtherMaterials.emplace(std::make_pair(std::string(card), std::stoll(digits)));
-            }
-        mNpoints = rMesh.NumPoints();
-        mNodeIds = detail::nastran_node_ids(rMesh, mNpoints, "Nastran HDF5");
-        {
-            const NDArray& pts = rMesh.Points();
-            const std::size_t dim = rMesh.PointDim();
-            const detail::DoubleView view(pts);
-            mPoints.assign(mNpoints * 3, 0.0);
-            for (std::size_t i = 0; i < mNpoints; ++i)
-                for (std::size_t k = 0; k < 3 && k < dim; ++k)
-                    mPoints[3 * i + k] = view.Data()[i * dim + k];
-        }
-        const std::set<std::int64_t> ptube = detail::nastran_region_pids(rMesh, "PTUBE");
-        const bool have_card = rMesh.HasCellData("nastran:card");
-        std::int64_t sequential = 1;
-        for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
-            const auto cb = rMesh.Cells(b);
-            const detail::NastranTypeSpec* spec = detail::nastran_type_spec(cb.Type());
-            if (spec == nullptr) {
-                if (cb.NumCells() > 0)
-                    mSkipped.insert(cb.Type());
+Nh5wModel::Nh5wModel(const Mesh& rMesh) {
+    mSignature = detail::nastran_signature(rMesh);
+    mValues = nh5w_property_values(rMesh);
+    for (auto& [key, members] : nh5w_pcomp_values(rMesh))
+        mValues[key].insert(members.begin(), members.end());
+    mPlies = detail::nastran_plies(rMesh, "Nastran HDF5");
+    mBeams = detail::nastran_named_arrays(rMesh, "PBEAM");
+    // MAT5, MAT8 and MAT9 values have no table here: their ids are MAT1s.
+    for (const std::string& name : rMesh.FieldDataNames())
+        for (const char* card : {"MAT5", "MAT8", "MAT9"}) {
+            const std::string prefix = std::string("nastran:") + card + "_";
+            if (!name.starts_with(prefix))
                 continue;
-            }
-            Nh5wBlock blk;
-            detail::nastran_fill_block(rMesh, b, *spec, mNpoints, sequential, "Nastran HDF5", blk);
-            std::vector<std::int64_t> codes;
-            if (have_card) {
-                const NDArray& a = rMesh.CellData("nastran:card", b);
-                if (a.Size() != blk.mCount)
-                    nh5w_fail("'nastran:card' must have one value per cell");
-                const detail::Int64View view(a);
-                codes.assign(view.Data(), view.Data() + blk.mCount);
-            }
-            const bool line_or_vertex = cb.Type() == "line" || cb.Type() == "vertex";
-            std::vector<bool> keep(blk.mCount, true);
-            blk.mCards.assign(blk.mCount, kNh5wNumCards);
-            for (std::size_t i = 0; i < blk.mCount; ++i) {
-                if (have_card && line_or_vertex) {
-                    // Cards with no table here come back too (CBUSH, CGAP, CMASS1, CMASS2,
-                    // CONM1); `nh5w_card_index` tells them apart.
-                    const char* name = detail::nastran_line_card(codes[i]);
-                    if (name == nullptr) {
-                        keep[i] = false;
-                        mUnwritten.insert(detail::nastran_card_name(codes[i]));
-                    } else if (!detail::nastran_block_holds(cb.Type(), name)) {
-                        nh5w_fail("a '" + cb.Type() + "' block cannot hold " + name + " cards");
-                    } else if (detail::nastran_card_index(kNh5wCards, name) == kNh5wNumCards) {
-                        keep[i] = false;  // a card with no table here
-                        mUnwritten.insert(name);
-                    } else {
-                        blk.mCards[i] = detail::nastran_card_index(kNh5wCards, name);
-                    }
-                } else if (have_card && codes[i] == 31) {
-                    // A quad is a CSHEAR; no other cell type holds one.
-                    if (cb.Type() == "quad") {
-                        blk.mCards[i] = detail::nastran_card_index(kNh5wCards, "CSHEAR");
-                    } else {
-                        keep[i] = false;
-                        mUnwritten.insert("CSHEAR");
-                    }
-                } else if (spec->mCard != nullptr) {
-                    blk.mCards[i] = detail::nastran_card_index(kNh5wCards, spec->mCard);
+            const std::size_t colon = name.find(':', prefix.size());
+            if (colon == std::string::npos)
+                continue;
+            const std::string digits = name.substr(prefix.size(), colon - prefix.size());
+            if (!digits.empty() && digits.size() <= 15 &&
+                digits.find_first_not_of("0123456789") == std::string::npos)
+                mOtherMaterials.emplace(card, std::stoll(digits));
+        }
+    mNpoints = rMesh.NumPoints();
+    mNodeIds = detail::nastran_node_ids(rMesh, mNpoints, "Nastran HDF5");
+    {
+        const NDArray& pts = rMesh.Points();
+        const std::size_t dim = rMesh.PointDim();
+        const detail::DoubleView view(pts);
+        mPoints.assign(mNpoints * 3, 0.0);
+        for (std::size_t i = 0; i < mNpoints; ++i)
+            for (std::size_t k = 0; k < 3 && k < dim; ++k)
+                mPoints[3 * i + k] = view.Data()[i * dim + k];
+    }
+    const std::set<std::int64_t> ptube = detail::nastran_region_pids(rMesh, "PTUBE");
+    const bool have_card = rMesh.HasCellData("nastran:card");
+    std::int64_t sequential = 1;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        const detail::NastranTypeSpec* spec = detail::nastran_type_spec(cb.Type());
+        if (spec == nullptr) {
+            if (cb.NumCells() > 0)
+                mSkipped.insert(cb.Type());
+            continue;
+        }
+        Nh5wBlock blk;
+        detail::nastran_fill_block(rMesh, b, *spec, mNpoints, sequential, "Nastran HDF5", blk);
+        std::vector<std::int64_t> codes;
+        if (have_card) {
+            const NDArray& a = rMesh.CellData("nastran:card", b);
+            if (a.Size() != blk.mCount)
+                nh5w_fail("'nastran:card' must have one value per cell");
+            const detail::Int64View view(a);
+            codes.assign(view.Data(), view.Data() + blk.mCount);
+        }
+        const bool line_or_vertex = cb.Type() == "line" || cb.Type() == "vertex";
+        std::vector<bool> keep(blk.mCount, true);
+        blk.mCards.assign(blk.mCount, kNh5wNumCards);
+        for (std::size_t i = 0; i < blk.mCount; ++i) {
+            if (have_card && line_or_vertex) {
+                // Cards with no table here come back too (CBUSH, CGAP, CMASS1, CMASS2,
+                // CONM1); `nh5w_card_index` tells them apart.
+                const char* name = detail::nastran_line_card(codes[i]);
+                if (name == nullptr) {
+                    keep[i] = false;
+                    mUnwritten.insert(detail::nastran_card_name(codes[i]));
+                } else if (!detail::nastran_block_holds(cb.Type(), name)) {
+                    nh5w_fail("a '" + cb.Type() + "' block cannot hold " + name + " cards");
+                } else if (detail::nastran_card_index(kNh5wCards, name) == kNh5wNumCards) {
+                    keep[i] = false;  // a card with no table here
+                    mUnwritten.insert(name);
                 } else {
-                    const std::int64_t pid = blk.mPids[i];
-                    blk.mCards[i] =
-                        detail::nastran_card_index(kNh5wCards, pid <= 0                ? "CONROD"
-                                                               : ptube.count(pid) != 0 ? "CTUBE"
-                                                                                       : "CROD");
+                    blk.mCards[i] = detail::nastran_card_index(kNh5wCards, name);
                 }
-            }
-            const std::size_t cbar = detail::nastran_card_index(kNh5wCards, "CBAR");
-            const std::size_t cbeam = detail::nastran_card_index(kNh5wCards, "CBEAM");
-            const std::size_t celas2 = detail::nastran_card_index(kNh5wCards, "CELAS2");
-            const std::size_t cdamp2 = detail::nastran_card_index(kNh5wCards, "CDAMP2");
-            for (std::size_t i = 0; i < blk.mCount; ++i)
-                if (keep[i] && blk.mCards[i] == cbar && !rMesh.HasCellData("nastran:x") &&
-                    !rMesh.HasCellData("nastran:g0"))
-                    nh5w_fail("a CBAR needs its orientation: nastran:x, or nastran:g0 for a G0");
-            for (std::size_t i = 0; i < blk.mCount; ++i) {
-                if (keep[i] && blk.mCards[i] == celas2 && !rMesh.HasCellData("nastran:k"))
-                    nh5w_fail("a CELAS2 needs its value: nastran:k");
-                if (keep[i] && blk.mCards[i] == cdamp2 && !rMesh.HasCellData("nastran:b"))
-                    nh5w_fail("a CDAMP2 needs its value: nastran:b");
-            }
-            for (std::size_t i = 0; i < blk.mCount; ++i)
-                if (keep[i] && blk.mCards[i] == cbeam && !rMesh.HasCellData("nastran:x") &&
-                    !rMesh.HasCellData("nastran:g0"))
-                    nh5w_fail("a CBEAM needs its orientation: nastran:x, or nastran:g0 for a G0");
-            std::size_t kept = 0;
-            for (const bool k : keep)
-                kept += k ? 1 : 0;
-            if (kept == 0)
-                continue;
-            // A spring's or damper's components (mComps).
-            detail::nastran_read_components(rMesh, b, "Nastran HDF5", blk);
-            // The card fields of each row, from the cell data of its own card only.
-            blk.mBar.assign(blk.mCount * kNh5wBarWidth, 0.0);
-            const auto read_field = [&](const char* pName, std::initializer_list<std::size_t> Cards,
-                                        std::size_t Lo, std::size_t Width) {
-                detail::nastran_read_field(rMesh, b, pName, Cards, Lo, Width, kNh5wBarWidth,
-                                           "Nastran HDF5", blk);
-            };
-            read_field("nastran:x", {cbar, cbeam}, 0, 3);
-            read_field("nastran:g0", {cbar, cbeam}, 3, 1);
-            read_field("nastran:pin", {cbar, cbeam}, 4, 2);
-            read_field("nastran:w", {cbar, cbeam}, 6, 6);
-            read_field("nastran:k", {celas2}, 0, 1);
-            read_field("nastran:ge", {celas2}, 1, 1);
-            read_field("nastran:s", {celas2}, 2, 1);
-            read_field("nastran:b", {cdamp2}, 0, 1);
-            if (kept < blk.mCount)
-                detail::nastran_compact_block(keep, kept, kNh5wBarWidth, blk);
-            mBlocks.push_back(std::move(blk));
-        }
-        for (const Nh5wBlock& blk : mBlocks)
-            for (const std::int64_t e : blk.mEids)
-                if (e <= 0)
-                    nh5w_fail("element ids must be positive");
-        {
-            // A card's table is keyed by element id; two cards may share one.
-            std::vector<std::pair<std::size_t, std::int64_t>> keyed;
-            for (const Nh5wBlock& blk : mBlocks)
-                for (std::size_t r = 0; r < blk.mCount; ++r)
-                    keyed.emplace_back(blk.mCards[r], blk.mEids[r]);
-            std::sort(keyed.begin(), keyed.end());
-            if (std::adjacent_find(keyed.begin(), keyed.end()) != keyed.end())
-                nh5w_fail("element ids are not unique");
-        }
-        mRows = detail::nastran_rows_by_card(mBlocks, kNh5wNumCards);
-        for (const Nh5wBlock& blk : mBlocks)
-            for (std::size_t r = 0; r < blk.mCount; ++r) {
-                const Nh5wProp prop = kNh5wCards[blk.mCards[r]].mProp;
-                if (prop != kNh5wNoProp)
-                    mProps[prop].insert(blk.mPids[r]);
-            }
-        // A shell whose property has plies is a PCOMP, not a PSHELL.
-        for (auto it = mProps[kNh5wPshell].begin(); it != mProps[kNh5wPshell].end();) {
-            if (mPlies.count(*it) != 0) {
-                mProps[kNh5wPcomp].insert(*it);
-                it = mProps[kNh5wPshell].erase(it);
+            } else if (have_card && codes[i] == 31) {
+                // A quad is a CSHEAR; no other cell type holds one.
+                if (cb.Type() == "quad") {
+                    blk.mCards[i] = detail::nastran_card_index(kNh5wCards, "CSHEAR");
+                } else {
+                    keep[i] = false;
+                    mUnwritten.insert("CSHEAR");
+                }
+            } else if (spec->mCard != nullptr) {
+                blk.mCards[i] = detail::nastran_card_index(kNh5wCards, spec->mCard);
             } else {
-                ++it;
+                const std::int64_t pid = blk.mPids[i];
+                blk.mCards[i] =
+                    detail::nastran_card_index(kNh5wCards, pid <= 0                ? "CONROD"
+                                                           : ptube.count(pid) != 0 ? "CTUBE"
+                                                                                   : "CROD");
             }
         }
-        std::map<std::int64_t, int> used;
-        for (const int prop : kNh5wUsedOrder)
-            for (const std::int64_t p : mProps[prop]) {
-                const auto it = used.find(p);
-                if (it != used.end())
-                    nh5w_fail("property id " + std::to_string(p) + " is used by " +
-                              kNh5wPropNames[it->second] + " and " + kNh5wPropNames[prop] +
-                              " elements: shells, solids and rods need ids of their own");
-                used[p] = prop;
-            }
-        for (const auto& [pid, prop] : used)
-            if (pid <= 0)
-                nh5w_fail("property ids must be positive");
-        MaterialCards();  // refuses a material id given as two cards
-    }
-
-    const detail::NastranSignature& Signature() const { return mSignature; }
-    std::size_t NumPoints() const { return mNpoints; }
-    const std::vector<double>& Points() const { return mPoints; }
-    const std::vector<std::int64_t>& NodeIds() const { return mNodeIds; }
-    const Nh5wValues& Values() const { return mValues; }
-    const detail::NastranPlies& Plies() const { return mPlies; }
-    const Nh5wArrays& Beams() const { return mBeams; }
-    const std::vector<Nh5wBlock>& Blocks() const { return mBlocks; }
-    const std::vector<Nh5wRow>& Rows(std::size_t Card) const { return mRows[Card]; }
-    const std::set<std::int64_t>& Props(int Prop) const { return mProps[Prop]; }
-    const std::set<std::string>& Skipped() const { return mSkipped; }
-    const std::set<std::string>& Unwritten() const { return mUnwritten; }
-
-    /// The card of each material id the field data gives (`nastran:MAT1_<id>:*`, `MAT2` or
-    /// `MAT4`); an id given as two cards is an error. An id with none is a MAT1.
-    std::map<std::int64_t, std::string> MaterialCards() const {
-        std::set<std::pair<std::string, std::int64_t>> given = mOtherMaterials;
-        for (const auto& [key, members] : mValues)
-            if (key.first == "MAT1" || key.first == "MAT2" || key.first == "MAT4")
-                given.insert(key);
-        std::map<std::int64_t, std::string> cards;
-        for (const auto& [card, ident] : given) {
-            const auto [it, added] = cards.emplace(ident, card);
-            if (!added)
-                nh5w_fail("material id " + std::to_string(ident) + " is given as both " +
-                          it->second + " and " + card + " field data");
+        const std::size_t cbar = detail::nastran_card_index(kNh5wCards, "CBAR");
+        const std::size_t cbeam = detail::nastran_card_index(kNh5wCards, "CBEAM");
+        const std::size_t celas2 = detail::nastran_card_index(kNh5wCards, "CELAS2");
+        const std::size_t cdamp2 = detail::nastran_card_index(kNh5wCards, "CDAMP2");
+        for (std::size_t i = 0; i < blk.mCount; ++i)
+            if (keep[i] && blk.mCards[i] == cbar && !rMesh.HasCellData("nastran:x") &&
+                !rMesh.HasCellData("nastran:g0"))
+                nh5w_fail("a CBAR needs its orientation: nastran:x, or nastran:g0 for a G0");
+        for (std::size_t i = 0; i < blk.mCount; ++i) {
+            if (keep[i] && blk.mCards[i] == celas2 && !rMesh.HasCellData("nastran:k"))
+                nh5w_fail("a CELAS2 needs its value: nastran:k");
+            if (keep[i] && blk.mCards[i] == cdamp2 && !rMesh.HasCellData("nastran:b"))
+                nh5w_fail("a CDAMP2 needs its value: nastran:b");
         }
-        return cards;
+        for (std::size_t i = 0; i < blk.mCount; ++i)
+            if (keep[i] && blk.mCards[i] == cbeam && !rMesh.HasCellData("nastran:x") &&
+                !rMesh.HasCellData("nastran:g0"))
+                nh5w_fail("a CBEAM needs its orientation: nastran:x, or nastran:g0 for a G0");
+        std::size_t kept = 0;
+        for (const bool k : keep)
+            kept += k ? 1 : 0;
+        if (kept == 0)
+            continue;
+        // A spring's or damper's components (mComps).
+        detail::nastran_read_components(rMesh, b, "Nastran HDF5", blk);
+        // The card fields of each row, from the cell data of its own card only.
+        blk.mBar.assign(blk.mCount * kNh5wBarWidth, 0.0);
+        const auto read_field = [&](const char* pName, std::initializer_list<std::size_t> Cards,
+                                    std::size_t Lo, std::size_t Width) {
+            detail::nastran_read_field(rMesh, b, pName, Cards, Lo, Width, kNh5wBarWidth,
+                                       "Nastran HDF5", blk);
+        };
+        read_field("nastran:x", {cbar, cbeam}, 0, 3);
+        read_field("nastran:g0", {cbar, cbeam}, 3, 1);
+        read_field("nastran:pin", {cbar, cbeam}, 4, 2);
+        read_field("nastran:w", {cbar, cbeam}, 6, 6);
+        read_field("nastran:k", {celas2}, 0, 1);
+        read_field("nastran:ge", {celas2}, 1, 1);
+        read_field("nastran:s", {celas2}, 2, 1);
+        read_field("nastran:b", {cdamp2}, 0, 1);
+        if (kept < blk.mCount)
+            detail::nastran_compact_block(keep, kept, kNh5wBarWidth, blk);
+        mBlocks.push_back(std::move(blk));
     }
-
-private:
-    detail::NastranSignature mSignature;
-    std::size_t mNpoints = 0;
-    std::vector<double> mPoints;
-    std::vector<std::int64_t> mNodeIds;
-    Nh5wValues mValues;
-    detail::NastranPlies mPlies;
-    Nh5wArrays mBeams;
-    std::vector<Nh5wBlock> mBlocks;
-    std::vector<std::vector<Nh5wRow>> mRows;
-    std::set<std::int64_t> mProps[kNh5wNumProps];
-    std::set<std::string> mSkipped;
-    std::set<std::string> mUnwritten;  // element cards the file has no table for
-    std::set<std::pair<std::string, std::int64_t>> mOtherMaterials;
-};
-
-// -- steps ---------------------------------------------------------------------------
-
-using Nh5wMembers = std::vector<std::pair<std::string, std::vector<double>>>;
-
-/// A column of an HDF5 table: int64 or float64 values, or a 4-byte string per row, with
-/// `mArity` entries per row.
-struct Nh5wColumn {
-    std::string mName;
-    bool mFloat = false;
-    bool mString = false;  // a fixed 4-byte string per row (mS holds the bytes)
-    std::size_t mArity = 1;
-    std::vector<std::int64_t> mI;
-    std::vector<double> mF;
-    std::string mS;
-    std::size_t Rows() const {
-        return (mString ? mS.size() / 4 : mFloat ? mF.size() : mI.size()) / mArity;
+    for (const Nh5wBlock& blk : mBlocks)
+        for (const std::int64_t e : blk.mEids)
+            if (e <= 0)
+                nh5w_fail("element ids must be positive");
+    {
+        // A card's table is keyed by element id; two cards may share one.
+        std::vector<std::pair<std::size_t, std::int64_t>> keyed;
+        for (const Nh5wBlock& blk : mBlocks)
+            for (std::size_t r = 0; r < blk.mCount; ++r)
+                keyed.emplace_back(blk.mCards[r], blk.mEids[r]);
+        std::sort(keyed.begin(), keyed.end());
+        if (std::adjacent_find(keyed.begin(), keyed.end()) != keyed.end())
+            nh5w_fail("element ids are not unique");
     }
-    std::size_t Bytes() const { return mString ? 4 * mArity : 8 * mArity; }
-};
+    mRows = detail::nastran_rows_by_card(mBlocks, kNh5wNumCards);
+    for (const Nh5wBlock& blk : mBlocks)
+        for (std::size_t r = 0; r < blk.mCount; ++r) {
+            const Nh5wProp prop = kNh5wCards[blk.mCards[r]].mProp;
+            if (prop != kNh5wNoProp)
+                mProps[prop].insert(blk.mPids[r]);
+        }
+    // A shell whose property has plies is a PCOMP, not a PSHELL.
+    for (auto it = mProps[kNh5wPshell].begin(); it != mProps[kNh5wPshell].end();) {
+        if (mPlies.count(*it) != 0) {
+            mProps[kNh5wPcomp].insert(*it);
+            it = mProps[kNh5wPshell].erase(it);
+        } else {
+            ++it;
+        }
+    }
+    std::map<std::int64_t, int> used;
+    for (const int prop : kNh5wUsedOrder)
+        for (const std::int64_t p : mProps[prop]) {
+            const auto it = used.find(p);
+            if (it != used.end())
+                nh5w_fail("property id " + std::to_string(p) + " is used by " +
+                          kNh5wPropNames[it->second] + " and " + kNh5wPropNames[prop] +
+                          " elements: shells, solids and rods need ids of their own");
+            used[p] = prop;
+        }
+    for (const auto& [pid, prop] : used)
+        if (pid <= 0)
+            nh5w_fail("property ids must be positive");
+    MaterialCards();  // refuses a material id given as two cards
+}
 
-Nh5wColumn nh5w_ints(std::string Name, std::vector<std::int64_t> Values, std::size_t Arity = 1) {
+std::map<std::int64_t, std::string> Nh5wModel::MaterialCards() const {
+    std::set<std::pair<std::string, std::int64_t>> given = mOtherMaterials;
+    for (const auto& [key, members] : mValues)
+        if (key.first == "MAT1" || key.first == "MAT2" || key.first == "MAT4")
+            given.insert(key);
+    std::map<std::int64_t, std::string> cards;
+    for (const auto& [card, ident] : given) {
+        const auto [it, added] = cards.emplace(ident, card);
+        if (!added)
+            nh5w_fail("material id " + std::to_string(ident) + " is given as both " + it->second +
+                      " and " + card + " field data");
+    }
+    return cards;
+}
+
+Nh5wColumn nh5w_ints(std::string Name, std::vector<std::int64_t> Values, std::size_t Arity) {
     Nh5wColumn c;
     c.mName = std::move(Name);
     c.mArity = Arity;
@@ -251336,7 +251846,7 @@ Nh5wColumn nh5w_string4(std::string Name, const std::string& rValue, std::size_t
     return c;
 }
 
-Nh5wColumn nh5w_floats(std::string Name, std::vector<double> Values, std::size_t Arity = 1) {
+Nh5wColumn nh5w_floats(std::string Name, std::vector<double> Values, std::size_t Arity) {
     Nh5wColumn c;
     c.mName = std::move(Name);
     c.mFloat = true;
@@ -251345,22 +251855,839 @@ Nh5wColumn nh5w_floats(std::string Name, std::vector<double> Values, std::size_t
     return c;
 }
 
-/// One element result table of a step: its rows' element ids and its columns (`GRID` and
-/// `PLY` as integers, the members as floats; arity 1 or the array's length).
-struct Nh5wTable {
-    std::vector<std::int64_t> mEid;
-    std::vector<Nh5wColumn> mColumns;
+Nh5wColumn* nh5w_find(std::vector<Nh5wColumn>& rColumns, const std::string& rName) {
+    for (Nh5wColumn& c : rColumns)
+        if (c.mName == rName)
+            return &c;
+    return nullptr;
+}
+
+/// Create the group at an absolute path, with the groups above it, unless it exists.
+void nh5w_require_group(hid_t File, const std::string& rPath) {
+    if (nh5_is_group(File, rPath))
+        return;
+    h5::Hid lcpl(H5Pcreate(H5P_LINK_CREATE), H5Pclose);
+    H5Pset_create_intermediate_group(lcpl, 1);
+    h5::Hid g(H5Gcreate2(File, rPath.c_str(), lcpl, H5P_DEFAULT, H5P_DEFAULT), H5Gclose);
+    if (!g.Valid())
+        nh5w_fail("could not create the group " + rPath);
+}
+
+/// A compound dataset at an absolute path, from its columns (equal row counts).
+void nh5w_write_table(hid_t File, const std::string& rPath,
+                      const std::vector<Nh5wColumn>& rColumns) {
+    const std::size_t rows = rColumns.empty() ? 0 : rColumns.front().Rows();
+    std::size_t record = 0;
+    std::vector<std::size_t> offsets;
+    for (const Nh5wColumn& c : rColumns) {
+        if (c.Rows() != rows)
+            nh5w_fail("internal error: column " + c.mName + " of " + rPath + " has " +
+                      std::to_string(c.Rows()) + " rows, not " + std::to_string(rows));
+        offsets.push_back(record);
+        record += c.Bytes();
+    }
+    h5::Hid file_type(H5Tcreate(H5T_COMPOUND, record), H5Tclose);
+    h5::Hid mem_type(H5Tcreate(H5T_COMPOUND, record), H5Tclose);
+    std::vector<h5::Hid> keep;
+    for (std::size_t k = 0; k < rColumns.size(); ++k) {
+        const Nh5wColumn& c = rColumns[k];
+        hid_t file_member = c.mFloat ? H5T_IEEE_F64LE : H5T_STD_I64LE;
+        hid_t mem_member = c.mFloat ? H5T_NATIVE_DOUBLE : H5T_NATIVE_INT64;
+        if (c.mString) {
+            keep.emplace_back(H5Tcopy(H5T_C_S1), H5Tclose);
+            H5Tset_size(keep.back(), 4);
+            H5Tset_strpad(keep.back(), H5T_STR_NULLPAD);
+            file_member = mem_member = keep.back();
+        }
+        if (c.mArity > 1) {
+            const hsize_t dims[1] = {static_cast<hsize_t>(c.mArity)};
+            keep.emplace_back(H5Tarray_create2(file_member, 1, dims), H5Tclose);
+            file_member = keep.back();
+            keep.emplace_back(H5Tarray_create2(mem_member, 1, dims), H5Tclose);
+            mem_member = keep.back();
+        }
+        H5Tinsert(file_type, c.mName.c_str(), offsets[k], file_member);
+        H5Tinsert(mem_type, c.mName.c_str(), offsets[k], mem_member);
+    }
+    std::vector<char> buffer(record * rows);
+    for (std::size_t k = 0; k < rColumns.size(); ++k) {
+        const Nh5wColumn& c = rColumns[k];
+        for (std::size_t r = 0; r < rows; ++r)
+            std::memcpy(buffer.data() + r * record + offsets[k],
+                        c.mString  ? static_cast<const void*>(c.mS.data() + r * 4 * c.mArity)
+                        : c.mFloat ? static_cast<const void*>(c.mF.data() + r * c.mArity)
+                                   : static_cast<const void*>(c.mI.data() + r * c.mArity),
+                        c.Bytes());
+    }
+    const hsize_t dim = static_cast<hsize_t>(rows);
+    h5::Hid space(H5Screate_simple(1, &dim, nullptr), H5Sclose);
+    h5::Hid dset(
+        H5Dcreate2(File, rPath.c_str(), file_type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+        H5Dclose);
+    if (!dset.Valid())
+        nh5w_fail("could not create the table " + rPath);
+    if (rows > 0 && H5Dwrite(dset, mem_type, H5S_ALL, H5S_ALL, H5P_DEFAULT, buffer.data()) < 0)
+        nh5w_fail("could not write the table " + rPath);
+}
+
+namespace {
+
+// MSC's columns of a table: the schema the fixtures froze.
+struct Nh5wSchemaColumn {
+    std::string mName;
+    char mKind;  // 'i' int64, 'f' float64, 's' 4-byte string
+    std::size_t mArity;
 };
 
-using Nh5wKey = std::tuple<std::string, std::size_t, std::string>;  // group, card, variant
+/// The columns of the table at @p rPath (below `/NASTRAN`), or null for a table the fixtures
+/// do not hold.
+const std::vector<Nh5wSchemaColumn>* nh5w_schema(const std::string& rPath) {
+    static std::map<std::string, std::vector<Nh5wSchemaColumn>> cache = [] {
+        std::map<std::string, std::vector<Nh5wSchemaColumn>> out;
+        for (const Nh5wSchemaEntry& entry : kNh5wSchema) {
+            std::vector<Nh5wSchemaColumn> columns;
+            const std::string text = entry.mColumns;
+            std::size_t at = 0;
+            while (at < text.size()) {
+                std::size_t end = text.find(' ', at);
+                if (end == std::string::npos)
+                    end = text.size();
+                const std::string item = text.substr(at, end - at);
+                at = end + 1;
+                const std::size_t colon = item.find(':');
+                const std::string name = item.substr(0, colon);
+                std::string kind = item.substr(colon + 1);
+                std::size_t arity = 1;
+                const std::size_t bracket = kind.find('[');
+                if (bracket != std::string::npos) {
+                    arity = static_cast<std::size_t>(std::stoul(kind.substr(bracket + 1)));
+                    kind = kind.substr(0, bracket);
+                }
+                columns.push_back({name, kind[0] == 'S' ? 's' : kind == "f8" ? 'f' : 'i', arity});
+            }
+            out[entry.mPath] = std::move(columns);
+        }
+        return out;
+    }();
+    const auto it = cache.find(rPath);
+    return it == cache.end() ? nullptr : &it->second;
+}
 
-struct Nh5wStep {
-    std::int64_t mDomain = 1, mSubcase = 1, mStep = 0, mAnalysis = 1, mMode = 1;
-    double mTime = 0.0, mEigi = 0.0;
-    std::map<std::string, Nh5wMembers> mNodal;  // table -> members
-    std::map<Nh5wKey, Nh5wTable> mElemental;
-    std::string mSignature;  // the tables and their members, in a canonical text
+/// Column @p rSrc as MSC's column of kind @p Kind and @p Arity for @p Rows rows: the first
+/// entries of a wider column, zeros after a narrower one.
+Nh5wColumn nh5w_fit(const Nh5wColumn& rSrc, const std::string& rName, char Kind, std::size_t Arity,
+                    std::size_t Rows) {
+    if (Kind == 's') {
+        Nh5wColumn c = rSrc;
+        c.mName = rName;
+        return c;
+    }
+    Nh5wColumn out;
+    out.mName = rName;
+    out.mFloat = Kind == 'f';
+    out.mArity = Arity;
+    const std::size_t wide = Rows == 0 ? 1 : std::max<std::size_t>(rSrc.mArity, 1);
+    const auto value = [&](std::size_t R, std::size_t K) -> double {
+        const std::size_t at = R * wide + K;
+        return rSrc.mFloat ? rSrc.mF[at] : static_cast<double>(rSrc.mI[at]);
+    };
+    const auto ivalue = [&](std::size_t R, std::size_t K) -> std::int64_t {
+        const std::size_t at = R * wide + K;
+        return rSrc.mFloat ? static_cast<std::int64_t>(rSrc.mF[at]) : rSrc.mI[at];
+    };
+    for (std::size_t r = 0; r < Rows; ++r)
+        for (std::size_t k = 0; k < Arity; ++k) {
+            const bool have = k < wide;
+            if (out.mFloat)
+                out.mF.push_back(have ? value(r, k) : 0.0);
+            else
+                out.mI.push_back(have ? ivalue(r, k) : 0);
+        }
+    return out;
+}
+
+}  // namespace
+
+/// The columns of the table at @p rPath: MSC's columns in MSC's order, each from @p Provided
+/// or its default (zeros, 'CEN/' for a shell's TERM, 'GRID' for a solid's CTYPE, its corner
+/// count for NODEF), then any provided column MSC's table lacks, before `DOMAIN_ID`. A table the
+/// fixtures do not hold is its provided columns.
+std::vector<Nh5wColumn> nh5w_fill(const std::string& rPath, std::vector<Nh5wColumn> Provided,
+                                  std::size_t Rows) {
+    const std::vector<Nh5wSchemaColumn>* spec = nh5w_schema(rPath);
+    if (spec == nullptr)
+        return Provided;
+    std::size_t grid_arity = 0;
+    for (const Nh5wSchemaColumn& c : *spec)
+        if (c.mName == "GRID")
+            grid_arity = c.mArity;
+    std::vector<Nh5wColumn> out;
+    std::set<std::string> names;
+    for (const Nh5wSchemaColumn& c : *spec) {
+        names.insert(c.mName);
+        Nh5wColumn* given = nh5w_find(Provided, c.mName);
+        if (given != nullptr) {
+            out.push_back(nh5w_fit(*given, c.mName, c.mKind, c.mArity, Rows));
+            continue;
+        }
+        if (c.mName == "TERM") {
+            out.push_back(nh5w_string4("TERM", "CEN/", Rows));
+        } else if (c.mName == "CTYPE") {
+            out.push_back(nh5w_string4("CTYPE", "GRID", Rows));
+        } else if (c.mKind == 's') {
+            out.push_back(nh5w_string4(c.mName, "", Rows));
+        } else if (c.mName == "NODEF") {
+            out.push_back(nh5w_ints("NODEF", std::vector<std::int64_t>(
+                                                 Rows, static_cast<std::int64_t>(
+                                                           grid_arity > 0 ? grid_arity - 1 : 0))));
+        } else if (c.mName == "DOMAIN_ID") {
+            out.push_back(nh5w_ints("DOMAIN_ID", std::vector<std::int64_t>(Rows, 1)));
+        } else if (c.mKind == 'f') {
+            out.push_back(
+                nh5w_floats(c.mName, std::vector<double>(Rows * c.mArity, 0.0), c.mArity));
+        } else {
+            out.push_back(
+                nh5w_ints(c.mName, std::vector<std::int64_t>(Rows * c.mArity, 0), c.mArity));
+        }
+    }
+    std::vector<Nh5wColumn> extras;
+    for (Nh5wColumn& c : Provided)
+        if (names.count(c.mName) == 0)
+            extras.push_back(std::move(c));
+    if (!extras.empty()) {
+        Nh5wColumn last;
+        const bool has_last = !out.empty() && out.back().mName == "DOMAIN_ID";
+        if (has_last) {
+            last = std::move(out.back());
+            out.pop_back();
+        }
+        for (Nh5wColumn& c : extras)
+            out.push_back(std::move(c));
+        if (has_last)
+            out.push_back(std::move(last));
+    }
+    return out;
+}
+
+namespace {
+
+// Columns the MSC tables carry beyond the ones the reader uses, and the value this writer
+// gives them: kind 'i' (int64), 'f' (float64) or 's' (a 4-byte string, `mText`), `mArity`
+// values per row.
+struct Nh5wSpecCol {
+    const char* mName;
+    char mKind;
+    std::size_t mArity;
+    double mValue;
+    const char* mText;
 };
+
+/// Set row `Row` of the columns named in `rValues` (a float or an integer column).
+void nh5w_set_values(std::vector<Nh5wColumn>& rColumns, std::size_t Row,
+                     const std::map<std::string, double>& rValues) {
+    for (Nh5wColumn& c : rColumns) {
+        const auto it = rValues.find(c.mName);
+        if (it == rValues.end() || c.mString || c.mArity != 1)
+            continue;
+        if (c.mFloat)
+            c.mF[Row] = it->second;
+        else
+            c.mI[Row] = static_cast<std::int64_t>(it->second);
+    }
+}
+
+std::vector<Nh5wColumn> nh5w_filled(std::size_t Rows, const std::vector<Nh5wSpecCol>& rSpec) {
+    std::vector<Nh5wColumn> out;
+    for (const Nh5wSpecCol& c : rSpec) {
+        if (c.mKind == 's')
+            out.push_back(nh5w_string4(c.mName, c.mText, Rows));
+        else if (c.mKind == 'f')
+            out.push_back(
+                nh5w_floats(c.mName, std::vector<double>(Rows * c.mArity, c.mValue), c.mArity));
+        else
+            out.push_back(nh5w_ints(
+                c.mName,
+                std::vector<std::int64_t>(Rows * c.mArity, static_cast<std::int64_t>(c.mValue)),
+                c.mArity));
+    }
+    return out;
+}
+
+const std::vector<Nh5wSpecCol>& nh5w_element_extra(std::string_view Card) {
+    static const std::vector<Nh5wSpecCol> none;
+    static const std::vector<Nh5wSpecCol> quad4 = {{"THETA", 'f', 1, 0.0, ""},
+                                                   {"ZOFFS", 'f', 1, 0.0, ""},
+                                                   {"TFLAG", 'i', 1, 0, ""},
+                                                   {"T", 'f', 4, 0.0, ""},
+                                                   {"MCID", 'i', 1, -1, ""}};
+    static const std::vector<Nh5wSpecCol> quad8 = {{"T", 'f', 4, 0.0, ""},
+                                                   {"THETA", 'f', 1, 0.0, ""},
+                                                   {"ZOFFS", 'f', 1, 0.0, ""},
+                                                   {"TFLAG", 'i', 1, 0, ""},
+                                                   {"MCID", 'i', 1, -1, ""}};
+    static const std::vector<Nh5wSpecCol> tria3 = {{"THETA", 'f', 1, 0.0, ""},
+                                                   {"ZOFFS", 'f', 1, 0.0, ""},
+                                                   {"TFLAG", 'i', 1, 0, ""},
+                                                   {"T", 'f', 3, 0.0, ""},
+                                                   {"MCID", 'i', 1, -1, ""}};
+    static const std::vector<Nh5wSpecCol> tria6 = {{"THETA", 'f', 1, 0.0, ""},
+                                                   {"ZOFFS", 'f', 1, 0.0, ""},
+                                                   {"T", 'f', 3, 0.0, ""},
+                                                   {"TFLAG", 'i', 1, 0, ""},
+                                                   {"MCID", 'i', 1, -1, ""}};
+    if (Card == "CQUAD" || Card == "CQUAD4")
+        return quad4;
+    if (Card == "CQUAD8")
+        return quad8;
+    if (Card == "CTRIA3")
+        return tria3;
+    if (Card == "CTRIA6")
+        return tria6;
+    return none;
+}
+
+const std::vector<Nh5wSpecCol>& nh5w_property_columns(int Prop) {
+    static const std::vector<Nh5wSpecCol> prod = {{"MID", 'i', 1, 1, ""},
+                                                  {"A", 'f', 1, 1.0, ""},
+                                                  {"J", 'f', 1, 0.0, ""},
+                                                  {"C", 'f', 1, 0.0, ""},
+                                                  {"NSM", 'f', 1, 0.0, ""}};
+    static const std::vector<Nh5wSpecCol> pshell = {
+        {"MID1", 'i', 1, 1, ""},  {"T", 'f', 1, 1.0, ""},   {"MID2", 'i', 1, -1, ""},
+        {"BK", 'f', 1, 1.0, ""},  {"MID3", 'i', 1, -1, ""}, {"TS", 'f', 1, 5.0 / 6.0, ""},
+        {"NSM", 'f', 1, 0.0, ""}, {"Z1", 'f', 1, -0.5, ""}, {"Z2", 'f', 1, 0.5, ""},
+        {"MID4", 'i', 1, -1, ""}};
+    static const std::vector<Nh5wSpecCol> psolid = {
+        {"MID", 'i', 1, 1, ""},    {"CORDM", 'i', 1, 0, ""}, {"IN", 'i', 1, 0, ""},
+        {"STRESS", 'i', 1, 0, ""}, {"ISOP", 'i', 1, 0, ""},  {"FCTN", 's', 1, 0, "SMEC"}};
+    static const std::vector<Nh5wSpecCol> ptube = {{"MID", 'i', 1, 1, ""},
+                                                   {"OD", 'f', 1, 1.0, ""},
+                                                   {"T", 'f', 1, 0.0, ""},
+                                                   {"NSM", 'f', 1, 0.0, ""}};
+    switch (Prop) {
+        case kNh5wProd:
+            return prod;
+        case kNh5wPshell:
+            return pshell;
+        case kNh5wPsolid:
+            return psolid;
+        default:
+            return ptube;
+    }
+}
+
+/// The 11 slots of a PBEAM station.
+std::size_t nh5w_pbeam_slot(std::size_t I, std::size_t N) {
+    return I == 0 ? std::size_t{0} : I == N - 1 ? std::size_t{10} : I;
+}
+
+/// A PBEAM's station arrays as `(11, 16)` rows of SO, XXB, A, I1, I2, I12, J, NSM and the outline
+/// points C, D, E, F (the columns C1...F2), from the id's field data; an id with none gets one
+/// segment of constant section, with A, I1, I2 and J of 1.
+struct Nh5wPbeam {
+    std::int64_t mMid = 1, mNseg = 1, mCcf = 1;
+    std::vector<double> mSlots;  // 11 x 16
+};
+
+Nh5wPbeam nh5w_pbeam(std::int64_t Pid, const Nh5wArrays& rArrays) {
+    static const std::map<std::string, std::vector<double>> none;
+    const auto beam = rArrays.find(Pid);
+    const auto& given = beam == rArrays.end() ? none : beam->second;
+    const auto scalar = [&](const char* pName, double Default) {
+        const auto it = given.find(pName);
+        return it == given.end() || it->second.empty() ? Default : it->second[0];
+    };
+    Nh5wPbeam out;
+    out.mMid = static_cast<std::int64_t>(scalar("MID", 1));
+    out.mNseg = static_cast<std::int64_t>(scalar("NSEG", 1));
+    out.mCcf = static_cast<std::int64_t>(scalar("CCF", 1));
+    if (out.mNseg < 1 || out.mNseg > 10)
+        nh5w_fail("PBEAM " + std::to_string(Pid) + " has " + std::to_string(out.mNseg) +
+                  " segments; a PBEAM holds 1 to 10");
+    const auto n = static_cast<std::size_t>(out.mNseg) + 1;
+    static const char* const station_names[] = {"SO", "XXB", "A", "I1", "I2", "I12", "J", "NSM"};
+    static const char* const point_names[] = {"C1", "C2", "D1", "D2"};
+    const auto values = [&](const char* pName, std::size_t Count, std::vector<double> Default) {
+        const auto it = given.find(pName);
+        if (it == given.end())
+            return Default;
+        if (it->second.size() != Count)
+            nh5w_fail("'nastran:PBEAM_" + std::to_string(Pid) + ":" + pName + "' must have " +
+                      std::to_string(Count) + " value(s)");
+        return it->second;
+    };
+    out.mSlots.assign(std::size_t{11} * 16, 0.0);
+    for (std::size_t m = 0; m < 8; ++m) {
+        std::vector<double> def(n, std::string_view(station_names[m]) == "NSM" ||
+                                           std::string_view(station_names[m]) == "I12"
+                                       ? 0.0
+                                       : 1.0);
+        if (std::string_view(station_names[m]) == "XXB") {
+            const double step = n > 1 ? 1.0 / static_cast<double>(n - 1) : 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+                def[i] = static_cast<double>(i) * step;
+            def.back() = n > 1 ? 1.0 : 0.0;
+        }
+        const std::vector<double> v = values(station_names[m], n, def);
+        for (std::size_t i = 0; i < n; ++i)
+            out.mSlots[nh5w_pbeam_slot(i, n) * 16 + m] = v[i];
+    }
+    for (std::size_t p = 0; p < 4; ++p) {
+        const std::vector<double> v =
+            values(point_names[p], 2 * n, std::vector<double>(2 * n, 0.0));
+        for (std::size_t i = 0; i < n; ++i) {
+            out.mSlots[nh5w_pbeam_slot(i, n) * 16 + 8 + 2 * p] = v[2 * i];
+            out.mSlots[nh5w_pbeam_slot(i, n) * 16 + 9 + 2 * p] = v[2 * i + 1];
+        }
+    }
+    return out;
+}
+
+/// The columns of a card the writer fills from the schema (see `nh5w_fill`).
+std::vector<Nh5wColumn> nh5w_bar_card(const Nh5wCard& rCard, const std::vector<std::int64_t>& rEid,
+                                      const std::vector<std::int64_t>& rPid,
+                                      const std::vector<std::int64_t>& rNodes,
+                                      const std::vector<std::int64_t>& rComps,
+                                      const std::vector<double>& rBar) {
+    const std::size_t n = rEid.size();
+    const std::size_t w = rCard.mWidth;
+    const auto node = [&](std::size_t K) {
+        std::vector<std::int64_t> out(n);
+        for (std::size_t i = 0; i < n; ++i)
+            out[i] = rNodes[i * w + K];
+        return out;
+    };
+    const auto comp = [&](std::size_t K) {
+        std::vector<std::int64_t> out(n);
+        for (std::size_t i = 0; i < n; ++i)
+            out[i] = rComps[2 * i + K];
+        return out;
+    };
+    const auto bar = [&](std::size_t Lo, std::size_t Width) {
+        std::vector<double> out(n * Width);
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t k = 0; k < Width; ++k)
+                out[i * Width + k] = rBar[i * kNh5wBarWidth + Lo + k];
+        return out;
+    };
+    const auto bar_int = [&](std::size_t Lo) {
+        std::vector<std::int64_t> out(n);
+        for (std::size_t i = 0; i < n; ++i)
+            out[i] = static_cast<std::int64_t>(rBar[i * kNh5wBarWidth + Lo]);
+        return out;
+    };
+    const std::string_view name = rCard.mName;
+    std::vector<Nh5wColumn> out;
+    out.push_back(nh5w_ints("EID", rEid));
+    if (name == "CBAR" || name == "CBEAM") {
+        std::vector<std::int64_t> flag(n);
+        const std::vector<std::int64_t> g0 = bar_int(3);
+        for (std::size_t i = 0; i < n; ++i)
+            flag[i] = g0[i] != 0 ? 2 : 1;
+        out.push_back(nh5w_ints("PID", rPid));
+        out.push_back(nh5w_ints("GA", node(0)));
+        out.push_back(nh5w_ints("GB", node(1)));
+        if (name == "CBAR") {
+            out.push_back(nh5w_ints("FLAG", flag));
+            for (std::size_t k = 0; k < 3; ++k)
+                out.push_back(nh5w_floats("X" + std::to_string(k + 1), bar(k, 1)));
+            out.push_back(nh5w_ints("GO", g0));
+            out.push_back(nh5w_ints("PA", bar_int(4)));
+            out.push_back(nh5w_ints("PB", bar_int(5)));
+            const char* const w_names[6] = {"W1A", "W2A", "W3A", "W1B", "W2B", "W3B"};
+            for (std::size_t k = 0; k < 6; ++k)
+                out.push_back(nh5w_floats(w_names[k], bar(6 + k, 1)));
+        } else {
+            out.push_back(nh5w_floats("X", bar(0, 3), 3));
+            out.push_back(nh5w_ints("G0", g0));
+            out.push_back(nh5w_ints("F", flag));
+            out.push_back(nh5w_ints("PA", bar_int(4)));
+            out.push_back(nh5w_ints("PB", bar_int(5)));
+            out.push_back(nh5w_floats("WA", bar(6, 3), 3));
+            out.push_back(nh5w_floats("WB", bar(9, 3), 3));
+        }
+        return out;
+    }
+    if (name == "CELAS2" || name == "CDAMP2") {
+        out.push_back(nh5w_floats(name == "CELAS2" ? "K" : "B", bar(0, 1)));
+    } else if (name == "CELAS1" || name == "CDAMP1") {
+        out.push_back(nh5w_ints("PID", rPid));
+    } else if (name == "CSHEAR" || name == "CVISC") {
+        out.push_back(nh5w_ints("PID", rPid));
+        out.push_back(nh5w_ints("G", rNodes, w));
+        return out;
+    } else {  // PLOTEL
+        out.push_back(nh5w_ints("G", rNodes, w));
+        return out;
+    }
+    out.push_back(nh5w_ints("G1", node(0)));
+    out.push_back(nh5w_ints("G2", node(1)));
+    out.push_back(nh5w_ints("C1", comp(0)));
+    out.push_back(nh5w_ints("C2", comp(1)));
+    if (name == "CELAS2") {
+        out.push_back(nh5w_floats("GE", bar(1, 1)));
+        out.push_back(nh5w_floats("S", bar(2, 1)));
+    }
+    return out;
+}
+
+void nh5w_write_materials(hid_t File, const Nh5wModel& rModel) {
+    // The materials the properties name (MID, default 1) and those given.
+    std::set<std::int64_t> mids;
+    const auto mid_of = [&](const char* pCard, std::int64_t Pid, const char* pMember) {
+        const auto given = rModel.Values().find({pCard, Pid});
+        if (given != rModel.Values().end()) {
+            const auto it = given->second.find(pMember);
+            if (it != given->second.end())
+                return static_cast<std::int64_t>(it->second);
+        }
+        return std::int64_t{1};
+    };
+    for (const std::int64_t pid : rModel.Props(kNh5wPshell))
+        mids.insert(mid_of("PSHELL", pid, "MID1"));
+    for (const int prop : {kNh5wProd, kNh5wPsolid, kNh5wPtube, kNh5wPbar, kNh5wPshear})
+        for (const std::int64_t pid : rModel.Props(prop))
+            mids.insert(mid_of(kNh5wPropNames[prop], pid, "MID"));
+    for (const std::int64_t pid : rModel.Props(kNh5wPbeam))
+        mids.insert(nh5w_pbeam(pid, rModel.Beams()).mMid);
+    for (const std::int64_t pid : rModel.Props(kNh5wPcomp))
+        for (const auto& ply : rModel.Plies().at(pid))
+            mids.insert(static_cast<std::int64_t>(ply[0]));
+    const std::map<std::int64_t, std::string> cards = rModel.MaterialCards();
+    // any card given an id (the other cards' values are not written: those ids are MAT1s)
+    for (const auto& [mid, card] : cards)
+        mids.insert(mid);
+    {
+        std::set<std::int64_t> other;
+        for (const auto& [key, members] : rModel.Values())
+            if (key.first == "MAT1")
+                other.insert(key.second);
+    }
+    // MAT5, MAT8 and MAT9 ids were folded into `cards` by the model; list them with the rest.
+    if (mids.empty())
+        return;
+    nh5w_require_group(File, "/NASTRAN/INPUT/MATERIAL");
+    std::map<std::string, std::vector<std::int64_t>> by_card = {
+        {"MAT1", {}}, {"MAT2", {}}, {"MAT4", {}}};
+    for (const std::int64_t mid : mids) {
+        const auto at = cards.find(mid);
+        const std::string card = at == cards.end() ? "MAT1" : at->second;
+        by_card[by_card.count(card) ? card : "MAT1"].push_back(mid);
+    }
+    for (const auto& [card, ids] : by_card) {
+        if (ids.empty())
+            continue;
+        std::vector<Nh5wColumn> columns;
+        if (card == "MAT1") {
+            columns = nh5w_filled(ids.size(), {{"MID", 'i', 1, 1, ""},
+                                               {"E", 'f', 1, 1.0, ""},
+                                               {"G", 'f', 1, 0.0, ""},
+                                               {"NU", 'f', 1, 0.3, ""},
+                                               {"RHO", 'f', 1, 0.0, ""},
+                                               {"A", 'f', 1, 0.0, ""},
+                                               {"TREF", 'f', 1, 0.0, ""},
+                                               {"GE", 'f', 1, 0.0, ""},
+                                               {"ST", 'f', 1, 0.0, ""},
+                                               {"SC", 'f', 1, 0.0, ""},
+                                               {"SS", 'f', 1, 0.0, ""},
+                                               {"MCSID", 'i', 1, 0, ""}});
+            std::size_t k = 0;
+            for (const std::int64_t mid : ids) {
+                std::map<std::string, double> values;
+                const auto given = rModel.Values().find({"MAT1", mid});
+                if (given != rModel.Values().end())
+                    values = given->second;
+                values["MID"] = static_cast<double>(mid);
+                nh5w_set_values(columns, k, values);
+                ++k;
+            }
+            columns.push_back(nh5w_ints("DOMAIN_ID", std::vector<std::int64_t>(ids.size(), 1)));
+        } else {
+            std::vector<Nh5wColumn> provided = {nh5w_ints("MID", ids)};
+            for (const Nh5ValueCard& c : nh5_value_cards()) {
+                if (card != c.mCard)
+                    continue;
+                for (const Nh5Member& m : c.mMembers) {
+                    std::vector<double> floats;
+                    std::vector<std::int64_t> ints;
+                    for (const std::int64_t mid : ids) {
+                        double v = m.mDefault;
+                        const auto given = rModel.Values().find({card, mid});
+                        if (given != rModel.Values().end()) {
+                            const auto it = given->second.find(m.mName);
+                            if (it != given->second.end())
+                                v = it->second;
+                        }
+                        floats.push_back(v);
+                        ints.push_back(static_cast<std::int64_t>(v));
+                    }
+                    const std::string column = m.mColumn != nullptr ? m.mColumn : m.mName;
+                    provided.push_back(m.mInt ? nh5w_ints(column, std::move(ints))
+                                              : nh5w_floats(column, std::move(floats)));
+                }
+            }
+            columns = nh5w_fill("INPUT/MATERIAL/" + card, std::move(provided), ids.size());
+        }
+        nh5w_write_table(File, "/NASTRAN/INPUT/MATERIAL/" + card, columns);
+    }
+}
+
+}  // namespace
+
+void nh5w_write_model(hid_t File, const Nh5wModel& rModel) {
+    const std::size_t n = rModel.NumPoints();
+    auto domain = [](std::size_t Rows) {
+        return nh5w_ints("DOMAIN_ID", std::vector<std::int64_t>(Rows, 1));
+    };
+    nh5w_require_group(File, "/NASTRAN/INPUT");
+    nh5w_write_table(File, "/NASTRAN/INPUT/DOMAINS",
+                     {nh5w_ints("ID", {1}), nh5w_ints("SE", {0}), nh5w_ints("AFPM", {0}),
+                      nh5w_ints("TRMC", {0}), nh5w_ints("MODULE", {1})});
+    nh5w_require_group(File, "/NASTRAN/INPUT/NODE");
+    nh5w_write_table(
+        File, "/NASTRAN/INPUT/NODE/GRID",
+        {nh5w_ints("ID", rModel.NodeIds()), nh5w_ints("CP", std::vector<std::int64_t>(n, 0)),
+         nh5w_floats("X", rModel.Points(), 3), nh5w_ints("CD", std::vector<std::int64_t>(n, 0)),
+         nh5w_ints("PS", std::vector<std::int64_t>(n, 0)),
+         nh5w_ints("SEID", std::vector<std::int64_t>(n, 0)), domain(n)});
+    nh5w_require_group(File, "/NASTRAN/INPUT/ELEMENT");
+    for (std::size_t c = 0; c < kNh5wNumCards; ++c) {
+        const auto& rows = rModel.Rows(c);
+        if (rows.empty())
+            continue;
+        const Nh5wCard& card = kNh5wCards[c];
+        std::vector<std::int64_t> eid, pid, nodes(rows.size() * card.mWidth, 0);
+        std::vector<std::int64_t> comps;
+        std::vector<double> bar;
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            const Nh5wBlock& blk = rModel.Blocks()[rows[r].mBlock];
+            eid.push_back(rows[r].mEid);
+            pid.push_back(blk.mPids[rows[r].mRow]);
+            comps.push_back(blk.mComps[2 * rows[r].mRow]);
+            comps.push_back(blk.mComps[2 * rows[r].mRow + 1]);
+            bar.insert(bar.end(),
+                       blk.mBar.begin() + static_cast<long>(rows[r].mRow * kNh5wBarWidth),
+                       blk.mBar.begin() + static_cast<long>((rows[r].mRow + 1) * kNh5wBarWidth));
+            const std::int64_t* conn = blk.mConn.data() + rows[r].mRow * blk.mNodes;
+            for (std::size_t k = 0; k < blk.mNodes; ++k) {
+                const std::size_t at = (blk.mNodes > card.mLinear && card.mPerm != nullptr)
+                                           ? static_cast<std::size_t>(card.mPerm[k])
+                                           : k;
+                if (at < card.mWidth)
+                    nodes[r * card.mWidth + at] =
+                        rModel.NodeIds()[static_cast<std::size_t>(conn[k])];
+            }
+        }
+        const std::string_view name = card.mName;
+        if (name == "CBAR" || name == "CBEAM" || name == "CDAMP1" || name == "CDAMP2" ||
+            name == "CELAS1" || name == "CELAS2" || name == "CSHEAR" || name == "CVISC" ||
+            name == "PLOTEL") {
+            nh5w_write_table(
+                File, std::string("/NASTRAN/INPUT/ELEMENT/") + card.mName,
+                nh5w_fill(std::string("INPUT/ELEMENT/") + card.mName,
+                          nh5w_bar_card(card, eid, pid, nodes, comps, bar), rows.size()));
+            continue;
+        }
+        std::vector<Nh5wColumn> columns;
+        if (name == "CONROD") {
+            std::vector<std::int64_t> g1, g2;
+            for (std::size_t r = 0; r < rows.size(); ++r) {
+                g1.push_back(nodes[r * 2]);
+                g2.push_back(nodes[r * 2 + 1]);
+            }
+            columns.push_back(nh5w_ints("EID", eid));
+            columns.push_back(nh5w_ints("G1", g1));
+            columns.push_back(nh5w_ints("G2", g2));
+            for (auto& col : nh5w_filled(rows.size(), {{"MID", 'i', 1, 1, ""},
+                                                       {"A", 'f', 1, 1.0, ""},
+                                                       {"J", 'f', 1, 0.0, ""},
+                                                       {"C", 'f', 1, 0.0, ""},
+                                                       {"NSM", 'f', 1, 0.0, ""}}))
+                columns.push_back(std::move(col));
+        } else if (name == "CONM2") {
+            columns.push_back(nh5w_ints("EID", eid));
+            columns.push_back(nh5w_ints("G", nodes));
+            for (auto& col : nh5w_filled(rows.size(), {{"CID", 'i', 1, 0, ""},
+                                                       {"M", 'f', 1, 1.0, ""},
+                                                       {"X1", 'f', 1, 0.0, ""},
+                                                       {"X2", 'f', 1, 0.0, ""},
+                                                       {"X3", 'f', 1, 0.0, ""},
+                                                       {"I1", 'f', 1, 0.0, ""},
+                                                       {"I2", 'f', 2, 0.0, ""},
+                                                       {"I3", 'f', 3, 0.0, ""}}))
+                columns.push_back(std::move(col));
+        } else {
+            columns.push_back(nh5w_ints("EID", eid));
+            columns.push_back(nh5w_ints("PID", pid));
+            columns.push_back(nh5w_ints("G", nodes, card.mWidth));
+            for (auto& col : nh5w_filled(rows.size(), nh5w_element_extra(name)))
+                columns.push_back(std::move(col));
+        }
+        columns.push_back(domain(rows.size()));
+        nh5w_write_table(File, std::string("/NASTRAN/INPUT/ELEMENT/") + card.mName, columns);
+    }
+    nh5w_require_group(File, "/NASTRAN/INPUT/PROPERTY");
+    for (const int prop : {kNh5wProd, kNh5wPshell, kNh5wPsolid, kNh5wPtube}) {
+        const auto& pids = rModel.Props(prop);
+        if (pids.empty())
+            continue;
+        std::vector<Nh5wColumn> columns;
+        columns.push_back(nh5w_ints("PID", std::vector<std::int64_t>(pids.begin(), pids.end())));
+        for (auto& col : nh5w_filled(pids.size(), nh5w_property_columns(prop)))
+            columns.push_back(std::move(col));
+        std::size_t k = 0;
+        for (const std::int64_t pid : pids) {
+            const auto given = rModel.Values().find({kNh5wPropNames[prop], pid});
+            if (given != rModel.Values().end())
+                nh5w_set_values(columns, k, given->second);
+            ++k;
+        }
+        columns.push_back(domain(pids.size()));
+        nh5w_write_table(File, std::string("/NASTRAN/INPUT/PROPERTY/") + kNh5wPropNames[prop],
+                         columns);
+    }
+    for (const int prop : {kNh5wPbar, kNh5wPelas, kNh5wPdamp, kNh5wPvisc, kNh5wPshear}) {
+        const auto& pids = rModel.Props(prop);
+        if (pids.empty())
+            continue;
+        std::vector<Nh5wColumn> provided = {
+            nh5w_ints("PID", std::vector<std::int64_t>(pids.begin(), pids.end()))};
+        for (const Nh5ValueCard& c : nh5_value_cards()) {
+            if (std::string_view(c.mCard) != kNh5wPropNames[prop])
+                continue;
+            for (const Nh5Member& m : c.mMembers) {
+                std::vector<double> floats;
+                std::vector<std::int64_t> ints;
+                for (const std::int64_t pid : pids) {
+                    double v = m.mDefault;
+                    const auto given = rModel.Values().find({kNh5wPropNames[prop], pid});
+                    if (given != rModel.Values().end()) {
+                        const auto it = given->second.find(m.mName);
+                        if (it != given->second.end())
+                            v = it->second;
+                    }
+                    floats.push_back(v);
+                    ints.push_back(static_cast<std::int64_t>(v));
+                }
+                provided.push_back(m.mInt ? nh5w_ints(m.mName, std::move(ints))
+                                          : nh5w_floats(m.mName, std::move(floats)));
+            }
+        }
+        nh5w_write_table(File, std::string("/NASTRAN/INPUT/PROPERTY/") + kNh5wPropNames[prop],
+                         nh5w_fill(std::string("INPUT/PROPERTY/") + kNh5wPropNames[prop],
+                                   std::move(provided), pids.size()));
+    }
+    if (const auto& pids = rModel.Props(kNh5wPbeam); !pids.empty()) {
+        std::vector<std::int64_t> pid_list(pids.begin(), pids.end()), mid, nsegs, ccf;
+        static const char* const member_names[] = {"SO", "XXB", "A",  "I1", "I2", "I12",
+                                                   "J",  "NSM", "C1", "C2", "D1", "D2",
+                                                   "E1", "E2",  "F1", "F2"};
+        std::vector<std::vector<double>> slots(16);
+        for (const std::int64_t pid : pids) {
+            const Nh5wPbeam beam = nh5w_pbeam(pid, rModel.Beams());
+            mid.push_back(beam.mMid);
+            nsegs.push_back(beam.mNseg);
+            ccf.push_back(beam.mCcf);
+            for (std::size_t m = 0; m < 16; ++m)
+                for (std::size_t s = 0; s < 11; ++s)
+                    slots[m].push_back(beam.mSlots[s * 16 + m]);
+        }
+        std::vector<Nh5wColumn> provided = {nh5w_ints("PID", pid_list), nh5w_ints("MID", mid),
+                                            nh5w_ints("NSEGS", nsegs), nh5w_ints("CCF", ccf)};
+        for (std::size_t m = 0; m < 16; ++m)
+            provided.push_back(nh5w_floats(member_names[m], std::move(slots[m]), 11));
+        nh5w_write_table(File, "/NASTRAN/INPUT/PROPERTY/PBEAM",
+                         nh5w_fill("INPUT/PROPERTY/PBEAM", std::move(provided), pids.size()));
+    }
+    if (const auto& pids = rModel.Props(kNh5wPcomp); !pids.empty()) {
+        nh5w_require_group(File, "/NASTRAN/INPUT/PROPERTY/PCOMP");
+        std::vector<std::int64_t> pid_list(pids.begin(), pids.end()), nplies, pos, len, ft;
+        std::map<std::string, std::vector<double>> scalars;
+        std::vector<double> mid, t, theta, sout;
+        std::int64_t position = 0;
+        for (const std::int64_t pid : pids) {
+            const auto& plies = rModel.Plies().at(pid);
+            nplies.push_back(static_cast<std::int64_t>(plies.size()));
+            pos.push_back(position);
+            len.push_back(static_cast<std::int64_t>(plies.size()));
+            position += static_cast<std::int64_t>(plies.size());
+            const auto given = rModel.Values().find({"PCOMP", pid});
+            for (const char* member : {"Z0", "NSM", "SB", "TREF", "GE"}) {
+                double v = 0.0;
+                if (given != rModel.Values().end()) {
+                    const auto it = given->second.find(member);
+                    if (it != given->second.end())
+                        v = it->second;
+                }
+                scalars[member].push_back(v);
+            }
+            std::int64_t f = 0;
+            if (given != rModel.Values().end()) {
+                const auto it = given->second.find("FT");
+                if (it != given->second.end())
+                    f = static_cast<std::int64_t>(it->second);
+            }
+            ft.push_back(f);
+            for (const auto& ply : plies) {
+                mid.push_back(ply[0]);
+                t.push_back(ply[1]);
+                theta.push_back(ply[2]);
+                sout.push_back(ply[3]);
+            }
+        }
+        std::vector<Nh5wColumn> head = {nh5w_ints("PID", pid_list),
+                                        nh5w_ints("NPLIES", nplies),
+                                        nh5w_floats("Z0", scalars["Z0"]),
+                                        nh5w_floats("NSM", scalars["NSM"]),
+                                        nh5w_floats("SB", scalars["SB"]),
+                                        nh5w_ints("FT", ft),
+                                        nh5w_floats("TREF", scalars["TREF"]),
+                                        nh5w_floats("GE", scalars["GE"]),
+                                        nh5w_ints("PLY_POS", pos),
+                                        nh5w_ints("PLY_LEN", len)};
+        nh5w_write_table(File, "/NASTRAN/INPUT/PROPERTY/PCOMP/IDENTITY",
+                         nh5w_fill("INPUT/PROPERTY/PCOMP/IDENTITY", std::move(head), pids.size()));
+        std::vector<std::int64_t> mid_i(mid.begin(), mid.end()), sout_i(sout.begin(), sout.end());
+        std::vector<Nh5wColumn> ply = {
+            nh5w_ints("MID", std::move(mid_i)), nh5w_floats("T", std::move(t)),
+            nh5w_floats("THETA", std::move(theta)), nh5w_ints("SOUT", std::move(sout_i))};
+        nh5w_write_table(File, "/NASTRAN/INPUT/PROPERTY/PCOMP/PLY",
+                         nh5w_fill("INPUT/PROPERTY/PCOMP/PLY", std::move(ply), mid.size()));
+    }
+    nh5w_write_materials(File, rModel);
+}
+
+}  // namespace meshioplusplus::detail::nh5_detail
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5
+// ===== end src/cpp/src/formats/nastran_h5_write.cpp =====
+// ===== begin src/cpp/src/formats/nastran_h5_write_results.cpp =====
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+
+// System includes
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail::nh5_detail {
+
+namespace {
+
+bool nh5w_starts_with(const std::string& rS, const char* pPrefix) {
+    return std::string_view(rS).starts_with(pPrefix);
+}
 
 std::int64_t nh5w_scalar_int(const Mesh& rMesh, const std::string& rName, std::int64_t Default) {
     if (!rMesh.HasFieldData(rName))
@@ -251378,14 +252705,6 @@ double nh5w_scalar_double(const Mesh& rMesh, const std::string& rName, double De
     if (a.Size() == 0)
         return Default;
     return detail::DoubleView(a).Data()[0];
-}
-
-double nh5w_time_of(const Mesh& rMesh) {
-    return nh5w_scalar_double(rMesh, kSequenceTimeKey, 0.0);
-}
-
-bool nh5w_starts_with(const std::string& rS, const char* pPrefix) {
-    return std::string_view(rS).starts_with(pPrefix);
 }
 
 bool nh5w_ends_with(const std::string& rS, const std::string& rSuffix) {
@@ -251641,13 +252960,6 @@ std::map<std::string, std::map<std::string, std::string>> nh5w_split_names(
     return found;
 }
 
-Nh5wColumn* nh5w_find(std::vector<Nh5wColumn>& rColumns, const std::string& rName) {
-    for (Nh5wColumn& c : rColumns)
-        if (c.mName == rName)
-            return &c;
-    return nullptr;
-}
-
 void nh5w_element_members(const Mesh& rMesh, const Nh5wModel& rModel, std::set<std::string>& rTaken,
                           std::map<Nh5wKey, Nh5wTable>& rOut) {
     const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -251768,6 +253080,7 @@ void nh5w_element_members(const Mesh& rMesh, const Nh5wModel& rModel, std::set<s
             table.mColumns.push_back(nh5w_ints("PLY", std::move(ply)));
             for (const auto& [m, v] : arrays) {
                 std::vector<double> column;
+                column.reserve(rows.size());
                 for (const auto& [i, c] : rows)
                     column.push_back(v[i * width + c]);
                 table.mColumns.push_back(nh5w_floats(m, std::move(column)));
@@ -251886,6 +253199,7 @@ void nh5w_element_members(const Mesh& rMesh, const Nh5wModel& rModel, std::set<s
                     table.mEid.push_back(all_eids[i]);
                 if (!has_sd) {
                     std::vector<double> sd;
+                    sd.reserve(rowcols.size());
                     for (const auto& [i, c] : rowcols)
                         sd.push_back(static_cast<double>(c) /
                                      static_cast<double>(std::max<std::size_t>(width - 1, 1)));
@@ -251893,6 +253207,7 @@ void nh5w_element_members(const Mesh& rMesh, const Nh5wModel& rModel, std::set<s
                 }
                 for (const auto& [member, wv] : arrays) {
                     std::vector<double> column;
+                    column.reserve(rowcols.size());
                     for (const auto& [i, c] : rowcols)
                         column.push_back(c < wv.first ? wv.second[i * wv.first + c] : nan);
                     table.mColumns.push_back(nh5w_floats(member, std::move(column)));
@@ -251901,852 +253216,6 @@ void nh5w_element_members(const Mesh& rMesh, const Nh5wModel& rModel, std::set<s
             rOut[{group, card, ""}] = std::move(table);
         }
     }
-}
-
-Nh5wStep nh5w_make_step(const Mesh& rMesh, const Nh5wModel& rModel, double Time, std::size_t Index,
-                        std::set<std::string>& rTaken) {
-    Nh5wStep step;
-    step.mDomain = static_cast<std::int64_t>(Index) + 1;
-    step.mSubcase = nh5w_scalar_int(rMesh, "nastran:subcase", 1);
-    step.mStep = nh5w_scalar_int(rMesh, "nastran:step", static_cast<std::int64_t>(Index));
-    step.mAnalysis = nh5w_scalar_int(rMesh, "nastran:analysis", Time == 0.0 ? 1 : 6);
-    step.mTime = Time;
-    step.mEigi = nh5w_scalar_double(rMesh, "nastran:eigi", 0.0);
-    step.mMode = nh5w_scalar_int(rMesh, "nastran:mode", 1);
-    nh5w_nodal_members(rMesh, rModel.NumPoints(), rTaken, step.mNodal);
-    nh5w_element_members(rMesh, rModel, rTaken, step.mElemental);
-    for (const auto& [table, members] : step.mNodal) {
-        step.mSignature += "N:" + table;
-        for (const auto& [m, v] : members)
-            step.mSignature += "," + m;
-        step.mSignature += ";";
-    }
-    for (const auto& [key, table] : step.mElemental) {
-        step.mSignature += "E:" + std::get<0>(key) + "/" + std::to_string(std::get<1>(key)) + "/" +
-                           std::get<2>(key);
-        for (const Nh5wColumn& c : table.mColumns)
-            step.mSignature += "," + c.mName;
-        step.mSignature += ";";
-    }
-    return step;
-}
-
-void nh5w_warn_dropped(const Mesh& rMesh, const Nh5wModel& rModel,
-                       const std::set<std::string>& rTaken) {
-    static const char* const kQuiet[] = {
-        "nastran:eid", "nastran:pid", "nastran:card", "nastran:c1", "nastran:c2",
-        "nastran:x",   "nastran:g0",  "nastran:pin",  "nastran:w",  "nastran:k",
-        "nastran:ge",  "nastran:s",   "nastran:b"};
-    std::set<std::string> names;
-    for (const std::string& n : rMesh.PointDataNames())
-        if (!rTaken.count(n) && n != "nastran:cp" && n != "nastran:cd" && n != "nastran:nid")
-            names.insert(n);
-    for (const std::string& n : rMesh.CellDataNames())
-        if (!rTaken.count(n) &&
-            std::find(std::begin(kQuiet), std::end(kQuiet), n) == std::end(kQuiet))
-            names.insert(n);
-    for (const std::string& n : rMesh.FieldDataNames())
-        if (n != kSequenceTimeKey && !nh5w_starts_with(n, "nastran:") && !rTaken.count(n))
-            names.insert(n);
-    if (!names.empty()) {
-        const std::string joined = detail::nastran_join(names);
-        log::warn("Nastran HDF5: arrays without a place in the file are not written: {}", joined);
-    }
-    if (!rModel.Skipped().empty()) {
-        const std::string joined = detail::nastran_join(rModel.Skipped());
-        log::warn("Nastran HDF5: cell blocks with no element card are not written: {}", joined);
-    }
-    if (!rModel.Unwritten().empty()) {
-        const std::string joined = detail::nastran_join(rModel.Unwritten());
-        log::warn("Nastran HDF5: element cards with no table here are left out: {}", joined);
-    }
-}
-
-// -- HDF5 tables ---------------------------------------------------------------------
-
-/// Create the group at an absolute path, with the groups above it, unless it exists.
-void nh5w_require_group(hid_t File, const std::string& rPath) {
-    if (nh5_is_group(File, rPath))
-        return;
-    h5::Hid lcpl(H5Pcreate(H5P_LINK_CREATE), H5Pclose);
-    H5Pset_create_intermediate_group(lcpl, 1);
-    h5::Hid g(H5Gcreate2(File, rPath.c_str(), lcpl, H5P_DEFAULT, H5P_DEFAULT), H5Gclose);
-    if (!g.Valid())
-        nh5w_fail("could not create the group " + rPath);
-}
-
-/// A compound dataset at an absolute path, from its columns (equal row counts).
-void nh5w_write_table(hid_t File, const std::string& rPath,
-                      const std::vector<Nh5wColumn>& rColumns) {
-    const std::size_t rows = rColumns.empty() ? 0 : rColumns.front().Rows();
-    std::size_t record = 0;
-    std::vector<std::size_t> offsets;
-    for (const Nh5wColumn& c : rColumns) {
-        if (c.Rows() != rows)
-            nh5w_fail("internal error: column " + c.mName + " of " + rPath + " has " +
-                      std::to_string(c.Rows()) + " rows, not " + std::to_string(rows));
-        offsets.push_back(record);
-        record += c.Bytes();
-    }
-    h5::Hid file_type(H5Tcreate(H5T_COMPOUND, record), H5Tclose);
-    h5::Hid mem_type(H5Tcreate(H5T_COMPOUND, record), H5Tclose);
-    std::vector<h5::Hid> keep;
-    for (std::size_t k = 0; k < rColumns.size(); ++k) {
-        const Nh5wColumn& c = rColumns[k];
-        hid_t file_member = c.mFloat ? H5T_IEEE_F64LE : H5T_STD_I64LE;
-        hid_t mem_member = c.mFloat ? H5T_NATIVE_DOUBLE : H5T_NATIVE_INT64;
-        if (c.mString) {
-            keep.emplace_back(H5Tcopy(H5T_C_S1), H5Tclose);
-            H5Tset_size(keep.back(), 4);
-            H5Tset_strpad(keep.back(), H5T_STR_NULLPAD);
-            file_member = mem_member = keep.back();
-        }
-        if (c.mArity > 1) {
-            const hsize_t dims[1] = {static_cast<hsize_t>(c.mArity)};
-            keep.emplace_back(H5Tarray_create2(file_member, 1, dims), H5Tclose);
-            file_member = keep.back();
-            keep.emplace_back(H5Tarray_create2(mem_member, 1, dims), H5Tclose);
-            mem_member = keep.back();
-        }
-        H5Tinsert(file_type, c.mName.c_str(), offsets[k], file_member);
-        H5Tinsert(mem_type, c.mName.c_str(), offsets[k], mem_member);
-    }
-    std::vector<char> buffer(record * rows);
-    for (std::size_t k = 0; k < rColumns.size(); ++k) {
-        const Nh5wColumn& c = rColumns[k];
-        for (std::size_t r = 0; r < rows; ++r)
-            std::memcpy(buffer.data() + r * record + offsets[k],
-                        c.mString  ? static_cast<const void*>(c.mS.data() + r * 4 * c.mArity)
-                        : c.mFloat ? static_cast<const void*>(c.mF.data() + r * c.mArity)
-                                   : static_cast<const void*>(c.mI.data() + r * c.mArity),
-                        c.Bytes());
-    }
-    const hsize_t dim = static_cast<hsize_t>(rows);
-    h5::Hid space(H5Screate_simple(1, &dim, nullptr), H5Sclose);
-    h5::Hid dset(
-        H5Dcreate2(File, rPath.c_str(), file_type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
-        H5Dclose);
-    if (!dset.Valid())
-        nh5w_fail("could not create the table " + rPath);
-    if (rows > 0 && H5Dwrite(dset, mem_type, H5S_ALL, H5S_ALL, H5P_DEFAULT, buffer.data()) < 0)
-        nh5w_fail("could not write the table " + rPath);
-}
-
-// MSC's columns of a table: the schema the fixtures froze.
-struct Nh5wSchemaColumn {
-    std::string mName;
-    char mKind;  // 'i' int64, 'f' float64, 's' 4-byte string
-    std::size_t mArity;
-};
-
-/// The columns of the table at @p rPath (below `/NASTRAN`), or null for a table the fixtures
-/// do not hold.
-const std::vector<Nh5wSchemaColumn>* nh5w_schema(const std::string& rPath) {
-    static std::map<std::string, std::vector<Nh5wSchemaColumn>> cache = [] {
-        std::map<std::string, std::vector<Nh5wSchemaColumn>> out;
-        for (const Nh5wSchemaEntry& entry : kNh5wSchema) {
-            std::vector<Nh5wSchemaColumn> columns;
-            const std::string text = entry.mColumns;
-            std::size_t at = 0;
-            while (at < text.size()) {
-                std::size_t end = text.find(' ', at);
-                if (end == std::string::npos)
-                    end = text.size();
-                const std::string item = text.substr(at, end - at);
-                at = end + 1;
-                const std::size_t colon = item.find(':');
-                const std::string name = item.substr(0, colon);
-                std::string kind = item.substr(colon + 1);
-                std::size_t arity = 1;
-                const std::size_t bracket = kind.find('[');
-                if (bracket != std::string::npos) {
-                    arity = static_cast<std::size_t>(std::stoul(kind.substr(bracket + 1)));
-                    kind = kind.substr(0, bracket);
-                }
-                columns.push_back({name, kind[0] == 'S' ? 's' : kind == "f8" ? 'f' : 'i', arity});
-            }
-            out[entry.mPath] = std::move(columns);
-        }
-        return out;
-    }();
-    const auto it = cache.find(rPath);
-    return it == cache.end() ? nullptr : &it->second;
-}
-
-/// Column @p rSrc as MSC's column of kind @p Kind and @p Arity for @p Rows rows: the first
-/// entries of a wider column, zeros after a narrower one.
-Nh5wColumn nh5w_fit(const Nh5wColumn& rSrc, const std::string& rName, char Kind, std::size_t Arity,
-                    std::size_t Rows) {
-    if (Kind == 's') {
-        Nh5wColumn c = rSrc;
-        c.mName = rName;
-        return c;
-    }
-    Nh5wColumn out;
-    out.mName = rName;
-    out.mFloat = Kind == 'f';
-    out.mArity = Arity;
-    const std::size_t wide = Rows == 0 ? 1 : std::max<std::size_t>(rSrc.mArity, 1);
-    const auto value = [&](std::size_t R, std::size_t K) -> double {
-        const std::size_t at = R * wide + K;
-        return rSrc.mFloat ? rSrc.mF[at] : static_cast<double>(rSrc.mI[at]);
-    };
-    const auto ivalue = [&](std::size_t R, std::size_t K) -> std::int64_t {
-        const std::size_t at = R * wide + K;
-        return rSrc.mFloat ? static_cast<std::int64_t>(rSrc.mF[at]) : rSrc.mI[at];
-    };
-    for (std::size_t r = 0; r < Rows; ++r)
-        for (std::size_t k = 0; k < Arity; ++k) {
-            const bool have = k < wide;
-            if (out.mFloat)
-                out.mF.push_back(have ? value(r, k) : 0.0);
-            else
-                out.mI.push_back(have ? ivalue(r, k) : 0);
-        }
-    return out;
-}
-
-/// The columns of the table at @p rPath: MSC's columns in MSC's order, each from @p Provided
-/// or its default (zeros, 'CEN/' for a shell's TERM, 'GRID' for a solid's CTYPE, its corner
-/// count for NODEF), then any provided column MSC's table lacks, before `DOMAIN_ID`. A table the
-/// fixtures do not hold is its provided columns.
-std::vector<Nh5wColumn> nh5w_fill(const std::string& rPath, std::vector<Nh5wColumn> Provided,
-                                  std::size_t Rows) {
-    const std::vector<Nh5wSchemaColumn>* spec = nh5w_schema(rPath);
-    if (spec == nullptr)
-        return Provided;
-    std::size_t grid_arity = 0;
-    for (const Nh5wSchemaColumn& c : *spec)
-        if (c.mName == "GRID")
-            grid_arity = c.mArity;
-    std::vector<Nh5wColumn> out;
-    std::set<std::string> names;
-    for (const Nh5wSchemaColumn& c : *spec) {
-        names.insert(c.mName);
-        Nh5wColumn* given = nh5w_find(Provided, c.mName);
-        if (given != nullptr) {
-            out.push_back(nh5w_fit(*given, c.mName, c.mKind, c.mArity, Rows));
-            continue;
-        }
-        if (c.mName == "TERM") {
-            out.push_back(nh5w_string4("TERM", "CEN/", Rows));
-        } else if (c.mName == "CTYPE") {
-            out.push_back(nh5w_string4("CTYPE", "GRID", Rows));
-        } else if (c.mKind == 's') {
-            out.push_back(nh5w_string4(c.mName, "", Rows));
-        } else if (c.mName == "NODEF") {
-            out.push_back(nh5w_ints("NODEF", std::vector<std::int64_t>(
-                                                 Rows, static_cast<std::int64_t>(
-                                                           grid_arity > 0 ? grid_arity - 1 : 0))));
-        } else if (c.mName == "DOMAIN_ID") {
-            out.push_back(nh5w_ints("DOMAIN_ID", std::vector<std::int64_t>(Rows, 1)));
-        } else if (c.mKind == 'f') {
-            out.push_back(
-                nh5w_floats(c.mName, std::vector<double>(Rows * c.mArity, 0.0), c.mArity));
-        } else {
-            out.push_back(
-                nh5w_ints(c.mName, std::vector<std::int64_t>(Rows * c.mArity, 0), c.mArity));
-        }
-    }
-    std::vector<Nh5wColumn> extras;
-    for (Nh5wColumn& c : Provided)
-        if (names.count(c.mName) == 0)
-            extras.push_back(std::move(c));
-    if (!extras.empty()) {
-        Nh5wColumn last;
-        const bool has_last = !out.empty() && out.back().mName == "DOMAIN_ID";
-        if (has_last) {
-            last = std::move(out.back());
-            out.pop_back();
-        }
-        for (Nh5wColumn& c : extras)
-            out.push_back(std::move(c));
-        if (has_last)
-            out.push_back(std::move(last));
-    }
-    return out;
-}
-
-// Columns the MSC tables carry beyond the ones the reader uses, and the value this writer
-// gives them: kind 'i' (int64), 'f' (float64) or 's' (a 4-byte string, `mText`), `mArity`
-// values per row.
-struct Nh5wSpecCol {
-    const char* mName;
-    char mKind;
-    std::size_t mArity;
-    double mValue;
-    const char* mText;
-};
-
-/// Set row `Row` of the columns named in `rValues` (a float or an integer column).
-void nh5w_set_values(std::vector<Nh5wColumn>& rColumns, std::size_t Row,
-                     const std::map<std::string, double>& rValues) {
-    for (Nh5wColumn& c : rColumns) {
-        const auto it = rValues.find(c.mName);
-        if (it == rValues.end() || c.mString || c.mArity != 1)
-            continue;
-        if (c.mFloat)
-            c.mF[Row] = it->second;
-        else
-            c.mI[Row] = static_cast<std::int64_t>(it->second);
-    }
-}
-
-std::vector<Nh5wColumn> nh5w_filled(std::size_t Rows, const std::vector<Nh5wSpecCol>& rSpec) {
-    std::vector<Nh5wColumn> out;
-    for (const Nh5wSpecCol& c : rSpec) {
-        if (c.mKind == 's')
-            out.push_back(nh5w_string4(c.mName, c.mText, Rows));
-        else if (c.mKind == 'f')
-            out.push_back(
-                nh5w_floats(c.mName, std::vector<double>(Rows * c.mArity, c.mValue), c.mArity));
-        else
-            out.push_back(nh5w_ints(
-                c.mName,
-                std::vector<std::int64_t>(Rows * c.mArity, static_cast<std::int64_t>(c.mValue)),
-                c.mArity));
-    }
-    return out;
-}
-
-const std::vector<Nh5wSpecCol>& nh5w_element_extra(std::string_view Card) {
-    static const std::vector<Nh5wSpecCol> none;
-    static const std::vector<Nh5wSpecCol> quad4 = {{"THETA", 'f', 1, 0.0, ""},
-                                                   {"ZOFFS", 'f', 1, 0.0, ""},
-                                                   {"TFLAG", 'i', 1, 0, ""},
-                                                   {"T", 'f', 4, 0.0, ""},
-                                                   {"MCID", 'i', 1, -1, ""}};
-    static const std::vector<Nh5wSpecCol> quad8 = {{"T", 'f', 4, 0.0, ""},
-                                                   {"THETA", 'f', 1, 0.0, ""},
-                                                   {"ZOFFS", 'f', 1, 0.0, ""},
-                                                   {"TFLAG", 'i', 1, 0, ""},
-                                                   {"MCID", 'i', 1, -1, ""}};
-    static const std::vector<Nh5wSpecCol> tria3 = {{"THETA", 'f', 1, 0.0, ""},
-                                                   {"ZOFFS", 'f', 1, 0.0, ""},
-                                                   {"TFLAG", 'i', 1, 0, ""},
-                                                   {"T", 'f', 3, 0.0, ""},
-                                                   {"MCID", 'i', 1, -1, ""}};
-    static const std::vector<Nh5wSpecCol> tria6 = {{"THETA", 'f', 1, 0.0, ""},
-                                                   {"ZOFFS", 'f', 1, 0.0, ""},
-                                                   {"T", 'f', 3, 0.0, ""},
-                                                   {"TFLAG", 'i', 1, 0, ""},
-                                                   {"MCID", 'i', 1, -1, ""}};
-    if (Card == "CQUAD" || Card == "CQUAD4")
-        return quad4;
-    if (Card == "CQUAD8")
-        return quad8;
-    if (Card == "CTRIA3")
-        return tria3;
-    if (Card == "CTRIA6")
-        return tria6;
-    return none;
-}
-
-const std::vector<Nh5wSpecCol>& nh5w_property_columns(int Prop) {
-    static const std::vector<Nh5wSpecCol> prod = {{"MID", 'i', 1, 1, ""},
-                                                  {"A", 'f', 1, 1.0, ""},
-                                                  {"J", 'f', 1, 0.0, ""},
-                                                  {"C", 'f', 1, 0.0, ""},
-                                                  {"NSM", 'f', 1, 0.0, ""}};
-    static const std::vector<Nh5wSpecCol> pshell = {
-        {"MID1", 'i', 1, 1, ""},  {"T", 'f', 1, 1.0, ""},   {"MID2", 'i', 1, -1, ""},
-        {"BK", 'f', 1, 1.0, ""},  {"MID3", 'i', 1, -1, ""}, {"TS", 'f', 1, 5.0 / 6.0, ""},
-        {"NSM", 'f', 1, 0.0, ""}, {"Z1", 'f', 1, -0.5, ""}, {"Z2", 'f', 1, 0.5, ""},
-        {"MID4", 'i', 1, -1, ""}};
-    static const std::vector<Nh5wSpecCol> psolid = {
-        {"MID", 'i', 1, 1, ""},    {"CORDM", 'i', 1, 0, ""}, {"IN", 'i', 1, 0, ""},
-        {"STRESS", 'i', 1, 0, ""}, {"ISOP", 'i', 1, 0, ""},  {"FCTN", 's', 1, 0, "SMEC"}};
-    static const std::vector<Nh5wSpecCol> ptube = {{"MID", 'i', 1, 1, ""},
-                                                   {"OD", 'f', 1, 1.0, ""},
-                                                   {"T", 'f', 1, 0.0, ""},
-                                                   {"NSM", 'f', 1, 0.0, ""}};
-    switch (Prop) {
-        case kNh5wProd:
-            return prod;
-        case kNh5wPshell:
-            return pshell;
-        case kNh5wPsolid:
-            return psolid;
-        default:
-            return ptube;
-    }
-}
-
-/// The 11 slots of a PBEAM station.
-std::size_t nh5w_pbeam_slot(std::size_t I, std::size_t N) {
-    return I == 0 ? std::size_t{0} : I == N - 1 ? std::size_t{10} : I;
-}
-
-/// A PBEAM's station arrays as `(11, 16)` rows of SO, XXB, A, I1, I2, I12, J, NSM and the outline
-/// points C, D, E, F (the columns C1...F2), from the id's field data; an id with none gets one
-/// segment of constant section, with A, I1, I2 and J of 1.
-struct Nh5wPbeam {
-    std::int64_t mMid = 1, mNseg = 1, mCcf = 1;
-    std::vector<double> mSlots;  // 11 x 16
-};
-
-Nh5wPbeam nh5w_pbeam(std::int64_t Pid, const Nh5wArrays& rArrays) {
-    static const std::map<std::string, std::vector<double>> kNone;
-    const auto beam = rArrays.find(Pid);
-    const auto& given = beam == rArrays.end() ? kNone : beam->second;
-    const auto scalar = [&](const char* pName, double Default) {
-        const auto it = given.find(pName);
-        return it == given.end() || it->second.empty() ? Default : it->second[0];
-    };
-    Nh5wPbeam out;
-    out.mMid = static_cast<std::int64_t>(scalar("MID", 1));
-    out.mNseg = static_cast<std::int64_t>(scalar("NSEG", 1));
-    out.mCcf = static_cast<std::int64_t>(scalar("CCF", 1));
-    if (out.mNseg < 1 || out.mNseg > 10)
-        nh5w_fail("PBEAM " + std::to_string(Pid) + " has " + std::to_string(out.mNseg) +
-                  " segments; a PBEAM holds 1 to 10");
-    const auto n = static_cast<std::size_t>(out.mNseg) + 1;
-    static const char* const kStation[] = {"SO", "XXB", "A", "I1", "I2", "I12", "J", "NSM"};
-    static const char* const kPoint[] = {"C1", "C2", "D1", "D2"};
-    const auto values = [&](const char* pName, std::size_t Count, std::vector<double> Default) {
-        const auto it = given.find(pName);
-        if (it == given.end())
-            return Default;
-        if (it->second.size() != Count)
-            nh5w_fail("'nastran:PBEAM_" + std::to_string(Pid) + ":" + pName + "' must have " +
-                      std::to_string(Count) + " value(s)");
-        return it->second;
-    };
-    out.mSlots.assign(11 * 16, 0.0);
-    for (std::size_t m = 0; m < 8; ++m) {
-        std::vector<double> def(
-            n, std::string_view(kStation[m]) == "NSM" || std::string_view(kStation[m]) == "I12"
-                   ? 0.0
-                   : 1.0);
-        if (std::string_view(kStation[m]) == "XXB") {
-            const double step = n > 1 ? 1.0 / static_cast<double>(n - 1) : 0.0;
-            for (std::size_t i = 0; i < n; ++i)
-                def[i] = static_cast<double>(i) * step;
-            def.back() = n > 1 ? 1.0 : 0.0;
-        }
-        const std::vector<double> v = values(kStation[m], n, def);
-        for (std::size_t i = 0; i < n; ++i)
-            out.mSlots[nh5w_pbeam_slot(i, n) * 16 + m] = v[i];
-    }
-    for (std::size_t p = 0; p < 4; ++p) {
-        const std::vector<double> v = values(kPoint[p], 2 * n, std::vector<double>(2 * n, 0.0));
-        for (std::size_t i = 0; i < n; ++i) {
-            out.mSlots[nh5w_pbeam_slot(i, n) * 16 + 8 + 2 * p] = v[2 * i];
-            out.mSlots[nh5w_pbeam_slot(i, n) * 16 + 9 + 2 * p] = v[2 * i + 1];
-        }
-    }
-    return out;
-}
-
-/// The columns of a card the writer fills from the schema (see `nh5w_fill`).
-std::vector<Nh5wColumn> nh5w_bar_card(const Nh5wCard& rCard, const std::vector<std::int64_t>& rEid,
-                                      const std::vector<std::int64_t>& rPid,
-                                      const std::vector<std::int64_t>& rNodes,
-                                      const std::vector<std::int64_t>& rComps,
-                                      const std::vector<double>& rBar) {
-    const std::size_t n = rEid.size();
-    const std::size_t w = rCard.mWidth;
-    const auto node = [&](std::size_t K) {
-        std::vector<std::int64_t> out(n);
-        for (std::size_t i = 0; i < n; ++i)
-            out[i] = rNodes[i * w + K];
-        return out;
-    };
-    const auto comp = [&](std::size_t K) {
-        std::vector<std::int64_t> out(n);
-        for (std::size_t i = 0; i < n; ++i)
-            out[i] = rComps[2 * i + K];
-        return out;
-    };
-    const auto bar = [&](std::size_t Lo, std::size_t Width) {
-        std::vector<double> out(n * Width);
-        for (std::size_t i = 0; i < n; ++i)
-            for (std::size_t k = 0; k < Width; ++k)
-                out[i * Width + k] = rBar[i * kNh5wBarWidth + Lo + k];
-        return out;
-    };
-    const auto bar_int = [&](std::size_t Lo) {
-        std::vector<std::int64_t> out(n);
-        for (std::size_t i = 0; i < n; ++i)
-            out[i] = static_cast<std::int64_t>(rBar[i * kNh5wBarWidth + Lo]);
-        return out;
-    };
-    const std::string_view name = rCard.mName;
-    std::vector<Nh5wColumn> out;
-    out.push_back(nh5w_ints("EID", rEid));
-    if (name == "CBAR" || name == "CBEAM") {
-        std::vector<std::int64_t> flag(n);
-        const std::vector<std::int64_t> g0 = bar_int(3);
-        for (std::size_t i = 0; i < n; ++i)
-            flag[i] = g0[i] != 0 ? 2 : 1;
-        out.push_back(nh5w_ints("PID", rPid));
-        out.push_back(nh5w_ints("GA", node(0)));
-        out.push_back(nh5w_ints("GB", node(1)));
-        if (name == "CBAR") {
-            out.push_back(nh5w_ints("FLAG", flag));
-            for (std::size_t k = 0; k < 3; ++k)
-                out.push_back(nh5w_floats("X" + std::to_string(k + 1), bar(k, 1)));
-            out.push_back(nh5w_ints("GO", g0));
-            out.push_back(nh5w_ints("PA", bar_int(4)));
-            out.push_back(nh5w_ints("PB", bar_int(5)));
-            const char* const w_names[6] = {"W1A", "W2A", "W3A", "W1B", "W2B", "W3B"};
-            for (std::size_t k = 0; k < 6; ++k)
-                out.push_back(nh5w_floats(w_names[k], bar(6 + k, 1)));
-        } else {
-            out.push_back(nh5w_floats("X", bar(0, 3), 3));
-            out.push_back(nh5w_ints("G0", g0));
-            out.push_back(nh5w_ints("F", flag));
-            out.push_back(nh5w_ints("PA", bar_int(4)));
-            out.push_back(nh5w_ints("PB", bar_int(5)));
-            out.push_back(nh5w_floats("WA", bar(6, 3), 3));
-            out.push_back(nh5w_floats("WB", bar(9, 3), 3));
-        }
-        return out;
-    }
-    if (name == "CELAS2" || name == "CDAMP2") {
-        out.push_back(nh5w_floats(name == "CELAS2" ? "K" : "B", bar(0, 1)));
-    } else if (name == "CELAS1" || name == "CDAMP1") {
-        out.push_back(nh5w_ints("PID", rPid));
-    } else if (name == "CSHEAR" || name == "CVISC") {
-        out.push_back(nh5w_ints("PID", rPid));
-        out.push_back(nh5w_ints("G", rNodes, w));
-        return out;
-    } else {  // PLOTEL
-        out.push_back(nh5w_ints("G", rNodes, w));
-        return out;
-    }
-    out.push_back(nh5w_ints("G1", node(0)));
-    out.push_back(nh5w_ints("G2", node(1)));
-    out.push_back(nh5w_ints("C1", comp(0)));
-    out.push_back(nh5w_ints("C2", comp(1)));
-    if (name == "CELAS2") {
-        out.push_back(nh5w_floats("GE", bar(1, 1)));
-        out.push_back(nh5w_floats("S", bar(2, 1)));
-    }
-    return out;
-}
-
-void nh5w_write_materials(hid_t File, const Nh5wModel& rModel) {
-    // The materials the properties name (MID, default 1) and those given.
-    std::set<std::int64_t> mids;
-    const auto mid_of = [&](const char* pCard, std::int64_t Pid, const char* pMember) {
-        const auto given = rModel.Values().find({pCard, Pid});
-        if (given != rModel.Values().end()) {
-            const auto it = given->second.find(pMember);
-            if (it != given->second.end())
-                return static_cast<std::int64_t>(it->second);
-        }
-        return std::int64_t{1};
-    };
-    for (const std::int64_t pid : rModel.Props(kNh5wPshell))
-        mids.insert(mid_of("PSHELL", pid, "MID1"));
-    for (const int prop : {kNh5wProd, kNh5wPsolid, kNh5wPtube, kNh5wPbar, kNh5wPshear})
-        for (const std::int64_t pid : rModel.Props(prop))
-            mids.insert(mid_of(kNh5wPropNames[prop], pid, "MID"));
-    for (const std::int64_t pid : rModel.Props(kNh5wPbeam))
-        mids.insert(nh5w_pbeam(pid, rModel.Beams()).mMid);
-    for (const std::int64_t pid : rModel.Props(kNh5wPcomp))
-        for (const auto& ply : rModel.Plies().at(pid))
-            mids.insert(static_cast<std::int64_t>(ply[0]));
-    const std::map<std::int64_t, std::string> cards = rModel.MaterialCards();
-    // any card given an id (the other cards' values are not written: those ids are MAT1s)
-    for (const auto& [mid, card] : cards)
-        mids.insert(mid);
-    {
-        std::set<std::int64_t> other;
-        for (const auto& [key, members] : rModel.Values())
-            if (key.first == "MAT1")
-                other.insert(key.second);
-    }
-    // MAT5, MAT8 and MAT9 ids were folded into `cards` by the model; list them with the rest.
-    if (mids.empty())
-        return;
-    nh5w_require_group(File, "/NASTRAN/INPUT/MATERIAL");
-    std::map<std::string, std::vector<std::int64_t>> by_card = {
-        {"MAT1", {}}, {"MAT2", {}}, {"MAT4", {}}};
-    for (const std::int64_t mid : mids) {
-        const auto at = cards.find(mid);
-        const std::string card = at == cards.end() ? "MAT1" : at->second;
-        by_card[by_card.count(card) ? card : "MAT1"].push_back(mid);
-    }
-    for (const auto& [card, ids] : by_card) {
-        if (ids.empty())
-            continue;
-        std::vector<Nh5wColumn> columns;
-        if (card == "MAT1") {
-            columns = nh5w_filled(ids.size(), {{"MID", 'i', 1, 1, ""},
-                                               {"E", 'f', 1, 1.0, ""},
-                                               {"G", 'f', 1, 0.0, ""},
-                                               {"NU", 'f', 1, 0.3, ""},
-                                               {"RHO", 'f', 1, 0.0, ""},
-                                               {"A", 'f', 1, 0.0, ""},
-                                               {"TREF", 'f', 1, 0.0, ""},
-                                               {"GE", 'f', 1, 0.0, ""},
-                                               {"ST", 'f', 1, 0.0, ""},
-                                               {"SC", 'f', 1, 0.0, ""},
-                                               {"SS", 'f', 1, 0.0, ""},
-                                               {"MCSID", 'i', 1, 0, ""}});
-            std::size_t k = 0;
-            for (const std::int64_t mid : ids) {
-                std::map<std::string, double> values;
-                const auto given = rModel.Values().find({"MAT1", mid});
-                if (given != rModel.Values().end())
-                    values = given->second;
-                values["MID"] = static_cast<double>(mid);
-                nh5w_set_values(columns, k, values);
-                ++k;
-            }
-            columns.push_back(nh5w_ints("DOMAIN_ID", std::vector<std::int64_t>(ids.size(), 1)));
-        } else {
-            std::vector<Nh5wColumn> provided = {nh5w_ints("MID", ids)};
-            for (const Nh5ValueCard& c : nh5_value_cards()) {
-                if (card != c.mCard)
-                    continue;
-                for (const Nh5Member& m : c.mMembers) {
-                    std::vector<double> floats;
-                    std::vector<std::int64_t> ints;
-                    for (const std::int64_t mid : ids) {
-                        double v = m.mDefault;
-                        const auto given = rModel.Values().find({card, mid});
-                        if (given != rModel.Values().end()) {
-                            const auto it = given->second.find(m.mName);
-                            if (it != given->second.end())
-                                v = it->second;
-                        }
-                        floats.push_back(v);
-                        ints.push_back(static_cast<std::int64_t>(v));
-                    }
-                    const std::string column = m.mColumn != nullptr ? m.mColumn : m.mName;
-                    provided.push_back(m.mInt ? nh5w_ints(column, std::move(ints))
-                                              : nh5w_floats(column, std::move(floats)));
-                }
-            }
-            columns = nh5w_fill("INPUT/MATERIAL/" + card, std::move(provided), ids.size());
-        }
-        nh5w_write_table(File, "/NASTRAN/INPUT/MATERIAL/" + card, columns);
-    }
-}
-
-void nh5w_write_model(hid_t File, const Nh5wModel& rModel) {
-    const std::size_t n = rModel.NumPoints();
-    auto domain = [](std::size_t Rows) {
-        return nh5w_ints("DOMAIN_ID", std::vector<std::int64_t>(Rows, 1));
-    };
-    nh5w_require_group(File, "/NASTRAN/INPUT");
-    nh5w_write_table(File, "/NASTRAN/INPUT/DOMAINS",
-                     {nh5w_ints("ID", {1}), nh5w_ints("SE", {0}), nh5w_ints("AFPM", {0}),
-                      nh5w_ints("TRMC", {0}), nh5w_ints("MODULE", {1})});
-    nh5w_require_group(File, "/NASTRAN/INPUT/NODE");
-    nh5w_write_table(
-        File, "/NASTRAN/INPUT/NODE/GRID",
-        {nh5w_ints("ID", rModel.NodeIds()), nh5w_ints("CP", std::vector<std::int64_t>(n, 0)),
-         nh5w_floats("X", rModel.Points(), 3), nh5w_ints("CD", std::vector<std::int64_t>(n, 0)),
-         nh5w_ints("PS", std::vector<std::int64_t>(n, 0)),
-         nh5w_ints("SEID", std::vector<std::int64_t>(n, 0)), domain(n)});
-    nh5w_require_group(File, "/NASTRAN/INPUT/ELEMENT");
-    for (std::size_t c = 0; c < kNh5wNumCards; ++c) {
-        const auto& rows = rModel.Rows(c);
-        if (rows.empty())
-            continue;
-        const Nh5wCard& card = kNh5wCards[c];
-        std::vector<std::int64_t> eid, pid, nodes(rows.size() * card.mWidth, 0);
-        std::vector<std::int64_t> comps;
-        std::vector<double> bar;
-        for (std::size_t r = 0; r < rows.size(); ++r) {
-            const Nh5wBlock& blk = rModel.Blocks()[rows[r].mBlock];
-            eid.push_back(rows[r].mEid);
-            pid.push_back(blk.mPids[rows[r].mRow]);
-            comps.push_back(blk.mComps[2 * rows[r].mRow]);
-            comps.push_back(blk.mComps[2 * rows[r].mRow + 1]);
-            bar.insert(bar.end(),
-                       blk.mBar.begin() + static_cast<long>(rows[r].mRow * kNh5wBarWidth),
-                       blk.mBar.begin() + static_cast<long>((rows[r].mRow + 1) * kNh5wBarWidth));
-            const std::int64_t* conn = blk.mConn.data() + rows[r].mRow * blk.mNodes;
-            for (std::size_t k = 0; k < blk.mNodes; ++k) {
-                const std::size_t at = (blk.mNodes > card.mLinear && card.mPerm != nullptr)
-                                           ? static_cast<std::size_t>(card.mPerm[k])
-                                           : k;
-                if (at < card.mWidth)
-                    nodes[r * card.mWidth + at] =
-                        rModel.NodeIds()[static_cast<std::size_t>(conn[k])];
-            }
-        }
-        const std::string_view name = card.mName;
-        if (name == "CBAR" || name == "CBEAM" || name == "CDAMP1" || name == "CDAMP2" ||
-            name == "CELAS1" || name == "CELAS2" || name == "CSHEAR" || name == "CVISC" ||
-            name == "PLOTEL") {
-            nh5w_write_table(
-                File, std::string("/NASTRAN/INPUT/ELEMENT/") + card.mName,
-                nh5w_fill(std::string("INPUT/ELEMENT/") + card.mName,
-                          nh5w_bar_card(card, eid, pid, nodes, comps, bar), rows.size()));
-            continue;
-        }
-        std::vector<Nh5wColumn> columns;
-        if (name == "CONROD") {
-            std::vector<std::int64_t> g1, g2;
-            for (std::size_t r = 0; r < rows.size(); ++r) {
-                g1.push_back(nodes[r * 2]);
-                g2.push_back(nodes[r * 2 + 1]);
-            }
-            columns.push_back(nh5w_ints("EID", eid));
-            columns.push_back(nh5w_ints("G1", g1));
-            columns.push_back(nh5w_ints("G2", g2));
-            for (auto& col : nh5w_filled(rows.size(), {{"MID", 'i', 1, 1, ""},
-                                                       {"A", 'f', 1, 1.0, ""},
-                                                       {"J", 'f', 1, 0.0, ""},
-                                                       {"C", 'f', 1, 0.0, ""},
-                                                       {"NSM", 'f', 1, 0.0, ""}}))
-                columns.push_back(std::move(col));
-        } else if (name == "CONM2") {
-            columns.push_back(nh5w_ints("EID", eid));
-            columns.push_back(nh5w_ints("G", nodes));
-            for (auto& col : nh5w_filled(rows.size(), {{"CID", 'i', 1, 0, ""},
-                                                       {"M", 'f', 1, 1.0, ""},
-                                                       {"X1", 'f', 1, 0.0, ""},
-                                                       {"X2", 'f', 1, 0.0, ""},
-                                                       {"X3", 'f', 1, 0.0, ""},
-                                                       {"I1", 'f', 1, 0.0, ""},
-                                                       {"I2", 'f', 2, 0.0, ""},
-                                                       {"I3", 'f', 3, 0.0, ""}}))
-                columns.push_back(std::move(col));
-        } else {
-            columns.push_back(nh5w_ints("EID", eid));
-            columns.push_back(nh5w_ints("PID", pid));
-            columns.push_back(nh5w_ints("G", nodes, card.mWidth));
-            for (auto& col : nh5w_filled(rows.size(), nh5w_element_extra(name)))
-                columns.push_back(std::move(col));
-        }
-        columns.push_back(domain(rows.size()));
-        nh5w_write_table(File, std::string("/NASTRAN/INPUT/ELEMENT/") + card.mName, columns);
-    }
-    nh5w_require_group(File, "/NASTRAN/INPUT/PROPERTY");
-    for (const int prop : {kNh5wProd, kNh5wPshell, kNh5wPsolid, kNh5wPtube}) {
-        const auto& pids = rModel.Props(prop);
-        if (pids.empty())
-            continue;
-        std::vector<Nh5wColumn> columns;
-        columns.push_back(nh5w_ints("PID", std::vector<std::int64_t>(pids.begin(), pids.end())));
-        for (auto& col : nh5w_filled(pids.size(), nh5w_property_columns(prop)))
-            columns.push_back(std::move(col));
-        std::size_t k = 0;
-        for (const std::int64_t pid : pids) {
-            const auto given = rModel.Values().find({kNh5wPropNames[prop], pid});
-            if (given != rModel.Values().end())
-                nh5w_set_values(columns, k, given->second);
-            ++k;
-        }
-        columns.push_back(domain(pids.size()));
-        nh5w_write_table(File, std::string("/NASTRAN/INPUT/PROPERTY/") + kNh5wPropNames[prop],
-                         columns);
-    }
-    for (const int prop : {kNh5wPbar, kNh5wPelas, kNh5wPdamp, kNh5wPvisc, kNh5wPshear}) {
-        const auto& pids = rModel.Props(prop);
-        if (pids.empty())
-            continue;
-        std::vector<Nh5wColumn> provided = {
-            nh5w_ints("PID", std::vector<std::int64_t>(pids.begin(), pids.end()))};
-        for (const Nh5ValueCard& c : nh5_value_cards()) {
-            if (std::string_view(c.mCard) != kNh5wPropNames[prop])
-                continue;
-            for (const Nh5Member& m : c.mMembers) {
-                std::vector<double> floats;
-                std::vector<std::int64_t> ints;
-                for (const std::int64_t pid : pids) {
-                    double v = m.mDefault;
-                    const auto given = rModel.Values().find({kNh5wPropNames[prop], pid});
-                    if (given != rModel.Values().end()) {
-                        const auto it = given->second.find(m.mName);
-                        if (it != given->second.end())
-                            v = it->second;
-                    }
-                    floats.push_back(v);
-                    ints.push_back(static_cast<std::int64_t>(v));
-                }
-                provided.push_back(m.mInt ? nh5w_ints(m.mName, std::move(ints))
-                                          : nh5w_floats(m.mName, std::move(floats)));
-            }
-        }
-        nh5w_write_table(File, std::string("/NASTRAN/INPUT/PROPERTY/") + kNh5wPropNames[prop],
-                         nh5w_fill(std::string("INPUT/PROPERTY/") + kNh5wPropNames[prop],
-                                   std::move(provided), pids.size()));
-    }
-    if (const auto& pids = rModel.Props(kNh5wPbeam); !pids.empty()) {
-        std::vector<std::int64_t> pid_list(pids.begin(), pids.end()), mid, nsegs, ccf;
-        static const char* const kNames[] = {"SO", "XXB", "A",  "I1", "I2", "I12", "J",  "NSM",
-                                             "C1", "C2",  "D1", "D2", "E1", "E2",  "F1", "F2"};
-        std::vector<std::vector<double>> slots(16);
-        for (const std::int64_t pid : pids) {
-            const Nh5wPbeam beam = nh5w_pbeam(pid, rModel.Beams());
-            mid.push_back(beam.mMid);
-            nsegs.push_back(beam.mNseg);
-            ccf.push_back(beam.mCcf);
-            for (std::size_t m = 0; m < 16; ++m)
-                for (std::size_t s = 0; s < 11; ++s)
-                    slots[m].push_back(beam.mSlots[s * 16 + m]);
-        }
-        std::vector<Nh5wColumn> provided = {nh5w_ints("PID", pid_list), nh5w_ints("MID", mid),
-                                            nh5w_ints("NSEGS", nsegs), nh5w_ints("CCF", ccf)};
-        for (std::size_t m = 0; m < 16; ++m)
-            provided.push_back(nh5w_floats(kNames[m], std::move(slots[m]), 11));
-        nh5w_write_table(File, "/NASTRAN/INPUT/PROPERTY/PBEAM",
-                         nh5w_fill("INPUT/PROPERTY/PBEAM", std::move(provided), pids.size()));
-    }
-    if (const auto& pids = rModel.Props(kNh5wPcomp); !pids.empty()) {
-        nh5w_require_group(File, "/NASTRAN/INPUT/PROPERTY/PCOMP");
-        std::vector<std::int64_t> pid_list(pids.begin(), pids.end()), nplies, pos, len, ft;
-        std::map<std::string, std::vector<double>> scalars;
-        std::vector<double> mid, t, theta, sout;
-        std::int64_t position = 0;
-        for (const std::int64_t pid : pids) {
-            const auto& plies = rModel.Plies().at(pid);
-            nplies.push_back(static_cast<std::int64_t>(plies.size()));
-            pos.push_back(position);
-            len.push_back(static_cast<std::int64_t>(plies.size()));
-            position += static_cast<std::int64_t>(plies.size());
-            const auto given = rModel.Values().find({"PCOMP", pid});
-            for (const char* member : {"Z0", "NSM", "SB", "TREF", "GE"}) {
-                double v = 0.0;
-                if (given != rModel.Values().end()) {
-                    const auto it = given->second.find(member);
-                    if (it != given->second.end())
-                        v = it->second;
-                }
-                scalars[member].push_back(v);
-            }
-            std::int64_t f = 0;
-            if (given != rModel.Values().end()) {
-                const auto it = given->second.find("FT");
-                if (it != given->second.end())
-                    f = static_cast<std::int64_t>(it->second);
-            }
-            ft.push_back(f);
-            for (const auto& ply : plies) {
-                mid.push_back(ply[0]);
-                t.push_back(ply[1]);
-                theta.push_back(ply[2]);
-                sout.push_back(ply[3]);
-            }
-        }
-        std::vector<Nh5wColumn> head = {nh5w_ints("PID", pid_list),
-                                        nh5w_ints("NPLIES", nplies),
-                                        nh5w_floats("Z0", scalars["Z0"]),
-                                        nh5w_floats("NSM", scalars["NSM"]),
-                                        nh5w_floats("SB", scalars["SB"]),
-                                        nh5w_ints("FT", ft),
-                                        nh5w_floats("TREF", scalars["TREF"]),
-                                        nh5w_floats("GE", scalars["GE"]),
-                                        nh5w_ints("PLY_POS", pos),
-                                        nh5w_ints("PLY_LEN", len)};
-        nh5w_write_table(File, "/NASTRAN/INPUT/PROPERTY/PCOMP/IDENTITY",
-                         nh5w_fill("INPUT/PROPERTY/PCOMP/IDENTITY", std::move(head), pids.size()));
-        std::vector<std::int64_t> mid_i(mid.begin(), mid.end()), sout_i(sout.begin(), sout.end());
-        std::vector<Nh5wColumn> ply = {
-            nh5w_ints("MID", std::move(mid_i)), nh5w_floats("T", std::move(t)),
-            nh5w_floats("THETA", std::move(theta)), nh5w_ints("SOUT", std::move(sout_i))};
-        nh5w_write_table(File, "/NASTRAN/INPUT/PROPERTY/PCOMP/PLY",
-                         nh5w_fill("INPUT/PROPERTY/PCOMP/PLY", std::move(ply), mid.size()));
-    }
-    nh5w_write_materials(File, rModel);
 }
 
 /// One result table over the steps that have rows for it, and its INDEX twin.
@@ -252814,6 +253283,40 @@ std::string nh5w_table_name(const std::string& rGroup, std::size_t Card,
     return kNh5wCards[Card].mFamily;
 }
 
+}  // namespace
+
+double nh5w_time_of(const Mesh& rMesh) {
+    return nh5w_scalar_double(rMesh, kSequenceTimeKey, 0.0);
+}
+
+Nh5wStep nh5w_make_step(const Mesh& rMesh, const Nh5wModel& rModel, double Time, std::size_t Index,
+                        std::set<std::string>& rTaken) {
+    Nh5wStep step;
+    step.mDomain = static_cast<std::int64_t>(Index) + 1;
+    step.mSubcase = nh5w_scalar_int(rMesh, "nastran:subcase", 1);
+    step.mStep = nh5w_scalar_int(rMesh, "nastran:step", static_cast<std::int64_t>(Index));
+    step.mAnalysis = nh5w_scalar_int(rMesh, "nastran:analysis", Time == 0.0 ? 1 : 6);
+    step.mTime = Time;
+    step.mEigi = nh5w_scalar_double(rMesh, "nastran:eigi", 0.0);
+    step.mMode = nh5w_scalar_int(rMesh, "nastran:mode", 1);
+    nh5w_nodal_members(rMesh, rModel.NumPoints(), rTaken, step.mNodal);
+    nh5w_element_members(rMesh, rModel, rTaken, step.mElemental);
+    for (const auto& [table, members] : step.mNodal) {
+        step.mSignature += "N:" + table;
+        for (const auto& [m, v] : members)
+            step.mSignature += "," + m;
+        step.mSignature += ";";
+    }
+    for (const auto& [key, table] : step.mElemental) {
+        step.mSignature += "E:" + std::get<0>(key) + "/" + std::to_string(std::get<1>(key)) + "/" +
+                           std::get<2>(key);
+        for (const Nh5wColumn& c : table.mColumns)
+            step.mSignature += "," + c.mName;
+        step.mSignature += ";";
+    }
+    return step;
+}
+
 void nh5w_write_results(hid_t File, const Nh5wModel& rModel, const std::vector<Nh5wStep>& rSteps) {
     bool any = false;
     for (const Nh5wStep& s : rSteps)
@@ -252867,11 +253370,13 @@ void nh5w_write_results(hid_t File, const Nh5wModel& rModel, const std::vector<N
             }
             std::vector<Nh5wColumn> columns;
             std::vector<std::int64_t> ids;
+            ids.reserve(keep.size());
             for (const std::size_t i : keep)
                 ids.push_back(rModel.NodeIds()[i]);
             columns.push_back(nh5w_ints("ID", ids));
             for (const auto& [m, v] : members) {
                 std::vector<double> picked;
+                picked.reserve(keep.size());
                 for (const std::size_t i : keep)
                     picked.push_back(v[i]);
                 columns.push_back(nh5w_floats(m, std::move(picked)));
@@ -252888,6 +253393,7 @@ void nh5w_write_results(hid_t File, const Nh5wModel& rModel, const std::vector<N
     for (const Nh5wKey& key : keys) {
         const std::string& group = std::get<0>(key);
         const std::string name = nh5w_table_name(group, std::get<1>(key), std::get<2>(key));
+        const std::string path = std::string("RESULT/ELEMENTAL/").append(group).append("/") + name;
         std::vector<std::pair<std::int64_t, std::vector<Nh5wColumn>>> per_step;
         for (const Nh5wStep& s : rSteps) {
             const auto it = s.mElemental.find(key);
@@ -252907,6 +253413,7 @@ void nh5w_write_results(hid_t File, const Nh5wModel& rModel, const std::vector<N
             }
             std::vector<Nh5wColumn> provided;
             std::vector<std::int64_t> eids;
+            eids.reserve(keep.size());
             for (const std::size_t i : keep)
                 eids.push_back(table.mEid[i]);
             provided.push_back(nh5w_ints(group == "ENERGY" ? "ID" : "EID", eids));
@@ -252927,94 +253434,16 @@ void nh5w_write_results(hid_t File, const Nh5wModel& rModel, const std::vector<N
                 }
                 provided.push_back(std::move(picked));
             }
-            per_step.emplace_back(s.mDomain, nh5w_fill("RESULT/ELEMENTAL/" + group + "/" + name,
-                                                       std::move(provided), keep.size()));
+            per_step.emplace_back(s.mDomain, nh5w_fill(path, std::move(provided), keep.size()));
         }
         nh5w_emit(File, "ELEMENTAL/" + group, name, per_step);
     }
 }
 
-void nh5w_assemble(const std::string& rPath, const Nh5wModel& rModel,
-                   const std::vector<Nh5wStep>& rSteps) {
-    detail::LibraryLock lock;
-    h5::SilenceErrors quiet;
-    h5::Hid file = h5::create_file(rPath);
-    if (!file.Valid())
-        nh5w_fail("could not create " + rPath);
-    h5::write_attr_int_array(file, "SCHEMA", {20200});
-    nh5w_write_model(file, rModel);
-    nh5w_write_results(file, rModel, rSteps);
-}
-
-}  // namespace
-
-void write_nastran_h5(const std::string& rPath, const Mesh& rMesh) {
-    const detail::ProvenanceSlotlessWrite slotless;
-    const Nh5wModel model(rMesh);
-    std::set<std::string> taken;
-    std::vector<Nh5wStep> steps;
-    steps.push_back(nh5w_make_step(rMesh, model, nh5w_time_of(rMesh), 0, taken));
-    nh5w_warn_dropped(rMesh, model, taken);
-    nh5w_assemble(rPath, model, steps);
-}
-
-struct NastranH5SeriesWriter::Impl {
-    std::string mPath;
-    std::optional<Nh5wModel> mModel;
-    std::vector<Nh5wStep> mSteps;
-    bool mDone = false;
-};
-
-NastranH5SeriesWriter::NastranH5SeriesWriter(const std::string& rPath)
-    : mpImpl(std::make_unique<Impl>()) {
-    mpImpl->mPath = rPath;
-}
-
-NastranH5SeriesWriter::~NastranH5SeriesWriter() = default;
-NastranH5SeriesWriter::NastranH5SeriesWriter(NastranH5SeriesWriter&&) noexcept = default;
-NastranH5SeriesWriter& NastranH5SeriesWriter::operator=(NastranH5SeriesWriter&&) noexcept = default;
-
-void NastranH5SeriesWriter::Write(double Time, const Mesh& rMesh) {
-    if (!mpImpl)
-        nh5w_fail("series: the writer was moved from");
-    Impl& s = *mpImpl;
-    const std::size_t index = s.mSteps.size();
-    if (!s.mModel) {
-        s.mModel.emplace(rMesh);
-    } else if (s.mModel->Signature() != detail::nastran_signature(rMesh)) {
-        nh5w_fail("series: step " + std::to_string(index) +
-                  "'s points or cells differ from the first step's; a results file holds one "
-                  "model -- write one file per step with '{step}'");
-    }
-    std::set<std::string> taken;
-    Nh5wStep step = nh5w_make_step(rMesh, *s.mModel, Time, index, taken);
-    if (s.mSteps.empty()) {
-        nh5w_warn_dropped(rMesh, *s.mModel, taken);
-    } else if (step.mSignature != s.mSteps.front().mSignature) {
-        nh5w_fail("series: step " + std::to_string(index) +
-                  "'s result arrays differ from the first step's; a result table holds the same "
-                  "members in every domain");
-    }
-    s.mSteps.push_back(std::move(step));
-}
-
-std::size_t NastranH5SeriesWriter::NumSteps() const noexcept {
-    return mpImpl ? mpImpl->mSteps.size() : 0;
-}
-
-void NastranH5SeriesWriter::Finalize() {
-    if (!mpImpl || mpImpl->mDone)
-        return;
-    if (mpImpl->mSteps.empty())
-        nh5w_fail("series: no step was written to " + mpImpl->mPath);
-    mpImpl->mDone = true;
-    nh5w_assemble(mpImpl->mPath, *mpImpl->mModel, mpImpl->mSteps);
-}
-
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail::nh5_detail
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5
-// ===== end src/cpp/src/formats/nastran_h5.cpp =====
+// ===== end src/cpp/src/formats/nastran_h5_write_results.cpp =====
 // ===== begin src/cpp/src/formats/nastran_op2.cpp =====
 #include <algorithm>
 #include <array>
@@ -346767,14 +347196,10 @@ MeshBooleanResult mesh_boolean(const Mesh& rA, const Mesh& rB, const MeshBoolean
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
-#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <map>
 #include <memory>
-#include <numeric>
-#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -346784,6 +347209,59 @@ MeshBooleanResult mesh_boolean(const Mesh& rA, const Mesh& rB, const MeshBoolean
 
 // Project includes
 
+
+namespace meshioplusplus::detail::mcad_detail {
+
+void McadSurfaceRun::Warn(const std::string& rMessage) {
+    log::warn("mesh_cad_surface: {}", rMessage);
+    mResult.mWarnings.push_back(rMessage);
+}
+
+MeshCadSurfaceResult McadSurfaceRun::Run() {
+    if (mrBrep.mFaces.empty())
+        mcad_fail("the B-rep has no faces");
+    SetTolerance();
+    ReadFaces();
+    ReadEdges();
+    ReadModelTolerance();
+    PairTrims();
+    DeclaredTolerances();
+    RotateClosedEdges();
+    JoinCorners();
+    SampleEdges();
+    SuppressCorners();
+    SeparateLoops();
+    SetQuality();
+    MeshFaces(true, false);
+    MergeSlivers();
+    RefineBoundary();
+    McadAssembleInput assemble_in{mrBrep,
+                                  mrOptions,
+                                  mExtras,
+                                  mpExtrasReport,
+                                  mpMetric,
+                                  mQuadOrder,
+                                  mResult,
+                                  mFaces,
+                                  mUses,
+                                  mTraces,
+                                  mEdges,
+                                  mBoundary,
+                                  mSuppressed,
+                                  mMergedFound,
+                                  mBoundaryRefinement,
+                                  mTol,
+                                  mpSize,
+                                  mpSamples,
+                                  mpChains,
+                                  mEdgeTol,
+                                  mTolAccepted,
+                                  mProjectionAccepted,
+                                  mpFolds ? &mpFolds->mFolds : nullptr};
+    return mcad_assemble_and_curve(assemble_in);
+}
+
+}  // namespace meshioplusplus::detail::mcad_detail
 
 namespace meshioplusplus {
 
@@ -346824,12 +347302,6 @@ const char* mesh_cad_smoothing_name(MeshCadSmoothing Method) {
 namespace {
 
 /// Meshing with the folded elements noted, and some faces meshed smaller.
-struct McadFoldRun {
-    std::vector<McadFold> mFolds;                     ///< out: the elements straightened
-    std::vector<char> mFiner;                         ///< the faces meshed by `pSize`
-    const detail::MeshCadSizeField* pSize = nullptr;  ///< and the edges about them; null for none
-};
-
 /// One meshing of the model: with @p pSize, sized by that field; with
 /// @p pSamples, the size samples of every face appended in face order.
 /// The given sizes' refusals (6.3.1).
@@ -346888,1829 +347360,17 @@ MeshCadSurfaceResult mcad_surface_run(const BrepInfo& rBrep, const MeshCadSurfac
                                       MeshCadSurfaceExtrasReport* pExtrasReport = nullptr,
                                       const detail::MeshCadMetricField* pMetric = nullptr,
                                       int QuadOrder = 1, McadFoldRun* pFolds = nullptr) {
-    if (rBrep.mFaces.empty())
-        mcad_fail("the B-rep has no faces");
-    const MeshCadSurfaceExtras extras = pExtras ? *pExtras : MeshCadSurfaceExtras{};
-    const double h = rOptions.mTargetSize;
-    MeshCadSurfaceResult result;
-    const auto warn = [&](const std::string& rMsg) {
-        log::warn("mesh_cad_surface: {}", rMsg);
-        result.mWarnings.push_back(rMsg);
-    };
-
-    // The tolerance: relative to the control nets' box unless given.
-    double lo[3] = {std::numeric_limits<double>::infinity(),
-                    std::numeric_limits<double>::infinity(),
-                    std::numeric_limits<double>::infinity()};
-    double hi[3] = {-lo[0], -lo[1], -lo[2]};
-    for (const NurbsPatch& r_p : rBrep.mPatches) {
-        if (r_p.mControlPoints.Dtype() != DType::Float64 ||
-            r_p.mControlPoints.Shape().size() != 2 || r_p.mControlPoints.Shape()[1] != 3)
-            continue;
-        const double* c = r_p.mControlPoints.As<double>();
-        for (std::size_t i = 0; i < r_p.mControlPoints.Shape()[0]; ++i)
-            for (int k = 0; k < 3; ++k)
-                if (std::isfinite(c[3 * i + static_cast<std::size_t>(k)])) {
-                    lo[k] = std::min(lo[k], c[3 * i + static_cast<std::size_t>(k)]);
-                    hi[k] = std::max(hi[k], c[3 * i + static_cast<std::size_t>(k)]);
-                }
-    }
-    double diag = 0.0;
-    if (lo[0] <= hi[0])
-        diag = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
-                         (hi[2] - lo[2]) * (hi[2] - lo[2]));
-    const double tol = rOptions.mGeometricTolerance > 0.0 ? rOptions.mGeometricTolerance
-                                                          : (diag > 0.0 ? 1e-7 * diag : 1e-12);
-    result.mTolerance = tol;
-    // Two uses of an edge or corner farther apart than this mean the B-rep's
-    // topology does not describe its geometry: the faces using them fail.
-    const double gap_fail = std::max(0.25 * h, 10.0 * tol);
-
-    // Faces, their surfaces and their trims (one use each).
-    const std::size_t nf = rBrep.mFaces.size();
-    std::vector<McadFace> faces(nf);
-    std::vector<McadUse> uses;
-    for (std::size_t f = 0; f < nf; ++f) {
-        const BrepFace& r_bf = rBrep.mFaces[f];
-        McadFace& r_f = faces[f];
-        r_f.mRecord.mFace = static_cast<std::int64_t>(f);
-        r_f.mRecord.mId = r_bf.mId;
-        const auto unsupported = [&](const std::string& rWhy) {
-            r_f.mRecord.mStatus = MeshCadFaceStatus::Unsupported;
-            r_f.mRecord.mReason = rWhy;
-        };
-        if (r_bf.mPatch < 0 || static_cast<std::size_t>(r_bf.mPatch) >= rBrep.mPatches.size()) {
-            unsupported("its patch index is out of range");
-            continue;
-        }
-        try {
-            r_f.pSurface = std::make_unique<detail::BrepSurfaceEval>(
-                rBrep.mPatches[static_cast<std::size_t>(r_bf.mPatch)], r_bf.mRational);
-        } catch (const std::invalid_argument& r_e) {
-            unsupported(mcad_why(r_e));
-            continue;
-        }
-        const auto add_use = [&](const BrepCurve* pC, bool Forward, std::int64_t TrimIndex) {
-            McadUse u;
-            u.mFace = f;
-            u.pCurve = pC;
-            u.mForward = Forward;
-            u.mTrimIndex = TrimIndex;
-            uses.push_back(std::move(u));
-            return uses.size() - 1;
-        };
-        bool any_trim = false;
-        for (const BrepLoop& r_l : r_bf.mLoops)
-            any_trim = any_trim || !r_l.mTrims.empty();
-        if (!any_trim) {
-            // An untrimmed face: its parameter rectangle, counter-clockwise.
-            const auto& b = r_f.pSurface->Box();
-            r_f.mSynthetic = {mcad_line(b[0], b[2], b[1], b[2]), mcad_line(b[1], b[2], b[1], b[3]),
-                              mcad_line(b[1], b[3], b[0], b[3]), mcad_line(b[0], b[3], b[0], b[2])};
-            std::vector<std::size_t> loop;
-            loop.reserve(r_f.mSynthetic.size());
-            for (const BrepCurve& r_c : r_f.mSynthetic)
-                loop.push_back(add_use(&r_c, true, -1));
-            for (const std::size_t u : loop)
-                uses[u].mLoopSize = loop.size();
-            r_f.mLoops.push_back(std::move(loop));
-        } else {
-            for (const BrepLoop& r_l : r_bf.mLoops) {
-                std::vector<std::size_t> loop;
-                for (const std::size_t k : mcad_chain(r_l))
-                    loop.push_back(add_use(&r_l.mTrims[k].mCurve, r_l.mTrims[k].mDirection,
-                                           r_l.mTrims[k].mTrimIndex));
-                for (const std::size_t u : loop)
-                    uses[u].mLoopSize = loop.size();
-                if (!loop.empty())
-                    r_f.mLoops.push_back(std::move(loop));
-            }
-        }
-        // Embedded edges (a coupling or load curve): uses with no loop,
-        // inserted as constrained segments once the loops are classified.
-        for (const BrepTrim& r_t : r_bf.mEmbeddedEdges) {
-            const std::size_t u = add_use(&r_t.mCurve, r_t.mDirection, r_t.mTrimIndex);
-            uses[u].mEmbedded = true;
-            r_f.mEmbedded.push_back(u);
-        }
-        r_f.mUsable = true;
-    }
-    std::vector<std::optional<detail::TrimTrace>> traces(uses.size());
-    std::vector<std::string> trace_why(uses.size());
-    parallel_for(
-        uses.size(),
-        [&](std::size_t u) {
-            try {
-                traces[u].emplace(faces[uses[u].mFace].pSurface.get(),
-                                  detail::BrepCurveEval(*uses[u].pCurve), uses[u].mForward);
-            } catch (const std::exception& r_e) {
-                trace_why[u] = mcad_why(r_e);
-            }
-        },
-        1);
-    for (std::size_t u = 0; u < uses.size(); ++u) {
-        McadFace& r_f = faces[uses[u].mFace];
-        if (trace_why[u].empty())
-            continue;
-        if (uses[u].mEmbedded) {
-            // An invalid embedded curve is left out; the face is meshed.
-            r_f.mSkipped.emplace_back(u, trace_why[u]);
-        } else if (r_f.mUsable) {
-            r_f.mUsable = false;
-            r_f.mRecord.mStatus = MeshCadFaceStatus::Unsupported;
-            r_f.mRecord.mReason = trace_why[u];
-        }
-    }
-    const auto live = [&](std::size_t U) {
-        return faces[uses[U].mFace].mUsable && traces[U].has_value();
-    };
-
-    // Edges: the B-rep's own, then the trims none names (paired when their
-    // images coincide), each with its uses in ascending order.
-    std::unordered_map<std::int64_t, std::size_t> face_by_id;
-    std::unordered_map<std::string, std::size_t> face_by_name;
-    for (std::size_t f = 0; f < nf; ++f) {
-        if (rBrep.mFaces[f].mId >= 0)
-            face_by_id.emplace(rBrep.mFaces[f].mId, f);
-        if (!rBrep.mFaces[f].mName.empty())
-            face_by_name.emplace(rBrep.mFaces[f].mName, f);
-    }
-    std::map<std::pair<std::size_t, std::int64_t>, std::size_t> use_by_trim;
-    for (std::size_t u = 0; u < uses.size(); ++u)
-        if (uses[u].mTrimIndex >= 0)
-            use_by_trim.emplace(std::make_pair(uses[u].mFace, uses[u].mTrimIndex), u);
-    std::vector<McadEdge> edges;
-    for (std::size_t e = 0; e < rBrep.mEdges.size(); ++e) {
-        McadEdge ed;
-        ed.mBrepEdge = static_cast<std::int64_t>(e);
-        for (const BrepRef& r_r : rBrep.mEdges[e].mTopology) {
-            std::optional<std::size_t> f;
-            if (r_r.mId >= 0) {
-                const auto it = face_by_id.find(r_r.mId);
-                if (it != face_by_id.end())
-                    f = it->second;
-            } else if (!r_r.mName.empty()) {
-                const auto it = face_by_name.find(r_r.mName);
-                if (it != face_by_name.end())
-                    f = it->second;
-            }
-            if (!f) {
-                warn("edge " + std::to_string(e) + " refers to a face that does not exist");
-                continue;
-            }
-            // A face already refused has no trims; its refusal says why.
-            if (faces[*f].mRecord.mStatus != MeshCadFaceStatus::Ok)
-                continue;
-            const auto it = use_by_trim.find({*f, r_r.mTrimIndex});
-            if (it == use_by_trim.end()) {
-                warn("edge " + std::to_string(e) + " refers to trim " +
-                     std::to_string(r_r.mTrimIndex) + " of face " + std::to_string(*f) +
-                     ", which does not exist");
-                continue;
-            }
-            McadUse& r_u = uses[it->second];
-            if (!live(it->second))
-                continue;
-            if (r_u.mEdge >= 0) {
-                warn("trim " + std::to_string(r_r.mTrimIndex) + " of face " + std::to_string(*f) +
-                     " is used by two edges; the first is kept");
-                continue;
-            }
-            r_u.mEdge = static_cast<std::int64_t>(edges.size());
-            ed.mUses.push_back(it->second);
-        }
-        if (ed.mUses.empty())
-            continue;
-        std::sort(ed.mUses.begin(), ed.mUses.end());
-        ed.mMaster = ed.mUses.front();
-        edges.push_back(std::move(ed));
-    }
-    // The model's own tolerance at file level (6.5.1): Kratos CAD JSON's
-    // `tolerances.model_tolerance`, kept in the B-rep's extra JSON. With
-    // `mModelTolerances` it is the floor of every declared tolerance below
-    // and pairs the trims no edge names.
-    double model_tol = tol;
-    if (extras.mModelTolerances && !rBrep.mExtra.empty()) {
-        detail::JsonValue doc;
-        bool parsed = true;
-        try {
-            doc = detail::parse_json(rBrep.mExtra, "mesh_cad_surface");
-        } catch (const std::exception&) {
-            parsed = false;  // not JSON: nothing declared
-        }
-        const detail::JsonValue* p_tols =
-            parsed && doc.IsObject() ? doc.Find("tolerances") : nullptr;
-        const detail::JsonValue* p_m =
-            p_tols && p_tols->IsObject() ? p_tols->Find("model_tolerance") : nullptr;
-        if (p_m) {
-            if (p_m->IsNumber() && std::isfinite(p_m->mNumber) && p_m->mNumber >= 0.0)
-                model_tol = std::max(tol, p_m->mNumber);
-            else
-                warn(
-                    "the model's declared tolerance is not a finite, non-negative number; the "
-                    "global one is used");
-        }
-    }
-    // (edge, gap): trims paired only under the model's tolerance.
-    std::vector<std::pair<std::size_t, double>> pairing_accepted;
-    {
-        std::vector<std::size_t> free_uses;
-        for (std::size_t u = 0; u < uses.size(); ++u)
-            if (live(u) && uses[u].mEdge < 0)
-                free_uses.push_back(u);
-        struct Probe {
-            Vec3 mStart, mMid, mEnd;
-            bool mDegenerate;
-        };
-        std::vector<Probe> probe(free_uses.size());
-        for (std::size_t i = 0; i < free_uses.size(); ++i) {
-            const detail::TrimTrace& r_t = *traces[free_uses[i]];
-            probe[i] = {r_t.Point(r_t.Start()), r_t.Point(r_t.ParamAtLength(0.5 * r_t.Length())),
-                        r_t.Point(r_t.End()), !(r_t.Length() > tol)};
-        }
-        std::vector<std::uint8_t> taken(free_uses.size(), 0);
-        for (std::size_t i = 0; i < free_uses.size(); ++i) {
-            if (taken[i])
-                continue;
-            taken[i] = true;
-            McadEdge ed;
-            ed.mUses.push_back(free_uses[i]);
-            if (rOptions.mMatchUnreferencedTrims && !probe[i].mDegenerate) {
-                for (std::size_t j = i + 1; j < free_uses.size(); ++j) {
-                    if (taken[j] || probe[j].mDegenerate)
-                        continue;
-                    const Probe& a = probe[i];
-                    const Probe& b = probe[j];
-                    // The largest of the three distances, ends either way.
-                    const double same =
-                        std::max({detail::vec3_norm(detail::vec3_sub(a.mStart, b.mStart)),
-                                  detail::vec3_norm(detail::vec3_sub(a.mEnd, b.mEnd)),
-                                  detail::vec3_norm(detail::vec3_sub(a.mMid, b.mMid))});
-                    const double flipped =
-                        std::max({detail::vec3_norm(detail::vec3_sub(a.mStart, b.mEnd)),
-                                  detail::vec3_norm(detail::vec3_sub(a.mEnd, b.mStart)),
-                                  detail::vec3_norm(detail::vec3_sub(a.mMid, b.mMid))});
-                    const double gap = std::min(same, flipped);
-                    if (gap <= model_tol) {
-                        taken[j] = true;
-                        ed.mUses.push_back(free_uses[j]);
-                        if (gap > tol)
-                            pairing_accepted.emplace_back(edges.size(), gap);
-                    }
-                }
-            }
-            for (const std::size_t u : ed.mUses)
-                uses[u].mEdge = static_cast<std::int64_t>(edges.size());
-            ed.mMaster = ed.mUses.front();
-            edges.push_back(std::move(ed));
-        }
-    }
-
-    // A model's own tolerances (6.5.1): an edge's "tolerance" and its ends'
-    // "end_tolerances" in its extra JSON (a STEP or IGES read writes
-    // OpenCASCADE's), each taken no smaller than the global one, decide for
-    // that edge and its corners where its uses start at one point and how
-    // far apart they may lie. Degeneracy and sampling keep the global one:
-    // a declared tolerance never makes an edge a pole.
-    std::vector<double> edge_tol(edges.size(), model_tol);
-    std::vector<double> corner_tol(edges.size(), model_tol);
-    // (edge, where): the largest gap a declared tolerance accepted there,
-    // and the tolerance that accepted it.
-    std::map<std::pair<std::size_t, std::string>, std::pair<double, double>> tol_accepted;
-    std::vector<double> projection_accepted(edges.size(), 0.0);
-    if (extras.mModelTolerances)
-        for (std::size_t e = 0; e < edges.size(); ++e) {
-            const std::int64_t be = edges[e].mBrepEdge;
-            if (be < 0 || rBrep.mEdges[static_cast<std::size_t>(be)].mExtra.empty())
-                continue;
-            const std::string& r_extra = rBrep.mEdges[static_cast<std::size_t>(be)].mExtra;
-            const auto bad = [&]() {
-                warn("edge " + std::to_string(be) +
-                     ": its declared tolerance is not a finite, non-negative number; the "
-                     "global one is used");
-            };
-            detail::JsonValue doc;
-            try {
-                doc = detail::parse_json(r_extra, "mesh_cad_surface");
-            } catch (const std::exception&) {
-                continue;  // not JSON: nothing declared
-            }
-            if (!doc.IsObject())
-                continue;
-            const auto number = [](const detail::JsonValue* pV, double& rOut) {
-                if (!pV || !pV->IsNumber() || !std::isfinite(pV->mNumber) || pV->mNumber < 0.0)
-                    return false;
-                rOut = pV->mNumber;
-                return true;
-            };
-            if (const detail::JsonValue* p_t = doc.Find("tolerance")) {
-                double t = 0.0;
-                if (number(p_t, t))
-                    edge_tol[e] = std::max(model_tol, t);
-                else
-                    bad();
-            }
-            corner_tol[e] = edge_tol[e];
-            if (const detail::JsonValue* p_ends = doc.Find("end_tolerances")) {
-                if (!p_ends->IsArray()) {
-                    bad();
-                } else {
-                    for (const detail::JsonValue& r_v : p_ends->mItems) {
-                        double t = 0.0;
-                        if (number(&r_v, t))
-                            corner_tol[e] = std::max(corner_tol[e], t);
-                        else
-                            bad();
-                    }
-                }
-            }
-        }
-    const auto accepted = [&](std::int64_t E, double Gap, const char* pWhere, double Declared) {
-        if (E < 0)
-            return;
-        auto& r_g = tol_accepted[{static_cast<std::size_t>(E), pWhere}];
-        r_g.first = std::max(r_g.first, Gap);
-        r_g.second = std::max(r_g.second, Declared);
-    };
-    for (const auto& [e, gap] : pairing_accepted)
-        accepted(static_cast<std::int64_t>(e), gap, "pairing", model_tol);
-    // The tolerances a model declares at its vertices (6.5.1): a
-    // `BrepVertex`'s `"tolerance"` in its extra JSON, at the end of each trim
-    // it names nearer its local coordinates (the start without them).
-    std::vector<std::pair<std::size_t, double>> vertex_tol;  // (slot, tolerance)
-    if (extras.mModelTolerances)
-        for (std::size_t v = 0; v < rBrep.mVertices.size(); ++v) {
-            const BrepVertex& r_v = rBrep.mVertices[v];
-            if (r_v.mExtra.empty())
-                continue;
-            detail::JsonValue doc;
-            try {
-                doc = detail::parse_json(r_v.mExtra, "mesh_cad_surface");
-            } catch (const std::exception&) {
-                continue;  // not JSON: nothing declared
-            }
-            const detail::JsonValue* p_t = doc.IsObject() ? doc.Find("tolerance") : nullptr;
-            if (!p_t)
-                continue;
-            if (!p_t->IsNumber() || !std::isfinite(p_t->mNumber) || p_t->mNumber < 0.0) {
-                warn("vertex " + std::to_string(v) +
-                     ": its declared tolerance is not a finite, non-negative number; the global "
-                     "one is used");
-                continue;
-            }
-            for (const BrepRef& r_r : r_v.mTopology) {
-                std::optional<std::size_t> f;
-                if (r_r.mId >= 0) {
-                    const auto it = face_by_id.find(r_r.mId);
-                    if (it != face_by_id.end())
-                        f = it->second;
-                } else if (!r_r.mName.empty()) {
-                    const auto it = face_by_name.find(r_r.mName);
-                    if (it != face_by_name.end())
-                        f = it->second;
-                }
-                if (!f)
-                    continue;
-                const auto it = use_by_trim.find({*f, r_r.mTrimIndex});
-                if (it == use_by_trim.end() || !live(it->second))
-                    continue;
-                int end = 0;
-                if (r_r.mLocalCoordinates.size() >= 2) {
-                    const detail::TrimTrace& r_tr = *traces[it->second];
-                    const Vec2 a = r_tr.Uv(r_tr.Start());
-                    const Vec2 b = r_tr.Uv(r_tr.End());
-                    const double u0 = r_r.mLocalCoordinates[0];
-                    const double v0 = r_r.mLocalCoordinates[1];
-                    const double da = (a[0] - u0) * (a[0] - u0) + (a[1] - v0) * (a[1] - v0);
-                    const double db = (b[0] - u0) * (b[0] - u0) + (b[1] - v0) * (b[1] - v0);
-                    end = db < da ? 1 : 0;
-                }
-                vertex_tol.emplace_back(2 * it->second + static_cast<std::size_t>(end),
-                                        std::max(model_tol, p_t->mNumber));
-            }
-        }
-
-    // Closed edges whose uses start at different points (a cap's circle
-    // listed from another angle than the cylinder's rim): a use alone in its
-    // loop and closed in its face's parameters can start anywhere, so it is
-    // rotated onto the corner where the edge's anchor starts. The anchor is
-    // the first use that cannot be rotated (its loop has other trims), or the
-    // first use. Models whose uses start together are not touched.
-    const auto closed_3d = [&](std::size_t U) {
-        const detail::TrimTrace& r_t = *traces[U];
-        return r_t.Length() > tol && detail::vec3_norm(detail::vec3_sub(
-                                         r_t.Point(r_t.Start()), r_t.Point(r_t.End()))) <= tol;
-    };
-    const auto rotatable = [&](std::size_t U) {
-        if (uses[U].mLoopSize != 1 || !closed_3d(U))
-            return false;
-        const detail::TrimTrace& r_t = *traces[U];
-        const Vec2 a = r_t.Uv(r_t.Start());
-        const Vec2 b = r_t.Uv(r_t.End());
-        const auto& r_box = faces[uses[U].mFace].pSurface->Box();
-        const double extent = std::hypot(r_box[1] - r_box[0], r_box[3] - r_box[2]);
-        return std::hypot(a[0] - b[0], a[1] - b[1]) <= 1e-9 * extent;
-    };
-    for (std::size_t e = 0; e < edges.size(); ++e) {
-        McadEdge& r_e = edges[e];
-        if (r_e.mUses.size() < 2 || !closed_3d(r_e.mUses.front()))
-            continue;
-        const auto start_of = [&](std::size_t U) { return traces[U]->Point(traces[U]->Start()); };
-        const double te = edge_tol[e];
-        bool apart = false;
-        for (const std::size_t u : r_e.mUses)
-            apart = apart || detail::vec3_norm(
-                                 detail::vec3_sub(start_of(u), start_of(r_e.mUses.front()))) > tol;
-        if (!apart)
-            continue;
-        std::size_t anchor = r_e.mUses.front();
-        for (const std::size_t u : r_e.mUses)
-            if (!rotatable(u)) {
-                anchor = u;
-                break;
-            }
-        r_e.mMaster = anchor;
-        const Vec3 p = start_of(anchor);
-        for (const std::size_t u : r_e.mUses) {
-            const double d = detail::vec3_norm(detail::vec3_sub(start_of(u), p));
-            if (u == anchor || d <= tol)
-                continue;
-            if (rotatable(u)) {
-                uses[u].mStartLength = detail::edge_closest_length(*traces[u], p);
-                continue;
-            }
-            // A use that cannot be rotated starts where the anchor does
-            // within the edge's declared tolerance (6.5.1): accepted, and
-            // reported, where the global tolerance fails its face.
-            if (d <= te) {
-                accepted(static_cast<std::int64_t>(e), d, "closed_start", te);
-                continue;
-            }
-            // Its whole face fails with this reason, rather than with the
-            // corner gaps it causes along its loop.
-            for (const auto& r_loop : faces[uses[u].mFace].mLoops)
-                for (const std::size_t l : r_loop)
-                    if (uses[l].mFail == MeshCadFaceStatus::Ok) {
-                        uses[l].mFail = MeshCadFaceStatus::ProjectionFailed;
-                        uses[l].mWhy =
-                            "the uses of a closed edge start at different points, and "
-                            "this one cannot be started elsewhere (its loop has other "
-                            "trims)";
-                    }
-        }
-    }
-    // Where a use's ends are: a rotated use starts and ends where it was
-    // rotated to.
-    const auto end_point = [&](std::size_t U, int End) {
-        const detail::TrimTrace& r_t = *traces[U];
-        if (uses[U].mStartLength >= 0.0)
-            return r_t.Point(r_t.ParamAtLength(uses[U].mStartLength));
-        return r_t.Point(End == 0 ? r_t.Start() : r_t.End());
-    };
-
-    // Corners from the topology: a trim's end is the next trim's start; an
-    // edge's ends are the same at every use; a degenerate edge is one corner.
-    const auto slot = [](std::size_t U, int End) { return 2 * U + static_cast<std::size_t>(End); };
-    McadUnionFind corners(2 * uses.size());
-    for (const McadFace& r_f : faces) {
-        if (!r_f.mUsable)
-            continue;
-        for (const auto& r_loop : r_f.mLoops)
-            for (std::size_t k = 0; k < r_loop.size(); ++k)
-                corners.Unite(slot(r_loop[k], 1), slot(r_loop[(k + 1) % r_loop.size()], 0));
-    }
-    for (McadEdge& r_e : edges) {
-        const std::size_t m = r_e.mMaster;
-        const detail::TrimTrace& r_m = *traces[m];
-        const bool degenerate = !(r_m.Length() > tol);
-        if (degenerate)
-            corners.Unite(slot(m, 0), slot(m, 1));
-        for (const std::size_t o : r_e.mUses) {
-            if (o == m)
-                continue;
-            uses[o].mSame =
-                degenerate || detail::edge_same_direction(r_m, *traces[o], uses[o].mStartLength);
-            corners.Unite(slot(m, 0), slot(o, uses[o].mSame ? 0 : 1));
-            corners.Unite(slot(m, 1), slot(o, uses[o].mSame ? 1 : 0));
-            if (degenerate)
-                corners.Unite(slot(o, 0), slot(o, 1));
-        }
-    }
-    // An embedded edge has no loop to close it: a closed one is one corner,
-    // and an end within the tolerance of a corner of its face's loops is that
-    // corner (a curve from boundary to boundary).
-    for (const McadFace& r_f : faces) {
-        if (!r_f.mUsable)
-            continue;
-        for (const std::size_t u : r_f.mEmbedded) {
-            if (!live(u))
-                continue;
-            if (closed_3d(u))
-                corners.Unite(slot(u, 0), slot(u, 1));
-            for (int end = 0; end < 2; ++end) {
-                const Vec3 p = end_point(u, end);
-                bool joined = false;
-                for (const auto& r_loop : r_f.mLoops)
-                    for (const std::size_t l : r_loop)
-                        for (int k = 0; k < 2 && !joined; ++k)
-                            if (detail::vec3_norm(detail::vec3_sub(end_point(l, k), p)) <= tol) {
-                                corners.Unite(slot(u, end), slot(l, k));
-                                joined = true;
-                            }
-            }
-        }
-    }
-    std::vector<std::int64_t> corner_id(2 * uses.size(), -1);
-    std::vector<Vec3> boundary;
-    for (std::size_t s = 0; s < 2 * uses.size(); ++s) {
-        if (!live(s / 2))
-            continue;
-        const std::size_t root = corners.Find(s);
-        if (corner_id[root] < 0) {
-            corner_id[root] = static_cast<std::int64_t>(boundary.size());
-            boundary.push_back(end_point(s / 2, static_cast<int>(s % 2)));
-        }
-        corner_id[s] = corner_id[root];
-    }
-    // A vertex's declared tolerance holds at every slot of its corner.
-    std::vector<double> corner_vertex_tol(boundary.size(), 0.0);
-    for (const auto& [sl, t] : vertex_tol)
-        if (corner_id[sl] >= 0) {
-            double& r_t = corner_vertex_tol[static_cast<std::size_t>(corner_id[sl])];
-            r_t = std::max(r_t, t);
-        }
-    double max_gap = 0.0;
-    for (std::size_t s = 0; s < 2 * uses.size(); ++s) {
-        if (!live(s / 2))
-            continue;
-        const double gap =
-            detail::vec3_norm(detail::vec3_sub(end_point(s / 2, static_cast<int>(s % 2)),
-                                               boundary[static_cast<std::size_t>(corner_id[s])]));
-        max_gap = std::max(max_gap, gap);
-        const std::int64_t se = uses[s / 2].mEdge;
-        const double declared = std::max(se >= 0 ? corner_tol[static_cast<std::size_t>(se)] : 0.0,
-                                         corner_vertex_tol[static_cast<std::size_t>(corner_id[s])]);
-        const double fail_at = std::max(gap_fail, 10.0 * declared);
-        if (gap > gap_fail && gap <= fail_at)
-            accepted(se, gap, "corner", declared);
-        if (gap > fail_at && uses[s / 2].mFail == MeshCadFaceStatus::Ok) {
-            uses[s / 2].mFail = MeshCadFaceStatus::OpenLoop;
-            uses[s / 2].mWhy = "a corner of its loop is " + std::to_string(gap) +
-                               " from the corner the topology joins it to";
-        }
-    }
-
-    // Sample each edge once on its master, then carry the samples to the
-    // other uses.
-    detail::EdgeSampleOptions so;
-    so.mTargetSize = h;
-    // The faces asked for smaller elements, and every edge, by a field of their own.
-    const detail::MeshCadSizeField* p_finer = pFolds ? pFolds->pSize : nullptr;
-    if (p_finer)
-        so.mSize = [p_finer](const detail::EdgeVec3& rX) { return p_finer->At(rX); };
-    else if (pSize)
-        so.mSize = [pSize](const detail::EdgeVec3& rX) { return pSize->At(rX); };
-    so.mMaxChordalDeviation = rOptions.mMaxChordalDeviation;
-    so.mMinSegments = rOptions.mMinPointsPerEdge + 1;
-    so.mTolerance = tol;
-    so.mMaxSegments = rOptions.mMaxPoints;
-    std::vector<double> edge_gap(edges.size(), 0.0);
-    const auto carry = [&](std::size_t E) {
-        McadEdge& r_e = edges[E];
-        const std::size_t m = r_e.mMaster;
-        uses[m].mParams = r_e.mSamples.mParams;
-        for (const std::size_t o : r_e.mUses) {
-            if (o == m)
-                continue;
-            const detail::EdgeProjection p =
-                detail::edge_project(*traces[o], r_e.mSamples, uses[o].mSame, uses[o].mStartLength);
-            uses[o].mParams = p.mParams;
-            edge_gap[E] = std::max(edge_gap[E], p.mMaxGap);
-            const double fail_at = std::max(gap_fail, 10.0 * edge_tol[E]);
-            if (p.mMaxGap > gap_fail && p.mMaxGap <= fail_at)
-                projection_accepted[E] = std::max(projection_accepted[E], p.mMaxGap);
-            if (p.mMaxGap > fail_at && uses[o].mFail == MeshCadFaceStatus::Ok) {
-                uses[o].mFail = MeshCadFaceStatus::ProjectionFailed;
-                uses[o].mWhy = "the trims of one edge are " + std::to_string(p.mMaxGap) + " apart";
-            }
-        }
-    };
-    parallel_for(
-        edges.size(),
-        [&](std::size_t e) {
-            McadEdge& r_e = edges[e];
-            try {
-                // Enough pieces that every loop through the edge has three
-                // points: a closed edge alone in its loop needs three.
-                detail::EdgeSampleOptions eo = so;
-                // An open embedded curve needs one piece.
-                for (const std::size_t u : r_e.mUses) {
-                    const std::size_t loop =
-                        uses[u].mEmbedded && !closed_3d(u) ? 3 : uses[u].mLoopSize;
-                    eo.mMinSegments = std::max<std::int64_t>(
-                        eo.mMinSegments, static_cast<std::int64_t>((3 + loop - 1) / loop));
-                }
-                r_e.mSamples = detail::edge_sample(*traces[r_e.mMaster], eo);
-                carry(e);
-            } catch (const std::length_error& r_x) {
-                r_e.mFail = MeshCadFaceStatus::BudgetExceeded;
-                r_e.mWhy = mcad_why(r_x);
-            } catch (const std::exception& r_x) {
-                r_e.mFail = MeshCadFaceStatus::Other;
-                r_e.mWhy = mcad_why(r_x);
-            }
-        },
-        1);
-
-    // Point ids: corners, then each edge's interior samples.
-    const std::size_t num_corners = boundary.size();
-    const auto assign_ids = [&]() {
-        boundary.resize(num_corners);
-        for (McadEdge& r_e : edges) {
-            r_e.mFirstInterior = static_cast<std::int64_t>(boundary.size());
-            if (r_e.mFail != MeshCadFaceStatus::Ok) {
-                for (const std::size_t u : r_e.mUses)
-                    if (uses[u].mFail == MeshCadFaceStatus::Ok) {
-                        uses[u].mFail = r_e.mFail;
-                        uses[u].mWhy = r_e.mWhy;
-                    }
-                continue;
-            }
-            const auto& r_pts = r_e.mSamples.mPoints;
-            if (static_cast<std::int64_t>(boundary.size() + r_pts.size()) > rOptions.mMaxPoints)
-                throw std::length_error(std::string(kMcadPrefix) +
-                                        "the edges alone need more than " +
-                                        std::to_string(rOptions.mMaxPoints) + " points");
-            for (std::size_t k = 1; k + 1 < r_pts.size(); ++k)
-                boundary.push_back(r_pts[k]);
-            const std::size_t n = r_pts.size();
-            for (const std::size_t u : r_e.mUses) {
-                McadUse& r_u = uses[u];
-                r_u.mIds.assign(n, 0);
-                r_u.mIds.front() = corner_id[slot(u, 0)];
-                r_u.mIds.back() = corner_id[slot(u, 1)];
-                for (std::size_t k = 1; k + 1 < n; ++k) {
-                    const std::size_t j = r_u.mSame ? k : n - 1 - k;
-                    r_u.mIds[k] = r_e.mFirstInterior + static_cast<std::int64_t>(j - 1);
-                }
-            }
-        }
-    };
-    assign_ids();
-
-    // Virtual edges (6.5.2): a corner where exactly two edges meet, used by
-    // the same faces, turning by under 30 degrees, at least one of them
-    // shorter than h / 2, is suppressed: no face's loop and no line cell
-    // goes through it, so a sliver of an edge forces no tiny triangle. The
-    // chord across it stays within a tenth of its length of the corner and
-    // within 1.5 h; a corner next to one already suppressed across a single
-    // piece is kept, so no chord skips more than one corner. The model is not
-    // changed; the chains are reported.
-    std::vector<char> suppressed;
-    if (VirtualEdges) {
-        suppressed.assign(num_corners, 0);
-        struct Touch {
-            std::size_t mEdge;
-            std::size_t mFace;
-        };
-        std::vector<std::vector<Touch>> touching(num_corners);
-        for (std::size_t u = 0; u < uses.size(); ++u) {
-            if (!live(u) || uses[u].mEmbedded || uses[u].mEdge < 0)
-                continue;
-            for (int end = 0; end < 2; ++end)
-                touching[static_cast<std::size_t>(corner_id[slot(u, end)])].push_back(
-                    {static_cast<std::size_t>(uses[u].mEdge), uses[u].mFace});
-        }
-        // The sample next to corner C along edge E, and E's other corner.
-        const auto beside = [&](std::size_t E, std::int64_t C, Vec3& rNext, std::int64_t& rOther,
-                                bool& rOnePiece) {
-            const McadEdge& r_e = edges[E];
-            const auto& r_pts = r_e.mSamples.mPoints;
-            const std::size_t m = r_e.mMaster;
-            const bool at_start = corner_id[slot(m, 0)] == C;
-            rNext = at_start ? r_pts[1] : r_pts[r_pts.size() - 2];
-            rOther = corner_id[slot(m, at_start ? 1 : 0)];
-            rOnePiece = r_pts.size() == 2;
-        };
-        for (std::size_t c = 0; c < num_corners; ++c) {
-            const auto& r_t = touching[c];
-            std::vector<std::size_t> touched;
-            for (const Touch& r_x : r_t)
-                touched.push_back(r_x.mEdge);
-            std::sort(touched.begin(), touched.end());
-            touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
-            if (touched.size() != 2)
-                continue;
-            const std::size_t e1 = touched[0], e2 = touched[1];
-            const auto usable = [&](std::size_t E) {
-                const McadEdge& r_e = edges[E];
-                return r_e.mFail == MeshCadFaceStatus::Ok && !r_e.mSamples.mDegenerate &&
-                       r_e.mSamples.mPoints.size() >= 2 &&
-                       corner_id[slot(r_e.mMaster, 0)] != corner_id[slot(r_e.mMaster, 1)];
-            };
-            if (!usable(e1) || !usable(e2))
-                continue;
-            // The same faces, each using each edge once.
-            std::vector<std::size_t> f1, f2;
-            for (const std::size_t u : edges[e1].mUses)
-                f1.push_back(uses[u].mFace);
-            for (const std::size_t u : edges[e2].mUses)
-                f2.push_back(uses[u].mFace);
-            std::sort(f1.begin(), f1.end());
-            std::sort(f2.begin(), f2.end());
-            if (f1 != f2 || std::adjacent_find(f1.begin(), f1.end()) != f1.end())
-                continue;
-            if (!(std::min(edges[e1].mSamples.mLength, edges[e2].mSamples.mLength) < 0.5 * h))
-                continue;
-            Vec3 p{}, q{};
-            std::int64_t o1 = -1, o2 = -1;
-            bool one1 = false, one2 = false;
-            beside(e1, static_cast<std::int64_t>(c), p, o1, one1);
-            beside(e2, static_cast<std::int64_t>(c), q, o2, one2);
-            if ((one1 && o1 >= 0 && suppressed[static_cast<std::size_t>(o1)]) ||
-                (one2 && o2 >= 0 && suppressed[static_cast<std::size_t>(o2)]))
-                continue;
-            const Vec3& x = boundary[c];
-            const double la = detail::vec3_norm(detail::vec3_sub(p, x)),
-                         lb = detail::vec3_norm(detail::vec3_sub(x, q)),
-                         chord = detail::vec3_norm(detail::vec3_sub(p, q));
-            const double cos_turn =
-                detail::MathUtils::Dot(detail::vec3_sub(x, p), detail::vec3_sub(q, x)) / (la * lb);
-            if (!(la > 0.0 && lb > 0.0) || !(cos_turn > std::cos(30.0 * kMcadPi / 180.0)))
-                continue;
-            const Vec3 mid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * (p[2] + q[2])};
-            const double local = pSize ? pSize->At(mid) : h;
-            // The corner's distance from the chord p-q.
-            const double off = detail::MathUtils::Norm(detail::MathUtils::Cross(
-                                   detail::vec3_sub(q, p), detail::vec3_sub(x, p))) /
-                               chord;
-            if (!(chord <= 1.5 * local) || !(off <= 0.1 * chord))
-                continue;
-            suppressed[c] = 1;
-        }
-        bool any = false;
-        for (const char r_c : suppressed)
-            any = any || r_c;
-        if (any) {
-            for (McadFace& r_f : faces)
-                r_f.pSuppressed = &suppressed;
-            // The chains: edges joined through suppressed corners, walked
-            // from an end, in edge-index order of their first edge.
-            if (pChains) {
-                std::map<std::size_t, std::vector<std::size_t>> link;
-                for (std::size_t c = 0; c < num_corners; ++c) {
-                    if (!suppressed[c])
-                        continue;
-                    std::vector<std::size_t> touched;
-                    for (const Touch& r_x : touching[c])
-                        touched.push_back(r_x.mEdge);
-                    std::sort(touched.begin(), touched.end());
-                    touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
-                    link[touched[0]].push_back(touched[1]);
-                    link[touched[1]].push_back(touched[0]);
-                }
-                std::set<std::size_t> done;
-                for (const auto& [e, r_n] : link) {
-                    if (done.count(e) || r_n.size() != 1)
-                        continue;
-                    std::vector<std::int64_t> chain;
-                    std::size_t at = e, from = edges.size();
-                    while (true) {
-                        done.insert(at);
-                        chain.push_back(edges[at].mBrepEdge);
-                        std::size_t next = edges.size();
-                        for (const std::size_t n : link[at])
-                            if (n != from && !done.count(n))
-                                next = n;
-                        if (next == edges.size())
-                            break;
-                        from = at;
-                        at = next;
-                    }
-                    pChains->push_back(std::move(chain));
-                }
-            }
-        }
-    }
-
-    // Boundaries that cross at this size: the sampled loops of a face
-    // can cross in its parameters where the exact curves do not (two close
-    // loops, a thin slot). Every crossing found exactly is separated by
-    // halving, by arc length, the master pieces of the edges involved, in
-    // every face that uses them, until no face has one. The requests of all
-    // faces are merged in (edge, piece) order, so the result does not depend
-    // on the thread count. A crossing whose pieces are already within the
-    // tolerance is where the curves themselves meet: that face stays
-    // self_intersecting, as does one still crossing after the last round.
-    const auto fail_face = [&](std::size_t F, MeshCadFaceStatus S, const std::string& rWhy) {
-        for (const auto& r_loop : faces[F].mLoops)
-            for (const std::size_t u : r_loop)
-                if (uses[u].mFail == MeshCadFaceStatus::Ok) {
-                    uses[u].mFail = S;
-                    uses[u].mWhy = rWhy;
-                }
-    };
-    const auto separate = [&](std::vector<char> check) {
-        constexpr int max_rounds = 64;
-        for (int round = 0;; ++round) {
-            std::vector<McadCrossings> found(nf);
-            const std::vector<std::size_t> order = mcad_face_order(nf);
-            parallel_for(
-                nf,
-                [&](std::size_t i) {
-                    const std::size_t f = order[i];
-                    if (check[f] && faces[f].mUsable)
-                        found[f] = mcad_face_crossings(faces[f], uses, traces, edges, tol);
-                },
-                1);
-            std::map<std::size_t, std::vector<std::size_t>> split;
-            std::vector<std::size_t> asking;
-            std::fill(check.begin(), check.end(), 0);
-            for (std::size_t f = 0; f < nf; ++f) {
-                const McadCrossings& r_c = found[f];
-                if (r_c.mStuck) {
-                    fail_face(f, MeshCadFaceStatus::SelfIntersecting,
-                              "its boundary meets itself in the face's parameters where the "
-                              "curves themselves meet (no split separates them)");
-                    continue;
-                }
-                if (!r_c.mDrop.empty()) {
-                    // Left out, then the face is searched again without it.
-                    for (const std::size_t u : r_c.mDrop)
-                        if (uses[u].mFail == MeshCadFaceStatus::Ok) {
-                            uses[u].mFail = MeshCadFaceStatus::SelfIntersecting;
-                            uses[u].mWhy =
-                                "it crosses or touches the face's boundary or "
-                                "another embedded edge at this size";
-                        }
-                    check[f] = 1;
-                    continue;
-                }
-                if (r_c.mAsks.empty())
-                    continue;
-                asking.push_back(f);
-                for (const auto& r_a : r_c.mAsks)
-                    split[r_a[0]].push_back(r_a[1]);
-            }
-            if (split.empty()) {
-                if (std::find(check.begin(), check.end(), 1) == check.end())
-                    break;
-                continue;
-            }
-            std::size_t added = 0;
-            for (auto& [e, r_pieces] : split) {
-                std::sort(r_pieces.begin(), r_pieces.end());
-                r_pieces.erase(std::unique(r_pieces.begin(), r_pieces.end()), r_pieces.end());
-                added += r_pieces.size();
-            }
-            if (round >= max_rounds ||
-                static_cast<std::int64_t>(boundary.size() + added) > rOptions.mMaxPoints) {
-                for (const std::size_t f : asking)
-                    if (round >= max_rounds)
-                        fail_face(f, MeshCadFaceStatus::SelfIntersecting,
-                                  "its boundary still crosses itself in the face's parameters "
-                                  "after " +
-                                      std::to_string(max_rounds) + " rounds of splits");
-                    else
-                        fail_face(f, MeshCadFaceStatus::BudgetExceeded,
-                                  "separating its crossing boundary would exceed max_points");
-                break;
-            }
-            for (const auto& [e, r_pieces] : split) {
-                McadEdge& r_e = edges[e];
-                detail::edge_refine(*traces[r_e.mMaster], r_e.mSamples, r_pieces);
-                carry(e);
-                for (const std::size_t u : r_e.mUses)
-                    check[uses[u].mFace] = 1;
-            }
-            assign_ids();
-        }
-    };
-    separate(std::vector<char>(nf, 1));
-    for (const double g : edge_gap)
-        max_gap = std::max(max_gap, g);
-    result.mMaxEdgeGap = max_gap;
-    if (max_gap > 0.01 * h)
-        warn("the trims of some edges or corners disagree by up to " + std::to_string(max_gap) +
-             " (the mesh shares their points regardless)");
-
-    // Faces, each in its own parameters.
-    McadQuality quality;
-    quality.mMinAngleDeg = rOptions.mMinAngleDeg;
-    quality.mSmoothIterations = rOptions.mSmoothIterations;
-    quality.mSmoothMethod = rOptions.mSmoothMethod;
-    quality.pSize = pSize;
-    quality.pMetric = pMetric;
-    quality.mCollectSizes = pSamples != nullptr;
-    // Corner lopping (6.2.3): each corner's ball, the smallest radius any
-    // face's meshing or any split left, by the corner's position (its id
-    // stays, but the position names it whatever is renumbered).
-    std::map<Vec3, double> lop_radius;
-    quality.mLopCorners = extras.mLopCorners;
-    quality.mUntangle = extras.mUntangle && rOptions.mOrder > 1;
-    quality.pLopRadius = &lop_radius;
-    // A pole is the corner of a degenerate edge; corner ids come first, so
-    // they do not move when edges are split.
-    quality.mNumFaces = static_cast<std::int64_t>(
-        std::count_if(faces.begin(), faces.end(), [](const McadFace& rF) { return rF.mUsable; }));
-    quality.mPole.assign(num_corners, 0);
-    for (const McadEdge& r_e : edges)
-        if (r_e.mFail == MeshCadFaceStatus::Ok && r_e.mSamples.mDegenerate)
-            for (const std::size_t u : r_e.mUses)
-                if (!uses[u].mIds.empty() && uses[u].mIds.front() >= 0 &&
-                    static_cast<std::size_t>(uses[u].mIds.front()) < num_corners)
-                    quality.mPole[static_cast<std::size_t>(uses[u].mIds.front())] = 1;
-    // A face's state before each meshing.
-    const auto reset_face = [&](std::size_t F) {
-        McadFace& r_g = faces[F];
-        r_g.mSmoothingDeferred = false;
-        r_g.mRecord = MeshCadFaceRecord{};
-        r_g.mRecord.mFace = static_cast<std::int64_t>(F);
-        r_g.mRecord.mId = rBrep.mFaces[F].mId;
-        r_g.mInterior.clear();
-        r_g.mTriangles.clear();
-        r_g.mAsks.clear();
-        r_g.mLopAsks.clear();
-        r_g.mLopped.clear();
-        r_g.mCurvedEdges.clear();
-        r_g.mCurvedCentre.clear();
-        r_g.mCurvedNormal.clear();
-        r_g.mHighOrder.clear();
-        r_g.mHighOrderUv.clear();
-        r_g.mCurvedCornerUv.clear();
-        r_g.mTriOwner.clear();
-        r_g.mSizeSamples.clear();
-        r_g.mHistogram.fill(0);
-        r_g.mNumStretched = 0;
-        r_g.mRefineBudgetReached = false;
-        // What meshing adds to the skipped embedded edges is added
-        // again by the next meshing.
-        if (r_g.mSkippedBefore == std::string::npos)
-            r_g.mSkippedBefore = r_g.mSkipped.size();
-        r_g.mSkipped.resize(r_g.mSkippedBefore);
-    };
-    // Every usable face, or with `Again` those whose last meshing left its
-    // smoothing for the next one, meshed once more from where that one
-    // started (the same boundary and refinement budget give the same mesh).
-    const auto mesh_faces = [&](bool Defer, bool Again, const std::vector<char>* pOnly = nullptr) {
-        const std::vector<std::size_t> order = mcad_face_order(nf);
-        McadQuality q = quality;
-        q.mDeferSmoothing =
-            Defer && (q.mMinAngleDeg > 0.0 || q.pSize || q.pMetric) && q.mSmoothIterations > 0;
-        McadQuality q_finer;
-        if (p_finer) {
-            q_finer = q;
-            q_finer.pSize = p_finer;
-            q_finer.mDeferSmoothing = Defer && q.mSmoothIterations > 0;
-        }
-        parallel_for(
-            nf,
-            [&](std::size_t i) {
-                const std::size_t f = order[i];
-                McadFace& r_f = faces[f];
-                // A merged sliver is meshed by its host's task (6.5.2).
-                if (!r_f.mUsable || r_f.mMergedInto >= 0 || (Again && !r_f.mSmoothingDeferred) ||
-                    (pOnly && !(*pOnly)[f]))
-                    return;
-                if (Again)
-                    r_f.mRefinedSoFar = r_f.mRefinedBefore;
-                r_f.mRefinedBefore = r_f.mRefinedSoFar;
-                const auto reset = [&]() { reset_face(f); };
-                // A flattening's coarse mesh is the uniform lattice, even in a
-                // sized run: it only carries the surface's map, while a lattice
-                // at the local size would let the conformal solve, whose
-                // iterations grow with the mesh, outweigh the meshing it serves
-                // (found by the fuzz target on a roof sized to a quarter of h).
-                const auto coarse_quality = [](const McadQuality& rQq) {
-                    McadQuality c = rQq;
-                    c.pSize = nullptr;
-                    c.pMetric = nullptr;
-                    return c;
-                };
-                // The discrete reparametrisation (6.4.4): the face's unrefined
-                // lattice is its coarse mesh, measured on its first meshing;
-                // a face over the threshold is meshed in the flattening of
-                // that mesh, rebuilt each meshing since splits move its
-                // boundary, and in its parameters when it cannot be.
-                // Virtual faces (6.5.2): a host and its sliver meshed as one,
-                // in the flattening of their glued coarse meshes, the merged
-                // loop leaving out the edges they share. False (the merge
-                // undone, both faces meshed on their own) when they cannot be.
-                const auto mesh_merged = [&](const McadQuality& rQq) {
-                    std::string why;
-                    detail::McadCoarseMesh glued;
-                    mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions,
-                                   coarse_quality(rQq), &glued);
-                    reset();
-                    if (!glued.mFilled)
-                        why = "the host has no unrefined triangulation to flatten";
-                    else if (!glued.mWhy.empty())
-                        why = glued.mWhy;
-                    std::vector<const detail::BrepSurfaceEval*> surfaces{r_f.pSurface.get()};
-                    // Each sliver glued on in the order it joined, along the
-                    // edges it shares with the faces glued before it.
-                    for (std::size_t inner_i = 0;
-                         inner_i < r_f.mMergedSlivers.size() && why.empty(); ++inner_i) {
-                        const std::size_t s = r_f.mMergedSlivers[inner_i];
-                        McadFace& r_sl = faces[s];
-                        detail::McadCoarseMesh cs;
-                        mcad_mesh_face(r_sl, rBrep.mFaces[s], uses, traces, boundary, rOptions,
-                                       coarse_quality(rQq), &cs);
-                        reset_face(s);
-                        if (!cs.mFilled) {
-                            why = "a sliver has no unrefined triangulation to flatten";
-                            break;
-                        }
-                        std::set<std::int64_t> shared;
-                        for (const std::size_t e : r_f.mSharedEdges[inner_i])
-                            for (const std::size_t u : edges[e].mUses)
-                                shared.insert(uses[u].mIds.begin(), uses[u].mIds.end());
-                        glued = mcad_glue(glued, cs, shared, why);
-                        surfaces.push_back(r_sl.pSurface.get());
-                    }
-                    detail::McadDisc disc;
-                    if (why.empty())
-                        why = detail::mcad_build_disc(glued, surfaces, disc);
-                    if (why.empty()) {
-                        std::swap(r_f.mLoops, r_f.mMergedLoops);
-                        std::swap(r_f.mLoopReversed, r_f.mMergedReversed);
-                        mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions, rQq,
-                                       nullptr, &disc);
-                        std::swap(r_f.mLoops, r_f.mMergedLoops);
-                        std::swap(r_f.mLoopReversed, r_f.mMergedReversed);
-                        const MeshCadFaceStatus st = r_f.mRecord.mStatus;
-                        if (st == MeshCadFaceStatus::Ok || r_f.mFolded ||
-                            st == MeshCadFaceStatus::BudgetExceeded)
-                            return true;
-                        why = "meshing their flattening failed: " + r_f.mRecord.mReason;
-                        reset();
-                    }
-                    // The whole group undone: every sliver meshed on its own.
-                    const std::vector<std::size_t> slivers = std::move(r_f.mMergedSlivers);
-                    r_f.mMergedSlivers.clear();
-                    r_f.mSharedEdges.clear();
-                    r_f.mMergeWhy = why;
-                    for (const std::size_t s : slivers) {
-                        faces[s].mMergedInto = -1;
-                        reset_face(s);
-                        mcad_mesh_face(faces[s], rBrep.mFaces[s], uses, traces, boundary, rOptions,
-                                       rQq);
-                    }
-                    return false;
-                };
-                const auto mesh_one = [&](const McadQuality& rQq) {
-                    if (!r_f.mMergedSlivers.empty() && mesh_merged(rQq))
-                        return;
-                    const double threshold = rOptions.mReparamConditionNumber;
-                    using Route = McadFace::Route;
-                    if (!(threshold > 0.0) || r_f.mRoute == Route::Below ||
-                        r_f.mRoute == Route::Declined) {
-                        mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions, rQq);
-                        return;
-                    }
-                    detail::McadCoarseMesh coarse;
-                    mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions,
-                                   coarse_quality(rQq), &coarse);
-                    reset();
-                    const auto decline = [&](const std::string& rWhy) {
-                        r_f.mRoute = Route::Declined;
-                        r_f.mRouteWhy = rWhy;
-                        mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions, rQq);
-                    };
-                    if (!coarse.mFilled) {
-                        // It fails, or has no lattice to flatten, either way.
-                        if (r_f.mRoute == Route::Unmeasured)
-                            r_f.mRoute = Route::Below;
-                        mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions, rQq);
-                        return;
-                    }
-                    const std::vector<const detail::BrepSurfaceEval*> surfaces{r_f.pSurface.get()};
-                    if (r_f.mRoute == Route::Unmeasured) {
-                        r_f.mRouteCond = detail::mcad_coarse_condition(
-                            coarse, surfaces, coarse.mL11, coarse.mL12, coarse.mL22);
-                        if (!(r_f.mRouteCond > threshold)) {
-                            r_f.mRoute = Route::Below;
-                            mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions,
-                                           rQq);
-                            return;
-                        }
-                        r_f.mRoute = Route::Taken;
-                    }
-                    if (!coarse.mWhy.empty())
-                        return decline(coarse.mWhy);
-                    detail::McadDisc disc;
-                    const std::string why = detail::mcad_build_disc(coarse, surfaces, disc);
-                    if (!why.empty())
-                        return decline(why);
-                    const double cond_disc = detail::mcad_disc_condition(disc);
-                    if (r_f.mRouteMethod == 0) {
-                        // The first flattening is judged against the face's
-                        // own parameters; later ones only follow its
-                        // boundary splits.
-                        r_f.mRouteCondDisc = cond_disc;
-                        if (!(cond_disc < r_f.mRouteCond))
-                            return decline("its flattening is no better than its parameters");
-                    }
-                    r_f.mRouteMethod = disc.mMethod;
-                    mcad_mesh_face(r_f, rBrep.mFaces[f], uses, traces, boundary, rOptions, rQq,
-                                   nullptr, &disc);
-                    const MeshCadFaceStatus st = r_f.mRecord.mStatus;
-                    const bool structural = st != MeshCadFaceStatus::Ok && !r_f.mFolded &&
-                                            st != MeshCadFaceStatus::BudgetExceeded;
-                    if (structural) {
-                        const std::string what = r_f.mRecord.mReason;
-                        reset();
-                        decline("meshing its flattening failed: " + what);
-                    }
-                };
-                const McadQuality& r_q = p_finer && pFolds->mFiner[f] ? q_finer : q;
-                const auto once = [&]() {
-                    reset();
-                    try {
-                        if (r_f.mUnrefined) {
-                            McadQuality unrefined = quality;
-                            unrefined.pSize = r_q.pSize;
-                            unrefined.mMinAngleDeg = 0.0;
-                            unrefined.mNoSizeRefine = true;
-                            mesh_one(unrefined);
-                        } else {
-                            mesh_one(r_q);
-                        }
-                    } catch (const std::exception& r_x) {
-                        r_f.mRecord.mStatus = MeshCadFaceStatus::Other;
-                        r_f.mRecord.mReason = mcad_why(r_x);
-                        r_f.mTriangles.clear();
-                        r_f.mInterior.clear();
-                        r_f.mAsks.clear();
-                        r_f.mLopAsks.clear();
-                        r_f.mLopped.clear();
-                        r_f.mCurvedEdges.clear();
-                        r_f.mCurvedCentre.clear();
-                        r_f.mCurvedNormal.clear();
-                        r_f.mHighOrder.clear();
-                        r_f.mHighOrderUv.clear();
-                        r_f.mCurvedCornerUv.clear();
-                    }
-                };
-                once();
-                r_f.mFoldStreak = r_f.mFolded ? r_f.mFoldStreak + 1 : 0;
-                // Every triangle collapsed: once more with an interior grid
-                // (6.5.7), kept for every later meshing of the face.
-                // Untangling (6.6.3): a curved element with two sides along
-                // one edge folds at their corner whatever its nodes do, so
-                // the face takes the interior grid too, which gives every
-                // element a corner inside it.
-                if ((r_f.mCollapsed || (quality.mUntangle && r_f.mStraightCorner)) &&
-                    !r_f.mForceInterior) {
-                    r_f.mForceInterior = true;
-                    r_f.mRefinedSoFar = r_f.mRefinedBefore;
-                    once();
-                }
-            },
-            1);
-        // The balls the faces left, after them all (the smallest, so the
-        // order does not matter), for the next meshing.
-        for (const McadFace& r_f : faces)
-            for (const auto& [x, r_c] : r_f.mLopped) {
-                auto [it, fresh] = lop_radius.emplace(x, r_c.mLopRadius);
-                if (!fresh)
-                    it->second = std::min(it->second, r_c.mLopRadius);
-            }
-    };
-    mesh_faces(true, false);
-
-    // Virtual faces (6.5.2): a face narrower than h (twice its area over its
-    // perimeter, on its first meshing), which then has no interior point and
-    // forces triangles as thin as itself, is meshed with the neighbour it
-    // shares the most edge length with, along manifold edges only, when the
-    // two meet tangentially there (their normals within 30 degrees at every
-    // shared sample, the virtual edges' turn) and the shared edges are one
-    // run of each loop. Their glued coarse meshes are flattened as one
-    // (6.4.4), so the host's triangulation spans both; each triangle keeps
-    // the face its centroid lies in. The model is not changed (Sheffer et
-    // al. 2000 build the same virtual topology).
-    std::vector<MeshCadMergedFace> merged_found;
-    if (extras.mVirtualFaces) {
-        const auto point_of = [&](const McadFace& rF, std::int64_t Id) -> const Vec3& {
-            return Id >= 0 ? boundary[static_cast<std::size_t>(Id)]
-                           : rF.mInterior[static_cast<std::size_t>(-Id - 1)];
-        };
-        std::vector<double> width(nf, std::numeric_limits<double>::infinity());
-        std::vector<char> sliver(nf, 0);
-        for (std::size_t f = 0; f < nf; ++f) {
-            const McadFace& r_f = faces[f];
-            if (!r_f.mUsable || r_f.mRecord.mStatus != MeshCadFaceStatus::Ok ||
-                r_f.mTriangles.empty())
-                continue;
-            double area = 0.0;
-            Vec3 centre{0.0, 0.0, 0.0};
-            for (const auto& r_t : r_f.mTriangles) {
-                const Vec3& a = point_of(r_f, r_t[0]);
-                const Vec3& b = point_of(r_f, r_t[1]);
-                const Vec3& c = point_of(r_f, r_t[2]);
-                const Vec3 e1{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
-                const Vec3 e2{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
-                const Vec3 n = detail::vec3_cross(e1, e2);
-                area += 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-                for (std::size_t k = 0; k < 3; ++k)
-                    centre[k] += (a[k] + b[k] + c[k]) / (3.0 * double(r_f.mTriangles.size()));
-            }
-            double perimeter = 0.0;
-            for (const auto& r_loop : r_f.mLoops)
-                for (const std::size_t u : r_loop)
-                    for (std::size_t k = 0; k + 1 < uses[u].mIds.size(); ++k)
-                        perimeter += detail::vec3_norm(detail::vec3_sub(
-                            boundary[static_cast<std::size_t>(uses[u].mIds[k])],
-                            boundary[static_cast<std::size_t>(uses[u].mIds[k + 1])]));
-            if (!(perimeter > 0.0))
-                continue;
-            width[f] = 2.0 * area / perimeter;
-            const double hf = pSize ? pSize->At(centre) : h;
-            sliver[f] = width[f] < hf ? 1 : 0;
-        }
-        // The outward normal of face F at the parameters of use U's sample K.
-        const auto normal_at = [&](std::size_t F, std::size_t U, std::size_t K) {
-            const Vec2 uv = traces[U]->Uv(uses[U].mParams[K]);
-            Vec3 x{}, su{}, sv{};
-            faces[F].pSurface->Eval(uv[0], uv[1], x.data(), su.data(), sv.data());
-            Vec3 n = detail::vec3_cross(su, sv);
-            if (rBrep.mFaces[F].mSwappedNormal)
-                n = {-n[0], -n[1], -n[2]};
-            return n;
-        };
-        std::vector<char> hosting(nf, 0);
-        // A group (a host and the slivers that joined it) is capped, so a
-        // flattening never spans more of the model than a fillet's strips.
-        constexpr std::size_t max_group = 8;
-        // The group a face is in: its host, or -1.
-        const auto group_of = [&](std::size_t G) -> std::int64_t {
-            if (hosting[G])
-                return static_cast<std::int64_t>(G);
-            return faces[G].mMergedInto;
-        };
-        // Whether use U's edge is a manifold edge whose other use lies in a
-        // face `rIn` accepts.
-        const auto shares = [&](std::size_t U, const auto& rIn) {
-            const std::int64_t e = uses[U].mEdge;
-            if (e < 0 || uses[U].mEmbedded)
-                return false;
-            const McadEdge& r_e = edges[static_cast<std::size_t>(e)];
-            if (r_e.mUses.size() != 2 || r_e.mFail != MeshCadFaceStatus::Ok ||
-                r_e.mSamples.mDegenerate)
-                return false;
-            const std::size_t o = r_e.mUses[0] == U ? r_e.mUses[1] : r_e.mUses[0];
-            return rIn(uses[o].mFace);
-        };
-        // The first position of a cyclic run of the uses `rIn` accepts in
-        // `rLoop`, and its length; false when they are not one run (or are
-        // the whole loop).
-        const auto run_of = [&](const std::vector<std::size_t>& rLoop, const auto& rIn,
-                                std::size_t& rFirst, std::size_t& rLen) {
-            const std::size_t n = rLoop.size();
-            std::size_t count = 0, starts = 0;
-            for (std::size_t i = 0; i < n; ++i) {
-                const bool in = shares(rLoop[i], rIn);
-                count += in ? 1 : 0;
-                if (in && !shares(rLoop[(i + n - 1) % n], rIn)) {
-                    ++starts;
-                    rFirst = i;
-                }
-            }
-            rLen = count;
-            return starts == 1 && count > 0 && count < n;
-        };
-        // The widest face of a chain no face but a sliver borders, which
-        // hosts the rest (below).
-        std::vector<char> seed(nf, 0);
-        // One sliver's record, and the slivers declined so far with it; a
-        // sliver declined in one round is tried again in the next.
-        std::vector<std::int64_t> record_of(nf, -1);
-        const auto attempt = [&](std::size_t s, bool First) {
-            MeshCadMergedFace rec;
-            rec.mSliver = static_cast<std::int64_t>(s);
-            rec.mWidth = width[s];
-            const McadFace& r_s = faces[s];
-            const auto keep = [&]() {
-                if (record_of[s] < 0) {
-                    record_of[s] = static_cast<std::int64_t>(merged_found.size());
-                    merged_found.push_back(rec);
-                } else {
-                    merged_found[static_cast<std::size_t>(record_of[s])] = rec;
-                }
-            };
-            const auto decline = [&](const std::string& rWhy) {
-                if (!First)
-                    return;  // the first round's reason stands
-                rec.mReason = rWhy;
-                keep();
-            };
-            if (r_s.mLoops.size() != 1 || !r_s.mEmbedded.empty()) {
-                decline("it has holes or embedded edges");
-                return false;
-            }
-            // The neighbours across the most edge length: on the first
-            // round faces that are neither slivers nor hosts, then the
-            // groups formed so far (by their host).
-            std::map<std::size_t, double> along;
-            for (const std::size_t u : r_s.mLoops[0]) {
-                const std::int64_t e = uses[u].mEdge;
-                if (e < 0)
-                    continue;
-                const McadEdge& r_e = edges[static_cast<std::size_t>(e)];
-                if (r_e.mUses.size() != 2 || r_e.mFail != MeshCadFaceStatus::Ok ||
-                    r_e.mSamples.mDegenerate)
-                    continue;
-                const std::size_t o = r_e.mUses[0] == u ? r_e.mUses[1] : r_e.mUses[0];
-                const std::size_t g = uses[o].mFace;
-                if (g == s || uses[o].mEmbedded)
-                    continue;
-                if (First) {
-                    along[g] += r_e.mSamples.mLength;
-                } else {
-                    const std::int64_t root = group_of(g);
-                    if (root >= 0)
-                        along[static_cast<std::size_t>(root)] += r_e.mSamples.mLength;
-                }
-            }
-            // The neighbours by the edge length they share, most first (ties
-            // to the lower index), each tried until one meets the sliver
-            // tangentially along one run of both loops.
-            std::vector<std::pair<double, std::size_t>> order;
-            for (const auto& [g, len] : along) {
-                if (!faces[g].mUsable || faces[g].mRecord.mStatus != MeshCadFaceStatus::Ok)
-                    continue;
-                if (First ? ((!sliver[g] || seed[g]) && !hosting[g])
-                          : faces[g].mMergedSlivers.size() + 1 < max_group)
-                    order.emplace_back(-len, g);
-            }
-            std::sort(order.begin(), order.end());
-            if (order.empty()) {
-                decline("no neighbour that is not itself a sliver or a host");
-                return false;
-            }
-            // Merge into the group hosted by `G` (G alone when it hosts none)
-            // when it can be; otherwise why not.
-            const auto try_host = [&](std::size_t G) -> std::string {
-                McadFace& r_h = faces[G];
-                const bool grouped = !r_h.mMergedSlivers.empty();
-                const auto in_group = [&](std::size_t F) {
-                    return F == G || (faces[F].mMergedInto == static_cast<std::int64_t>(G));
-                };
-                const auto is_s = [&](std::size_t F) { return F == s; };
-                std::size_t ps = 0, ns = 0;
-                if (!run_of(r_s.mLoops[0], in_group, ps, ns))
-                    return "the edges it shares with its neighbour are not one run of its loop";
-                const auto& r_loops = grouped ? r_h.mMergedLoops : r_h.mLoops;
-                std::size_t lh = r_loops.size(), ph = 0, nh = 0;
-                for (std::size_t l = 0; l < r_loops.size(); ++l) {
-                    std::size_t first = 0, len = 0;
-                    if (run_of(r_loops[l], is_s, first, len)) {
-                        lh = l;
-                        ph = first;
-                        nh = len;
-                    }
-                }
-                if (lh == r_loops.size() || nh != ns)
-                    return "the edges it shares are not one run of its neighbour's loop";
-                const auto reversed = [&](std::size_t L, std::size_t I) {
-                    return grouped && r_h.mMergedReversed[L][I] != 0;
-                };
-                // Tangency at every shared sample.
-                std::vector<std::size_t> shared;
-                for (std::size_t i = 0; i < ns; ++i) {
-                    const std::size_t u = r_s.mLoops[0][(ps + i) % r_s.mLoops[0].size()];
-                    const McadEdge& r_e = edges[static_cast<std::size_t>(uses[u].mEdge)];
-                    shared.push_back(static_cast<std::size_t>(uses[u].mEdge));
-                    const std::size_t o = r_e.mUses[0] == u ? r_e.mUses[1] : r_e.mUses[0];
-                    const std::size_t n = uses[u].mIds.size();
-                    for (std::size_t k = 0; k < n; ++k) {
-                        const std::size_t ko = uses[o].mIds[k] == uses[u].mIds[k] ? k : n - 1 - k;
-                        const Vec3 a = normal_at(s, u, k);
-                        const Vec3 b = normal_at(uses[o].mFace, o, ko);
-                        const double la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
-                        const double lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
-                        if (!(la > 0.0) || !(lb > 0.0))
-                            continue;
-                        if (!((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb) >
-                              std::cos(30.0 * kMcadPi / 180.0)))
-                            return "it does not meet its neighbour tangentially (the normals "
-                                   "turn 30 degrees or more)";
-                    }
-                }
-                // The merged loop: the host's (or group's) from after the
-                // run round to its start (corner B to corner A), then the
-                // sliver's other uses from A to B, forwards or backwards.
-                const auto& r_hl = r_loops[lh];
-                const std::size_t ua = r_hl[ph];
-                const std::int64_t corner_a =
-                    reversed(lh, ph) ? uses[ua].mIds.back() : uses[ua].mIds.front();
-                std::vector<std::size_t> loop;
-                std::vector<char> back;
-                for (std::size_t i = nh; i < r_hl.size(); ++i) {
-                    const std::size_t k = (ph + i) % r_hl.size();
-                    loop.push_back(r_hl[k]);
-                    back.push_back(reversed(lh, k) ? 1 : 0);
-                }
-                const auto& r_sl = r_s.mLoops[0];
-                const std::size_t rest = r_sl.size() - ns;
-                const std::size_t after = (ps + ns) % r_sl.size();
-                const std::size_t before = (ps + r_sl.size() - 1) % r_sl.size();
-                if (uses[r_sl[after]].mIds.front() == corner_a) {
-                    for (std::size_t i = 0; i < rest; ++i) {
-                        loop.push_back(r_sl[(after + i) % r_sl.size()]);
-                        back.push_back(0);
-                    }
-                } else if (uses[r_sl[before]].mIds.back() == corner_a) {
-                    for (std::size_t i = 0; i < rest; ++i) {
-                        loop.push_back(r_sl[(before + r_sl.size() - i) % r_sl.size()]);
-                        back.push_back(1);
-                    }
-                } else {
-                    return "the edges it shares do not end at its neighbour's corners";
-                }
-                if (!grouped) {
-                    r_h.mMergedLoops = r_h.mLoops;
-                    r_h.mMergedReversed.assign(r_h.mLoops.size(), {});
-                    for (std::size_t l = 0; l < r_h.mLoops.size(); ++l)
-                        r_h.mMergedReversed[l].assign(r_h.mLoops[l].size(), 0);
-                }
-                r_h.mMergedLoops[lh] = std::move(loop);
-                r_h.mMergedReversed[lh] = std::move(back);
-                r_h.mMergedSlivers.push_back(s);
-                r_h.mSharedEdges.push_back(shared);
-                faces[s].mMergedInto = static_cast<std::int64_t>(G);
-                hosting[G] = 1;
-                rec.mHost = static_cast<std::int64_t>(G);
-                for (const std::size_t e : shared)
-                    rec.mEdges.push_back(edges[e].mBrepEdge);
-                return {};
-            };
-            std::string why;
-            for (const auto& r_o : order) {
-                why = try_host(r_o.second);
-                if (why.empty())
-                    break;
-            }
-            if (!why.empty()) {
-                decline(why);
-                return false;
-            }
-            rec.mMerged = true;
-            keep();
-            return true;
-        };
-        for (std::size_t s = 0; s < nf; ++s)
-            if (sliver[s])
-                attempt(s, true);
-        // Chains (a fillet split into strips) and slivers between two faces
-        // already merged: a sliver left over joins a group it borders, in
-        // rounds until none joins.
-        const auto free_sliver = [&](std::size_t F) {
-            return sliver[F] && !hosting[F] && faces[F].mMergedInto < 0 &&
-                   faces[F].mLoops.size() == 1 && faces[F].mEmbedded.empty();
-        };
-        const auto chain_rounds = [&]() {
-            for (bool joined = true; joined;) {
-                joined = false;
-                for (std::size_t s = 0; s < nf; ++s)
-                    if (free_sliver(s))
-                        joined = attempt(s, false) || joined;
-            }
-        };
-        chain_rounds();
-        // A chain all of whose faces are slivers (a fillet narrower than h
-        // split into strips, with nothing wider beside it along an edge): no
-        // round above finds it a host. Its widest face hosts it (ties to the
-        // lower index), and the rest join in the same rounds, so the strips
-        // are meshed as one face where the model has them, up to the cap.
-        {
-            // The faces across use U's manifold edge.
-            const auto across = [&](std::size_t U) -> std::int64_t {
-                const std::int64_t e = uses[U].mEdge;
-                if (e < 0 || uses[U].mEmbedded)
-                    return -1;
-                const McadEdge& r_e = edges[static_cast<std::size_t>(e)];
-                if (r_e.mUses.size() != 2 || r_e.mFail != MeshCadFaceStatus::Ok ||
-                    r_e.mSamples.mDegenerate)
-                    return -1;
-                const std::size_t o = r_e.mUses[0] == U ? r_e.mUses[1] : r_e.mUses[0];
-                if (uses[o].mEmbedded || uses[o].mFace == uses[U].mFace)
-                    return -1;
-                return static_cast<std::int64_t>(uses[o].mFace);
-            };
-            std::vector<char> seen(nf, 0);
-            std::vector<std::size_t> seeds;
-            for (std::size_t s = 0; s < nf; ++s) {
-                if (seen[s] || !free_sliver(s))
-                    continue;
-                std::vector<std::size_t> chain{s};
-                seen[s] = 1;
-                bool bordered = false;
-                for (std::size_t i = 0; i < chain.size(); ++i)
-                    for (const std::size_t u : faces[chain[i]].mLoops[0]) {
-                        const std::int64_t g = across(u);
-                        if (g < 0)
-                            continue;
-                        const auto gg = static_cast<std::size_t>(g);
-                        if (!faces[gg].mUsable ||
-                            faces[gg].mRecord.mStatus != MeshCadFaceStatus::Ok)
-                            continue;
-                        if (!free_sliver(gg)) {
-                            bordered = true;
-                        } else if (!seen[gg]) {
-                            seen[gg] = 1;
-                            chain.push_back(gg);
-                        }
-                    }
-                if (bordered || chain.size() < 2)
-                    continue;
-                // Widths within round-off of each other tie.
-                std::size_t w = chain.front();
-                for (const std::size_t f : chain) {
-                    const double tie = 1e-9 * std::max(width[f], width[w]);
-                    if (width[f] > width[w] + tie || (width[f] >= width[w] - tie && f < w))
-                        w = f;
-                }
-                seed[w] = 1;
-                seeds.push_back(w);
-            }
-            if (!seeds.empty()) {
-                for (std::size_t s = 0; s < nf; ++s)
-                    if (free_sliver(s) && !seed[s])
-                        attempt(s, true);
-                chain_rounds();
-                for (const std::size_t w : seeds) {
-                    if (!hosting[w] || record_of[w] < 0)
-                        continue;
-                    MeshCadMergedFace& r_rec = merged_found[static_cast<std::size_t>(record_of[w])];
-                    r_rec.mHost = static_cast<std::int64_t>(w);
-                    r_rec.mMerged = true;
-                    r_rec.mReason.clear();
-                }
-            }
-        }
-        std::vector<char> again(nf, 0);
-        bool any = false;
-        for (std::size_t f = 0; f < nf; ++f)
-            if (!faces[f].mMergedSlivers.empty()) {
-                again[f] = 1;
-                any = true;
-            }
-        if (any)
-            mesh_faces(true, false, &again);
-    }
-
-    // Boundary splits refinement asks for (6.2.2): a boundary piece is an
-    // edge's, shared with its neighbours, so it is halved by arc length in
-    // every use (at a power-of-two distance from a sharp corner: concentric
-    // shells), the crossings are searched again, and every face is meshed
-    // again, until none asks. The requests of all faces are merged in
-    // (edge, piece) order, so the result does not depend on the thread
-    // count. A piece within the tolerance, or a degenerate edge, is not
-    // split: its face keeps the triangles it has and reports them.
-    std::int64_t boundary_refinement = 0;
-    // A face that folds asks for splits as refinement does (6.4.3).
-    const bool any_fold =
-        std::any_of(faces.begin(), faces.end(), [](const McadFace& rF) { return rF.mNeedsRounds; });
-    if (rOptions.mMinAngleDeg > 0.0 || pSize || p_finer || pMetric || any_fold) {
-        constexpr int max_refine_rounds = 16;
-        // Folded in the varying metric (6.4.1) for `Streak` meshings in a
-        // row, or when no split is left to make: the metric at an edge's
-        // midpoint is the surface's to first order only, and on a small,
-        // strongly curved face it can keep a diagonal that lifts backwards
-        // whatever the boundary. Such a face is meshed again in its mean
-        // metric, kept for every later meshing of it, and the rounds go on.
-        const auto to_mean = [&](int Streak) {
-            if (rOptions.mMetric != MeshCadMetric::Varying && !pMetric)
-                return false;
-            std::vector<char> again(nf, 0);
-            bool any = false;
-            for (std::size_t f = 0; f < nf; ++f)
-                if (faces[f].mFolded && !faces[f].mMeanMetric && faces[f].mFoldStreak >= Streak) {
-                    faces[f].mMeanMetric = true;
-                    again[f] = 1;
-                    any = true;
-                }
-            if (any)
-                mesh_faces(true, false, &again);
-            return any;
-        };
-        // A host and its sliver (6.5.2) folded in their flattening for
-        // `Streak` meshings in a row, or when no split is left: the merge is
-        // undone, both faces are meshed on their own from then on, and the
-        // rounds go on, so a pair is not failed that apart would mesh.
-        const auto unmerge = [&](int Streak) {
-            std::vector<char> again(nf, 0);
-            bool any = false;
-            for (std::size_t f = 0; f < nf; ++f) {
-                McadFace& r_h = faces[f];
-                if (r_h.mMergedSlivers.empty() || !r_h.mFolded || r_h.mFoldStreak < Streak)
-                    continue;
-                for (const std::size_t s : r_h.mMergedSlivers) {
-                    faces[s].mMergedInto = -1;
-                    again[s] = 1;
-                }
-                r_h.mMergedSlivers.clear();
-                r_h.mSharedEdges.clear();
-                r_h.mMergeWhy = "their flattening kept a triangle folded";
-                again[f] = 1;
-                any = true;
-            }
-            if (any)
-                mesh_faces(true, false, &again);
-            return any;
-        };
-        for (int round = 0;; ++round) {
-            // A face whose refinement spent its points is not refined
-            // further, since every round would spend them again: it is
-            // meshed unrefined on its current boundary, which stays shared,
-            // and warned; the rounds go on for the others, whose asks are
-            // still to be split (a fold's among them).
-            bool spent = false;
-            for (std::size_t f = 0; f < nf; ++f)
-                if (faces[f].mRefineBudgetReached && !faces[f].mUnrefined) {
-                    faces[f].mUnrefined = true;
-                    spent = true;
-                    warn("face " + std::to_string(f) +
-                         ": refinement did not finish within its points (its share of "
-                         "max_points, at most twice its unrefined ones); the face is "
-                         "meshed unrefined");
-                }
-            if (spent) {
-                mesh_faces(true, false);
-                continue;
-            }
-            if (to_mean(3) || unmerge(3))
-                continue;
-            std::map<std::size_t, std::map<std::size_t, std::size_t>> split;
-            for (std::size_t f = 0; f < nf; ++f)
-                for (const auto& r_a : faces[f].mAsks) {
-                    const McadEdge& r_e = edges[r_a[0]];
-                    if (r_e.mFail != MeshCadFaceStatus::Ok || r_e.mSamples.mDegenerate ||
-                        !(detail::vec3_norm(detail::vec3_sub(r_e.mSamples.mPoints[r_a[1]],
-                                                             r_e.mSamples.mPoints[r_a[1] + 1])) >
-                          tol))
-                        continue;
-                    split[r_a[0]][r_a[1]] |= r_a[2];
-                }
-            // Corner lopping (6.2.3): a piece is split where it leaves a
-            // corner's ball (the smallest radius asked at the start's end,
-            // else at the end's), and a piece turning more than pi / 3, past
-            // what Pav and Walkington assume of a curve, at its midpoint.
-            std::map<std::size_t, std::map<std::size_t, McadLopAsk>> lop_split;
-            if (extras.mLopCorners) {
-                for (std::size_t f = 0; f < nf; ++f)
-                    for (const McadLopAsk& r_a : faces[f].mLopAsks) {
-                        const McadEdge& r_e = edges[r_a.mEdge];
-                        if (r_e.mFail != MeshCadFaceStatus::Ok || r_e.mSamples.mDegenerate ||
-                            r_a.mPiece + 1 >= r_e.mSamples.mPoints.size() ||
-                            (r_a.mEnd != 1 && r_a.mEnd != 2))
-                            continue;
-                        split[r_a.mEdge][r_a.mPiece] |= 0;
-                        auto [it, fresh] = lop_split[r_a.mEdge].emplace(r_a.mPiece, r_a);
-                        if (!fresh &&
-                            (r_a.mEnd < it->second.mEnd ||
-                             (r_a.mEnd == it->second.mEnd && r_a.mDistance < it->second.mDistance)))
-                            it->second = r_a;
-                    }
-                for (std::size_t e = 0; e < edges.size(); ++e) {
-                    const McadEdge& r_e = edges[e];
-                    if (r_e.mFail != MeshCadFaceStatus::Ok || r_e.mSamples.mDegenerate ||
-                        !traces[r_e.mMaster])
-                        continue;
-                    const auto& r_p = r_e.mSamples.mParams;
-                    for (std::size_t k = 0; k + 1 < r_p.size(); ++k)
-                        if (mcad_piece_turning(*traces[r_e.mMaster], r_p[k], r_p[k + 1]) >
-                                kMcadPi / 3.0 &&
-                            detail::vec3_norm(detail::vec3_sub(r_e.mSamples.mPoints[k],
-                                                               r_e.mSamples.mPoints[k + 1])) > tol)
-                            split[e][k] |= 0;
-                }
-            }
-            if (split.empty()) {
-                if (!to_mean(1) && !unmerge(1))
-                    break;
-                continue;
-            }
-            std::size_t added = 0;
-            for (const auto& [e, r_pieces] : split)
-                added += r_pieces.size();
-            if (round >= max_refine_rounds) {
-                warn("refinement stopped after " + std::to_string(max_refine_rounds) +
-                     " rounds of boundary splits");
-                unmerge(1);
-                break;
-            }
-            if (static_cast<std::int64_t>(boundary.size() + added) > rOptions.mMaxPoints) {
-                warn("refinement stopped: its boundary splits would exceed max_points");
-                unmerge(1);
-                break;
-            }
-            for (const auto& [e, r_pieces] : split) {
-                McadEdge& r_e = edges[e];
-                std::vector<std::size_t> pieces;
-                std::vector<double> at;
-                const auto lop_it = lop_split.find(e);
-                for (const auto& [piece, end] : r_pieces) {
-                    double a = 0.5;
-                    const McadLopAsk* p_lop = nullptr;
-                    if (lop_it != lop_split.end()) {
-                        const auto it = lop_it->second.find(piece);
-                        if (it != lop_it->second.end())
-                            p_lop = &it->second;
-                    }
-                    if (p_lop) {
-                        // Where the 3-D distance from the corner is the
-                        // ball's radius: bisected along the trace, then the
-                        // corner's radius is that split's own distance.
-                        const detail::TrimTrace& r_tr = *traces[r_e.mMaster];
-                        const auto& r_fr = r_e.mSamples.mFractions;
-                        const std::int64_t inner_corner_id =
-                            uses[r_e.mMaster].mIds[p_lop->mEnd == 1 ? piece : piece + 1];
-                        const Vec3 corner = boundary[static_cast<std::size_t>(inner_corner_id)];
-                        const auto at_fraction = [&](double A) {
-                            const double f = (1.0 - A) * r_fr[piece] + A * r_fr[piece + 1];
-                            return r_tr.Point(r_tr.ParamAtLength(f * r_e.mSamples.mLength));
-                        };
-                        const auto from_corner = [&](double A) {
-                            return detail::vec3_norm(detail::vec3_sub(
-                                corner, at_fraction(p_lop->mEnd == 1 ? A : 1.0 - A)));
-                        };
-                        // A piece that ends inside the ball is the shrink
-                        // rule's, not split here.
-                        if (!(from_corner(1.0) > p_lop->mDistance))
-                            continue;
-                        double inner_lo = 0.0;
-                        double inner_hi = 1.0;
-                        for (int k = 0; k < 64 && inner_hi - inner_lo > 1e-15; ++k) {
-                            const double mid = 0.5 * (inner_lo + inner_hi);
-                            (from_corner(mid) < p_lop->mDistance ? inner_lo : inner_hi) = mid;
-                        }
-                        const double b = 0.5 * (inner_lo + inner_hi);
-                        a = p_lop->mEnd == 1 ? b : 1.0 - b;
-                        const double d = from_corner(b);
-                        auto [it, fresh] = lop_radius.emplace(corner, d);
-                        if (!fresh)
-                            it->second = std::min(it->second, d);
-                        pieces.push_back(piece);
-                        at.push_back(a);
-                        continue;
-                    }
-                    if (end == 1 || end == 2) {
-                        // A power of two in (L / 3, 2 L / 3] from the corner.
-                        const double len =
-                            (r_e.mSamples.mFractions[piece + 1] - r_e.mSamples.mFractions[piece]) *
-                            r_e.mSamples.mLength;
-                        int ex = 0;
-                        std::frexp(2.0 * len / 3.0, &ex);
-                        const double r = std::ldexp(1.0, ex - 1);
-                        if (len > 0.0 && r > len / 3.0 && r <= 2.0 * len / 3.0)
-                            a = end == 1 ? r / len : 1.0 - r / len;
-                    }
-                    pieces.push_back(piece);
-                    at.push_back(a);
-                }
-                detail::edge_refine(*traces[r_e.mMaster], r_e.mSamples, pieces, at);
-                carry(e);
-            }
-            boundary_refinement += static_cast<std::int64_t>(added);
-            assign_ids();
-            std::vector<char> check(nf, 0);
-            for (const auto& [e, r_pieces] : split)
-                for (const std::size_t u : edges[e].mUses)
-                    check[uses[u].mFace] = 1;
-            separate(check);
-            mesh_faces(true, false);
-        }
-        // The rounds stopped: a face that asked for splits none made (or
-        // after the last round) is meshed again, smoothed.
-        mesh_faces(false, true);
-    }
-
-    McadAssembleInput assemble_in{rBrep,
-                                  rOptions,
-                                  extras,
-                                  pExtrasReport,
-                                  pMetric,
-                                  QuadOrder,
-                                  result,
-                                  faces,
-                                  uses,
-                                  traces,
-                                  edges,
-                                  boundary,
-                                  suppressed,
-                                  merged_found,
-                                  boundary_refinement,
-                                  tol,
-                                  pSize,
-                                  pSamples,
-                                  pChains,
-                                  edge_tol,
-                                  tol_accepted,
-                                  projection_accepted,
-                                  pFolds ? &pFolds->mFolds : nullptr};
-    return mcad_assemble_and_curve(assemble_in);
+    McadSurfaceRun run(rBrep, rOptions, pExtras ? *pExtras : MeshCadSurfaceExtras{});
+    run.mpSize = pSize;
+    run.mpSamples = pSamples;
+    run.mVirtualEdges = VirtualEdges;
+    run.mpChains = pChains;
+    run.mpExtrasReport = pExtrasReport;
+    run.mpMetric = pMetric;
+    run.mQuadOrder = QuadOrder;
+    run.mpFolds = pFolds;
+    run.mpFiner = pFolds ? pFolds->pSize : nullptr;
+    return run.Run();
 }
 
 /// The times a model is meshed again for the elements untangling left folded.
@@ -351572,6 +350232,953 @@ McadCrossings mcad_face_crossings(const McadFace& rF, const std::vector<McadUse>
 
 }  // namespace meshioplusplus::detail::mcad_detail
 // ===== end src/cpp/src/operations/mesh_cad_curve.cpp =====
+// ===== begin src/cpp/src/operations/mesh_cad_edges.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <initializer_list>
+#include <limits>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+
+namespace meshioplusplus::detail::mcad_detail {
+
+namespace {
+
+/// The slot of an end (0 or 1) of use `U`.
+std::size_t mcad_slot(std::size_t U, int End) {
+    return 2 * U + static_cast<std::size_t>(End);
+}
+
+}  // namespace
+
+/// The tolerance: relative to the control nets' box unless given.
+void McadSurfaceRun::SetTolerance() {
+    double lo[3] = {std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity()};
+    double hi[3] = {-lo[0], -lo[1], -lo[2]};
+    for (const NurbsPatch& r_p : mrBrep.mPatches) {
+        if (r_p.mControlPoints.Dtype() != DType::Float64 ||
+            r_p.mControlPoints.Shape().size() != 2 || r_p.mControlPoints.Shape()[1] != 3)
+            continue;
+        const double* c = r_p.mControlPoints.As<double>();
+        for (std::size_t i = 0; i < r_p.mControlPoints.Shape()[0]; ++i)
+            for (int k = 0; k < 3; ++k)
+                if (std::isfinite(c[3 * i + static_cast<std::size_t>(k)])) {
+                    lo[k] = std::min(lo[k], c[3 * i + static_cast<std::size_t>(k)]);
+                    hi[k] = std::max(hi[k], c[3 * i + static_cast<std::size_t>(k)]);
+                }
+    }
+    double diag = 0.0;
+    if (lo[0] <= hi[0])
+        diag = std::sqrt((hi[0] - lo[0]) * (hi[0] - lo[0]) + (hi[1] - lo[1]) * (hi[1] - lo[1]) +
+                         (hi[2] - lo[2]) * (hi[2] - lo[2]));
+    mTol = mrOptions.mGeometricTolerance > 0.0 ? mrOptions.mGeometricTolerance
+                                               : (diag > 0.0 ? 1e-7 * diag : 1e-12);
+    mResult.mTolerance = mTol;
+    // Two uses of an edge or corner farther apart than this mean the B-rep's
+    // topology does not describe its geometry: the faces using them fail.
+    mGapFail = std::max(0.25 * mTargetSize, 10.0 * mTol);
+}
+
+/// Faces, their surfaces and their trims (one use each).
+void McadSurfaceRun::ReadFaces() {
+    const std::size_t nf = mrBrep.mFaces.size();
+    mFaces.resize(nf);
+    for (std::size_t f = 0; f < nf; ++f) {
+        const BrepFace& r_bf = mrBrep.mFaces[f];
+        McadFace& r_f = mFaces[f];
+        r_f.mRecord.mFace = static_cast<std::int64_t>(f);
+        r_f.mRecord.mId = r_bf.mId;
+        const auto unsupported = [&](const std::string& rWhy) {
+            r_f.mRecord.mStatus = MeshCadFaceStatus::Unsupported;
+            r_f.mRecord.mReason = rWhy;
+        };
+        if (r_bf.mPatch < 0 || static_cast<std::size_t>(r_bf.mPatch) >= mrBrep.mPatches.size()) {
+            unsupported("its patch index is out of range");
+            continue;
+        }
+        try {
+            r_f.pSurface = std::make_unique<detail::BrepSurfaceEval>(
+                mrBrep.mPatches[static_cast<std::size_t>(r_bf.mPatch)], r_bf.mRational);
+        } catch (const std::invalid_argument& r_e) {
+            unsupported(mcad_why(r_e));
+            continue;
+        }
+        const auto add_use = [&](const BrepCurve* pC, bool Forward, std::int64_t TrimIndex) {
+            McadUse u;
+            u.mFace = f;
+            u.pCurve = pC;
+            u.mForward = Forward;
+            u.mTrimIndex = TrimIndex;
+            mUses.push_back(std::move(u));
+            return mUses.size() - 1;
+        };
+        bool any_trim = false;
+        for (const BrepLoop& r_l : r_bf.mLoops)
+            any_trim = any_trim || !r_l.mTrims.empty();
+        if (!any_trim) {
+            // An untrimmed face: its parameter rectangle, counter-clockwise.
+            const auto& b = r_f.pSurface->Box();
+            r_f.mSynthetic = {mcad_line(b[0], b[2], b[1], b[2]), mcad_line(b[1], b[2], b[1], b[3]),
+                              mcad_line(b[1], b[3], b[0], b[3]), mcad_line(b[0], b[3], b[0], b[2])};
+            std::vector<std::size_t> loop;
+            loop.reserve(r_f.mSynthetic.size());
+            for (const BrepCurve& r_c : r_f.mSynthetic)
+                loop.push_back(add_use(&r_c, true, -1));
+            for (const std::size_t u : loop)
+                mUses[u].mLoopSize = loop.size();
+            r_f.mLoops.push_back(std::move(loop));
+        } else {
+            for (const BrepLoop& r_l : r_bf.mLoops) {
+                std::vector<std::size_t> loop;
+                for (const std::size_t k : mcad_chain(r_l))
+                    loop.push_back(add_use(&r_l.mTrims[k].mCurve, r_l.mTrims[k].mDirection,
+                                           r_l.mTrims[k].mTrimIndex));
+                for (const std::size_t u : loop)
+                    mUses[u].mLoopSize = loop.size();
+                if (!loop.empty())
+                    r_f.mLoops.push_back(std::move(loop));
+            }
+        }
+        // Embedded edges (a coupling or load curve): uses with no loop,
+        // inserted as constrained segments once the loops are classified.
+        for (const BrepTrim& r_t : r_bf.mEmbeddedEdges) {
+            const std::size_t u = add_use(&r_t.mCurve, r_t.mDirection, r_t.mTrimIndex);
+            mUses[u].mEmbedded = true;
+            r_f.mEmbedded.push_back(u);
+        }
+        r_f.mUsable = true;
+    }
+    mTraces.resize(mUses.size());
+    std::vector<std::string> trace_why(mUses.size());
+    parallel_for(
+        mUses.size(),
+        [&](std::size_t u) {
+            try {
+                mTraces[u].emplace(mFaces[mUses[u].mFace].pSurface.get(),
+                                   detail::BrepCurveEval(*mUses[u].pCurve), mUses[u].mForward);
+            } catch (const std::exception& r_e) {
+                trace_why[u] = mcad_why(r_e);
+            }
+        },
+        1);
+    for (std::size_t u = 0; u < mUses.size(); ++u) {
+        McadFace& r_f = mFaces[mUses[u].mFace];
+        if (trace_why[u].empty())
+            continue;
+        if (mUses[u].mEmbedded) {
+            // An invalid embedded curve is left out; the face is meshed.
+            r_f.mSkipped.emplace_back(u, trace_why[u]);
+        } else if (r_f.mUsable) {
+            r_f.mUsable = false;
+            r_f.mRecord.mStatus = MeshCadFaceStatus::Unsupported;
+            r_f.mRecord.mReason = trace_why[u];
+        }
+    }
+}
+
+/// Edges: the B-rep's own, then the trims none names (paired when their
+/// images coincide), each with its uses in ascending order.
+void McadSurfaceRun::ReadEdges() {
+    const std::size_t nf = mFaces.size();
+    for (std::size_t f = 0; f < nf; ++f) {
+        if (mrBrep.mFaces[f].mId >= 0)
+            mFaceById.emplace(mrBrep.mFaces[f].mId, f);
+        if (!mrBrep.mFaces[f].mName.empty())
+            mFaceByName.emplace(mrBrep.mFaces[f].mName, f);
+    }
+    for (std::size_t u = 0; u < mUses.size(); ++u)
+        if (mUses[u].mTrimIndex >= 0)
+            mUseByTrim.emplace(std::make_pair(mUses[u].mFace, mUses[u].mTrimIndex), u);
+    for (std::size_t e = 0; e < mrBrep.mEdges.size(); ++e) {
+        McadEdge ed;
+        ed.mBrepEdge = static_cast<std::int64_t>(e);
+        for (const BrepRef& r_r : mrBrep.mEdges[e].mTopology) {
+            std::optional<std::size_t> f;
+            if (r_r.mId >= 0) {
+                const auto it = mFaceById.find(r_r.mId);
+                if (it != mFaceById.end())
+                    f = it->second;
+            } else if (!r_r.mName.empty()) {
+                const auto it = mFaceByName.find(r_r.mName);
+                if (it != mFaceByName.end())
+                    f = it->second;
+            }
+            if (!f) {
+                Warn("edge " + std::to_string(e) + " refers to a face that does not exist");
+                continue;
+            }
+            // A face already refused has no trims; its refusal says why.
+            if (mFaces[*f].mRecord.mStatus != MeshCadFaceStatus::Ok)
+                continue;
+            const auto it = mUseByTrim.find({*f, r_r.mTrimIndex});
+            if (it == mUseByTrim.end()) {
+                Warn("edge " + std::to_string(e) + " refers to trim " +
+                     std::to_string(r_r.mTrimIndex) + " of face " + std::to_string(*f) +
+                     ", which does not exist");
+                continue;
+            }
+            McadUse& r_u = mUses[it->second];
+            if (!Live(it->second))
+                continue;
+            if (r_u.mEdge >= 0) {
+                Warn("trim " + std::to_string(r_r.mTrimIndex) + " of face " + std::to_string(*f) +
+                     " is used by two edges; the first is kept");
+                continue;
+            }
+            r_u.mEdge = static_cast<std::int64_t>(mEdges.size());
+            ed.mUses.push_back(it->second);
+        }
+        if (ed.mUses.empty())
+            continue;
+        std::sort(ed.mUses.begin(), ed.mUses.end());
+        ed.mMaster = ed.mUses.front();
+        mEdges.push_back(std::move(ed));
+    }
+}
+
+/// The model's own tolerance at file level (6.5.1): Kratos CAD JSON's
+/// `tolerances.model_tolerance`, kept in the B-rep's extra JSON. With
+/// `mModelTolerances` it is the floor of every declared tolerance below
+/// and pairs the trims no edge names.
+void McadSurfaceRun::ReadModelTolerance() {
+    mModelTol = mTol;
+    if (mExtras.mModelTolerances && !mrBrep.mExtra.empty()) {
+        detail::JsonValue doc;
+        bool parsed = true;
+        try {
+            doc = detail::parse_json(mrBrep.mExtra, "mesh_cad_surface");
+        } catch (const std::exception&) {
+            parsed = false;  // not JSON: nothing declared
+        }
+        const detail::JsonValue* p_tols =
+            parsed && doc.IsObject() ? doc.Find("tolerances") : nullptr;
+        const detail::JsonValue* p_m =
+            p_tols && p_tols->IsObject() ? p_tols->Find("model_tolerance") : nullptr;
+        if (p_m) {
+            if (p_m->IsNumber() && std::isfinite(p_m->mNumber) && p_m->mNumber >= 0.0)
+                mModelTol = std::max(mTol, p_m->mNumber);
+            else
+                Warn(
+                    "the model's declared tolerance is not a finite, non-negative number; the "
+                    "global one is used");
+        }
+    }
+}
+
+/// The trims no edge names, paired when their images coincide.
+void McadSurfaceRun::PairTrims() {
+    {
+        std::vector<std::size_t> free_uses;
+        for (std::size_t u = 0; u < mUses.size(); ++u)
+            if (Live(u) && mUses[u].mEdge < 0)
+                free_uses.push_back(u);
+        struct Probe {
+            Vec3 mStart, mMid, mEnd;
+            bool mDegenerate;
+        };
+        std::vector<Probe> probe(free_uses.size());
+        for (std::size_t i = 0; i < free_uses.size(); ++i) {
+            const detail::TrimTrace& r_t = Trace(free_uses[i]);
+            probe[i] = {r_t.Point(r_t.Start()), r_t.Point(r_t.ParamAtLength(0.5 * r_t.Length())),
+                        r_t.Point(r_t.End()), !(r_t.Length() > mTol)};
+        }
+        std::vector<std::uint8_t> taken(free_uses.size(), 0);
+        for (std::size_t i = 0; i < free_uses.size(); ++i) {
+            if (taken[i])
+                continue;
+            taken[i] = true;
+            McadEdge ed;
+            ed.mUses.push_back(free_uses[i]);
+            if (mrOptions.mMatchUnreferencedTrims && !probe[i].mDegenerate) {
+                for (std::size_t j = i + 1; j < free_uses.size(); ++j) {
+                    if (taken[j] || probe[j].mDegenerate)
+                        continue;
+                    const Probe& a = probe[i];
+                    const Probe& b = probe[j];
+                    // The largest of the three distances, ends either way.
+                    const double same =
+                        std::max({detail::vec3_norm(detail::vec3_sub(a.mStart, b.mStart)),
+                                  detail::vec3_norm(detail::vec3_sub(a.mEnd, b.mEnd)),
+                                  detail::vec3_norm(detail::vec3_sub(a.mMid, b.mMid))});
+                    const double flipped =
+                        std::max({detail::vec3_norm(detail::vec3_sub(a.mStart, b.mEnd)),
+                                  detail::vec3_norm(detail::vec3_sub(a.mEnd, b.mStart)),
+                                  detail::vec3_norm(detail::vec3_sub(a.mMid, b.mMid))});
+                    const double gap = std::min(same, flipped);
+                    if (gap <= mModelTol) {
+                        taken[j] = true;
+                        ed.mUses.push_back(free_uses[j]);
+                        if (gap > mTol)
+                            mPairingAccepted.emplace_back(mEdges.size(), gap);
+                    }
+                }
+            }
+            for (const std::size_t u : ed.mUses)
+                mUses[u].mEdge = static_cast<std::int64_t>(mEdges.size());
+            ed.mMaster = ed.mUses.front();
+            mEdges.push_back(std::move(ed));
+        }
+    }
+}
+
+/// A model's own tolerances (6.5.1): an edge's "tolerance" and its ends'
+/// "end_tolerances" in its extra JSON (a STEP or IGES read writes
+/// OpenCASCADE's), each taken no smaller than the global one, decide for
+/// that edge and its corners where its uses start at one point and how
+/// far apart they may lie. Degeneracy and sampling keep the global one:
+/// a declared tolerance never makes an edge a pole.
+void McadSurfaceRun::DeclaredTolerances() {
+    mEdgeTol.assign(mEdges.size(), mModelTol);
+    mCornerTol.assign(mEdges.size(), mModelTol);
+    mProjectionAccepted.assign(mEdges.size(), 0.0);
+    if (mExtras.mModelTolerances)
+        for (std::size_t e = 0; e < mEdges.size(); ++e) {
+            const std::int64_t be = mEdges[e].mBrepEdge;
+            if (be < 0 || mrBrep.mEdges[static_cast<std::size_t>(be)].mExtra.empty())
+                continue;
+            const std::string& r_extra = mrBrep.mEdges[static_cast<std::size_t>(be)].mExtra;
+            const auto bad = [&]() {
+                Warn("edge " + std::to_string(be) +
+                     ": its declared tolerance is not a finite, non-negative number; the "
+                     "global one is used");
+            };
+            detail::JsonValue doc;
+            try {
+                doc = detail::parse_json(r_extra, "mesh_cad_surface");
+            } catch (const std::exception&) {
+                continue;  // not JSON: nothing declared
+            }
+            if (!doc.IsObject())
+                continue;
+            const auto number = [](const detail::JsonValue* pV, double& rOut) {
+                if (!pV || !pV->IsNumber() || !std::isfinite(pV->mNumber) || pV->mNumber < 0.0)
+                    return false;
+                rOut = pV->mNumber;
+                return true;
+            };
+            if (const detail::JsonValue* p_t = doc.Find("tolerance")) {
+                double t = 0.0;
+                if (number(p_t, t))
+                    mEdgeTol[e] = std::max(mModelTol, t);
+                else
+                    bad();
+            }
+            mCornerTol[e] = mEdgeTol[e];
+            if (const detail::JsonValue* p_ends = doc.Find("end_tolerances")) {
+                if (!p_ends->IsArray()) {
+                    bad();
+                } else {
+                    for (const detail::JsonValue& r_v : p_ends->mItems) {
+                        double t = 0.0;
+                        if (number(&r_v, t))
+                            mCornerTol[e] = std::max(mCornerTol[e], t);
+                        else
+                            bad();
+                    }
+                }
+            }
+        }
+    for (const auto& [e, gap] : mPairingAccepted)
+        Accepted(static_cast<std::int64_t>(e), gap, "pairing", mModelTol);
+    // The tolerances a model declares at its vertices (6.5.1): a
+    // `BrepVertex`'s `"tolerance"` in its extra JSON, at the end of each trim
+    // it names nearer its local coordinates (the start without them).
+    if (mExtras.mModelTolerances)
+        for (std::size_t v = 0; v < mrBrep.mVertices.size(); ++v) {
+            const BrepVertex& r_v = mrBrep.mVertices[v];
+            if (r_v.mExtra.empty())
+                continue;
+            detail::JsonValue doc;
+            try {
+                doc = detail::parse_json(r_v.mExtra, "mesh_cad_surface");
+            } catch (const std::exception&) {
+                continue;  // not JSON: nothing declared
+            }
+            const detail::JsonValue* p_t = doc.IsObject() ? doc.Find("tolerance") : nullptr;
+            if (!p_t)
+                continue;
+            if (!p_t->IsNumber() || !std::isfinite(p_t->mNumber) || p_t->mNumber < 0.0) {
+                Warn("vertex " + std::to_string(v) +
+                     ": its declared tolerance is not a finite, non-negative number; the global "
+                     "one is used");
+                continue;
+            }
+            for (const BrepRef& r_r : r_v.mTopology) {
+                std::optional<std::size_t> f;
+                if (r_r.mId >= 0) {
+                    const auto it = mFaceById.find(r_r.mId);
+                    if (it != mFaceById.end())
+                        f = it->second;
+                } else if (!r_r.mName.empty()) {
+                    const auto it = mFaceByName.find(r_r.mName);
+                    if (it != mFaceByName.end())
+                        f = it->second;
+                }
+                if (!f)
+                    continue;
+                const auto it = mUseByTrim.find({*f, r_r.mTrimIndex});
+                if (it == mUseByTrim.end() || !Live(it->second))
+                    continue;
+                int end = 0;
+                if (r_r.mLocalCoordinates.size() >= 2) {
+                    const detail::TrimTrace& r_tr = Trace(it->second);
+                    const Vec2 a = r_tr.Uv(r_tr.Start());
+                    const Vec2 b = r_tr.Uv(r_tr.End());
+                    const double u0 = r_r.mLocalCoordinates[0];
+                    const double v0 = r_r.mLocalCoordinates[1];
+                    const double da = (a[0] - u0) * (a[0] - u0) + (a[1] - v0) * (a[1] - v0);
+                    const double db = (b[0] - u0) * (b[0] - u0) + (b[1] - v0) * (b[1] - v0);
+                    end = db < da ? 1 : 0;
+                }
+                mVertexTol.emplace_back(2 * it->second + static_cast<std::size_t>(end),
+                                        std::max(mModelTol, p_t->mNumber));
+            }
+        }
+}
+
+void McadSurfaceRun::Accepted(std::int64_t E, double Gap, const char* pWhere, double Declared) {
+    if (E < 0)
+        return;
+    auto& r_g = mTolAccepted[{static_cast<std::size_t>(E), pWhere}];
+    r_g.first = std::max(r_g.first, Gap);
+    r_g.second = std::max(r_g.second, Declared);
+}
+
+bool McadSurfaceRun::Closed3d(std::size_t U) const {
+    const detail::TrimTrace& r_t = Trace(U);
+    return r_t.Length() > mTol && detail::vec3_norm(detail::vec3_sub(r_t.Point(r_t.Start()),
+                                                                     r_t.Point(r_t.End()))) <= mTol;
+}
+
+/// Where a use's ends are: a rotated use starts and ends where it was
+/// rotated to.
+Vec3 McadSurfaceRun::EndPoint(std::size_t U, int End) const {
+    const detail::TrimTrace& r_t = Trace(U);
+    if (mUses[U].mStartLength >= 0.0)
+        return r_t.Point(r_t.ParamAtLength(mUses[U].mStartLength));
+    return r_t.Point(End == 0 ? r_t.Start() : r_t.End());
+}
+
+/// Closed edges whose uses start at different points (a cap's circle
+/// listed from another angle than the cylinder's rim): a use alone in its
+/// loop and closed in its face's parameters can start anywhere, so it is
+/// rotated onto the corner where the edge's anchor starts. The anchor is
+/// the first use that cannot be rotated (its loop has other trims), or the
+/// first use. Models whose uses start together are not touched.
+void McadSurfaceRun::RotateClosedEdges() {
+    const auto rotatable = [&](std::size_t U) {
+        if (mUses[U].mLoopSize != 1 || !Closed3d(U))
+            return false;
+        const detail::TrimTrace& r_t = Trace(U);
+        const Vec2 a = r_t.Uv(r_t.Start());
+        const Vec2 b = r_t.Uv(r_t.End());
+        const auto& r_box = mFaces[mUses[U].mFace].pSurface->Box();
+        const double extent = std::hypot(r_box[1] - r_box[0], r_box[3] - r_box[2]);
+        return std::hypot(a[0] - b[0], a[1] - b[1]) <= 1e-9 * extent;
+    };
+    for (std::size_t e = 0; e < mEdges.size(); ++e) {
+        McadEdge& r_e = mEdges[e];
+        if (r_e.mUses.size() < 2 || !Closed3d(r_e.mUses.front()))
+            continue;
+        const auto start_of = [&](std::size_t U) { return Trace(U).Point(Trace(U).Start()); };
+        const double te = mEdgeTol[e];
+        bool apart = false;
+        for (const std::size_t u : r_e.mUses)
+            apart = apart || detail::vec3_norm(
+                                 detail::vec3_sub(start_of(u), start_of(r_e.mUses.front()))) > mTol;
+        if (!apart)
+            continue;
+        std::size_t anchor = r_e.mUses.front();
+        for (const std::size_t u : r_e.mUses)
+            if (!rotatable(u)) {
+                anchor = u;
+                break;
+            }
+        r_e.mMaster = anchor;
+        const Vec3 p = start_of(anchor);
+        for (const std::size_t u : r_e.mUses) {
+            const double d = detail::vec3_norm(detail::vec3_sub(start_of(u), p));
+            if (u == anchor || d <= mTol)
+                continue;
+            if (rotatable(u)) {
+                mUses[u].mStartLength = detail::edge_closest_length(Trace(u), p);
+                continue;
+            }
+            // A use that cannot be rotated starts where the anchor does
+            // within the edge's declared tolerance (6.5.1): accepted, and
+            // reported, where the global tolerance fails its face.
+            if (d <= te) {
+                Accepted(static_cast<std::int64_t>(e), d, "closed_start", te);
+                continue;
+            }
+            // Its whole face fails with this reason, rather than with the
+            // corner gaps it causes along its loop.
+            for (const auto& r_loop : mFaces[mUses[u].mFace].mLoops)
+                for (const std::size_t l : r_loop)
+                    if (mUses[l].mFail == MeshCadFaceStatus::Ok) {
+                        mUses[l].mFail = MeshCadFaceStatus::ProjectionFailed;
+                        mUses[l].mWhy =
+                            "the uses of a closed edge start at different points, and "
+                            "this one cannot be started elsewhere (its loop has other "
+                            "trims)";
+                    }
+        }
+    }
+}
+
+/// Corners from the topology: a trim's end is the next trim's start; an
+/// edge's ends are the same at every use; a degenerate edge is one corner.
+void McadSurfaceRun::JoinCorners() {
+    McadUnionFind corners(2 * mUses.size());
+    for (const McadFace& r_f : mFaces) {
+        if (!r_f.mUsable)
+            continue;
+        for (const auto& r_loop : r_f.mLoops)
+            for (std::size_t k = 0; k < r_loop.size(); ++k)
+                corners.Unite(mcad_slot(r_loop[k], 1),
+                              mcad_slot(r_loop[(k + 1) % r_loop.size()], 0));
+    }
+    for (McadEdge& r_e : mEdges) {
+        const std::size_t m = r_e.mMaster;
+        const detail::TrimTrace& r_m = Trace(m);
+        const bool degenerate = !(r_m.Length() > mTol);
+        if (degenerate)
+            corners.Unite(mcad_slot(m, 0), mcad_slot(m, 1));
+        for (const std::size_t o : r_e.mUses) {
+            if (o == m)
+                continue;
+            mUses[o].mSame =
+                degenerate || detail::edge_same_direction(r_m, Trace(o), mUses[o].mStartLength);
+            corners.Unite(mcad_slot(m, 0), mcad_slot(o, mUses[o].mSame ? 0 : 1));
+            corners.Unite(mcad_slot(m, 1), mcad_slot(o, mUses[o].mSame ? 1 : 0));
+            if (degenerate)
+                corners.Unite(mcad_slot(o, 0), mcad_slot(o, 1));
+        }
+    }
+    // An embedded edge has no loop to close it: a closed one is one corner,
+    // and an end within the tolerance of a corner of its face's loops is that
+    // corner (a curve from boundary to boundary).
+    for (const McadFace& r_f : mFaces) {
+        if (!r_f.mUsable)
+            continue;
+        for (const std::size_t u : r_f.mEmbedded) {
+            if (!Live(u))
+                continue;
+            if (Closed3d(u))
+                corners.Unite(mcad_slot(u, 0), mcad_slot(u, 1));
+            for (int end = 0; end < 2; ++end) {
+                const Vec3 p = EndPoint(u, end);
+                bool joined = false;
+                for (const auto& r_loop : r_f.mLoops)
+                    for (const std::size_t l : r_loop)
+                        for (int k = 0; k < 2 && !joined; ++k)
+                            if (detail::vec3_norm(detail::vec3_sub(EndPoint(l, k), p)) <= mTol) {
+                                corners.Unite(mcad_slot(u, end), mcad_slot(l, k));
+                                joined = true;
+                            }
+            }
+        }
+    }
+    mCornerId.assign(2 * mUses.size(), -1);
+    for (std::size_t s = 0; s < 2 * mUses.size(); ++s) {
+        if (!Live(s / 2))
+            continue;
+        const std::size_t root = corners.Find(s);
+        if (mCornerId[root] < 0) {
+            mCornerId[root] = static_cast<std::int64_t>(mBoundary.size());
+            mBoundary.push_back(EndPoint(s / 2, static_cast<int>(s % 2)));
+        }
+        mCornerId[s] = mCornerId[root];
+    }
+    // A vertex's declared tolerance holds at every slot of its corner.
+    std::vector<double> corner_vertex_tol(mBoundary.size(), 0.0);
+    for (const auto& [sl, t] : mVertexTol)
+        if (mCornerId[sl] >= 0) {
+            double& r_t = corner_vertex_tol[static_cast<std::size_t>(mCornerId[sl])];
+            r_t = std::max(r_t, t);
+        }
+    for (std::size_t s = 0; s < 2 * mUses.size(); ++s) {
+        if (!Live(s / 2))
+            continue;
+        const double gap =
+            detail::vec3_norm(detail::vec3_sub(EndPoint(s / 2, static_cast<int>(s % 2)),
+                                               mBoundary[static_cast<std::size_t>(mCornerId[s])]));
+        mMaxGap = std::max(mMaxGap, gap);
+        const std::int64_t se = mUses[s / 2].mEdge;
+        const double declared = std::max(se >= 0 ? mCornerTol[static_cast<std::size_t>(se)] : 0.0,
+                                         corner_vertex_tol[static_cast<std::size_t>(mCornerId[s])]);
+        const double fail_at = std::max(mGapFail, 10.0 * declared);
+        if (gap > mGapFail && gap <= fail_at)
+            Accepted(se, gap, "corner", declared);
+        if (gap > fail_at && mUses[s / 2].mFail == MeshCadFaceStatus::Ok) {
+            mUses[s / 2].mFail = MeshCadFaceStatus::OpenLoop;
+            mUses[s / 2].mWhy = "a corner of its loop is " + std::to_string(gap) +
+                                " from the corner the topology joins it to";
+        }
+    }
+}
+
+void McadSurfaceRun::Carry(std::size_t E) {
+    McadEdge& r_e = mEdges[E];
+    const std::size_t m = r_e.mMaster;
+    mUses[m].mParams = r_e.mSamples.mParams;
+    for (const std::size_t o : r_e.mUses) {
+        if (o == m)
+            continue;
+        const detail::EdgeProjection p =
+            detail::edge_project(Trace(o), r_e.mSamples, mUses[o].mSame, mUses[o].mStartLength);
+        mUses[o].mParams = p.mParams;
+        mEdgeGap[E] = std::max(mEdgeGap[E], p.mMaxGap);
+        const double fail_at = std::max(mGapFail, 10.0 * mEdgeTol[E]);
+        if (p.mMaxGap > mGapFail && p.mMaxGap <= fail_at)
+            mProjectionAccepted[E] = std::max(mProjectionAccepted[E], p.mMaxGap);
+        if (p.mMaxGap > fail_at && mUses[o].mFail == MeshCadFaceStatus::Ok) {
+            mUses[o].mFail = MeshCadFaceStatus::ProjectionFailed;
+            mUses[o].mWhy = "the trims of one edge are " + std::to_string(p.mMaxGap) + " apart";
+        }
+    }
+}
+
+void McadSurfaceRun::AssignIds() {
+    mBoundary.resize(mNumCorners);
+    for (McadEdge& r_e : mEdges) {
+        r_e.mFirstInterior = static_cast<std::int64_t>(mBoundary.size());
+        if (r_e.mFail != MeshCadFaceStatus::Ok) {
+            for (const std::size_t u : r_e.mUses)
+                if (mUses[u].mFail == MeshCadFaceStatus::Ok) {
+                    mUses[u].mFail = r_e.mFail;
+                    mUses[u].mWhy = r_e.mWhy;
+                }
+            continue;
+        }
+        const auto& r_pts = r_e.mSamples.mPoints;
+        if (static_cast<std::int64_t>(mBoundary.size() + r_pts.size()) > mrOptions.mMaxPoints)
+            throw std::length_error(std::string(kMcadPrefix) + "the edges alone need more than " +
+                                    std::to_string(mrOptions.mMaxPoints) + " points");
+        for (std::size_t k = 1; k + 1 < r_pts.size(); ++k)
+            mBoundary.push_back(r_pts[k]);
+        const std::size_t n = r_pts.size();
+        for (const std::size_t u : r_e.mUses) {
+            McadUse& r_u = mUses[u];
+            r_u.mIds.assign(n, 0);
+            r_u.mIds.front() = mCornerId[mcad_slot(u, 0)];
+            r_u.mIds.back() = mCornerId[mcad_slot(u, 1)];
+            for (std::size_t k = 1; k + 1 < n; ++k) {
+                const std::size_t j = r_u.mSame ? k : n - 1 - k;
+                r_u.mIds[k] = r_e.mFirstInterior + static_cast<std::int64_t>(j - 1);
+            }
+        }
+    }
+}
+
+/// Sample each edge once on its master, then carry the samples to the
+/// other uses.
+void McadSurfaceRun::SampleEdges() {
+    detail::EdgeSampleOptions so;
+    so.mTargetSize = mTargetSize;
+    if (mpFiner)
+        so.mSize = [p_field = mpFiner](const detail::EdgeVec3& rX) { return p_field->At(rX); };
+    else if (mpSize)
+        so.mSize = [p_field = mpSize](const detail::EdgeVec3& rX) { return p_field->At(rX); };
+    so.mMaxChordalDeviation = mrOptions.mMaxChordalDeviation;
+    so.mMinSegments = mrOptions.mMinPointsPerEdge + 1;
+    so.mTolerance = mTol;
+    so.mMaxSegments = mrOptions.mMaxPoints;
+    mEdgeGap.assign(mEdges.size(), 0.0);
+    parallel_for(
+        mEdges.size(),
+        [&](std::size_t e) {
+            McadEdge& r_e = mEdges[e];
+            try {
+                // Enough pieces that every loop through the edge has three
+                // points: a closed edge alone in its loop needs three.
+                detail::EdgeSampleOptions eo = so;
+                // An open embedded curve needs one piece.
+                for (const std::size_t u : r_e.mUses) {
+                    const std::size_t loop =
+                        mUses[u].mEmbedded && !Closed3d(u) ? 3 : mUses[u].mLoopSize;
+                    eo.mMinSegments = std::max<std::int64_t>(
+                        eo.mMinSegments, static_cast<std::int64_t>((3 + loop - 1) / loop));
+                }
+                r_e.mSamples = detail::edge_sample(Trace(r_e.mMaster), eo);
+                Carry(e);
+            } catch (const std::length_error& r_x) {
+                r_e.mFail = MeshCadFaceStatus::BudgetExceeded;
+                r_e.mWhy = mcad_why(r_x);
+            } catch (const std::exception& r_x) {
+                r_e.mFail = MeshCadFaceStatus::Other;
+                r_e.mWhy = mcad_why(r_x);
+            }
+        },
+        1);
+
+    // Point ids: corners, then each edge's interior samples.
+    mNumCorners = mBoundary.size();
+    AssignIds();
+}
+
+/// Virtual edges (6.5.2): a corner where exactly two edges meet, used by
+/// the same faces, turning by under 30 degrees, at least one of them
+/// shorter than h / 2, is suppressed: no face's loop and no line cell
+/// goes through it, so a sliver of an edge forces no tiny triangle. The
+/// chord across it stays within a tenth of its length of the corner and
+/// within 1.5 h; a corner next to one already suppressed across a single
+/// piece is kept, so no chord skips more than one corner. The model is not
+/// changed; the chains are reported.
+void McadSurfaceRun::SuppressCorners() {
+    if (!mVirtualEdges)
+        return;
+    mSuppressed.assign(mNumCorners, 0);
+    struct Touch {
+        std::size_t mEdge;
+        std::size_t mFace;
+    };
+    std::vector<std::vector<Touch>> touching(mNumCorners);
+    for (std::size_t u = 0; u < mUses.size(); ++u) {
+        if (!Live(u) || mUses[u].mEmbedded || mUses[u].mEdge < 0)
+            continue;
+        for (int end = 0; end < 2; ++end)
+            touching[static_cast<std::size_t>(mCornerId[mcad_slot(u, end)])].push_back(
+                {static_cast<std::size_t>(mUses[u].mEdge), mUses[u].mFace});
+    }
+    // The sample next to corner C along edge E, and E's other corner.
+    const auto beside = [&](std::size_t E, std::int64_t C, Vec3& rNext, std::int64_t& rOther,
+                            bool& rOnePiece) {
+        const McadEdge& r_e = mEdges[E];
+        const auto& r_pts = r_e.mSamples.mPoints;
+        const std::size_t m = r_e.mMaster;
+        const bool at_start = mCornerId[mcad_slot(m, 0)] == C;
+        rNext = at_start ? r_pts[1] : r_pts[r_pts.size() - 2];
+        rOther = mCornerId[mcad_slot(m, at_start ? 1 : 0)];
+        rOnePiece = r_pts.size() == 2;
+    };
+    for (std::size_t c = 0; c < mNumCorners; ++c) {
+        const auto& r_t = touching[c];
+        std::vector<std::size_t> touched;
+        for (const Touch& r_x : r_t)
+            touched.push_back(r_x.mEdge);
+        std::sort(touched.begin(), touched.end());
+        touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+        if (touched.size() != 2)
+            continue;
+        const std::size_t e1 = touched[0], e2 = touched[1];
+        const auto usable = [&](std::size_t E) {
+            const McadEdge& r_e = mEdges[E];
+            return r_e.mFail == MeshCadFaceStatus::Ok && !r_e.mSamples.mDegenerate &&
+                   r_e.mSamples.mPoints.size() >= 2 &&
+                   mCornerId[mcad_slot(r_e.mMaster, 0)] != mCornerId[mcad_slot(r_e.mMaster, 1)];
+        };
+        if (!usable(e1) || !usable(e2))
+            continue;
+        // The same faces, each using each edge once.
+        std::vector<std::size_t> f1, f2;
+        for (const std::size_t u : mEdges[e1].mUses)
+            f1.push_back(mUses[u].mFace);
+        for (const std::size_t u : mEdges[e2].mUses)
+            f2.push_back(mUses[u].mFace);
+        std::sort(f1.begin(), f1.end());
+        std::sort(f2.begin(), f2.end());
+        if (f1 != f2 || std::adjacent_find(f1.begin(), f1.end()) != f1.end())
+            continue;
+        if (!(std::min(mEdges[e1].mSamples.mLength, mEdges[e2].mSamples.mLength) <
+              0.5 * mTargetSize))
+            continue;
+        Vec3 p{}, q{};
+        std::int64_t o1 = -1, o2 = -1;
+        bool one1 = false, one2 = false;
+        beside(e1, static_cast<std::int64_t>(c), p, o1, one1);
+        beside(e2, static_cast<std::int64_t>(c), q, o2, one2);
+        if ((one1 && o1 >= 0 && mSuppressed[static_cast<std::size_t>(o1)]) ||
+            (one2 && o2 >= 0 && mSuppressed[static_cast<std::size_t>(o2)]))
+            continue;
+        const Vec3& x = mBoundary[c];
+        const double la = detail::vec3_norm(detail::vec3_sub(p, x)),
+                     lb = detail::vec3_norm(detail::vec3_sub(x, q)),
+                     chord = detail::vec3_norm(detail::vec3_sub(p, q));
+        const double cos_turn =
+            detail::MathUtils::Dot(detail::vec3_sub(x, p), detail::vec3_sub(q, x)) / (la * lb);
+        if (!(la > 0.0 && lb > 0.0) || !(cos_turn > std::cos(30.0 * kMcadPi / 180.0)))
+            continue;
+        const Vec3 mid{0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1]), 0.5 * (p[2] + q[2])};
+        const double local = mpSize ? mpSize->At(mid) : mTargetSize;
+        // The corner's distance from the chord p-q.
+        const double off = detail::MathUtils::Norm(detail::MathUtils::Cross(
+                               detail::vec3_sub(q, p), detail::vec3_sub(x, p))) /
+                           chord;
+        if (!(chord <= 1.5 * local) || !(off <= 0.1 * chord))
+            continue;
+        mSuppressed[c] = 1;
+    }
+    bool any = false;
+    for (const char r_c : mSuppressed)
+        any = any || r_c;
+    if (any) {
+        for (McadFace& r_f : mFaces)
+            r_f.pSuppressed = &mSuppressed;
+        // The chains: edges joined through suppressed corners, walked
+        // from an end, in edge-index order of their first edge.
+        if (mpChains) {
+            std::map<std::size_t, std::vector<std::size_t>> link;
+            for (std::size_t c = 0; c < mNumCorners; ++c) {
+                if (!mSuppressed[c])
+                    continue;
+                std::vector<std::size_t> touched;
+                for (const Touch& r_x : touching[c])
+                    touched.push_back(r_x.mEdge);
+                std::sort(touched.begin(), touched.end());
+                touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
+                link[touched[0]].push_back(touched[1]);
+                link[touched[1]].push_back(touched[0]);
+            }
+            std::set<std::size_t> done;
+            for (const auto& [e, r_n] : link) {
+                if (done.count(e) || r_n.size() != 1)
+                    continue;
+                std::vector<std::int64_t> chain;
+                std::size_t at = e, from = mEdges.size();
+                while (true) {
+                    done.insert(at);
+                    chain.push_back(mEdges[at].mBrepEdge);
+                    std::size_t next = mEdges.size();
+                    for (const std::size_t n : link[at])
+                        if (n != from && !done.count(n))
+                            next = n;
+                    if (next == mEdges.size())
+                        break;
+                    from = at;
+                    at = next;
+                }
+                mpChains->push_back(std::move(chain));
+            }
+        }
+    }
+}
+
+/// Boundaries that cross at this size: the sampled loops of a face
+/// can cross in its parameters where the exact curves do not (two close
+/// loops, a thin slot). Every crossing found exactly is separated by
+/// halving, by arc length, the master pieces of the edges involved, in
+/// every face that uses them, until no face has one. The requests of all
+/// faces are merged in (edge, piece) order, so the result does not depend
+/// on the thread count. A crossing whose pieces are already within the
+/// tolerance is where the curves themselves meet: that face stays
+/// self_intersecting, as does one still crossing after the last round.
+void McadSurfaceRun::Separate(std::vector<char> check) {
+    const std::size_t nf = mFaces.size();
+    const auto fail_face = [&](std::size_t F, MeshCadFaceStatus S, const std::string& rWhy) {
+        for (const auto& r_loop : mFaces[F].mLoops)
+            for (const std::size_t u : r_loop)
+                if (mUses[u].mFail == MeshCadFaceStatus::Ok) {
+                    mUses[u].mFail = S;
+                    mUses[u].mWhy = rWhy;
+                }
+    };
+    constexpr int max_rounds = 64;
+    for (int round = 0;; ++round) {
+        std::vector<McadCrossings> found(nf);
+        const std::vector<std::size_t> order = mcad_face_order(nf);
+        parallel_for(
+            nf,
+            [&](std::size_t i) {
+                const std::size_t f = order[i];
+                if (check[f] && mFaces[f].mUsable)
+                    found[f] = mcad_face_crossings(mFaces[f], mUses, mTraces, mEdges, mTol);
+            },
+            1);
+        std::map<std::size_t, std::vector<std::size_t>> split;
+        std::vector<std::size_t> asking;
+        std::fill(check.begin(), check.end(), 0);
+        for (std::size_t f = 0; f < nf; ++f) {
+            const McadCrossings& r_c = found[f];
+            if (r_c.mStuck) {
+                fail_face(f, MeshCadFaceStatus::SelfIntersecting,
+                          "its boundary meets itself in the face's parameters where the "
+                          "curves themselves meet (no split separates them)");
+                continue;
+            }
+            if (!r_c.mDrop.empty()) {
+                // Left out, then the face is searched again without it.
+                for (const std::size_t u : r_c.mDrop)
+                    if (mUses[u].mFail == MeshCadFaceStatus::Ok) {
+                        mUses[u].mFail = MeshCadFaceStatus::SelfIntersecting;
+                        mUses[u].mWhy =
+                            "it crosses or touches the face's boundary or "
+                            "another embedded edge at this size";
+                    }
+                check[f] = 1;
+                continue;
+            }
+            if (r_c.mAsks.empty())
+                continue;
+            asking.push_back(f);
+            for (const auto& r_a : r_c.mAsks)
+                split[r_a[0]].push_back(r_a[1]);
+        }
+        if (split.empty()) {
+            if (std::find(check.begin(), check.end(), 1) == check.end())
+                break;
+            continue;
+        }
+        std::size_t added = 0;
+        for (auto& [e, r_pieces] : split) {
+            std::sort(r_pieces.begin(), r_pieces.end());
+            r_pieces.erase(std::unique(r_pieces.begin(), r_pieces.end()), r_pieces.end());
+            added += r_pieces.size();
+        }
+        if (round >= max_rounds ||
+            static_cast<std::int64_t>(mBoundary.size() + added) > mrOptions.mMaxPoints) {
+            for (const std::size_t f : asking)
+                if (round >= max_rounds)
+                    fail_face(f, MeshCadFaceStatus::SelfIntersecting,
+                              "its boundary still crosses itself in the face's parameters "
+                              "after " +
+                                  std::to_string(max_rounds) + " rounds of splits");
+                else
+                    fail_face(f, MeshCadFaceStatus::BudgetExceeded,
+                              "separating its crossing boundary would exceed max_points");
+            break;
+        }
+        for (const auto& [e, r_pieces] : split) {
+            McadEdge& r_e = mEdges[e];
+            detail::edge_refine(Trace(r_e.mMaster), r_e.mSamples, r_pieces);
+            Carry(e);
+            for (const std::size_t u : r_e.mUses)
+                check[mUses[u].mFace] = 1;
+        }
+        AssignIds();
+    }
+}
+
+void McadSurfaceRun::SeparateLoops() {
+    const std::size_t nf = mFaces.size();
+    Separate(std::vector<char>(nf, 1));
+    for (const double g : mEdgeGap)
+        mMaxGap = std::max(mMaxGap, g);
+    mResult.mMaxEdgeGap = mMaxGap;
+    if (mMaxGap > 0.01 * mTargetSize)
+        Warn("the trims of some edges or corners disagree by up to " + std::to_string(mMaxGap) +
+             " (the mesh shares their points regardless)");
+}
+
+}  // namespace meshioplusplus::detail::mcad_detail
+// ===== end src/cpp/src/operations/mesh_cad_edges.cpp =====
 // ===== begin src/cpp/src/operations/mesh_cad_face.cpp =====
 #include <algorithm>
 #include <array>
@@ -353707,6 +353314,927 @@ void mcad_mesh_face(McadFace& rF, const BrepFace& rBrepFace, const std::vector<M
 
 }  // namespace meshioplusplus::detail::mcad_detail
 // ===== end src/cpp/src/operations/mesh_cad_face.cpp =====
+// ===== begin src/cpp/src/operations/mesh_cad_refine.cpp =====
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <initializer_list>
+#include <limits>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+
+namespace meshioplusplus::detail::mcad_detail {
+
+/// A face's state before each meshing.
+void McadSurfaceRun::ResetFace(std::size_t F) {
+    McadFace& r_g = mFaces[F];
+    r_g.mSmoothingDeferred = false;
+    r_g.mRecord = MeshCadFaceRecord{};
+    r_g.mRecord.mFace = static_cast<std::int64_t>(F);
+    r_g.mRecord.mId = mrBrep.mFaces[F].mId;
+    r_g.mInterior.clear();
+    r_g.mTriangles.clear();
+    r_g.mAsks.clear();
+    r_g.mLopAsks.clear();
+    r_g.mLopped.clear();
+    r_g.mCurvedEdges.clear();
+    r_g.mCurvedCentre.clear();
+    r_g.mCurvedNormal.clear();
+    r_g.mHighOrder.clear();
+    r_g.mHighOrderUv.clear();
+    r_g.mCurvedCornerUv.clear();
+    r_g.mTriOwner.clear();
+    r_g.mSizeSamples.clear();
+    r_g.mHistogram.fill(0);
+    r_g.mNumStretched = 0;
+    r_g.mRefineBudgetReached = false;
+    // What meshing adds to the skipped embedded edges is added
+    // again by the next meshing.
+    if (r_g.mSkippedBefore == std::string::npos)
+        r_g.mSkippedBefore = r_g.mSkipped.size();
+    r_g.mSkipped.resize(r_g.mSkippedBefore);
+}
+
+/// Every usable face, or with `Again` those whose last meshing left its
+/// smoothing for the next one, meshed once more from where that one
+/// started (the same boundary and refinement budget give the same mesh).
+void McadSurfaceRun::MeshFaces(bool Defer, bool Again, const std::vector<char>* pOnly) {
+    const std::size_t nf = mFaces.size();
+    const std::vector<std::size_t> order = mcad_face_order(nf);
+    McadQuality q = mQuality;
+    q.mDeferSmoothing =
+        Defer && (q.mMinAngleDeg > 0.0 || q.pSize || q.pMetric) && q.mSmoothIterations > 0;
+    McadQuality q_finer;
+    if (mpFiner) {
+        q_finer = q;
+        q_finer.pSize = mpFiner;
+        q_finer.mDeferSmoothing = Defer && q.mSmoothIterations > 0;
+    }
+    parallel_for(
+        nf,
+        [&](std::size_t i) {
+            const std::size_t f = order[i];
+            McadFace& r_f = mFaces[f];
+            // A merged sliver is meshed by its host's task (6.5.2).
+            if (!r_f.mUsable || r_f.mMergedInto >= 0 || (Again && !r_f.mSmoothingDeferred) ||
+                (pOnly && !(*pOnly)[f]))
+                return;
+            if (Again)
+                r_f.mRefinedSoFar = r_f.mRefinedBefore;
+            r_f.mRefinedBefore = r_f.mRefinedSoFar;
+            const auto reset = [&]() { ResetFace(f); };
+            // A flattening's coarse mesh is the uniform lattice, even in a
+            // sized run: it only carries the surface's map, while a lattice
+            // at the local size would let the conformal solve, whose
+            // iterations grow with the mesh, outweigh the meshing it serves
+            // (found by the fuzz target on a roof sized to a quarter of h).
+            const auto coarse_quality = [](const McadQuality& rQq) {
+                McadQuality c = rQq;
+                c.pSize = nullptr;
+                c.pMetric = nullptr;
+                return c;
+            };
+            // The discrete reparametrisation (6.4.4): the face's unrefined
+            // lattice is its coarse mesh, measured on its first meshing;
+            // a face over the threshold is meshed in the flattening of
+            // that mesh, rebuilt each meshing since splits move its
+            // boundary, and in its parameters when it cannot be.
+            // Virtual faces (6.5.2): a host and its sliver meshed as one,
+            // in the flattening of their glued coarse meshes, the merged
+            // loop leaving out the edges they share. False (the merge
+            // undone, both faces meshed on their own) when they cannot be.
+            const auto mesh_merged = [&](const McadQuality& rQq) {
+                std::string why;
+                detail::McadCoarseMesh glued;
+                mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions,
+                               coarse_quality(rQq), &glued);
+                reset();
+                if (!glued.mFilled)
+                    why = "the host has no unrefined triangulation to flatten";
+                else if (!glued.mWhy.empty())
+                    why = glued.mWhy;
+                std::vector<const detail::BrepSurfaceEval*> surfaces{r_f.pSurface.get()};
+                // Each sliver glued on in the order it joined, along the
+                // edges it shares with the faces glued before it.
+                for (std::size_t inner_i = 0; inner_i < r_f.mMergedSlivers.size() && why.empty();
+                     ++inner_i) {
+                    const std::size_t s = r_f.mMergedSlivers[inner_i];
+                    McadFace& r_sl = mFaces[s];
+                    detail::McadCoarseMesh cs;
+                    mcad_mesh_face(r_sl, mrBrep.mFaces[s], mUses, mTraces, mBoundary, mrOptions,
+                                   coarse_quality(rQq), &cs);
+                    ResetFace(s);
+                    if (!cs.mFilled) {
+                        why = "a sliver has no unrefined triangulation to flatten";
+                        break;
+                    }
+                    std::set<std::int64_t> shared;
+                    for (const std::size_t e : r_f.mSharedEdges[inner_i])
+                        for (const std::size_t u : mEdges[e].mUses)
+                            shared.insert(mUses[u].mIds.begin(), mUses[u].mIds.end());
+                    glued = mcad_glue(glued, cs, shared, why);
+                    surfaces.push_back(r_sl.pSurface.get());
+                }
+                detail::McadDisc disc;
+                if (why.empty())
+                    why = detail::mcad_build_disc(glued, surfaces, disc);
+                if (why.empty()) {
+                    std::swap(r_f.mLoops, r_f.mMergedLoops);
+                    std::swap(r_f.mLoopReversed, r_f.mMergedReversed);
+                    mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions, rQq,
+                                   nullptr, &disc);
+                    std::swap(r_f.mLoops, r_f.mMergedLoops);
+                    std::swap(r_f.mLoopReversed, r_f.mMergedReversed);
+                    const MeshCadFaceStatus st = r_f.mRecord.mStatus;
+                    if (st == MeshCadFaceStatus::Ok || r_f.mFolded ||
+                        st == MeshCadFaceStatus::BudgetExceeded)
+                        return true;
+                    why = "meshing their flattening failed: " + r_f.mRecord.mReason;
+                    reset();
+                }
+                // The whole group undone: every sliver meshed on its own.
+                const std::vector<std::size_t> slivers = std::move(r_f.mMergedSlivers);
+                r_f.mMergedSlivers.clear();
+                r_f.mSharedEdges.clear();
+                r_f.mMergeWhy = why;
+                for (const std::size_t s : slivers) {
+                    mFaces[s].mMergedInto = -1;
+                    ResetFace(s);
+                    mcad_mesh_face(mFaces[s], mrBrep.mFaces[s], mUses, mTraces, mBoundary,
+                                   mrOptions, rQq);
+                }
+                return false;
+            };
+            const auto mesh_one = [&](const McadQuality& rQq) {
+                if (!r_f.mMergedSlivers.empty() && mesh_merged(rQq))
+                    return;
+                const double threshold = mrOptions.mReparamConditionNumber;
+                using Route = McadFace::Route;
+                if (!(threshold > 0.0) || r_f.mRoute == Route::Below ||
+                    r_f.mRoute == Route::Declined) {
+                    mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions,
+                                   rQq);
+                    return;
+                }
+                detail::McadCoarseMesh coarse;
+                mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions,
+                               coarse_quality(rQq), &coarse);
+                reset();
+                const auto decline = [&](const std::string& rWhy) {
+                    r_f.mRoute = Route::Declined;
+                    r_f.mRouteWhy = rWhy;
+                    mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions,
+                                   rQq);
+                };
+                if (!coarse.mFilled) {
+                    // It fails, or has no lattice to flatten, either way.
+                    if (r_f.mRoute == Route::Unmeasured)
+                        r_f.mRoute = Route::Below;
+                    mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions,
+                                   rQq);
+                    return;
+                }
+                const std::vector<const detail::BrepSurfaceEval*> surfaces{r_f.pSurface.get()};
+                if (r_f.mRoute == Route::Unmeasured) {
+                    r_f.mRouteCond = detail::mcad_coarse_condition(coarse, surfaces, coarse.mL11,
+                                                                   coarse.mL12, coarse.mL22);
+                    if (!(r_f.mRouteCond > threshold)) {
+                        r_f.mRoute = Route::Below;
+                        mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions,
+                                       rQq);
+                        return;
+                    }
+                    r_f.mRoute = Route::Taken;
+                }
+                if (!coarse.mWhy.empty())
+                    return decline(coarse.mWhy);
+                detail::McadDisc disc;
+                const std::string why = detail::mcad_build_disc(coarse, surfaces, disc);
+                if (!why.empty())
+                    return decline(why);
+                const double cond_disc = detail::mcad_disc_condition(disc);
+                if (r_f.mRouteMethod == 0) {
+                    // The first flattening is judged against the face's
+                    // own parameters; later ones only follow its
+                    // boundary splits.
+                    r_f.mRouteCondDisc = cond_disc;
+                    if (!(cond_disc < r_f.mRouteCond))
+                        return decline("its flattening is no better than its parameters");
+                }
+                r_f.mRouteMethod = disc.mMethod;
+                mcad_mesh_face(r_f, mrBrep.mFaces[f], mUses, mTraces, mBoundary, mrOptions, rQq,
+                               nullptr, &disc);
+                const MeshCadFaceStatus st = r_f.mRecord.mStatus;
+                const bool structural = st != MeshCadFaceStatus::Ok && !r_f.mFolded &&
+                                        st != MeshCadFaceStatus::BudgetExceeded;
+                if (structural) {
+                    const std::string what = r_f.mRecord.mReason;
+                    reset();
+                    decline("meshing its flattening failed: " + what);
+                }
+            };
+            const McadQuality& r_q = mpFiner && mpFolds->mFiner[f] ? q_finer : q;
+            const auto once = [&]() {
+                reset();
+                try {
+                    if (r_f.mUnrefined) {
+                        McadQuality unrefined = mQuality;
+                        unrefined.pSize = r_q.pSize;
+                        unrefined.mMinAngleDeg = 0.0;
+                        unrefined.mNoSizeRefine = true;
+                        mesh_one(unrefined);
+                    } else {
+                        mesh_one(r_q);
+                    }
+                } catch (const std::exception& r_x) {
+                    r_f.mRecord.mStatus = MeshCadFaceStatus::Other;
+                    r_f.mRecord.mReason = mcad_why(r_x);
+                    r_f.mTriangles.clear();
+                    r_f.mInterior.clear();
+                    r_f.mAsks.clear();
+                    r_f.mLopAsks.clear();
+                    r_f.mLopped.clear();
+                    r_f.mCurvedEdges.clear();
+                    r_f.mCurvedCentre.clear();
+                    r_f.mCurvedNormal.clear();
+                    r_f.mHighOrder.clear();
+                    r_f.mHighOrderUv.clear();
+                    r_f.mCurvedCornerUv.clear();
+                }
+            };
+            once();
+            r_f.mFoldStreak = r_f.mFolded ? r_f.mFoldStreak + 1 : 0;
+            // Every triangle collapsed: once more with an interior grid
+            // (6.5.7), kept for every later meshing of the face.
+            // Untangling (6.6.3): a curved element with two sides along
+            // one edge folds at their corner whatever its nodes do, so
+            // the face takes the interior grid too, which gives every
+            // element a corner inside it.
+            if ((r_f.mCollapsed || (mQuality.mUntangle && r_f.mStraightCorner)) &&
+                !r_f.mForceInterior) {
+                r_f.mForceInterior = true;
+                r_f.mRefinedSoFar = r_f.mRefinedBefore;
+                once();
+            }
+        },
+        1);
+    // The balls the faces left, after them all (the smallest, so the
+    // order does not matter), for the next meshing.
+    for (const McadFace& r_f : mFaces)
+        for (const auto& [x, r_c] : r_f.mLopped) {
+            auto [it, fresh] = mLopRadius.emplace(x, r_c.mLopRadius);
+            if (!fresh)
+                it->second = std::min(it->second, r_c.mLopRadius);
+        }
+}
+
+/// Faces, each in its own parameters.
+void McadSurfaceRun::SetQuality() {
+    mQuality.mMinAngleDeg = mrOptions.mMinAngleDeg;
+    mQuality.mSmoothIterations = mrOptions.mSmoothIterations;
+    mQuality.mSmoothMethod = mrOptions.mSmoothMethod;
+    mQuality.pSize = mpSize;
+    mQuality.pMetric = mpMetric;
+    mQuality.mCollectSizes = mpSamples != nullptr;
+    // Corner lopping (6.2.3): each corner's ball, the smallest radius any
+    // face's meshing or any split left, by the corner's position (its id
+    // stays, but the position names it whatever is renumbered).
+    mQuality.mLopCorners = mExtras.mLopCorners;
+    mQuality.mUntangle = mExtras.mUntangle && mrOptions.mOrder > 1;
+    mQuality.pLopRadius = &mLopRadius;
+    // A pole is the corner of a degenerate edge; corner ids come first, so
+    // they do not move when edges are split.
+    mQuality.mNumFaces = static_cast<std::int64_t>(
+        std::count_if(mFaces.begin(), mFaces.end(), [](const McadFace& rF) { return rF.mUsable; }));
+    mQuality.mPole.assign(mNumCorners, 0);
+    for (const McadEdge& r_e : mEdges)
+        if (r_e.mFail == MeshCadFaceStatus::Ok && r_e.mSamples.mDegenerate)
+            for (const std::size_t u : r_e.mUses)
+                if (!mUses[u].mIds.empty() && mUses[u].mIds.front() >= 0 &&
+                    static_cast<std::size_t>(mUses[u].mIds.front()) < mNumCorners)
+                    mQuality.mPole[static_cast<std::size_t>(mUses[u].mIds.front())] = 1;
+}
+
+/// Virtual faces (6.5.2): a face narrower than h (twice its area over its
+/// perimeter, on its first meshing), which then has no interior point and
+/// forces triangles as thin as itself, is meshed with the neighbour it
+/// shares the most edge length with, along manifold edges only, when the
+/// two meet tangentially there (their normals within 30 degrees at every
+/// shared sample, the virtual edges' turn) and the shared edges are one
+/// run of each loop. Their glued coarse meshes are flattened as one
+/// (6.4.4), so the host's triangulation spans both; each triangle keeps
+/// the face its centroid lies in. The model is not changed (Sheffer et
+/// al. 2000 build the same virtual topology).
+void McadSurfaceRun::MergeSlivers() {
+    const std::size_t nf = mFaces.size();
+    if (!mExtras.mVirtualFaces)
+        return;
+    const auto point_of = [&](const McadFace& rF, std::int64_t Id) -> const Vec3& {
+        return Id >= 0 ? mBoundary[static_cast<std::size_t>(Id)]
+                       : rF.mInterior[static_cast<std::size_t>(-Id - 1)];
+    };
+    std::vector<double> width(nf, std::numeric_limits<double>::infinity());
+    std::vector<char> sliver(nf, 0);
+    for (std::size_t f = 0; f < nf; ++f) {
+        const McadFace& r_f = mFaces[f];
+        if (!r_f.mUsable || r_f.mRecord.mStatus != MeshCadFaceStatus::Ok || r_f.mTriangles.empty())
+            continue;
+        double area = 0.0;
+        Vec3 centre{0.0, 0.0, 0.0};
+        for (const auto& r_t : r_f.mTriangles) {
+            const Vec3& a = point_of(r_f, r_t[0]);
+            const Vec3& b = point_of(r_f, r_t[1]);
+            const Vec3& c = point_of(r_f, r_t[2]);
+            const Vec3 e1{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+            const Vec3 e2{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+            const Vec3 n = detail::vec3_cross(e1, e2);
+            area += 0.5 * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+            for (std::size_t k = 0; k < 3; ++k)
+                centre[k] += (a[k] + b[k] + c[k]) / (3.0 * double(r_f.mTriangles.size()));
+        }
+        double perimeter = 0.0;
+        for (const auto& r_loop : r_f.mLoops)
+            for (const std::size_t u : r_loop)
+                for (std::size_t k = 0; k + 1 < mUses[u].mIds.size(); ++k)
+                    perimeter += detail::vec3_norm(detail::vec3_sub(
+                        mBoundary[static_cast<std::size_t>(mUses[u].mIds[k])],
+                        mBoundary[static_cast<std::size_t>(mUses[u].mIds[k + 1])]));
+        if (!(perimeter > 0.0))
+            continue;
+        width[f] = 2.0 * area / perimeter;
+        const double hf = mpSize ? mpSize->At(centre) : mTargetSize;
+        sliver[f] = width[f] < hf ? 1 : 0;
+    }
+    // The outward normal of face F at the parameters of use U's sample K.
+    const auto normal_at = [&](std::size_t F, std::size_t U, std::size_t K) {
+        const Vec2 uv = Trace(U).Uv(mUses[U].mParams[K]);
+        Vec3 x{}, su{}, sv{};
+        mFaces[F].pSurface->Eval(uv[0], uv[1], x.data(), su.data(), sv.data());
+        Vec3 n = detail::vec3_cross(su, sv);
+        if (mrBrep.mFaces[F].mSwappedNormal)
+            n = {-n[0], -n[1], -n[2]};
+        return n;
+    };
+    std::vector<char> hosting(nf, 0);
+    // A group (a host and the slivers that joined it) is capped, so a
+    // flattening never spans more of the model than a fillet's strips.
+    constexpr std::size_t max_group = 8;
+    // The group a face is in: its host, or -1.
+    const auto group_of = [&](std::size_t G) -> std::int64_t {
+        if (hosting[G])
+            return static_cast<std::int64_t>(G);
+        return mFaces[G].mMergedInto;
+    };
+    // Whether use U's edge is a manifold edge whose other use lies in a
+    // face `rIn` accepts.
+    const auto shares = [&](std::size_t U, const auto& rIn) {
+        const std::int64_t e = mUses[U].mEdge;
+        if (e < 0 || mUses[U].mEmbedded)
+            return false;
+        const McadEdge& r_e = mEdges[static_cast<std::size_t>(e)];
+        if (r_e.mUses.size() != 2 || r_e.mFail != MeshCadFaceStatus::Ok || r_e.mSamples.mDegenerate)
+            return false;
+        const std::size_t o = r_e.mUses[0] == U ? r_e.mUses[1] : r_e.mUses[0];
+        return rIn(mUses[o].mFace);
+    };
+    // The first position of a cyclic run of the uses `rIn` accepts in
+    // `rLoop`, and its length; false when they are not one run (or are
+    // the whole loop).
+    const auto run_of = [&](const std::vector<std::size_t>& rLoop, const auto& rIn,
+                            std::size_t& rFirst, std::size_t& rLen) {
+        const std::size_t n = rLoop.size();
+        std::size_t count = 0, starts = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const bool in = shares(rLoop[i], rIn);
+            count += in ? 1 : 0;
+            if (in && !shares(rLoop[(i + n - 1) % n], rIn)) {
+                ++starts;
+                rFirst = i;
+            }
+        }
+        rLen = count;
+        return starts == 1 && count > 0 && count < n;
+    };
+    // The widest face of a chain no face but a sliver borders, which
+    // hosts the rest (below).
+    std::vector<char> seed(nf, 0);
+    // One sliver's record, and the slivers declined so far with it; a
+    // sliver declined in one round is tried again in the next.
+    std::vector<std::int64_t> record_of(nf, -1);
+    const auto attempt = [&](std::size_t s, bool First) {
+        MeshCadMergedFace rec;
+        rec.mSliver = static_cast<std::int64_t>(s);
+        rec.mWidth = width[s];
+        const McadFace& r_s = mFaces[s];
+        const auto keep = [&]() {
+            if (record_of[s] < 0) {
+                record_of[s] = static_cast<std::int64_t>(mMergedFound.size());
+                mMergedFound.push_back(rec);
+            } else {
+                mMergedFound[static_cast<std::size_t>(record_of[s])] = rec;
+            }
+        };
+        const auto decline = [&](const std::string& rWhy) {
+            if (!First)
+                return;  // the first round's reason stands
+            rec.mReason = rWhy;
+            keep();
+        };
+        if (r_s.mLoops.size() != 1 || !r_s.mEmbedded.empty()) {
+            decline("it has holes or embedded edges");
+            return false;
+        }
+        // The neighbours across the most edge length: on the first
+        // round faces that are neither slivers nor hosts, then the
+        // groups formed so far (by their host).
+        std::map<std::size_t, double> along;
+        for (const std::size_t u : r_s.mLoops[0]) {
+            const std::int64_t e = mUses[u].mEdge;
+            if (e < 0)
+                continue;
+            const McadEdge& r_e = mEdges[static_cast<std::size_t>(e)];
+            if (r_e.mUses.size() != 2 || r_e.mFail != MeshCadFaceStatus::Ok ||
+                r_e.mSamples.mDegenerate)
+                continue;
+            const std::size_t o = r_e.mUses[0] == u ? r_e.mUses[1] : r_e.mUses[0];
+            const std::size_t g = mUses[o].mFace;
+            if (g == s || mUses[o].mEmbedded)
+                continue;
+            if (First) {
+                along[g] += r_e.mSamples.mLength;
+            } else {
+                const std::int64_t root = group_of(g);
+                if (root >= 0)
+                    along[static_cast<std::size_t>(root)] += r_e.mSamples.mLength;
+            }
+        }
+        // The neighbours by the edge length they share, most first (ties
+        // to the lower index), each tried until one meets the sliver
+        // tangentially along one run of both loops.
+        std::vector<std::pair<double, std::size_t>> order;
+        for (const auto& [g, len] : along) {
+            if (!mFaces[g].mUsable || mFaces[g].mRecord.mStatus != MeshCadFaceStatus::Ok)
+                continue;
+            if (First ? ((!sliver[g] || seed[g]) && !hosting[g])
+                      : mFaces[g].mMergedSlivers.size() + 1 < max_group)
+                order.emplace_back(-len, g);
+        }
+        std::sort(order.begin(), order.end());
+        if (order.empty()) {
+            decline("no neighbour that is not itself a sliver or a host");
+            return false;
+        }
+        // Merge into the group hosted by `G` (G alone when it hosts none)
+        // when it can be; otherwise why not.
+        const auto try_host = [&](std::size_t G) -> std::string {
+            McadFace& r_h = mFaces[G];
+            const bool grouped = !r_h.mMergedSlivers.empty();
+            const auto in_group = [&](std::size_t F) {
+                return F == G || (mFaces[F].mMergedInto == static_cast<std::int64_t>(G));
+            };
+            const auto is_s = [&](std::size_t F) { return F == s; };
+            std::size_t ps = 0, ns = 0;
+            if (!run_of(r_s.mLoops[0], in_group, ps, ns))
+                return "the edges it shares with its neighbour are not one run of its loop";
+            const auto& r_loops = grouped ? r_h.mMergedLoops : r_h.mLoops;
+            std::size_t lh = r_loops.size(), ph = 0, nh = 0;
+            for (std::size_t l = 0; l < r_loops.size(); ++l) {
+                std::size_t first = 0, len = 0;
+                if (run_of(r_loops[l], is_s, first, len)) {
+                    lh = l;
+                    ph = first;
+                    nh = len;
+                }
+            }
+            if (lh == r_loops.size() || nh != ns)
+                return "the edges it shares are not one run of its neighbour's loop";
+            const auto reversed = [&](std::size_t L, std::size_t I) {
+                return grouped && r_h.mMergedReversed[L][I] != 0;
+            };
+            // Tangency at every shared sample.
+            std::vector<std::size_t> shared;
+            for (std::size_t i = 0; i < ns; ++i) {
+                const std::size_t u = r_s.mLoops[0][(ps + i) % r_s.mLoops[0].size()];
+                const McadEdge& r_e = mEdges[static_cast<std::size_t>(mUses[u].mEdge)];
+                shared.push_back(static_cast<std::size_t>(mUses[u].mEdge));
+                const std::size_t o = r_e.mUses[0] == u ? r_e.mUses[1] : r_e.mUses[0];
+                const std::size_t n = mUses[u].mIds.size();
+                for (std::size_t k = 0; k < n; ++k) {
+                    const std::size_t ko = mUses[o].mIds[k] == mUses[u].mIds[k] ? k : n - 1 - k;
+                    const Vec3 a = normal_at(s, u, k);
+                    const Vec3 b = normal_at(mUses[o].mFace, o, ko);
+                    const double la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+                    const double lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+                    if (!(la > 0.0) || !(lb > 0.0))
+                        continue;
+                    if (!((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (la * lb) >
+                          std::cos(30.0 * kMcadPi / 180.0)))
+                        return "it does not meet its neighbour tangentially (the normals "
+                               "turn 30 degrees or more)";
+                }
+            }
+            // The merged loop: the host's (or group's) from after the
+            // run round to its start (corner B to corner A), then the
+            // sliver's other uses from A to B, forwards or backwards.
+            const auto& r_hl = r_loops[lh];
+            const std::size_t ua = r_hl[ph];
+            const std::int64_t corner_a =
+                reversed(lh, ph) ? mUses[ua].mIds.back() : mUses[ua].mIds.front();
+            std::vector<std::size_t> loop;
+            std::vector<char> back;
+            for (std::size_t i = nh; i < r_hl.size(); ++i) {
+                const std::size_t k = (ph + i) % r_hl.size();
+                loop.push_back(r_hl[k]);
+                back.push_back(reversed(lh, k) ? 1 : 0);
+            }
+            const auto& r_sl = r_s.mLoops[0];
+            const std::size_t rest = r_sl.size() - ns;
+            const std::size_t after = (ps + ns) % r_sl.size();
+            const std::size_t before = (ps + r_sl.size() - 1) % r_sl.size();
+            if (mUses[r_sl[after]].mIds.front() == corner_a) {
+                for (std::size_t i = 0; i < rest; ++i) {
+                    loop.push_back(r_sl[(after + i) % r_sl.size()]);
+                    back.push_back(0);
+                }
+            } else if (mUses[r_sl[before]].mIds.back() == corner_a) {
+                for (std::size_t i = 0; i < rest; ++i) {
+                    loop.push_back(r_sl[(before + r_sl.size() - i) % r_sl.size()]);
+                    back.push_back(1);
+                }
+            } else {
+                return "the edges it shares do not end at its neighbour's corners";
+            }
+            if (!grouped) {
+                r_h.mMergedLoops = r_h.mLoops;
+                r_h.mMergedReversed.assign(r_h.mLoops.size(), {});
+                for (std::size_t l = 0; l < r_h.mLoops.size(); ++l)
+                    r_h.mMergedReversed[l].assign(r_h.mLoops[l].size(), 0);
+            }
+            r_h.mMergedLoops[lh] = std::move(loop);
+            r_h.mMergedReversed[lh] = std::move(back);
+            r_h.mMergedSlivers.push_back(s);
+            r_h.mSharedEdges.push_back(shared);
+            mFaces[s].mMergedInto = static_cast<std::int64_t>(G);
+            hosting[G] = 1;
+            rec.mHost = static_cast<std::int64_t>(G);
+            for (const std::size_t e : shared)
+                rec.mEdges.push_back(mEdges[e].mBrepEdge);
+            return {};
+        };
+        std::string why;
+        for (const auto& r_o : order) {
+            why = try_host(r_o.second);
+            if (why.empty())
+                break;
+        }
+        if (!why.empty()) {
+            decline(why);
+            return false;
+        }
+        rec.mMerged = true;
+        keep();
+        return true;
+    };
+    for (std::size_t s = 0; s < nf; ++s)
+        if (sliver[s])
+            attempt(s, true);
+    // Chains (a fillet split into strips) and slivers between two faces
+    // already merged: a sliver left over joins a group it borders, in
+    // rounds until none joins.
+    const auto free_sliver = [&](std::size_t F) {
+        return sliver[F] && !hosting[F] && mFaces[F].mMergedInto < 0 &&
+               mFaces[F].mLoops.size() == 1 && mFaces[F].mEmbedded.empty();
+    };
+    const auto chain_rounds = [&]() {
+        for (bool joined = true; joined;) {
+            joined = false;
+            for (std::size_t s = 0; s < nf; ++s)
+                if (free_sliver(s))
+                    joined = attempt(s, false) || joined;
+        }
+    };
+    chain_rounds();
+    // A chain all of whose faces are slivers (a fillet narrower than h
+    // split into strips, with nothing wider beside it along an edge): no
+    // round above finds it a host. Its widest face hosts it (ties to the
+    // lower index), and the rest join in the same rounds, so the strips
+    // are meshed as one face where the model has them, up to the cap.
+    {
+        // The faces across use U's manifold edge.
+        const auto across = [&](std::size_t U) -> std::int64_t {
+            const std::int64_t e = mUses[U].mEdge;
+            if (e < 0 || mUses[U].mEmbedded)
+                return -1;
+            const McadEdge& r_e = mEdges[static_cast<std::size_t>(e)];
+            if (r_e.mUses.size() != 2 || r_e.mFail != MeshCadFaceStatus::Ok ||
+                r_e.mSamples.mDegenerate)
+                return -1;
+            const std::size_t o = r_e.mUses[0] == U ? r_e.mUses[1] : r_e.mUses[0];
+            if (mUses[o].mEmbedded || mUses[o].mFace == mUses[U].mFace)
+                return -1;
+            return static_cast<std::int64_t>(mUses[o].mFace);
+        };
+        std::vector<char> seen(nf, 0);
+        std::vector<std::size_t> seeds;
+        for (std::size_t s = 0; s < nf; ++s) {
+            if (seen[s] || !free_sliver(s))
+                continue;
+            std::vector<std::size_t> chain{s};
+            seen[s] = 1;
+            bool bordered = false;
+            for (std::size_t i = 0; i < chain.size(); ++i)
+                for (const std::size_t u : mFaces[chain[i]].mLoops[0]) {
+                    const std::int64_t g = across(u);
+                    if (g < 0)
+                        continue;
+                    const auto gg = static_cast<std::size_t>(g);
+                    if (!mFaces[gg].mUsable || mFaces[gg].mRecord.mStatus != MeshCadFaceStatus::Ok)
+                        continue;
+                    if (!free_sliver(gg)) {
+                        bordered = true;
+                    } else if (!seen[gg]) {
+                        seen[gg] = 1;
+                        chain.push_back(gg);
+                    }
+                }
+            if (bordered || chain.size() < 2)
+                continue;
+            // Widths within round-off of each other tie.
+            std::size_t w = chain.front();
+            for (const std::size_t f : chain) {
+                const double tie = 1e-9 * std::max(width[f], width[w]);
+                if (width[f] > width[w] + tie || (width[f] >= width[w] - tie && f < w))
+                    w = f;
+            }
+            seed[w] = 1;
+            seeds.push_back(w);
+        }
+        if (!seeds.empty()) {
+            for (std::size_t s = 0; s < nf; ++s)
+                if (free_sliver(s) && !seed[s])
+                    attempt(s, true);
+            chain_rounds();
+            for (const std::size_t w : seeds) {
+                if (!hosting[w] || record_of[w] < 0)
+                    continue;
+                MeshCadMergedFace& r_rec = mMergedFound[static_cast<std::size_t>(record_of[w])];
+                r_rec.mHost = static_cast<std::int64_t>(w);
+                r_rec.mMerged = true;
+                r_rec.mReason.clear();
+            }
+        }
+    }
+    std::vector<char> again(nf, 0);
+    bool any = false;
+    for (std::size_t f = 0; f < nf; ++f)
+        if (!mFaces[f].mMergedSlivers.empty()) {
+            again[f] = 1;
+            any = true;
+        }
+    if (any)
+        MeshFaces(true, false, &again);
+}
+
+/// Boundary splits refinement asks for (6.2.2): a boundary piece is an
+/// edge's, shared with its neighbours, so it is halved by arc length in
+/// every use (at a power-of-two distance from a sharp corner: concentric
+/// shells), the crossings are searched again, and every face is meshed
+/// again, until none asks. The requests of all faces are merged in
+/// (edge, piece) order, so the result does not depend on the thread
+/// count. A piece within the tolerance, or a degenerate edge, is not
+/// split: its face keeps the triangles it has and reports them.
+/// A face that folds asks for splits as refinement does (6.4.3).
+void McadSurfaceRun::RefineBoundary() {
+    const std::size_t nf = mFaces.size();
+    const bool any_fold = std::any_of(mFaces.begin(), mFaces.end(),
+                                      [](const McadFace& rF) { return rF.mNeedsRounds; });
+    if (!(mrOptions.mMinAngleDeg > 0.0 || mpSize || mpFiner || mpMetric || any_fold))
+        return;
+    constexpr int max_refine_rounds = 16;
+    // Folded in the varying metric (6.4.1) for `Streak` meshings in a
+    // row, or when no split is left to make: the metric at an edge's
+    // midpoint is the surface's to first order only, and on a small,
+    // strongly curved face it can keep a diagonal that lifts backwards
+    // whatever the boundary. Such a face is meshed again in its mean
+    // metric, kept for every later meshing of it, and the rounds go on.
+    const auto to_mean = [&](int Streak) {
+        if (mrOptions.mMetric != MeshCadMetric::Varying && !mpMetric)
+            return false;
+        std::vector<char> again(nf, 0);
+        bool any = false;
+        for (std::size_t f = 0; f < nf; ++f)
+            if (mFaces[f].mFolded && !mFaces[f].mMeanMetric && mFaces[f].mFoldStreak >= Streak) {
+                mFaces[f].mMeanMetric = true;
+                again[f] = 1;
+                any = true;
+            }
+        if (any)
+            MeshFaces(true, false, &again);
+        return any;
+    };
+    // A host and its sliver (6.5.2) folded in their flattening for
+    // `Streak` meshings in a row, or when no split is left: the merge is
+    // undone, both faces are meshed on their own from then on, and the
+    // rounds go on, so a pair is not failed that apart would mesh.
+    const auto unmerge = [&](int Streak) {
+        std::vector<char> again(nf, 0);
+        bool any = false;
+        for (std::size_t f = 0; f < nf; ++f) {
+            McadFace& r_h = mFaces[f];
+            if (r_h.mMergedSlivers.empty() || !r_h.mFolded || r_h.mFoldStreak < Streak)
+                continue;
+            for (const std::size_t s : r_h.mMergedSlivers) {
+                mFaces[s].mMergedInto = -1;
+                again[s] = 1;
+            }
+            r_h.mMergedSlivers.clear();
+            r_h.mSharedEdges.clear();
+            r_h.mMergeWhy = "their flattening kept a triangle folded";
+            again[f] = 1;
+            any = true;
+        }
+        if (any)
+            MeshFaces(true, false, &again);
+        return any;
+    };
+    for (int round = 0;; ++round) {
+        // A face whose refinement spent its points is not refined
+        // further, since every round would spend them again: it is
+        // meshed unrefined on its current boundary, which stays shared,
+        // and warned; the rounds go on for the others, whose asks are
+        // still to be split (a fold's among them).
+        bool spent = false;
+        for (std::size_t f = 0; f < nf; ++f)
+            if (mFaces[f].mRefineBudgetReached && !mFaces[f].mUnrefined) {
+                mFaces[f].mUnrefined = true;
+                spent = true;
+                Warn("face " + std::to_string(f) +
+                     ": refinement did not finish within its points (its share of "
+                     "max_points, at most twice its unrefined ones); the face is "
+                     "meshed unrefined");
+            }
+        if (spent) {
+            MeshFaces(true, false);
+            continue;
+        }
+        if (to_mean(3) || unmerge(3))
+            continue;
+        std::map<std::size_t, std::map<std::size_t, std::size_t>> split;
+        for (std::size_t f = 0; f < nf; ++f)
+            for (const auto& r_a : mFaces[f].mAsks) {
+                const McadEdge& r_e = mEdges[r_a[0]];
+                if (r_e.mFail != MeshCadFaceStatus::Ok || r_e.mSamples.mDegenerate ||
+                    !(detail::vec3_norm(detail::vec3_sub(r_e.mSamples.mPoints[r_a[1]],
+                                                         r_e.mSamples.mPoints[r_a[1] + 1])) > mTol))
+                    continue;
+                split[r_a[0]][r_a[1]] |= r_a[2];
+            }
+        // Corner lopping (6.2.3): a piece is split where it leaves a
+        // corner's ball (the smallest radius asked at the start's end,
+        // else at the end's), and a piece turning more than pi / 3, past
+        // what Pav and Walkington assume of a curve, at its midpoint.
+        std::map<std::size_t, std::map<std::size_t, McadLopAsk>> lop_split;
+        if (mExtras.mLopCorners) {
+            for (std::size_t f = 0; f < nf; ++f)
+                for (const McadLopAsk& r_a : mFaces[f].mLopAsks) {
+                    const McadEdge& r_e = mEdges[r_a.mEdge];
+                    if (r_e.mFail != MeshCadFaceStatus::Ok || r_e.mSamples.mDegenerate ||
+                        r_a.mPiece + 1 >= r_e.mSamples.mPoints.size() ||
+                        (r_a.mEnd != 1 && r_a.mEnd != 2))
+                        continue;
+                    split[r_a.mEdge][r_a.mPiece] |= 0;
+                    auto [it, fresh] = lop_split[r_a.mEdge].emplace(r_a.mPiece, r_a);
+                    if (!fresh &&
+                        (r_a.mEnd < it->second.mEnd ||
+                         (r_a.mEnd == it->second.mEnd && r_a.mDistance < it->second.mDistance)))
+                        it->second = r_a;
+                }
+            for (std::size_t e = 0; e < mEdges.size(); ++e) {
+                const McadEdge& r_e = mEdges[e];
+                if (r_e.mFail != MeshCadFaceStatus::Ok || r_e.mSamples.mDegenerate ||
+                    !mTraces[r_e.mMaster])
+                    continue;
+                const auto& r_p = r_e.mSamples.mParams;
+                for (std::size_t k = 0; k + 1 < r_p.size(); ++k)
+                    if (mcad_piece_turning(Trace(r_e.mMaster), r_p[k], r_p[k + 1]) >
+                            kMcadPi / 3.0 &&
+                        detail::vec3_norm(detail::vec3_sub(r_e.mSamples.mPoints[k],
+                                                           r_e.mSamples.mPoints[k + 1])) > mTol)
+                        split[e][k] |= 0;
+            }
+        }
+        if (split.empty()) {
+            if (!to_mean(1) && !unmerge(1))
+                break;
+            continue;
+        }
+        std::size_t added = 0;
+        for (const auto& [e, r_pieces] : split)
+            added += r_pieces.size();
+        if (round >= max_refine_rounds) {
+            Warn("refinement stopped after " + std::to_string(max_refine_rounds) +
+                 " rounds of boundary splits");
+            unmerge(1);
+            break;
+        }
+        if (static_cast<std::int64_t>(mBoundary.size() + added) > mrOptions.mMaxPoints) {
+            Warn("refinement stopped: its boundary splits would exceed max_points");
+            unmerge(1);
+            break;
+        }
+        for (const auto& [e, r_pieces] : split) {
+            McadEdge& r_e = mEdges[e];
+            std::vector<std::size_t> pieces;
+            std::vector<double> at;
+            const auto lop_it = lop_split.find(e);
+            for (const auto& [piece, end] : r_pieces) {
+                double a = 0.5;
+                const McadLopAsk* p_lop = nullptr;
+                if (lop_it != lop_split.end()) {
+                    const auto it = lop_it->second.find(piece);
+                    if (it != lop_it->second.end())
+                        p_lop = &it->second;
+                }
+                if (p_lop) {
+                    // Where the 3-D distance from the corner is the
+                    // ball's radius: bisected along the trace, then the
+                    // corner's radius is that split's own distance.
+                    const detail::TrimTrace& r_tr = Trace(r_e.mMaster);
+                    const auto& r_fr = r_e.mSamples.mFractions;
+                    const std::int64_t inner_corner_id =
+                        mUses[r_e.mMaster].mIds[p_lop->mEnd == 1 ? piece : piece + 1];
+                    const Vec3 corner = mBoundary[static_cast<std::size_t>(inner_corner_id)];
+                    const auto at_fraction = [&](double A) {
+                        const double f = (1.0 - A) * r_fr[piece] + A * r_fr[piece + 1];
+                        return r_tr.Point(r_tr.ParamAtLength(f * r_e.mSamples.mLength));
+                    };
+                    const auto from_corner = [&](double A) {
+                        return detail::vec3_norm(
+                            detail::vec3_sub(corner, at_fraction(p_lop->mEnd == 1 ? A : 1.0 - A)));
+                    };
+                    // A piece that ends inside the ball is the shrink
+                    // rule's, not split here.
+                    if (!(from_corner(1.0) > p_lop->mDistance))
+                        continue;
+                    double inner_lo = 0.0;
+                    double inner_hi = 1.0;
+                    for (int k = 0; k < 64 && inner_hi - inner_lo > 1e-15; ++k) {
+                        const double mid = 0.5 * (inner_lo + inner_hi);
+                        (from_corner(mid) < p_lop->mDistance ? inner_lo : inner_hi) = mid;
+                    }
+                    const double b = 0.5 * (inner_lo + inner_hi);
+                    a = p_lop->mEnd == 1 ? b : 1.0 - b;
+                    const double d = from_corner(b);
+                    auto [it, fresh] = mLopRadius.emplace(corner, d);
+                    if (!fresh)
+                        it->second = std::min(it->second, d);
+                    pieces.push_back(piece);
+                    at.push_back(a);
+                    continue;
+                }
+                if (end == 1 || end == 2) {
+                    // A power of two in (L / 3, 2 L / 3] from the corner.
+                    const double len =
+                        (r_e.mSamples.mFractions[piece + 1] - r_e.mSamples.mFractions[piece]) *
+                        r_e.mSamples.mLength;
+                    int ex = 0;
+                    std::frexp(2.0 * len / 3.0, &ex);
+                    const double r = std::ldexp(1.0, ex - 1);
+                    if (len > 0.0 && r > len / 3.0 && r <= 2.0 * len / 3.0)
+                        a = end == 1 ? r / len : 1.0 - r / len;
+                }
+                pieces.push_back(piece);
+                at.push_back(a);
+            }
+            detail::edge_refine(Trace(r_e.mMaster), r_e.mSamples, pieces, at);
+            Carry(e);
+        }
+        mBoundaryRefinement += static_cast<std::int64_t>(added);
+        AssignIds();
+        std::vector<char> check(nf, 0);
+        for (const auto& [e, r_pieces] : split)
+            for (const std::size_t u : mEdges[e].mUses)
+                check[mUses[u].mFace] = 1;
+        Separate(check);
+        MeshFaces(true, false);
+    }
+    // The rounds stopped: a face that asked for splits none made (or
+    // after the last round) is meshed again, smoothed.
+    MeshFaces(false, true);
+}
+
+}  // namespace meshioplusplus::detail::mcad_detail
+// ===== end src/cpp/src/operations/mesh_cad_refine.cpp =====
 // ===== begin src/cpp/src/operations/mesh_operator.cpp =====
 #include <array>
 #include <stdexcept>

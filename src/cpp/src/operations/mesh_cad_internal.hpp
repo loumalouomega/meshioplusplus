@@ -479,4 +479,103 @@ struct McadAssembleInput {
 
 MeshCadSurfaceResult mcad_assemble_and_curve(McadAssembleInput& rIn);
 
+/// Meshing with the folded elements noted, and some faces meshed smaller.
+struct McadFoldRun {
+    std::vector<McadFold> mFolds;                     ///< out: the elements straightened
+    std::vector<char> mFiner;                         ///< the faces meshed by `pSize`
+    const detail::MeshCadSizeField* pSize = nullptr;  ///< and the edges about them; null for none
+};
+
+/// One meshing of a B-rep's faces. `Run` goes through the phases in the order they are declared;
+/// the methods after them are what several phases share.
+class McadSurfaceRun {
+public:
+    McadSurfaceRun(const BrepInfo& rBrep, const MeshCadSurfaceOptions& rOptions,
+                   const MeshCadSurfaceExtras& rExtras)
+        : mrBrep(rBrep), mrOptions(rOptions), mExtras(rExtras), mTargetSize(rOptions.mTargetSize) {}
+
+    MeshCadSurfaceResult Run();
+
+    const detail::MeshCadSizeField* mpSize = nullptr;
+    const detail::MeshCadSizeField* mpFiner = nullptr;  ///< the smaller field of `mpFolds`
+    const detail::MeshCadMetricField* mpMetric = nullptr;
+    std::vector<detail::MeshCadSizeSample>* mpSamples = nullptr;
+    std::vector<std::vector<std::int64_t>>* mpChains = nullptr;
+    MeshCadSurfaceExtrasReport* mpExtrasReport = nullptr;
+    McadFoldRun* mpFolds = nullptr;
+    bool mVirtualEdges = false;
+    int mQuadOrder = 1;
+
+private:
+    // mesh_cad_edges.cpp
+    void SetTolerance();
+    void ReadFaces();
+    void ReadEdges();
+    void ReadModelTolerance();
+    void PairTrims();
+    void DeclaredTolerances();
+    void RotateClosedEdges();
+    void JoinCorners();
+    void SampleEdges();
+    void SuppressCorners();
+    void SeparateLoops();
+    // mesh_cad_refine.cpp
+    void SetQuality();
+    void MergeSlivers();
+    void RefineBoundary();
+
+    void Warn(const std::string& rMessage);
+    /// The trace of a use that has one (`Live`, or of a usable face).
+    const detail::TrimTrace& Trace(std::size_t U) const {
+        return *mTraces[U];  // NOLINT(bugprone-unchecked-optional-access): see above
+    }
+    bool Live(std::size_t U) const {
+        return mFaces[mUses[U].mFace].mUsable && mTraces[U].has_value();
+    }
+    void Accepted(std::int64_t E, double Gap, const char* pWhere, double Declared);
+    bool Closed3d(std::size_t U) const;
+    Vec3 EndPoint(std::size_t U, int End) const;
+    void Carry(std::size_t E);
+    void AssignIds();
+    void Separate(std::vector<char> check);
+    void ResetFace(std::size_t F);
+    void MeshFaces(bool Defer, bool Again, const std::vector<char>* pOnly = nullptr);
+
+    const BrepInfo& mrBrep;
+    const MeshCadSurfaceOptions& mrOptions;
+    const MeshCadSurfaceExtras mExtras;
+    const double mTargetSize;
+    MeshCadSurfaceResult mResult;
+    double mTol = 0.0;
+    double mGapFail = 0.0;
+    double mModelTol = 0.0;
+    double mMaxGap = 0.0;
+
+    std::vector<McadFace> mFaces;
+    std::vector<McadUse> mUses;
+    std::vector<std::optional<detail::TrimTrace>> mTraces;  // one per use
+    std::unordered_map<std::int64_t, std::size_t> mFaceById;
+    std::unordered_map<std::string, std::size_t> mFaceByName;
+    std::map<std::pair<std::size_t, std::int64_t>, std::size_t> mUseByTrim;
+    std::vector<McadEdge> mEdges;
+    // (edge, gap): trims paired only under the model's tolerance.
+    std::vector<std::pair<std::size_t, double>> mPairingAccepted;
+    std::vector<double> mEdgeTol;    // per edge
+    std::vector<double> mCornerTol;  // per edge
+    // (edge, where): the largest gap a declared tolerance accepted there,
+    // and the tolerance that accepted it.
+    std::map<std::pair<std::size_t, std::string>, std::pair<double, double>> mTolAccepted;
+    std::vector<double> mProjectionAccepted;                 // per edge
+    std::vector<std::pair<std::size_t, double>> mVertexTol;  // (slot, tolerance)
+    std::vector<std::int64_t> mCornerId;                     // per slot
+    std::vector<Vec3> mBoundary;                             // corners, then the edges' interiors
+    std::size_t mNumCorners = 0;
+    std::vector<double> mEdgeGap;   // per edge
+    std::vector<char> mSuppressed;  // per corner, with `mVirtualEdges`
+    McadQuality mQuality;
+    std::map<Vec3, double> mLopRadius;
+    std::vector<MeshCadMergedFace> mMergedFound;
+    std::int64_t mBoundaryRefinement = 0;
+};
+
 }  // namespace meshioplusplus::detail::mcad_detail

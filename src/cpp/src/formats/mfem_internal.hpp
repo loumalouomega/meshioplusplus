@@ -657,10 +657,28 @@ int mf_nurbs_bdr_geom(int Dim);
 std::int64_t mf_unsign(std::int64_t K);
 MfFile mf_parse(const std::string& rPath);
 MfGridData mf_parse_gf(const MfemGridFunction& rGf);
+Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
+                     const std::string& rPath, NurbsInfo* pInfo);
+Mesh mf_read_nurbs(const MfNurbs& rN, const std::vector<MfemGridFunction>& rGridFunctions,
+                   const std::string& rPath, NurbsInfo* pInfo);
 void mf_add_regions(Mesh& rMesh, const MfFile& rF, const std::vector<std::int64_t>& rCellAttr,
                     const std::vector<bool>& rCellIsBoundary);
 
 // mfem.cpp
+// One part of the mesh to read: a whole serial file, or one rank of a parallel
+// mesh, with its local vertices' output numbers.
+struct MfPart {
+    const MfFile* mpF = nullptr;
+    std::vector<const MfGridData*> mGfs;  // the grid functions, in the caller's order
+    bool mNodesH1 = false;                // coordinates from H1 nodes, else the vertices
+    std::vector<double> mVertexXyz;       // local vertices, SpaceDim each
+    std::vector<std::int64_t> mGlobal;    // local vertex -> output vertex
+    // A part whose values it computes itself (a NURBS mesh): per element, every
+    // field's values at the cell's lattice nodes (mEvalComponents each).
+    std::function<void(std::size_t, std::vector<std::vector<double>>&)> mEval;
+    std::vector<std::size_t> mEvalComponents;
+};
+
 lagrange::Shape mf_shape(int Geom);
 MfEntities mf_entities(const std::vector<MfElement>& rElements, int Dim);
 MfDofs mf_dofs(const MfFile& rF, const MfEntities& rEnt, int Q, MfSpace::Points Points);
@@ -669,7 +687,7 @@ void mf_element_dofs(const MfElement& rEl, int Dim, const MfEntities* pEnt, cons
 std::vector<MfPos> mf_canonical(int Geom, int Dim, const MfDofs& rD, MfPosIndex& rIndex);
 std::vector<MfPos> mf_vtk_positions(int Geom, int Order);
 int mf_cell_order(int Geom, std::size_t NumNodes);
-Mesh mf_sample_nurbs(const MfNurbs& rN, const std::vector<MfGridData>& rGfs,
-                     const std::string& rPath, NurbsInfo* pInfo);
+Mesh mf_read_parts(const std::vector<MfPart>& rParts, std::size_t NumVertices, int Order,
+                   bool Labels, const std::string& rPath);
 
 }  // namespace meshioplusplus::detail::mfem_detail
