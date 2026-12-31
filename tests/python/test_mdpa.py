@@ -785,7 +785,13 @@ End SubModelPart
         assert cells1_block.type == cells2_block.type
         np.testing.assert_array_equal(cells1_block.data, cells2_block.data)
 
-    # Compare point_data
+    # Compare point_data: a node the first file says nothing about is written as
+    # free, because Kratos reads the fixed column of every node.
+    for name, values in mesh1.point_data.items():
+        if name.endswith("_fixed_status"):
+            mesh1.point_data[name] = np.maximum(
+                values, mesh2.point_data[name].clip(max=0)
+            )
     assert_mesh_data_equal(mesh1.point_data, mesh2.point_data, tol=1e-15)
 
     # Compare cell_data
@@ -2497,7 +2503,8 @@ def test_cpp_data_blocks(tmp_path):
         "1 0.0 0.0 0.0\n2 1.0 0.0 0.0\n3 1.0 1.0 0.0\nEnd Nodes\n"
         "Begin Elements Element3D3N\n1 0 1 2 3\nEnd Elements\n"
         "Begin Conditions LineCondition3D2N\n5 0 1 2\nEnd Conditions\n"
-        "Begin NodalData TEMPERATURE\n  1 25.5\n  2 0 30.5\nEnd NodalData\n"
+        "Begin NodalData TEMPERATURE\n  1 25.5\n  2 1 30.5\nEnd NodalData\n"
+        "Begin NodalData PRESSURE\n  1 0 1\n  3 0 2\nEnd NodalData\n"
         "Begin ElementalData STRESS\n  1 10.5\nEnd ElementalData\n"
         "Begin ConditionalData PRESSURE\n  5 -5.5\nEnd ConditionalData\n"
     )
@@ -2506,8 +2513,11 @@ def test_cpp_data_blocks(tmp_path):
         mesh.point_data["TEMPERATURE"], np.array([25.5, 30.5, np.nan])
     )
     np.testing.assert_array_equal(
-        mesh.point_data["TEMPERATURE_fixed_status"], np.array([-1, 0, -1])
+        mesh.point_data["TEMPERATURE_fixed_status"], np.array([-1, 1, -1])
     )
+    # Kratos writes the column for every node: all free says nothing.
+    np.testing.assert_array_equal(mesh.point_data["PRESSURE"], [1.0, np.nan, 2.0])
+    assert "PRESSURE_fixed_status" not in mesh.point_data
     assert mesh.cell_data["STRESS"][0][0] == 10.5
     assert np.isnan(mesh.cell_data["STRESS"][1][0])
     assert mesh.cell_data["PRESSURE"][1][0] == -5.5
@@ -2981,3 +2991,72 @@ def test_an_ambiguous_node_count_is_warned(tmp_path, capsys):
     assert f"are read as '{chosen}'" in err
     others = {"line10", "tetra10", "triangle10"} - {chosen}
     assert all(f"'{t}'" in err for t in others)
+
+
+KRATOS_VECTORS = """Begin Nodes
+1 0 0 0
+2 1 0 0
+3 0 1 0
+End Nodes
+Begin Elements Element2D3N
+1 0 1 2 3
+End Elements
+Begin NodalData VELOCITY
+1 0 [3] (1,2,3)
+2\t1\t[3](4, 5, 6)
+End NodalData
+Begin ElementalData LOCAL_AXES_MATRIX
+1 [2,2] ((1,2),(3,4))
+End ElementalData
+Begin ElementalData VELOCITY
+1\t[3](1,0,1)
+End ElementalData
+"""
+
+
+@pytest.mark.parametrize("read", [_mdpa_py_read, _core.mdpa_read])
+def test_kratos_vector_syntax(tmp_path, read):
+    """What Kratos' own `ModelPartIO` writes for vectors and matrices."""
+    path = tmp_path / "vectors.mdpa"
+    path.write_text(KRATOS_VECTORS)
+    mesh = read(str(path))
+    np.testing.assert_array_equal(
+        mesh.point_data["VELOCITY"], [[1, 2, 3], [4, 5, 6], [np.nan] * 3]
+    )
+    np.testing.assert_array_equal(mesh.point_data["VELOCITY_fixed_status"], [0, 1, -1])
+
+    def cell_values(name):
+        data = mesh.cell_data
+        return data[name][0] if name in data else data["triangle"][name]
+
+    np.testing.assert_array_equal(cell_values("VELOCITY"), [[1, 0, 1]])
+    np.testing.assert_array_equal(cell_values("LOCAL_AXES_MATRIX"), [[1, 2, 3, 4]])
+
+
+@pytest.mark.parametrize("write", [_mdpa_py_write, _core.mdpa_write])
+def test_data_as_kratos_reads_it(tmp_path, write):
+    """Kratos stops at a nodal row without its fixed column and crashes on a bare
+    vector."""
+    mesh = helpers.tri_mesh.copy()
+    n = len(mesh.points)
+    mesh.point_data = {
+        "TEMPERATURE": np.arange(n) + 0.5,
+        "VELOCITY": np.arange(3.0 * n).reshape(n, 3) + 0.5,
+        "VELOCITY_fixed_status": np.array([1] + [-1] * (n - 1)),
+    }
+    cells = len(mesh.cells[0].data)
+    mesh.cell_data = {
+        "LOCAL_AXES_MATRIX": [np.arange(4.0 * cells).reshape(-1, 4) + 0.5],
+        "STRESSES": [np.arange(4.0 * cells).reshape(-1, 4) + 0.5],
+    }
+    path = tmp_path / "data.mdpa"
+    write(str(path), mesh)
+    text = path.read_text()
+    assert "  1 0 0.5\n  2 0 1.5\n" in text
+    assert "  1 1 [3](0.5,1.5,2.5)\n  2 0 [3](3.5,4.5,5.5)\n" in text
+    assert "  1 [2,2]((0.5,1.5),(2.5,3.5))\n" in text
+    assert "  1 [4](0.5,1.5,2.5,3.5)\n" in text
+    back = _core.mdpa_read(str(path))
+    for name in ("TEMPERATURE", "VELOCITY"):
+        np.testing.assert_array_equal(back.point_data[name], mesh.point_data[name])
+    assert "TEMPERATURE_fixed_status" not in back.point_data

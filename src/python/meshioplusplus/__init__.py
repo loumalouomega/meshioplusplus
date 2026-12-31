@@ -265,6 +265,7 @@ if TYPE_CHECKING:
     from ._intrinsic_delaunay import intrinsic_delaunay
     from ._ip_ops import ip_to_cells, ip_to_points, points_to_ip
     from ._isosurface import isosurface
+    from ._kratos import from_kratos_model_part, has_kratos, to_kratos_model_part
     from ._mass_properties import mass_properties
     from ._measure import align_datums, measure, measure_table
     from ._merge import merge
@@ -302,10 +303,12 @@ if TYPE_CHECKING:
     from ._parameterize import parameterize
     from ._partition import graph_partitioner_names, partition, partition_labels
     from ._periodic import match_periodic_nodes
+    from ._petsc import from_petsc_dmplex, has_petsc, to_petsc_dmplex
     from ._pillow_hex import pillow_hex
     from ._pipeline import apply_operations, run_pipeline
     from ._point_budget import PointBudget, select_points, subsample_points
     from ._point_normals import estimate_normals
+    from ._precice import has_precice, to_precice_mesh
     from ._primitives import (
         annulus,
         ball,
@@ -355,6 +358,7 @@ if TYPE_CHECKING:
         edge_vectors,
         proximity_graph,
     )
+    from ._pymfem import from_mfem, has_mfem, to_mfem
     from ._quality import attach_quality, compute_quality
     from ._quality_gate import check_quality
     from ._recognize_holes import recognize_holes
@@ -486,6 +490,17 @@ _LAZY_ATTRS = {
     "has_blender": "_blender",
     "to_blender": "_blender",
     "from_dolfinx": "_dolfinx",
+    "from_kratos_model_part": "_kratos",
+    "has_kratos": "_kratos",
+    "to_kratos_model_part": "_kratos",
+    "from_mfem": "_pymfem",
+    "has_mfem": "_pymfem",
+    "to_mfem": "_pymfem",
+    "has_precice": "_precice",
+    "to_precice_mesh": "_precice",
+    "from_petsc_dmplex": "_petsc",
+    "has_petsc": "_petsc",
+    "to_petsc_dmplex": "_petsc",
     "has_dolfinx": "_dolfinx",
     "to_dolfinx": "_dolfinx",
     "from_open3d": "_open3d",
@@ -1244,6 +1259,13 @@ __all__ = [
     "from_open3d",
     "to_dolfinx",
     "from_dolfinx",
+    "to_kratos_model_part",
+    "from_kratos_model_part",
+    "to_mfem",
+    "from_mfem",
+    "to_precice_mesh",
+    "to_petsc_dmplex",
+    "from_petsc_dmplex",
     "from_blender",
     "has_blender",
     "to_arrow",
@@ -1260,6 +1282,10 @@ __all__ = [
     "has_polars",
     "has_open3d",
     "has_dolfinx",
+    "has_kratos",
+    "has_mfem",
+    "has_petsc",
+    "has_precice",
     "to_skfem",
     "from_skfem",
     "has_skfem",

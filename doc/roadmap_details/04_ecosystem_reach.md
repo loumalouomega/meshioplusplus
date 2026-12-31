@@ -93,23 +93,6 @@ Reopened from the [non-goal](#non-goals-and-decisions-taken) that keeps `pmsh`, 
 - **Probe.** `meshioplusplus info store.zarr` in the native CLI, and the dataset manager opening a `.pmsh` entry.
 - **Done when.** `meshioplusplus info store.zarr` and `meshioplusplus info store.pmsh` answer in the native CLI, the dataset manager opens a `.pmsh` entry, and a store `write_dataset` wrote reads identically through the Python twin and the core under `MESHIOPLUSPLUS_STRICT_CORE=1`.
 
-### 4.16 Solver adapters beyond DOLFINx {#solver-adapters}
-
-Zero-copy or one-copy bridges to the solver libraries whose meshes a user already holds, after DOLFINx and in its pattern ([interop](../interop.md)). **L, design pass first**
-
-- **State today.** Open3D, DOLFINx, scikit-fem and xarray have landed ([interop](../interop.md)); deal.II is a [non-goal](#format-reach) (it reads and writes formats meshio++ reads). No bridge exists in `src/python/meshioplusplus/_interop.py` for PETSc DMPlex (`petsc4py`), PyMFEM's in-memory `mfem.ser.Mesh`, KratosMultiphysics' Python `ModelPart` (note: `--mesh-backend KRATOS` compiles the C++ core against Kratos' own `KratosMesh` layout, which is distinct from handing a Python wheel's `MESHIO`-backed `Mesh` into `import KratosMultiphysics`), or preCICE (`pyprecice`).
-- **Decisions to take first (`doc/solver_adapters_plan.md`).**
-  - **PETSc DMPlex (`to_petsc_dmplex` / `from_petsc_dmplex`)**: pure payload `_to_dmplex_payload` permuting VTK hexahedron/prism/tet corner ordering into PETSc's outward-cone ordering (`DMPlexInvertCell` convention†), feeding `PETSc.DMPlex().createFromCellList(dim, cells, coords, comm=comm)` (`petsc4py`, installable via conda-forge), and mapping `Cell`/`Side`/`Point` regions to `DMLabel` strata (`setStratumIS`).
-  - **Kratos `ModelPart` (`to_kratos_model_part` / `from_kratos_model_part`)**: bulk-create `Nodes` (`CreateNewNodes` or numpy buffer import), map cell types + `mdpa` element/condition names (`MdpaInfo` or `element_name="Element3D4N"`) into `Elements`/`Conditions`, and populate `SubModelParts` from `/` region hierarchies (`detail/region_tree.hpp`), tested against `pip install KratosMultiphysics`.
-  - **PyMFEM (`to_mfem` / `from_mfem`)**: construct `mfem.ser.Mesh` from vertices, element attribute tags (from `Cell` regions), boundary elements (from `Side` regions), and optional high-order `GridFunction` nodes / `NurbsInfo` (`pip install mfem` or conda-forge).
-  - **preCICE (`to_precice_mesh`)**: register interface vertices (`participant.set_mesh_vertices`) and surface connectivity (`set_mesh_triangles`, `set_mesh_quads`, `set_mesh_edges`†) directly from a `Mesh` or extracted `Side` region, returning the vertex ID map for coupling loops (`pip install pyprecice`).
-- **Steps.**
-  - **4.16.1 PETSc DMPlex first.** `to_petsc_dmplex` and `from_petsc_dmplex` in `_interop.py` with the corner-ordering permutation tested as a pure payload function, then the gated `petsc4py` test.
-  - **4.16.2 PyMFEM and Kratos next.** Each with its payload test and a gated test in its own CI job, `_NOT_TOOLS` entries in `tests/python/test_mcp.py`.
-  - **4.16.3 preCICE last.** Vertex registration and the ID map, tested against `pyprecice`'s mock participant.
-  - **4.16.4 Document.** One section per adapter in [interop](../interop.md).
-- **Done when.** Each landed adapter solves a reference 2-D/3-D Poisson or interface-transfer problem on a mesh meshio++ read in a conda/pip CI job, with `_NOT_TOOLS` entries in `test_mcp.py` and pure-payload unit tests running ungated in default CI.
-
 ### 4.17 A nanobind spike {#nanobind-spike}
 
 *Spike.* pybind11 is the Python binding layer (13 `bindings/python/_core*.cpp` units, 14,000 lines, `bindings/python/np_conversions.hpp`, and the five `packages/python/meshioplusplus-*/` add-on modules). Measure before deciding: (1) cold `python -c "import meshioplusplus._core"` wall time and resident memory, (2) stripped `.so`/`.pyd` binary size (`-Os` / visibility hidden, nanobind's shared type table vs pybind11's per-TU templates), (3) per-call dispatch latency on a tiny metadata getter (`10^5` calls), (4) zero-copy `nb::ndarray<nb::numpy>` capsule lifetime parity with `np_conversions.hpp` (including rank-0 scalars and writable owned buffers), and (5) free-threaded `cp314t` (`PYTHON_GIL=0`, 3.15.1) multi-thread contention across 8 Python threads, on a prototype branch porting one `_core_*.cpp` unit. Record all five measurements in [spikes](../spikes.md) and either close into Non-goals or open a phased migration (note: split add-on wheels cross Python/C++ type boundaries, so `NB_DOMAIN` ABI rules between base and add-on wheels must be verified too†). **M, spike**

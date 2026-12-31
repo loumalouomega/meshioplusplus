@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -50,6 +51,7 @@
 
 namespace {
 
+using meshioplusplus::DType;
 using meshioplusplus::Mesh;
 using meshioplusplus::NDArray;
 using meshioplusplus::ReadError;
@@ -658,4 +660,46 @@ TEST(Mfem, NurbsNcPatch2D) {
     ASSERT_TRUE(info2.mPatchTopology.has_value());
     EXPECT_EQ(detail::read_int(mesh2.PointData("refine:hanging"), 7), 1);
     std::filesystem::remove(rt_path);
+}
+
+TEST(Mfem, ASetHoldsItsOwnCells) {
+    Mesh mesh;
+    NDArray points(DType::Float64, {8, 2});
+    NDArray lines(DType::Int64, {3, 4});
+    for (std::size_t i = 0; i < 8; ++i) {
+        points.As<double>()[2 * i] = static_cast<double>(i / 2);
+        points.As<double>()[2 * i + 1] = static_cast<double>(i % 2);
+    }
+    for (std::int64_t c = 0; c < 3; ++c) {
+        std::int64_t* row = lines.As<std::int64_t>() + 4 * c;
+        row[0] = 2 * c;
+        row[1] = 2 * c + 2;
+        row[2] = 2 * c + 3;
+        row[3] = 2 * c + 1;
+    }
+    mesh.AssignPoints(std::move(points));
+    mesh.AddCellBlock("quad", std::move(lines));
+    // One cell of both, and one of neither.
+    const auto add = [&](const char* pName, const std::vector<std::int64_t>& rCells) {
+        NDArray entries(DType::Int64, {rCells.size()});
+        std::copy(rCells.begin(), rCells.end(), entries.As<std::int64_t>());
+        meshioplusplus::Region region;
+        region.mName = pName;
+        region.mKind = meshioplusplus::RegionKind::Cell;
+        region.mEntries = std::move(entries);
+        mesh.AddRegion(std::move(region));
+    };
+    add("a", {0, 1});
+    add("b", {1});
+    const std::string path = mt::temp_path("_sets.mesh");
+    meshioplusplus::write_mfem(path, mesh);
+    const Mesh back = meshioplusplus::read_mfem(path);
+    std::map<std::string, std::vector<std::int64_t>> found;
+    for (std::size_t r = 0; r < back.NumRegions(); ++r) {
+        const auto& region = back.Region(r);
+        found[region.mName].assign(region.Entries(), region.Entries() + region.NumEntries());
+    }
+    EXPECT_EQ(found["a"], (std::vector<std::int64_t>{0, 1}));
+    EXPECT_EQ(found["b"], (std::vector<std::int64_t>{1}));
+    std::filesystem::remove(path);
 }

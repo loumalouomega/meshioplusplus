@@ -336,17 +336,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 - **Steps.** By [checklist F](#landing-checklists): `formats/pmsh.{hpp,cpp}` and `formats/zarr.{hpp,cpp}` (directory formats: the registry's directory sniffing, as OpenFOAM and Elmer); the Python…
 - **Done when.** `meshioplusplus info store.zarr` and `meshioplusplus info store.pmsh` answer in the native CLI, the dataset manager opens a `.pmsh` entry, and a store `write_dataset` wrote reads… ([Details →](./roadmap_details/04_ecosystem_reach.md#415-the-training-set-stores-in-the-core))
 
-### 4.16 Solver adapters beyond DOLFINx **L, design pass first** {#solver-adapters}
-
-- **State today.** Open3D, DOLFINx, scikit-fem and xarray have landed ([interop](./interop.md)); deal.II is a [non-goal](#format-reach) (it reads and writes formats meshio++ reads).
-- **Steps.**
-  - **PETSc DMPlex (`to_petsc_dmplex` / `from_petsc_dmplex`)**: pure payload `_to_dmplex_payload` permuting VTK hexahedron/prism/tet corner ordering into PETSc's…
-  - **4.16.1 PETSc DMPlex first.** `to_petsc_dmplex` and `from_petsc_dmplex` in `_interop.py` with the corner-ordering permutation tested as a pure payload function, then the gated…
-  - **4.16.2 PyMFEM and Kratos next.** Each with its payload test and a gated test in its own CI job, `_NOT_TOOLS` entries in `tests/python/test_mcp.py`.
-  - **4.16.3 preCICE last.** Vertex registration and the ID map, tested against `pyprecice`'s mock participant.
-  - **4.16.4 Document.** One section per adapter in [interop](./interop.md).
-- **Done when.** Each landed adapter solves a reference 2-D/3-D Poisson or interface-transfer problem on a mesh meshio++ read in a conda/pip CI job, with `_NOT_TOOLS` entries in `test_mcp.py` and… ([Details →](./roadmap_details/04_ecosystem_reach.md#solver-adapters))
-
 ### 4.17 A nanobind spike **M, spike** {#nanobind-spike}
 
 - **State today.** pybind11 is the only binding layer: the 13 `bindings/python/_core*.cpp` units (14,000 lines), `bindings/python/np_conversions.hpp` and the five add-on modules under `packages/python/`.
@@ -577,7 +566,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings and front ends** — solver adapters (4.16) first, then IDE pipeline schema registration (4.25).
+7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
 8. **The embeddable MCP server (4.9)** — its design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
 10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
@@ -610,7 +599,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
-| Reach and outreach | 4.1, 4.16, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
+| Reach and outreach | 4.1, 4.25, 13.1 to 13.6, 14.1 to 14.7 | SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 

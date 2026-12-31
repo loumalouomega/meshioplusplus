@@ -10,7 +10,7 @@ grid = mio.to_pyvista(mesh)          # a pyvista.UnstructuredGrid, buffers share
 grid.plot(scalars="T")
 ```
 
-The targets are **PyVista**, **trimesh**, [**Open3D**](#open3d), [**DOLFINx**](#dolfinx), **Apache Arrow / Parquet**, **pandas**, **polars** and [**Conduit**](#conduit-mesh-blueprint). The same story continues on the [GPU handoff page](./gpu) — DLPack export and CuPy transfer — and the [ML data handling page](./ml) — graphs, feature matrices, dataset export and PyTorch/JAX tensors — both built on this module's payload conventions.
+The targets are **PyVista**, **trimesh**, [**Open3D**](#open3d), [**DOLFINx**](#dolfinx), the solvers [**PETSc**, **MFEM**, **Kratos** and **preCICE**](#solvers), **Apache Arrow / Parquet**, **pandas**, **polars** and [**Conduit**](#conduit-mesh-blueprint). The same story continues on the [GPU handoff page](./gpu) — DLPack export and CuPy transfer — and the [ML data handling page](./ml) — graphs, feature matrices, dataset export and PyTorch/JAX tensors — both built on this module's payload conventions.
 
 Apart from the [Arrow C Data Interface](#arrow-c-data), nothing here is part of the C++ core, which stays dependency-free. This is pure Python over the numpy the readers already return: no format is added, no binding is touched, and every third-party import is lazy.
 
@@ -26,6 +26,7 @@ Apart from the [Arrow C Data Interface](#arrow-c-data), nothing here is part of 
 | `meshioplusplus[open3d]` | [Open3D](https://www.open3d.org/) (MIT) | `to_open3d` / `from_open3d` |
 | `meshioplusplus[interop]` | all but Open3D | everything else on this page |
 | — (conda-forge or apt) | [DOLFINx](https://github.com/FEniCS/dolfinx) (LGPL-3.0-or-later) | `to_dolfinx` / `from_dolfinx` |
+| — | PETSc, MFEM, Kratos, preCICE | [the solver bridges](#solvers) |
 
 These are **not** in `meshioplusplus[all]`. `[all]` means "the optional dependencies the *formats* need" — h5py and netCDF4 — and quietly adding a PyVista-sized dependency there would surprise anyone who installs it to read an XDMF file. `[viewer]`, `[kahip]` and `[codecs]` stand apart for the same reason.
 
@@ -36,7 +37,7 @@ ImportError: meshio++: to_pyvista: pyvista is not installed;
              install it with `pip install meshioplusplus[pyvista]`
 ```
 
-`has_pyvista()`, `has_trimesh()`, `has_arrow()`, `has_pandas()`, `has_polars()`, `has_open3d()` and `has_dolfinx()` answer the same question without raising.
+`has_pyvista()`, `has_trimesh()`, `has_arrow()`, `has_pandas()`, `has_polars()`, `has_open3d()`, `has_dolfinx()`, `has_petsc()`, `has_mfem()`, `has_kratos()` and `has_precice()` answer the same question without raising.
 
 ## Architecture: the pure payload layer
 
@@ -400,3 +401,83 @@ piece = mio.from_dolfinx(out)                  # this rank's cells
 ```
 
 `from_dolfinx` takes what `to_dolfinx` returned, or any `dolfinx.mesh.Mesh` with its `functions=`, `cell_tags=`, `facet_tags=` and `names=`. Each rank gets the cells it owns; tags without a name become the regions `cell_<tag>` and `facet_<tag>`. A function in the mesh's Lagrange space becomes `point_data` and one in DG0 `cell_data`; another space is interpolated onto the mesh's nodes.
+
+## Solvers
+
+Four more bridges end in a solver's own mesh object. Each is one-copy: the solvers keep their meshes in their own classes, so there is no buffer to share. None has an extra, because a mesh library should not install a solver:
+
+| Solver | Install | meshio++ |
+|---|---|---|
+| [PETSc](https://petsc.org/) (BSD-2-Clause) | `conda install -c conda-forge petsc4py` | [`to_petsc_dmplex` / `from_petsc_dmplex`](#petsc) |
+| [MFEM](https://mfem.org/) (BSD-3-Clause) | `pip install mfem` | [`to_mfem` / `from_mfem`](#mfem) |
+| [Kratos Multiphysics](https://github.com/KratosMultiphysics/Kratos) (BSD-4-Clause) | `pip install KratosMultiphysics` | [`to_kratos_model_part` / `from_kratos_model_part`](#kratos) |
+| [preCICE](https://precice.org/) (LGPL-3.0) | `conda install -c conda-forge pyprecice` | [`to_precice_mesh`](#precice) |
+
+CI solves a Poisson problem with an exact solution through each of the first three and transfers a field between two coupled participants through the last. deal.II needs no bridge: it reads formats meshio++ writes.
+
+### PETSc
+
+```python
+dm, names, vectors = mio.to_petsc_dmplex(mesh)
+label, value = names["inlet"]                  # ("Face Sets", 3)
+faces = dm.getStratumIS(label, value)          # DMPlex points of the side region
+mesh2 = mio.from_petsc_dmplex(dm, vectors)
+```
+
+The cells of the highest dimension become the DMPlex, of any mix of `line`, `triangle`, `quad`, `tetra`, `pyramid`, `wedge` and `hexahedron`. PETSc sees the first face of a volume cell from inside and VTK from outside, so the corners are permuted; `-dm_plex_check_all` passes on the result. Higher-order cells keep their corners, with a note: a DMPlex has no nodes between its vertices. Points no cell uses are left out.
+
+| meshio++ | DMPlex | Notes |
+|---|---|---|
+| `Cell` regions | `Cell Sets` | |
+| `Side` regions, and `Cell` regions of boundary cells | `Face Sets` | |
+| `Point` regions | `Vertex Sets` | |
+| `point_data`, `cell_data` | a `Vec` per floating-point array | with its section, on the vertices or the cells |
+
+`names` maps a region to its label and value: the region's own tag where it has one no other region of that label took. In parallel, give the mesh on rank 0, `None` on the others and a communicator, then call `dm.distribute()`; `from_petsc_dmplex` gives each rank the cells it owns. It reads PETSc's extruded tensor cells too.
+
+### MFEM
+
+```python
+fes_mesh, names, functions = mio.to_mfem(mesh)
+dimension, attributes = names["inlet"]         # (2, [3]): boundary attributes
+T = functions["T"]                             # an mfem.ser.GridFunction
+mesh2 = mio.from_mfem(fes_mesh, {"T": T})
+```
+
+This is the [MFEM format](./formats/mfem) in memory, with everything it holds: regions as named attribute sets, side regions as boundary elements, quadratic and Lagrange cells of any order as a curved mesh, and arrays as grid functions, `H1` at the mesh's order for `point_data` and piecewise constant for `cell_data`. MFEM makes the whole boundary with attribute 1 for a mesh that has none of it; a mesh with one side region has that boundary only. Grid functions refer to their mesh, so keep the result while you use them. A `ParMesh` gives this rank's part.
+
+### Kratos
+
+```python
+import KratosMultiphysics as KM
+model = KM.Model()
+part = model.CreateModelPart("Main")
+mio.to_kratos_model_part(mesh, part, elements={"tetra": "LaplacianElement3D4N"})
+mesh2 = mio.from_kratos_model_part(part)
+```
+
+The model part must be an empty root one, because Kratos adds historical variables only before the first node: add those your solver needs, then call this.
+
+| meshio++ | Kratos | Notes |
+|---|---|---|
+| cells of the highest dimension | elements | the generic entity of Kratos' core (`Element3D4N`), which has no physics, unless `elements=` names another |
+| other cells, and facets of `Side` regions | conditions | `conditions=` names them; a facet that is a cell already is not doubled |
+| regions | SubModelParts | `Parts/Left` is `Left` inside `Parts`; the nodes of the entities come along |
+| `point_data["TEMPERATURE"]` | the historical variable `TEMPERATURE` | any array named after a variable; `<VAR>_fixed_status` fixes it; the others are dropped with a note |
+| `cell_data["DENSITY"]` | the entities' value | NaN means no value |
+| `cell_data["gmsh:physical"]` | the Properties id | the properties' values are yours to set |
+| `"mdpa:id"` | the node, element and condition ids | 1, 2, 3 and so on without it |
+
+Going back, `from_kratos_model_part` takes a SubModelPart as well, uses the current coordinates (the deformed shape of a structural result), and reads every variable the part holds, or those `variables=` names. For a file instead of an object see [MDPA](./formats/mdpa).
+
+### preCICE
+
+```python
+participant = precice.Participant("Fluid", "precice-config.xml", 0, 1)
+interface = mio.to_precice_mesh(mesh, participant, "Fluid-Mesh", region="wall")
+participant.initialize()
+participant.write_data("Fluid-Mesh", "Force", interface.vertex_ids, force[interface.points])
+```
+
+It registers the vertices of a region, or of the whole mesh, and what a projection or cell interpolation needs between them: the facets of a side region as triangles and quadrilaterals, volume cells as tetrahedra. preCICE is asked whether a mapping needs that connectivity; `connectivity=` decides instead. Quadratic facets are split at their mid-nodes, so every node takes part. `interface.points` says which mesh point each vertex is. In parallel, each rank registers its own part.
+

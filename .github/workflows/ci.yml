@@ -2868,6 +2868,46 @@ jobs:
         run: python -m pytest tests/python/test_dolfinx.py tests/python/test_open3d.py -v
 
   # --------------------------------------------------------------------------
+  # The solver adapters (roadmap 4.16), each solving a reference problem: PETSc
+  # and preCICE are conda-forge's, MFEM and Kratos go on top as wheels. The
+  # REQUIRE step fails the job if one is missing, which the tests would skip on.
+  # --------------------------------------------------------------------------
+  solver-adapters:
+    name: PETSc, MFEM, Kratos and preCICE adapters
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: solvers
+          create-args: >-
+            -c conda-forge python=3.12 petsc4py pyprecice mpi4py cxx-compiler cmake ninja pybind11 scikit-build-core numpy scipy rich pytest pip
+      - name: Build meshio++ and install the solvers' wheels
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+        run: |
+          python -m pip install --no-build-isolation --no-deps .
+          python -m pip install --require-hashes -r requirements/solvers.txt
+      - name: Every solver is here
+        run: |
+          cd "$RUNNER_TEMP"
+          python -c "import meshioplusplus as m; assert m.has_petsc() and m.has_mfem() and m.has_kratos() and m.has_precice()"
+          python -c "import KratosMultiphysics.ConvectionDiffusionApplication"
+      - name: Adapter tests
+        run: |
+          for solver in petsc pymfem kratos precice; do
+            python -m pytest "tests/python/test_$solver.py" -v
+          done
+
+  # --------------------------------------------------------------------------
   # Two libraries only conda-forge packages, on files the core writes and reads:
   # MDAL, QGIS's mesh library (Selafin and UGRID both ways, roadmap 2.4.3.4), and
   # cgnscheck, CGNS's own checker (polyhedra included, roadmap 2.3.1.3).

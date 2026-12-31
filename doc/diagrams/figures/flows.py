@@ -1085,7 +1085,6 @@ def roadmap_map():
         (
             "§4 interop and apps",
             [
-                ("4.16 solver adapters (design first)", "L"),
                 ("4.9 native MCP (design first)", "L"),
                 ("4.15 zarr/pmsh (design first)", "M"),
             ],

@@ -62,7 +62,8 @@
  *  - `Begin NodalData <VAR>[n]` — sparse per-node values → `point_data`
  *    (Float64, NaN where a node is not listed). A leading `0`/`1` "fixed"
  *    column is detected and stored as Int64 `"<VAR>_fixed_status"` (`-1` where
- *    unspecified); a zero-component variable becomes an Int64 membership flag.
+ *    unspecified) if some node is fixed; `[3](x,y,z)` and `[2,2]((a,b),(c,d))`
+ *    are their numbers; a zero-component variable becomes an Int64 membership flag.
  *  - `Begin ElementalData` / `Begin ConditionalData` — the same, per entity id
  *    → `cell_data` (one array per cell block, the repo-wide convention).
  *  - `Begin SubModelPart <Name>` — `SubModelPartNodes` become a
@@ -339,7 +340,8 @@ struct MdpaInfo {
  *         a duplicate value in #kMdpaIdName (which would silently produce an
  *         invalid Kratos deck)
  * @note reads `cell_data["gmsh:physical"]` for the per-entity property id;
- *       `point_data["<VAR>_fixed_status"]` for the `NodalData` fixed column;
+ *       `point_data["<VAR>_fixed_status"]` for the `NodalData` fixed column,
+ *       which is always written, as vectors are `[3](x,y,z)`: Kratos needs both;
  *       `point_data`/`cell_data[kMdpaIdName]` for original node/entity ids.
  */
 MESHIOPLUSPLUS_API void write_mdpa(const std::string& rPath, const Mesh& rMesh);

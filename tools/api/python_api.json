@@ -7733,6 +7733,38 @@
     ]
    }
   },
+  "from_kratos_model_part": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "model_part"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "variables"
+     }
+    ]
+   }
+  },
+  "from_mfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obj"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "functions"
+     }
+    ]
+   }
+  },
   "from_open3d": {
    "kind": "function",
    "signature": {
@@ -7740,6 +7772,27 @@
      {
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "geometry"
+     }
+    ]
+   }
+  },
+  "from_petsc_dmplex": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obj"
+     },
+     {
+      "default": "()",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "vectors"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "names"
      }
     ]
    }
@@ -8061,6 +8114,18 @@
     "parameters": []
    }
   },
+  "has_kratos": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
+  "has_mfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "has_mmg": {
    "kind": "function",
    "signature": {
@@ -8091,7 +8156,19 @@
     "parameters": []
    }
   },
+  "has_petsc": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "has_polars": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
+  "has_precice": {
    "kind": "function",
    "signature": {
     "parameters": []
@@ -15070,6 +15147,57 @@
     ]
    }
   },
+  "to_kratos_model_part": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "model_part"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "elements"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "conditions"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "dim"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
+  "to_mfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
   "to_multiscale_pyg": {
    "kind": "function",
    "signature": {
@@ -15132,6 +15260,27 @@
     ]
    }
   },
+  "to_petsc_dmplex": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "comm"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
   "to_polars": {
    "kind": "function",
    "signature": {
@@ -15144,6 +15293,35 @@
       "default": "'point'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "location"
+     }
+    ]
+   }
+  },
+  "to_precice_mesh": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "participant"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh_name"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "region"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "connectivity"
      }
     ]
    }

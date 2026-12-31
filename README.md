@@ -1438,9 +1438,11 @@ grid = meshioplusplus.to_pyvista(mesh)      # a pyvista.UnstructuredGrid
 tm = meshioplusplus.to_trimesh(mesh)        # a trimesh.Trimesh (triangles only)
 surface = meshioplusplus.to_open3d(mesh)    # an open3d.t.geometry.TriangleMesh
 fem = meshioplusplus.to_dolfinx(mesh)       # a dolfinx mesh, its tags and functions
+dm = meshioplusplus.to_petsc_dmplex(mesh)   # a PETSc DMPlex, its labels and vectors
+fes = meshioplusplus.to_mfem(mesh)          # an MFEM mesh, its attributes and functions
 ```
 
-Both directions exist (`from_pyvista`, `from_trimesh`, `from_open3d`, `from_dolfinx`). [Which cell types survive the PyVista round trip](https://loumalouomega.github.io/meshioplusplus/interop#cell-types) is a generated, tested table. Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
+Both directions exist (`from_pyvista`, `from_trimesh`, `from_open3d`, `from_dolfinx`, `from_petsc_dmplex`, `from_mfem`). `to_kratos_model_part` fills a Kratos model part and `to_precice_mesh` registers a region as a preCICE coupling mesh ([solvers](https://loumalouomega.github.io/meshioplusplus/interop#solvers)). [Which cell types survive the PyVista round trip](https://loumalouomega.github.io/meshioplusplus/interop#cell-types) is a generated, tested table. Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
 
 Data arrays also export to Apache Arrow and Parquet for the analytics stack, or straight to a pandas / polars frame with no Parquet detour:
 
@@ -1953,6 +1955,10 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | [trimesh](https://trimesh.org/) | `[trimesh]` / `[interop]` | `to_trimesh()` / `from_trimesh()` | MIT |
 | [Open3D](https://www.open3d.org/) | `[open3d]` | `to_open3d()` / `from_open3d()` | MIT |
 | [DOLFINx](https://github.com/FEniCS/dolfinx) | — (conda-forge `fenics-dolfinx`, or apt) | `to_dolfinx()` / `from_dolfinx()` | LGPL-3.0-or-later |
+| [PETSc](https://petsc.org/) | — (conda-forge `petsc4py`) | `to_petsc_dmplex()` / `from_petsc_dmplex()` | BSD-2-Clause |
+| [PyMFEM](https://github.com/mfem/PyMFEM) | — (`pip install mfem`) | `to_mfem()` / `from_mfem()` | BSD-3-Clause |
+| [Kratos Multiphysics](https://github.com/KratosMultiphysics/Kratos) | — (`pip install KratosMultiphysics`) | `to_kratos_model_part()` / `from_kratos_model_part()` | BSD-4-Clause |
+| [preCICE](https://precice.org/) | — (conda-forge `pyprecice`) | `to_precice_mesh()` | LGPL-3.0 |
 | [pyarrow](https://arrow.apache.org/) | `[arrow]` / `[interop]` | the Arrow/Parquet data export | Apache-2.0 |
 | [pandas](https://pandas.pydata.org/) | `[pandas]` / `[interop]` | `to_pandas()` | BSD-3-Clause |
 | [polars](https://pola.rs/) | `[polars]` / `[interop]` | `to_polars()` | MIT |
