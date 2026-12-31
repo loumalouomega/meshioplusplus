@@ -81,7 +81,8 @@
  *    `IsRagged()`, `IsPolyhedron()`, `Conn()` (`const NDArray&`,
  *    rectangular blocks only), and ragged access `RowSize(cell)` /
  *    `Row(cell)` (polygon) and `NumFaces(cell)` / `Face(cell, face)`
- *    (polyhedron, returning `{ptr, size}`).
+ *    (polyhedron, returning `{ptr, size}`), or whole as CSR vectors:
+ *    `Flat()`, `RowOffsets()`, `FaceOffsets()`.
  *  - `detail::CellBlockRange<Mesh> CellRange() const` — iteration sugar:
  *    `for (const auto cb : rMesh.CellRange())`.
  *  - Data maps: `PointDataNames()` / `CellDataNames()` / `FieldDataNames()`

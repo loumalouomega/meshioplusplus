@@ -1243,10 +1243,12 @@ mio_status mio_set_mesh_crs(mio_mesh* mesh, const char* crs) {
     return guarded([&]() -> mio_status {
         capi_require_arg(mesh, "mesh");
         if (!crs || !*crs) {
-            if (mesh->mMesh.HasFieldData(meshioplusplus::detail::kCrsName))
+            if (mesh->mMesh.HasFieldData(meshioplusplus::detail::kCrsName)) {
+                mesh->BeforeReplace();
                 mesh->mMesh =
                     meshioplusplus::data_drop(mesh->mMesh, meshioplusplus::DataLocation::Field,
                                               {meshioplusplus::detail::kCrsName});
+            }
             return MIO_OK;
         }
         meshioplusplus::detail::set_mesh_crs(mesh->mMesh, crs);

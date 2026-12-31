@@ -11181,3 +11181,86 @@ TEST(CApi, BlockWriterWritesTheWholeMeshWritersFile) {
     EXPECT_EQ(mio_block_writer_create(nullptr, nullptr, 1, 3, MIO_FLOAT64), nullptr);
     std::remove(whole.c_str());
 }
+
+// Arrow exports point at the mesh's own buffers and keep them past everything
+// that can happen to the handle.
+TEST(CApi, ArrowExportsShareAndOutliveTheMesh) {
+    const double xyz[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    const std::int64_t conn[] = {0, 1, 2, 1, 3, 2};
+    const std::int64_t offsets[] = {0, 4};
+    const std::int64_t nodes[] = {0, 1, 3, 2};
+    const double temperature[] = {1, 2, 3, 4}, warmer[] = {5, 6, 7, 8};
+    const std::int64_t four[] = {4}, two[] = {2};
+    const std::int32_t ids[] = {7, 8};
+
+    mio_mesh* mesh = mio_mesh_create();
+    ASSERT_EQ(mio_mesh_set_points(mesh, MIO_FLOAT64, 4, 3, xyz), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(mesh, "triangle", 2, 3, MIO_INT64, conn), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_polygon_block(mesh, "polygon", 1, offsets, nodes, 4), MIO_OK)
+        << mio_last_error();
+    ASSERT_EQ(mio_mesh_add_point_data(mesh, "T", MIO_FLOAT64, 1, four, temperature), MIO_OK);
+    ASSERT_EQ(mio_mesh_append_cell_data(mesh, "id", MIO_INT32, 1, two, ids), MIO_OK);
+
+    ArrowSchema schemas[5] = {};
+    ArrowArray arrays[5] = {};
+    ASSERT_EQ(mio_mesh_export_points_arrow(mesh, &schemas[0], &arrays[0]), MIO_OK);
+    ASSERT_EQ(mio_mesh_export_cells_arrow(mesh, 1, &schemas[1], &arrays[1]), MIO_OK);
+    ASSERT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_POINT, "T", 0, &schemas[2], &arrays[2]),
+              MIO_OK);
+    ASSERT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_CELL, nullptr, 0, &schemas[3], &arrays[3]),
+              MIO_OK);
+    EXPECT_STREQ(schemas[3].format, "+s");
+    EXPECT_STREQ(schemas[3].children[0]->name, "id");
+
+    const void* points = nullptr;
+    const void* values = nullptr;
+    ASSERT_EQ(mio_mesh_get_points(mesh, &points, nullptr), MIO_OK);
+    ASSERT_EQ(mio_mesh_get_point_data(mesh, "T", &values, nullptr, nullptr, nullptr), MIO_OK);
+    EXPECT_EQ(arrays[0].children[0]->buffers[1], points);
+    EXPECT_EQ(arrays[2].buffers[1], values);
+
+    // Refusals leave nothing to release.
+    EXPECT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_FIELD, "T", 0, &schemas[4], &arrays[4]),
+              MIO_ERR_UNSUPPORTED);
+    EXPECT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_CELL, "id", 1, &schemas[4], &arrays[4]),
+              MIO_ERR_NOT_FOUND);
+    EXPECT_EQ(mio_mesh_export_cells_arrow(mesh, 2, &schemas[4], &arrays[4]), MIO_ERR_NOT_FOUND);
+    EXPECT_EQ(arrays[4].release, nullptr);
+
+    // Replacing an array, then freeing the mesh, leaves the exports as they were.
+    ASSERT_EQ(mio_mesh_add_point_data(mesh, "T", MIO_FLOAT64, 1, four, warmer), MIO_OK);
+    ASSERT_EQ(mio_mesh_get_point_data(mesh, "T", &values, nullptr, nullptr, nullptr), MIO_OK);
+    EXPECT_EQ(static_cast<const double*>(values)[0], 5.0);
+    ASSERT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_POINT, "T", 0, &schemas[4], &arrays[4]),
+              MIO_OK);
+    mio_mesh_free(mesh);
+    EXPECT_EQ(static_cast<const double*>(arrays[2].buffers[1])[3], 4.0);
+    EXPECT_EQ(static_cast<const double*>(arrays[4].buffers[1])[3], 8.0);
+    EXPECT_EQ(static_cast<const double*>(arrays[0].children[0]->buffers[1])[9], 1.0);
+    EXPECT_EQ(static_cast<const std::int64_t*>(arrays[1].children[0]->buffers[1])[2], 3);
+    EXPECT_EQ(static_cast<const std::int32_t*>(arrays[3].children[0]->buffers[1])[1], 8);
+
+    // Into another mesh: the wrong number of rows consumes nothing.
+    mio_mesh* other = mio_mesh_create();
+    ASSERT_EQ(mio_mesh_set_points(other, MIO_FLOAT64, 4, 3, xyz), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(other, "triangle", 2, 3, MIO_INT64, conn), MIO_OK);
+    EXPECT_EQ(mio_mesh_import_data_arrow(other, MIO_DATA_CELL, "T", &schemas[2], &arrays[2]),
+              MIO_ERR_INVALID_ARG);
+    ASSERT_NE(arrays[2].release, nullptr);
+    ASSERT_EQ(mio_mesh_import_data_arrow(other, MIO_DATA_POINT, "T", &schemas[2], &arrays[2]),
+              MIO_OK)
+        << mio_last_error();
+    EXPECT_EQ(arrays[2].release, nullptr);
+    ASSERT_EQ(mio_mesh_import_data_arrow(other, MIO_DATA_CELL, nullptr, &schemas[3], &arrays[3]),
+              MIO_OK)
+        << mio_last_error();
+    ASSERT_EQ(mio_mesh_get_cell_data(other, "id", 0, &values, nullptr, nullptr, nullptr), MIO_OK);
+    EXPECT_EQ(static_cast<const std::int32_t*>(values)[0], 7);
+    mio_mesh_free(other);
+    for (int i = 0; i < 5; ++i) {
+        if (schemas[i].release)
+            schemas[i].release(&schemas[i]);
+        if (arrays[i].release)
+            arrays[i].release(&arrays[i]);
+    }
+}

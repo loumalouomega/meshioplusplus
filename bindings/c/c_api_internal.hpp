@@ -217,9 +217,46 @@
 #include "meshioplusplus/write_options.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/skin.hpp"
+#include "meshioplusplus/detail/data_ops.hpp"
 
 struct mio_mesh {
     meshioplusplus::Mesh mMesh;
+    // Set by the first Arrow export, and shared by every one of them: where the
+    // mesh goes when the handle is freed, or its arrays replaced, while exported
+    // arrays still point at its buffers (which a moved mesh keeps).
+    mutable std::shared_ptr<meshioplusplus::Mesh> mpExported;
+
+    mio_mesh() = default;
+    mio_mesh(meshioplusplus::Mesh Mesh) : mMesh(std::move(Mesh)) {}  // NOLINT(*-explicit-*)
+    mio_mesh(mio_mesh&&) = default;
+    mio_mesh& operator=(mio_mesh&& rOther) {
+        if (this != &rOther) {
+            KeepForExports();
+            mMesh = std::move(rOther.mMesh);
+            mpExported = std::move(rOther.mpExported);
+        }
+        return *this;
+    }
+    mio_mesh(const mio_mesh&) = delete;
+    mio_mesh& operator=(const mio_mesh&) = delete;
+    ~mio_mesh() { KeepForExports(); }
+
+    // To call when the mesh goes: live exports take it over.
+    void KeepForExports() {
+        if (mpExported && mpExported.use_count() > 1)
+            *mpExported = std::move(mMesh);
+        mpExported.reset();
+    }
+
+    // To call before an array the exports may point at is replaced: they keep
+    // the mesh as it is, the handle goes on with a copy.
+    void BeforeReplace() {
+        if (mpExported && mpExported.use_count() > 1) {
+            meshioplusplus::Mesh copy = meshioplusplus::detail::clone_mesh(mMesh);
+            KeepForExports();
+            mMesh = std::move(copy);
+        }
+    }
 };
 
 struct mio_regions {
@@ -474,6 +511,9 @@ std::string& capi_last_error();
 mio_status fail(mio_status code, std::string msg);
 void capi_require(const void* pHandle, const char* pMessage);
 bool to_dtype(mio_dtype in, DType& rOut);
+
+// AddPointData, once the exports that may point at a replaced array are safe.
+void capi_put_point_data(mio_mesh& rMesh, const std::string& rName, meshioplusplus::NDArray Array);
 mio_dtype from_dtype(DType in);
 bool to_shape(int32_t ndim, const int64_t* pShape, std::vector<std::size_t>& rOut);
 NDArray copy_in(DType dt, std::vector<std::size_t> shape, const void* pData);
@@ -587,7 +627,7 @@ template <class TResult>
 mio_mesh* capi_result_take_mesh(TResult* pResult) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         capi_require(pResult, "meshio++: result is NULL");
-        return new mio_mesh{std::move(pResult->mMesh.mMesh)};
+        return new mio_mesh{std::move(pResult->mMesh)};
     });
 }
 

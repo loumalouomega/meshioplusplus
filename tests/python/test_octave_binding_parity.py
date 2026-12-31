@@ -21,10 +21,15 @@ MIO_DIR = OCT_PKG / "inst" / "+mio"
 # Commands the gateway implements itself (src/mio_mex.c), not ports of R.
 _BUILTIN_COMMANDS = {"__commands__", "__release__", "__is_open__"}
 
+# nanoarrow is an R package: neither Octave nor MATLAB has a consumer of the
+# Arrow C Data Interface that takes its structures from a MEX file.
+_R_ONLY = {"mio_to_nanoarrow", "mio_from_nanoarrow"}
+
 
 def _r_exports():
     text = (R_PKG / "NAMESPACE").read_text()
-    return sorted(set(re.findall(r"^export\((mio_[A-Za-z0-9_]+)\)", text, re.M)))
+    exports = set(re.findall(r"^export\((mio_[A-Za-z0-9_]+)\)", text, re.M))
+    return sorted(exports - _R_ONLY)
 
 
 def _r_calldefs():
@@ -32,6 +37,7 @@ def _r_calldefs():
     return {
         name[2:]: int(n)
         for name, n in re.findall(r"CALLDEF\((R_mio_\w+),\s*(\d+)\)", text)
+        if name[2:] not in _R_ONLY
     }
 
 

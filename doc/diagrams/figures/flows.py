@@ -1095,7 +1095,6 @@ def roadmap_map():
             "§4 interop and apps",
             [
                 ("4.16 solver adapters (design first)", "L"),
-                ("4.20 Arrow C Data", "M"),
                 ("4.21 multiscale graph", "M"),
                 ("4.4 CLI chatbot", "M"),
                 ("4.9 native MCP (design first)", "L"),

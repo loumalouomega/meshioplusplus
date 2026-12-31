@@ -130,6 +130,466 @@
 
 #define MESHIOPLUSPLUS_ABI_VERSION 52  // NOLINT(modernize-macro-to-enum): public preprocessor macro
 // ===== end src/cpp/include/meshioplusplus/abi_version.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/export.hpp =====
+/**
+ * @file export.hpp
+ * @brief `MESHIOPLUSPLUS_API`, the visibility/import-export attribute for the
+ * installable C++ library.
+ *
+ * The C++ core targets (`meshioplusplus::core`, `meshioplusplus::core_meshio`,
+ * `::core_native`, `::core_kratos`) are built with `CXX_VISIBILITY_PRESET hidden`
+ * and `VISIBILITY_INLINES_HIDDEN ON`, so nothing is exported unless it says so.
+ * Every entity **declared in a header and defined out of line** in
+ * `src/cpp/src/` therefore needs this attribute; templates, `inline`
+ * functions and anything else the consumer's own translation unit compiles do
+ * not (and must not) carry it.
+ *
+ * A missing annotation is a *link* error for a consumer of a shared build
+ * ("undefined symbol" / "unresolved external symbol"), never a silent runtime
+ * fault -- which is what makes the annotation set verifiable rather than merely
+ * asserted. Static builds resolve everything inside the archive and are
+ * unaffected either way.
+ *
+ * The macro mirrors `MIO_API` in the C header (`bindings/c/include/`):
+ * `MESHIOPLUSPLUS_CORE_SHARED` marks "this library is/was built shared" and is
+ * attached INTERFACE by CMake so consumers inherit it, while
+ * `MESHIOPLUSPLUS_CORE_BUILDING` is PRIVATE to the library's own compilation and
+ * is what flips dllexport to dllimport on Windows.
+ */
+
+#if defined(_WIN32) && defined(MESHIOPLUSPLUS_CORE_SHARED)
+#ifdef MESHIOPLUSPLUS_CORE_BUILDING
+#define MESHIOPLUSPLUS_API __declspec(dllexport)
+#else
+#define MESHIOPLUSPLUS_API __declspec(dllimport)
+#endif
+#elif defined(__GNUC__)
+#define MESHIOPLUSPLUS_API __attribute__((visibility("default")))
+#else
+#define MESHIOPLUSPLUS_API
+#endif
+// ===== end src/cpp/include/meshioplusplus/export.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/mesh_api.hpp =====
+/**
+ * @file mesh_api.hpp
+ * @brief The uniform format-facing mesh API: the compile-time contract every
+ * mesh backend implements, plus `mesh_backend_name()`.
+ *
+ * meshio++ has three interchangeable in-memory mesh backends, selected at
+ * build time by `MESHIOPLUSPLUS_MESH_BACKEND` (exactly one is compiled, like
+ * the parallel backend — see `mesh.hpp` for the dispatch):
+ *
+ *  - **MESHIO** (default; required when the pybind11 extension is built):
+ *    the meshio-mirroring `Mesh`/`CellBlock` over dtype-erased `NDArray`s
+ *    (`backends/meshio_mesh.hpp`).
+ *  - **NATIVE**: canonical statically-typed storage — Float64 points, Int64
+ *    connectivity, `CellType` enum, CSR-shaped ragged blocks
+ *    (`backends/native_mesh.hpp`). The fastest pure-C++/WASM consumer.
+ *  - **KRATOS**: a Kratos-Multiphysics-style `ModelPart`
+ *    (Nodes/Elements/Conditions/SubModelParts) behind the same API
+ *    (`backends/kratos_mesh.hpp`).
+ *
+ * Format readers/writers (and `bindings/wasm/`) MUST use only the methods
+ * below — never backend-specific members — so every format compiles
+ * unchanged under all backends. (`bindings/python/np_conversions.hpp` is the
+ * one sanctioned exception: the Python build is pinned to MESHIO.)
+ *
+ * ## The contract (duck-typed; each backend implements these members)
+ *
+ * Reader-side ingestion — `NDArray` is the universal staging type; readers
+ * build owning arrays locally (keeping the `NDArray::Uninit` fill hot loops)
+ * and hand them over **by move**. MESHIO stores arrays as received; NATIVE
+ * and KRATOS canonicalize *within kind* (floats → Float64, ints → Int64 —
+ * never int → float, so "first integer cell_data is the tag" conventions
+ * survive), moving instead of copying when the dtype already matches:
+ *
+ *  - `void AssignPoints(NDArray points)` — float dtype, shape `(n, dim)`.
+ *  - `void AddCellBlock(std::string type, NDArray conn)` — integer dtype,
+ *    shape `(n, nodes_per_cell)`.
+ *  - `void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows)`
+ *  - `void AddPolyhedronBlock(std::string type, std::vector<std::vector<std::vector<std::int64_t>>>
+ * cells)`
+ *  - the CSR forms, with no per-cell allocation (v16.16.0; see
+ *    `detail/ragged_csr.hpp`): `void AddPolygonBlock(std::string type,
+ *    std::vector<std::int64_t> flat, std::vector<std::int64_t> rowOffsets)` and
+ *    `void AddPolyhedronBlock(std::string type, std::vector<std::int64_t> flat,
+ *    std::vector<std::int64_t> rowOffsets, std::vector<std::int64_t> faceOffsets)`
+ *    -- every backend stores ragged blocks this way, so these move straight in.
+ *  - `void AddPointData(std::string name, NDArray data)` /
+ *    `AddFieldData(std::string name, NDArray data)` — insert-or-assign.
+ *  - `void AddCellData(std::string name, std::vector<NDArray> blocks)` — one
+ *    array per cell block, in block order.
+ *  - `void AppendCellData(std::string name, NDArray block)` — per-block
+ *    incremental variant (the medit/stl pattern).
+ *
+ * Writer-side accessors — cheap, but `Points()`/`Conn()`/data lookups should
+ * be hoisted out of per-element hot loops (under KRATOS they may gather into
+ * a lazily-built cache on first call):
+ *
+ *  - `std::size_t NumPoints() const`, `std::size_t PointDim() const`
+ *  - `const NDArray& Points() const`
+ *  - `std::size_t NumCellBlocks() const`
+ *  - `CellView Cells(std::size_t i) const` — a cheap value type with
+ *    `Type()` (meshio name), `NumCells()`, `NodesPerCell()` (0 if ragged),
+ *    `IsRagged()`, `IsPolyhedron()`, `Conn()` (`const NDArray&`,
+ *    rectangular blocks only), and ragged access `RowSize(cell)` /
+ *    `Row(cell)` (polygon) and `NumFaces(cell)` / `Face(cell, face)`
+ *    (polyhedron, returning `{ptr, size}`), or whole as CSR vectors:
+ *    `Flat()`, `RowOffsets()`, `FaceOffsets()`.
+ *  - `detail::CellBlockRange<Mesh> CellRange() const` — iteration sugar:
+ *    `for (const auto cb : rMesh.CellRange())`.
+ *  - Data maps: `PointDataNames()` / `CellDataNames()` / `FieldDataNames()`
+ *    return names **in sorted order** — this bakes the former
+ *    `detail::sorted_keys` guarantee into the API so on-disk field order
+ *    stays byte-identical across backends; `NumPointData()` /
+ *    `NumCellData()` / `NumFieldData()`; `HasPointData(name)` /
+ *    `HasCellData(name)` / `HasFieldData(name)`; `PointData(name)` /
+ *    `FieldData(name)` (`const NDArray&`), `CellData(name, block)`
+ *    (`const NDArray&`, one per cell block).
+ *
+ * ## Named regions (`region.hpp`)
+ *
+ * Named groups of entities — gmsh physical groups, Exodus blocks/node sets/side
+ * sets, Abaqus `*NSET`/`*ELSET`/`*SURFACE`, MED families, Kratos SubModelParts
+ * — are first-class members of this API rather than a Python-only side channel:
+ *
+ *  - `void AddRegion(Region region)` — insert, or replace the region with the
+ *    same `(kind, name, dim, tag)` key. Entries are canonicalized (sorted,
+ *    de-duplicated) on the way in.
+ *  - `void RemoveRegion(std::size_t i)` (v16.23.0) — drop region `i`; the rest
+ *    keep their order. Renaming or retagging a region is a remove plus an add,
+ *    since the name and tag are part of its key (`operations/region_ops.hpp`).
+ *  - `std::size_t NumRegions() const`, and
+ *    `const meshioplusplus::Region& Region(std::size_t i) const` — indexed in
+ *    `(kind, name, dim, tag)` order, so the sequence is identical on every
+ *    backend and at every thread count.
+ *  - `std::vector<std::string> RegionNames() const` — **sorted and unique**,
+ *    matching the data-map guarantee above (a name shared by two kinds or two
+ *    dimensions is reported once).
+ *  - `bool HasRegion(name)` / `bool HasRegion(name, kind)` /
+ *    `std::size_t FindRegion(name, kind)` (`Mesh::npos` when absent).
+ *
+ * @warning Because `Region` is also the name of the accessor, the *type*
+ * `meshioplusplus::Region` is hidden for the remainder of each backend's class
+ * body. Every declaration after the accessor must spell the type out
+ * fully-qualified — which is why the accessor itself returns
+ * `const meshioplusplus::Region&`.
+ *
+ * ## Property sets (`properties.hpp`)
+ *
+ * `Begin Properties` blocks — Kratos material data, and whatever other formats
+ * grow an equivalent — are carried on the mesh rather than in a per-format side
+ * struct, because a side struct is unreachable through `registry_read`:
+ *
+ *  - `void AddPropertySet(PropertySet propertySet)` — insert, or replace the
+ *    set with the same `mId`.
+ *  - `std::size_t NumPropertySets() const`, and
+ *    `const PropertySet& GetPropertySet(std::size_t Index) const` — indexed in
+ *    **ascending `mId`** order, identical on every backend.
+ *  - `bool HasPropertySet(std::int64_t Id)` /
+ *    `std::size_t FindPropertySet(std::int64_t Id)` (`Mesh::npos` when absent).
+ *
+ * Two things follow from these being keyed by **id, not by entity index**.
+ * There is no `detail/region_remap.hpp` counterpart and none is needed — an
+ * operation that renumbers cells or points cannot invalidate them. And the rule
+ * for operations is simply: **shape-preserving operations carry property sets
+ * through** (`clean`, `smooth`, `transform`, `attach_quality`, the data ops),
+ * while **restructuring and multi-input ones do not** (`merge`, whose inputs
+ * would collide on id, plus `crop`/`split`/`partition`/`diff`).
+ *
+ * The accessor is `GetPropertySet`, not `PropertySet(i)`, deliberately: an
+ * accessor named `PropertySet` would hide that *type* for the rest of each
+ * backend's class body exactly as `Region(i)` does above, and the KRATOS backend
+ * genuinely needs to name the type afterwards.
+ */
+
+// System includes
+#include <cstddef>
+
+namespace meshioplusplus {
+
+/**
+ * @brief Name of the compiled-in mesh backend, mirroring
+ * `parallel_backend_name()`.
+ * @return `"meshio"`, `"native"`, or `"kratos"`.
+ */
+constexpr const char* mesh_backend_name() {
+#if defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE)
+    return "native";
+#elif defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
+    return "kratos";
+#else
+    return "meshio";
+#endif
+}
+
+namespace detail {
+
+/**
+ * @brief Index-based range over a mesh's cell blocks, yielding
+ * `TMesh::CellView` values.
+ *
+ * Backend-agnostic: it only requires `NumCellBlocks()` and `Cells(i)`, so a
+ * single template serves every backend. Obtain one via `Mesh::CellRange()`.
+ * @tparam TMesh The mesh backend type.
+ */
+template <class TMesh>
+class CellBlockRange {
+public:
+    explicit CellBlockRange(const TMesh& rMesh) : mpMesh(&rMesh) {}
+
+    class Iterator {
+    public:
+        Iterator(const TMesh* pMesh, std::size_t index) : mpMesh(pMesh), mIndex(index) {}
+        auto operator*() const { return mpMesh->Cells(mIndex); }
+        Iterator& operator++() {
+            ++mIndex;
+            return *this;
+        }
+        bool operator!=(const Iterator& rOther) const { return mIndex != rOther.mIndex; }
+
+    private:
+        const TMesh* mpMesh;
+        std::size_t mIndex;
+    };
+
+    Iterator begin() const { return Iterator(mpMesh, 0); }
+    Iterator end() const { return Iterator(mpMesh, mpMesh->NumCellBlocks()); }
+
+private:
+    const TMesh* mpMesh;
+};
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/mesh_api.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/detail/link_check.hpp =====
+/**
+ * @file detail/link_check.hpp
+ * @brief The macros the two link-time sentinels share:
+ * `detail/abi_version_check.hpp` (same headers?) and
+ * `detail/mesh_backend_check.hpp` (same backend?).
+ *
+ * Each sentinel names one library symbol whose *name encodes* the value it
+ * checks, and makes every translation unit reference it, so a disagreement
+ * fails the link naming the value the unit expected. This header holds the
+ * pieces both spell the same way: the two-level token paste and stringize, and
+ * the GNU/Clang reference that forces the symbol to resolve. The MSVC arm
+ * (`#pragma detect_mismatch`) stays in each sentinel, which names its own key.
+ */
+
+// Two levels, so a macro argument (`MESHIOPLUSPLUS_ABI_VERSION`,
+// `MESHIOPLUSPLUS_ACTIVE_BACKEND`) expands before ## and # see it. Without the
+// indirection the symbol would literally be `abi_version_is_MESHIOPLUSPLUS_ABI_VERSION`.
+#define MESHIOPLUSPLUS_PP_CAT_(a, b) a##b
+#define MESHIOPLUSPLUS_PP_CAT(a, b) MESHIOPLUSPLUS_PP_CAT_(a, b)
+
+#define MESHIOPLUSPLUS_PP_STR_(x) #x
+#define MESHIOPLUSPLUS_PP_STR(x) MESHIOPLUSPLUS_PP_STR_(x)
+
+#if defined(__GNUC__) || defined(__clang__)
+/**
+ * @brief `MESHIOPLUSPLUS_LINK_CHECK_REF(Var, Sym)`: a constant-initialized
+ * function pointer `Var` holding `&Sym`, which forces `Sym` to resolve at link
+ * time. Never called, so it costs a relocation rather than a static initializer.
+ *
+ * `[[maybe_unused]]` keeps `-Wunused` quiet. `gnu::used` is **load-bearing, not
+ * decoration** -- do not "tidy" it away. An `inline` variable has vague linkage
+ * and is emitted *lazily*: nothing reads the pointer, so without `used` no
+ * relocation ever reaches the object file and the whole guard is inert. That
+ * was the backend guard's state through v9.1.0; `nm -uC` on any consumer TU
+ * showed no reference at all, and a mismatched consumer got raw mangled
+ * undefined references to whatever it called instead of a message naming the
+ * backend. Dropping `inline`/`const` does not fix it either -- a plain
+ * `static const` initializer is still discarded at `-O2`. `nm -uC` on a
+ * consumer object file must show the reference; CI asserts exactly that.
+ */
+#define MESHIOPLUSPLUS_LINK_CHECK_REF(Var, Sym) \
+    [[maybe_unused, gnu::used]] inline void (*const Var)() = &Sym
+#endif
+// ===== end src/cpp/include/meshioplusplus/detail/link_check.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/detail/mesh_backend_check.hpp =====
+/**
+ * @file detail/mesh_backend_check.hpp
+ * @brief Makes a mesh-backend mismatch across the install boundary a **link**
+ * error instead of silent undefined behaviour.
+ *
+ * `meshioplusplus::Mesh` is a different type per backend (`mesh.hpp`), so a
+ * translation unit compiled against one backend and linked against a library
+ * built with another disagrees about the layout of nearly every argument it
+ * passes. Nothing about that is diagnosable at run time -- it is an ODR
+ * violation that usually manifests as unrelated memory corruption.
+ *
+ * Two guards, in order of who they catch:
+ *
+ *  1. `mesh.hpp` `#error`s when more than one `MESHIOPLUSPLUS_MESH_BACKEND_*`
+ *     macro is defined. That catches a consumer who passes a `-D` on top of the
+ *     one CMake already propagated.
+ *  2. This header catches the harder case: **no** macro defined (so `mesh.hpp`
+ *     silently falls through to its MESHIO default) while the library is
+ *     NATIVE or KRATOS. Each backend's library defines exactly one
+ *     `mesh_backend_is_<backend>()` symbol, and every TU including `mesh.hpp`
+ *     references the one its own macros select. Disagree and the link fails
+ *     naming the backend it expected.
+ *
+ * CMake consumers are already safe by construction -- the backend macro rides
+ * in the exported target's `INTERFACE_COMPILE_DEFINITIONS`, so
+ * `target_link_libraries(... meshioplusplus::core_kratos)` compiles the
+ * consumer's own sources with `MESHIOPLUSPLUS_MESH_BACKEND_KRATOS` whether it
+ * asked to or not. This guard is for everyone else: pkg-config, hand-written
+ * makefiles, and IDE/compile_commands setups that pick up the include path but
+ * not the definitions.
+ *
+ * Cost is one constant-initialized function pointer and one relocation per TU.
+ * Define `MESHIOPLUSPLUS_NO_BACKEND_LINK_CHECK` to opt out.
+ *
+ * @note MSVC + a **shared** meshio++ is a documented gap. The MSVC arm below is
+ *       `#pragma detect_mismatch`, whose `/FAILIFMISMATCH` records live in the
+ *       `.obj` files; they are not reliably carried through a DLL's import
+ *       library, so there the guard degrades to no check at all. Static MSVC
+ *       builds and every GNU/Clang configuration are covered. A run-time probe
+ *       would close it, at the price of a static initializer in every TU --
+ *       exactly what this design exists to avoid.
+ */
+
+// Project includes
+
+#if defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE)
+#define MESHIOPLUSPLUS_ACTIVE_BACKEND native
+#elif defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
+#define MESHIOPLUSPLUS_ACTIVE_BACKEND kratos
+#else
+#define MESHIOPLUSPLUS_ACTIVE_BACKEND meshio
+#endif
+
+/// `mesh_backend_is_<name>`, with @p name expanded first (`detail/link_check.hpp`).
+#define MESHIOPLUSPLUS_BACKEND_SYM(name) MESHIOPLUSPLUS_PP_CAT(mesh_backend_is_, name)
+/// The string form of @p name, for the MSVC arm.
+#define MESHIOPLUSPLUS_BACKEND_STR(name) MESHIOPLUSPLUS_PP_STR(name)
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief Defined once per backend library; referenced by every TU that includes
+ * `mesh.hpp`. Never called -- only its address is taken, so this costs a
+ * relocation rather than a static initializer.
+ */
+MESHIOPLUSPLUS_API void MESHIOPLUSPLUS_BACKEND_SYM(MESHIOPLUSPLUS_ACTIVE_BACKEND)();
+
+#ifndef MESHIOPLUSPLUS_NO_BACKEND_LINK_CHECK
+#if defined(__GNUC__) || defined(__clang__)
+/// Forces the symbol above to resolve (`MESHIOPLUSPLUS_LINK_CHECK_REF`: why
+/// `gnu::used` is load-bearing).
+MESHIOPLUSPLUS_LINK_CHECK_REF(mesh_backend_link_check,
+                              MESHIOPLUSPLUS_BACKEND_SYM(MESHIOPLUSPLUS_ACTIVE_BACKEND));
+#elif defined(_MSC_VER)
+// MSVC has no `used`, so the pointer above cannot be forced into the object.
+// `detect_mismatch` reaches the same failure at the same moment by a different
+// route: it embeds a /FAILIFMISMATCH record in every .obj, and the linker
+// rejects a link whose records disagree -- naming BOTH values, which is
+// strictly more informative than an undefined symbol. It also needs no symbol
+// at all, sidestepping the __declspec(dllimport) function-pointer question.
+// See the DLL caveat in the file comment above.
+#pragma detect_mismatch("meshioplusplus_mesh_backend", \
+                        MESHIOPLUSPLUS_BACKEND_STR(MESHIOPLUSPLUS_ACTIVE_BACKEND))
+#endif
+#endif
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/include/meshioplusplus/detail/mesh_backend_check.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/detail/abi_version_check.hpp =====
+/**
+ * @file detail/abi_version_check.hpp
+ * @brief Makes a C++ ABI-version mismatch across the install boundary a **link**
+ * error instead of silent undefined behaviour.
+ *
+ * The sibling of `detail/mesh_backend_check.hpp`, for the second axis on which a
+ * consumer and the library can silently disagree. That header asks "were these
+ * two compiled with the same *backend*?"; this one asks "were these two compiled
+ * against the same *headers*?".
+ *
+ * The failure it catches is the one the version pin in `doc/cpp_api.md` is the
+ * only other defence against: a consumer whose translation units were compiled
+ * against one meshio++'s headers linking against a different meshio++'s library.
+ * `Mesh`, `ModelPart`, every options struct under `operations/` and much else are
+ * header-defined, so the two then disagree about layout -- an ODR violation that
+ * typically shows up as unrelated memory corruption, never as a diagnosable
+ * error. It happens in practice via a relaxed `find_package` version request, a
+ * distro that rebuilt the library in place, or a pkg-config /
+ * `compile_commands.json` setup that picked up an include path and a `-L` from
+ * different prefixes.
+ *
+ * The mechanism is exactly the backend guard's: the library defines a single
+ * `abi_version_is_<N>()` whose *name encodes* `MESHIOPLUSPLUS_ABI_VERSION`
+ * (`abi_version.hpp`), and every TU that includes `mesh.hpp` references the one
+ * its own headers name. Disagree, and the link fails naming the version the TU
+ * expected.
+ *
+ * ### Deliberately a separate symbol from the backend guard
+ *
+ * Fusing the two into one `meshioplusplus_kratos_v3()` would halve the
+ * relocations and ruin the diagnostic: a consumer with the right backend and
+ * stale headers would get a message about the backend, which is the one thing
+ * that *was* right. Two axes, two symbols, two messages. The honest cost is two
+ * relocations per TU instead of one -- still no static initializer, which is the
+ * property that matters.
+ *
+ * ### What it does NOT catch
+ *
+ * Only the meshio++-vs-meshio++ axis. A consumer built with a different compiler,
+ * standard library, `_GLIBCXX_USE_CXX11_ABI`, or set of `-D`s affecting the
+ * standard library is equally broken and equally undiagnosable here; that is
+ * outside any single library's reach and is why `doc/abi.md` states the
+ * same-toolchain precondition explicitly.
+ *
+ * Cost is one constant-initialized function pointer and one relocation per TU.
+ * Define `MESHIOPLUSPLUS_NO_ABI_VERSION_CHECK` to opt out.
+ *
+ * @note MSVC + a **shared** meshio++ is a documented gap, identically to the
+ *       backend guard and for the identical reason. The MSVC arm below is
+ *       `#pragma detect_mismatch`, whose `/FAILIFMISMATCH` records live in the
+ *       `.obj` files; they are not reliably carried through a DLL's import
+ *       library, so there this guard degrades to no check at all. Static MSVC
+ *       builds and every GNU/Clang configuration are covered. On that
+ *       configuration the `SOVERSION`-derived DLL name and the version pin are
+ *       the remaining defences.
+ */
+
+// Project includes
+
+/// `abi_version_is_<n>`, with @p n expanded first (`detail/link_check.hpp`).
+#define MESHIOPLUSPLUS_ABI_SYM(n) MESHIOPLUSPLUS_PP_CAT(abi_version_is_, n)
+/// The string form of @p n, for the MSVC arm.
+#define MESHIOPLUSPLUS_ABI_STR(n) MESHIOPLUSPLUS_PP_STR(n)
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief Defined once by the library; referenced by every TU that includes
+ * `mesh.hpp`. Never called -- only its address is taken, so this costs a
+ * relocation rather than a static initializer.
+ */
+MESHIOPLUSPLUS_API void MESHIOPLUSPLUS_ABI_SYM(MESHIOPLUSPLUS_ABI_VERSION)();
+
+#ifndef MESHIOPLUSPLUS_NO_ABI_VERSION_CHECK
+#if defined(__GNUC__) || defined(__clang__)
+/// Forces the symbol above to resolve (`MESHIOPLUSPLUS_LINK_CHECK_REF`: why
+/// `gnu::used` is load-bearing).
+MESHIOPLUSPLUS_LINK_CHECK_REF(abi_version_link_check,
+                              MESHIOPLUSPLUS_ABI_SYM(MESHIOPLUSPLUS_ABI_VERSION));
+#elif defined(_MSC_VER)
+// MSVC has no `used`, so the pointer above cannot be forced into the object.
+// detect_mismatch reaches the same failure at the same moment by a different
+// route: a /FAILIFMISMATCH record in every .obj, which the linker rejects when
+// two disagree -- naming BOTH values, which beats an undefined symbol. See the
+// DLL caveat in the file comment above.
+#pragma detect_mismatch("meshioplusplus_abi_version", \
+                        MESHIOPLUSPLUS_ABI_STR(MESHIOPLUSPLUS_ABI_VERSION))
+#endif
+#endif
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/include/meshioplusplus/detail/abi_version_check.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/cell_type.hpp =====
 /**
  * @file cell_type.hpp
@@ -328,289 +788,6 @@ inline int cell_type_dimension(CellType type) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/cell_type.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/backends/kratos_names.hpp =====
-/**
- * @file kratos_names.hpp
- * @brief Kratos Multiphysics entity/geometry name tables mapped to
- * `CellType`, ported from this repo's own MIT `src/python/meshioplusplus/mdpa/_mdpa.py`
- * (`_kratos_elements_to_meshio_type`, `_kratos_conditions_to_meshio_type`,
- * `_kratos_geometries_to_meshio_type`, and the default
- * `_meshio_to_kratos_element/condition_type` pick tables).
- *
- * Used by the `ModelPart` backend (`model_part.hpp`, `kratos_mesh.hpp`) to
- * resolve Kratos entity names on creation and to pick default Kratos names
- * when converting meshio cell blocks into Elements/Conditions, and by the
- * templated bridge (`kratos_bridge.hpp`) to name entities it creates in a
- * real `Kratos::ModelPart`. Backend-independent, header-only.
- */
-
-// System includes
-#include <string>
-#include <unordered_map>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/**
- * @brief Kratos name -> `CellType` lookup covering element names
- * (`Element3D4N`, `SurfaceElement3D3N`, ...), condition names
- * (`SurfaceCondition3D3N`, ...), geometry names (`Tetrahedra3D4`,
- * `Triangle2D3`, ...), and plain meshio cell-type names (`"tetra"`).
- * @param rName The name to resolve.
- * @return The matching `CellType`, or `CellType::Custom` if unknown.
- */
-inline CellType cell_type_from_kratos_name(const std::string& rName) {
-    static const std::unordered_map<std::string, CellType> m = {
-        // Elements (ported from _kratos_elements_to_meshio_type).
-        {"Element2D1N", CellType::Vertex},
-        {"Element2D2N", CellType::Line},
-        {"Element2D3N", CellType::Triangle},
-        {"Element2D6N", CellType::Triangle6},
-        {"Element2D4N", CellType::Quad},
-        {"Element2D8N", CellType::Quad8},
-        {"Element2D9N", CellType::Quad9},
-        {"Element3D1N", CellType::Vertex},
-        {"Element3D2N", CellType::Line},
-        {"Element3D3N", CellType::Triangle},
-        {"Element3D4N", CellType::Tetra},
-        {"Element3D5N", CellType::Pyramid},
-        {"Element3D6N", CellType::Wedge},
-        {"Element3D8N", CellType::Hexahedron},
-        {"Element3D10N", CellType::Tetra10},
-        {"Element3D15N", CellType::Wedge15},
-        {"Element3D20N", CellType::Hexahedron20},
-        {"Element3D27N", CellType::Hexahedron27},
-        {"PointElement2D1N", CellType::Vertex},
-        {"PointElement3D1N", CellType::Vertex},
-        {"LineElement2D2N", CellType::Line},
-        {"LineElement2D3N", CellType::Line3},
-        {"LineElement3D2N", CellType::Line},
-        {"LineElement3D3N", CellType::Line3},
-        {"SurfaceElement3D3N", CellType::Triangle},
-        {"SurfaceElement3D6N", CellType::Triangle6},
-        {"SurfaceElement3D4N", CellType::Quad},
-        {"SurfaceElement3D8N", CellType::Quad8},
-        {"SurfaceElement3D9N", CellType::Quad9},
-        // Conditions (ported from _kratos_conditions_to_meshio_type).
-        {"PointCondition2D1N", CellType::Vertex},
-        {"PointCondition3D1N", CellType::Vertex},
-        {"LineCondition2D2N", CellType::Line},
-        {"LineCondition2D3N", CellType::Line3},
-        {"LineCondition3D2N", CellType::Line},
-        {"LineCondition3D3N", CellType::Line3},
-        {"SurfaceCondition3D3N", CellType::Triangle},
-        {"SurfaceCondition3D6N", CellType::Triangle6},
-        {"SurfaceCondition3D4N", CellType::Quad},
-        {"SurfaceCondition3D8N", CellType::Quad8},
-        {"SurfaceCondition3D9N", CellType::Quad9},
-        {"PrismCondition2D4N", CellType::Quad},
-        {"PrismCondition3D6N", CellType::Wedge},
-        // Load conditions (Kratos' application loads) share the geometry of the
-        // conditions above.
-        {"PointLoadCondition2D1N", CellType::Vertex},
-        {"PointLoadCondition3D1N", CellType::Vertex},
-        {"LineLoadCondition2D2N", CellType::Line},
-        {"LineLoadCondition2D3N", CellType::Line3},
-        {"LineLoadCondition3D2N", CellType::Line},
-        {"LineLoadCondition3D3N", CellType::Line3},
-        {"SurfaceLoadCondition3D3N", CellType::Triangle},
-        {"SurfaceLoadCondition3D6N", CellType::Triangle6},
-        {"SurfaceLoadCondition3D4N", CellType::Quad},
-        {"SurfaceLoadCondition3D8N", CellType::Quad8},
-        {"SurfaceLoadCondition3D9N", CellType::Quad9},
-        // Geometries (ported from _kratos_geometries_to_meshio_type).
-        {"Point2D", CellType::Vertex},
-        {"Point3D", CellType::Vertex},
-        {"Line2D2", CellType::Line},
-        {"Line3D2", CellType::Line},
-        {"Line2D3", CellType::Line3},
-        {"Line3D3", CellType::Line3},
-        {"Triangle2D3", CellType::Triangle},
-        {"Triangle3D3", CellType::Triangle},
-        {"Triangle2D6", CellType::Triangle6},
-        {"Triangle3D6", CellType::Triangle6},
-        {"Quadrilateral2D4", CellType::Quad},
-        {"Quadrilateral3D4", CellType::Quad},
-        {"Quadrilateral2D8", CellType::Quad8},
-        {"Quadrilateral3D8", CellType::Quad8},
-        {"Quadrilateral2D9", CellType::Quad9},
-        {"Quadrilateral3D9", CellType::Quad9},
-        {"Tetrahedra3D4", CellType::Tetra},
-        {"Tetrahedra3D10", CellType::Tetra10},
-        {"Prism3D6", CellType::Wedge},
-        {"Prism3D15", CellType::Wedge15},
-        {"Pyramid3D5", CellType::Pyramid},
-        {"Pyramid3D13", CellType::Pyramid13},
-        {"Hexahedra3D8", CellType::Hexahedron},
-        {"Hexahedra3D20", CellType::Hexahedron20},
-        {"Hexahedra3D27", CellType::Hexahedron27},
-    };
-    auto it = m.find(rName);
-    if (it != m.end())
-        return it->second;
-    return cell_type_from_name(rName);  // plain meshio names; Custom if unknown
-}
-
-/**
- * @brief Resolve a Kratos entity name, allowing an application-specific prefix.
- *
- * Exact lookup first, then the longest suffix that resolves -- which is what
- * makes `SmallDisplacementElement3D4N` (and every other application element
- * name) work through its canonical `Element3D4N` tail. Without the fallback
- * only the handful of names in the tables above resolve, and essentially no
- * real Kratos application or deck restricts itself to those.
- *
- * This is the single owner of that rule: `ModelPart::CreateNewElement` and the
- * MDPA reader both go through it, so they cannot disagree about which names are
- * usable.
- *
- * @param rName the entity name as the application or file spells it.
- * @return the meshio cell type, or `CellType::Custom` if nothing resolves.
- */
-inline CellType cell_type_from_kratos_name_or_suffix(const std::string& rName) {
-    if (rName.empty())
-        return CellType::Custom;
-    CellType t = cell_type_from_kratos_name(rName);
-    if (t != CellType::Custom)
-        return t;
-    for (std::size_t i = 1; i + 1 < rName.size(); ++i) {
-        t = cell_type_from_kratos_name(rName.substr(i));
-        if (t != CellType::Custom)
-            return t;
-    }
-    return CellType::Custom;
-}
-
-/**
- * @brief Default Kratos *element* name for a cell type (ported from
- * `_meshio_to_kratos_element_type`), falling back to the Kratos geometry
- * name, then the meshio name itself for types with no Kratos equivalent.
- * @param type The cell type.
- * @return The Kratos name (resolvable back via `cell_type_from_kratos_name`).
- */
-inline const std::string& kratos_element_name(CellType type) {
-    static const std::unordered_map<CellType, std::string> m = {
-        {CellType::Vertex, "Element3D1N"},
-        {CellType::Line, "Element3D2N"},
-        {CellType::Triangle, "Element3D3N"},
-        {CellType::Tetra, "Element3D4N"},
-        {CellType::Pyramid, "Element3D5N"},
-        {CellType::Wedge, "Element3D6N"},
-        {CellType::Hexahedron, "Element3D8N"},
-        {CellType::Line3, "LineElement3D3N"},
-        {CellType::Triangle6, "Element2D6N"},
-        {CellType::Quad, "Element2D4N"},
-        {CellType::Quad8, "Element2D8N"},
-        {CellType::Quad9, "Element2D9N"},
-        {CellType::Tetra10, "Element3D10N"},
-        {CellType::Hexahedron20, "Element3D20N"},
-        {CellType::Hexahedron27, "Element3D27N"},
-        // No Element* default in Kratos conventions -> geometry names.
-        {CellType::Wedge15, "Prism3D15"},
-        {CellType::Pyramid13, "Pyramid3D13"},
-    };
-    auto it = m.find(type);
-    if (it != m.end())
-        return it->second;
-    return cell_type_name(type);  // meshio name; ResolveEntityType understands it
-}
-
-/**
- * @brief Default Kratos *condition* name for a cell type (ported from
- * `_meshio_to_kratos_condition_type`), with the same fallbacks as
- * `kratos_element_name`.
- * @param type The cell type.
- * @return The Kratos name (resolvable back via `cell_type_from_kratos_name`).
- */
-inline const std::string& kratos_condition_name(CellType type) {
-    static const std::unordered_map<CellType, std::string> m = {
-        {CellType::Vertex, "PointCondition3D1N"},      {CellType::Line, "LineCondition3D2N"},
-        {CellType::Line3, "LineCondition3D3N"},        {CellType::Triangle, "SurfaceCondition3D3N"},
-        {CellType::Triangle6, "SurfaceCondition3D6N"}, {CellType::Quad, "SurfaceCondition3D4N"},
-        {CellType::Quad8, "SurfaceCondition3D8N"},     {CellType::Quad9, "SurfaceCondition3D9N"},
-        {CellType::Wedge, "PrismCondition3D6N"},
-    };
-    auto it = m.find(type);
-    if (it != m.end())
-        return it->second;
-    return kratos_element_name(type);  // geometry/meshio-name fallback chain
-}
-
-/**
- * @brief Default Kratos *geometry* name for a cell type (the Python
- * reference's `_meshio_to_kratos_geometry_type`, whose inversion keeps the
- * 3-D spelling), falling back to the meshio name for types with none.
- * @param type The cell type.
- * @return The Kratos geometry name (resolvable back via `cell_type_from_kratos_name`).
- */
-inline const std::string& kratos_geometry_name(CellType type) {
-    static const std::unordered_map<CellType, std::string> m = {
-        {CellType::Vertex, "Point3D"},
-        {CellType::Line, "Line3D2"},
-        {CellType::Line3, "Line3D3"},
-        {CellType::Triangle, "Triangle3D3"},
-        {CellType::Triangle6, "Triangle3D6"},
-        {CellType::Quad, "Quadrilateral3D4"},
-        {CellType::Quad8, "Quadrilateral3D8"},
-        {CellType::Quad9, "Quadrilateral3D9"},
-        {CellType::Tetra, "Tetrahedra3D4"},
-        {CellType::Tetra10, "Tetrahedra3D10"},
-        {CellType::Pyramid, "Pyramid3D5"},
-        {CellType::Pyramid13, "Pyramid3D13"},
-        {CellType::Wedge, "Prism3D6"},
-        {CellType::Wedge15, "Prism3D15"},
-        {CellType::Hexahedron, "Hexahedra3D8"},
-        {CellType::Hexahedron20, "Hexahedra3D20"},
-        {CellType::Hexahedron27, "Hexahedra3D27"},
-    };
-    auto it = m.find(type);
-    if (it != m.end())
-        return it->second;
-    return cell_type_name(type);
-}
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/backends/kratos_names.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/export.hpp =====
-/**
- * @file export.hpp
- * @brief `MESHIOPLUSPLUS_API`, the visibility/import-export attribute for the
- * installable C++ library.
- *
- * The C++ core targets (`meshioplusplus::core`, `meshioplusplus::core_meshio`,
- * `::core_native`, `::core_kratos`) are built with `CXX_VISIBILITY_PRESET hidden`
- * and `VISIBILITY_INLINES_HIDDEN ON`, so nothing is exported unless it says so.
- * Every entity **declared in a header and defined out of line** in
- * `src/cpp/src/` therefore needs this attribute; templates, `inline`
- * functions and anything else the consumer's own translation unit compiles do
- * not (and must not) carry it.
- *
- * A missing annotation is a *link* error for a consumer of a shared build
- * ("undefined symbol" / "unresolved external symbol"), never a silent runtime
- * fault -- which is what makes the annotation set verifiable rather than merely
- * asserted. Static builds resolve everything inside the archive and are
- * unaffected either way.
- *
- * The macro mirrors `MIO_API` in the C header (`bindings/c/include/`):
- * `MESHIOPLUSPLUS_CORE_SHARED` marks "this library is/was built shared" and is
- * attached INTERFACE by CMake so consumers inherit it, while
- * `MESHIOPLUSPLUS_CORE_BUILDING` is PRIVATE to the library's own compilation and
- * is what flips dllexport to dllimport on Windows.
- */
-
-#if defined(_WIN32) && defined(MESHIOPLUSPLUS_CORE_SHARED)
-#ifdef MESHIOPLUSPLUS_CORE_BUILDING
-#define MESHIOPLUSPLUS_API __declspec(dllexport)
-#else
-#define MESHIOPLUSPLUS_API __declspec(dllimport)
-#endif
-#elif defined(__GNUC__)
-#define MESHIOPLUSPLUS_API __attribute__((visibility("default")))
-#else
-#define MESHIOPLUSPLUS_API
-#endif
-// ===== end src/cpp/include/meshioplusplus/export.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/ndarray.hpp =====
 /**
  * @file ndarray.hpp
@@ -1203,6 +1380,372 @@ using NamedArrayLists = NamedItems<std::vector<NDArray>>;
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/detail/named_arrays.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/detail/ragged_csr.hpp =====
+/**
+ * @file detail/ragged_csr.hpp
+ * @brief The CSR form every mesh backend stores ragged (polygon, polyhedron)
+ * cell blocks in, and the conversions and checks the backends share.
+ *
+ * A polygon block is `(flat, rowOffsets)`: row `i`'s node ids are
+ * `flat[rowOffsets[i] .. rowOffsets[i+1])`. A polyhedron block adds
+ * `faceOffsets`: cell `c`'s faces are rows `faceOffsets[c] ..
+ * faceOffsets[c+1])`. Readers that build these arrays directly hand them to
+ * `AddPolygonBlock`/`AddPolyhedronBlock` with no per-cell allocation; the
+ * nested-vector overloads convert through `csr_from_rows`/`csr_from_cells`.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace meshioplusplus {
+namespace detail {
+
+/**
+ * @brief Check that @p rOffsets describes a buffer of @p NumValues values:
+ * it starts at 0, never decreases and ends at @p NumValues.
+ * @throws std::invalid_argument naming @p pWhat otherwise.
+ */
+inline void check_csr(std::size_t NumValues, const std::vector<std::int64_t>& rOffsets,
+                      const char* pWhat) {
+    const auto fail = [&](const std::string& rWhy) {
+        throw std::invalid_argument(std::string("meshio++: ragged block: ") + pWhat + " offsets " +
+                                    rWhy);
+    };
+    if (rOffsets.empty() || rOffsets.front() != 0)
+        fail("must start at 0");
+    for (std::size_t i = 1; i < rOffsets.size(); ++i)
+        if (rOffsets[i] < rOffsets[i - 1])
+            fail("must not decrease");
+    if (static_cast<std::uint64_t>(rOffsets.back()) != NumValues)
+        fail("must end at the " + std::to_string(NumValues) + " values they index, not at " +
+             std::to_string(rOffsets.back()));
+}
+
+/// Flatten polygon rows into `(rFlat, rRowOffsets)`.
+inline void csr_from_rows(const std::vector<std::vector<std::int64_t>>& rRows,
+                          std::vector<std::int64_t>& rFlat,
+                          std::vector<std::int64_t>& rRowOffsets) {
+    std::size_t total = 0;
+    for (const auto& r_row : rRows)
+        total += r_row.size();
+    rFlat.clear();
+    rFlat.reserve(total);
+    rRowOffsets.assign(1, 0);
+    rRowOffsets.reserve(rRows.size() + 1);
+    for (const auto& r_row : rRows) {
+        rFlat.insert(rFlat.end(), r_row.begin(), r_row.end());
+        rRowOffsets.push_back(static_cast<std::int64_t>(rFlat.size()));
+    }
+}
+
+/// Flatten polyhedron cells (lists of faces) into `(rFlat, rRowOffsets, rFaceOffsets)`.
+inline void csr_from_cells(const std::vector<std::vector<std::vector<std::int64_t>>>& rCells,
+                           std::vector<std::int64_t>& rFlat, std::vector<std::int64_t>& rRowOffsets,
+                           std::vector<std::int64_t>& rFaceOffsets) {
+    std::size_t nfaces = 0, total = 0;
+    for (const auto& r_cell : rCells) {
+        nfaces += r_cell.size();
+        for (const auto& r_face : r_cell)
+            total += r_face.size();
+    }
+    rFlat.clear();
+    rFlat.reserve(total);
+    rRowOffsets.assign(1, 0);
+    rRowOffsets.reserve(nfaces + 1);
+    rFaceOffsets.assign(1, 0);
+    rFaceOffsets.reserve(rCells.size() + 1);
+    for (const auto& r_cell : rCells) {
+        for (const auto& r_face : r_cell) {
+            rFlat.insert(rFlat.end(), r_face.begin(), r_face.end());
+            rRowOffsets.push_back(static_cast<std::int64_t>(rFlat.size()));
+        }
+        rFaceOffsets.push_back(static_cast<std::int64_t>(rRowOffsets.size() - 1));
+    }
+}
+
+/**
+ * @brief Append a verbatim copy of the ragged block viewed by @p rCells (a mesh
+ * backend's `CellView`) to @p rOut: CSR to CSR, with no per-cell vector.
+ */
+template <class CellViewT, class MeshT>
+void append_ragged_copy(const CellViewT& rCells, MeshT& rOut) {
+    const std::size_t nc = rCells.NumCells();
+    std::vector<std::int64_t> flat, rows{0};
+    if (rCells.IsPolyhedron()) {
+        std::vector<std::int64_t> faces{0};
+        faces.reserve(nc + 1);
+        for (std::size_t c = 0; c < nc; ++c) {
+            for (std::size_t f = 0; f < rCells.NumFaces(c); ++f) {
+                const auto face = rCells.Face(c, f);
+                flat.insert(flat.end(), face.first, face.first + face.second);
+                rows.push_back(static_cast<std::int64_t>(flat.size()));
+            }
+            faces.push_back(static_cast<std::int64_t>(rows.size() - 1));
+        }
+        rOut.AddPolyhedronBlock(std::string(rCells.Type()), std::move(flat), std::move(rows),
+                                std::move(faces));
+        return;
+    }
+    rows.reserve(nc + 1);
+    for (std::size_t c = 0; c < nc; ++c) {
+        flat.insert(flat.end(), rCells.Row(c), rCells.Row(c) + rCells.RowSize(c));
+        rows.push_back(static_cast<std::int64_t>(flat.size()));
+    }
+    rOut.AddPolygonBlock(std::string(rCells.Type()), std::move(flat), std::move(rows));
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/detail/ragged_csr.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/detail/value_io.hpp =====
+/**
+ * @file value_io.hpp
+ * @brief Shared helpers to read scalar values out of an `NDArray` regardless
+ * of its runtime dtype, used mainly by the ASCII format writers.
+ *
+ * ASCII writers need a single numeric value at a time (to format as text)
+ * without caring whether the underlying `NDArray` holds `float`, `double`,
+ * or any integer width — `read_double`/`read_int` do that dispatch once per
+ * call. For hot loops where the same dispatch would otherwise happen inside
+ * every iteration, `dispatch_dtype` hoists the `switch` on `DType` *outside*
+ * the loop: it instantiates a caller-supplied templated lambda once per
+ * concrete C++ type and lets the loop body run with a statically-typed
+ * pointer, avoiding a per-element branch.
+ */
+
+// System includes
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/**
+ * @brief Whether a dtype is one of the two floating-point kinds.
+ * @param dt The dtype to test.
+ * @return `true` for `Float32`/`Float64`, `false` for any integer dtype.
+ */
+inline bool is_float_dtype(DType dt) {
+    return dt == DType::Float32 || dt == DType::Float64;
+}
+
+/**
+ * @brief Reads element `i` of `a` as a `double`, regardless of `a`'s dtype.
+ *
+ * Dispatches on `a.dtype()` and `static_cast`s the underlying element
+ * (narrowing for large 64-bit integers is possible but consistent with how
+ * this codebase already treats "read as double" for display/ASCII purposes).
+ * @param a Source array.
+ * @param i Flat (linear) element index into `a`'s buffer.
+ * @return `a`'s `i`-th element converted to `double`.
+ */
+inline double read_double(const NDArray& rA, std::size_t i) {
+    switch (rA.Dtype()) {
+        case DType::Float32:
+            return static_cast<double>(rA.As<float>()[i]);
+        case DType::Float64:
+            return rA.As<double>()[i];
+        case DType::Int8:
+            return static_cast<double>(rA.As<std::int8_t>()[i]);
+        case DType::Int16:
+            return static_cast<double>(rA.As<std::int16_t>()[i]);
+        case DType::Int32:
+            return static_cast<double>(rA.As<std::int32_t>()[i]);
+        case DType::Int64:
+            return static_cast<double>(rA.As<std::int64_t>()[i]);
+        case DType::UInt8:
+            return static_cast<double>(rA.As<std::uint8_t>()[i]);
+        case DType::UInt16:
+            return static_cast<double>(rA.As<std::uint16_t>()[i]);
+        case DType::UInt32:
+            return static_cast<double>(rA.As<std::uint32_t>()[i]);
+        case DType::UInt64:
+            return static_cast<double>(rA.As<std::uint64_t>()[i]);
+    }
+    return 0.0;
+}
+
+/**
+ * @brief Reads element `i` of `a` as an `int64_t`, regardless of `a`'s dtype.
+ *
+ * For any integer dtype this is a plain widening/narrowing cast; for a
+ * floating-point dtype it falls back to `read_double` and truncates toward
+ * zero via the `static_cast<int64_t>`.
+ * @param a Source array.
+ * @param i Flat (linear) element index into `a`'s buffer.
+ * @return `a`'s `i`-th element converted to `int64_t`.
+ */
+inline std::int64_t read_int(const NDArray& rA, std::size_t i) {
+    switch (rA.Dtype()) {
+        case DType::Int8:
+            return rA.As<std::int8_t>()[i];
+        case DType::Int16:
+            return rA.As<std::int16_t>()[i];
+        case DType::Int32:
+            return rA.As<std::int32_t>()[i];
+        case DType::Int64:
+            return rA.As<std::int64_t>()[i];
+        case DType::UInt8:
+            return rA.As<std::uint8_t>()[i];
+        case DType::UInt16:
+            return rA.As<std::uint16_t>()[i];
+        case DType::UInt32:
+            return rA.As<std::uint32_t>()[i];
+        case DType::UInt64:
+            return static_cast<std::int64_t>(rA.As<std::uint64_t>()[i]);
+        default: {
+            // A float read as an integer: NaN and values outside int64 have
+            // no conversion (the cast would be undefined), so they read as 0
+            // and saturate, respectively.
+            const double d = read_double(rA, i);
+            // NaN as `d == d` failing, not std::isnan: GCC then stops inlining
+            // read_int into the hot gathers (split +8% instructions, measured).
+            if (!(d == d))  // NOSONAR(cpp:S1764): the NaN test, see above
+                return 0;
+            if (d >= 9223372036854775807.0)
+                return std::numeric_limits<std::int64_t>::max();
+            if (d < -9223372036854775808.0)
+                return std::numeric_limits<std::int64_t>::min();
+            return static_cast<std::int64_t>(d);
+        }
+    }
+}
+
+/**
+ * @brief Number of rows (first-dimension extent) of `a`.
+ * @param a Array to query.
+ * @return `a.shape()[0]`, or 0 if `a` has no shape.
+ */
+inline std::size_t rows(const NDArray& rA) {
+    return rA.Shape().empty() ? 0 : rA.Shape()[0];
+}
+
+/**
+ * @brief Number of columns (second-dimension extent) of `a`, treating a
+ * 1-D (or shapeless) array as having exactly one column.
+ * @param a Array to query.
+ * @return `a.shape()[1]` if `a` has at least 2 dimensions, else 1.
+ */
+inline std::size_t cols(const NDArray& rA) {
+    return rA.Shape().size() >= 2 ? rA.Shape()[1] : 1;
+}
+
+/**
+ * @brief Hoists a per-element `DType` switch out of a hot loop.
+ *
+ * Invokes the C++20 templated lambda `f.template operator()<T>()` with `T`
+ * bound to the concrete C++ scalar type corresponding to `dt`, so the caller
+ * writes the loop body once, generically, and gets a statically-typed
+ * pointer (`a.as<T>()`) inside — the `switch` on `dt` happens exactly once,
+ * not once per element:
+ * @code
+ * detail::dispatch_dtype(a.dtype(), [&]<class T>() {
+ *     const T* src = a.as<T>();
+ *     // ... plain, typed loop over src ...
+ * });
+ * @endcode
+ *
+ * @tparam F A callable with a templated `operator()<T>()` (a C++20 generic
+ *           lambda with an explicit template parameter).
+ * @param dt Runtime dtype selecting which instantiation of `f` to invoke.
+ * @param f The generic callable to instantiate and invoke.
+ * @return Whatever `f.template operator()<T>()` returns (perfectly forwarded
+ *         via `decltype(auto)`).
+ */
+template <class F>
+decltype(auto) dispatch_dtype(DType dt, F&& f) {
+    switch (dt) {
+        case DType::Float32:
+            return f.template operator()<float>();
+        case DType::Float64:
+            return f.template operator()<double>();
+        case DType::Int8:
+            return f.template operator()<std::int8_t>();
+        case DType::Int16:
+            return f.template operator()<std::int16_t>();
+        case DType::Int32:
+            return f.template operator()<std::int32_t>();
+        case DType::Int64:
+            return f.template operator()<std::int64_t>();
+        case DType::UInt8:
+            return f.template operator()<std::uint8_t>();
+        case DType::UInt16:
+            return f.template operator()<std::uint16_t>();
+        case DType::UInt32:
+            return f.template operator()<std::uint32_t>();
+        case DType::UInt64:
+            return f.template operator()<std::uint64_t>();
+    }
+    return f.template operator()<double>();  // unreachable
+}
+
+/**
+ * @brief Writes `v` into element `i` of `rA`, regardless of `rA`'s dtype.
+ *
+ * The inverse of `read_double`, used by the data operations to store a value
+ * computed in `double` back into an array of the caller's chosen dtype. For an
+ * integer destination the value is rounded to nearest rather than truncated,
+ * and saturated into the destination's representable range, so a conditioning
+ * or averaging result never wraps around silently. A non-finite value stored
+ * into an integer destination becomes 0.
+ * @param rA Destination array.
+ * @param i Flat (linear) element index into `rA`'s buffer.
+ * @param v The value to store.
+ */
+inline void write_double(NDArray& rA, std::size_t i, double v) {
+    dispatch_dtype(rA.Dtype(), [&]<class T>() {
+        if constexpr (std::is_floating_point_v<T>) {
+            rA.As<T>()[i] = static_cast<T>(v);
+        } else {
+            if (!std::isfinite(v)) {
+                rA.As<T>()[i] = static_cast<T>(0);
+                return;
+            }
+            // Compare in long double so the bounds themselves survive the
+            // round-trip for the 64-bit destination types.
+            const long double r = std::round(static_cast<long double>(v));
+            const long double lo = static_cast<long double>(std::numeric_limits<T>::min());
+            const long double hi = static_cast<long double>(std::numeric_limits<T>::max());
+            rA.As<T>()[i] = static_cast<T>(r < lo ? lo : (r > hi ? hi : r));
+        }
+    });
+}
+
+/**
+ * @brief Writes the integer `v` into element `i` of `rA`, regardless of dtype.
+ *
+ * Saturates into the destination's range for an integer destination; a
+ * floating-point destination gets a plain cast.
+ * @param rA Destination array.
+ * @param i Flat (linear) element index into `rA`'s buffer.
+ * @param v The value to store.
+ */
+inline void write_int(NDArray& rA, std::size_t i, std::int64_t v) {
+    dispatch_dtype(rA.Dtype(), [&]<class T>() {
+        if constexpr (std::is_floating_point_v<T>) {
+            rA.As<T>()[i] = static_cast<T>(v);
+        } else {
+            const long double r = static_cast<long double>(v);
+            const long double lo = static_cast<long double>(std::numeric_limits<T>::min());
+            const long double hi = static_cast<long double>(std::numeric_limits<T>::max());
+            rA.As<T>()[i] = static_cast<T>(r < lo ? lo : (r > hi ? hi : r));
+        }
+    });
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/detail/value_io.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/properties.hpp =====
 /**
  * @file properties.hpp
@@ -1347,6 +1890,957 @@ private:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/properties.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/region.hpp =====
+/**
+ * @file region.hpp
+ * @brief `Region`: the unified, first-class model of a *named group of mesh
+ * entities* — the thing gmsh calls a physical group, Exodus a block / node set
+ * / side set, Abaqus an `*NSET` / `*ELSET` / `*SURFACE`, MED a family or group,
+ * UNV a group, Ansys a component, OpenFOAM a boundary patch and Kratos a
+ * SubModelPart.
+ *
+ * Before this type existed, named groups lived only on the Python `Mesh` as
+ * `point_sets` / `cell_sets`, never crossed the pybind11 boundary, and were
+ * therefore invisible to the C API, Fortran, WebAssembly and the native CLI.
+ * Each set-capable format smuggled them through its own side-channel struct.
+ * `Region` replaces all of that with one representation every mesh backend
+ * carries and every binding surface can see.
+ *
+ * ## The three kinds
+ *
+ *  - `RegionKind::Point` — entries are **point indices**.
+ *  - `RegionKind::Cell`  — entries are **global cell indices**, numbered
+ *    *block-major*: block 0's cells first, then block 1's, and so on. This is
+ *    the same numbering `partition_labels` uses for its flat buffer;
+ *    `detail/cell_index.hpp` is the single owner of the conversion to and from
+ *    `(block, row)` so nothing re-derives it.
+ *  - `RegionKind::Side`  — entries are `(global cell index, local facet index)`
+ *    **pairs**, stored as an `(n, 2)` array. Facets are numbered exactly as
+ *    `detail/cell_faces.hpp` numbers the faces of a 3-D cell and
+ *    `detail/cell_edges.hpp` the edges of a 2-D one. This kind has no
+ *    equivalent in the legacy `point_sets`/`cell_sets` model at all.
+ *
+ * ## `mDim` and `mTag`
+ *
+ * `mDim` is the topological dimension the group was declared for, or `-1` when
+ * the format does not say. Gmsh needs it: a physical group is per-dimension,
+ * and two groups of different dimensions may share a name. `mTag` is the
+ * format-native integer id (gmsh physical tag, MED family id, Exodus set id),
+ * or `-1` when there is none. Both are carried through conversion so a
+ * round-trip back to the originating format can restore them.
+ *
+ * ## Canonical entry ordering
+ *
+ * `Region::Canonicalize()` sorts entries ascending and removes duplicates
+ * (lexicographically on the pair, for `Side`). Every mesh backend calls it from
+ * `AddRegion`, so two regions built by different code paths — or by different
+ * backends, or by different thread counts — compare exactly equal whenever they
+ * describe the same group. That is what makes the cross-format round-trip
+ * matrix an equality assertion rather than a set-comparison heuristic.
+ *
+ * Entries are held in an `NDArray` rather than a `std::vector<std::int64_t>` so
+ * that the read path can hand the buffer to numpy through the existing capsule
+ * adoption in `numpy_from_ndarray` without copying. The write path copies once,
+ * because canonicalization must sort in place and the incoming buffer may be a
+ * view over Python-owned memory.
+ */
+
+// System includes
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief What kind of entity a `Region` groups.
+ *
+ * The enumerator values are part of the C ABI (`mio_region_kind`) and of the
+ * WebAssembly / Python string vocabulary; `c_api.cpp` static_asserts them.
+ */
+enum class RegionKind {
+    Point = 0,  ///< entries are point indices
+    Cell = 1,   ///< entries are global (block-major) cell indices
+    Side = 2,   ///< entries are (global cell index, local facet index) pairs
+};
+
+/**
+ * @brief The lower-case spelling of a `RegionKind`, as used by the CLIs, the
+ * WebAssembly bindings and the Python API.
+ * @param Kind The kind to name.
+ * @return `"point"`, `"cell"` or `"side"`.
+ */
+MESHIOPLUSPLUS_API const char* region_kind_name(RegionKind Kind);
+
+/**
+ * @brief Parse a `RegionKind` from its lower-case spelling.
+ * @param rName One of `"point"`, `"cell"`, `"side"`.
+ * @return The matching enumerator.
+ * @throws std::invalid_argument naming the accepted values.
+ */
+MESHIOPLUSPLUS_API RegionKind region_kind_from_name(const std::string& rName);
+
+/**
+ * @brief A named group of points, cells or cell facets.
+ *
+ * See the file-level documentation for the entry conventions of each kind and
+ * for why entries are canonicalized. Construct one directly and hand it to
+ * `Mesh::AddRegion`, which canonicalizes and stores it.
+ */
+struct Region {
+    /// The group's name, as the originating format spelled it.
+    std::string mName;
+    /// Which kind of entity the entries index.
+    RegionKind mKind = RegionKind::Point;
+    /// Topological dimension the group was declared for, or -1 if unspecified.
+    int mDim = -1;
+    /// Format-native integer id (gmsh physical tag, MED family id, ...), or -1.
+    std::int64_t mTag = -1;
+    /// Int64 entries: shape `(n,)` for Point/Cell, `(n, 2)` for Side.
+    NDArray mEntries;
+
+    Region() = default;
+    Region(std::string name, RegionKind kind, NDArray entries)
+        : mName(std::move(name)), mKind(kind), mEntries(std::move(entries)) {}
+    Region(std::string name, RegionKind kind, int dim, std::int64_t tag, NDArray entries)
+        : mName(std::move(name)), mKind(kind), mDim(dim), mTag(tag), mEntries(std::move(entries)) {}
+
+    /// Number of grouped entities (rows of `mEntries`).
+    std::size_t NumEntries() const {
+        const std::size_t stride = Stride();
+        return stride == 0 ? 0 : mEntries.Size() / stride;
+    }
+
+    /// Values per entry: 2 for `Side` (cell, facet), 1 otherwise.
+    std::size_t Stride() const { return mKind == RegionKind::Side ? 2u : 1u; }
+
+    /// Read-only view of the canonical Int64 entry buffer (may be null if empty).
+    const std::int64_t* Entries() const {
+        return mEntries.Size() ? mEntries.As<std::int64_t>() : nullptr;
+    }
+
+    /**
+     * @brief Sort ascending, remove duplicates and normalize dtype/shape.
+     *
+     * Converts `mEntries` to owned Int64 storage of shape `(n,)` (Point/Cell)
+     * or `(n, 2)` (Side), sorts it (lexicographically on the pair for `Side`)
+     * and drops duplicate entries. Idempotent. Called by every backend's
+     * `AddRegion`, so stored regions are always canonical.
+     */
+    MESHIOPLUSPLUS_API void Canonicalize();
+
+    /**
+     * @brief The identity of a region: two regions with the same key describe
+     * the same group and replace one another in `AddRegion`.
+     * @return `(kind, name, dim, tag)`, which is also the storage sort order.
+     */
+    std::tuple<int, const std::string&, int, std::int64_t> Key() const {
+        return {static_cast<int>(mKind), mName, mDim, mTag};
+    }
+};
+
+/**
+ * @brief Whether two regions describe exactly the same group.
+ *
+ * Compares the key *and* the entries elementwise. Because stored regions are
+ * canonical, this is a true set equality and not an ordering-sensitive one.
+ * @param rA First region.
+ * @param rB Second region.
+ * @return `true` when name, kind, dim, tag and every entry match.
+ */
+MESHIOPLUSPLUS_API bool regions_equal(const Region& rA, const Region& rB);
+
+/**
+ * @brief Strict-weak ordering on `Region::Key()`, used to keep a mesh's region
+ * list deterministically sorted across backends.
+ * @param rA First region.
+ * @param rB Second region.
+ * @return `true` when `rA` sorts before `rB`.
+ */
+inline bool region_key_less(const Region& rA, const Region& rB) {
+    return rA.Key() < rB.Key();
+}
+
+namespace detail {
+
+/**
+ * @brief The shared region-list storage every mesh backend delegates to.
+ *
+ * Kept here rather than duplicated in `meshio_mesh.hpp` / `native_mesh.hpp` /
+ * `kratos_mesh.hpp` so the three backends cannot drift on the canonicalization
+ * and ordering rules that the cross-backend determinism guarantee rests on.
+ */
+class RegionList {
+public:
+    /**
+     * @brief Insert a region, or replace the one with the same
+     * `(kind, name, dim, tag)` key.
+     * @param region The region to store; canonicalized on the way in.
+     */
+    void Add(Region region) {
+        region.Canonicalize();
+        auto it = std::lower_bound(mRegions.begin(), mRegions.end(), region, region_key_less);
+        if (it != mRegions.end() && it->Key() == region.Key())
+            *it = std::move(region);
+        else
+            mRegions.insert(it, std::move(region));
+    }
+
+    /** @brief Number of stored regions. */
+    std::size_t Size() const { return mRegions.size(); }
+    /** @brief Region @p i in `(kind, name, dim, tag)` order. */
+    const Region& At(std::size_t i) const { return mRegions[i]; }
+    /** @brief The whole list, for backends that need to forward it wholesale. */
+    const std::vector<Region>& All() const { return mRegions; }
+    /** @brief Drop every stored region. */
+    void Clear() { mRegions.clear(); }
+    /**
+     * @brief Drop region @p i (an index into the sorted order `At` uses); the
+     * rest keep their relative order. Out-of-range indices are ignored.
+     */
+    void Remove(std::size_t i) {
+        if (i < mRegions.size())
+            mRegions.erase(mRegions.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+
+    /**
+     * @brief Sorted, de-duplicated region names.
+     *
+     * Matches the sorted-names guarantee `PointDataNames()` and friends make:
+     * a name shared by several kinds or dimensions is reported once.
+     */
+    std::vector<std::string> Names() const {
+        std::vector<std::string> out;
+        out.reserve(mRegions.size());
+        for (const auto& r_region : mRegions)
+            out.push_back(r_region.mName);
+        std::sort(out.begin(), out.end());
+        out.erase(std::unique(out.begin(), out.end()), out.end());
+        return out;
+    }
+
+    /** @brief Whether any region carries this name, regardless of kind. */
+    bool Has(const std::string& rName) const {
+        for (const auto& r_region : mRegions)
+            if (r_region.mName == rName)
+                return true;
+        return false;
+    }
+
+    /** @brief Whether a region of this name *and* kind exists. */
+    bool Has(const std::string& rName, RegionKind kind) const { return Find(rName, kind) != npos; }
+
+    /**
+     * @brief Index of the first region with this name and kind.
+     * @param rName The region name to look for.
+     * @param kind The kind to look for.
+     * @return The index, or `npos` when absent.
+     */
+    std::size_t Find(const std::string& rName, RegionKind kind) const {
+        for (std::size_t i = 0; i < mRegions.size(); ++i)
+            if (mRegions[i].mKind == kind && mRegions[i].mName == rName)
+                return i;
+        return npos;
+    }
+
+    /// Sentinel returned by `Find` when no region matches.
+    static constexpr std::size_t npos = static_cast<std::size_t>(-1);
+
+private:
+    std::vector<Region> mRegions;  // kept sorted by Region::Key()
+};
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/region.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/backends/native_mesh.hpp =====
+/**
+ * @file native_mesh.hpp
+ * @brief The NATIVE mesh backend: `meshioplusplus::NativeMesh`, a canonical
+ * statically-typed in-memory mesh built for downstream C++ consumers.
+ *
+ * Selected by `MESHIOPLUSPLUS_MESH_BACKEND=NATIVE` (see `mesh.hpp`); the
+ * WebAssembly build uses it. Where the MESHIO backend stores every array
+ * with whatever dtype the file supplied (so the Python boundary can be
+ * zero-copy), NATIVE canonicalizes at ingest — points are always contiguous
+ * `double`, connectivity always `std::int64_t`, data arrays Float64/Int64
+ * (never int -> float, so integer tag conventions survive) — and identifies
+ * cell types by the `CellType` enum instead of a string. An owning array
+ * that is already canonical is *moved* in, not copied, and format readers
+ * produce canonical dtypes almost everywhere, so ingest is near-free.
+ *
+ * Ragged (polygon/polyhedron) blocks are stored CSR-style — one flat node
+ * buffer plus offset arrays — rather than nested vectors: one allocation
+ * per level, cache-friendly iteration, and the natural shape a FEM/graphics
+ * consumer wants. On top of the uniform format-facing API (`mesh_api.hpp`)
+ * it adds a fast-consumer surface: `PointsData()`, `ConnSpan()`,
+ * `BlockType()`, and a lazily-built whole-mesh CSR (`GlobalConnectivity()`).
+ */
+
+// System includes
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+// `<span>` is only needed for the ConnSpan() convenience accessor below.
+// Define MESHIOPLUSPLUS_NO_STD_SPAN to omit it entirely: Boost's uBLAS
+// (boost/numeric/ublas/vector_sparse.hpp and matrix_sparse.hpp) temporarily
+// redefines MSVC's _ITERATOR_DEBUG_LEVEL via a macro literally named
+// _BACKUP_ITERATOR_DEBUG_LEVEL - the exact same internal macro name MSVC's
+// own <span> uses for the same purpose (see
+// https://github.com/boostorg/ublas/issues/77). Any MSVC translation unit
+// that includes both ends up with "error C2065:
+// '_BACKUP_ITERATOR_DEBUG_LEVEL': undeclared identifier" inside <span>
+// itself. Consumers that also use Boost uBLAS (e.g. Kratos) should define
+// this macro rather than fight the collision.
+#ifndef MESHIOPLUSPLUS_NO_STD_SPAN
+#include <span>
+#endif
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace detail {
+
+/**
+ * @brief Canonicalize an array *within kind*: float dtypes -> Float64,
+ * integer dtypes -> Int64.
+ *
+ * Already-canonical owning arrays are moved through untouched (the fast
+ * path); views are copied into owned canonical storage so the mesh always
+ * owns its memory.
+ * @param a The array to canonicalize (consumed).
+ * @return An owning canonical array.
+ */
+inline NDArray canonicalize_array(NDArray a) {
+    const DType target = is_float_dtype(a.Dtype()) ? DType::Float64 : DType::Int64;
+    if (a.Dtype() == target) {
+        a.MakeOwned();  // no-op when already owning
+        return a;
+    }
+    NDArray out = NDArray::Uninit(target, a.Shape());
+    const std::size_t n = a.Size();
+    dispatch_dtype(a.Dtype(), [&]<class T>() {
+        const T* src = a.As<T>();
+        if (target == DType::Float64) {
+            double* dst = out.As<double>();
+            for (std::size_t i = 0; i < n; ++i)
+                dst[i] = static_cast<double>(src[i]);
+        } else {
+            std::int64_t* dst = out.As<std::int64_t>();
+            for (std::size_t i = 0; i < n; ++i)
+                dst[i] = static_cast<std::int64_t>(src[i]);
+        }
+    });
+    return out;
+}
+
+/** @brief Canonicalize to Float64 regardless of kind (for point arrays). */
+inline NDArray canonicalize_float64(NDArray a) {
+    if (a.Dtype() == DType::Float64) {
+        a.MakeOwned();
+        return a;
+    }
+    NDArray out = NDArray::Uninit(DType::Float64, a.Shape());
+    const std::size_t n = a.Size();
+    dispatch_dtype(a.Dtype(), [&]<class T>() {
+        const T* src = a.As<T>();
+        double* dst = out.As<double>();
+        for (std::size_t i = 0; i < n; ++i)
+            dst[i] = static_cast<double>(src[i]);
+    });
+    return out;
+}
+
+/** @brief Canonicalize to Int64 regardless of kind (for connectivity). */
+inline NDArray canonicalize_int64(NDArray a) {
+    if (a.Dtype() == DType::Int64) {
+        a.MakeOwned();
+        return a;
+    }
+    NDArray out = NDArray::Uninit(DType::Int64, a.Shape());
+    const std::size_t n = a.Size();
+    dispatch_dtype(a.Dtype(), [&]<class T>() {
+        const T* src = a.As<T>();
+        std::int64_t* dst = out.As<std::int64_t>();
+        for (std::size_t i = 0; i < n; ++i)
+            dst[i] = static_cast<std::int64_t>(src[i]);
+    });
+    return out;
+}
+
+}  // namespace detail
+
+/**
+ * @brief One cell block of a `NativeMesh`.
+ *
+ * Rectangular blocks live in `mConn` (Int64, `(n, nodes_per_cell)`).
+ * Ragged blocks are CSR-shaped in `mFlat`/`mRowOffsets` (polygon: row `i`'s
+ * nodes are `mFlat[mRowOffsets[i] .. mRowOffsets[i+1])`) with the extra
+ * `mFaceOffsets` level for polyhedra (cell `c`'s faces are rows
+ * `mFaceOffsets[c] .. mFaceOffsets[c+1])` of `mRowOffsets`).
+ */
+struct NativeCellBlock {
+    CellType mType = CellType::Custom;
+    std::string mTypeName;                   // canonical meshio name; preserves spellings the
+                                             // enum can't represent (e.g. "polyhedron12")
+    NDArray mConn;                           // Int64 (n, nodes_per_cell); empty for ragged blocks
+    std::vector<std::int64_t> mFlat;         // ragged: all node ids, row-major
+    std::vector<std::int64_t> mRowOffsets;   // ragged: nrows+1 offsets into mFlat
+    std::vector<std::int64_t> mFaceOffsets;  // polyhedron only: ncells+1 offsets
+                                             // into mRowOffsets' rows
+
+    bool IsRagged() const { return !mRowOffsets.empty(); }
+    bool IsPolyhedron() const { return !mFaceOffsets.empty(); }
+    std::size_t NumCells() const {
+        if (IsPolyhedron())
+            return mFaceOffsets.size() - 1;
+        if (IsRagged())
+            return mRowOffsets.size() - 1;
+        return mConn.Shape().empty() ? 0 : mConn.Shape()[0];
+    }
+};
+
+/**
+ * @brief The NATIVE mesh backend (aliased to `meshioplusplus::Mesh` when
+ * `MESHIOPLUSPLUS_MESH_BACKEND_NATIVE` is defined).
+ *
+ * Implements the uniform format-facing API (`mesh_api.hpp`) over canonical
+ * statically-typed storage, plus a fast-consumer surface for downstream C++
+ * users. Data-array names are stored insertion-ordered with O(1) lookup;
+ * the API's observable order is sorted, like every backend.
+ */
+class NativeMesh {
+public:
+    // --- uniform API: reader-side ingestion -------------------------------
+
+    /** @brief Takes ownership of the point array, canonicalized to Float64. */
+    void AssignPoints(NDArray points) { mPoints = detail::canonicalize_float64(std::move(points)); }
+    /** @brief Appends a rectangular cell block, connectivity canonicalized to Int64. */
+    void AddCellBlock(std::string type, NDArray conn) {
+        NativeCellBlock b;
+        b.mType = cell_type_from_name(type);
+        b.mTypeName = std::move(type);
+        b.mConn = detail::canonicalize_int64(std::move(conn));
+        mBlocks.push_back(std::move(b));
+        mGlobalCsr.reset();
+    }
+    /** @brief Appends a 1-level ragged (polygon) block, stored CSR-style. */
+    void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows) {
+        NativeCellBlock b;
+        b.mType = cell_type_from_name(type);
+        b.mTypeName = std::move(type);
+        detail::csr_from_rows(rows, b.mFlat, b.mRowOffsets);
+        mBlocks.push_back(std::move(b));
+        mGlobalCsr.reset();
+    }
+    /** @brief Appends a 1-level ragged (polygon) block given as CSR (see `mesh_api.hpp`). */
+    void AddPolygonBlock(std::string type, std::vector<std::int64_t> flat,
+                         std::vector<std::int64_t> rowOffsets) {
+        if (rowOffsets.empty())
+            rowOffsets.push_back(0);
+        detail::check_csr(flat.size(), rowOffsets, "polygon row");
+        NativeCellBlock b;
+        b.mType = cell_type_from_name(type);
+        b.mTypeName = std::move(type);
+        b.mFlat = std::move(flat);
+        b.mRowOffsets = std::move(rowOffsets);
+        mBlocks.push_back(std::move(b));
+        mGlobalCsr.reset();
+    }
+    /** @brief Appends a 2-level ragged (polyhedron) block, stored CSR-style. */
+    void AddPolyhedronBlock(std::string type,
+                            std::vector<std::vector<std::vector<std::int64_t>>> cells) {
+        NativeCellBlock b;
+        b.mType = cell_type_from_name(type);
+        b.mTypeName = std::move(type);
+        detail::csr_from_cells(cells, b.mFlat, b.mRowOffsets, b.mFaceOffsets);
+        mBlocks.push_back(std::move(b));
+        mGlobalCsr.reset();
+    }
+    /** @brief Appends a 2-level ragged (polyhedron) block given as CSR (see `mesh_api.hpp`). */
+    void AddPolyhedronBlock(std::string type, std::vector<std::int64_t> flat,
+                            std::vector<std::int64_t> rowOffsets,
+                            std::vector<std::int64_t> faceOffsets) {
+        if (rowOffsets.empty())
+            rowOffsets.push_back(0);
+        if (faceOffsets.empty())
+            faceOffsets.push_back(0);
+        detail::check_csr(flat.size(), rowOffsets, "polyhedron face");
+        detail::check_csr(rowOffsets.size() - 1, faceOffsets, "polyhedron cell");
+        NativeCellBlock b;
+        b.mType = cell_type_from_name(type);
+        b.mTypeName = std::move(type);
+        b.mFlat = std::move(flat);
+        b.mRowOffsets = std::move(rowOffsets);
+        b.mFaceOffsets = std::move(faceOffsets);
+        mBlocks.push_back(std::move(b));
+        mGlobalCsr.reset();
+    }
+    /** @brief Inserts or replaces a named per-point data array (canonicalized). */
+    void AddPointData(std::string name, NDArray data) {
+        mPointData.Set(std::move(name), detail::canonicalize_array(std::move(data)));
+    }
+    /** @brief Inserts or replaces a named per-cell data array list (canonicalized). */
+    void AddCellData(std::string name, std::vector<NDArray> blocks) {
+        for (auto& r_b : blocks)
+            r_b = detail::canonicalize_array(std::move(r_b));
+        mCellData.Set(std::move(name), std::move(blocks));
+    }
+    /** @brief Appends one block's array to a named cell-data list (canonicalized). */
+    void AppendCellData(const std::string& rName, NDArray block) {
+        mCellData.GetOrCreate(rName).push_back(detail::canonicalize_array(std::move(block)));
+    }
+    /** @brief Inserts or replaces a named field-data array (canonicalized). */
+    void AddFieldData(std::string name, NDArray data) {
+        mFieldData.Set(std::move(name), detail::canonicalize_array(std::move(data)));
+    }
+
+    // --- uniform API: writer-side accessors -------------------------------
+
+    /** @brief Cheap, copyable view over one cell block (see `mesh_api.hpp`). */
+    class CellView {
+    public:
+        explicit CellView(const NativeCellBlock& rBlock) : mpBlock(&rBlock) {}
+        const std::string& Type() const { return mpBlock->mTypeName; }
+        std::size_t NumCells() const { return mpBlock->NumCells(); }
+        std::size_t NodesPerCell() const {
+            return mpBlock->mConn.Ndim() >= 2 ? mpBlock->mConn.Shape()[1] : 0;
+        }
+        bool IsRagged() const { return mpBlock->IsRagged(); }
+        bool IsPolyhedron() const { return mpBlock->IsPolyhedron(); }
+        const NDArray& Conn() const { return mpBlock->mConn; }
+        std::size_t RowSize(std::size_t cell) const {
+            return static_cast<std::size_t>(mpBlock->mRowOffsets[cell + 1] -
+                                            mpBlock->mRowOffsets[cell]);
+        }
+        const std::int64_t* Row(std::size_t cell) const {
+            return mpBlock->mFlat.data() + mpBlock->mRowOffsets[cell];
+        }
+        std::size_t NumFaces(std::size_t cell) const {
+            return static_cast<std::size_t>(mpBlock->mFaceOffsets[cell + 1] -
+                                            mpBlock->mFaceOffsets[cell]);
+        }
+        /** @brief All node ids of a ragged block, row after row (empty if rectangular). */
+        const std::vector<std::int64_t>& Flat() const { return mpBlock->mFlat; }
+        /** @brief Where each row (polygon, or face of a polyhedron) starts in `Flat()`. */
+        const std::vector<std::int64_t>& RowOffsets() const { return mpBlock->mRowOffsets; }
+        /** @brief Where each polyhedron's faces start in `RowOffsets()`' rows. */
+        const std::vector<std::int64_t>& FaceOffsets() const { return mpBlock->mFaceOffsets; }
+        std::pair<const std::int64_t*, std::size_t> Face(std::size_t cell, std::size_t face) const {
+            const std::size_t row = static_cast<std::size_t>(mpBlock->mFaceOffsets[cell]) + face;
+            return {mpBlock->mFlat.data() + mpBlock->mRowOffsets[row],
+                    static_cast<std::size_t>(mpBlock->mRowOffsets[row + 1] -
+                                             mpBlock->mRowOffsets[row])};
+        }
+
+    private:
+        const NativeCellBlock* mpBlock;
+    };
+
+    std::size_t NumPoints() const { return mPoints.Shape().empty() ? 0 : mPoints.Shape()[0]; }
+    std::size_t PointDim() const { return mPoints.Ndim() >= 2 ? mPoints.Shape()[1] : 0; }
+    const NDArray& Points() const { return mPoints; }
+    std::size_t NumCellBlocks() const { return mBlocks.size(); }
+    CellView Cells(std::size_t i) const { return CellView(mBlocks[i]); }
+    detail::CellBlockRange<NativeMesh> CellRange() const {
+        return detail::CellBlockRange<NativeMesh>(*this);
+    }
+
+    std::vector<std::string> PointDataNames() const { return mPointData.SortedNames(); }
+    std::size_t NumPointData() const { return mPointData.Size(); }
+    bool HasPointData(const std::string& rName) const { return mPointData.Has(rName); }
+    const NDArray& PointData(const std::string& rName) const { return mPointData.Get(rName); }
+
+    std::vector<std::string> CellDataNames() const { return mCellData.SortedNames(); }
+    std::size_t NumCellData() const { return mCellData.Size(); }
+    bool HasCellData(const std::string& rName) const { return mCellData.Has(rName); }
+    const NDArray& CellData(const std::string& rName, std::size_t block) const {
+        return mCellData.Get(rName)[block];
+    }
+    std::size_t CellDataNumBlocks(const std::string& rName) const {
+        return mCellData.Get(rName).size();
+    }
+
+    std::vector<std::string> FieldDataNames() const { return mFieldData.SortedNames(); }
+    std::size_t NumFieldData() const { return mFieldData.Size(); }
+    bool HasFieldData(const std::string& rName) const { return mFieldData.Has(rName); }
+    const NDArray& FieldData(const std::string& rName) const { return mFieldData.Get(rName); }
+
+    // --- named regions (region.hpp) ---------------------------------------
+    // NOTE: `Region(i)` hides the type name `meshioplusplus::Region` for the
+    // rest of this class body — every declaration below must qualify it.
+
+    /// Sentinel returned by `FindRegion` when no region matches.
+    static constexpr std::size_t npos = detail::RegionList::npos;
+
+    void AddRegion(meshioplusplus::Region region) { mRegions.Add(std::move(region)); }
+    /// Drop region @p i (the `Region(i)` numbering); out of range is a no-op.
+    void RemoveRegion(std::size_t i) { mRegions.Remove(i); }
+
+    // --- uniform API: property sets (properties.hpp) -----------------------
+    //
+    // Keyed by id, never by entity index, so no operation has to remap them.
+    // Named GetPropertySet rather than PropertySet(i) on purpose: an accessor
+    // called PropertySet would hide the TYPE of that name for the rest of this
+    // class body, the trap mesh_api.hpp documents for Region(i).
+
+    /** @brief Store a properties block, replacing one with the same `mId`. */
+    void AddPropertySet(PropertySet propertySet) { mPropertySets.Add(std::move(propertySet)); }
+    /** @brief Number of properties blocks. */
+    std::size_t NumPropertySets() const { return mPropertySets.Size(); }
+    /** @brief Properties block @p Index, in ascending-`mId` order. */
+    const PropertySet& GetPropertySet(std::size_t Index) const { return mPropertySets.At(Index); }
+    /** @brief Whether a properties block with this id exists. */
+    bool HasPropertySet(std::int64_t Id) const { return mPropertySets.Has(Id); }
+    /** @brief Index of the block with this id, or `npos`. */
+    std::size_t FindPropertySet(std::int64_t Id) const { return mPropertySets.Find(Id); }
+    /** @brief The whole list (used by the KRATOS backend's staging forward). */
+    const detail::PropertySetList& PropertySets() const { return mPropertySets; }
+
+    std::size_t NumRegions() const { return mRegions.Size(); }
+    const meshioplusplus::Region& Region(std::size_t i) const { return mRegions.At(i); }
+    std::vector<std::string> RegionNames() const { return mRegions.Names(); }
+    bool HasRegion(const std::string& rName) const { return mRegions.Has(rName); }
+    bool HasRegion(const std::string& rName, RegionKind kind) const {
+        return mRegions.Has(rName, kind);
+    }
+    std::size_t FindRegion(const std::string& rName, RegionKind kind) const {
+        return mRegions.Find(rName, kind);
+    }
+    /** @brief The whole region list (used by the KRATOS backend's staging forward). */
+    const detail::RegionList& Regions() const { return mRegions; }
+
+    // --- fast-consumer surface (NATIVE-only extras) -----------------------
+
+    /** @brief Contiguous `(NumPoints() * PointDim())` Float64 coordinate buffer. */
+    const double* PointsData() const { return mPoints.As<double>(); }
+#ifndef MESHIOPLUSPLUS_NO_STD_SPAN
+    /** @brief Block @p block's rectangular Int64 connectivity as a span. */
+    std::span<const std::int64_t> ConnSpan(std::size_t block) const {
+        const NDArray& conn = mBlocks[block].mConn;
+        return {conn.As<std::int64_t>(), conn.Size()};
+    }
+#endif
+    /** @brief Block @p block's cell type as the compact enum. */
+    CellType BlockType(std::size_t block) const { return mBlocks[block].mType; }
+
+    /**
+     * @brief Whole-mesh CSR connectivity over all *rectangular* blocks, in
+     * block order: cell `i`'s nodes are `mConn[mOffsets[i] .. mOffsets[i+1])`
+     * and its type `mTypes[i]`. Ragged blocks are skipped.
+     */
+    struct GlobalCsr {
+        std::vector<std::int64_t> mOffsets;  // ncells+1
+        std::vector<std::int64_t> mConn;     // flat node ids
+        std::vector<CellType> mTypes;        // one per cell
+    };
+
+    /**
+     * @brief The whole-mesh CSR, built lazily on first call and cached
+     * (invalidated whenever a block is added).
+     * @return Reference to the cached CSR (valid until the next mutation).
+     */
+    const GlobalCsr& GlobalConnectivity() const {
+        if (!mGlobalCsr) {
+            GlobalCsr csr;
+            std::size_t ncells = 0, nconn = 0;
+            for (const auto& r_b : mBlocks) {
+                if (r_b.IsRagged())
+                    continue;
+                ncells += r_b.NumCells();
+                nconn += r_b.mConn.Size();
+            }
+            csr.mOffsets.reserve(ncells + 1);
+            csr.mConn.reserve(nconn);
+            csr.mTypes.reserve(ncells);
+            csr.mOffsets.push_back(0);
+            for (const auto& r_b : mBlocks) {
+                if (r_b.IsRagged())
+                    continue;
+                const std::size_t n = r_b.NumCells();
+                const std::size_t k = r_b.mConn.Ndim() >= 2 ? r_b.mConn.Shape()[1] : 0;
+                const std::int64_t* src = r_b.mConn.As<std::int64_t>();
+                for (std::size_t c = 0; c < n; ++c) {
+                    csr.mConn.insert(csr.mConn.end(), src + c * k, src + (c + 1) * k);
+                    csr.mOffsets.push_back(static_cast<std::int64_t>(csr.mConn.size()));
+                    csr.mTypes.push_back(r_b.mType);
+                }
+            }
+            mGlobalCsr = std::move(csr);
+        }
+        return *mGlobalCsr;
+    }
+
+    /** @brief The per-block storage (for direct fast-path consumers). */
+    const std::vector<NativeCellBlock>& Blocks() const { return mBlocks; }
+
+private:
+    NDArray mPoints;  // always Float64 (n, dim)
+    std::vector<NativeCellBlock> mBlocks;
+    detail::NamedArrays mPointData;     // canonical Float64/Int64 arrays
+    detail::NamedArrayLists mCellData;  // one array per block, block order
+    detail::NamedArrays mFieldData;
+    detail::RegionList mRegions;            // named groups, canonical + sorted
+    detail::PropertySetList mPropertySets;  // material blocks, ascending by id
+    mutable std::optional<GlobalCsr> mGlobalCsr;
+};
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/backends/native_mesh.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/backends/kratos_names.hpp =====
+/**
+ * @file kratos_names.hpp
+ * @brief Kratos Multiphysics entity/geometry name tables mapped to
+ * `CellType`, ported from this repo's own MIT `src/python/meshioplusplus/mdpa/_mdpa.py`
+ * (`_kratos_elements_to_meshio_type`, `_kratos_conditions_to_meshio_type`,
+ * `_kratos_geometries_to_meshio_type`, and the default
+ * `_meshio_to_kratos_element/condition_type` pick tables).
+ *
+ * Used by the `ModelPart` backend (`model_part.hpp`, `kratos_mesh.hpp`) to
+ * resolve Kratos entity names on creation and to pick default Kratos names
+ * when converting meshio cell blocks into Elements/Conditions, and by the
+ * templated bridge (`kratos_bridge.hpp`) to name entities it creates in a
+ * real `Kratos::ModelPart`. Backend-independent, header-only.
+ */
+
+// System includes
+#include <string>
+#include <unordered_map>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief Kratos name -> `CellType` lookup covering element names
+ * (`Element3D4N`, `SurfaceElement3D3N`, ...), condition names
+ * (`SurfaceCondition3D3N`, ...), geometry names (`Tetrahedra3D4`,
+ * `Triangle2D3`, ...), and plain meshio cell-type names (`"tetra"`).
+ * @param rName The name to resolve.
+ * @return The matching `CellType`, or `CellType::Custom` if unknown.
+ */
+inline CellType cell_type_from_kratos_name(const std::string& rName) {
+    static const std::unordered_map<std::string, CellType> m = {
+        // Elements (ported from _kratos_elements_to_meshio_type).
+        {"Element2D1N", CellType::Vertex},
+        {"Element2D2N", CellType::Line},
+        {"Element2D3N", CellType::Triangle},
+        {"Element2D6N", CellType::Triangle6},
+        {"Element2D4N", CellType::Quad},
+        {"Element2D8N", CellType::Quad8},
+        {"Element2D9N", CellType::Quad9},
+        {"Element3D1N", CellType::Vertex},
+        {"Element3D2N", CellType::Line},
+        {"Element3D3N", CellType::Triangle},
+        {"Element3D4N", CellType::Tetra},
+        {"Element3D5N", CellType::Pyramid},
+        {"Element3D6N", CellType::Wedge},
+        {"Element3D8N", CellType::Hexahedron},
+        {"Element3D10N", CellType::Tetra10},
+        {"Element3D15N", CellType::Wedge15},
+        {"Element3D20N", CellType::Hexahedron20},
+        {"Element3D27N", CellType::Hexahedron27},
+        {"PointElement2D1N", CellType::Vertex},
+        {"PointElement3D1N", CellType::Vertex},
+        {"LineElement2D2N", CellType::Line},
+        {"LineElement2D3N", CellType::Line3},
+        {"LineElement3D2N", CellType::Line},
+        {"LineElement3D3N", CellType::Line3},
+        {"SurfaceElement3D3N", CellType::Triangle},
+        {"SurfaceElement3D6N", CellType::Triangle6},
+        {"SurfaceElement3D4N", CellType::Quad},
+        {"SurfaceElement3D8N", CellType::Quad8},
+        {"SurfaceElement3D9N", CellType::Quad9},
+        // Conditions (ported from _kratos_conditions_to_meshio_type).
+        {"PointCondition2D1N", CellType::Vertex},
+        {"PointCondition3D1N", CellType::Vertex},
+        {"LineCondition2D2N", CellType::Line},
+        {"LineCondition2D3N", CellType::Line3},
+        {"LineCondition3D2N", CellType::Line},
+        {"LineCondition3D3N", CellType::Line3},
+        {"SurfaceCondition3D3N", CellType::Triangle},
+        {"SurfaceCondition3D6N", CellType::Triangle6},
+        {"SurfaceCondition3D4N", CellType::Quad},
+        {"SurfaceCondition3D8N", CellType::Quad8},
+        {"SurfaceCondition3D9N", CellType::Quad9},
+        {"PrismCondition2D4N", CellType::Quad},
+        {"PrismCondition3D6N", CellType::Wedge},
+        // Load conditions (Kratos' application loads) share the geometry of the
+        // conditions above.
+        {"PointLoadCondition2D1N", CellType::Vertex},
+        {"PointLoadCondition3D1N", CellType::Vertex},
+        {"LineLoadCondition2D2N", CellType::Line},
+        {"LineLoadCondition2D3N", CellType::Line3},
+        {"LineLoadCondition3D2N", CellType::Line},
+        {"LineLoadCondition3D3N", CellType::Line3},
+        {"SurfaceLoadCondition3D3N", CellType::Triangle},
+        {"SurfaceLoadCondition3D6N", CellType::Triangle6},
+        {"SurfaceLoadCondition3D4N", CellType::Quad},
+        {"SurfaceLoadCondition3D8N", CellType::Quad8},
+        {"SurfaceLoadCondition3D9N", CellType::Quad9},
+        // Geometries (ported from _kratos_geometries_to_meshio_type).
+        {"Point2D", CellType::Vertex},
+        {"Point3D", CellType::Vertex},
+        {"Line2D2", CellType::Line},
+        {"Line3D2", CellType::Line},
+        {"Line2D3", CellType::Line3},
+        {"Line3D3", CellType::Line3},
+        {"Triangle2D3", CellType::Triangle},
+        {"Triangle3D3", CellType::Triangle},
+        {"Triangle2D6", CellType::Triangle6},
+        {"Triangle3D6", CellType::Triangle6},
+        {"Quadrilateral2D4", CellType::Quad},
+        {"Quadrilateral3D4", CellType::Quad},
+        {"Quadrilateral2D8", CellType::Quad8},
+        {"Quadrilateral3D8", CellType::Quad8},
+        {"Quadrilateral2D9", CellType::Quad9},
+        {"Quadrilateral3D9", CellType::Quad9},
+        {"Tetrahedra3D4", CellType::Tetra},
+        {"Tetrahedra3D10", CellType::Tetra10},
+        {"Prism3D6", CellType::Wedge},
+        {"Prism3D15", CellType::Wedge15},
+        {"Pyramid3D5", CellType::Pyramid},
+        {"Pyramid3D13", CellType::Pyramid13},
+        {"Hexahedra3D8", CellType::Hexahedron},
+        {"Hexahedra3D20", CellType::Hexahedron20},
+        {"Hexahedra3D27", CellType::Hexahedron27},
+    };
+    auto it = m.find(rName);
+    if (it != m.end())
+        return it->second;
+    return cell_type_from_name(rName);  // plain meshio names; Custom if unknown
+}
+
+/**
+ * @brief Resolve a Kratos entity name, allowing an application-specific prefix.
+ *
+ * Exact lookup first, then the longest suffix that resolves -- which is what
+ * makes `SmallDisplacementElement3D4N` (and every other application element
+ * name) work through its canonical `Element3D4N` tail. Without the fallback
+ * only the handful of names in the tables above resolve, and essentially no
+ * real Kratos application or deck restricts itself to those.
+ *
+ * This is the single owner of that rule: `ModelPart::CreateNewElement` and the
+ * MDPA reader both go through it, so they cannot disagree about which names are
+ * usable.
+ *
+ * @param rName the entity name as the application or file spells it.
+ * @return the meshio cell type, or `CellType::Custom` if nothing resolves.
+ */
+inline CellType cell_type_from_kratos_name_or_suffix(const std::string& rName) {
+    if (rName.empty())
+        return CellType::Custom;
+    CellType t = cell_type_from_kratos_name(rName);
+    if (t != CellType::Custom)
+        return t;
+    for (std::size_t i = 1; i + 1 < rName.size(); ++i) {
+        t = cell_type_from_kratos_name(rName.substr(i));
+        if (t != CellType::Custom)
+            return t;
+    }
+    return CellType::Custom;
+}
+
+/**
+ * @brief Default Kratos *element* name for a cell type (ported from
+ * `_meshio_to_kratos_element_type`), falling back to the Kratos geometry
+ * name, then the meshio name itself for types with no Kratos equivalent.
+ * @param type The cell type.
+ * @return The Kratos name (resolvable back via `cell_type_from_kratos_name`).
+ */
+inline const std::string& kratos_element_name(CellType type) {
+    static const std::unordered_map<CellType, std::string> m = {
+        {CellType::Vertex, "Element3D1N"},
+        {CellType::Line, "Element3D2N"},
+        {CellType::Triangle, "Element3D3N"},
+        {CellType::Tetra, "Element3D4N"},
+        {CellType::Pyramid, "Element3D5N"},
+        {CellType::Wedge, "Element3D6N"},
+        {CellType::Hexahedron, "Element3D8N"},
+        {CellType::Line3, "LineElement3D3N"},
+        {CellType::Triangle6, "Element2D6N"},
+        {CellType::Quad, "Element2D4N"},
+        {CellType::Quad8, "Element2D8N"},
+        {CellType::Quad9, "Element2D9N"},
+        {CellType::Tetra10, "Element3D10N"},
+        {CellType::Hexahedron20, "Element3D20N"},
+        {CellType::Hexahedron27, "Element3D27N"},
+        // No Element* default in Kratos conventions -> geometry names.
+        {CellType::Wedge15, "Prism3D15"},
+        {CellType::Pyramid13, "Pyramid3D13"},
+    };
+    auto it = m.find(type);
+    if (it != m.end())
+        return it->second;
+    return cell_type_name(type);  // meshio name; ResolveEntityType understands it
+}
+
+/**
+ * @brief Default Kratos *condition* name for a cell type (ported from
+ * `_meshio_to_kratos_condition_type`), with the same fallbacks as
+ * `kratos_element_name`.
+ * @param type The cell type.
+ * @return The Kratos name (resolvable back via `cell_type_from_kratos_name`).
+ */
+inline const std::string& kratos_condition_name(CellType type) {
+    static const std::unordered_map<CellType, std::string> m = {
+        {CellType::Vertex, "PointCondition3D1N"},      {CellType::Line, "LineCondition3D2N"},
+        {CellType::Line3, "LineCondition3D3N"},        {CellType::Triangle, "SurfaceCondition3D3N"},
+        {CellType::Triangle6, "SurfaceCondition3D6N"}, {CellType::Quad, "SurfaceCondition3D4N"},
+        {CellType::Quad8, "SurfaceCondition3D8N"},     {CellType::Quad9, "SurfaceCondition3D9N"},
+        {CellType::Wedge, "PrismCondition3D6N"},
+    };
+    auto it = m.find(type);
+    if (it != m.end())
+        return it->second;
+    return kratos_element_name(type);  // geometry/meshio-name fallback chain
+}
+
+/**
+ * @brief Default Kratos *geometry* name for a cell type (the Python
+ * reference's `_meshio_to_kratos_geometry_type`, whose inversion keeps the
+ * 3-D spelling), falling back to the meshio name for types with none.
+ * @param type The cell type.
+ * @return The Kratos geometry name (resolvable back via `cell_type_from_kratos_name`).
+ */
+inline const std::string& kratos_geometry_name(CellType type) {
+    static const std::unordered_map<CellType, std::string> m = {
+        {CellType::Vertex, "Point3D"},
+        {CellType::Line, "Line3D2"},
+        {CellType::Line3, "Line3D3"},
+        {CellType::Triangle, "Triangle3D3"},
+        {CellType::Triangle6, "Triangle3D6"},
+        {CellType::Quad, "Quadrilateral3D4"},
+        {CellType::Quad8, "Quadrilateral3D8"},
+        {CellType::Quad9, "Quadrilateral3D9"},
+        {CellType::Tetra, "Tetrahedra3D4"},
+        {CellType::Tetra10, "Tetrahedra3D10"},
+        {CellType::Pyramid, "Pyramid3D5"},
+        {CellType::Pyramid13, "Pyramid3D13"},
+        {CellType::Wedge, "Prism3D6"},
+        {CellType::Wedge15, "Prism3D15"},
+        {CellType::Hexahedron, "Hexahedra3D8"},
+        {CellType::Hexahedron20, "Hexahedra3D20"},
+        {CellType::Hexahedron27, "Hexahedra3D27"},
+    };
+    auto it = m.find(type);
+    if (it != m.end())
+        return it->second;
+    return cell_type_name(type);
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/backends/kratos_names.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/backends/model_part.hpp =====
 /**
  * @file model_part.hpp
@@ -1970,1266 +3464,6 @@ private:
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/backends/model_part.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/detail/ragged_csr.hpp =====
-/**
- * @file detail/ragged_csr.hpp
- * @brief The CSR form every mesh backend stores ragged (polygon, polyhedron)
- * cell blocks in, and the conversions and checks the backends share.
- *
- * A polygon block is `(flat, rowOffsets)`: row `i`'s node ids are
- * `flat[rowOffsets[i] .. rowOffsets[i+1])`. A polyhedron block adds
- * `faceOffsets`: cell `c`'s faces are rows `faceOffsets[c] ..
- * faceOffsets[c+1])`. Readers that build these arrays directly hand them to
- * `AddPolygonBlock`/`AddPolyhedronBlock` with no per-cell allocation; the
- * nested-vector overloads convert through `csr_from_rows`/`csr_from_cells`.
- */
-
-// System includes
-#include <cstddef>
-#include <cstdint>
-#include <stdexcept>
-#include <string>
-#include <utility>
-#include <vector>
-
-namespace meshioplusplus {
-namespace detail {
-
-/**
- * @brief Check that @p rOffsets describes a buffer of @p NumValues values:
- * it starts at 0, never decreases and ends at @p NumValues.
- * @throws std::invalid_argument naming @p pWhat otherwise.
- */
-inline void check_csr(std::size_t NumValues, const std::vector<std::int64_t>& rOffsets,
-                      const char* pWhat) {
-    const auto fail = [&](const std::string& rWhy) {
-        throw std::invalid_argument(std::string("meshio++: ragged block: ") + pWhat + " offsets " +
-                                    rWhy);
-    };
-    if (rOffsets.empty() || rOffsets.front() != 0)
-        fail("must start at 0");
-    for (std::size_t i = 1; i < rOffsets.size(); ++i)
-        if (rOffsets[i] < rOffsets[i - 1])
-            fail("must not decrease");
-    if (static_cast<std::uint64_t>(rOffsets.back()) != NumValues)
-        fail("must end at the " + std::to_string(NumValues) + " values they index, not at " +
-             std::to_string(rOffsets.back()));
-}
-
-/// Flatten polygon rows into `(rFlat, rRowOffsets)`.
-inline void csr_from_rows(const std::vector<std::vector<std::int64_t>>& rRows,
-                          std::vector<std::int64_t>& rFlat,
-                          std::vector<std::int64_t>& rRowOffsets) {
-    std::size_t total = 0;
-    for (const auto& r_row : rRows)
-        total += r_row.size();
-    rFlat.clear();
-    rFlat.reserve(total);
-    rRowOffsets.assign(1, 0);
-    rRowOffsets.reserve(rRows.size() + 1);
-    for (const auto& r_row : rRows) {
-        rFlat.insert(rFlat.end(), r_row.begin(), r_row.end());
-        rRowOffsets.push_back(static_cast<std::int64_t>(rFlat.size()));
-    }
-}
-
-/// Flatten polyhedron cells (lists of faces) into `(rFlat, rRowOffsets, rFaceOffsets)`.
-inline void csr_from_cells(const std::vector<std::vector<std::vector<std::int64_t>>>& rCells,
-                           std::vector<std::int64_t>& rFlat, std::vector<std::int64_t>& rRowOffsets,
-                           std::vector<std::int64_t>& rFaceOffsets) {
-    std::size_t nfaces = 0, total = 0;
-    for (const auto& r_cell : rCells) {
-        nfaces += r_cell.size();
-        for (const auto& r_face : r_cell)
-            total += r_face.size();
-    }
-    rFlat.clear();
-    rFlat.reserve(total);
-    rRowOffsets.assign(1, 0);
-    rRowOffsets.reserve(nfaces + 1);
-    rFaceOffsets.assign(1, 0);
-    rFaceOffsets.reserve(rCells.size() + 1);
-    for (const auto& r_cell : rCells) {
-        for (const auto& r_face : r_cell) {
-            rFlat.insert(rFlat.end(), r_face.begin(), r_face.end());
-            rRowOffsets.push_back(static_cast<std::int64_t>(rFlat.size()));
-        }
-        rFaceOffsets.push_back(static_cast<std::int64_t>(rRowOffsets.size() - 1));
-    }
-}
-
-/**
- * @brief Append a verbatim copy of the ragged block viewed by @p rCells (a mesh
- * backend's `CellView`) to @p rOut: CSR to CSR, with no per-cell vector.
- */
-template <class CellViewT, class MeshT>
-void append_ragged_copy(const CellViewT& rCells, MeshT& rOut) {
-    const std::size_t nc = rCells.NumCells();
-    std::vector<std::int64_t> flat, rows{0};
-    if (rCells.IsPolyhedron()) {
-        std::vector<std::int64_t> faces{0};
-        faces.reserve(nc + 1);
-        for (std::size_t c = 0; c < nc; ++c) {
-            for (std::size_t f = 0; f < rCells.NumFaces(c); ++f) {
-                const auto face = rCells.Face(c, f);
-                flat.insert(flat.end(), face.first, face.first + face.second);
-                rows.push_back(static_cast<std::int64_t>(flat.size()));
-            }
-            faces.push_back(static_cast<std::int64_t>(rows.size() - 1));
-        }
-        rOut.AddPolyhedronBlock(std::string(rCells.Type()), std::move(flat), std::move(rows),
-                                std::move(faces));
-        return;
-    }
-    rows.reserve(nc + 1);
-    for (std::size_t c = 0; c < nc; ++c) {
-        flat.insert(flat.end(), rCells.Row(c), rCells.Row(c) + rCells.RowSize(c));
-        rows.push_back(static_cast<std::int64_t>(flat.size()));
-    }
-    rOut.AddPolygonBlock(std::string(rCells.Type()), std::move(flat), std::move(rows));
-}
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/detail/ragged_csr.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/detail/value_io.hpp =====
-/**
- * @file value_io.hpp
- * @brief Shared helpers to read scalar values out of an `NDArray` regardless
- * of its runtime dtype, used mainly by the ASCII format writers.
- *
- * ASCII writers need a single numeric value at a time (to format as text)
- * without caring whether the underlying `NDArray` holds `float`, `double`,
- * or any integer width — `read_double`/`read_int` do that dispatch once per
- * call. For hot loops where the same dispatch would otherwise happen inside
- * every iteration, `dispatch_dtype` hoists the `switch` on `DType` *outside*
- * the loop: it instantiates a caller-supplied templated lambda once per
- * concrete C++ type and lets the loop body run with a statically-typed
- * pointer, avoiding a per-element branch.
- */
-
-// System includes
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <limits>
-#include <type_traits>
-
-// Project includes
-
-namespace meshioplusplus {
-namespace detail {
-
-/**
- * @brief Whether a dtype is one of the two floating-point kinds.
- * @param dt The dtype to test.
- * @return `true` for `Float32`/`Float64`, `false` for any integer dtype.
- */
-inline bool is_float_dtype(DType dt) {
-    return dt == DType::Float32 || dt == DType::Float64;
-}
-
-/**
- * @brief Reads element `i` of `a` as a `double`, regardless of `a`'s dtype.
- *
- * Dispatches on `a.dtype()` and `static_cast`s the underlying element
- * (narrowing for large 64-bit integers is possible but consistent with how
- * this codebase already treats "read as double" for display/ASCII purposes).
- * @param a Source array.
- * @param i Flat (linear) element index into `a`'s buffer.
- * @return `a`'s `i`-th element converted to `double`.
- */
-inline double read_double(const NDArray& rA, std::size_t i) {
-    switch (rA.Dtype()) {
-        case DType::Float32:
-            return static_cast<double>(rA.As<float>()[i]);
-        case DType::Float64:
-            return rA.As<double>()[i];
-        case DType::Int8:
-            return static_cast<double>(rA.As<std::int8_t>()[i]);
-        case DType::Int16:
-            return static_cast<double>(rA.As<std::int16_t>()[i]);
-        case DType::Int32:
-            return static_cast<double>(rA.As<std::int32_t>()[i]);
-        case DType::Int64:
-            return static_cast<double>(rA.As<std::int64_t>()[i]);
-        case DType::UInt8:
-            return static_cast<double>(rA.As<std::uint8_t>()[i]);
-        case DType::UInt16:
-            return static_cast<double>(rA.As<std::uint16_t>()[i]);
-        case DType::UInt32:
-            return static_cast<double>(rA.As<std::uint32_t>()[i]);
-        case DType::UInt64:
-            return static_cast<double>(rA.As<std::uint64_t>()[i]);
-    }
-    return 0.0;
-}
-
-/**
- * @brief Reads element `i` of `a` as an `int64_t`, regardless of `a`'s dtype.
- *
- * For any integer dtype this is a plain widening/narrowing cast; for a
- * floating-point dtype it falls back to `read_double` and truncates toward
- * zero via the `static_cast<int64_t>`.
- * @param a Source array.
- * @param i Flat (linear) element index into `a`'s buffer.
- * @return `a`'s `i`-th element converted to `int64_t`.
- */
-inline std::int64_t read_int(const NDArray& rA, std::size_t i) {
-    switch (rA.Dtype()) {
-        case DType::Int8:
-            return rA.As<std::int8_t>()[i];
-        case DType::Int16:
-            return rA.As<std::int16_t>()[i];
-        case DType::Int32:
-            return rA.As<std::int32_t>()[i];
-        case DType::Int64:
-            return rA.As<std::int64_t>()[i];
-        case DType::UInt8:
-            return rA.As<std::uint8_t>()[i];
-        case DType::UInt16:
-            return rA.As<std::uint16_t>()[i];
-        case DType::UInt32:
-            return rA.As<std::uint32_t>()[i];
-        case DType::UInt64:
-            return static_cast<std::int64_t>(rA.As<std::uint64_t>()[i]);
-        default: {
-            // A float read as an integer: NaN and values outside int64 have
-            // no conversion (the cast would be undefined), so they read as 0
-            // and saturate, respectively.
-            const double d = read_double(rA, i);
-            // NaN as `d == d` failing, not std::isnan: GCC then stops inlining
-            // read_int into the hot gathers (split +8% instructions, measured).
-            if (!(d == d))  // NOSONAR(cpp:S1764): the NaN test, see above
-                return 0;
-            if (d >= 9223372036854775807.0)
-                return std::numeric_limits<std::int64_t>::max();
-            if (d < -9223372036854775808.0)
-                return std::numeric_limits<std::int64_t>::min();
-            return static_cast<std::int64_t>(d);
-        }
-    }
-}
-
-/**
- * @brief Number of rows (first-dimension extent) of `a`.
- * @param a Array to query.
- * @return `a.shape()[0]`, or 0 if `a` has no shape.
- */
-inline std::size_t rows(const NDArray& rA) {
-    return rA.Shape().empty() ? 0 : rA.Shape()[0];
-}
-
-/**
- * @brief Number of columns (second-dimension extent) of `a`, treating a
- * 1-D (or shapeless) array as having exactly one column.
- * @param a Array to query.
- * @return `a.shape()[1]` if `a` has at least 2 dimensions, else 1.
- */
-inline std::size_t cols(const NDArray& rA) {
-    return rA.Shape().size() >= 2 ? rA.Shape()[1] : 1;
-}
-
-/**
- * @brief Hoists a per-element `DType` switch out of a hot loop.
- *
- * Invokes the C++20 templated lambda `f.template operator()<T>()` with `T`
- * bound to the concrete C++ scalar type corresponding to `dt`, so the caller
- * writes the loop body once, generically, and gets a statically-typed
- * pointer (`a.as<T>()`) inside — the `switch` on `dt` happens exactly once,
- * not once per element:
- * @code
- * detail::dispatch_dtype(a.dtype(), [&]<class T>() {
- *     const T* src = a.as<T>();
- *     // ... plain, typed loop over src ...
- * });
- * @endcode
- *
- * @tparam F A callable with a templated `operator()<T>()` (a C++20 generic
- *           lambda with an explicit template parameter).
- * @param dt Runtime dtype selecting which instantiation of `f` to invoke.
- * @param f The generic callable to instantiate and invoke.
- * @return Whatever `f.template operator()<T>()` returns (perfectly forwarded
- *         via `decltype(auto)`).
- */
-template <class F>
-decltype(auto) dispatch_dtype(DType dt, F&& f) {
-    switch (dt) {
-        case DType::Float32:
-            return f.template operator()<float>();
-        case DType::Float64:
-            return f.template operator()<double>();
-        case DType::Int8:
-            return f.template operator()<std::int8_t>();
-        case DType::Int16:
-            return f.template operator()<std::int16_t>();
-        case DType::Int32:
-            return f.template operator()<std::int32_t>();
-        case DType::Int64:
-            return f.template operator()<std::int64_t>();
-        case DType::UInt8:
-            return f.template operator()<std::uint8_t>();
-        case DType::UInt16:
-            return f.template operator()<std::uint16_t>();
-        case DType::UInt32:
-            return f.template operator()<std::uint32_t>();
-        case DType::UInt64:
-            return f.template operator()<std::uint64_t>();
-    }
-    return f.template operator()<double>();  // unreachable
-}
-
-/**
- * @brief Writes `v` into element `i` of `rA`, regardless of `rA`'s dtype.
- *
- * The inverse of `read_double`, used by the data operations to store a value
- * computed in `double` back into an array of the caller's chosen dtype. For an
- * integer destination the value is rounded to nearest rather than truncated,
- * and saturated into the destination's representable range, so a conditioning
- * or averaging result never wraps around silently. A non-finite value stored
- * into an integer destination becomes 0.
- * @param rA Destination array.
- * @param i Flat (linear) element index into `rA`'s buffer.
- * @param v The value to store.
- */
-inline void write_double(NDArray& rA, std::size_t i, double v) {
-    dispatch_dtype(rA.Dtype(), [&]<class T>() {
-        if constexpr (std::is_floating_point_v<T>) {
-            rA.As<T>()[i] = static_cast<T>(v);
-        } else {
-            if (!std::isfinite(v)) {
-                rA.As<T>()[i] = static_cast<T>(0);
-                return;
-            }
-            // Compare in long double so the bounds themselves survive the
-            // round-trip for the 64-bit destination types.
-            const long double r = std::round(static_cast<long double>(v));
-            const long double lo = static_cast<long double>(std::numeric_limits<T>::min());
-            const long double hi = static_cast<long double>(std::numeric_limits<T>::max());
-            rA.As<T>()[i] = static_cast<T>(r < lo ? lo : (r > hi ? hi : r));
-        }
-    });
-}
-
-/**
- * @brief Writes the integer `v` into element `i` of `rA`, regardless of dtype.
- *
- * Saturates into the destination's range for an integer destination; a
- * floating-point destination gets a plain cast.
- * @param rA Destination array.
- * @param i Flat (linear) element index into `rA`'s buffer.
- * @param v The value to store.
- */
-inline void write_int(NDArray& rA, std::size_t i, std::int64_t v) {
-    dispatch_dtype(rA.Dtype(), [&]<class T>() {
-        if constexpr (std::is_floating_point_v<T>) {
-            rA.As<T>()[i] = static_cast<T>(v);
-        } else {
-            const long double r = static_cast<long double>(v);
-            const long double lo = static_cast<long double>(std::numeric_limits<T>::min());
-            const long double hi = static_cast<long double>(std::numeric_limits<T>::max());
-            rA.As<T>()[i] = static_cast<T>(r < lo ? lo : (r > hi ? hi : r));
-        }
-    });
-}
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/detail/value_io.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/mesh_api.hpp =====
-/**
- * @file mesh_api.hpp
- * @brief The uniform format-facing mesh API: the compile-time contract every
- * mesh backend implements, plus `mesh_backend_name()`.
- *
- * meshio++ has three interchangeable in-memory mesh backends, selected at
- * build time by `MESHIOPLUSPLUS_MESH_BACKEND` (exactly one is compiled, like
- * the parallel backend — see `mesh.hpp` for the dispatch):
- *
- *  - **MESHIO** (default; required when the pybind11 extension is built):
- *    the meshio-mirroring `Mesh`/`CellBlock` over dtype-erased `NDArray`s
- *    (`backends/meshio_mesh.hpp`).
- *  - **NATIVE**: canonical statically-typed storage — Float64 points, Int64
- *    connectivity, `CellType` enum, CSR-shaped ragged blocks
- *    (`backends/native_mesh.hpp`). The fastest pure-C++/WASM consumer.
- *  - **KRATOS**: a Kratos-Multiphysics-style `ModelPart`
- *    (Nodes/Elements/Conditions/SubModelParts) behind the same API
- *    (`backends/kratos_mesh.hpp`).
- *
- * Format readers/writers (and `bindings/wasm/`) MUST use only the methods
- * below — never backend-specific members — so every format compiles
- * unchanged under all backends. (`bindings/python/np_conversions.hpp` is the
- * one sanctioned exception: the Python build is pinned to MESHIO.)
- *
- * ## The contract (duck-typed; each backend implements these members)
- *
- * Reader-side ingestion — `NDArray` is the universal staging type; readers
- * build owning arrays locally (keeping the `NDArray::Uninit` fill hot loops)
- * and hand them over **by move**. MESHIO stores arrays as received; NATIVE
- * and KRATOS canonicalize *within kind* (floats → Float64, ints → Int64 —
- * never int → float, so "first integer cell_data is the tag" conventions
- * survive), moving instead of copying when the dtype already matches:
- *
- *  - `void AssignPoints(NDArray points)` — float dtype, shape `(n, dim)`.
- *  - `void AddCellBlock(std::string type, NDArray conn)` — integer dtype,
- *    shape `(n, nodes_per_cell)`.
- *  - `void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows)`
- *  - `void AddPolyhedronBlock(std::string type, std::vector<std::vector<std::vector<std::int64_t>>>
- * cells)`
- *  - the CSR forms, with no per-cell allocation (v16.16.0; see
- *    `detail/ragged_csr.hpp`): `void AddPolygonBlock(std::string type,
- *    std::vector<std::int64_t> flat, std::vector<std::int64_t> rowOffsets)` and
- *    `void AddPolyhedronBlock(std::string type, std::vector<std::int64_t> flat,
- *    std::vector<std::int64_t> rowOffsets, std::vector<std::int64_t> faceOffsets)`
- *    -- every backend stores ragged blocks this way, so these move straight in.
- *  - `void AddPointData(std::string name, NDArray data)` /
- *    `AddFieldData(std::string name, NDArray data)` — insert-or-assign.
- *  - `void AddCellData(std::string name, std::vector<NDArray> blocks)` — one
- *    array per cell block, in block order.
- *  - `void AppendCellData(std::string name, NDArray block)` — per-block
- *    incremental variant (the medit/stl pattern).
- *
- * Writer-side accessors — cheap, but `Points()`/`Conn()`/data lookups should
- * be hoisted out of per-element hot loops (under KRATOS they may gather into
- * a lazily-built cache on first call):
- *
- *  - `std::size_t NumPoints() const`, `std::size_t PointDim() const`
- *  - `const NDArray& Points() const`
- *  - `std::size_t NumCellBlocks() const`
- *  - `CellView Cells(std::size_t i) const` — a cheap value type with
- *    `Type()` (meshio name), `NumCells()`, `NodesPerCell()` (0 if ragged),
- *    `IsRagged()`, `IsPolyhedron()`, `Conn()` (`const NDArray&`,
- *    rectangular blocks only), and ragged access `RowSize(cell)` /
- *    `Row(cell)` (polygon) and `NumFaces(cell)` / `Face(cell, face)`
- *    (polyhedron, returning `{ptr, size}`).
- *  - `detail::CellBlockRange<Mesh> CellRange() const` — iteration sugar:
- *    `for (const auto cb : rMesh.CellRange())`.
- *  - Data maps: `PointDataNames()` / `CellDataNames()` / `FieldDataNames()`
- *    return names **in sorted order** — this bakes the former
- *    `detail::sorted_keys` guarantee into the API so on-disk field order
- *    stays byte-identical across backends; `NumPointData()` /
- *    `NumCellData()` / `NumFieldData()`; `HasPointData(name)` /
- *    `HasCellData(name)` / `HasFieldData(name)`; `PointData(name)` /
- *    `FieldData(name)` (`const NDArray&`), `CellData(name, block)`
- *    (`const NDArray&`, one per cell block).
- *
- * ## Named regions (`region.hpp`)
- *
- * Named groups of entities — gmsh physical groups, Exodus blocks/node sets/side
- * sets, Abaqus `*NSET`/`*ELSET`/`*SURFACE`, MED families, Kratos SubModelParts
- * — are first-class members of this API rather than a Python-only side channel:
- *
- *  - `void AddRegion(Region region)` — insert, or replace the region with the
- *    same `(kind, name, dim, tag)` key. Entries are canonicalized (sorted,
- *    de-duplicated) on the way in.
- *  - `void RemoveRegion(std::size_t i)` (v16.23.0) — drop region `i`; the rest
- *    keep their order. Renaming or retagging a region is a remove plus an add,
- *    since the name and tag are part of its key (`operations/region_ops.hpp`).
- *  - `std::size_t NumRegions() const`, and
- *    `const meshioplusplus::Region& Region(std::size_t i) const` — indexed in
- *    `(kind, name, dim, tag)` order, so the sequence is identical on every
- *    backend and at every thread count.
- *  - `std::vector<std::string> RegionNames() const` — **sorted and unique**,
- *    matching the data-map guarantee above (a name shared by two kinds or two
- *    dimensions is reported once).
- *  - `bool HasRegion(name)` / `bool HasRegion(name, kind)` /
- *    `std::size_t FindRegion(name, kind)` (`Mesh::npos` when absent).
- *
- * @warning Because `Region` is also the name of the accessor, the *type*
- * `meshioplusplus::Region` is hidden for the remainder of each backend's class
- * body. Every declaration after the accessor must spell the type out
- * fully-qualified — which is why the accessor itself returns
- * `const meshioplusplus::Region&`.
- *
- * ## Property sets (`properties.hpp`)
- *
- * `Begin Properties` blocks — Kratos material data, and whatever other formats
- * grow an equivalent — are carried on the mesh rather than in a per-format side
- * struct, because a side struct is unreachable through `registry_read`:
- *
- *  - `void AddPropertySet(PropertySet propertySet)` — insert, or replace the
- *    set with the same `mId`.
- *  - `std::size_t NumPropertySets() const`, and
- *    `const PropertySet& GetPropertySet(std::size_t Index) const` — indexed in
- *    **ascending `mId`** order, identical on every backend.
- *  - `bool HasPropertySet(std::int64_t Id)` /
- *    `std::size_t FindPropertySet(std::int64_t Id)` (`Mesh::npos` when absent).
- *
- * Two things follow from these being keyed by **id, not by entity index**.
- * There is no `detail/region_remap.hpp` counterpart and none is needed — an
- * operation that renumbers cells or points cannot invalidate them. And the rule
- * for operations is simply: **shape-preserving operations carry property sets
- * through** (`clean`, `smooth`, `transform`, `attach_quality`, the data ops),
- * while **restructuring and multi-input ones do not** (`merge`, whose inputs
- * would collide on id, plus `crop`/`split`/`partition`/`diff`).
- *
- * The accessor is `GetPropertySet`, not `PropertySet(i)`, deliberately: an
- * accessor named `PropertySet` would hide that *type* for the rest of each
- * backend's class body exactly as `Region(i)` does above, and the KRATOS backend
- * genuinely needs to name the type afterwards.
- */
-
-// System includes
-#include <cstddef>
-
-namespace meshioplusplus {
-
-/**
- * @brief Name of the compiled-in mesh backend, mirroring
- * `parallel_backend_name()`.
- * @return `"meshio"`, `"native"`, or `"kratos"`.
- */
-constexpr const char* mesh_backend_name() {
-#if defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE)
-    return "native";
-#elif defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
-    return "kratos";
-#else
-    return "meshio";
-#endif
-}
-
-namespace detail {
-
-/**
- * @brief Index-based range over a mesh's cell blocks, yielding
- * `TMesh::CellView` values.
- *
- * Backend-agnostic: it only requires `NumCellBlocks()` and `Cells(i)`, so a
- * single template serves every backend. Obtain one via `Mesh::CellRange()`.
- * @tparam TMesh The mesh backend type.
- */
-template <class TMesh>
-class CellBlockRange {
-public:
-    explicit CellBlockRange(const TMesh& rMesh) : mpMesh(&rMesh) {}
-
-    class Iterator {
-    public:
-        Iterator(const TMesh* pMesh, std::size_t index) : mpMesh(pMesh), mIndex(index) {}
-        auto operator*() const { return mpMesh->Cells(mIndex); }
-        Iterator& operator++() {
-            ++mIndex;
-            return *this;
-        }
-        bool operator!=(const Iterator& rOther) const { return mIndex != rOther.mIndex; }
-
-    private:
-        const TMesh* mpMesh;
-        std::size_t mIndex;
-    };
-
-    Iterator begin() const { return Iterator(mpMesh, 0); }
-    Iterator end() const { return Iterator(mpMesh, mpMesh->NumCellBlocks()); }
-
-private:
-    const TMesh* mpMesh;
-};
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/mesh_api.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/region.hpp =====
-/**
- * @file region.hpp
- * @brief `Region`: the unified, first-class model of a *named group of mesh
- * entities* — the thing gmsh calls a physical group, Exodus a block / node set
- * / side set, Abaqus an `*NSET` / `*ELSET` / `*SURFACE`, MED a family or group,
- * UNV a group, Ansys a component, OpenFOAM a boundary patch and Kratos a
- * SubModelPart.
- *
- * Before this type existed, named groups lived only on the Python `Mesh` as
- * `point_sets` / `cell_sets`, never crossed the pybind11 boundary, and were
- * therefore invisible to the C API, Fortran, WebAssembly and the native CLI.
- * Each set-capable format smuggled them through its own side-channel struct.
- * `Region` replaces all of that with one representation every mesh backend
- * carries and every binding surface can see.
- *
- * ## The three kinds
- *
- *  - `RegionKind::Point` — entries are **point indices**.
- *  - `RegionKind::Cell`  — entries are **global cell indices**, numbered
- *    *block-major*: block 0's cells first, then block 1's, and so on. This is
- *    the same numbering `partition_labels` uses for its flat buffer;
- *    `detail/cell_index.hpp` is the single owner of the conversion to and from
- *    `(block, row)` so nothing re-derives it.
- *  - `RegionKind::Side`  — entries are `(global cell index, local facet index)`
- *    **pairs**, stored as an `(n, 2)` array. Facets are numbered exactly as
- *    `detail/cell_faces.hpp` numbers the faces of a 3-D cell and
- *    `detail/cell_edges.hpp` the edges of a 2-D one. This kind has no
- *    equivalent in the legacy `point_sets`/`cell_sets` model at all.
- *
- * ## `mDim` and `mTag`
- *
- * `mDim` is the topological dimension the group was declared for, or `-1` when
- * the format does not say. Gmsh needs it: a physical group is per-dimension,
- * and two groups of different dimensions may share a name. `mTag` is the
- * format-native integer id (gmsh physical tag, MED family id, Exodus set id),
- * or `-1` when there is none. Both are carried through conversion so a
- * round-trip back to the originating format can restore them.
- *
- * ## Canonical entry ordering
- *
- * `Region::Canonicalize()` sorts entries ascending and removes duplicates
- * (lexicographically on the pair, for `Side`). Every mesh backend calls it from
- * `AddRegion`, so two regions built by different code paths — or by different
- * backends, or by different thread counts — compare exactly equal whenever they
- * describe the same group. That is what makes the cross-format round-trip
- * matrix an equality assertion rather than a set-comparison heuristic.
- *
- * Entries are held in an `NDArray` rather than a `std::vector<std::int64_t>` so
- * that the read path can hand the buffer to numpy through the existing capsule
- * adoption in `numpy_from_ndarray` without copying. The write path copies once,
- * because canonicalization must sort in place and the incoming buffer may be a
- * view over Python-owned memory.
- */
-
-// System includes
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
-#include <string>
-#include <tuple>
-#include <utility>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-
-/**
- * @brief What kind of entity a `Region` groups.
- *
- * The enumerator values are part of the C ABI (`mio_region_kind`) and of the
- * WebAssembly / Python string vocabulary; `c_api.cpp` static_asserts them.
- */
-enum class RegionKind {
-    Point = 0,  ///< entries are point indices
-    Cell = 1,   ///< entries are global (block-major) cell indices
-    Side = 2,   ///< entries are (global cell index, local facet index) pairs
-};
-
-/**
- * @brief The lower-case spelling of a `RegionKind`, as used by the CLIs, the
- * WebAssembly bindings and the Python API.
- * @param Kind The kind to name.
- * @return `"point"`, `"cell"` or `"side"`.
- */
-MESHIOPLUSPLUS_API const char* region_kind_name(RegionKind Kind);
-
-/**
- * @brief Parse a `RegionKind` from its lower-case spelling.
- * @param rName One of `"point"`, `"cell"`, `"side"`.
- * @return The matching enumerator.
- * @throws std::invalid_argument naming the accepted values.
- */
-MESHIOPLUSPLUS_API RegionKind region_kind_from_name(const std::string& rName);
-
-/**
- * @brief A named group of points, cells or cell facets.
- *
- * See the file-level documentation for the entry conventions of each kind and
- * for why entries are canonicalized. Construct one directly and hand it to
- * `Mesh::AddRegion`, which canonicalizes and stores it.
- */
-struct Region {
-    /// The group's name, as the originating format spelled it.
-    std::string mName;
-    /// Which kind of entity the entries index.
-    RegionKind mKind = RegionKind::Point;
-    /// Topological dimension the group was declared for, or -1 if unspecified.
-    int mDim = -1;
-    /// Format-native integer id (gmsh physical tag, MED family id, ...), or -1.
-    std::int64_t mTag = -1;
-    /// Int64 entries: shape `(n,)` for Point/Cell, `(n, 2)` for Side.
-    NDArray mEntries;
-
-    Region() = default;
-    Region(std::string name, RegionKind kind, NDArray entries)
-        : mName(std::move(name)), mKind(kind), mEntries(std::move(entries)) {}
-    Region(std::string name, RegionKind kind, int dim, std::int64_t tag, NDArray entries)
-        : mName(std::move(name)), mKind(kind), mDim(dim), mTag(tag), mEntries(std::move(entries)) {}
-
-    /// Number of grouped entities (rows of `mEntries`).
-    std::size_t NumEntries() const {
-        const std::size_t stride = Stride();
-        return stride == 0 ? 0 : mEntries.Size() / stride;
-    }
-
-    /// Values per entry: 2 for `Side` (cell, facet), 1 otherwise.
-    std::size_t Stride() const { return mKind == RegionKind::Side ? 2u : 1u; }
-
-    /// Read-only view of the canonical Int64 entry buffer (may be null if empty).
-    const std::int64_t* Entries() const {
-        return mEntries.Size() ? mEntries.As<std::int64_t>() : nullptr;
-    }
-
-    /**
-     * @brief Sort ascending, remove duplicates and normalize dtype/shape.
-     *
-     * Converts `mEntries` to owned Int64 storage of shape `(n,)` (Point/Cell)
-     * or `(n, 2)` (Side), sorts it (lexicographically on the pair for `Side`)
-     * and drops duplicate entries. Idempotent. Called by every backend's
-     * `AddRegion`, so stored regions are always canonical.
-     */
-    MESHIOPLUSPLUS_API void Canonicalize();
-
-    /**
-     * @brief The identity of a region: two regions with the same key describe
-     * the same group and replace one another in `AddRegion`.
-     * @return `(kind, name, dim, tag)`, which is also the storage sort order.
-     */
-    std::tuple<int, const std::string&, int, std::int64_t> Key() const {
-        return {static_cast<int>(mKind), mName, mDim, mTag};
-    }
-};
-
-/**
- * @brief Whether two regions describe exactly the same group.
- *
- * Compares the key *and* the entries elementwise. Because stored regions are
- * canonical, this is a true set equality and not an ordering-sensitive one.
- * @param rA First region.
- * @param rB Second region.
- * @return `true` when name, kind, dim, tag and every entry match.
- */
-MESHIOPLUSPLUS_API bool regions_equal(const Region& rA, const Region& rB);
-
-/**
- * @brief Strict-weak ordering on `Region::Key()`, used to keep a mesh's region
- * list deterministically sorted across backends.
- * @param rA First region.
- * @param rB Second region.
- * @return `true` when `rA` sorts before `rB`.
- */
-inline bool region_key_less(const Region& rA, const Region& rB) {
-    return rA.Key() < rB.Key();
-}
-
-namespace detail {
-
-/**
- * @brief The shared region-list storage every mesh backend delegates to.
- *
- * Kept here rather than duplicated in `meshio_mesh.hpp` / `native_mesh.hpp` /
- * `kratos_mesh.hpp` so the three backends cannot drift on the canonicalization
- * and ordering rules that the cross-backend determinism guarantee rests on.
- */
-class RegionList {
-public:
-    /**
-     * @brief Insert a region, or replace the one with the same
-     * `(kind, name, dim, tag)` key.
-     * @param region The region to store; canonicalized on the way in.
-     */
-    void Add(Region region) {
-        region.Canonicalize();
-        auto it = std::lower_bound(mRegions.begin(), mRegions.end(), region, region_key_less);
-        if (it != mRegions.end() && it->Key() == region.Key())
-            *it = std::move(region);
-        else
-            mRegions.insert(it, std::move(region));
-    }
-
-    /** @brief Number of stored regions. */
-    std::size_t Size() const { return mRegions.size(); }
-    /** @brief Region @p i in `(kind, name, dim, tag)` order. */
-    const Region& At(std::size_t i) const { return mRegions[i]; }
-    /** @brief The whole list, for backends that need to forward it wholesale. */
-    const std::vector<Region>& All() const { return mRegions; }
-    /** @brief Drop every stored region. */
-    void Clear() { mRegions.clear(); }
-    /**
-     * @brief Drop region @p i (an index into the sorted order `At` uses); the
-     * rest keep their relative order. Out-of-range indices are ignored.
-     */
-    void Remove(std::size_t i) {
-        if (i < mRegions.size())
-            mRegions.erase(mRegions.begin() + static_cast<std::ptrdiff_t>(i));
-    }
-
-    /**
-     * @brief Sorted, de-duplicated region names.
-     *
-     * Matches the sorted-names guarantee `PointDataNames()` and friends make:
-     * a name shared by several kinds or dimensions is reported once.
-     */
-    std::vector<std::string> Names() const {
-        std::vector<std::string> out;
-        out.reserve(mRegions.size());
-        for (const auto& r_region : mRegions)
-            out.push_back(r_region.mName);
-        std::sort(out.begin(), out.end());
-        out.erase(std::unique(out.begin(), out.end()), out.end());
-        return out;
-    }
-
-    /** @brief Whether any region carries this name, regardless of kind. */
-    bool Has(const std::string& rName) const {
-        for (const auto& r_region : mRegions)
-            if (r_region.mName == rName)
-                return true;
-        return false;
-    }
-
-    /** @brief Whether a region of this name *and* kind exists. */
-    bool Has(const std::string& rName, RegionKind kind) const { return Find(rName, kind) != npos; }
-
-    /**
-     * @brief Index of the first region with this name and kind.
-     * @param rName The region name to look for.
-     * @param kind The kind to look for.
-     * @return The index, or `npos` when absent.
-     */
-    std::size_t Find(const std::string& rName, RegionKind kind) const {
-        for (std::size_t i = 0; i < mRegions.size(); ++i)
-            if (mRegions[i].mKind == kind && mRegions[i].mName == rName)
-                return i;
-        return npos;
-    }
-
-    /// Sentinel returned by `Find` when no region matches.
-    static constexpr std::size_t npos = static_cast<std::size_t>(-1);
-
-private:
-    std::vector<Region> mRegions;  // kept sorted by Region::Key()
-};
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/region.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/backends/native_mesh.hpp =====
-/**
- * @file native_mesh.hpp
- * @brief The NATIVE mesh backend: `meshioplusplus::NativeMesh`, a canonical
- * statically-typed in-memory mesh built for downstream C++ consumers.
- *
- * Selected by `MESHIOPLUSPLUS_MESH_BACKEND=NATIVE` (see `mesh.hpp`); the
- * WebAssembly build uses it. Where the MESHIO backend stores every array
- * with whatever dtype the file supplied (so the Python boundary can be
- * zero-copy), NATIVE canonicalizes at ingest — points are always contiguous
- * `double`, connectivity always `std::int64_t`, data arrays Float64/Int64
- * (never int -> float, so integer tag conventions survive) — and identifies
- * cell types by the `CellType` enum instead of a string. An owning array
- * that is already canonical is *moved* in, not copied, and format readers
- * produce canonical dtypes almost everywhere, so ingest is near-free.
- *
- * Ragged (polygon/polyhedron) blocks are stored CSR-style — one flat node
- * buffer plus offset arrays — rather than nested vectors: one allocation
- * per level, cache-friendly iteration, and the natural shape a FEM/graphics
- * consumer wants. On top of the uniform format-facing API (`mesh_api.hpp`)
- * it adds a fast-consumer surface: `PointsData()`, `ConnSpan()`,
- * `BlockType()`, and a lazily-built whole-mesh CSR (`GlobalConnectivity()`).
- */
-
-// System includes
-#include <cstdint>
-#include <optional>
-#include <string>
-#include <utility>
-#include <vector>
-
-// `<span>` is only needed for the ConnSpan() convenience accessor below.
-// Define MESHIOPLUSPLUS_NO_STD_SPAN to omit it entirely: Boost's uBLAS
-// (boost/numeric/ublas/vector_sparse.hpp and matrix_sparse.hpp) temporarily
-// redefines MSVC's _ITERATOR_DEBUG_LEVEL via a macro literally named
-// _BACKUP_ITERATOR_DEBUG_LEVEL - the exact same internal macro name MSVC's
-// own <span> uses for the same purpose (see
-// https://github.com/boostorg/ublas/issues/77). Any MSVC translation unit
-// that includes both ends up with "error C2065:
-// '_BACKUP_ITERATOR_DEBUG_LEVEL': undeclared identifier" inside <span>
-// itself. Consumers that also use Boost uBLAS (e.g. Kratos) should define
-// this macro rather than fight the collision.
-#ifndef MESHIOPLUSPLUS_NO_STD_SPAN
-#include <span>
-#endif
-
-// Project includes
-
-namespace meshioplusplus {
-
-namespace detail {
-
-/**
- * @brief Canonicalize an array *within kind*: float dtypes -> Float64,
- * integer dtypes -> Int64.
- *
- * Already-canonical owning arrays are moved through untouched (the fast
- * path); views are copied into owned canonical storage so the mesh always
- * owns its memory.
- * @param a The array to canonicalize (consumed).
- * @return An owning canonical array.
- */
-inline NDArray canonicalize_array(NDArray a) {
-    const DType target = is_float_dtype(a.Dtype()) ? DType::Float64 : DType::Int64;
-    if (a.Dtype() == target) {
-        a.MakeOwned();  // no-op when already owning
-        return a;
-    }
-    NDArray out = NDArray::Uninit(target, a.Shape());
-    const std::size_t n = a.Size();
-    dispatch_dtype(a.Dtype(), [&]<class T>() {
-        const T* src = a.As<T>();
-        if (target == DType::Float64) {
-            double* dst = out.As<double>();
-            for (std::size_t i = 0; i < n; ++i)
-                dst[i] = static_cast<double>(src[i]);
-        } else {
-            std::int64_t* dst = out.As<std::int64_t>();
-            for (std::size_t i = 0; i < n; ++i)
-                dst[i] = static_cast<std::int64_t>(src[i]);
-        }
-    });
-    return out;
-}
-
-/** @brief Canonicalize to Float64 regardless of kind (for point arrays). */
-inline NDArray canonicalize_float64(NDArray a) {
-    if (a.Dtype() == DType::Float64) {
-        a.MakeOwned();
-        return a;
-    }
-    NDArray out = NDArray::Uninit(DType::Float64, a.Shape());
-    const std::size_t n = a.Size();
-    dispatch_dtype(a.Dtype(), [&]<class T>() {
-        const T* src = a.As<T>();
-        double* dst = out.As<double>();
-        for (std::size_t i = 0; i < n; ++i)
-            dst[i] = static_cast<double>(src[i]);
-    });
-    return out;
-}
-
-/** @brief Canonicalize to Int64 regardless of kind (for connectivity). */
-inline NDArray canonicalize_int64(NDArray a) {
-    if (a.Dtype() == DType::Int64) {
-        a.MakeOwned();
-        return a;
-    }
-    NDArray out = NDArray::Uninit(DType::Int64, a.Shape());
-    const std::size_t n = a.Size();
-    dispatch_dtype(a.Dtype(), [&]<class T>() {
-        const T* src = a.As<T>();
-        std::int64_t* dst = out.As<std::int64_t>();
-        for (std::size_t i = 0; i < n; ++i)
-            dst[i] = static_cast<std::int64_t>(src[i]);
-    });
-    return out;
-}
-
-}  // namespace detail
-
-/**
- * @brief One cell block of a `NativeMesh`.
- *
- * Rectangular blocks live in `mConn` (Int64, `(n, nodes_per_cell)`).
- * Ragged blocks are CSR-shaped in `mFlat`/`mRowOffsets` (polygon: row `i`'s
- * nodes are `mFlat[mRowOffsets[i] .. mRowOffsets[i+1])`) with the extra
- * `mFaceOffsets` level for polyhedra (cell `c`'s faces are rows
- * `mFaceOffsets[c] .. mFaceOffsets[c+1])` of `mRowOffsets`).
- */
-struct NativeCellBlock {
-    CellType mType = CellType::Custom;
-    std::string mTypeName;                   // canonical meshio name; preserves spellings the
-                                             // enum can't represent (e.g. "polyhedron12")
-    NDArray mConn;                           // Int64 (n, nodes_per_cell); empty for ragged blocks
-    std::vector<std::int64_t> mFlat;         // ragged: all node ids, row-major
-    std::vector<std::int64_t> mRowOffsets;   // ragged: nrows+1 offsets into mFlat
-    std::vector<std::int64_t> mFaceOffsets;  // polyhedron only: ncells+1 offsets
-                                             // into mRowOffsets' rows
-
-    bool IsRagged() const { return !mRowOffsets.empty(); }
-    bool IsPolyhedron() const { return !mFaceOffsets.empty(); }
-    std::size_t NumCells() const {
-        if (IsPolyhedron())
-            return mFaceOffsets.size() - 1;
-        if (IsRagged())
-            return mRowOffsets.size() - 1;
-        return mConn.Shape().empty() ? 0 : mConn.Shape()[0];
-    }
-};
-
-/**
- * @brief The NATIVE mesh backend (aliased to `meshioplusplus::Mesh` when
- * `MESHIOPLUSPLUS_MESH_BACKEND_NATIVE` is defined).
- *
- * Implements the uniform format-facing API (`mesh_api.hpp`) over canonical
- * statically-typed storage, plus a fast-consumer surface for downstream C++
- * users. Data-array names are stored insertion-ordered with O(1) lookup;
- * the API's observable order is sorted, like every backend.
- */
-class NativeMesh {
-public:
-    // --- uniform API: reader-side ingestion -------------------------------
-
-    /** @brief Takes ownership of the point array, canonicalized to Float64. */
-    void AssignPoints(NDArray points) { mPoints = detail::canonicalize_float64(std::move(points)); }
-    /** @brief Appends a rectangular cell block, connectivity canonicalized to Int64. */
-    void AddCellBlock(std::string type, NDArray conn) {
-        NativeCellBlock b;
-        b.mType = cell_type_from_name(type);
-        b.mTypeName = std::move(type);
-        b.mConn = detail::canonicalize_int64(std::move(conn));
-        mBlocks.push_back(std::move(b));
-        mGlobalCsr.reset();
-    }
-    /** @brief Appends a 1-level ragged (polygon) block, stored CSR-style. */
-    void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows) {
-        NativeCellBlock b;
-        b.mType = cell_type_from_name(type);
-        b.mTypeName = std::move(type);
-        detail::csr_from_rows(rows, b.mFlat, b.mRowOffsets);
-        mBlocks.push_back(std::move(b));
-        mGlobalCsr.reset();
-    }
-    /** @brief Appends a 1-level ragged (polygon) block given as CSR (see `mesh_api.hpp`). */
-    void AddPolygonBlock(std::string type, std::vector<std::int64_t> flat,
-                         std::vector<std::int64_t> rowOffsets) {
-        if (rowOffsets.empty())
-            rowOffsets.push_back(0);
-        detail::check_csr(flat.size(), rowOffsets, "polygon row");
-        NativeCellBlock b;
-        b.mType = cell_type_from_name(type);
-        b.mTypeName = std::move(type);
-        b.mFlat = std::move(flat);
-        b.mRowOffsets = std::move(rowOffsets);
-        mBlocks.push_back(std::move(b));
-        mGlobalCsr.reset();
-    }
-    /** @brief Appends a 2-level ragged (polyhedron) block, stored CSR-style. */
-    void AddPolyhedronBlock(std::string type,
-                            std::vector<std::vector<std::vector<std::int64_t>>> cells) {
-        NativeCellBlock b;
-        b.mType = cell_type_from_name(type);
-        b.mTypeName = std::move(type);
-        detail::csr_from_cells(cells, b.mFlat, b.mRowOffsets, b.mFaceOffsets);
-        mBlocks.push_back(std::move(b));
-        mGlobalCsr.reset();
-    }
-    /** @brief Appends a 2-level ragged (polyhedron) block given as CSR (see `mesh_api.hpp`). */
-    void AddPolyhedronBlock(std::string type, std::vector<std::int64_t> flat,
-                            std::vector<std::int64_t> rowOffsets,
-                            std::vector<std::int64_t> faceOffsets) {
-        if (rowOffsets.empty())
-            rowOffsets.push_back(0);
-        if (faceOffsets.empty())
-            faceOffsets.push_back(0);
-        detail::check_csr(flat.size(), rowOffsets, "polyhedron face");
-        detail::check_csr(rowOffsets.size() - 1, faceOffsets, "polyhedron cell");
-        NativeCellBlock b;
-        b.mType = cell_type_from_name(type);
-        b.mTypeName = std::move(type);
-        b.mFlat = std::move(flat);
-        b.mRowOffsets = std::move(rowOffsets);
-        b.mFaceOffsets = std::move(faceOffsets);
-        mBlocks.push_back(std::move(b));
-        mGlobalCsr.reset();
-    }
-    /** @brief Inserts or replaces a named per-point data array (canonicalized). */
-    void AddPointData(std::string name, NDArray data) {
-        mPointData.Set(std::move(name), detail::canonicalize_array(std::move(data)));
-    }
-    /** @brief Inserts or replaces a named per-cell data array list (canonicalized). */
-    void AddCellData(std::string name, std::vector<NDArray> blocks) {
-        for (auto& r_b : blocks)
-            r_b = detail::canonicalize_array(std::move(r_b));
-        mCellData.Set(std::move(name), std::move(blocks));
-    }
-    /** @brief Appends one block's array to a named cell-data list (canonicalized). */
-    void AppendCellData(const std::string& rName, NDArray block) {
-        mCellData.GetOrCreate(rName).push_back(detail::canonicalize_array(std::move(block)));
-    }
-    /** @brief Inserts or replaces a named field-data array (canonicalized). */
-    void AddFieldData(std::string name, NDArray data) {
-        mFieldData.Set(std::move(name), detail::canonicalize_array(std::move(data)));
-    }
-
-    // --- uniform API: writer-side accessors -------------------------------
-
-    /** @brief Cheap, copyable view over one cell block (see `mesh_api.hpp`). */
-    class CellView {
-    public:
-        explicit CellView(const NativeCellBlock& rBlock) : mpBlock(&rBlock) {}
-        const std::string& Type() const { return mpBlock->mTypeName; }
-        std::size_t NumCells() const { return mpBlock->NumCells(); }
-        std::size_t NodesPerCell() const {
-            return mpBlock->mConn.Ndim() >= 2 ? mpBlock->mConn.Shape()[1] : 0;
-        }
-        bool IsRagged() const { return mpBlock->IsRagged(); }
-        bool IsPolyhedron() const { return mpBlock->IsPolyhedron(); }
-        const NDArray& Conn() const { return mpBlock->mConn; }
-        std::size_t RowSize(std::size_t cell) const {
-            return static_cast<std::size_t>(mpBlock->mRowOffsets[cell + 1] -
-                                            mpBlock->mRowOffsets[cell]);
-        }
-        const std::int64_t* Row(std::size_t cell) const {
-            return mpBlock->mFlat.data() + mpBlock->mRowOffsets[cell];
-        }
-        std::size_t NumFaces(std::size_t cell) const {
-            return static_cast<std::size_t>(mpBlock->mFaceOffsets[cell + 1] -
-                                            mpBlock->mFaceOffsets[cell]);
-        }
-        std::pair<const std::int64_t*, std::size_t> Face(std::size_t cell, std::size_t face) const {
-            const std::size_t row = static_cast<std::size_t>(mpBlock->mFaceOffsets[cell]) + face;
-            return {mpBlock->mFlat.data() + mpBlock->mRowOffsets[row],
-                    static_cast<std::size_t>(mpBlock->mRowOffsets[row + 1] -
-                                             mpBlock->mRowOffsets[row])};
-        }
-
-    private:
-        const NativeCellBlock* mpBlock;
-    };
-
-    std::size_t NumPoints() const { return mPoints.Shape().empty() ? 0 : mPoints.Shape()[0]; }
-    std::size_t PointDim() const { return mPoints.Ndim() >= 2 ? mPoints.Shape()[1] : 0; }
-    const NDArray& Points() const { return mPoints; }
-    std::size_t NumCellBlocks() const { return mBlocks.size(); }
-    CellView Cells(std::size_t i) const { return CellView(mBlocks[i]); }
-    detail::CellBlockRange<NativeMesh> CellRange() const {
-        return detail::CellBlockRange<NativeMesh>(*this);
-    }
-
-    std::vector<std::string> PointDataNames() const { return mPointData.SortedNames(); }
-    std::size_t NumPointData() const { return mPointData.Size(); }
-    bool HasPointData(const std::string& rName) const { return mPointData.Has(rName); }
-    const NDArray& PointData(const std::string& rName) const { return mPointData.Get(rName); }
-
-    std::vector<std::string> CellDataNames() const { return mCellData.SortedNames(); }
-    std::size_t NumCellData() const { return mCellData.Size(); }
-    bool HasCellData(const std::string& rName) const { return mCellData.Has(rName); }
-    const NDArray& CellData(const std::string& rName, std::size_t block) const {
-        return mCellData.Get(rName)[block];
-    }
-    std::size_t CellDataNumBlocks(const std::string& rName) const {
-        return mCellData.Get(rName).size();
-    }
-
-    std::vector<std::string> FieldDataNames() const { return mFieldData.SortedNames(); }
-    std::size_t NumFieldData() const { return mFieldData.Size(); }
-    bool HasFieldData(const std::string& rName) const { return mFieldData.Has(rName); }
-    const NDArray& FieldData(const std::string& rName) const { return mFieldData.Get(rName); }
-
-    // --- named regions (region.hpp) ---------------------------------------
-    // NOTE: `Region(i)` hides the type name `meshioplusplus::Region` for the
-    // rest of this class body — every declaration below must qualify it.
-
-    /// Sentinel returned by `FindRegion` when no region matches.
-    static constexpr std::size_t npos = detail::RegionList::npos;
-
-    void AddRegion(meshioplusplus::Region region) { mRegions.Add(std::move(region)); }
-    /// Drop region @p i (the `Region(i)` numbering); out of range is a no-op.
-    void RemoveRegion(std::size_t i) { mRegions.Remove(i); }
-
-    // --- uniform API: property sets (properties.hpp) -----------------------
-    //
-    // Keyed by id, never by entity index, so no operation has to remap them.
-    // Named GetPropertySet rather than PropertySet(i) on purpose: an accessor
-    // called PropertySet would hide the TYPE of that name for the rest of this
-    // class body, the trap mesh_api.hpp documents for Region(i).
-
-    /** @brief Store a properties block, replacing one with the same `mId`. */
-    void AddPropertySet(PropertySet propertySet) { mPropertySets.Add(std::move(propertySet)); }
-    /** @brief Number of properties blocks. */
-    std::size_t NumPropertySets() const { return mPropertySets.Size(); }
-    /** @brief Properties block @p Index, in ascending-`mId` order. */
-    const PropertySet& GetPropertySet(std::size_t Index) const { return mPropertySets.At(Index); }
-    /** @brief Whether a properties block with this id exists. */
-    bool HasPropertySet(std::int64_t Id) const { return mPropertySets.Has(Id); }
-    /** @brief Index of the block with this id, or `npos`. */
-    std::size_t FindPropertySet(std::int64_t Id) const { return mPropertySets.Find(Id); }
-    /** @brief The whole list (used by the KRATOS backend's staging forward). */
-    const detail::PropertySetList& PropertySets() const { return mPropertySets; }
-
-    std::size_t NumRegions() const { return mRegions.Size(); }
-    const meshioplusplus::Region& Region(std::size_t i) const { return mRegions.At(i); }
-    std::vector<std::string> RegionNames() const { return mRegions.Names(); }
-    bool HasRegion(const std::string& rName) const { return mRegions.Has(rName); }
-    bool HasRegion(const std::string& rName, RegionKind kind) const {
-        return mRegions.Has(rName, kind);
-    }
-    std::size_t FindRegion(const std::string& rName, RegionKind kind) const {
-        return mRegions.Find(rName, kind);
-    }
-    /** @brief The whole region list (used by the KRATOS backend's staging forward). */
-    const detail::RegionList& Regions() const { return mRegions; }
-
-    // --- fast-consumer surface (NATIVE-only extras) -----------------------
-
-    /** @brief Contiguous `(NumPoints() * PointDim())` Float64 coordinate buffer. */
-    const double* PointsData() const { return mPoints.As<double>(); }
-#ifndef MESHIOPLUSPLUS_NO_STD_SPAN
-    /** @brief Block @p block's rectangular Int64 connectivity as a span. */
-    std::span<const std::int64_t> ConnSpan(std::size_t block) const {
-        const NDArray& conn = mBlocks[block].mConn;
-        return {conn.As<std::int64_t>(), conn.Size()};
-    }
-#endif
-    /** @brief Block @p block's cell type as the compact enum. */
-    CellType BlockType(std::size_t block) const { return mBlocks[block].mType; }
-
-    /**
-     * @brief Whole-mesh CSR connectivity over all *rectangular* blocks, in
-     * block order: cell `i`'s nodes are `mConn[mOffsets[i] .. mOffsets[i+1])`
-     * and its type `mTypes[i]`. Ragged blocks are skipped.
-     */
-    struct GlobalCsr {
-        std::vector<std::int64_t> mOffsets;  // ncells+1
-        std::vector<std::int64_t> mConn;     // flat node ids
-        std::vector<CellType> mTypes;        // one per cell
-    };
-
-    /**
-     * @brief The whole-mesh CSR, built lazily on first call and cached
-     * (invalidated whenever a block is added).
-     * @return Reference to the cached CSR (valid until the next mutation).
-     */
-    const GlobalCsr& GlobalConnectivity() const {
-        if (!mGlobalCsr) {
-            GlobalCsr csr;
-            std::size_t ncells = 0, nconn = 0;
-            for (const auto& r_b : mBlocks) {
-                if (r_b.IsRagged())
-                    continue;
-                ncells += r_b.NumCells();
-                nconn += r_b.mConn.Size();
-            }
-            csr.mOffsets.reserve(ncells + 1);
-            csr.mConn.reserve(nconn);
-            csr.mTypes.reserve(ncells);
-            csr.mOffsets.push_back(0);
-            for (const auto& r_b : mBlocks) {
-                if (r_b.IsRagged())
-                    continue;
-                const std::size_t n = r_b.NumCells();
-                const std::size_t k = r_b.mConn.Ndim() >= 2 ? r_b.mConn.Shape()[1] : 0;
-                const std::int64_t* src = r_b.mConn.As<std::int64_t>();
-                for (std::size_t c = 0; c < n; ++c) {
-                    csr.mConn.insert(csr.mConn.end(), src + c * k, src + (c + 1) * k);
-                    csr.mOffsets.push_back(static_cast<std::int64_t>(csr.mConn.size()));
-                    csr.mTypes.push_back(r_b.mType);
-                }
-            }
-            mGlobalCsr = std::move(csr);
-        }
-        return *mGlobalCsr;
-    }
-
-    /** @brief The per-block storage (for direct fast-path consumers). */
-    const std::vector<NativeCellBlock>& Blocks() const { return mBlocks; }
-
-private:
-    NDArray mPoints;  // always Float64 (n, dim)
-    std::vector<NativeCellBlock> mBlocks;
-    detail::NamedArrays mPointData;     // canonical Float64/Int64 arrays
-    detail::NamedArrayLists mCellData;  // one array per block, block order
-    detail::NamedArrays mFieldData;
-    detail::RegionList mRegions;            // named groups, canonical + sorted
-    detail::PropertySetList mPropertySets;  // material blocks, ascending by id
-    mutable std::optional<GlobalCsr> mGlobalCsr;
-};
-
-}  // namespace meshioplusplus
-// ===== end src/cpp/include/meshioplusplus/backends/native_mesh.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/detail/format_compat.hpp =====
 /**
  * @file format_compat.hpp
@@ -5178,6 +5412,12 @@ struct Mesh {
             return static_cast<std::size_t>(mpBlock->mFaceOffsets[cell + 1] -
                                             mpBlock->mFaceOffsets[cell]);
         }
+        /** @brief All node ids of a ragged block, row after row (empty if rectangular). */
+        const std::vector<std::int64_t>& Flat() const { return mpBlock->mFlat; }
+        /** @brief Where each row (polygon, or face of a polyhedron) starts in `Flat()`. */
+        const std::vector<std::int64_t>& RowOffsets() const { return mpBlock->mRowOffsets; }
+        /** @brief Where each polyhedron's faces start in `RowOffsets()`' rows. */
+        const std::vector<std::int64_t>& FaceOffsets() const { return mpBlock->mFaceOffsets; }
         /** @brief `{node ids, count}` of face @p face of polyhedron cell @p cell. */
         std::pair<const std::int64_t*, std::size_t> Face(std::size_t cell, std::size_t face) const {
             const std::size_t row = static_cast<std::size_t>(mpBlock->mFaceOffsets[cell]) + face;
@@ -5372,6 +5612,242 @@ struct Mesh {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/backends/meshio_mesh.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/mesh.hpp =====
+/**
+ * @file mesh.hpp
+ * @brief Compile-time mesh-backend dispatch: selects which in-memory mesh
+ * structure `meshioplusplus::Mesh` is.
+ *
+ * meshio++ has three interchangeable mesh backends, selected at build time
+ * by the `MESHIOPLUSPLUS_MESH_BACKEND` CMake option (exactly one of the
+ * `MESHIOPLUSPLUS_MESH_BACKEND_*` macros is defined — mirroring the
+ * `MESHIOPLUSPLUS_PARALLEL_*` parallel-backend pattern in `parallel.hpp`):
+ *
+ *  - **MESHIO** (`backends/meshio_mesh.hpp`, the default): the
+ *    meshio-mirroring `Mesh`/`CellBlock` over dtype-erased `NDArray`s.
+ *    Required when the pybind11 extension is built — the zero-copy numpy
+ *    boundary (`bindings/python/np_conversions.hpp`) is written against it.
+ *  - **NATIVE** (`backends/native_mesh.hpp`): canonical statically-typed
+ *    storage — Float64 points, Int64 connectivity, `CellType` enum,
+ *    CSR-shaped ragged blocks. The fastest pure-C++ consumer surface; used
+ *    by the WebAssembly build.
+ *  - **KRATOS** (`backends/kratos_mesh.hpp`): a Kratos-Multiphysics-style
+ *    `ModelPart` (Nodes/Elements/Conditions/SubModelParts) behind the same
+ *    API, for near-costless exchange with Kratos (see `kratos_bridge.hpp`).
+ *
+ * All three implement the uniform format-facing API documented in
+ * `mesh_api.hpp`; format code compiles unchanged under any of them. To add
+ * a backend: add one CMake branch defining a new
+ * `MESHIOPLUSPLUS_MESH_BACKEND_<NAME>` macro, one `#elif` below, and a
+ * `backends/<name>_mesh.hpp` implementing the API.
+ */
+
+// Exactly one backend macro may be defined. Two would silently take the first
+// branch below and ignore the rest, giving this TU a different `Mesh` from the
+// library it links against -- see detail/mesh_backend_check.hpp, which also
+// catches the opposite mistake (none defined, so the MESHIO default applies to
+// a TU linking a NATIVE/KRATOS build).
+#if (defined(MESHIOPLUSPLUS_MESH_BACKEND_MESHIO) + defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE) + \
+     defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)) > 1
+#error \
+    "meshio++: more than one MESHIOPLUSPLUS_MESH_BACKEND_* macro is defined. Define exactly the one the library you link was built with (CMake consumers inherit it automatically from meshioplusplus::core*)."
+#endif
+
+// Project includes
+// Referenced by nobody here on purpose: it plants the link-time sentinel in
+// every TU that includes mesh.hpp, which is exactly the set that could get the
+// backend wrong. IWYU pragma: keep
+// Likewise, for the second axis: same TU set, same technique, different
+// question -- "were these headers and this library the same meshio++?" rather
+// than "the same backend?". See detail/abi_version_check.hpp. IWYU pragma: keep
+
+#if defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE)
+namespace meshioplusplus {
+using Mesh = NativeMesh;
+}
+#elif defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
+namespace meshioplusplus {
+using Mesh = KratosMesh;
+}
+#else  // MESHIOPLUSPLUS_MESH_BACKEND_MESHIO (and the no-macro default)
+// backends/meshio_mesh.hpp defines `struct Mesh` directly (no alias) so the
+// pybind11 binding layer sees literally the same type as before the
+// backends existed.
+#endif
+// ===== end src/cpp/include/meshioplusplus/mesh.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/arrow_c_data.hpp =====
+/**
+ * @file arrow_c_data.hpp
+ * @brief Mesh arrays through the Apache Arrow C Data Interface: points,
+ * connectivity, polygons and polyhedra, and data arrays, handed to anything
+ * that speaks it (pyarrow, polars, DuckDB, arrow-rs, nanoarrow) without copying
+ * a value and without linking Arrow.
+ *
+ * | Array | Arrow type |
+ * | --- | --- |
+ * | `(N,)` | the primitive type |
+ * | `(N, K)` | fixed-size list of `K` (`(N, K, L)` nests) |
+ * | a rectangular cell block | fixed-size list of the nodes per cell |
+ * | a polygon block | large list of int64 node ids |
+ * | a polyhedron block | large list of faces, each a large list of node ids |
+ * | several named arrays | struct, which consumers read as a record batch |
+ *
+ * **Lifetime.** An exported array points at the mesh's own buffers, so it holds
+ * a reference to whatever owns them, the `Owner` given to the export, until the
+ * consumer calls `release`. The buffers must not be modified meanwhile: Arrow
+ * data are immutable.
+ *
+ * See `doc/interop.md`.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// The structures of the Arrow C Data Interface and its stream extension, as the
+// Arrow specification gives them for copying into a project: the guards are the
+// specification's, so any other copy of them in the translation unit is the same.
+#ifndef ARROW_C_DATA_INTERFACE
+#define ARROW_C_DATA_INTERFACE
+
+#define ARROW_FLAG_DICTIONARY_ORDERED 1
+#define ARROW_FLAG_NULLABLE 2
+#define ARROW_FLAG_MAP_KEYS_SORTED 4
+
+extern "C" {
+
+struct ArrowSchema {
+    const char* format;
+    const char* name;
+    const char* metadata;
+    int64_t flags;
+    int64_t n_children;
+    struct ArrowSchema** children;
+    struct ArrowSchema* dictionary;
+    void (*release)(struct ArrowSchema*);
+    void* private_data;
+};
+
+struct ArrowArray {
+    int64_t length;
+    int64_t null_count;
+    int64_t offset;
+    int64_t n_buffers;
+    int64_t n_children;
+    const void** buffers;
+    struct ArrowArray** children;
+    struct ArrowArray* dictionary;
+    void (*release)(struct ArrowArray*);
+    void* private_data;
+};
+
+}  // extern "C"
+
+#endif  // ARROW_C_DATA_INTERFACE
+
+#ifndef ARROW_C_STREAM_INTERFACE
+#define ARROW_C_STREAM_INTERFACE
+
+extern "C" {
+
+struct ArrowArrayStream {
+    int (*get_schema)(struct ArrowArrayStream*, struct ArrowSchema* out);
+    int (*get_next)(struct ArrowArrayStream*, struct ArrowArray* out);
+    const char* (*get_last_error)(struct ArrowArrayStream*);
+    void (*release)(struct ArrowArrayStream*);
+    void* private_data;
+};
+
+}  // extern "C"
+
+#endif  // ARROW_C_STREAM_INTERFACE
+
+namespace meshioplusplus {
+
+/// What keeps exported buffers alive. Released on whichever thread the consumer
+/// releases the array, so its deleter must be safe to run on any.
+using ArrowOwner = std::shared_ptr<const void>;
+
+/**
+ * @brief One column of `export_columns_to_arrow`.
+ */
+struct ArrowColumn {
+    std::string mName;
+    /// The values: `(N,)`, or `(N, K)` for a fixed-size list. A view is exported
+    /// as it is; an array that owns its buffer is moved into the export.
+    NDArray mValues;
+    /// Empty, or for a text column its `N + 1` Int32 or Int64 offsets into
+    /// `mValues`, which then holds the UTF-8 bytes (UInt8).
+    NDArray mOffsets;
+};
+
+/// Pairs of the schema's metadata.
+using ArrowMetadata = std::vector<std::pair<std::string, std::string>>;
+
+/**
+ * @brief Export @p rArray, whose buffer @p pOwner keeps alive, without copying.
+ *
+ * @p pSchema and @p pArray are caller-allocated and are written whole; the
+ * caller (or the consumer they are passed to) must call their `release`. On an
+ * exception neither needs releasing.
+ */
+MESHIOPLUSPLUS_API void export_ndarray_to_arrow(const NDArray& rArray, ArrowOwner pOwner,
+                                                ArrowSchema* pSchema, ArrowArray* pArray);
+
+/**
+ * @brief The connectivity of cell block @p Block of @p rMesh, which @p pOwner
+ * keeps alive: 0-based node ids, one row per cell.
+ * @throws std::out_of_range when there is no such block.
+ */
+MESHIOPLUSPLUS_API void export_cells_to_arrow(const Mesh& rMesh, std::size_t Block,
+                                              ArrowOwner pOwner, ArrowSchema* pSchema,
+                                              ArrowArray* pArray);
+
+/**
+ * @brief Named arrays of one length as a struct array, which consumers read as
+ * a record batch, with @p rMetadata as the schema's.
+ * @throws std::invalid_argument when the lengths differ or a text column's
+ *         offsets are not Int32 or Int64.
+ */
+MESHIOPLUSPLUS_API void export_columns_to_arrow(std::vector<ArrowColumn> Columns,
+                                                const ArrowMetadata& rMetadata, ArrowOwner pOwner,
+                                                ArrowSchema* pSchema, ArrowArray* pArray);
+
+/**
+ * @brief A stream of the one batch @p pSchema and @p pArray hold, which it takes
+ * over (they are left released). For consumers that only take streams.
+ */
+MESHIOPLUSPLUS_API void export_arrow_stream(ArrowSchema* pSchema, ArrowArray* pArray,
+                                            ArrowArrayStream* pStream);
+
+/**
+ * @brief An array another library exported, as an owned `NDArray`.
+ *
+ * Primitive types, booleans (as UInt8) and fixed-size lists of them, nested or
+ * not. The values are **copied**: Arrow data are immutable, and may lie in
+ * read-only memory, while the arrays of a mesh are writable. On success both
+ * structures are released; on an exception they are untouched.
+ *
+ * @throws std::invalid_argument on nulls, on any other type, and on a structure
+ *         that contradicts itself.
+ */
+MESHIOPLUSPLUS_API NDArray import_ndarray_from_arrow(ArrowSchema* pSchema, ArrowArray* pArray);
+
+/**
+ * @brief The fields of an exported struct array (a record batch) as named
+ * arrays, each as `import_ndarray_from_arrow` gives it.
+ */
+MESHIOPLUSPLUS_API std::vector<std::pair<std::string, NDArray>> import_columns_from_arrow(
+    ArrowSchema* pSchema, ArrowArray* pArray);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/arrow_c_data.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/nurbs.hpp =====
 /**
  * @file nurbs.hpp
@@ -5786,296 +6262,6 @@ struct CancelledError : std::runtime_error {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/exceptions.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/detail/link_check.hpp =====
-/**
- * @file detail/link_check.hpp
- * @brief The macros the two link-time sentinels share:
- * `detail/abi_version_check.hpp` (same headers?) and
- * `detail/mesh_backend_check.hpp` (same backend?).
- *
- * Each sentinel names one library symbol whose *name encodes* the value it
- * checks, and makes every translation unit reference it, so a disagreement
- * fails the link naming the value the unit expected. This header holds the
- * pieces both spell the same way: the two-level token paste and stringize, and
- * the GNU/Clang reference that forces the symbol to resolve. The MSVC arm
- * (`#pragma detect_mismatch`) stays in each sentinel, which names its own key.
- */
-
-// Two levels, so a macro argument (`MESHIOPLUSPLUS_ABI_VERSION`,
-// `MESHIOPLUSPLUS_ACTIVE_BACKEND`) expands before ## and # see it. Without the
-// indirection the symbol would literally be `abi_version_is_MESHIOPLUSPLUS_ABI_VERSION`.
-#define MESHIOPLUSPLUS_PP_CAT_(a, b) a##b
-#define MESHIOPLUSPLUS_PP_CAT(a, b) MESHIOPLUSPLUS_PP_CAT_(a, b)
-
-#define MESHIOPLUSPLUS_PP_STR_(x) #x
-#define MESHIOPLUSPLUS_PP_STR(x) MESHIOPLUSPLUS_PP_STR_(x)
-
-#if defined(__GNUC__) || defined(__clang__)
-/**
- * @brief `MESHIOPLUSPLUS_LINK_CHECK_REF(Var, Sym)`: a constant-initialized
- * function pointer `Var` holding `&Sym`, which forces `Sym` to resolve at link
- * time. Never called, so it costs a relocation rather than a static initializer.
- *
- * `[[maybe_unused]]` keeps `-Wunused` quiet. `gnu::used` is **load-bearing, not
- * decoration** -- do not "tidy" it away. An `inline` variable has vague linkage
- * and is emitted *lazily*: nothing reads the pointer, so without `used` no
- * relocation ever reaches the object file and the whole guard is inert. That
- * was the backend guard's state through v9.1.0; `nm -uC` on any consumer TU
- * showed no reference at all, and a mismatched consumer got raw mangled
- * undefined references to whatever it called instead of a message naming the
- * backend. Dropping `inline`/`const` does not fix it either -- a plain
- * `static const` initializer is still discarded at `-O2`. `nm -uC` on a
- * consumer object file must show the reference; CI asserts exactly that.
- */
-#define MESHIOPLUSPLUS_LINK_CHECK_REF(Var, Sym) \
-    [[maybe_unused, gnu::used]] inline void (*const Var)() = &Sym
-#endif
-// ===== end src/cpp/include/meshioplusplus/detail/link_check.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/detail/mesh_backend_check.hpp =====
-/**
- * @file detail/mesh_backend_check.hpp
- * @brief Makes a mesh-backend mismatch across the install boundary a **link**
- * error instead of silent undefined behaviour.
- *
- * `meshioplusplus::Mesh` is a different type per backend (`mesh.hpp`), so a
- * translation unit compiled against one backend and linked against a library
- * built with another disagrees about the layout of nearly every argument it
- * passes. Nothing about that is diagnosable at run time -- it is an ODR
- * violation that usually manifests as unrelated memory corruption.
- *
- * Two guards, in order of who they catch:
- *
- *  1. `mesh.hpp` `#error`s when more than one `MESHIOPLUSPLUS_MESH_BACKEND_*`
- *     macro is defined. That catches a consumer who passes a `-D` on top of the
- *     one CMake already propagated.
- *  2. This header catches the harder case: **no** macro defined (so `mesh.hpp`
- *     silently falls through to its MESHIO default) while the library is
- *     NATIVE or KRATOS. Each backend's library defines exactly one
- *     `mesh_backend_is_<backend>()` symbol, and every TU including `mesh.hpp`
- *     references the one its own macros select. Disagree and the link fails
- *     naming the backend it expected.
- *
- * CMake consumers are already safe by construction -- the backend macro rides
- * in the exported target's `INTERFACE_COMPILE_DEFINITIONS`, so
- * `target_link_libraries(... meshioplusplus::core_kratos)` compiles the
- * consumer's own sources with `MESHIOPLUSPLUS_MESH_BACKEND_KRATOS` whether it
- * asked to or not. This guard is for everyone else: pkg-config, hand-written
- * makefiles, and IDE/compile_commands setups that pick up the include path but
- * not the definitions.
- *
- * Cost is one constant-initialized function pointer and one relocation per TU.
- * Define `MESHIOPLUSPLUS_NO_BACKEND_LINK_CHECK` to opt out.
- *
- * @note MSVC + a **shared** meshio++ is a documented gap. The MSVC arm below is
- *       `#pragma detect_mismatch`, whose `/FAILIFMISMATCH` records live in the
- *       `.obj` files; they are not reliably carried through a DLL's import
- *       library, so there the guard degrades to no check at all. Static MSVC
- *       builds and every GNU/Clang configuration are covered. A run-time probe
- *       would close it, at the price of a static initializer in every TU --
- *       exactly what this design exists to avoid.
- */
-
-// Project includes
-
-#if defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE)
-#define MESHIOPLUSPLUS_ACTIVE_BACKEND native
-#elif defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
-#define MESHIOPLUSPLUS_ACTIVE_BACKEND kratos
-#else
-#define MESHIOPLUSPLUS_ACTIVE_BACKEND meshio
-#endif
-
-/// `mesh_backend_is_<name>`, with @p name expanded first (`detail/link_check.hpp`).
-#define MESHIOPLUSPLUS_BACKEND_SYM(name) MESHIOPLUSPLUS_PP_CAT(mesh_backend_is_, name)
-/// The string form of @p name, for the MSVC arm.
-#define MESHIOPLUSPLUS_BACKEND_STR(name) MESHIOPLUSPLUS_PP_STR(name)
-
-namespace meshioplusplus::detail {
-
-/**
- * @brief Defined once per backend library; referenced by every TU that includes
- * `mesh.hpp`. Never called -- only its address is taken, so this costs a
- * relocation rather than a static initializer.
- */
-MESHIOPLUSPLUS_API void MESHIOPLUSPLUS_BACKEND_SYM(MESHIOPLUSPLUS_ACTIVE_BACKEND)();
-
-#ifndef MESHIOPLUSPLUS_NO_BACKEND_LINK_CHECK
-#if defined(__GNUC__) || defined(__clang__)
-/// Forces the symbol above to resolve (`MESHIOPLUSPLUS_LINK_CHECK_REF`: why
-/// `gnu::used` is load-bearing).
-MESHIOPLUSPLUS_LINK_CHECK_REF(mesh_backend_link_check,
-                              MESHIOPLUSPLUS_BACKEND_SYM(MESHIOPLUSPLUS_ACTIVE_BACKEND));
-#elif defined(_MSC_VER)
-// MSVC has no `used`, so the pointer above cannot be forced into the object.
-// `detect_mismatch` reaches the same failure at the same moment by a different
-// route: it embeds a /FAILIFMISMATCH record in every .obj, and the linker
-// rejects a link whose records disagree -- naming BOTH values, which is
-// strictly more informative than an undefined symbol. It also needs no symbol
-// at all, sidestepping the __declspec(dllimport) function-pointer question.
-// See the DLL caveat in the file comment above.
-#pragma detect_mismatch("meshioplusplus_mesh_backend", \
-                        MESHIOPLUSPLUS_BACKEND_STR(MESHIOPLUSPLUS_ACTIVE_BACKEND))
-#endif
-#endif
-
-}  // namespace meshioplusplus::detail
-// ===== end src/cpp/include/meshioplusplus/detail/mesh_backend_check.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/detail/abi_version_check.hpp =====
-/**
- * @file detail/abi_version_check.hpp
- * @brief Makes a C++ ABI-version mismatch across the install boundary a **link**
- * error instead of silent undefined behaviour.
- *
- * The sibling of `detail/mesh_backend_check.hpp`, for the second axis on which a
- * consumer and the library can silently disagree. That header asks "were these
- * two compiled with the same *backend*?"; this one asks "were these two compiled
- * against the same *headers*?".
- *
- * The failure it catches is the one the version pin in `doc/cpp_api.md` is the
- * only other defence against: a consumer whose translation units were compiled
- * against one meshio++'s headers linking against a different meshio++'s library.
- * `Mesh`, `ModelPart`, every options struct under `operations/` and much else are
- * header-defined, so the two then disagree about layout -- an ODR violation that
- * typically shows up as unrelated memory corruption, never as a diagnosable
- * error. It happens in practice via a relaxed `find_package` version request, a
- * distro that rebuilt the library in place, or a pkg-config /
- * `compile_commands.json` setup that picked up an include path and a `-L` from
- * different prefixes.
- *
- * The mechanism is exactly the backend guard's: the library defines a single
- * `abi_version_is_<N>()` whose *name encodes* `MESHIOPLUSPLUS_ABI_VERSION`
- * (`abi_version.hpp`), and every TU that includes `mesh.hpp` references the one
- * its own headers name. Disagree, and the link fails naming the version the TU
- * expected.
- *
- * ### Deliberately a separate symbol from the backend guard
- *
- * Fusing the two into one `meshioplusplus_kratos_v3()` would halve the
- * relocations and ruin the diagnostic: a consumer with the right backend and
- * stale headers would get a message about the backend, which is the one thing
- * that *was* right. Two axes, two symbols, two messages. The honest cost is two
- * relocations per TU instead of one -- still no static initializer, which is the
- * property that matters.
- *
- * ### What it does NOT catch
- *
- * Only the meshio++-vs-meshio++ axis. A consumer built with a different compiler,
- * standard library, `_GLIBCXX_USE_CXX11_ABI`, or set of `-D`s affecting the
- * standard library is equally broken and equally undiagnosable here; that is
- * outside any single library's reach and is why `doc/abi.md` states the
- * same-toolchain precondition explicitly.
- *
- * Cost is one constant-initialized function pointer and one relocation per TU.
- * Define `MESHIOPLUSPLUS_NO_ABI_VERSION_CHECK` to opt out.
- *
- * @note MSVC + a **shared** meshio++ is a documented gap, identically to the
- *       backend guard and for the identical reason. The MSVC arm below is
- *       `#pragma detect_mismatch`, whose `/FAILIFMISMATCH` records live in the
- *       `.obj` files; they are not reliably carried through a DLL's import
- *       library, so there this guard degrades to no check at all. Static MSVC
- *       builds and every GNU/Clang configuration are covered. On that
- *       configuration the `SOVERSION`-derived DLL name and the version pin are
- *       the remaining defences.
- */
-
-// Project includes
-
-/// `abi_version_is_<n>`, with @p n expanded first (`detail/link_check.hpp`).
-#define MESHIOPLUSPLUS_ABI_SYM(n) MESHIOPLUSPLUS_PP_CAT(abi_version_is_, n)
-/// The string form of @p n, for the MSVC arm.
-#define MESHIOPLUSPLUS_ABI_STR(n) MESHIOPLUSPLUS_PP_STR(n)
-
-namespace meshioplusplus::detail {
-
-/**
- * @brief Defined once by the library; referenced by every TU that includes
- * `mesh.hpp`. Never called -- only its address is taken, so this costs a
- * relocation rather than a static initializer.
- */
-MESHIOPLUSPLUS_API void MESHIOPLUSPLUS_ABI_SYM(MESHIOPLUSPLUS_ABI_VERSION)();
-
-#ifndef MESHIOPLUSPLUS_NO_ABI_VERSION_CHECK
-#if defined(__GNUC__) || defined(__clang__)
-/// Forces the symbol above to resolve (`MESHIOPLUSPLUS_LINK_CHECK_REF`: why
-/// `gnu::used` is load-bearing).
-MESHIOPLUSPLUS_LINK_CHECK_REF(abi_version_link_check,
-                              MESHIOPLUSPLUS_ABI_SYM(MESHIOPLUSPLUS_ABI_VERSION));
-#elif defined(_MSC_VER)
-// MSVC has no `used`, so the pointer above cannot be forced into the object.
-// detect_mismatch reaches the same failure at the same moment by a different
-// route: a /FAILIFMISMATCH record in every .obj, which the linker rejects when
-// two disagree -- naming BOTH values, which beats an undefined symbol. See the
-// DLL caveat in the file comment above.
-#pragma detect_mismatch("meshioplusplus_abi_version", \
-                        MESHIOPLUSPLUS_ABI_STR(MESHIOPLUSPLUS_ABI_VERSION))
-#endif
-#endif
-
-}  // namespace meshioplusplus::detail
-// ===== end src/cpp/include/meshioplusplus/detail/abi_version_check.hpp =====
-// ===== begin src/cpp/include/meshioplusplus/mesh.hpp =====
-/**
- * @file mesh.hpp
- * @brief Compile-time mesh-backend dispatch: selects which in-memory mesh
- * structure `meshioplusplus::Mesh` is.
- *
- * meshio++ has three interchangeable mesh backends, selected at build time
- * by the `MESHIOPLUSPLUS_MESH_BACKEND` CMake option (exactly one of the
- * `MESHIOPLUSPLUS_MESH_BACKEND_*` macros is defined — mirroring the
- * `MESHIOPLUSPLUS_PARALLEL_*` parallel-backend pattern in `parallel.hpp`):
- *
- *  - **MESHIO** (`backends/meshio_mesh.hpp`, the default): the
- *    meshio-mirroring `Mesh`/`CellBlock` over dtype-erased `NDArray`s.
- *    Required when the pybind11 extension is built — the zero-copy numpy
- *    boundary (`bindings/python/np_conversions.hpp`) is written against it.
- *  - **NATIVE** (`backends/native_mesh.hpp`): canonical statically-typed
- *    storage — Float64 points, Int64 connectivity, `CellType` enum,
- *    CSR-shaped ragged blocks. The fastest pure-C++ consumer surface; used
- *    by the WebAssembly build.
- *  - **KRATOS** (`backends/kratos_mesh.hpp`): a Kratos-Multiphysics-style
- *    `ModelPart` (Nodes/Elements/Conditions/SubModelParts) behind the same
- *    API, for near-costless exchange with Kratos (see `kratos_bridge.hpp`).
- *
- * All three implement the uniform format-facing API documented in
- * `mesh_api.hpp`; format code compiles unchanged under any of them. To add
- * a backend: add one CMake branch defining a new
- * `MESHIOPLUSPLUS_MESH_BACKEND_<NAME>` macro, one `#elif` below, and a
- * `backends/<name>_mesh.hpp` implementing the API.
- */
-
-// Exactly one backend macro may be defined. Two would silently take the first
-// branch below and ignore the rest, giving this TU a different `Mesh` from the
-// library it links against -- see detail/mesh_backend_check.hpp, which also
-// catches the opposite mistake (none defined, so the MESHIO default applies to
-// a TU linking a NATIVE/KRATOS build).
-#if (defined(MESHIOPLUSPLUS_MESH_BACKEND_MESHIO) + defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE) + \
-     defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)) > 1
-#error \
-    "meshio++: more than one MESHIOPLUSPLUS_MESH_BACKEND_* macro is defined. Define exactly the one the library you link was built with (CMake consumers inherit it automatically from meshioplusplus::core*)."
-#endif
-
-// Project includes
-// Referenced by nobody here on purpose: it plants the link-time sentinel in
-// every TU that includes mesh.hpp, which is exactly the set that could get the
-// backend wrong. IWYU pragma: keep
-// Likewise, for the second axis: same TU set, same technique, different
-// question -- "were these headers and this library the same meshio++?" rather
-// than "the same backend?". See detail/abi_version_check.hpp. IWYU pragma: keep
-
-#if defined(MESHIOPLUSPLUS_MESH_BACKEND_NATIVE)
-namespace meshioplusplus {
-using Mesh = NativeMesh;
-}
-#elif defined(MESHIOPLUSPLUS_MESH_BACKEND_KRATOS)
-namespace meshioplusplus {
-using Mesh = KratosMesh;
-}
-#else  // MESHIOPLUSPLUS_MESH_BACKEND_MESHIO (and the no-macro default)
-// backends/meshio_mesh.hpp defines `struct Mesh` directly (no alias) so the
-// pybind11 binding layer sees literally the same type as before the
-// backends existed.
-#endif
-// ===== end src/cpp/include/meshioplusplus/mesh.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/read_options.hpp =====
 /**
  * @file read_options.hpp
@@ -101416,6 +101602,510 @@ void MESHIOPLUSPLUS_ABI_SYM(MESHIOPLUSPLUS_ABI_VERSION)() {}
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/abi_version_check.cpp =====
+// ===== begin src/cpp/src/arrow_c_data.cpp =====
+#include <cerrno>
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+[[noreturn]] void arrow_fail(const std::string& rWhat) {
+    throw std::invalid_argument("meshio++: Arrow: " + rWhat);
+}
+
+const char* arrow_format(DType Dt) {
+    static constexpr detail::DTypeUtils::Table<const char*> kFormats = {"f", "g", "c", "s", "i",
+                                                                        "l", "C", "S", "I", "L"};
+    return detail::DTypeUtils::Pick(Dt, kFormats);
+}
+
+// A structure of length 0 may have null buffers, but consumers disagree about
+// it: point them here instead. Also the offsets of a list without rows.
+const std::int64_t kArrowZeros[2] = {0, 0};
+
+const void* arrow_buffer(const void* pData) {
+    return pData != nullptr ? pData : static_cast<const void*>(kArrowZeros);
+}
+
+// ------------------------------------------------------------------ export
+
+struct ArrowSchemaHolder {
+    std::string mFormat, mName, mMetadata;
+    std::vector<ArrowSchema> mChildren;
+    std::vector<ArrowSchema*> mChildPointers;
+};
+
+struct ArrowArrayHolder {
+    ArrowOwner mOwner;
+    std::vector<const void*> mBuffers;
+    std::vector<ArrowArray> mChildren;
+    std::vector<ArrowArray*> mChildPointers;
+};
+
+// Both structures release alike. A consumer may have moved a child out, which
+// leaves that child's `release` null.
+template <class TStruct, class THolder>
+void arrow_release(TStruct* pStruct) {
+    if (pStruct == nullptr || pStruct->release == nullptr)
+        return;
+    const std::unique_ptr<THolder> p_holder(static_cast<THolder*>(pStruct->private_data));
+    for (TStruct& r_child : p_holder->mChildren)
+        if (r_child.release != nullptr)
+            r_child.release(&r_child);
+    pStruct->release = nullptr;
+    pStruct->private_data = nullptr;
+}
+
+template <class THolder>
+void arrow_children(THolder& rHolder, std::size_t Num) {
+    rHolder.mChildren.resize(Num);  // value-initialized: released
+    rHolder.mChildPointers.reserve(Num);
+    for (auto& r_child : rHolder.mChildren)
+        rHolder.mChildPointers.push_back(&r_child);
+}
+
+void arrow_set_schema(ArrowSchema& rOut, std::unique_ptr<ArrowSchemaHolder> pHolder) {
+    const std::size_t num_children = pHolder->mChildren.size();
+    rOut = ArrowSchema{};
+    rOut.format = pHolder->mFormat.c_str();
+    rOut.name = pHolder->mName.c_str();
+    rOut.metadata = pHolder->mMetadata.empty() ? nullptr : pHolder->mMetadata.data();
+    // There are never nulls, but a schema that rules them out does not match the
+    // one other libraries give the same data.
+    rOut.flags = ARROW_FLAG_NULLABLE;
+    rOut.n_children = static_cast<std::int64_t>(num_children);
+    rOut.children = num_children == 0 ? nullptr : pHolder->mChildPointers.data();
+    rOut.private_data = pHolder.release();
+    rOut.release = &arrow_release<ArrowSchema, ArrowSchemaHolder>;
+}
+
+/// A schema and an array under construction: released unless handed over.
+class ArrowPair {
+public:
+    ArrowPair() = default;
+    ArrowPair(const ArrowPair&) = delete;
+    ArrowPair& operator=(const ArrowPair&) = delete;
+    ~ArrowPair() {
+        if (mSchema.release != nullptr)
+            mSchema.release(&mSchema);
+        if (mArray.release != nullptr)
+            mArray.release(&mArray);
+    }
+
+    void Set(std::string Format, std::string Name, std::size_t Length,
+             std::vector<const void*> Buffers, ArrowOwner pOwner, std::size_t NumChildren = 0,
+             std::string Metadata = {}) {
+        auto p_schema = std::make_unique<ArrowSchemaHolder>();
+        auto p_array = std::make_unique<ArrowArrayHolder>();
+        p_schema->mFormat = std::move(Format);
+        p_schema->mName = std::move(Name);
+        p_schema->mMetadata = std::move(Metadata);
+        p_array->mOwner = std::move(pOwner);
+        p_array->mBuffers = std::move(Buffers);
+        arrow_children(*p_schema, NumChildren);
+        arrow_children(*p_array, NumChildren);
+        arrow_set_schema(mSchema, std::move(p_schema));
+
+        mArray.length = static_cast<std::int64_t>(Length);
+        mArray.n_buffers = static_cast<std::int64_t>(p_array->mBuffers.size());
+        mArray.buffers = p_array->mBuffers.data();
+        mArray.n_children = static_cast<std::int64_t>(NumChildren);
+        mArray.children = NumChildren == 0 ? nullptr : p_array->mChildPointers.data();
+        mArray.private_data = p_array.release();
+        mArray.release = &arrow_release<ArrowArray, ArrowArrayHolder>;
+    }
+
+    void SetChild(std::size_t Index, ArrowPair& rChild) {
+        rChild.MoveTo(mSchema.children[Index], mArray.children[Index]);
+    }
+
+    void MoveTo(ArrowSchema* pSchema, ArrowArray* pArray) {
+        *pSchema = mSchema;
+        *pArray = mArray;
+        mSchema.release = nullptr;
+        mArray.release = nullptr;
+    }
+
+private:
+    ArrowSchema mSchema{};
+    ArrowArray mArray{};
+};
+
+// Axes `Axis..` of an array: the primitive values for the last one, a
+// fixed-size list of the axes after it before that.
+void arrow_axes(ArrowPair& rOut, std::string Name, DType Dt, const std::vector<std::size_t>& rShape,
+                std::size_t Axis, std::size_t Length, const void* pData, const ArrowOwner& rOwner) {
+    if (Axis + 1 >= rShape.size()) {
+        rOut.Set(arrow_format(Dt), std::move(Name), Length, {nullptr, arrow_buffer(pData)}, rOwner);
+        return;
+    }
+    const std::size_t width = rShape[Axis + 1];
+    if (width > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        arrow_fail("a row of " + std::to_string(width) + " values is too long for a list");
+    ArrowPair child;
+    arrow_axes(child, "item", Dt, rShape, Axis + 1, Length * width, pData, rOwner);
+    rOut.Set("+w:" + std::to_string(width), std::move(Name), Length, {nullptr}, rOwner, 1);
+    rOut.SetChild(0, child);
+}
+
+void arrow_ndarray(ArrowPair& rOut, std::string Name, const NDArray& rArray,
+                   const ArrowOwner& rOwner) {
+    const std::size_t length = rArray.Ndim() == 0 ? rArray.Size() : rArray.Shape()[0];
+    arrow_axes(rOut, std::move(Name), rArray.Dtype(), rArray.Shape(), 0, length, rArray.Data(),
+               rOwner);
+}
+
+void arrow_node_ids(ArrowPair& rOut, const std::vector<std::int64_t>& rIds,
+                    const ArrowOwner& rOwner) {
+    rOut.Set("l", "item", rIds.size(), {nullptr, arrow_buffer(rIds.data())}, rOwner);
+}
+
+// A large list over `rChild`, whose rows start at `rOffsets` (n + 1 of them, or
+// none for a list without rows).
+void arrow_large_list(ArrowPair& rOut, std::string Name, const std::vector<std::int64_t>& rOffsets,
+                      ArrowPair& rChild, const ArrowOwner& rOwner) {
+    rOut.Set("+L", std::move(Name), rOffsets.empty() ? 0 : rOffsets.size() - 1,
+             {nullptr, arrow_buffer(rOffsets.data())}, rOwner, 1);
+    rOut.SetChild(0, rChild);
+}
+
+void arrow_put_int32(std::string& rOut, std::size_t Value) {
+    if (Value > static_cast<std::size_t>(std::numeric_limits<std::int32_t>::max()))
+        arrow_fail("the metadata are too long");
+    const auto v = static_cast<std::int32_t>(Value);
+    char bytes[sizeof(v)];
+    std::memcpy(bytes, &v, sizeof(v));
+    rOut.append(bytes, sizeof(v));
+}
+
+std::string arrow_metadata(const ArrowMetadata& rMetadata) {
+    std::string out;
+    if (rMetadata.empty())
+        return out;
+    arrow_put_int32(out, rMetadata.size());
+    for (const auto& [r_key, r_value] : rMetadata) {
+        arrow_put_int32(out, r_key.size());
+        out += r_key;
+        arrow_put_int32(out, r_value.size());
+        out += r_value;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------ stream
+
+std::string arrow_metadata_bytes(const char* pMetadata) {
+    if (pMetadata == nullptr)
+        return {};
+    std::size_t size = 0;
+    const auto next = [&]() {
+        std::int32_t v = 0;
+        std::memcpy(&v, pMetadata + size, sizeof(v));
+        size += sizeof(v);
+        return v;
+    };
+    const std::int32_t pairs = next();
+    for (std::int32_t i = 0; i < pairs; ++i)
+        for (int part = 0; part < 2; ++part) {
+            const std::int32_t length = next();
+            size += static_cast<std::size_t>(length);
+        }
+    return {pMetadata, size};
+}
+
+// A copy of a schema: a stream gives a new one at every call of `get_schema`.
+void arrow_copy_schema(const ArrowSchema& rFrom, ArrowSchema& rTo) {
+    if (rFrom.dictionary != nullptr)
+        arrow_fail("a stream of dictionary-encoded columns is not supported");
+    auto p_holder = std::make_unique<ArrowSchemaHolder>();
+    p_holder->mFormat = rFrom.format;
+    p_holder->mName = rFrom.name != nullptr ? rFrom.name : "";
+    p_holder->mMetadata = arrow_metadata_bytes(rFrom.metadata);
+    arrow_children(*p_holder, static_cast<std::size_t>(rFrom.n_children));
+    auto* p_raw = p_holder.get();
+    arrow_set_schema(rTo, std::move(p_holder));  // from here on `rTo` can be released
+    rTo.flags = rFrom.flags;
+    try {
+        for (std::size_t i = 0; i < p_raw->mChildren.size(); ++i)
+            arrow_copy_schema(*rFrom.children[i], p_raw->mChildren[i]);
+    } catch (...) {
+        rTo.release(&rTo);
+        throw;
+    }
+}
+
+struct ArrowStreamHolder {
+    ArrowSchema mSchema{};
+    ArrowArray mArray{};
+    ArrowStreamHolder() = default;
+    ArrowStreamHolder(const ArrowStreamHolder&) = delete;
+    ArrowStreamHolder& operator=(const ArrowStreamHolder&) = delete;
+    ~ArrowStreamHolder() {
+        if (mSchema.release != nullptr)
+            mSchema.release(&mSchema);
+        if (mArray.release != nullptr)
+            mArray.release(&mArray);
+    }
+};
+
+int arrow_stream_schema(ArrowArrayStream* pStream, ArrowSchema* pOut) {
+    try {
+        arrow_copy_schema(static_cast<ArrowStreamHolder*>(pStream->private_data)->mSchema, *pOut);
+        return 0;
+    } catch (...) {
+        return ENOMEM;  // export_arrow_stream refused everything else
+    }
+}
+
+int arrow_stream_next(ArrowArrayStream* pStream, ArrowArray* pOut) {
+    // The array the first time, then a released one: the end of the stream.
+    ArrowArray& r_array = static_cast<ArrowStreamHolder*>(pStream->private_data)->mArray;
+    *pOut = r_array;
+    r_array = ArrowArray{};
+    return 0;
+}
+
+const char* arrow_stream_error(ArrowArrayStream*) {
+    return nullptr;
+}
+
+void arrow_stream_release(ArrowArrayStream* pStream) {
+    delete static_cast<ArrowStreamHolder*>(pStream->private_data);
+    pStream->release = nullptr;
+    pStream->private_data = nullptr;
+}
+
+// ------------------------------------------------------------------ import
+
+std::size_t arrow_size(std::int64_t Value, const char* pWhat) {
+    if (Value < 0)
+        arrow_fail(std::string("negative ") + pWhat);
+    return static_cast<std::size_t>(Value);
+}
+
+std::size_t arrow_product(std::size_t A, std::size_t B) {
+    if (B != 0 && A > static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max()) / B)
+        arrow_fail("the array is too long");
+    return A * B;
+}
+
+bool arrow_bit(const void* pBits, std::size_t Index) {
+    return ((static_cast<const unsigned char*>(pBits)[Index / 8] >> (Index % 8)) & 1U) != 0;
+}
+
+// Rows `[First, First + Length)` of @p rArray, `First` counting its own offset,
+// must be there and hold no nulls.
+void arrow_check_rows(const ArrowArray& rArray, std::size_t First, std::size_t Length,
+                      const std::string& rName) {
+    const std::size_t offset = arrow_size(rArray.offset, "offset");
+    const std::size_t length = arrow_size(rArray.length, "length");
+    if (First < offset || First - offset > length || length - (First - offset) < Length)
+        arrow_fail("'" + rName + "' has " + std::to_string(length) +
+                   " rows, fewer than its parent");
+    if (rArray.null_count == 0 || rArray.n_buffers < 1 || rArray.buffers[0] == nullptr)
+        return;
+    for (std::size_t i = First; i < First + Length; ++i)
+        if (!arrow_bit(rArray.buffers[0], i))
+            arrow_fail("'" + rName + "' has nulls, which a mesh array cannot hold");
+}
+
+NDArray arrow_import(const ArrowSchema& rSchema, const ArrowArray& rArray, std::size_t First,
+                     std::size_t Length, const std::string& rName) {
+    arrow_check_rows(rArray, First, Length, rName);
+    if (rSchema.dictionary != nullptr)
+        arrow_fail("'" + rName + "' is dictionary-encoded, which is not supported");
+    const std::string_view format = rSchema.format != nullptr ? rSchema.format : "";
+
+    if (format.substr(0, 3) == "+w:") {
+        std::size_t width = 0;
+        const char* p_end = format.data() + format.size();
+        const auto parsed = std::from_chars(format.data() + 3, p_end, width);
+        if (parsed.ec != std::errc() || parsed.ptr != p_end)
+            arrow_fail("'" + rName + "' has the format '" + std::string(format) + "'");
+        if (rSchema.n_children != 1 || rArray.n_children != 1)
+            arrow_fail("'" + rName + "' is a list without its one child");
+        const ArrowArray& r_child = *rArray.children[0];
+        const std::size_t first =
+            arrow_product(First, width) + arrow_size(r_child.offset, "offset");
+        NDArray values =
+            arrow_import(*rSchema.children[0], r_child, first, arrow_product(Length, width), rName);
+        std::vector<std::size_t> shape = values.Shape();
+        shape[0] = width;
+        shape.insert(shape.begin(), Length);
+        values.Reshape(std::move(shape));
+        return values;
+    }
+
+    if (rArray.n_buffers != 2)
+        arrow_fail("'" + rName + "' has the Arrow format '" + std::string(format) +
+                   "', not numbers or fixed-size lists of them");
+    const void* p_values = rArray.buffers[1];
+    if (p_values == nullptr && Length != 0)
+        arrow_fail("'" + rName + "' has no values");
+    if (format == "b") {
+        NDArray out = NDArray::Uninit(DType::UInt8, {Length});
+        for (std::size_t i = 0; i < Length; ++i)
+            out.As<std::uint8_t>()[i] = arrow_bit(p_values, First + i) ? 1 : 0;
+        return out;
+    }
+    for (std::size_t i = 0; i < detail::DTypeUtils::kNumDTypes; ++i) {
+        const auto dtype = static_cast<DType>(i);
+        if (format != arrow_format(dtype))
+            continue;
+        NDArray out = NDArray::Uninit(dtype, {Length});
+        if (Length != 0)
+            std::memcpy(out.Data(),
+                        static_cast<const std::byte*>(p_values) + First * dtype_size(dtype),
+                        out.Nbytes());
+        return out;
+    }
+    arrow_fail("'" + rName + "' has the Arrow format '" + std::string(format) +
+               "', not numbers or fixed-size lists of them");
+}
+
+void arrow_check_import(const ArrowSchema* pSchema, const ArrowArray* pArray) {
+    if (pSchema == nullptr || pArray == nullptr)
+        arrow_fail("the schema or the array is null");
+    if (pSchema->release == nullptr || pArray->release == nullptr)
+        arrow_fail("the schema or the array has already been released");
+}
+
+}  // namespace
+
+void export_ndarray_to_arrow(const NDArray& rArray, ArrowOwner pOwner, ArrowSchema* pSchema,
+                             ArrowArray* pArray) {
+    ArrowPair out;
+    arrow_ndarray(out, "", rArray, pOwner);
+    out.MoveTo(pSchema, pArray);
+}
+
+void export_cells_to_arrow(const Mesh& rMesh, std::size_t Block, ArrowOwner pOwner,
+                           ArrowSchema* pSchema, ArrowArray* pArray) {
+    if (Block >= rMesh.NumCellBlocks())
+        throw std::out_of_range("meshio++: Arrow: no cell block " + std::to_string(Block));
+    const auto cells = rMesh.Cells(Block);
+    std::string name(cells.Type());
+    ArrowPair out;
+    if (!cells.IsRagged() && cells.Conn().Ndim() >= 2) {
+        arrow_ndarray(out, std::move(name), cells.Conn(), pOwner);
+    } else {
+        ArrowPair nodes;
+        arrow_node_ids(nodes, cells.Flat(), pOwner);
+        if (cells.IsPolyhedron()) {
+            ArrowPair faces;
+            arrow_large_list(faces, "item", cells.RowOffsets(), nodes, pOwner);
+            arrow_large_list(out, std::move(name), cells.FaceOffsets(), faces, pOwner);
+        } else {
+            arrow_large_list(out, std::move(name), cells.RowOffsets(), nodes, pOwner);
+        }
+    }
+    out.MoveTo(pSchema, pArray);
+}
+
+void export_columns_to_arrow(std::vector<ArrowColumn> Columns, const ArrowMetadata& rMetadata,
+                             ArrowOwner pOwner, ArrowSchema* pSchema, ArrowArray* pArray) {
+    // The columns that own their buffers live as long as the export does.
+    struct Kept {
+        std::vector<ArrowColumn> mColumns;
+        ArrowOwner mOwner;
+    };
+    const auto p_kept = std::make_shared<const Kept>(Kept{std::move(Columns), std::move(pOwner)});
+    const std::vector<ArrowColumn>& r_columns = p_kept->mColumns;
+    const auto rows = [](const ArrowColumn& rColumn) {
+        const NDArray& r_array = rColumn.mOffsets.Size() != 0 ? rColumn.mOffsets : rColumn.mValues;
+        const std::size_t n = r_array.Ndim() == 0 ? r_array.Size() : r_array.Shape()[0];
+        return rColumn.mOffsets.Size() != 0 ? n - 1 : n;
+    };
+    const std::size_t length = r_columns.empty() ? 0 : rows(r_columns.front());
+
+    ArrowPair out;
+    out.Set("+s", "", length, {nullptr}, p_kept, r_columns.size(), arrow_metadata(rMetadata));
+    for (std::size_t i = 0; i < r_columns.size(); ++i) {
+        const ArrowColumn& r_column = r_columns[i];
+        if (rows(r_column) != length)
+            arrow_fail("column '" + r_column.mName + "' has " + std::to_string(rows(r_column)) +
+                       " rows, not the " + std::to_string(length) + " of '" +
+                       r_columns.front().mName + "'");
+        ArrowPair child;
+        if (r_column.mOffsets.Size() == 0) {
+            arrow_ndarray(child, r_column.mName, r_column.mValues, p_kept);
+        } else {
+            const DType offsets = r_column.mOffsets.Dtype();
+            if (offsets != DType::Int32 && offsets != DType::Int64)
+                arrow_fail("the offsets of '" + r_column.mName + "' are neither Int32 nor Int64");
+            child.Set(offsets == DType::Int32 ? "u" : "U", r_column.mName, length,
+                      {nullptr, r_column.mOffsets.Data(), arrow_buffer(r_column.mValues.Data())},
+                      p_kept);
+        }
+        out.SetChild(i, child);
+    }
+    out.MoveTo(pSchema, pArray);
+}
+
+void export_arrow_stream(ArrowSchema* pSchema, ArrowArray* pArray, ArrowArrayStream* pStream) {
+    arrow_check_import(pSchema, pArray);
+    auto p_holder = std::make_unique<ArrowStreamHolder>();
+    arrow_copy_schema(*pSchema, p_holder->mSchema);
+    pSchema->release(pSchema);
+    p_holder->mArray = *pArray;
+    pArray->release = nullptr;
+    pStream->get_schema = &arrow_stream_schema;
+    pStream->get_next = &arrow_stream_next;
+    pStream->get_last_error = &arrow_stream_error;
+    pStream->release = &arrow_stream_release;
+    pStream->private_data = p_holder.release();
+}
+
+NDArray import_ndarray_from_arrow(ArrowSchema* pSchema, ArrowArray* pArray) {
+    arrow_check_import(pSchema, pArray);
+    const std::string name =
+        pSchema->name != nullptr && *pSchema->name != '\0' ? pSchema->name : "array";
+    NDArray out = arrow_import(*pSchema, *pArray, arrow_size(pArray->offset, "offset"),
+                               arrow_size(pArray->length, "length"), name);
+    pSchema->release(pSchema);
+    pArray->release(pArray);
+    return out;
+}
+
+std::vector<std::pair<std::string, NDArray>> import_columns_from_arrow(ArrowSchema* pSchema,
+                                                                       ArrowArray* pArray) {
+    arrow_check_import(pSchema, pArray);
+    if (pSchema->format == nullptr || std::string_view(pSchema->format) != "+s" ||
+        pSchema->n_children != pArray->n_children)
+        arrow_fail("expected a struct array (a record batch)");
+    const std::size_t first = arrow_size(pArray->offset, "offset");
+    const std::size_t length = arrow_size(pArray->length, "length");
+    arrow_check_rows(*pArray, first, length, "the record batch");
+    std::vector<std::pair<std::string, NDArray>> out;
+    for (std::int64_t i = 0; i < pSchema->n_children; ++i) {
+        const ArrowSchema& r_schema = *pSchema->children[i];
+        const ArrowArray& r_array = *pArray->children[i];
+        std::string name = r_schema.name != nullptr ? r_schema.name : "";
+        // A slice of a batch leaves its children whole and moves its own offset.
+        NDArray values = arrow_import(r_schema, r_array,
+                                      first + arrow_size(r_array.offset, "offset"), length, name);
+        out.emplace_back(std::move(name), std::move(values));
+    }
+    pSchema->release(pSchema);
+    pArray->release(pArray);
+    return out;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/arrow_c_data.cpp =====
 // ===== begin src/cpp/src/detail/abaqus_types.cpp =====
 #include <cctype>
 #include <cstddef>

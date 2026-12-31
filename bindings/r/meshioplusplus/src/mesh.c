@@ -839,6 +839,51 @@ SEXP R_mio_add_field_data(SEXP mesh, SEXP name, SEXP data) {
     return add_data(mesh, name, data, 2);
 }
 
+/* --- Apache Arrow ------------------------------------------------------- */
+
+/* The structure behind one of nanoarrow's external pointers. */
+static void *arrow_pointer(SEXP ptr, const char *what) {
+    void *p = TYPEOF(ptr) == EXTPTRSXP ? R_ExternalPtrAddr(ptr) : NULL;
+    if (!p) {
+        Rf_error("%s is not a nanoarrow object", what);
+    }
+    return p;
+}
+
+static mio_data_location arrow_location(const char *location) {
+    return strcmp(location, "cell") == 0 ? MIO_DATA_CELL : MIO_DATA_POINT;
+}
+
+SEXP R_mio_to_nanoarrow(SEXP mesh, SEXP location, SEXP name, SEXP block, SEXP schema,
+                        SEXP array) {
+    const mio_mesh *m = mio_r_mesh(mesh);
+    const char *where = mio_r_string(location, "location");
+    const char *nm = name == R_NilValue ? NULL : mio_r_string(name, "name");
+    const int64_t b = (int64_t)Rf_asReal(block) - 1;
+    struct ArrowSchema *s = (struct ArrowSchema *)arrow_pointer(schema, "schema");
+    struct ArrowArray *a = (struct ArrowArray *)arrow_pointer(array, "array");
+    mio_status st;
+    if (strcmp(where, "points") == 0) {
+        st = mio_mesh_export_points_arrow(m, s, a);
+    } else if (strcmp(where, "cells") == 0) {
+        st = mio_mesh_export_cells_arrow(m, b, s, a);
+    } else {
+        st = mio_mesh_export_data_arrow(m, arrow_location(where), nm, b, s, a);
+    }
+    mio_r_check(st, "to_nanoarrow");
+    return R_NilValue;
+}
+
+SEXP R_mio_from_nanoarrow(SEXP mesh, SEXP location, SEXP name, SEXP schema, SEXP array) {
+    mio_r_check(mio_mesh_import_data_arrow(
+                    mio_r_mesh(mesh), arrow_location(mio_r_string(location, "location")),
+                    name == R_NilValue ? NULL : mio_r_string(name, "name"),
+                    (struct ArrowSchema *)arrow_pointer(schema, "schema"),
+                    (struct ArrowArray *)arrow_pointer(array, "array")),
+                "from_nanoarrow");
+    return R_NilValue;
+}
+
 /* --- named regions ------------------------------------------------------ */
 
 typedef struct {

@@ -40,6 +40,7 @@ cargo test --manifest-path bindings/rust/Cargo.toml
 
 ### Crate features
 
+- `arrow` — exchanges arrays with [arrow-rs](https://github.com/apache/arrow-rs) (`arrow-array` 60) through the [Arrow C Data Interface](/interop#arrow-c-data): `Mesh::points_arrow`, `cell_block_arrow`, `point_data_arrow`, `cell_data_arrow` and the `RecordBatch`es `point_data_batch` and `cell_data_batch` copy nothing and may outlive the mesh; `add_point_data_arrow` and `append_cell_data_arrow` copy.
 - `ndarray` — enables zero-copy `ndarray::ArrayView2` accessors (`Mesh::points_array`, `Mesh::cell_block_array`) on `meshioplusplus`.
 - `vendored` — builds `libmeshioplusplus` from the repository tree with the `cmake` crate (C API only, with optional HDF5, netCDF, and OpenCASCADE disabled).
 
@@ -107,7 +108,7 @@ With the C API installed into `<prefix>`:
 export MESHIOPLUSPLUS_DIR=<prefix>
 export LD_LIBRARY_PATH=<prefix>/lib
 cargo test --manifest-path bindings/rust/Cargo.toml
-cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray
+cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray,arrow
 cargo run --manifest-path bindings/rust/Cargo.toml --example basic
 ```
 

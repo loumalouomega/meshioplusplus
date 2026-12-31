@@ -9,6 +9,8 @@
 //! Rust's borrow checker enforces the C API's "borrows expire on mutation"
 //! rule at compile time.
 
+#[cfg(feature = "arrow")]
+mod arrow;
 pub mod block_writer;
 pub mod error;
 pub mod io;

@@ -236,6 +236,7 @@ if TYPE_CHECKING:
         split_interface,
     )
     from ._interop import (
+        arrow_view,
         from_arrow,
         from_pyvista,
         from_skfem,
@@ -687,6 +688,7 @@ _LAZY_ATTRS = {
     "read_parquet": "_interop",
     "sequence_to_xarray": "_interop",
     "to_arrow": "_interop",
+    "arrow_view": "_interop",
     "to_pandas": "_interop",
     "to_polars": "_interop",
     "to_pyvista": "_interop",
@@ -1228,6 +1230,7 @@ __all__ = [
     "from_blender",
     "has_blender",
     "to_arrow",
+    "arrow_view",
     "from_arrow",
     "write_parquet",
     "read_parquet",

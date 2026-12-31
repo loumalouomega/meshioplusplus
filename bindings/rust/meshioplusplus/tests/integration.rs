@@ -635,3 +635,55 @@ fn exodus_side_channel_reads_and_writes_back() {
     }
     let _ = std::fs::remove_file(&path);
 }
+
+#[cfg(feature = "arrow")]
+#[test]
+fn arrow_exports_share_and_outlive_the_mesh() {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Float64Type, Int64Type};
+    use arrow_array::{Array, Int32Array, StringArray};
+
+    let mut m = make_tet_mesh();
+    m.add_point_data_f64("T", &[1.0, 2.0, 3.0, 4.0], &[4]).unwrap();
+    m.add_polygon_block("polygon", &[0, 3, 7], &[0, 1, 2, 0, 1, 2, 3])
+        .unwrap();
+    m.append_cell_data_arrow("id", &Int32Array::from(vec![7]))
+        .unwrap();
+    m.append_cell_data_arrow("id", &Int32Array::from(vec![8, 9]))
+        .unwrap();
+
+    let points = m.points_arrow().unwrap();
+    let xyz = points.as_fixed_size_list();
+    assert_eq!((xyz.len(), xyz.value_length()), (4, 3));
+    let values = xyz.values().as_primitive::<Float64Type>();
+    assert_eq!(
+        values.values().as_ptr(),
+        m.points_f64().unwrap().as_ptr(),
+        "the export points at the mesh's own buffer"
+    );
+    let polygons = m.cell_block_arrow(1).unwrap();
+    let second = polygons.as_list::<i64>().value(1);
+    assert_eq!(second.as_primitive::<Int64Type>().values(), &[0, 1, 2, 3]);
+
+    let batch = m.point_data_batch().unwrap();
+    assert_eq!(batch.schema().field(0).name(), "T");
+    let ids = m.cell_data_arrow("id", 1).unwrap();
+    assert_eq!(m.cell_data_batch(0).unwrap().num_rows(), 1);
+    assert!(m.cell_data_arrow("id", 2).is_err());
+    assert!(m
+        .add_point_data_arrow("name", &StringArray::from(vec!["a", "b", "c", "d"]))
+        .is_err());
+    assert!(m
+        .add_point_data_arrow("T", &Int32Array::from(vec![1, 2]))
+        .is_err());
+
+    // Replaced, then dropped: the exports stay as they were.
+    m.add_point_data_f64("T", &[0.0; 4], &[4]).unwrap();
+    let copy = m.point_data_arrow("T").unwrap();
+    drop(m);
+    let t = batch.column(0).as_primitive::<Float64Type>();
+    assert_eq!(t.values(), &[1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(copy.as_primitive::<Float64Type>().values(), &[0.0; 4]);
+    assert_eq!(values.value(3), 1.0);
+    assert_eq!(ids.len(), 2);
+}

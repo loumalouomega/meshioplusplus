@@ -17,11 +17,13 @@ and that a returned wrapper outlives the mesh it was built from.
 
 from __future__ import annotations
 
+import ctypes
 import gc
 import json
 import pathlib
 import subprocess
 import sys
+import weakref
 
 import numpy as np
 import pytest
@@ -495,6 +497,7 @@ def test_public_api_is_exported():
         "to_dolfinx",
         "from_dolfinx",
         "to_arrow",
+        "arrow_view",
         "from_arrow",
         "write_parquet",
         "read_parquet",
@@ -508,6 +511,136 @@ def test_public_api_is_exported():
     ):
         assert name in meshioplusplus.__all__
         assert hasattr(meshioplusplus, name)
+
+
+# --------------------------------------------------------------------------- #
+# arrow_view: the PyCapsule protocol, read here with ctypes alone             #
+# --------------------------------------------------------------------------- #
+class _ArrowSchema(ctypes.Structure):
+    pass
+
+
+class _ArrowArray(ctypes.Structure):
+    pass
+
+
+_ArrowSchema._fields_ = [
+    ("format", ctypes.c_char_p),
+    ("name", ctypes.c_char_p),
+    ("metadata", ctypes.c_void_p),
+    ("flags", ctypes.c_int64),
+    ("n_children", ctypes.c_int64),
+    ("children", ctypes.POINTER(ctypes.POINTER(_ArrowSchema))),
+    ("dictionary", ctypes.c_void_p),
+    ("release", ctypes.c_void_p),
+    ("private_data", ctypes.c_void_p),
+]
+_ArrowArray._fields_ = [
+    ("length", ctypes.c_int64),
+    ("null_count", ctypes.c_int64),
+    ("offset", ctypes.c_int64),
+    ("n_buffers", ctypes.c_int64),
+    ("n_children", ctypes.c_int64),
+    ("buffers", ctypes.POINTER(ctypes.c_void_p)),
+    ("children", ctypes.POINTER(ctypes.POINTER(_ArrowArray))),
+    ("dictionary", ctypes.c_void_p),
+    ("release", ctypes.c_void_p),
+    ("private_data", ctypes.c_void_p),
+]
+
+
+def _capsule_struct(capsule, name, struct):
+    get = ctypes.pythonapi.PyCapsule_GetPointer
+    get.restype = ctypes.c_void_p
+    get.argtypes = [ctypes.py_object, ctypes.c_char_p]
+    return struct.from_address(get(capsule, name))
+
+
+def _arrow_structs(view):
+    capsules = view.__arrow_c_array__()
+    schema = _capsule_struct(capsules[0], b"arrow_schema", _ArrowSchema)
+    array = _capsule_struct(capsules[1], b"arrow_array", _ArrowArray)
+    return capsules, schema, array
+
+
+def test_arrow_view_shares_buffers_and_keeps_them_alive():
+    pytest.importorskip("meshioplusplus._core")
+    mesh = _triangle_mesh()
+    pointers = [mesh.points.ctypes.data, mesh.point_data["T"].ctypes.data]
+
+    points, schema, array = _arrow_structs(meshioplusplus.arrow_view(mesh, "points"))
+    assert schema.format == b"+w:3"
+    assert array.length == 4
+    assert array.children[0].contents.buffers[1] == pointers[0]
+
+    table, schema, array = _arrow_structs(meshioplusplus.arrow_view(mesh))
+    names = [schema.children[i].contents.name for i in range(schema.n_children)]
+    assert names == [b"x", b"y", b"z", b"T", b"v"]
+    assert schema.children[4].contents.format == b"+w:3"
+    column = array.children[3].contents
+    assert column.buffers[1] == pointers[1]
+
+    # The export, not the mesh, now keeps the array.
+    alive = weakref.ref(mesh.point_data["T"])
+    expected = mesh.point_data["T"].copy()
+    del mesh
+    gc.collect()
+    assert alive() is not None
+    values = (ctypes.c_double * 4).from_address(column.buffers[1])
+    assert np.array_equal(np.array(values), expected)
+    del table, points, schema, array, column, values
+    gc.collect()
+    assert alive() is None
+
+
+def test_arrow_view_ragged_cells_and_text():
+    pytest.importorskip("meshioplusplus._core")
+    mesh = meshioplusplus.Mesh(
+        np.zeros((6, 3)),
+        [
+            ("polygon", [[0, 1, 2], [2, 3, 4, 5]]),
+            (
+                "polyhedron4",
+                [[[0, 1, 2], [0, 1, 3], [1, 2, 3], [0, 2, 3]]],
+            ),
+        ],
+    )
+    keep, schema, array = _arrow_structs(
+        meshioplusplus.arrow_view(mesh, "cells", block=0)
+    )
+    assert (schema.format, array.length) == (b"+L", 2)
+    offsets = (ctypes.c_int64 * 3).from_address(array.buffers[1])
+    assert list(offsets) == [0, 3, 7]
+    nodes = (ctypes.c_int64 * 7).from_address(array.children[0].contents.buffers[1])
+    assert list(nodes) == [0, 1, 2, 2, 3, 4, 5]
+
+    keep, schema, array = _arrow_structs(
+        meshioplusplus.arrow_view(mesh, "cells", block=1)
+    )
+    faces = array.children[0].contents
+    assert (array.length, faces.length, faces.children[0].contents.length) == (1, 4, 12)
+
+    keep, schema, array = _arrow_structs(meshioplusplus.arrow_view(mesh, "cell"))
+    text = array.children[1].contents
+    assert schema.children[1].contents.format == b"u"
+    offsets = list((ctypes.c_int32 * 4).from_address(text.buffers[1]))
+    assert offsets == [0, 7, 14, 25]
+    assert ctypes.string_at(text.buffers[2], 25) == b"polygonpolygonpolyhedron4"
+
+
+@pytest.mark.parametrize(
+    "location, block, message",
+    [
+        ("edges", None, "unknown location 'edges'"),
+        ("cells", None, "has 3 cell blocks"),
+        ("cells", 3, "no cell block 3"),
+        ("points", 0, "takes no block"),
+    ],
+)
+def test_arrow_view_refusals(location, block, message):
+    pytest.importorskip("meshioplusplus._core")
+    with pytest.raises(ValueError, match=message):
+        meshioplusplus.arrow_view(_mixed_mesh(), location, block)
 
 
 # --------------------------------------------------------------------------- #
@@ -891,6 +1024,32 @@ def test_arrow_round_trip_restores_component_shape():
     assert arrays["v"].shape == (4, 3)
     assert np.allclose(arrays["v"], mesh.point_data["v"])
     assert np.allclose(arrays["T"], mesh.point_data["T"])
+
+
+def test_arrow_view_is_the_table_of_to_arrow():
+    pa = pytest.importorskip("pyarrow")
+    pytest.importorskip("meshioplusplus._core")
+    mesh = _mixed_mesh()
+    for location in ("point", "cell"):
+        table = pa.table(meshioplusplus.arrow_view(mesh, location))
+        table.validate(full=True)
+        expected = meshioplusplus.to_arrow(mesh, location)
+        assert table.schema.equals(expected.schema, check_metadata=True)
+        assert table.equals(expected)
+    points = pa.array(meshioplusplus.arrow_view(mesh, "points"))
+    points.validate(full=True)
+    assert np.shares_memory(points.flatten().to_numpy(), mesh.points)
+    triangles = pa.array(meshioplusplus.arrow_view(mesh, "cells", block=0))
+    assert triangles.to_pylist() == mesh.cells[0].data.tolist()
+
+
+def test_arrow_view_in_polars_and_duckdb():
+    pytest.importorskip("meshioplusplus._core")
+    view = meshioplusplus.arrow_view(_mixed_mesh(), "cell")
+    pl = pytest.importorskip("polars")
+    assert pl.DataFrame(view)["cell_type"].to_list()[:2] == ["triangle", "quad"]
+    duckdb = pytest.importorskip("duckdb")
+    assert duckdb.sql("SELECT max(cell), count(*) FROM view").fetchall() == [(3, 4)]
 
 
 def test_parquet_round_trip(tmp_path):

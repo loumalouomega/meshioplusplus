@@ -210,7 +210,11 @@
     "mio_voxel_opts_init",
     "mio_write",
     "mio_write_opts_init",
-    "mio_xdmf_series_opts_init"
+    "mio_xdmf_series_opts_init",
+    "mio_mesh_export_cells_arrow",
+    "mio_mesh_export_data_arrow",
+    "mio_mesh_export_points_arrow",
+    "mio_mesh_import_data_arrow"
   ],
   "r_exempt": [
     "mio_agglomerate",

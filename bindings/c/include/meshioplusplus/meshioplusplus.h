@@ -6596,6 +6596,95 @@ MIO_API int64_t mio_mesh_get_field_string(const mio_mesh* mesh, const char* name
                                           int64_t buflen);
 
 /* ---------------------------------------------------------------------
+ * Apache Arrow C Data Interface
+ *
+ * Points, connectivity and data arrays as Arrow arrays, for anything that
+ * imports them (pyarrow, polars, DuckDB, arrow-rs, nanoarrow). meshio++ does
+ * not link Arrow, and no value is copied: an exported array points at the
+ * mesh's own buffers and keeps them alive until it is released, also past
+ * mio_mesh_free(). Replacing the points or a point-data array of a mesh with
+ * live exports leaves these as they were (the handle goes on with a copy).
+ *
+ *   (n,)              the primitive type
+ *   (n, k)            fixed-size list "+w:k"
+ *   polygon block     large list "+L" of int64 node ids
+ *   polyhedron block  large list of faces, each a large list of node ids
+ *   all arrays        struct "+s", which consumers read as a record batch
+ *
+ * The caller allocates both structures (their previous contents are ignored)
+ * and must call their `release`, or pass them to a consumer that does. When a
+ * function fails there is nothing to release. See doc/interop.md.
+ * --------------------------------------------------------------------- */
+
+/* The structures as the Arrow specification gives them for copying. */
+#ifndef ARROW_C_DATA_INTERFACE
+#define ARROW_C_DATA_INTERFACE
+
+#define ARROW_FLAG_DICTIONARY_ORDERED 1
+#define ARROW_FLAG_NULLABLE 2
+#define ARROW_FLAG_MAP_KEYS_SORTED 4
+
+struct ArrowSchema {
+    const char* format;
+    const char* name;
+    const char* metadata;
+    int64_t flags;
+    int64_t n_children;
+    struct ArrowSchema** children;
+    struct ArrowSchema* dictionary;
+    void (*release)(struct ArrowSchema*);
+    void* private_data;
+};
+
+struct ArrowArray {
+    int64_t length;
+    int64_t null_count;
+    int64_t offset;
+    int64_t n_buffers;
+    int64_t n_children;
+    const void** buffers;
+    struct ArrowArray** children;
+    struct ArrowArray* dictionary;
+    void (*release)(struct ArrowArray*);
+    void* private_data;
+};
+
+#endif /* ARROW_C_DATA_INTERFACE */
+
+/** Export the `(num_points, point_dim)` coordinates. */
+MIO_API mio_status mio_mesh_export_points_arrow(const mio_mesh* mesh, struct ArrowSchema* schema,
+                                                struct ArrowArray* array);
+
+/** Export cell block `block`'s 0-based connectivity, ragged blocks included. */
+MIO_API mio_status mio_mesh_export_cells_arrow(const mio_mesh* mesh, int64_t block,
+                                               struct ArrowSchema* schema,
+                                               struct ArrowArray* array);
+
+/**
+ * Export the data array `name`, or with `name` NULL every array of `location`
+ * as one struct array. `location` is MIO_DATA_POINT (`block` is ignored) or
+ * MIO_DATA_CELL, whose arrays are per cell block: one export per block, as
+ * Arrow tables hold one batch per chunk. Field data have no rows and are
+ * refused with MIO_ERR_UNSUPPORTED.
+ */
+MIO_API mio_status mio_mesh_export_data_arrow(const mio_mesh* mesh, mio_data_location location,
+                                              const char* name, int64_t block,
+                                              struct ArrowSchema* schema,
+                                              struct ArrowArray* array);
+
+/**
+ * Attach an Arrow array as the data array `name`, or with `name` NULL every
+ * field of a struct array under its own name: as mio_mesh_add_point_data() for
+ * MIO_DATA_POINT and mio_mesh_append_cell_data() for MIO_DATA_CELL. Numbers,
+ * booleans (as uint8) and fixed-size lists of them, without nulls. The values
+ * are copied, like every setter's, since Arrow data are immutable. Both
+ * structures are released on success and untouched on failure.
+ */
+MIO_API mio_status mio_mesh_import_data_arrow(mio_mesh* mesh, mio_data_location location,
+                                              const char* name, struct ArrowSchema* schema,
+                                              struct ArrowArray* array);
+
+/* ---------------------------------------------------------------------
  * Named regions
  *
  * A region is a named group of mesh entities: a gmsh physical group, an Exodus

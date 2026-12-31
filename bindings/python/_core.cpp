@@ -31,6 +31,7 @@
 #include <pybind11/stl.h>
 
 // Project includes
+#include "meshioplusplus/arrow_c_data.hpp"
 #include "meshioplusplus/detail/colormap.hpp"
 #include "meshioplusplus/detail/compressed_input.hpp"
 #include "meshioplusplus/detail/nastran_model.hpp"
@@ -2330,7 +2331,126 @@ std::pair<std::vector<double>, std::vector<double>> core_ray_arrays(
 
 }  // namespace
 
+namespace {
+
+// ------------------------------------------------------- Arrow C Data Interface
+
+using meshioplusplus_py::ensure_contiguous;
+using meshioplusplus_py::PyMeshRefs;
+using meshioplusplus_py::ragged_cellblock_from_py;
+using meshioplusplus_py::view_from_numpy;
+
+// Python references an export holds: dropped by whichever thread releases it,
+// under the GIL, and leaked when the interpreter has gone first.
+meshioplusplus::ArrowOwner core_arrow_owner(PyMeshRefs Refs) {
+    return {new PyMeshRefs(std::move(Refs)), [](PyMeshRefs* pRefs) {
+                if (Py_IsInitialized() == 0)
+                    return;
+                const py::gil_scoped_acquire gil;
+                delete pRefs;
+            }};
+}
+
+// The capsules of the Arrow PyCapsule interface: a consumer moves the structure
+// out, which leaves nothing for the destructor to release.
+template <class TStruct>
+py::capsule core_arrow_capsule(std::unique_ptr<TStruct> pStruct, const char* pName) {
+    py::capsule out(pStruct.get(), pName, [](PyObject* pCapsule) {
+        auto* p_struct =
+            static_cast<TStruct*>(PyCapsule_GetPointer(pCapsule, PyCapsule_GetName(pCapsule)));
+        if (p_struct != nullptr && p_struct->release != nullptr)
+            p_struct->release(p_struct);
+        delete p_struct;
+    });
+    pStruct.release();
+    return out;
+}
+
+struct CoreArrowExport {
+    std::unique_ptr<ArrowSchema> mpSchema = std::make_unique<ArrowSchema>();
+    std::unique_ptr<ArrowArray> mpArray = std::make_unique<ArrowArray>();
+
+    py::tuple Capsules() {
+        // Capsules first: they release what they hold if the second one fails.
+        py::capsule schema = core_arrow_capsule(std::move(mpSchema), "arrow_schema");
+        return py::make_tuple(schema, core_arrow_capsule(std::move(mpArray), "arrow_array"));
+    }
+    py::capsule Stream() {
+        auto p_stream = std::make_unique<ArrowArrayStream>();
+        meshioplusplus::export_arrow_stream(mpSchema.get(), mpArray.get(), p_stream.get());
+        return core_arrow_capsule(std::move(p_stream), "arrow_array_stream");
+    }
+};
+
+// `[(name, values, offsets or None), ...]` as one struct array.
+CoreArrowExport core_arrow_columns(const py::list& rColumns,
+                                   const meshioplusplus::ArrowMetadata& rMetadata) {
+    PyMeshRefs refs;
+    std::vector<meshioplusplus::ArrowColumn> columns;
+    for (const py::handle column : rColumns) {
+        const auto item = column.cast<py::tuple>();
+        meshioplusplus::ArrowColumn& r_out = columns.emplace_back();
+        r_out.mName = item[0].cast<std::string>();
+        r_out.mValues = view_from_numpy(ensure_contiguous(item[1], refs));
+        if (!item[2].is_none())
+            r_out.mOffsets = view_from_numpy(ensure_contiguous(item[2], refs));
+    }
+    CoreArrowExport out;
+    meshioplusplus::export_columns_to_arrow(std::move(columns), rMetadata,
+                                            core_arrow_owner(std::move(refs)), out.mpSchema.get(),
+                                            out.mpArray.get());
+    return out;
+}
+
+// A numeric array: points, or the connectivity of a rectangular block.
+CoreArrowExport core_arrow_array(const py::array& rValues) {
+    PyMeshRefs refs;
+    const meshioplusplus::NDArray view = view_from_numpy(ensure_contiguous(rValues, refs));
+    CoreArrowExport out;
+    meshioplusplus::export_ndarray_to_arrow(view, core_arrow_owner(std::move(refs)),
+                                            out.mpSchema.get(), out.mpArray.get());
+    return out;
+}
+
+// A ragged cell block, whose Python form is a list of rows: the export holds
+// the flat arrays made from it.
+CoreArrowExport core_arrow_ragged(const std::string& rType, const py::object& rRows) {
+    auto p_mesh = std::make_shared<meshioplusplus::Mesh>();
+    p_mesh->mCells.push_back(ragged_cellblock_from_py(rType, rRows));
+    CoreArrowExport out;
+    meshioplusplus::export_cells_to_arrow(*p_mesh, 0, p_mesh, out.mpSchema.get(),
+                                          out.mpArray.get());
+    return out;
+}
+
+void core_def_arrow(py::module_& m) {
+    m.def(
+        "arrow_columns",
+        [](const py::list& columns, const meshioplusplus::ArrowMetadata& metadata, bool stream) {
+            CoreArrowExport out = core_arrow_columns(columns, metadata);
+            return stream ? py::object(out.Stream()) : py::object(out.Capsules());
+        },
+        py::arg("columns"), py::arg("metadata"), py::arg("stream") = false);
+    m.def(
+        "arrow_array",
+        [](const py::array& values, bool stream) {
+            CoreArrowExport out = core_arrow_array(values);
+            return stream ? py::object(out.Stream()) : py::object(out.Capsules());
+        },
+        py::arg("values"), py::arg("stream") = false);
+    m.def(
+        "arrow_ragged",
+        [](const std::string& cell_type, const py::object& rows, bool stream) {
+            CoreArrowExport out = core_arrow_ragged(cell_type, rows);
+            return stream ? py::object(out.Stream()) : py::object(out.Capsules());
+        },
+        py::arg("cell_type"), py::arg("rows"), py::arg("stream") = false);
+}
+
+}  // namespace
+
 PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
+    core_def_arrow(m);
     m.doc() = "meshio++ C++ core (pybind11)";
     m.attr("__cpp_core__") = true;
 

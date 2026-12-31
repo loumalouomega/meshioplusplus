@@ -623,6 +623,7 @@ mio_status mio_mesh_set_points(mio_mesh* mesh, mio_dtype dtype, int64_t num_poin
         if (!to_dtype(dtype, dt) || (dt != DType::Float32 && dt != DType::Float64))
             return fail(MIO_ERR_INVALID_ARG,
                         "meshio++: points dtype must be MIO_FLOAT32 or MIO_FLOAT64");
+        mesh->BeforeReplace();
         mesh->mMesh.AssignPoints(copy_in(
             dt, {static_cast<std::size_t>(num_points), static_cast<std::size_t>(dim)}, xyz));
         return MIO_OK;
@@ -665,6 +666,18 @@ mio_status mio_mesh_add_cell_block(mio_mesh* mesh, const char* cell_type, int64_
 }
 
 }  // extern "C"
+
+namespace meshioplusplus::capi {
+
+// Adding point data may replace an array of that name, which Arrow exports may
+// point at. Nothing else a setter adds moves an array that is there.
+void capi_put_point_data(mio_mesh& rMesh, const std::string& rName, meshioplusplus::NDArray Array) {
+    if (rMesh.mMesh.HasPointData(rName))
+        rMesh.BeforeReplace();
+    rMesh.mMesh.AddPointData(rName, std::move(Array));
+}
+
+}  // namespace meshioplusplus::capi
 
 namespace {
 
@@ -761,7 +774,7 @@ mio_status mio_mesh_add_point_data(mio_mesh* mesh, const char* name, mio_dtype d
         const std::int64_t npoints = mesh ? static_cast<std::int64_t>(mesh->mMesh.NumPoints()) : -1;
         return add_named_array(mesh, name, dtype, ndim, shape, data, "mio_mesh_add_point_data",
                                npoints,
-                               [&](NDArray a) { mesh->mMesh.AddPointData(name, std::move(a)); });
+                               [&](NDArray a) { capi_put_point_data(*mesh, name, std::move(a)); });
     });
 }
 

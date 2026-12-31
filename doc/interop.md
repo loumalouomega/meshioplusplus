@@ -12,7 +12,7 @@ grid.plot(scalars="T")
 
 The targets are **PyVista**, **trimesh**, [**Open3D**](#open3d), [**DOLFINx**](#dolfinx), **Apache Arrow / Parquet**, **pandas**, **polars** and [**Conduit**](#conduit-mesh-blueprint). The same story continues on the [GPU handoff page](./gpu) — DLPack export and CuPy transfer — and the [ML data handling page](./ml) — graphs, feature matrices, dataset export and PyTorch/JAX tensors — both built on this module's payload conventions.
 
-Nothing here is part of the C++ core, which stays dependency-free. This is pure Python over the numpy the readers already return: no format is added, no binding is touched, and every third-party import is lazy.
+Apart from the [Arrow C Data Interface](#arrow-c-data), nothing here is part of the C++ core, which stays dependency-free. This is pure Python over the numpy the readers already return: no format is added, no binding is touched, and every third-party import is lazy.
 
 ## Installation
 
@@ -230,6 +230,42 @@ meshioplusplus data export mesh.vtu out.parquet --location cell
 ```
 
 A sub-verb of the [`data` group](./cli#meshioplusplus-data). It exists in the **Python CLI only** — the native C++ CLI has no counterpart, since pyarrow is a Python library. Same caveat as above: it exports data, not a mesh.
+
+## The Arrow C Data Interface {#arrow-c-data}
+
+Any library that speaks Arrow's [C Data Interface](https://arrow.apache.org/docs/format/CDataInterface.html) takes a mesh's arrays directly, with no pyarrow in between and no value copied:
+
+```python
+view = mio.arrow_view(mesh)                    # the point table of to_arrow
+polars.DataFrame(view)
+pyarrow.table(view)
+duckdb.sql("SELECT max(T) FROM view")          # finds it by the variable's name
+
+pyarrow.array(mio.arrow_view(mesh, "points"))            # fixed_size_list<double>[3]
+pyarrow.array(mio.arrow_view(mesh, "cells", block=0))    # connectivity, 0-based
+```
+
+`arrow_view` returns an object with Arrow's PyCapsule protocol (`__arrow_c_array__`, `__arrow_c_stream__`, `__arrow_c_schema__`). `"point"` and `"cell"` give the tables of [`to_arrow`](#arrow-and-parquet), schema metadata included. The arrays stay alive while the consumer holds them, also after the mesh is gone; writing into them shows through, as with `to_arrow`.
+
+The export is the C++ core's (`meshioplusplus/arrow_c_data.hpp`), so every binding whose language has a consumer offers it:
+
+| Mesh array | Arrow type |
+|---|---|
+| a data array `(n,)` | the primitive type |
+| points, a data array `(n, k)`, a rectangular cell block | `fixed_size_list[k]` |
+| a polygon block | `large_list<int64>` of node ids |
+| a polyhedron block | `large_list` of faces, each a `large_list<int64>` of node ids |
+| all arrays of a location | a struct, which consumers read as a record batch |
+
+| Language | Export | Import (copies) |
+|---|---|---|
+| C++ | `export_ndarray_to_arrow`, `export_cells_to_arrow`, `export_columns_to_arrow`, `export_arrow_stream` | `import_ndarray_from_arrow`, `import_columns_from_arrow` |
+| C | `mio_mesh_export_points_arrow`, `mio_mesh_export_cells_arrow`, `mio_mesh_export_data_arrow` | `mio_mesh_import_data_arrow` |
+| Python | `arrow_view` | `from_arrow` |
+| Rust, feature `arrow` | `points_arrow`, `cell_block_arrow`, `point_data_arrow`, `cell_data_arrow`, `point_data_batch`, `cell_data_batch` | `add_point_data_arrow`, `append_cell_data_arrow` |
+| R, with [nanoarrow](https://arrow.apache.org/nanoarrow/) | `mio_to_nanoarrow` | `mio_from_nanoarrow` |
+
+In C, Rust and R an export outlives its mesh, and replacing an array of the mesh leaves the exports of it as they were. Cell data are exported per cell block, one batch each; field data have no rows and are not exported. An import copies, because Arrow data are immutable and a mesh's arrays are not, and refuses nulls, text and nested types other than fixed-size lists. In Python a ragged cell block is a list of rows, so its flat arrays are built for the export. Fortran, Julia, Octave and MATLAB have no wrapper, since nothing there takes the structures; their own accessors already share the buffers (or, in Octave, copy them).
 
 ## pandas and polars
 

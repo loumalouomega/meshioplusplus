@@ -116,6 +116,8 @@ for (const auto block : view.Blocks()) {
 
 `meshioplusplus/conduit_blueprint.hpp`, also header-only, is built on these views: `to_blueprint(mesh, node)` and `from_blueprint(node)` convert to and from a Conduit Mesh Blueprint `conduit::Node` for an application that links Conduit itself (see [interop](/interop#in-c)).
 
+`meshioplusplus/arrow_c_data.hpp` exports points, connectivity and data arrays through the [Arrow C Data Interface](/interop#arrow-c-data) without linking Arrow. The `ArrowOwner` given to an export, a `std::shared_ptr<const void>`, keeps the buffers alive until the consumer releases the array: `export_ndarray_to_arrow(p_mesh->Points(), p_mesh, &schema, &array)` for a mesh held by a `std::shared_ptr`.
+
 ## Mesh backends in one prefix
 
 `meshioplusplus::Mesh` is [selected at compile time](/cpp_backends), so a library built for one backend cannot be linked by a translation unit compiled for another — the two disagree about the layout of nearly every argument. Rather than force each consumer to build its own private install, one prefix ships **all three backends side by side**:

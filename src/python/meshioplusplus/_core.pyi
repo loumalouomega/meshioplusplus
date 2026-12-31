@@ -63,6 +63,9 @@ __all__: list[str] = [
     "ansys_write",
     "ansysinp_read",
     "ansysinp_write",
+    "arrow_array",
+    "arrow_columns",
+    "arrow_ragged",
     "attach_fvm_quality",
     "attach_quality",
     "auto_align",
@@ -1199,6 +1202,15 @@ def ansysinp_write(
         ],
     ] = {},
 ) -> None: ...
+def arrow_array(values: numpy.ndarray, stream: bool = False) -> typing.Any: ...
+def arrow_columns(
+    columns: list,
+    metadata: collections.abc.Sequence[tuple[str, str]],
+    stream: bool = False,
+) -> typing.Any: ...
+def arrow_ragged(
+    cell_type: str, rows: typing.Any, stream: bool = False
+) -> typing.Any: ...
 def attach_fvm_quality(mesh: typing.Any) -> typing.Any: ...
 def attach_quality(mesh: typing.Any) -> typing.Any: ...
 def auto_align(

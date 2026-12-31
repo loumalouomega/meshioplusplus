@@ -19,6 +19,8 @@ readers already return, and every third-party import is lazy and named:
   ``point_data`` / ``cell_data`` into pandas / polars / DuckDB and deliberately
   does not round-trip geometry. It is not registered in the format registry, so
   ``meshioplusplus convert mesh.vtu out.parquet`` does not and will not work.
+  ``arrow_view`` hands the same tables, and points and connectivity, to any
+  library that speaks Arrow's PyCapsule protocol, with no pyarrow in between.
 * **pandas** — ``to_pandas`` (``pip install meshioplusplus[pandas]``). The same
   tabular export, straight to a ``pandas.DataFrame`` with no pyarrow or Parquet
   detour. pandas columns are one-dimensional, so a multi-component array is
@@ -1361,6 +1363,130 @@ def _arrow_shares(pa, array, values) -> bool:
         return bool(np.shares_memory(flat.to_numpy(zero_copy_only=True), values))
     except Exception:
         return False
+
+
+_ARROW_LOCATIONS = ("point", "cell", "points", "cells")
+
+
+class ArrowView:
+    """Arrays of a mesh behind Arrow's PyCapsule protocol; see :func:`arrow_view`.
+
+    Anything that takes Arrow data takes one: ``pyarrow.table(view)``,
+    ``pyarrow.array(view)``, ``polars.DataFrame(view)``, or DuckDB, which finds
+    it by its variable's name.
+    """
+
+    def __init__(self, export, refs):
+        self._export = export
+        self._meshioplusplus_refs = refs
+
+    def __arrow_c_schema__(self):
+        return self._export(False)[0]
+
+    def __arrow_c_array__(self, requested_schema=None):
+        # A producer may leave ``requested_schema`` aside; the consumer casts.
+        return self._export(False)
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        return self._export(True)
+
+
+def _arrow_column(column, notes):
+    """A :class:`Column` as the core's ``(name, values, offsets)``, or ``None``."""
+    values = column.values
+    if values.dtype == object:
+        # The one derived text column, ``cell_type``: a run of equal names per
+        # cell block.
+        starts = np.flatnonzero(np.r_[True, values[1:] != values[:-1]][: len(values)])
+        counts = np.diff(np.r_[starts, len(values)])
+        names = [str(values[i]).encode() for i in starts]
+        text = b"".join(name * int(n) for name, n in zip(names, counts))
+        offsets = np.zeros(len(values) + 1, dtype=np.int64)
+        np.cumsum(np.repeat([len(n) for n in names], counts), out=offsets[1:])
+        if offsets[-1] <= np.iinfo(np.int32).max:
+            offsets = offsets.astype(np.int32)
+        return column.name, np.frombuffer(text, dtype=np.uint8), offsets
+    if values.dtype.kind not in "iuf" or values.dtype.itemsize not in (1, 2, 4, 8):
+        notes.append(f"column '{column.name}' has dtype {values.dtype} and was dropped")
+        return None
+    if values.dtype == np.float16:
+        notes.append(f"column '{column.name}' was converted from float16 to float32")
+        values = values.astype(np.float32)
+    return column.name, values, None
+
+
+def arrow_view(mesh, location: str = "point", block=None) -> ArrowView:
+    """Arrays of a mesh for any library that speaks Arrow, without pyarrow.
+
+    The returned object implements Arrow's PyCapsule protocol
+    (``__arrow_c_array__``, ``__arrow_c_stream__``, ``__arrow_c_schema__``)
+    through the core, so pyarrow, polars, DuckDB, nanoarrow and the like read
+    the mesh's own buffers, and meshio++ imports none of them. As with
+    :func:`to_arrow`, writing into the mesh's arrays afterwards shows through.
+
+    Parameters
+    ----------
+    mesh :
+        the mesh to export (unmodified).
+    location :
+        ``"point"`` (default) and ``"cell"`` give the table :func:`to_arrow`
+        builds: the same columns and schema metadata. ``"points"`` gives the
+        coordinates and ``"cells"`` the connectivity of ``block``, each as one
+        array: fixed-size lists, or variable-size ones for polygons (lists of
+        nodes) and polyhedra (lists of faces, each a list of nodes).
+    block :
+        the index of the cell block, for ``"cells"``; a mesh with one block
+        needs none.
+
+    Raises
+    ------
+    ValueError
+        on an unknown ``location``, or a ``block`` that is missing, out of range
+        or given where there is none.
+    """
+    from . import _core
+
+    if location not in _ARROW_LOCATIONS:
+        raise ValueError(
+            f"meshio++: arrow_view: unknown location '{location}' "
+            f"(expected {', '.join(_ARROW_LOCATIONS[:-1])} or {_ARROW_LOCATIONS[-1]})"
+        )
+    if location != "cells" and block is not None:
+        raise ValueError(f"meshio++: arrow_view: '{location}' takes no block")
+
+    if location in ("point", "cell"):
+        payload = _to_table_payload(mesh, location, op="arrow_view")
+        columns = [_arrow_column(c, payload.notes) for c in payload.columns]
+        columns = [c for c in columns if c is not None]
+        metadata = list(payload.metadata.items())
+        _emit("arrow_view", payload.notes)
+        return ArrowView(
+            lambda stream: _core.arrow_columns(columns, metadata, stream), columns
+        )
+
+    if location == "points":
+        values = np.asarray(mesh.points)
+        return ArrowView(lambda stream: _core.arrow_array(values, stream), [values])
+
+    if block is None:
+        if len(mesh.cells) != 1:
+            raise ValueError(
+                f"meshio++: arrow_view: the mesh has {len(mesh.cells)} cell blocks; "
+                "say which with block="
+            )
+        block = 0
+    if not 0 <= block < len(mesh.cells):
+        raise ValueError(
+            f"meshio++: arrow_view: no cell block {block} (the mesh has "
+            f"{len(mesh.cells)})"
+        )
+    cells = mesh.cells[block]
+    if isinstance(cells.data, list):
+        return ArrowView(
+            lambda stream: _core.arrow_ragged(cells.type, cells.data, stream), [cells]
+        )
+    values = np.asarray(cells.data)
+    return ArrowView(lambda stream: _core.arrow_array(values, stream), [values])
 
 
 def from_arrow(table) -> dict:

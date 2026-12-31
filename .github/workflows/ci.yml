@@ -2544,7 +2544,7 @@ jobs:
           # NOT apply here. Keep the two in step. `hypothesis` runs
           # test_properties.py, which is also installed in the `test` job.
           pip install pytest pytest-codeblocks pytest-cov h5py netCDF4 pybind11 scikit-build-core cmake ninja \
-            pyvista trimesh pyarrow pandas polars zarr usd-core "mcp<3" starlette uvicorn httpx foamlib \
+            pyvista trimesh pyarrow pandas polars duckdb zarr usd-core "mcp<3" starlette uvicorn httpx foamlib \
             hypothesis
 
       # Cache the two Debug -O0 core builds (build-cpp-cov + the editable _core)
@@ -3762,12 +3762,13 @@ jobs:
       - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
         with:
           use-public-rspm: true
-      # testthat is the package's only dependency (no Imports at all), so it is
+      # testthat is the package's only dependency (no Imports at all; nanoarrow is
+      # there for the tests of the Arrow exchange, which skip without it), so it is
       # installed directly rather than through setup-r-dependencies, which would
       # resolve a DESCRIPTION whose configure step needs a C library that does
       # not exist yet at this point in the job.
-      - name: Install testthat
-        run: install.packages("testthat")
+      - name: Install testthat and nanoarrow
+        run: install.packages(c("testthat", "nanoarrow"))
         shell: Rscript {0}
       - name: Install native libraries
         run: |
@@ -3965,7 +3966,7 @@ jobs:
           LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
         run: |
           cargo test --manifest-path bindings/rust/Cargo.toml
-          cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray
+          cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray,arrow
       - name: Run the doc example
         env:
           MESHIOPLUSPLUS_DIR: ${{ github.workspace }}/inst

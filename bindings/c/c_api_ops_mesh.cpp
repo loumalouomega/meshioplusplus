@@ -1779,7 +1779,7 @@ const mio_mesh* mio_find_interface_result_mesh(const mio_find_interface_result* 
 mio_mesh* mio_find_interface_result_take_mesh(mio_find_interface_result* result) {
     return capi_guarded_mesh([&]() -> mio_mesh* {
         capi_require(result, "meshio++: find_interface result is NULL");
-        return new mio_mesh{std::move(result->mMesh.mMesh)};
+        return new mio_mesh{std::move(result->mMesh)};
     });
 }
 

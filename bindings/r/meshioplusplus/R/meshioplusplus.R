@@ -647,6 +647,67 @@ mio_add_field_data <- function(mesh, name, data) {
   invisible(.Call(R_mio_add_field_data, mesh, as.character(name), data))
 }
 
+#' Exchange arrays with Apache Arrow
+#'
+#' `mio_to_nanoarrow()` gives arrays of a mesh as a nanoarrow array, which the
+#' arrow, polars and duckdb packages take, through the Arrow C Data Interface:
+#' the values are not copied, and stay valid after the mesh is released.
+#' `mio_from_nanoarrow()` attaches one to a mesh, copying its values. Both need
+#' the nanoarrow package.
+#'
+#' Node ids are 0-based in Arrow arrays, as they are everywhere outside R.
+#'
+#' @param mesh A mesh.
+#' @param location `"point"` or `"cell"` for data arrays, `"points"` for the
+#'   coordinates, `"cells"` for the connectivity of a cell block.
+#' @param name The data array, or `NULL` for all of them as one struct array
+#'   (a data frame).
+#' @param block The 1-based cell block, for `"cell"` and `"cells"`.
+#' @param array Anything `nanoarrow::as_nanoarrow_array()` takes: numbers or
+#'   fixed-size lists of them, without missing values. Cell data go to the next
+#'   cell block that has none, as with `mio_append_cell_data()`.
+#' @return `mio_to_nanoarrow()`: a `nanoarrow_array`. `mio_from_nanoarrow()`:
+#'   `NULL`, invisibly.
+#' @examples
+#' if (requireNamespace("nanoarrow", quietly = TRUE)) {
+#'   m <- mio_mesh()
+#'   mio_set_points(m, matrix(c(0, 0, 0, 1, 0, 0, 0, 1, 0), nrow = 3))
+#'   mio_from_nanoarrow(m, "point", "T", c(1, 2, 3))
+#'   as.data.frame(mio_to_nanoarrow(m))
+#'   mio_release(m)
+#' }
+#' @export
+mio_to_nanoarrow <- function(mesh, location = c("point", "cell", "points", "cells"),
+                             name = NULL, block = 1) {
+  location <- match.arg(location)
+  mio_need_nanoarrow()
+  schema <- nanoarrow::nanoarrow_allocate_schema()
+  array <- nanoarrow::nanoarrow_allocate_array()
+  .Call(R_mio_to_nanoarrow, mesh, location, name, block, schema, array)
+  nanoarrow::nanoarrow_array_set_schema(array, schema)
+  array
+}
+
+#' @rdname mio_to_nanoarrow
+#' @export
+mio_from_nanoarrow <- function(mesh, location = c("point", "cell"), name = NULL, array) {
+  location <- match.arg(location)
+  mio_need_nanoarrow()
+  array <- nanoarrow::as_nanoarrow_array(array)
+  # The import releases what it is given: hand it references of its own.
+  own_schema <- nanoarrow::nanoarrow_allocate_schema()
+  own_array <- nanoarrow::nanoarrow_allocate_array()
+  nanoarrow::nanoarrow_pointer_export(nanoarrow::infer_nanoarrow_schema(array), own_schema)
+  nanoarrow::nanoarrow_pointer_export(array, own_array)
+  invisible(.Call(R_mio_from_nanoarrow, mesh, location, name, own_schema, own_array))
+}
+
+mio_need_nanoarrow <- function() {
+  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
+    stop("this needs the nanoarrow package: install.packages(\"nanoarrow\")", call. = FALSE)
+  }
+}
+
 # --- named regions ------------------------------------------------------------
 
 #' Named regions

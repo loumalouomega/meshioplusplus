@@ -295,6 +295,12 @@ public:
             return static_cast<std::size_t>(mpBlock->mFaceOffsets[cell + 1] -
                                             mpBlock->mFaceOffsets[cell]);
         }
+        /** @brief All node ids of a ragged block, row after row (empty if rectangular). */
+        const std::vector<std::int64_t>& Flat() const { return mpBlock->mFlat; }
+        /** @brief Where each row (polygon, or face of a polyhedron) starts in `Flat()`. */
+        const std::vector<std::int64_t>& RowOffsets() const { return mpBlock->mRowOffsets; }
+        /** @brief Where each polyhedron's faces start in `RowOffsets()`' rows. */
+        const std::vector<std::int64_t>& FaceOffsets() const { return mpBlock->mFaceOffsets; }
         std::pair<const std::int64_t*, std::size_t> Face(std::size_t cell, std::size_t face) const {
             const std::size_t row = static_cast<std::size_t>(mpBlock->mFaceOffsets[cell]) + face;
             return {mpBlock->mFlat.data() + mpBlock->mRowOffsets[row],

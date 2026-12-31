@@ -10,9 +10,11 @@ categories.workspace = true
 
 [features]
 default = []
+arrow = ["dep:arrow-array"]
 ndarray = ["dep:ndarray"]
 vendored = ["meshioplusplus-sys/vendored"]
 
 [dependencies]
 meshioplusplus-sys = { version = "23.1.1", path = "../meshioplusplus-sys" }
+arrow-array = { version = "60", default-features = false, features = ["ffi"], optional = true }
 ndarray = { version = "0.16", optional = true }

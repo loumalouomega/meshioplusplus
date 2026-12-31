@@ -16,6 +16,6 @@ BugReports: https://github.com/loumalouomega/meshioplusplus/issues
 SystemRequirements: meshio++ C library (libmeshioplusplus), C99
 Encoding: UTF-8
 NeedsCompilation: yes
-Suggests: testthat (>= 3.0.0)
+Suggests: nanoarrow, testthat (>= 3.0.0)
 Config/testthat/edition: 3
 RoxygenNote: 7.3.2

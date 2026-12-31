@@ -2863,6 +2863,7 @@ _NOT_TOOLS = {
     "from_blender",
     "has_blender",
     "to_arrow",
+    "arrow_view",
     "from_arrow",
     "read_parquet",  # tabular import, no Mesh output to write
     "to_pandas",

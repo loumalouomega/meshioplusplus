@@ -101,6 +101,8 @@ Because of that there is **no `_ptr` accessor at all**. The 0-based reader is na
 | `mio_connectivity(m, i)` | yes | **1-based** |
 | `mio_connectivity_raw(m, i)` | yes | **0-based** — the ABI's own |
 
+The one exception goes through another package: `mio_to_nanoarrow(m, location, name, block)` gives points, connectivity (0-based) or data arrays as a [nanoarrow](https://arrow.apache.org/nanoarrow/) array over the core's own buffer, which the arrow, polars and duckdb packages take and which stays valid after `mio_release(m)`; `mio_from_nanoarrow(m, location, name, array)` attaches one, with a copy ([Arrow C Data Interface](/interop#arrow-c-data)).
+
 The ±1 shift happens in that one copy (dtype conversion and shift are fused into a single pass over the result), which is where the other two bindings put it too.
 
 ## 64-bit integers

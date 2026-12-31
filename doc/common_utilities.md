@@ -34,7 +34,7 @@ Under `src/cpp/include/meshioplusplus/detail/`. Installed, so an inline body or 
 | `value_io.hpp` | Scalars read out of an `NDArray` whatever its runtime dtype (`read_int`, `read_double`, …). |
 | `data_ops.hpp` | The data operations' shared vocabulary: array location lookup, owned copies (`data_owned_copy`), component checks. |
 | `named_arrays.hpp`, `map_order.hpp` | Insertion-ordered `name -> NDArray` containers; the sorted-name order every writer iterates in (`sorted_keys`). |
-| `ragged_csr.hpp` | The CSR form of ragged (polygon, polyhedron) blocks, its conversions and checks. |
+| `ragged_csr.hpp` | The CSR form of ragged (polygon, polyhedron) blocks, its conversions and checks. `CellView::Flat()`, `RowOffsets()` and `FaceOffsets()` give a block's own arrays whole. |
 | `subset.hpp` | `build_cell_subset`, a submesh from kept cells (points pruned, data gathered, regions remapped), and `subset_gather_rows`. |
 | `region_remap.hpp` | Carrying regions through an operation: `Direct`, `FirstChild` and `Global` maps, side facets by containment ([regions](./regions.md)). |
 | `src/detail/mesh_clone_block.hpp` | Core-private `append_cell_block_copy` (dense, ragged polygon, ragged polyhedron) and `remap_point_region_inverse`. |

@@ -1650,6 +1650,7 @@ RELATIONS.update((name, _shape(name)) for name in SHAPES)
 
 #: Why the rest of the public names is held to no relation here.
 EXEMPT = {
+    "arrow_view": "a handoff to another library, by reference",
     "convert_units": "it changes the unit itself; tests/python/test_units.py",
     "mesh_cad_surface": "it reads a CAD model, whose geometry no mesh transform moves",
     "project_to_cad": "it reads a CAD model, whose geometry no mesh transform moves",
