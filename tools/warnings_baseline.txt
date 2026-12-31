@@ -99,6 +99,11 @@ src/cpp/src/formats/gltf_read.cpp	log::warn	gltf: meshes disagree on their numbe
 src/cpp/src/formats/gltf_read.cpp	log::warn	gltf: two attributes map to '
 src/cpp/src/formats/gmsh.cpp	log::warn	Gmsh writer: cell
 src/cpp/src/formats/gmsh.cpp	log::warn	Gmsh writer: cell block
+src/cpp/src/formats/h5m.cpp	log::warn	H5M: group '
+src/cpp/src/formats/h5m.cpp	log::warn	H5M: side region '
+src/cpp/src/formats/h5m.cpp	log::warn	H5M: the field data '
+src/cpp/src/formats/h5m.cpp	log::warn	H5M: the set tag '
+src/cpp/src/formats/h5m.cpp	log::warn	H5M: the volumes are written without surface senses, which DAGMC needs; give them
 src/cpp/src/formats/h5m.cpp	log::warn	Unsupported H5M element type '
 src/cpp/src/formats/las.cpp	log::warn	las: meshio:crs '
 src/cpp/src/formats/libmesh.cpp	log::warn	libMesh: `libmesh:tree` no longer matches the cells; the mesh is written

@@ -103,6 +103,53 @@ TEST(H5m, CellDataAreElementTagsAndHex20IsInMoabOrder) {
             << j;
 }
 
+TEST(H5m, RegionsAreMoabSets) {
+    using meshioplusplus::RegionKind;
+    mt::Mesh mesh;
+    meshioplusplus::NDArray points(meshioplusplus::DType::Float64, {4, 3});
+    const double xyz[12] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::copy(xyz, xyz + 12, points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    meshioplusplus::NDArray conn(meshioplusplus::DType::Int64, {4, 3});
+    const std::int64_t faces[12] = {0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3};
+    std::copy(faces, faces + 12, conn.As<std::int64_t>());
+    mesh.AddCellBlock("triangle", std::move(conn));
+    const auto ints = [](std::vector<std::int64_t> values, std::vector<std::size_t> shape) {
+        meshioplusplus::NDArray a(meshioplusplus::DType::Int64, std::move(shape));
+        std::copy(values.begin(), values.end(), a.As<std::int64_t>());
+        return a;
+    };
+    mesh.AddRegion({"dagmc:surface:4", RegionKind::Cell, 2, 4, ints({0, 1, 2, 3}, {4})});
+    mesh.AddRegion({"dagmc:volume:9", RegionKind::Cell, 3, 9, ints({0, 1, 2, 3}, {4})});
+    mesh.AddRegion({"mat:steel", RegionKind::Cell, -1, 2, ints({0, 1, 2, 3}, {4})});
+    mesh.AddRegion({"probe", RegionKind::Point, -1, -1, ints({1, 3}, {2})});
+    mesh.AddFieldData("dagmc:surface_sense", ints({4, 9, -1}, {1, 3}));
+    const std::string path = mt::temp_path(".h5m");
+    meshioplusplus::write_h5m(path, mesh, true, 4);
+    const mt::Mesh back = meshioplusplus::read_h5m(path);
+    ASSERT_EQ(back.NumRegions(), mesh.NumRegions());
+    for (std::size_t r = 0; r < mesh.NumRegions(); ++r) {
+        const meshioplusplus::Region& a = mesh.Region(r);
+        const meshioplusplus::Region& b = back.Region(r);
+        EXPECT_EQ(a.mName, b.mName);
+        EXPECT_EQ(a.mKind, b.mKind);
+        EXPECT_EQ(a.mDim, b.mDim);
+        EXPECT_EQ(a.mTag, b.mTag);
+        ASSERT_EQ(a.NumEntries(), b.NumEntries()) << a.mName;
+        EXPECT_TRUE(std::equal(a.Entries(), a.Entries() + a.NumEntries(), b.Entries()));
+    }
+    // The group was worked out to hold the volume.
+    ASSERT_TRUE(back.HasFieldData("dagmc:group_members"));
+    const std::int64_t* members = back.FieldData("dagmc:group_members").As<std::int64_t>();
+    EXPECT_EQ(std::vector<std::int64_t>(members, members + 3),
+              (std::vector<std::int64_t>{2, 3, 9}));
+    ASSERT_TRUE(back.HasFieldData("dagmc:surface_sense"));
+    EXPECT_EQ(back.FieldData("dagmc:surface_sense").As<std::int64_t>()[1], 9);
+    h5::Hid f = h5::open_file_read(path);
+    h5::Hid sense = h5::open_group(f, "tstt/tags/GEOM_SENSE_2");
+    EXPECT_EQ(h5::read_attr_int(sense, "is_handle"), 1);
+}
+
 TEST(Hmf, Basic) {
     for (int gzip : {-1, 4}) {
         auto w = [=](const std::string& p, const mt::Mesh& m) {

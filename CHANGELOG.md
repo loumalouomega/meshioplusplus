@@ -98,6 +98,8 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Fixed:** `merge` read outside an array when two inputs held `polygon` blocks of different sizes, one of them all of one size: it crashed or wrote wrong connectivity. This also affected the readers of multi-file VTK formats.
 - **Fixed:** the VTK XML writers escape `<`, `>`, `&` and quotes in the names of arrays; such a file could not be read back.
 - **Fixed:** the Python `.vtm` reader names regions by the path of their blocks, as the native one does.
+- **Added (roadmap 2.3.10, 2.3.10.2, closed; zero ABI impact):** regions are written to MOAB `.h5m` files as entity sets, in both engines: `dagmc:<category>:<id>` regions as DAGMC geometry sets with their parent and child links, `mat:` and other groups with their member volumes, `material_set:`, `neumann_set:` and `dirichlet_set:` regions under MOAB's own tags, and any other point or cell region as a named set. Surface senses (`GEOM_SENSE_2`) and group members are read and written as the field data `dagmc:surface_sense` and `dagmc:group_members`. The reader also takes set tags stored densely (Cubit's exporter), a `GEOM_DIMENSION` without a `CATEGORY`, and vertex sets as point regions. On 21 of DAGMC's test models, DAGMC finds the same volumes, areas, materials and watertightness in the copy as in the original. See [h5m](doc/formats/h5m.md#entity-sets-and-dagmc-models).
+- **Fixed:** DAGMC refused every `.h5m` file the C++ core wrote, because the `history` record held fixed-length strings; it now holds variable-length ones, as MOAB's own does. `max_id` is the last handle used, not one past it.
 
 ## v23.1.1 (2026-12-27)
 

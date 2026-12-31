@@ -1041,7 +1041,6 @@ def roadmap_map():
                 ("2.3.7 VTK structured", "S"),
                 ("2.3.8 decomposed files", "M"),
                 ("2.3.9 glTF codecs", "M"),
-                ("2.3.10 MOAB sets", "M"),
                 ("2.3.11 STEP AP242 · PMI", "M"),
             ],
             [],
