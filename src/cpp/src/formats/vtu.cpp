@@ -479,9 +479,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             if (share_faces) {
                 faces_per_cell.resize(types.size(), 0);
                 emit_i64("face_connectivity", table.mConnectivity);
-                emit_i64("face_offsets", detail::vtk_span_boundaries(table.mSizes));
+                emit_i64("face_offsets", detail::vtk_span_ends(table.mSizes));
                 emit_i64("polyhedron_to_faces", table.mToFaces);
-                emit_i64("polyhedron_offsets", detail::vtk_span_boundaries(faces_per_cell));
+                emit_i64("polyhedron_offsets", detail::vtk_span_ends(faces_per_cell));
             } else if (any_polyhedron) {
                 emit_i64("faces", faces);
                 emit_i64("faceoffsets", face_offsets);

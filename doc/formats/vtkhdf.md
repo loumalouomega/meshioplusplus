@@ -117,7 +117,7 @@ table.field_data["pressure"]        # one value per row
 
 A polyhedral cell is stored with four arrays: for cell `i`, `PolyhedronToFaces[PolyhedronOffsets[i] : PolyhedronOffsets[i+1]]` lists its face ids, and face `f` is `FaceConnectivity[FaceOffsets[f] : FaceOffsets[f+1]]`. `PolyhedronOffsets` has `NumberOfCells + 1` entries and covers **every** cell — a non-polyhedral cell is a zero-length span — which is how a mixed mesh (an OpenFOAM mesh always mixes hexahedra, polyhedra and boundary faces) works. The cell's own `Connectivity` row is its **sorted unique node set**, exactly what the [`.vtu`](./vtu.md) writer emits.
 
-VTKHDF's face table may be shared between neighbouring polyhedra; meshio++ owns faces per cell, so on read the sharing is expanded and not recorded, and on write faces are appended without de-duplication, which every reader of 2.5 understands. `share_faces=True` (since v24.0.0; also `--share-faces` in both CLIs and in every binding, see [VTU](./vtu.md#polyhedra)) stores a common face once instead, the second cell naming it as `-(n + 1)`, and declares version 2.9, which older VTK readers do not know. See [polyhedra](../polyhedra.md).
+VTKHDF's face table may be shared between neighbouring polyhedra; meshio++ owns faces per cell, so on read the sharing is expanded and not recorded, and on write faces are appended without de-duplication, which every reader of 2.5 understands. `share_faces=True` (since v24.0.0; also `--share-faces` in both CLIs and in every binding, see [VTU](./vtu.md#polyhedra)) stores a common face once instead, the second cell naming it as `-(n + 1)`, and declares version 2.9, which no VTK release up to 9.7 knows (they misread or crash on such a file). See [polyhedra](../polyhedra.md).
 
 ## PolyData
 

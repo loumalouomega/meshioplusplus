@@ -98,7 +98,7 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "third_party": False,
     },
     "tests/python/meshes/cgns": {
-        "producer": "cgnslib",
+        "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
         "licence": "MIT",
         "source": "tests/python/meshes/cgns/README.md",
         "third_party": False,
@@ -131,6 +131,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "producer": "PeriLab (DLR) / Exodus II",
         "licence": "BSD-3-Clause",
         "source": "tests/python/meshes/exodus/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/exodus_vtk": {
+        "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/exodus_vtk/README.md",
         "third_party": True,
     },
     "tests/python/meshes/febio": {

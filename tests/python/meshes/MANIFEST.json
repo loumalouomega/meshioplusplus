@@ -627,7 +627,7 @@
    "bytes": 20538,
    "sha256": "fdb207a67107032047eb975009b3fea1688ae00dd99c37d8da2b5f175830a353",
    "readme": "tests/python/meshes/cgns/README.md",
-   "producer": "cgnslib",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
    "licence": "MIT",
    "source": "tests/python/meshes/cgns/README.md"
   },
@@ -636,7 +636,16 @@
    "bytes": 25884,
    "sha256": "6f97dcd8c32f845adb4c0d745be0362304b879d9245227ff9c23c17f44d33304",
    "readme": "tests/python/meshes/cgns/README.md",
-   "producer": "cgnslib",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
+   "licence": "MIT",
+   "source": "tests/python/meshes/cgns/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns/polyhedra_paraview.cgns",
+   "bytes": 25320,
+   "sha256": "18d9310620e0e0b5fdd179f6f60b8ddd59998a501f919f13c7c8ec969ad09bf3",
+   "readme": "tests/python/meshes/cgns/README.md",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
    "licence": "MIT",
    "source": "tests/python/meshes/cgns/README.md"
   },
@@ -645,7 +654,7 @@
    "bytes": 17913,
    "sha256": "112ba34baa59d99727b7116eaad050103ae35ab8941ad106048594884e37cbc0",
    "readme": "tests/python/meshes/cgns/README.md",
-   "producer": "cgnslib",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
    "licence": "MIT",
    "source": "tests/python/meshes/cgns/README.md"
   },
@@ -1071,6 +1080,60 @@
    "producer": "PeriLab (DLR) / Exodus II",
    "licence": "BSD-3-Clause",
    "source": "tests/python/meshes/exodus/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/Assembly-Example.g.gz",
+   "bytes": 62224,
+   "sha256": "2ce5304c4401356f45cc2be4bb20757f34168bec87e9cff9efe412ac0b0c6c34",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/edgeFaceElem.exii",
+   "bytes": 9720,
+   "sha256": "e607fe767a9dafc4d56b888eb44411271f6983d7cdb70773efdb53c0a3012f12",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/face_table.exo",
+   "bytes": 2220,
+   "sha256": "6800f3d6f42a3c07ceb0d69d5cbd8ba35f24855b5ba92b48cbcb5bc057ef7f1a",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/shared_face_polyhedra.exo",
+   "bytes": 3140,
+   "sha256": "fa47090df8da02069ed32a42711d8a452d99bec3dd761e46c8186aabbf1a319e",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/wedge18.e",
+   "bytes": 27660,
+   "sha256": "12c86203d33dee04c6f9a8760b854b650834f98e9efb93022c8ae9280a49895c",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
   },
   {
    "path": "tests/python/meshes/febio/all_elements_v40.feb",

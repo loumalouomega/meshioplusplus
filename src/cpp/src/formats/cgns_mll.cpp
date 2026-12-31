@@ -36,6 +36,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -51,6 +52,7 @@
 #include <cgnslib.h>
 
 #include "../detail/cgns_units.hpp"
+#include "../detail/cgns_zone_cells.hpp"
 #include "../detail/data_plumbing.hpp"
 #include "../detail/polyhedron_groups.hpp"
 #endif
@@ -67,7 +69,9 @@ bool cgns_has_cgnslib() {
 
 #ifndef MESHIOPLUSPLUS_HAS_CGNSLIB
 
-Mesh read_cgns_mll(const std::string& rPath) { return read_cgns_mll(rPath, ReadOptions{}); }
+Mesh read_cgns_mll(const std::string& rPath) {
+    return read_cgns_mll(rPath, ReadOptions{});
+}
 
 Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& /*rOptions*/) {
     detail::LibraryLock lock;
@@ -476,21 +480,20 @@ CgnsMllIterativeData cgns_mll_read_iterative_data(int fn, int B, int Z) {
 /// warning when two of them write the same array name instead of silently
 /// letting the later one win.
 void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& rMesh,
-                             const std::string& rPath, const std::string* pTarget) {
+                             const detail::CgnsRegroupedCells& rRegrouped, const std::string& rPath,
+                             const std::string* pTarget) {
     int nsols = 0;
     if (cg_nsols(fn, B, Z, &nsols) != CG_OK || nsols < 1)
         return;
 
     // cell_data is per-BLOCK in meshio++ but per-ZONE in CGNS, so a zone-wide
-    // array is split back across the blocks in ElementRange order -- the same
-    // rule cgns.cpp applies, and the reason a mixed-dimension mesh cannot carry
-    // it at all.
+    // array is split back across the blocks of the zone's own dimension in
+    // ElementRange order -- the same rule cgns.cpp applies.
     std::vector<std::size_t> block_cells;
     for (const auto cb : rMesh.CellRange())
         block_cells.push_back(cb.NumCells());
     std::size_t total_cells = 0;
-    for (std::size_t n : block_cells)
-        total_cells += n;
+    const std::vector<std::int64_t> cell_rows = rRegrouped.Rows(rMesh, 0, block_cells, total_cells);
 
     std::unordered_map<std::string, std::string> point_array_origin, cell_array_origin;
     bool found_target = pTarget == nullptr;
@@ -575,7 +578,11 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                 it->second = sol_name;
                 std::vector<NDArray> blocks;
                 std::size_t at = 0;
-                for (std::size_t n : block_cells) {
+                if (!cell_rows.empty()) {
+                    std::set<std::size_t> touched;
+                    detail::cgns_scatter_cells(arr, cell_rows, block_cells, blocks, touched);
+                }
+                for (std::size_t n : cell_rows.empty() ? block_cells : std::vector<std::size_t>{}) {
                     NDArray b = ncomp == 1 ? NDArray::Uninit(DType::Float64, {n})
                                            : NDArray::Uninit(DType::Float64, {n, ncomp});
                     std::memcpy(b.Data(), arr.As<double>() + at * ncomp,
@@ -680,7 +687,16 @@ void cgns_mll_add_zone_fields(Mesh& rMesh, const std::vector<Mesh>& rZones,
 /// shifted by `PointOffset` (the points of the zones read before it), in
 /// ascending ElementRange order -- the raw-HDF5 reader's rule per zone.
 void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
-                              const std::string& rPath, Mesh& rMesh) {
+                              const std::string& rPath, Mesh& rMesh,
+                              detail::CgnsRegroupedCells& rRegrouped) {
+    // The cells read so far, for the sections split by node count.
+    const std::size_t blocks_before = rMesh.NumCellBlocks();
+    const auto zone_cells = [&] {
+        std::size_t n = 0;
+        for (std::size_t b = blocks_before; b < rMesh.NumCellBlocks(); ++b)
+            n += rMesh.Cells(b).NumCells();
+        return n;
+    };
     // --- sections ----------------------------------------------------------
     int nsections = 0;
     if (cg_nsections(fn, B, Z, &nsections) != CG_OK)
@@ -703,43 +719,43 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
               [](const MllSection& a, const MllSection& b) { return a.mStart < b.mStart; });
 
     // NGON_n/NFACE_n are read together: NFACE_n's cells reference face ids that
-    // only NGON_n can resolve, so both are gathered before either is emitted.
-    std::vector<MllFaces> ngons;
-    std::vector<const MllSection*> nfaces;
+    // only NGON_n can resolve, so the faces are gathered before any block is emitted.
+    std::map<int, MllFaces> ngons;  // by section index
+    bool any_nface = false;
+    for (const MllSection& sec : secs) {
+        if (sec.mType == CGNS_ENUMV(NGON_n))
+            ngons.emplace(sec.mIndex, cgns_mll_read_ngon(fn, B, Z, sec, PointOffset, rPath));
+        any_nface = any_nface || sec.mType == CGNS_ENUMV(NFACE_n);
+    }
+    if (any_nface && ngons.empty())
+        throw ReadError(detail::format_compat(
+            "meshio++: CGNS (cgnslib): '{}' has an NFACE_n section but no NGON_n to resolve "
+            "its face ids against",
+            rPath));
+    // One flat face table across every NGON_n section, indexed by the CGNS
+    // element id the NFACE_n entries carry.
+    std::map<cgsize_t, std::pair<const MllFaces*, std::size_t> > by_id;
+    if (any_nface)
+        for (const auto& [index, faces] : ngons)
+            for (std::size_t f = 0; f < faces.Count(); ++f)
+                by_id.emplace(faces.mFirstId + static_cast<cgsize_t>(f), std::make_pair(&faces, f));
+
     for (const MllSection& sec : secs) {
         if (sec.mType == CGNS_ENUMV(NGON_n)) {
-            ngons.push_back(cgns_mll_read_ngon(fn, B, Z, sec, PointOffset, rPath));
-            continue;
-        }
-        if (sec.mType == CGNS_ENUMV(NFACE_n)) {
-            nfaces.push_back(&sec);
-            continue;
-        }
-        if (sec.mType == CGNS_ENUMV(MIXED))
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): element section '{}' has ElementType MIXED (20); "
-                "MIXED sections are not supported.",
-                sec.mName));
-        const std::string meshio = cgns_mll_meshio_name(sec.mType);
-        if (meshio.empty())
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): element section '{}' has ElementType {}, whose node "
-                "ordering meshio++ has not verified (the cubic/quartic Lagrange family); "
-                "refusing to guess.",
-                sec.mName, static_cast<int>(sec.mType)));
-        cgns_mll_read_fixed(fn, B, Z, sec, meshio, PointOffset, rPath, rMesh);
-    }
-
-    if (!ngons.empty() && nfaces.empty()) {
-        // Faces with no cells referencing them: a face mesh, not a volume one.
-        // Grouped by corner count into `polygon<n>` blocks, as the raw-HDF5
-        // reader groups them, so both engines read a face mesh alike.
-        for (const MllFaces& faces : ngons) {
+            if (any_nface)
+                continue;
+            // Faces with no cells referencing them: a face mesh, not a volume one.
+            // Grouped by corner count into `polygon<n>` blocks, as the raw-HDF5
+            // reader groups them, so both engines read a face mesh alike.
+            const MllFaces& faces = ngons.at(sec.mIndex);
             std::map<std::size_t, std::vector<std::size_t> > by_n;
             for (std::size_t i = 0; i < faces.Count(); ++i)
                 by_n[static_cast<std::size_t>(faces.mOffsets[i + 1] - faces.mOffsets[i])].push_back(
                     i);
+            const std::size_t section_start = zone_cells();
             for (const auto& [n, members] : by_n) {
+                if (by_n.size() > 1)
+                    rRegrouped.Add(section_start, faces.Count(), zone_cells(), members);
                 std::vector<std::int64_t> flat;
                 std::vector<std::int64_t> offsets(1, 0);
                 flat.reserve(members.size() * n);
@@ -753,32 +769,20 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
                 rMesh.AddPolygonBlock("polygon" + std::to_string(n), std::move(flat),
                                       std::move(offsets));
             }
+            continue;
         }
-    } else if (!nfaces.empty()) {
-        if (ngons.empty())
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): '{}' has an NFACE_n section but no NGON_n to resolve "
-                "its face ids against",
-                rPath));
-        // One flat face table across every NGON_n section, indexed by the CGNS
-        // element id the NFACE_n entries carry.
-        std::map<cgsize_t, std::pair<const MllFaces*, std::size_t> > by_id;
-        for (const MllFaces& faces : ngons)
-            for (std::size_t f = 0; f < faces.Count(); ++f)
-                by_id.emplace(faces.mFirstId + static_cast<cgsize_t>(f), std::make_pair(&faces, f));
-
-        for (const MllSection* sec : nfaces) {
-            const std::size_t ncells = static_cast<std::size_t>(sec->mEnd - sec->mStart + 1);
+        if (sec.mType == CGNS_ENUMV(NFACE_n)) {
+            const std::size_t ncells = static_cast<std::size_t>(sec.mEnd - sec.mStart + 1);
             cgsize_t data_size = 0;
-            if (cg_ElementDataSize(fn, B, Z, sec->mIndex, &data_size) != CG_OK)
-                cgns_mll_fail("cg_ElementDataSize failed for NFACE_n '" + sec->mName + "'", rPath);
+            if (cg_ElementDataSize(fn, B, Z, sec.mIndex, &data_size) != CG_OK)
+                cgns_mll_fail("cg_ElementDataSize failed for NFACE_n '" + sec.mName + "'", rPath);
             std::vector<cgsize_t> elems(static_cast<std::size_t>(data_size));
             std::vector<cgsize_t> offsets(ncells + 1, 0);
-            if (cg_poly_elements_read(fn, B, Z, sec->mIndex, elems.data(), offsets.data(),
+            if (cg_poly_elements_read(fn, B, Z, sec.mIndex, elems.data(), offsets.data(),
                                       nullptr) != CG_OK)
-                cgns_mll_fail("cg_poly_elements_read failed for NFACE_n '" + sec->mName + "'",
+                cgns_mll_fail("cg_poly_elements_read failed for NFACE_n '" + sec.mName + "'",
                               rPath);
-            cgns_mll_check_offsets(offsets, data_size, 1, sec->mName, rPath);
+            cgns_mll_check_offsets(offsets, data_size, 1, sec.mName, rPath);
 
             // Stage every cell's faces as one CSR triple (rings reversed in
             // place for a negative id), then group by unique node count into
@@ -796,7 +800,7 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
                         throw ReadError(detail::format_compat(
                             "meshio++: CGNS (cgnslib): NFACE_n section '{}' references face id "
                             "{}, which no NGON_n section defines",
-                            sec->mName, static_cast<long long>(id)));
+                            sec.mName, static_cast<long long>(id)));
                     const MllFaces& faces = *it->second.first;
                     const std::size_t f = it->second.second;
                     const auto first = flat.size();
@@ -811,12 +815,30 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
                 }
                 cell_faces.push_back(static_cast<std::int64_t>(rows.size() - 1));
             }
+            const std::size_t section_start = zone_cells();
             for (auto& g : detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows),
-                                                                 std::move(cell_faces)))
+                                                                 std::move(cell_faces))) {
+                if (g.mCells.size() != ncells)
+                    rRegrouped.Add(section_start, ncells, zone_cells(), g.mCells);
                 rMesh.AddPolyhedronBlock("polyhedron" + std::to_string(g.mNodeCount),
                                          std::move(g.mFlat), std::move(g.mRowOffsets),
                                          std::move(g.mFaceOffsets));
+            }
+            continue;
         }
+        if (sec.mType == CGNS_ENUMV(MIXED))
+            throw ReadError(detail::format_compat(
+                "meshio++: CGNS (cgnslib): element section '{}' has ElementType MIXED (20); "
+                "MIXED sections are not supported.",
+                sec.mName));
+        const std::string meshio = cgns_mll_meshio_name(sec.mType);
+        if (meshio.empty())
+            throw ReadError(detail::format_compat(
+                "meshio++: CGNS (cgnslib): element section '{}' has ElementType {}, whose node "
+                "ordering meshio++ has not verified (the cubic/quartic Lagrange family); "
+                "refusing to guess.",
+                sec.mName, static_cast<int>(sec.mType)));
+        cgns_mll_read_fixed(fn, B, Z, sec, meshio, PointOffset, rPath, rMesh);
     }
 }
 
@@ -915,6 +937,7 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
     std::vector<std::size_t> zone_point_counts;
     std::int64_t point_offset = 0;
     std::size_t npoints = 0;
+    detail::CgnsRegroupedCells regrouped;  // the only zone's
     for (const auto& [zone_name, Z] : zones) {
         CGNS_ENUMT(ZoneType_t) ztype = CGNS_ENUMV(ZoneTypeNull);
         if (cg_zone_type(fn, B, Z, &ztype) != CG_OK)
@@ -932,14 +955,16 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
         const std::size_t zone_points = static_cast<std::size_t>(zsize[0]);
 
         point_chunks.push_back(cgns_mll_read_coords(fn, B, Z, zone_points, rPath));
-        cgns_mll_read_zone_cells(fn, B, Z, point_offset, rPath, mesh);
+        regrouped = {};
+        cgns_mll_read_zone_cells(fn, B, Z, point_offset, rPath, mesh, regrouped);
 
         // Across zones every zone's FlowSolution_t is read into a scratch mesh of just
         // that zone and the arrays are stacked afterwards (NaN where a zone lacks one).
         if (nzones > 1) {
             Mesh scratch;
-            cgns_mll_read_zone_cells(fn, B, Z, 0, rPath, scratch);
-            cgns_mll_read_solutions(fn, B, Z, zone_points, scratch, rPath, nullptr);
+            regrouped = {};
+            cgns_mll_read_zone_cells(fn, B, Z, 0, rPath, scratch, regrouped);
+            cgns_mll_read_solutions(fn, B, Z, zone_points, scratch, regrouped, rPath, nullptr);
             zone_meshes.push_back(std::move(scratch));
             zone_point_counts.push_back(zone_points);
         }
@@ -972,9 +997,9 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
         if (!iter.mFlowSolutionPointers.empty()) {
             const std::size_t step = rOptions.ResolveTimeStep(iter.mFlowSolutionPointers.size());
             const std::string target = iter.mFlowSolutionPointers[step];
-            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, rPath, &target);
+            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, regrouped, rPath, &target);
         } else {
-            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, rPath, nullptr);
+            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, regrouped, rPath, nullptr);
         }
     }
 

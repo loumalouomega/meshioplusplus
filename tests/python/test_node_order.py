@@ -197,6 +197,8 @@ _FILE_ORDER = {
     ("exodus", "hexahedron27"): _HEX20_VERTICALS_FIRST
     + [_BODY, _Z_MINUS, _Z_PLUS, _X_MINUS, _X_PLUS, _Y_MINUS, _Y_PLUS],
     ("exodus", "wedge15"): _WED15_VERTICALS_FIRST,
+    ("exodus", "wedge18"): _WED15_VERTICALS_FIRST
+    + [(0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)],
     # MOAB's canonical numbering (MBCNArrays.hpp): a node per edge in its edge
     # order, then per face (hex: (0,1,5,4), (1,2,6,5), (2,3,7,6), (3,0,4,7),
     # (0,3,2,1), (4,5,6,7)), then the body.

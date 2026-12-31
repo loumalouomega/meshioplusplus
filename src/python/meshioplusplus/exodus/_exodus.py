@@ -11,7 +11,7 @@ import re
 import numpy as np
 
 from .. import _ghosts, _node_order, _provenance
-from .._common import warn
+from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh, topological_dimension
 
@@ -52,8 +52,8 @@ exodus_to_meshio_type = {
     "HEX27": "hexahedron27",
     #
     "TETRA": "tetra",
-    "TETRA4": "tetra4",
-    "TET4": "tetra4",
+    "TETRA4": "tetra",
+    "TET4": "tetra",
     "TETRA8": "tetra8",
     "TETRA10": "tetra10",
     "TETRA14": "tetra14",
@@ -64,8 +64,45 @@ exodus_to_meshio_type = {
     "WEDGE6": "wedge",
     "WEDGE": "wedge",
     "WEDGE15": "wedge15",
+    "WEDGE18": "wedge18",
 }
 meshio_to_exodus_type = {v: k for k, v in exodus_to_meshio_type.items()}
+meshio_to_exodus_type["tetra"] = "TETRA"
+meshio_to_exodus_type["tetra4"] = "TET4"
+
+# The cell types of each family of element names (`_cell_type_of`).
+_FAMILIES = {
+    **dict.fromkeys(("SPHERE", "CIRCLE", "POINT"), ("vertex",)),
+    **dict.fromkeys(
+        ("BEAM", "BAR", "TRUSS", "ROD", "EDGE"), ("line", "line3", "line4")
+    ),
+    **dict.fromkeys(
+        ("TRI", "TRIANGLE", "TRISHELL"), ("triangle", "triangle6", "triangle7")
+    ),
+    "QUAD": ("quad", "quad5", "quad8", "quad9"),
+    "SHELL": ("quad", "quad8", "quad9", "triangle", "triangle6"),
+    **dict.fromkeys(("TET", "TETRA"), ("tetra", "tetra8", "tetra10", "tetra14")),
+    **dict.fromkeys(
+        ("HEX", "HEXAHEDRON"),
+        ("hexahedron", "hexahedron9", "hexahedron20", "hexahedron27"),
+    ),
+    "WEDGE": ("wedge", "wedge15", "wedge18"),
+    **dict.fromkeys(("PYRAMID", "PYRA"), ("pyramid", "pyramid13", "pyramid14")),
+}
+
+
+def _cell_type_of(elem_type, n):
+    """The mesh cell type of an element block: its ``elem_type``, an exact name of
+    the table when the node count agrees, else the family the name's letters give
+    with that count ("HEX" of 27 nodes is a hexahedron27, "SHELL" of 3 a
+    triangle), as SEACAS's own tools decide; ``None`` when there is no such type.
+    Twin of ``exo_cell_type``."""
+    exact = exodus_to_meshio_type.get(elem_type)
+    if exact is not None and num_nodes_per_cell.get(exact) == n:
+        return exact
+    family = _FAMILIES.get(re.split(r"\d", elem_type, maxsplit=1)[0], ())
+    return next((t for t in family if num_nodes_per_cell.get(t) == n), None)
+
 
 #: ``cell_data`` name prefix marking an Exodus per-element attribute. Twin of
 #: ``kExodusAttributePrefix`` in ``src/cpp/include/meshioplusplus/formats/exodus.hpp``
@@ -323,6 +360,8 @@ def _read_one(filename, time_step=0):  # noqa: C901
                 ragged_counts[_block_suffix(key, "ebepecnt") or 1] = np.asarray(
                     value[:], dtype=np.int64
                 )
+            elif key[:7] == "facconn" and "connect" + key[7:] in nc.variables:
+                pass  # the faces of ordinary elements, which their nodes give
             elif key[:7] == "facconn":
                 # NFACED element block: the face ids of every element
                 value.set_auto_mask(False)
@@ -338,9 +377,13 @@ def _read_one(filename, time_step=0):  # noqa: C901
             elif key[:6] == "fbconn":
                 # face block: the node ids of every face
                 value.set_auto_mask(False)
-                face_nodes[_block_suffix(key, "fbconn") or 1] = (
-                    np.asarray(value[:], dtype=np.int64).ravel() - 1
-                )
+                k = _block_suffix(key, "fbconn") or 1
+                nodes = np.asarray(value[:], dtype=np.int64)
+                if nodes.ndim == 2:
+                    # (faces, nodes per face): a face block of one shape, which
+                    # has no fbepecnt
+                    face_counts.setdefault(k, np.full(len(nodes), nodes.shape[1]))
+                face_nodes[k] = nodes.ravel() - 1
             elif key[:7] == "connect" and _elem_type(value) == "NSIDED":
                 value.set_auto_mask(False)
                 k = int(key[7:] or 1)
@@ -350,9 +393,11 @@ def _read_one(filename, time_step=0):  # noqa: C901
                 )
             elif key[:7] == "connect":
                 elem_type = _elem_type(value)
-                if elem_type not in exodus_to_meshio_type:
+                meshio_type = _cell_type_of(
+                    elem_type, value.shape[1] if value.ndim == 2 else 1
+                )
+                if meshio_type is None:
                     raise ReadError(f"Exodus: unknown element type {elem_type}")
-                meshio_type = exodus_to_meshio_type[elem_type]
                 block_keys.append(int(key[7:] or 1))
                 # Exodus's quadratic solids list their nodes in SEACAS's order,
                 # the "exodus" entries of the node-ordering registry.
@@ -396,7 +441,13 @@ def _read_one(filename, time_step=0):  # noqa: C901
             elif key[:12] == "vals_nod_var":
                 idx = 0 if len(key) == 12 else int(key[12:]) - 1
                 value.set_auto_mask(False)
-                pd[idx] = _slice_step(value, key)
+                values = _slice_step(value, key)
+                if len(key) == 12 and values.ndim == 2:
+                    # The classic layout of the Exodus II 2.x API, one variable for
+                    # them all: vals_nod_var(time_step, num_nod_var, num_nodes).
+                    pd.update(enumerate(values))
+                else:
+                    pd[idx] = values
             elif key == "name_elem_var":
                 value.set_auto_mask(False)
                 cell_data_names = [b"".join(c).decode("UTF-8") for c in value[:]]
@@ -446,17 +497,25 @@ def _read_one(filename, time_step=0):  # noqa: C901
             elif key.startswith("side_ss"):  # side set: Exodus side numbers
                 side_sides[int(key[7:] or 1)] = np.asarray(value[:])
 
-        cells, block_keys = _resolve_ragged_blocks(
-            cells, block_keys, ragged_counts, ragged_faces, face_counts, face_nodes
+        # Blocks in the file's own order, whatever that of its variables.
+        order = sorted(range(len(cells)), key=block_keys.__getitem__)
+        cells, block_keys, block_rows = _resolve_ragged_blocks(
+            [cells[k] for k in order],
+            [block_keys[k] for k in order],
+            ragged_counts,
+            ragged_faces,
+            face_counts,
+            face_nodes,
         )
-
-        # merge element block data; can't handle blocks yet
-        for k, value in cd.items():
-            cd[k] = np.concatenate(list(value.values()))
+        elements = _element_order([len(c[1]) for c in cells], block_keys, block_rows)
 
         # Check if there are any <name>R, <name>Z tuples or <name>X, <name>Y, <name>Z
         # triplets in the point data. If yes, they belong together.
         single, double, triple = categorize(point_data_names)
+
+        for k, name in enumerate(point_data_names):
+            if k not in pd:
+                raise ReadError(f"Exodus: no values for the nodal variable '{name}'")
 
         point_data = {}
         for name, idx in single:
@@ -467,18 +526,19 @@ def _read_one(filename, time_step=0):  # noqa: C901
             point_data[name] = np.column_stack([pd[idx0], pd[idx1], pd[idx2]])
 
         cell_data = {}
-        k = 0
-        for _, cell in cells:
-            n = len(cell)
-            for name, data in zip(cell_data_names, cd.values()):
-                if name not in cell_data:
-                    cell_data[name] = []
-                cell_data[name].append(data[k : k + n])
-            k += n
+        for k, name in enumerate(cell_data_names):
+            if k in cd:
+                cell_data[name] = _element_variable(
+                    name, cd[k], [len(c[1]) for c in cells], block_keys, block_rows
+                )
 
         cell_data.update(
             _attributes_to_cell_data(
-                [len(cell) for _, cell in cells], block_keys, attribs, attrib_names
+                [len(cell) for _, cell in cells],
+                block_keys,
+                block_rows,
+                attribs,
+                attrib_names,
             )
         )
 
@@ -492,6 +552,7 @@ def _read_one(filename, time_step=0):  # noqa: C901
         number_maps.get("elem_num_map"), sum(len(c[1]) for c in cells)
     )
     if cell_ids is not None:
+        cell_ids = cell_ids[elements]
         cell_data[_ghosts.GLOBAL_CELL_ID] = np.split(
             cell_ids, np.cumsum([len(c[1]) for c in cells])[:-1]
         )
@@ -546,6 +607,8 @@ def _read_one(filename, time_step=0):  # noqa: C901
         side_elems,
         side_sides,
         len(mesh.points),
+        block_keys,
+        elements,
     )
     # Side channel like `.regions`/`.info`: `read_metadata`'s generic
     # (no-native-core) fallback builds its summary from an already-read Mesh
@@ -875,10 +938,12 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
     element's face ids and ``ebepecnt{k}`` how many each has; the faces are the
     rows of the face blocks (``fbconn{j}``, ``fbepecnt{j}``) numbered through
     them in block order. Polyhedra are grouped by node count into
-    ``polyhedron<N>`` blocks, in first-seen order.
+    ``polyhedron<N>`` blocks, in first-seen order; the third value returned says
+    which elements of its file block each mesh block holds (``None``: all, in
+    order).
     """
     if not any(isinstance(d, tuple) for _, d in cells):
-        return cells, block_keys
+        return cells, block_keys, [None] * len(cells)
     face_rows = []
     for j in sorted(face_nodes):
         sizes = face_counts.get(j)
@@ -892,10 +957,12 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
         ]
     out_cells = []
     out_keys = []
+    out_rows = []
     for (cell_type, data), key in zip(cells, block_keys):
         if not isinstance(data, tuple):
             out_cells.append((cell_type, data))
             out_keys.append(key)
+            out_rows.append(None)
             continue
         per_element = counts.get(key)
         if per_element is None:
@@ -910,6 +977,7 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
             rows = [flat[offsets[i] : offsets[i + 1]] for i in range(len(per_element))]
             out_cells.append(("polygon", rows))
             out_keys.append(key)
+            out_rows.append(None)
             continue
         ids = faces[key]
         if offsets[-1] != len(ids):
@@ -920,14 +988,52 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
         for i in range(len(per_element)):
             cell = [face_rows[f] for f in ids[offsets[i] : offsets[i + 1]]]
             n = np.unique(np.concatenate(cell)).size if cell else 0
-            groups.setdefault(n, []).append(cell)
+            groups.setdefault(n, []).append((i, cell))
         for n, group in groups.items():
-            out_cells.append((f"polyhedron{n}", group))
+            out_cells.append((f"polyhedron{n}", [cell for _, cell in group]))
             out_keys.append(key)
-    return out_cells, out_keys
+            out_rows.append(np.array([i for i, _ in group], dtype=np.int64))
+    return out_cells, out_keys, out_rows
 
 
-def _attributes_to_cell_data(block_sizes, block_keys, attribs, attrib_names):
+def _element_order(block_sizes, block_keys, block_rows):
+    """The file element of each mesh cell. A block of polyhedra becomes one mesh
+    block per node count, so its elements no longer run in mesh order. Twin of
+    ``ExoElementOrder``."""
+    out, first, at = [], 0, 0
+    for b, (n, rows) in enumerate(zip(block_sizes, block_rows)):
+        if b == 0 or block_keys[b] != block_keys[b - 1]:
+            first = at
+        out.append(first + rows if rows is not None else np.arange(at, at + n))
+        at += n
+    return np.concatenate(out).astype(np.int64) if out else np.zeros(0, dtype=np.int64)
+
+
+def _element_variable(name, of_block, block_sizes, block_keys, block_rows):
+    """An element variable as one array per mesh block, NaN on a block the file has
+    no values for (a zero of ``elem_var_tab``)."""
+    first = np.asarray(next(iter(of_block.values())))
+    out = []
+    for n, key, rows in zip(block_sizes, block_keys, block_rows):
+        values = of_block.get(key - 1)
+        if values is None:
+            dtype = first.dtype if first.dtype.kind == "f" else np.float64
+            out.append(np.full((n,) + first.shape[1:], np.nan, dtype=dtype))
+            continue
+        total = sum(m for m, k in zip(block_sizes, block_keys) if k == key)
+        if len(values) != total:
+            raise ReadError(
+                f"Exodus: the values of element variable '{name}' do not fit block {key}"
+            )
+        out.append(values if rows is None else values[rows])
+    if len({a.dtype for a in out}) > 1:
+        out = [a.astype(np.float64) for a in out]
+    return out
+
+
+def _attributes_to_cell_data(
+    block_sizes, block_keys, block_rows, attribs, attrib_names
+):
     """Turn Exodus per-element attributes into ``cell_data`` arrays.
 
     Twin of ``exo_add_attributes`` in ``src/cpp/src/formats/exodus.cpp`` — KEEP
@@ -964,6 +1070,8 @@ def _attributes_to_cell_data(block_sizes, block_keys, attribs, attrib_names):
             values = np.full(n, np.nan)
             column = columns.get(b)
             if column is not None:
+                if block_rows[b] is not None:
+                    column = column[block_rows[b]]
                 m = min(n, len(column))
                 values[:m] = column[:m]
             blocks.append(values)
@@ -983,6 +1091,8 @@ def _build_regions(  # noqa: C901
     side_elems,
     side_sides,
     num_points,
+    block_keys,
+    elements,
 ):
     """Turn Exodus element blocks, node sets and side sets into Regions.
 
@@ -996,16 +1106,23 @@ def _build_regions(  # noqa: C901
     total_cells = int(bases[-1]) if len(bases) else 0
     regions = []
 
-    # Element blocks -> Cell regions. The name and tag come from per-block
-    # arrays, which is what keeps two blocks of the SAME element type
-    # distinguishable — exactly what a materials assignment depends on.
-    for b, cb in enumerate(cells):
+    # Element blocks -> Cell regions, one per file block whatever number of mesh
+    # blocks it became. The name and tag come from per-block arrays at the file's
+    # own block number (a block without elements has no `connect{k}`), which is
+    # what keeps two blocks of the SAME element type distinguishable — exactly
+    # what a materials assignment depends on.
+    for first, cb in enumerate(cells):
+        key = block_keys[first]
+        if first > 0 and block_keys[first - 1] == key:
+            continue
+        last = first + block_keys.count(key)
+        b = max(key, 1) - 1
         tag = eb_ids[b] if b < len(eb_ids) else -1
         regions.append(
             Region(
                 _group_name(eb_names, eb_ids, b, "Block"),
                 "cell",
-                np.arange(bases[b], bases[b + 1], dtype=np.int64),
+                np.arange(bases[first], bases[last], dtype=np.int64),
                 dim=topological_dimension.get(cb.type, -1),
                 tag=tag,
             )
@@ -1027,6 +1144,7 @@ def _build_regions(  # noqa: C901
     # Side sets -> Side regions: (global cell, local facet) pairs. The facet goes
     # through exodus_face_index; an unmappable pair is skipped rather than stored
     # pointing at the wrong face.
+    cell_of = np.argsort(elements)  # file element -> mesh cell
     for k, set_id in enumerate(sorted(side_elems)):
         elems = np.asarray(side_elems[set_id], dtype=np.int64).ravel() - 1
         sides = np.asarray(side_sides.get(set_id, []), dtype=np.int64).ravel()
@@ -1034,6 +1152,7 @@ def _build_regions(  # noqa: C901
         for g, side in zip(elems, sides):
             if g < 0 or g >= total_cells:
                 continue
+            g = cell_of[g]
             b = int(np.searchsorted(bases, g, side="right")) - 1
             if b < 0 or b >= len(cells):
                 continue

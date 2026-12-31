@@ -158,8 +158,10 @@ std::string read_att_text(int Ncid, int Varid, const char* pName, const char* pW
 }
 
 std::vector<std::int64_t> read_ints(int Ncid, int Varid, const char* pWho) {
-    const std::vector<std::size_t> dims = var_dims(Ncid, Varid, pWho);
-    const std::size_t n = dims.empty() ? 0 : dims[0];
+    // nc_get_var fills the whole variable, so the buffer holds every dimension of it.
+    std::size_t n = 1;
+    for (const std::size_t d : var_dims(Ncid, Varid, pWho))
+        n *= d;
     std::vector<std::int64_t> out(n, 0);
     if (n > 0)
         check(nc_get_var_longlong(Ncid, Varid, reinterpret_cast<long long*>(out.data())),

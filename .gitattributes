@@ -204,3 +204,10 @@ tests/python/meshes/szplt/*.szplt binary
 # a Windows checkout must not convert their line endings.
 tests/python/meshes/** -text
 tests/python/input/** -text
+
+# Written by ParaView (25 KB): in the repository, so the polyhedral test runs without LFS.
+tests/python/meshes/cgns/polyhedra_paraview.cgns -filter -diff -merge -text
+# Small Exodus files from VTK's test data (BSD-3-Clause, see that directory's README.md):
+# in the repository, so the tests on them run without LFS.
+tests/python/meshes/exodus_vtk/** -filter -diff -merge -text
+tests/fuzz/regressions/exodus/** -filter -diff -merge -text

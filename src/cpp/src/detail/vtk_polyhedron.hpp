@@ -120,33 +120,39 @@ inline void vtk_shift_polyhedron_face_ids(std::int64_t* pToFaces, std::size_t Co
  *        `polyhedron_offsets`) into the legacy flat `faces` / `faceoffsets`
  *        stream consumed by `detail::reconstruct_cells`.
  *
- * Both `rFaceOffsets` (`num_faces + 1`) and `rPolyOffsets` (`num_cells + 1`)
- * follow VTK's `vtkCellArray` layout starting at 0, with zero-length spans for
- * non-polyhedral cells. Negative face ids `-(n + 1)` are decoded as face `n`
- * with its nodes reversed.
+ * `rFaceOffsets` and `rPolyOffsets` give where each face and each cell ends, as
+ * VTK's XML files do (they skip the first 0 of a `vtkCellArray`), with
+ * zero-length spans for non-polyhedral cells; a leading 0 is accepted too. Negative face ids `-(n +
+ * 1)` are decoded as face `n` with its nodes reversed.
  */
 inline void vtk_four_array_to_legacy_faces(
-    const std::vector<std::int64_t>& rFaceConn, const std::vector<std::int64_t>& rFaceOffsets,
-    const std::vector<std::int64_t>& rToFaces, const std::vector<std::int64_t>& rPolyOffsets,
+    const std::vector<std::int64_t>& rFaceConn, const std::vector<std::int64_t>& rFaceEnds,
+    const std::vector<std::int64_t>& rToFaces, const std::vector<std::int64_t>& rPolyEnds,
     const std::vector<std::int64_t>& rTypes, std::vector<std::int64_t>& rLegacyFaces,
     std::vector<std::int64_t>& rLegacyFaceOffsets, const char* pFormat) {
     const std::size_t ncells = rTypes.size();
-    if (rFaceOffsets.empty() || rFaceOffsets[0] != 0)
-        throw ReadError(std::string(pFormat) + ": 'face_offsets' must start with 0");
-    const std::size_t nfaces = rFaceOffsets.size() - 1;
+    // No face ends at 0, so a first 0 is the start of the first face.
+    std::vector<std::int64_t> face_offsets(1, 0), poly_offsets(1, 0);
+    const bool face_start = !rFaceEnds.empty() && rFaceEnds[0] == 0;
+    face_offsets.insert(face_offsets.end(), rFaceEnds.begin() + (face_start ? 1 : 0),
+                        rFaceEnds.end());
+    const std::size_t nfaces = face_offsets.size() - 1;
     std::int64_t prev = 0;
     for (std::size_t f = 0; f <= nfaces; ++f) {
-        const std::int64_t off = rFaceOffsets[f];
+        const std::int64_t off = face_offsets[f];
         if (off < prev || static_cast<std::uint64_t>(off) > rFaceConn.size())
             throw ReadError(std::string(pFormat) + ": 'face_offsets' entry out of range");
         prev = off;
     }
-    if (rPolyOffsets.size() != ncells + 1 || rPolyOffsets[0] != 0)
+    const bool poly_start = rPolyEnds.size() == ncells + 1 && rPolyEnds[0] == 0;
+    if (!poly_start && rPolyEnds.size() != ncells)
         throw ReadError(std::string(pFormat) +
-                        ": 'polyhedron_offsets' must have NumberOfCells + 1 entries starting at 0");
+                        ": 'polyhedron_offsets' must have NumberOfCells entries");
+    poly_offsets.insert(poly_offsets.end(), rPolyEnds.begin() + (poly_start ? 1 : 0),
+                        rPolyEnds.end());
     prev = 0;
     for (std::size_t c = 0; c <= ncells; ++c) {
-        const std::int64_t off = rPolyOffsets[c];
+        const std::int64_t off = poly_offsets[c];
         if (off < prev || static_cast<std::uint64_t>(off) > rToFaces.size())
             throw ReadError(std::string(pFormat) + ": 'polyhedron_offsets' entry out of range");
         prev = off;
@@ -158,13 +164,13 @@ inline void vtk_four_array_to_legacy_faces(
     for (std::size_t c = 0; c < ncells; ++c) {
         if (rTypes[c] != 42)
             continue;
-        const auto ps = static_cast<std::size_t>(rPolyOffsets[c]);
-        const auto pe = static_cast<std::size_t>(rPolyOffsets[c + 1]);
+        const auto ps = static_cast<std::size_t>(poly_offsets[c]);
+        const auto pe = static_cast<std::size_t>(poly_offsets[c + 1]);
         rLegacyFaces.push_back(static_cast<std::int64_t>(pe - ps));
         for (std::size_t i = ps; i < pe; ++i) {
             const auto [f, rev] = vtk_decode_signed_face_id(rToFaces[i], nfaces_i64, c, pFormat);
-            const auto fs = static_cast<std::size_t>(rFaceOffsets[f]);
-            const auto fe = static_cast<std::size_t>(rFaceOffsets[f + 1]);
+            const auto fs = static_cast<std::size_t>(face_offsets[f]);
+            const auto fe = static_cast<std::size_t>(face_offsets[f + 1]);
             rLegacyFaces.push_back(static_cast<std::int64_t>(fe - fs));
             if (rev) {
                 for (std::size_t k = fe; k > fs; --k)
@@ -235,6 +241,14 @@ inline std::vector<std::int64_t> vtk_span_boundaries(const std::vector<std::int6
     std::vector<std::int64_t> out(rSizes.size() + 1, 0);
     for (std::size_t i = 0; i < rSizes.size(); ++i)
         out[i + 1] = out[i] + rSizes[i];
+    return out;
+}
+
+/// `[s0, s0 + s1, ...]`: where each span ends, as VTK's XML files store offsets.
+inline std::vector<std::int64_t> vtk_span_ends(const std::vector<std::int64_t>& rSizes) {
+    std::vector<std::int64_t> out(rSizes);
+    for (std::size_t i = 1; i < out.size(); ++i)
+        out[i] += out[i - 1];
     return out;
 }
 

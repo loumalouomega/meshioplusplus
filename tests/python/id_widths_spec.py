@@ -68,7 +68,7 @@ EXPECTED = {
     "avsucd": {"cell": "dropped", "point": "double"},
     "cad_json": {"cell": "dropped", "point": "dropped"},
     "cae": {"cell": "rounded", "point": "dropped"},
-    "cgns": {"cell": "dropped", "point": "double"},
+    "cgns": {"cell": "double", "point": "double"},
     "code_aster": {"cell": "dropped", "point": "dropped"},
     "dex": {"cell": "dropped", "point": "double"},
     "dolfin-xml": {"cell": "exact int64", "point": "exact int64"},

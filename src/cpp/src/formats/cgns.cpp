@@ -20,10 +20,12 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
 #include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <string>
@@ -33,6 +35,7 @@
 
 // Project includes
 #include "../detail/cgns_units.hpp"
+#include "../detail/cgns_zone_cells.hpp"
 #include "../detail/data_plumbing.hpp"
 #include "../detail/region_tree.hpp"
 #include "../detail/side_of_tagging.hpp"
@@ -646,19 +649,6 @@ struct CgnsZoneFields {
     }
 };
 
-/// A NaN-filled Float64 array of `Rows` rows shaped like `rTemplate`'s trailing dimensions.
-NDArray cgns_nan_like(const NDArray& rTemplate, std::size_t Rows) {
-    std::vector<std::size_t> shape = rTemplate.Shape();
-    if (shape.empty())
-        shape = {Rows};
-    else
-        shape[0] = Rows;
-    NDArray out(DType::Float64, shape);
-    double* p = out.As<double>();
-    std::fill(p, p + out.Size(), std::nan(""));
-    return out;
-}
-
 /// The per-zone solutions of a file as `point_data` and `cell_data`: each array concatenated over
 /// the zones in block order, a zone without it filled with NaN (`merge`'s `Fill` policy); the twin
 /// of the Python `_join_zone_fields`. One zone's arrays are added as they are.
@@ -720,7 +710,7 @@ void cgns_add_zone_fields(Mesh& rMesh, std::vector<CgnsZoneFields>& rZones) {
                     blocks.push_back(std::move(b));
             } else if (tmpl) {
                 for (const std::size_t nb : z.mBlocks)
-                    blocks.push_back(cgns_nan_like(*tmpl, nb));
+                    blocks.push_back(detail::cgns_nan_like(*tmpl, nb));
             }
         }
         rMesh.AddCellData(name, std::move(blocks));
@@ -1095,8 +1085,8 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
     std::size_t sides = 0;
     int zone_dim = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
-        zone_dim = std::max(
-            zone_dim, cell_type_dimension(cell_type_from_name(std::string(rMesh.Cells(b).Type()))));
+        zone_dim =
+            std::max(zone_dim, detail::cgns_block_dimension(std::string(rMesh.Cells(b).Type())));
     h5::Hid zone_bc;  // created with the first BC
     // A region's cell dimension: its own when set, else that of its first cell's block
     // (a point region, or an empty one, takes the zone's).
@@ -1592,46 +1582,13 @@ std::string cgns_grid_location(hid_t Node, const std::string& rDefault) {
     return rDefault;
 }
 
-/// Scatter the rows of @p rValues onto zone-local cells @p rCells (-1: skipped) of a zone
-/// whose blocks hold @p rBlockCells cells: into @p rBlocks, created NaN-filled (or replaced
-/// when their width differs). Marks the zone-local blocks a row lands in.
-void cgns_scatter_cells(const NDArray& rValues, const std::vector<std::int64_t>& rCells,
-                        const std::vector<std::size_t>& rBlockCells, std::vector<NDArray>& rBlocks,
-                        std::set<std::size_t>& rTouched) {
-    const std::size_t k = detail::cols(rValues);
-    const bool fresh = rBlocks.size() != rBlockCells.size() ||
-                       (!rBlocks.empty() && detail::cols(rBlocks.front()) != k);
-    if (fresh) {
-        rBlocks.clear();
-        for (std::size_t nb : rBlockCells)
-            rBlocks.push_back(cgns_nan_like(rValues, nb));
-    }
-    std::vector<std::size_t> start(rBlockCells.size() + 1, 0);
-    for (std::size_t b = 0; b < rBlockCells.size(); ++b)
-        start[b + 1] = start[b] + rBlockCells[b];
-    const detail::DoubleView v(rValues);
-    for (std::size_t r = 0; r < rCells.size(); ++r) {
-        if (rCells[r] < 0)
-            continue;
-        const auto c = static_cast<std::size_t>(rCells[r]);
-        const auto b = static_cast<std::size_t>(std::upper_bound(start.begin(), start.end(), c) -
-                                                start.begin() - 1);
-        if (b >= rBlockCells.size())
-            continue;
-        double* dst = rBlocks[b].As<double>() + (c - start[b]) * k;
-        for (std::size_t i = 0; i < k; ++i)
-            dst[i] = v[r * k + i];
-        rTouched.insert(b);
-    }
-}
-
 /// Scatter the rows of @p rValues onto zone-local points @p rPoints (1-based) into
 /// @p rArray, created NaN-filled with @p NumPoints rows when empty or of another width.
 void cgns_scatter_points(const NDArray& rValues, const std::vector<std::int64_t>& rPoints,
                          std::size_t NumPoints, NDArray& rArray) {
     const std::size_t k = detail::cols(rValues);
     if (rArray.Size() == 0 || detail::cols(rArray) != k)
-        rArray = cgns_nan_like(rValues, NumPoints);
+        rArray = detail::cgns_nan_like(rValues, NumPoints);
     const detail::DoubleView v(rValues);
     double* dst = rArray.As<double>();
     for (std::size_t r = 0; r < rPoints.size(); ++r) {
@@ -1649,8 +1606,7 @@ std::vector<std::int64_t> cgns_cells_of_dim(const Mesh& rMesh, std::size_t Block
     std::vector<std::int64_t> cells;
     std::int64_t start = 0;
     for (std::size_t b = 0; b < rBlockCells.size(); ++b) {
-        const auto type = cell_type_from_name(std::string(rMesh.Cells(BlocksBefore + b).Type()));
-        if (cell_type_dimension(type) == Dim)
+        if (detail::cgns_block_dimension(std::string(rMesh.Cells(BlocksBefore + b).Type())) == Dim)
             for (std::size_t c = 0; c < rBlockCells[b]; ++c)
                 cells.push_back(start + static_cast<std::int64_t>(c));
         start += static_cast<std::int64_t>(rBlockCells[b]);
@@ -1723,7 +1679,8 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
                         } else {
                             if (!cells.count(name))
                                 cell_order.push_back(name);
-                            cgns_scatter_cells(arr, zone_cells, rBlockCells, cells[name], rTouched);
+                            detail::cgns_scatter_cells(arr, zone_cells, rBlockCells, cells[name],
+                                                       rTouched);
                         }
                     }
                 }
@@ -1916,22 +1873,14 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     const int cgns_cell_dim = cell_dim > 0 ? cell_dim : phys_dim;
 
     // NCell counts the zone's cells -- the blocks at CellDim. The face-based
-    // families must be counted explicitly: `cell_type_from_name` does not know
-    // `polygon<N>`/`polyhedron<N>`, so they would report dimension 0 and NCell
-    // would come out too small. That is not cosmetic: cgnscheck sizes its cell
-    // arrays from NCell and then reads NFACE_n, so an undercount corrupts its
-    // heap rather than producing a diagnostic (found exactly that way).
+    // families must be counted too (`cgns_block_dimension`): `cell_type_from_name`
+    // does not know `polygon<N>`/`polyhedron<N>`, so NCell would come out too small. That is not
+    // cosmetic: cgnscheck sizes its cell arrays from NCell and then reads NFACE_n, so an undercount
+    // corrupts its heap rather than producing a diagnostic (found exactly that way).
     std::size_t n_cells_at_dim = 0;
     for (const auto cb : rMesh.CellRange()) {
         const std::string ctype(cb.Type());
-        int d;
-        if (cgns_is_polygon_type(ctype))
-            d = 2;
-        else if (cgns_is_polyhedron_type(ctype))
-            d = 3;
-        else
-            d = cell_type_dimension(cell_type_from_name(ctype));
-        if (d == cgns_cell_dim)
+        if (detail::cgns_block_dimension(ctype) == cgns_cell_dim)
             n_cells_at_dim += cb.NumCells();
     }
 
@@ -2207,42 +2156,55 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
         }
     }
     {
-        // A zone-wide CellCenter array has one value per zone cell, but
-        // meshio++'s cell_data is per BLOCK -- and only blocks at CellDim are
-        // zone cells. Concatenating block-major is therefore only well defined
-        // when every block is at CellDim; a mixed-dimension mesh (e.g. tets
-        // plus boundary triangles) has no way to distribute the array back
-        // across blocks on read without inventing values, so it is skipped
-        // with a warning rather than written wrongly.
-        bool all_at_cell_dim = rMesh.NumCellBlocks() > 0;
-        for (const auto cb : rMesh.CellRange())
-            if (cell_type_dimension(cell_type_from_name(std::string(cb.Type()))) != cgns_cell_dim)
-                all_at_cell_dim = false;
+        // A zone-wide CellCenter array has one row per zone cell, and only the
+        // blocks at CellDim are zone cells (SIDS): the values of a volume mesh's
+        // boundary triangles have no place in it.
+        std::vector<std::size_t> zone_blocks;
+        std::vector<std::size_t> facet_blocks;
+        for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+            const std::string ctype(rMesh.Cells(b).Type());
+            (detail::cgns_block_dimension(ctype) == cgns_cell_dim ? zone_blocks : facet_blocks)
+                .push_back(b);
+        }
+        // Rows follow the element numbers, and the face-based sections come first.
+        const auto section_rank = [&](std::size_t b) {
+            const std::string ctype(rMesh.Cells(b).Type());
+            return cgns_is_polyhedron_type(ctype) ? 0 : cgns_is_polygon_type(ctype) ? 1 : 2;
+        };
+        std::stable_sort(zone_blocks.begin(), zone_blocks.end(), [&](std::size_t a, std::size_t b) {
+            return section_rank(a) < section_rank(b);
+        });
+        const auto any_value = [&](const std::string& rName,
+                                   const std::vector<std::size_t>& rBlocks) {
+            return std::any_of(rBlocks.begin(), rBlocks.end(), [&](std::size_t b) {
+                const NDArray& d = rMesh.CellData(rName, b);
+                const detail::DoubleView values(d);
+                for (std::size_t i = 0; i < d.Size(); ++i)
+                    if (!std::isnan(values[i]))
+                        return true;
+                return false;
+            });
+        };
 
-        std::vector<std::string> cnames = rMesh.CellDataNames();
-        if (!cnames.empty() && !all_at_cell_dim) {
-            log::warn(
-                "CGNS: this mesh mixes cell blocks of different topological dimensions, so a "
-                "zone-wide CellCenter FlowSolution cannot be distributed back across them; {} "
-                "cell_data array(s) not written.",
-                cnames.size());
-            detail::provenance_note(
-                "data-dropped",
-                std::to_string(cnames.size()) +
-                    " cell_data array(s) not written -- CGNS's CellCenter FlowSolution is "
-                    "per-zone and this mesh mixes topological dimensions");
-        } else if (!cnames.empty()) {
-            h5::Hid sol = cgns_create_solution(zone, kCgnsCellSolution, "CellCenter");
-            for (const std::string& name : cnames) {
+        h5::Hid sol;
+        std::size_t dropped = 0;
+        if (!zone_blocks.empty()) {
+            for (const std::string& name : rMesh.CellDataNames()) {
                 if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks()) {
                     log::warn("CGNS: cell_data '{}' covers {} of {} blocks; not written.", name,
                               rMesh.CellDataNumBlocks(name), rMesh.NumCellBlocks());
                     continue;
                 }
-                const std::size_t k = detail::cols(rMesh.CellData(name, 0));
+                if (!facet_blocks.empty() && any_value(name, facet_blocks)) {
+                    ++dropped;
+                    // Data of the facets alone, such as a FaceCenter solution read earlier.
+                    if (name == kSideOfName || !any_value(name, zone_blocks))
+                        continue;
+                }
+                const std::size_t k = detail::cols(rMesh.CellData(name, zone_blocks.front()));
                 std::size_t rows = 0;
                 bool consistent = true;
-                for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+                for (const std::size_t b : zone_blocks) {
                     const NDArray& d = rMesh.CellData(name, b);
                     if (detail::cols(d) != k || detail::rows(d) != rMesh.Cells(b).NumCells())
                         consistent = false;
@@ -2255,13 +2217,15 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                         name);
                     continue;
                 }
-                // Concatenate the blocks block-major into one interleaved
+                if (!sol.Valid())
+                    sol = cgns_create_solution(zone, kCgnsCellSolution, "CellCenter");
+                // Concatenate the blocks, in element order, into one interleaved
                 // (n_cells, k) buffer, then split it per component.
                 NDArray merged(DType::Float64, k > 1 ? std::vector<std::size_t>{rows, k}
                                                      : std::vector<std::size_t>{rows});
                 double* dst = merged.As<double>();
                 std::size_t row = 0;
-                for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+                for (const std::size_t b : zone_blocks) {
                     const NDArray& d = rMesh.CellData(name, b);
                     const std::size_t nb = detail::rows(d);
                     const detail::DoubleView values(d);
@@ -2276,6 +2240,18 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                     cgns_write_solution_array(sol, cgns_component_name(name, k, i), merged, rows, k,
                                               i, gzip_level, has_unit ? &unit : nullptr);
             }
+        }
+        if (dropped > 0) {
+            log::warn(
+                "CGNS: a CellCenter FlowSolution holds the cells of the zone's own dimension "
+                "only; the values of {} cell_data array(s) on lower-dimensional cells were not "
+                "written.",
+                dropped);
+            detail::provenance_note(
+                "data-dropped",
+                std::to_string(dropped) +
+                    " cell_data array(s) lost their values on lower-dimensional cells -- CGNS's "
+                    "CellCenter FlowSolution holds the zone's own cells only");
         }
     }
 
@@ -2524,6 +2500,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         // Cell counts of the blocks this zone contributes, in emission order --
         // what a zone-wide CellCenter FlowSolution is split back across.
         std::vector<std::size_t> zone_block_cells;
+        detail::CgnsRegroupedCells regrouped;
         std::vector<CgnsSectionRange> zone_sections;  // fixed-size sections, for the regions
         std::int64_t cells_before = 0;
         for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b)
@@ -2616,6 +2593,15 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 const std::size_t nc = ps.Count();
                 if (nc == 0)
                     continue;
+                const std::size_t section_start = std::accumulate(
+                    zone_block_cells.begin(), zone_block_cells.end(), std::size_t{0});
+                std::size_t block_start = section_start;
+                const auto add_group = [&](const std::vector<std::size_t>& rMembers) {
+                    if (rMembers.size() != nc)
+                        regrouped.Add(section_start, nc, block_start, rMembers);
+                    block_start += rMembers.size();
+                    zone_block_cells.push_back(rMembers.size());
+                };
 
                 if (code == kCgnsNgon) {
                     // A face pool referenced by some NFACE_n is not a set of
@@ -2649,7 +2635,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         });
                         mesh.AddPolygonBlock("polygon" + std::to_string(kv.first), std::move(flat),
                                              std::move(row_offsets));
-                        zone_block_cells.push_back(cnt);
+                        add_group(members);
                     }
                     continue;
                 }
@@ -2743,7 +2729,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     mesh.AddPolyhedronBlock("polyhedron" + std::to_string(kv.first),
                                             std::move(flat), std::move(row_offsets),
                                             std::move(face_offsets));
-                    zone_block_cells.push_back(cnt);
+                    add_group(members);
                 }
                 continue;
             }
@@ -2819,9 +2805,11 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         zone_fields_here.mPoints = n_zone_points;
         zone_fields_here.mBlocks = zone_block_cells;
         {
+            // The zone's cells, which a CellCenter array has a row for each of.
             std::size_t zone_total_cells = 0;
-            for (std::size_t c : zone_block_cells)
-                zone_total_cells += c;
+            const std::vector<std::int64_t> cell_rows =
+                regrouped.Rows(mesh, mesh.NumCellBlocks() - zone_block_cells.size(),
+                               zone_block_cells, zone_total_cells);
 
             const CgnsIterativeData iter = cgns_read_iterative_data(base, zone);
 
@@ -2898,6 +2886,16 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                                 "'{}'; the later one wins.",
                                 name, it->second, child);
                         it->second = child;
+                        if (!cell_rows.empty()) {
+                            std::vector<NDArray> blocks;
+                            if (zone_fields_here.mCell.count(name))
+                                blocks = std::move(zone_fields_here.mCell.at(name));
+                            std::set<std::size_t> touched;
+                            detail::cgns_scatter_cells(arr, cell_rows, zone_block_cells, blocks,
+                                                       touched);
+                            zone_fields_here.AddCell(name, std::move(blocks));
+                            continue;
+                        }
                         // Split the zone-wide array back across the blocks.
                         const std::size_t k = detail::cols(arr);
                         std::vector<NDArray> blocks;
@@ -2924,8 +2922,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         mesh.NumCellBlocks() - zone_block_cells.size();
                     int zone_dim = 0;
                     for (std::size_t b = blocks_before; b < mesh.NumCellBlocks(); ++b)
-                        zone_dim = std::max(zone_dim, cell_type_dimension(cell_type_from_name(
-                                                          std::string(mesh.Cells(b).Type()))));
+                        zone_dim = std::max(zone_dim, detail::cgns_block_dimension(
+                                                          std::string(mesh.Cells(b).Type())));
                     std::vector<std::int64_t> ids, cells;
                     if (cgns_point_set(sol, ids)) {
                         for (const std::int64_t e : ids)
@@ -2933,6 +2931,15 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     } else {
                         cells = cgns_cells_of_dim(mesh, blocks_before, zone_block_cells,
                                                   location == "FaceCenter" ? zone_dim - 1 : 1);
+                    }
+                    // The faces of polyhedra are in the NGON_n pool, not cells of the mesh.
+                    if (std::none_of(cells.begin(), cells.end(),
+                                     [](std::int64_t c) { return c >= 0; })) {
+                        log::warn(
+                            "CGNS: FlowSolution '{}' has {} values on elements that are not cells "
+                            "of the mesh, so it was not read.",
+                            child, location);
+                        continue;
                     }
                     std::set<std::size_t> touched;
                     for (auto& [name, arr] :
@@ -2947,7 +2954,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         std::vector<NDArray> blocks;
                         if (zone_fields_here.mCell.count(name))
                             blocks = std::move(zone_fields_here.mCell.at(name));
-                        cgns_scatter_cells(arr, cells, zone_block_cells, blocks, touched);
+                        detail::cgns_scatter_cells(arr, cells, zone_block_cells, blocks, touched);
                         zone_fields_here.AddCell(name, std::move(blocks));
                     }
                     for (const std::size_t b : touched)

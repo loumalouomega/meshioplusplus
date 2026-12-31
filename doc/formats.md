@@ -27,14 +27,14 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`avsucd`](./formats/avsucd.md) | `.avs` | ✓ | ✓ | — | [8/8 cells · data PC](./conformance.md#avsucd) |
 | [`cad_json`](./formats/cad_json.md) | `.cad.json` (Kratos IGA geometry; a `.json` by content) | ✓ | ✓ | — | [2/8 cells · no data](./conformance.md#cad-json) |
 | [`cae`](./formats/cae.md) | `.npz` | ✓ | ✓ | — | [0/8 cells · no data](./conformance.md#cae) |
-| [`cgns`](./formats/cgns.md) | `.cgns` | ✓ | ✓ | `h5py` | [8/8 cells · data PF · regions CP](./conformance.md#cgns) |
+| [`cgns`](./formats/cgns.md) | `.cgns` | ✓ | ✓ | `h5py` | [8/8 cells · data PCF · regions CP](./conformance.md#cgns) |
 | [`code_aster`](./formats/code_aster.md) | `.mail` | ✓ | ✓ | — | [8/8 cells · no data · regions CP](./conformance.md#code-aster) |
 | [`dex`](./formats/dex.md) | `.dex` | ✓ | ✓ | — | [0/8 cells · data P](./conformance.md#dex) |
 | [`dolfin-xml`](./formats/dolfin.md) | `.xml` | ✓ | ✓ | — | [1/8 cells · data PC](./conformance.md#dolfin-xml) |
 | [`dxf`](./formats/dxf.md) | `.dxf` | ✓ (a drawing: `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `SPLINE`) | ✓ | — | [1/8 cells · no data](./conformance.md#dxf) |
 | [`elmer`](./formats/elmer.md) | a directory (`mesh.header`, …) | ✓ | ✓ | — | [7/8 cells · no data · regions C](./conformance.md#elmer) |
 | [`ensight`](./formats/ensight.md) | `.case` / `.geo` | ✓ | ✓ | — | [8/8 cells · data PC](./conformance.md#ensight) |
-| [`exodus`](./formats/exodus.md) | `.e`, `.exo`, `.ex2` | ✓ | ✓ | `netCDF4` | [8/8 cells · data PC · regions CPS](./conformance.md#exodus) |
+| [`exodus`](./formats/exodus.md) | `.e`, `.exo`, `.ex2`, `.exii`, `.gen`, `.g` | ✓ | ✓ | `netCDF4` | [8/8 cells · data PC · regions CPS](./conformance.md#exodus) |
 | [`febio`](./formats/febio.md) | `.feb` | ✓ | ✓ | — | [7/8 cells · data PC · regions CPS](./conformance.md#febio) |
 | [`femap`](./formats/femap.md) | `.neu` | ✓ | ✓ | — | [8/8 cells · data PC · regions CP](./conformance.md#femap) |
 | [`flac3d`](./formats/flac3d.md) | `.f3grid` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#flac3d) |

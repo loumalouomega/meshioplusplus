@@ -35,6 +35,7 @@ Total warnings: **469** (78 matched in `tests/`, 391 in `tools/warnings_baseline
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: BCDataSet array ' | *(baseline)* |
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: FlowSolution ' | *(baseline)* |
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: ZoneSubRegion ' | *(baseline)* |
+| `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: a CellCenter FlowSolution holds the cells of the zone's own dimension | *(baseline)* |
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: a length unit of | *(baseline)* |
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: cell array ' | *(baseline)* |
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: cell_data ' | *(baseline)* |
@@ -44,7 +45,6 @@ Total warnings: **469** (78 matched in `tests/`, 391 in `tools/warnings_baseline
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: point array ' | *(baseline)* |
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: point_data ' | *(baseline)* |
 | `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: region ' | *(baseline)* |
-| `src/cpp/src/formats/cgns.cpp` | `log::warn` | CGNS: this mesh mixes cell blocks of different topological dimensions, so a | *(baseline)* |
 | `src/cpp/src/formats/cgns_mll.cpp` | `log::warn` | CGNS (cgnslib): ' | *(baseline)* |
 | `src/cpp/src/formats/cgns_mll.cpp` | `log::warn` | CGNS (cgnslib): FlowSolution ' | *(baseline)* |
 | `src/cpp/src/formats/cgns_mll.cpp` | `log::warn` | CGNS (cgnslib): cell array ' | *(baseline)* |
@@ -465,6 +465,7 @@ Total warnings: **469** (78 matched in `tests/`, 391 in `tools/warnings_baseline
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: BCDataSet array ' | *(baseline)* |
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: FlowSolution ' | *(baseline)* |
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: ZoneSubRegion ' | *(baseline)* |
+| `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: a CellCenter FlowSolution holds the cells of the zone's own | *(baseline)* |
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: a length unit of | *(baseline)* |
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: cell_data ' | *(baseline)* |
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: field_data ' | *(baseline)* |
@@ -472,6 +473,5 @@ Total warnings: **469** (78 matched in `tests/`, 391 in `tools/warnings_baseline
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: interface ' | *(baseline)* |
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: point_data ' | *(baseline)* |
 | `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: region ' | *(baseline)* |
-| `src/python/meshioplusplus/cgns/_cgns.py` | `warnings.warn` | CGNS: this mesh mixes cell blocks of different topological dimensions | *(baseline)* |
 | `src/python/meshioplusplus/physicsnemo/__init__.py` | `warnings.warn` | meshio++: physicsnemo: entry ' | *(baseline)* |
 | `src/python/meshioplusplus/physicsnemo/_temporal.py` | `warnings.warn` | meshio++: iter_windows: entry ' | *(baseline)* |

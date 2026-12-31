@@ -762,15 +762,18 @@ class VtuReader:
                 p_offs = np.asarray(
                     piece_cells.get("polyhedron_offsets", []), dtype=np.int64
                 ).ravel()
+                # VTK's XML files give where each span ends and skip the first 0; a
+                # leading 0 is accepted too (no face ends there).
                 if f_offs.size == 0 or int(f_offs[0]) != 0:
-                    raise ReadError("VTU: 'face_offsets' must start with 0")
+                    f_offs = np.concatenate([[0], f_offs]).astype(np.int64)
+                if p_offs.size == types_arr.size:
+                    p_offs = np.concatenate([[0], p_offs]).astype(np.int64)
                 n_faces = int(f_offs.size - 1)
-                if np.any(f_offs[1:] < f_offs[:-1]) or int(f_offs[-1]) > f_conn.size:
+                if np.any(np.diff(f_offs) < 0) or int(f_offs[-1]) > f_conn.size:
                     raise ReadError("VTU: 'face_offsets' entry out of range")
                 if p_offs.size != types_arr.size + 1 or int(p_offs[0]) != 0:
                     raise ReadError(
-                        "VTU: 'polyhedron_offsets' must have NumberOfCells + 1 entries "
-                        "starting at 0"
+                        "VTU: 'polyhedron_offsets' must have NumberOfCells entries"
                     )
                 if np.any(p_offs[1:] < p_offs[:-1]) or int(p_offs[-1]) > to_faces.size:
                     raise ReadError("VTU: 'polyhedron_offsets' entry out of range")
@@ -1370,7 +1373,7 @@ def write(
 
         if is_polyhedron_grid and share_faces:
             table = FaceTable(share=True)
-            faces_per_cell = [0]
+            faces_per_cell = []
             for block in mesh.cells:
                 if not block.type.startswith("polyhedron"):
                     faces_per_cell += [0] * len(block)
@@ -1381,7 +1384,8 @@ def write(
                         table.add(face)
             face_conn, face_offsets, to_faces = table.arrays()
             numpy_to_xml_array(cls, "face_connectivity", face_conn)
-            numpy_to_xml_array(cls, "face_offsets", face_offsets)
+            # Where each span ends: VTK's XML files skip the first 0.
+            numpy_to_xml_array(cls, "face_offsets", face_offsets[1:])
             numpy_to_xml_array(cls, "polyhedron_to_faces", to_faces)
             numpy_to_xml_array(
                 cls, "polyhedron_offsets", np.cumsum(faces_per_cell, dtype=np.int64)

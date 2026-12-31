@@ -57979,6 +57979,313 @@ inline std::array<double, 3> cgns_sids_additional(const FieldUnit& rUnit) {
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cgns_units.hpp =====
+// ===== begin src/cpp/src/detail/typed_view.hpp =====
+/**
+ * @file detail/typed_view.hpp
+ * @brief An array's elements as `int64_t` or `double`, with the dtype switch
+ * taken once per array instead of once per element.
+ *
+ * A **core-private** header (the `slot_runs.hpp` precedent): no installed
+ * header names it, and it adds nothing to the API or the ABI.
+ *
+ * `Int64View` reads every element exactly as `detail::read_int` does, and
+ * `DoubleView` exactly as `detail::read_double` does -- a pointer into the
+ * array itself when its dtype already is the target, otherwise one converted
+ * copy made in parallel through `dispatch_dtype`. A hot loop then indexes a
+ * plain pointer. `DoubleSink` is the write-side twin: a hot loop stores into a
+ * plain `double*`, and one `Commit()` converts it exactly as `write_double`
+ * would. Roadmap §3, "Hoist the dtype switch in operations".
+ */
+
+// System includes
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// One element as `read_int` converts it.
+template <class T>
+inline std::int64_t typed_view_int(T v) {
+    if constexpr (std::is_floating_point_v<T>) {
+        const double d = static_cast<double>(v);
+        // NaN as `d == d` failing, as read_int spells it (value_io.hpp).
+        if (!(d == d))  // NOSONAR(cpp:S1764): the NaN test, see above
+            return 0;
+        if (d >= 9223372036854775807.0)
+            return std::numeric_limits<std::int64_t>::max();
+        if (d < -9223372036854775808.0)
+            return std::numeric_limits<std::int64_t>::min();
+        return static_cast<std::int64_t>(d);
+    } else {
+        return static_cast<std::int64_t>(v);
+    }
+}
+
+/// An array read as `int64_t`, as `read_int` reads each element.
+class Int64View {
+public:
+    explicit Int64View(const NDArray& rA) {
+        const std::size_t n = rA.Size();
+        if (rA.Dtype() == DType::Int64) {
+            mpData = rA.As<std::int64_t>();
+            return;
+        }
+        mOwned.resize(n);
+        dispatch_dtype(rA.Dtype(), [&]<class T>() {
+            const T* src = rA.As<T>();
+            std::int64_t* dst = mOwned.data();
+            parallel_for_bw(n, [&](std::size_t i) { dst[i] = typed_view_int<T>(src[i]); });
+        });
+        mpData = mOwned.data();
+    }
+    Int64View(const Int64View&) = delete;
+    Int64View& operator=(const Int64View&) = delete;
+
+    const std::int64_t* Data() const { return mpData; }
+    std::int64_t operator[](std::size_t i) const { return mpData[i]; }
+
+private:
+    const std::int64_t* mpData = nullptr;
+    std::vector<std::int64_t> mOwned;
+};
+
+/// An array read as `double`, as `read_double` reads each element.
+class DoubleView {
+public:
+    explicit DoubleView(const NDArray& rA) {
+        const std::size_t n = rA.Size();
+        if (rA.Dtype() == DType::Float64) {
+            mpData = rA.As<double>();
+            return;
+        }
+        mOwned.resize(n);
+        dispatch_dtype(rA.Dtype(), [&]<class T>() {
+            const T* src = rA.As<T>();
+            double* dst = mOwned.data();
+            parallel_for_bw(n, [&](std::size_t i) { dst[i] = static_cast<double>(src[i]); });
+        });
+        mpData = mOwned.data();
+    }
+    DoubleView(const DoubleView&) = delete;
+    DoubleView& operator=(const DoubleView&) = delete;
+
+    const double* Data() const { return mpData; }
+    double operator[](std::size_t i) const { return mpData[i]; }
+
+private:
+    const double* mpData = nullptr;
+    std::vector<double> mOwned;
+};
+
+/// One element as `write_double` stores it into a `T` array.
+template <class T>
+inline T typed_view_store(double v) {
+    if constexpr (std::is_floating_point_v<T>) {
+        return static_cast<T>(v);
+    } else {
+        if (!std::isfinite(v))
+            return static_cast<T>(0);
+        const long double r = std::round(static_cast<long double>(v));
+        const long double lo = static_cast<long double>(std::numeric_limits<T>::min());
+        const long double hi = static_cast<long double>(std::numeric_limits<T>::max());
+        return static_cast<T>(r < lo ? lo : (r > hi ? hi : r));
+    }
+}
+
+/// The write-side twin of `DoubleView`: elements `[First, First + Count)` of an
+/// array, written as `double` and stored as `write_double` would store them.
+///
+/// `Data()[i]` is element `First + i`. When the array already is float64 that
+/// is the array itself and `Commit()` has nothing to do; otherwise it is an
+/// owned `double` buffer that `Commit()` converts into the array in one
+/// parallel pass. A hot loop writes a plain pointer instead of dispatching on
+/// the destination dtype for every value.
+class DoubleSink {
+public:
+    DoubleSink(NDArray& rA, std::size_t First, std::size_t Count)
+        : mrArray(rA), mFirst(First), mCount(Count) {
+        if (rA.Dtype() == DType::Float64) {
+            mpData = rA.As<double>() + First;
+        } else {
+            mOwned.resize(Count);
+            mpData = mOwned.data();
+        }
+    }
+    DoubleSink(const DoubleSink&) = delete;
+    DoubleSink& operator=(const DoubleSink&) = delete;
+
+    double* Data() { return mpData; }
+
+    /// Stores the buffered values into the array. Call once, after the loop.
+    void Commit() {
+        if (mOwned.empty())
+            return;
+        dispatch_dtype(mrArray.Dtype(), [&]<class T>() {
+            T* dst = mrArray.As<T>() + mFirst;
+            const double* src = mOwned.data();
+            parallel_for_bw(mCount, [&](std::size_t i) { dst[i] = typed_view_store<T>(src[i]); });
+        });
+    }
+
+private:
+    NDArray& mrArray;
+    std::size_t mFirst;
+    std::size_t mCount;
+    double* mpData = nullptr;
+    std::vector<double> mOwned;
+};
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/typed_view.hpp =====
+// ===== begin src/cpp/src/detail/cgns_zone_cells.hpp =====
+/**
+ * @file detail/cgns_zone_cells.hpp
+ * @brief Which mesh cell each row of a CGNS zone's `CellCenter` array belongs to.
+ *
+ * A **core-private** header shared by the raw HDF5 and the cgnslib reader. Two rules
+ * make the answer other than "row i, cell i": SIDS counts only the elements of the zone's
+ * own dimension as its cells (a volume zone's boundary triangles have no row), and a
+ * reader splits an `NFACE_n`/`NGON_n` section into one block per node count, which moves
+ * its cells while the array keeps the section's order.
+ */
+
+// System includes
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <numeric>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+namespace detail {
+
+/// The dimension of a cell type name, the face-based `polygon<N>` (2) and `polyhedron<N>`
+/// (3) included, which `cell_type_from_name` does not know.
+inline int cgns_block_dimension(const std::string& rType) {
+    if (rType.rfind("polygon", 0) == 0)
+        return 2;
+    if (rType.rfind("polyhedron", 0) == 0)
+        return 3;
+    return cell_type_dimension(cell_type_from_name(rType));
+}
+
+/// Where the cells of a zone's regrouped sections went.
+class CgnsRegroupedCells {
+public:
+    /// The next block takes @p rMembers (indices into the section that starts at zone cell
+    /// @p SectionStart and holds @p SectionCells cells); its first cell is @p BlockStart.
+    void Add(std::size_t SectionStart, std::size_t SectionCells, std::size_t BlockStart,
+             const std::vector<std::size_t>& rMembers) {
+        if (mSections.empty() || mSections.back().first != SectionStart)
+            mSections.emplace_back(SectionStart, std::vector<std::int64_t>(SectionCells, -1));
+        std::vector<std::int64_t>& r_cells = mSections.back().second;
+        for (std::size_t r = 0; r < rMembers.size(); ++r)
+            r_cells[rMembers[r]] = static_cast<std::int64_t>(BlockStart + r);
+    }
+
+    /// The zone cell of each `CellCenter` row, for the zone whose blocks of @p rBlockCells
+    /// cells start at mesh block @p BlocksBefore. Empty when row i is cell i.
+    std::vector<std::int64_t> Rows(const Mesh& rMesh, std::size_t BlocksBefore,
+                                   const std::vector<std::size_t>& rBlockCells,
+                                   std::size_t& rCount) const {
+        const std::size_t total =
+            std::accumulate(rBlockCells.begin(), rBlockCells.end(), std::size_t{0});
+        std::vector<int> dims;
+        for (std::size_t b = 0; b < rBlockCells.size(); ++b)
+            dims.push_back(cgns_block_dimension(std::string(rMesh.Cells(BlocksBefore + b).Type())));
+        const int zone_dim = dims.empty() ? 0 : *std::max_element(dims.begin(), dims.end());
+        const bool one_dim =
+            std::all_of(dims.begin(), dims.end(), [&](int d) { return d == zone_dim; });
+        rCount = total;
+        if (one_dim && mSections.empty())
+            return {};
+        std::vector<std::int64_t> cells(total);
+        std::iota(cells.begin(), cells.end(), std::int64_t{0});
+        for (const auto& [start, moved] : mSections)
+            std::copy(moved.begin(), moved.end(),
+                      cells.begin() + static_cast<std::ptrdiff_t>(start));
+        if (!one_dim) {
+            std::vector<char> keep(total);
+            std::size_t at = 0;
+            for (std::size_t b = 0; b < rBlockCells.size(); ++b)
+                for (std::size_t c = 0; c < rBlockCells[b]; ++c)
+                    keep[at++] = dims[b] == zone_dim ? 1 : 0;
+            cells.erase(std::remove_if(
+                            cells.begin(), cells.end(),
+                            [&](std::int64_t c) { return keep[static_cast<std::size_t>(c)] == 0; }),
+                        cells.end());
+        }
+        rCount = cells.size();
+        return cells;
+    }
+
+private:
+    std::vector<std::pair<std::size_t, std::vector<std::int64_t>>> mSections;
+};
+
+/// A NaN-filled Float64 array of `Rows` rows shaped like `rTemplate`'s trailing dimensions.
+inline NDArray cgns_nan_like(const NDArray& rTemplate, std::size_t Rows) {
+    std::vector<std::size_t> shape = rTemplate.Shape();
+    if (shape.empty())
+        shape = {Rows};
+    else
+        shape[0] = Rows;
+    NDArray out(DType::Float64, shape);
+    double* p = out.As<double>();
+    std::fill(p, p + out.Size(), std::nan(""));
+    return out;
+}
+
+/// Scatter the rows of @p rValues onto zone-local cells @p rCells (-1: skipped) of a zone
+/// whose blocks hold @p rBlockCells cells: into @p rBlocks, created NaN-filled (or replaced
+/// when their width differs). Marks the zone-local blocks a row lands in.
+inline void cgns_scatter_cells(const NDArray& rValues, const std::vector<std::int64_t>& rCells,
+                               const std::vector<std::size_t>& rBlockCells,
+                               std::vector<NDArray>& rBlocks, std::set<std::size_t>& rTouched) {
+    const std::size_t k = cols(rValues);
+    const bool fresh =
+        rBlocks.size() != rBlockCells.size() || (!rBlocks.empty() && cols(rBlocks.front()) != k);
+    if (fresh) {
+        rBlocks.clear();
+        for (std::size_t nb : rBlockCells)
+            rBlocks.push_back(cgns_nan_like(rValues, nb));
+    }
+    std::vector<std::size_t> start(rBlockCells.size() + 1, 0);
+    for (std::size_t b = 0; b < rBlockCells.size(); ++b)
+        start[b + 1] = start[b] + rBlockCells[b];
+    const DoubleView v(rValues);
+    for (std::size_t r = 0; r < rCells.size(); ++r) {
+        if (rCells[r] < 0)
+            continue;
+        const auto c = static_cast<std::size_t>(rCells[r]);
+        const auto b = static_cast<std::size_t>(std::upper_bound(start.begin(), start.end(), c) -
+                                                start.begin() - 1);
+        if (b >= rBlockCells.size())
+            continue;
+        double* dst = rBlocks[b].As<double>() + (c - start[b]) * k;
+        for (std::size_t i = 0; i < k; ++i)
+            dst[i] = v[r * k + i];
+        rTouched.insert(b);
+    }
+}
+
+}  // namespace detail
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/detail/cgns_zone_cells.hpp =====
 // ===== begin src/cpp/src/detail/chart_pack.hpp =====
 /**
  * @file detail/chart_pack.hpp
@@ -60259,172 +60566,6 @@ std::vector<std::int64_t> patch_split_to_discs(const std::vector<PatchVec>& rPts
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/cut_graph.hpp =====
-// ===== begin src/cpp/src/detail/typed_view.hpp =====
-/**
- * @file detail/typed_view.hpp
- * @brief An array's elements as `int64_t` or `double`, with the dtype switch
- * taken once per array instead of once per element.
- *
- * A **core-private** header (the `slot_runs.hpp` precedent): no installed
- * header names it, and it adds nothing to the API or the ABI.
- *
- * `Int64View` reads every element exactly as `detail::read_int` does, and
- * `DoubleView` exactly as `detail::read_double` does -- a pointer into the
- * array itself when its dtype already is the target, otherwise one converted
- * copy made in parallel through `dispatch_dtype`. A hot loop then indexes a
- * plain pointer. `DoubleSink` is the write-side twin: a hot loop stores into a
- * plain `double*`, and one `Commit()` converts it exactly as `write_double`
- * would. Roadmap §3, "Hoist the dtype switch in operations".
- */
-
-// System includes
-#include <cmath>
-#include <cstddef>
-#include <cstdint>
-#include <limits>
-#include <type_traits>
-#include <vector>
-
-// Project includes
-
-namespace meshioplusplus {
-namespace detail {
-
-/// One element as `read_int` converts it.
-template <class T>
-inline std::int64_t typed_view_int(T v) {
-    if constexpr (std::is_floating_point_v<T>) {
-        const double d = static_cast<double>(v);
-        // NaN as `d == d` failing, as read_int spells it (value_io.hpp).
-        if (!(d == d))  // NOSONAR(cpp:S1764): the NaN test, see above
-            return 0;
-        if (d >= 9223372036854775807.0)
-            return std::numeric_limits<std::int64_t>::max();
-        if (d < -9223372036854775808.0)
-            return std::numeric_limits<std::int64_t>::min();
-        return static_cast<std::int64_t>(d);
-    } else {
-        return static_cast<std::int64_t>(v);
-    }
-}
-
-/// An array read as `int64_t`, as `read_int` reads each element.
-class Int64View {
-public:
-    explicit Int64View(const NDArray& rA) {
-        const std::size_t n = rA.Size();
-        if (rA.Dtype() == DType::Int64) {
-            mpData = rA.As<std::int64_t>();
-            return;
-        }
-        mOwned.resize(n);
-        dispatch_dtype(rA.Dtype(), [&]<class T>() {
-            const T* src = rA.As<T>();
-            std::int64_t* dst = mOwned.data();
-            parallel_for_bw(n, [&](std::size_t i) { dst[i] = typed_view_int<T>(src[i]); });
-        });
-        mpData = mOwned.data();
-    }
-    Int64View(const Int64View&) = delete;
-    Int64View& operator=(const Int64View&) = delete;
-
-    const std::int64_t* Data() const { return mpData; }
-    std::int64_t operator[](std::size_t i) const { return mpData[i]; }
-
-private:
-    const std::int64_t* mpData = nullptr;
-    std::vector<std::int64_t> mOwned;
-};
-
-/// An array read as `double`, as `read_double` reads each element.
-class DoubleView {
-public:
-    explicit DoubleView(const NDArray& rA) {
-        const std::size_t n = rA.Size();
-        if (rA.Dtype() == DType::Float64) {
-            mpData = rA.As<double>();
-            return;
-        }
-        mOwned.resize(n);
-        dispatch_dtype(rA.Dtype(), [&]<class T>() {
-            const T* src = rA.As<T>();
-            double* dst = mOwned.data();
-            parallel_for_bw(n, [&](std::size_t i) { dst[i] = static_cast<double>(src[i]); });
-        });
-        mpData = mOwned.data();
-    }
-    DoubleView(const DoubleView&) = delete;
-    DoubleView& operator=(const DoubleView&) = delete;
-
-    const double* Data() const { return mpData; }
-    double operator[](std::size_t i) const { return mpData[i]; }
-
-private:
-    const double* mpData = nullptr;
-    std::vector<double> mOwned;
-};
-
-/// One element as `write_double` stores it into a `T` array.
-template <class T>
-inline T typed_view_store(double v) {
-    if constexpr (std::is_floating_point_v<T>) {
-        return static_cast<T>(v);
-    } else {
-        if (!std::isfinite(v))
-            return static_cast<T>(0);
-        const long double r = std::round(static_cast<long double>(v));
-        const long double lo = static_cast<long double>(std::numeric_limits<T>::min());
-        const long double hi = static_cast<long double>(std::numeric_limits<T>::max());
-        return static_cast<T>(r < lo ? lo : (r > hi ? hi : r));
-    }
-}
-
-/// The write-side twin of `DoubleView`: elements `[First, First + Count)` of an
-/// array, written as `double` and stored as `write_double` would store them.
-///
-/// `Data()[i]` is element `First + i`. When the array already is float64 that
-/// is the array itself and `Commit()` has nothing to do; otherwise it is an
-/// owned `double` buffer that `Commit()` converts into the array in one
-/// parallel pass. A hot loop writes a plain pointer instead of dispatching on
-/// the destination dtype for every value.
-class DoubleSink {
-public:
-    DoubleSink(NDArray& rA, std::size_t First, std::size_t Count)
-        : mrArray(rA), mFirst(First), mCount(Count) {
-        if (rA.Dtype() == DType::Float64) {
-            mpData = rA.As<double>() + First;
-        } else {
-            mOwned.resize(Count);
-            mpData = mOwned.data();
-        }
-    }
-    DoubleSink(const DoubleSink&) = delete;
-    DoubleSink& operator=(const DoubleSink&) = delete;
-
-    double* Data() { return mpData; }
-
-    /// Stores the buffered values into the array. Call once, after the loop.
-    void Commit() {
-        if (mOwned.empty())
-            return;
-        dispatch_dtype(mrArray.Dtype(), [&]<class T>() {
-            T* dst = mrArray.As<T>() + mFirst;
-            const double* src = mOwned.data();
-            parallel_for_bw(mCount, [&](std::size_t i) { dst[i] = typed_view_store<T>(src[i]); });
-        });
-    }
-
-private:
-    NDArray& mrArray;
-    std::size_t mFirst;
-    std::size_t mCount;
-    double* mpData = nullptr;
-    std::vector<double> mOwned;
-};
-
-}  // namespace detail
-}  // namespace meshioplusplus
-// ===== end src/cpp/src/detail/typed_view.hpp =====
 // ===== begin src/cpp/src/detail/data_plumbing.hpp =====
 /**
  * @file detail/data_plumbing.hpp
@@ -80106,33 +80247,39 @@ inline void vtk_shift_polyhedron_face_ids(std::int64_t* pToFaces, std::size_t Co
  *        `polyhedron_offsets`) into the legacy flat `faces` / `faceoffsets`
  *        stream consumed by `detail::reconstruct_cells`.
  *
- * Both `rFaceOffsets` (`num_faces + 1`) and `rPolyOffsets` (`num_cells + 1`)
- * follow VTK's `vtkCellArray` layout starting at 0, with zero-length spans for
- * non-polyhedral cells. Negative face ids `-(n + 1)` are decoded as face `n`
- * with its nodes reversed.
+ * `rFaceOffsets` and `rPolyOffsets` give where each face and each cell ends, as
+ * VTK's XML files do (they skip the first 0 of a `vtkCellArray`), with
+ * zero-length spans for non-polyhedral cells; a leading 0 is accepted too. Negative face ids `-(n +
+ * 1)` are decoded as face `n` with its nodes reversed.
  */
 inline void vtk_four_array_to_legacy_faces(
-    const std::vector<std::int64_t>& rFaceConn, const std::vector<std::int64_t>& rFaceOffsets,
-    const std::vector<std::int64_t>& rToFaces, const std::vector<std::int64_t>& rPolyOffsets,
+    const std::vector<std::int64_t>& rFaceConn, const std::vector<std::int64_t>& rFaceEnds,
+    const std::vector<std::int64_t>& rToFaces, const std::vector<std::int64_t>& rPolyEnds,
     const std::vector<std::int64_t>& rTypes, std::vector<std::int64_t>& rLegacyFaces,
     std::vector<std::int64_t>& rLegacyFaceOffsets, const char* pFormat) {
     const std::size_t ncells = rTypes.size();
-    if (rFaceOffsets.empty() || rFaceOffsets[0] != 0)
-        throw ReadError(std::string(pFormat) + ": 'face_offsets' must start with 0");
-    const std::size_t nfaces = rFaceOffsets.size() - 1;
+    // No face ends at 0, so a first 0 is the start of the first face.
+    std::vector<std::int64_t> face_offsets(1, 0), poly_offsets(1, 0);
+    const bool face_start = !rFaceEnds.empty() && rFaceEnds[0] == 0;
+    face_offsets.insert(face_offsets.end(), rFaceEnds.begin() + (face_start ? 1 : 0),
+                        rFaceEnds.end());
+    const std::size_t nfaces = face_offsets.size() - 1;
     std::int64_t prev = 0;
     for (std::size_t f = 0; f <= nfaces; ++f) {
-        const std::int64_t off = rFaceOffsets[f];
+        const std::int64_t off = face_offsets[f];
         if (off < prev || static_cast<std::uint64_t>(off) > rFaceConn.size())
             throw ReadError(std::string(pFormat) + ": 'face_offsets' entry out of range");
         prev = off;
     }
-    if (rPolyOffsets.size() != ncells + 1 || rPolyOffsets[0] != 0)
+    const bool poly_start = rPolyEnds.size() == ncells + 1 && rPolyEnds[0] == 0;
+    if (!poly_start && rPolyEnds.size() != ncells)
         throw ReadError(std::string(pFormat) +
-                        ": 'polyhedron_offsets' must have NumberOfCells + 1 entries starting at 0");
+                        ": 'polyhedron_offsets' must have NumberOfCells entries");
+    poly_offsets.insert(poly_offsets.end(), rPolyEnds.begin() + (poly_start ? 1 : 0),
+                        rPolyEnds.end());
     prev = 0;
     for (std::size_t c = 0; c <= ncells; ++c) {
-        const std::int64_t off = rPolyOffsets[c];
+        const std::int64_t off = poly_offsets[c];
         if (off < prev || static_cast<std::uint64_t>(off) > rToFaces.size())
             throw ReadError(std::string(pFormat) + ": 'polyhedron_offsets' entry out of range");
         prev = off;
@@ -80144,13 +80291,13 @@ inline void vtk_four_array_to_legacy_faces(
     for (std::size_t c = 0; c < ncells; ++c) {
         if (rTypes[c] != 42)
             continue;
-        const auto ps = static_cast<std::size_t>(rPolyOffsets[c]);
-        const auto pe = static_cast<std::size_t>(rPolyOffsets[c + 1]);
+        const auto ps = static_cast<std::size_t>(poly_offsets[c]);
+        const auto pe = static_cast<std::size_t>(poly_offsets[c + 1]);
         rLegacyFaces.push_back(static_cast<std::int64_t>(pe - ps));
         for (std::size_t i = ps; i < pe; ++i) {
             const auto [f, rev] = vtk_decode_signed_face_id(rToFaces[i], nfaces_i64, c, pFormat);
-            const auto fs = static_cast<std::size_t>(rFaceOffsets[f]);
-            const auto fe = static_cast<std::size_t>(rFaceOffsets[f + 1]);
+            const auto fs = static_cast<std::size_t>(face_offsets[f]);
+            const auto fe = static_cast<std::size_t>(face_offsets[f + 1]);
             rLegacyFaces.push_back(static_cast<std::int64_t>(fe - fs));
             if (rev) {
                 for (std::size_t k = fe; k > fs; --k)
@@ -80221,6 +80368,14 @@ inline std::vector<std::int64_t> vtk_span_boundaries(const std::vector<std::int6
     std::vector<std::int64_t> out(rSizes.size() + 1, 0);
     for (std::size_t i = 0; i < rSizes.size(); ++i)
         out[i + 1] = out[i] + rSizes[i];
+    return out;
+}
+
+/// `[s0, s0 + s1, ...]`: where each span ends, as VTK's XML files store offsets.
+inline std::vector<std::int64_t> vtk_span_ends(const std::vector<std::int64_t>& rSizes) {
+    std::vector<std::int64_t> out(rSizes);
+    for (std::size_t i = 1; i < out.size(); ++i)
+        out[i] += out[i - 1];
     return out;
 }
 
@@ -137663,8 +137818,10 @@ std::string read_att_text(int Ncid, int Varid, const char* pName, const char* pW
 }
 
 std::vector<std::int64_t> read_ints(int Ncid, int Varid, const char* pWho) {
-    const std::vector<std::size_t> dims = var_dims(Ncid, Varid, pWho);
-    const std::size_t n = dims.empty() ? 0 : dims[0];
+    // nc_get_var fills the whole variable, so the buffer holds every dimension of it.
+    std::size_t n = 1;
+    for (const std::size_t d : var_dims(Ncid, Varid, pWho))
+        n *= d;
     std::vector<std::int64_t> out(n, 0);
     if (n > 0)
         check(nc_get_var_longlong(Ncid, Varid, reinterpret_cast<long long*>(out.data())),
@@ -138097,6 +138254,10 @@ const std::vector<NodeOrderSource>& node_order_sources() {
                                                  9,  10, 11, 16, 17, 18, 19, 12, 13,
                                                  14, 15, 23, 24, 25, 26, 21, 22, 20}},
         {"exodus", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        {"exodus",
+         "wedge18",
+         D::ToMeshio,
+         {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11, 15, 16, 17}},
         // MOAB `.h5m`: MOAB's canonical numbering (CN, `MBCNArrays.hpp`) lists the
         // corners, then a node per edge in its edge order, then per face, then the
         // body: the vertical edges of a prism or hexahedron before the top ring, and
@@ -188758,10 +188919,12 @@ Mesh read_iges(const std::string& rPath, BrepInfo& rInfo, const CadReadOptions& 
 // System includes
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
 #include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <string>
@@ -189362,19 +189525,6 @@ struct CgnsZoneFields {
     }
 };
 
-/// A NaN-filled Float64 array of `Rows` rows shaped like `rTemplate`'s trailing dimensions.
-NDArray cgns_nan_like(const NDArray& rTemplate, std::size_t Rows) {
-    std::vector<std::size_t> shape = rTemplate.Shape();
-    if (shape.empty())
-        shape = {Rows};
-    else
-        shape[0] = Rows;
-    NDArray out(DType::Float64, shape);
-    double* p = out.As<double>();
-    std::fill(p, p + out.Size(), std::nan(""));
-    return out;
-}
-
 /// The per-zone solutions of a file as `point_data` and `cell_data`: each array concatenated over
 /// the zones in block order, a zone without it filled with NaN (`merge`'s `Fill` policy); the twin
 /// of the Python `_join_zone_fields`. One zone's arrays are added as they are.
@@ -189436,7 +189586,7 @@ void cgns_add_zone_fields(Mesh& rMesh, std::vector<CgnsZoneFields>& rZones) {
                     blocks.push_back(std::move(b));
             } else if (tmpl) {
                 for (const std::size_t nb : z.mBlocks)
-                    blocks.push_back(cgns_nan_like(*tmpl, nb));
+                    blocks.push_back(detail::cgns_nan_like(*tmpl, nb));
             }
         }
         rMesh.AddCellData(name, std::move(blocks));
@@ -189811,8 +189961,8 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
     std::size_t sides = 0;
     int zone_dim = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
-        zone_dim = std::max(
-            zone_dim, cell_type_dimension(cell_type_from_name(std::string(rMesh.Cells(b).Type()))));
+        zone_dim =
+            std::max(zone_dim, detail::cgns_block_dimension(std::string(rMesh.Cells(b).Type())));
     h5::Hid zone_bc;  // created with the first BC
     // A region's cell dimension: its own when set, else that of its first cell's block
     // (a point region, or an empty one, takes the zone's).
@@ -190308,46 +190458,13 @@ std::string cgns_grid_location(hid_t Node, const std::string& rDefault) {
     return rDefault;
 }
 
-/// Scatter the rows of @p rValues onto zone-local cells @p rCells (-1: skipped) of a zone
-/// whose blocks hold @p rBlockCells cells: into @p rBlocks, created NaN-filled (or replaced
-/// when their width differs). Marks the zone-local blocks a row lands in.
-void cgns_scatter_cells(const NDArray& rValues, const std::vector<std::int64_t>& rCells,
-                        const std::vector<std::size_t>& rBlockCells, std::vector<NDArray>& rBlocks,
-                        std::set<std::size_t>& rTouched) {
-    const std::size_t k = detail::cols(rValues);
-    const bool fresh = rBlocks.size() != rBlockCells.size() ||
-                       (!rBlocks.empty() && detail::cols(rBlocks.front()) != k);
-    if (fresh) {
-        rBlocks.clear();
-        for (std::size_t nb : rBlockCells)
-            rBlocks.push_back(cgns_nan_like(rValues, nb));
-    }
-    std::vector<std::size_t> start(rBlockCells.size() + 1, 0);
-    for (std::size_t b = 0; b < rBlockCells.size(); ++b)
-        start[b + 1] = start[b] + rBlockCells[b];
-    const detail::DoubleView v(rValues);
-    for (std::size_t r = 0; r < rCells.size(); ++r) {
-        if (rCells[r] < 0)
-            continue;
-        const auto c = static_cast<std::size_t>(rCells[r]);
-        const auto b = static_cast<std::size_t>(std::upper_bound(start.begin(), start.end(), c) -
-                                                start.begin() - 1);
-        if (b >= rBlockCells.size())
-            continue;
-        double* dst = rBlocks[b].As<double>() + (c - start[b]) * k;
-        for (std::size_t i = 0; i < k; ++i)
-            dst[i] = v[r * k + i];
-        rTouched.insert(b);
-    }
-}
-
 /// Scatter the rows of @p rValues onto zone-local points @p rPoints (1-based) into
 /// @p rArray, created NaN-filled with @p NumPoints rows when empty or of another width.
 void cgns_scatter_points(const NDArray& rValues, const std::vector<std::int64_t>& rPoints,
                          std::size_t NumPoints, NDArray& rArray) {
     const std::size_t k = detail::cols(rValues);
     if (rArray.Size() == 0 || detail::cols(rArray) != k)
-        rArray = cgns_nan_like(rValues, NumPoints);
+        rArray = detail::cgns_nan_like(rValues, NumPoints);
     const detail::DoubleView v(rValues);
     double* dst = rArray.As<double>();
     for (std::size_t r = 0; r < rPoints.size(); ++r) {
@@ -190365,8 +190482,7 @@ std::vector<std::int64_t> cgns_cells_of_dim(const Mesh& rMesh, std::size_t Block
     std::vector<std::int64_t> cells;
     std::int64_t start = 0;
     for (std::size_t b = 0; b < rBlockCells.size(); ++b) {
-        const auto type = cell_type_from_name(std::string(rMesh.Cells(BlocksBefore + b).Type()));
-        if (cell_type_dimension(type) == Dim)
+        if (detail::cgns_block_dimension(std::string(rMesh.Cells(BlocksBefore + b).Type())) == Dim)
             for (std::size_t c = 0; c < rBlockCells[b]; ++c)
                 cells.push_back(start + static_cast<std::int64_t>(c));
         start += static_cast<std::int64_t>(rBlockCells[b]);
@@ -190439,7 +190555,8 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
                         } else {
                             if (!cells.count(name))
                                 cell_order.push_back(name);
-                            cgns_scatter_cells(arr, zone_cells, rBlockCells, cells[name], rTouched);
+                            detail::cgns_scatter_cells(arr, zone_cells, rBlockCells, cells[name],
+                                                       rTouched);
                         }
                     }
                 }
@@ -190632,22 +190749,14 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     const int cgns_cell_dim = cell_dim > 0 ? cell_dim : phys_dim;
 
     // NCell counts the zone's cells -- the blocks at CellDim. The face-based
-    // families must be counted explicitly: `cell_type_from_name` does not know
-    // `polygon<N>`/`polyhedron<N>`, so they would report dimension 0 and NCell
-    // would come out too small. That is not cosmetic: cgnscheck sizes its cell
-    // arrays from NCell and then reads NFACE_n, so an undercount corrupts its
-    // heap rather than producing a diagnostic (found exactly that way).
+    // families must be counted too (`cgns_block_dimension`): `cell_type_from_name`
+    // does not know `polygon<N>`/`polyhedron<N>`, so NCell would come out too small. That is not
+    // cosmetic: cgnscheck sizes its cell arrays from NCell and then reads NFACE_n, so an undercount
+    // corrupts its heap rather than producing a diagnostic (found exactly that way).
     std::size_t n_cells_at_dim = 0;
     for (const auto cb : rMesh.CellRange()) {
         const std::string ctype(cb.Type());
-        int d;
-        if (cgns_is_polygon_type(ctype))
-            d = 2;
-        else if (cgns_is_polyhedron_type(ctype))
-            d = 3;
-        else
-            d = cell_type_dimension(cell_type_from_name(ctype));
-        if (d == cgns_cell_dim)
+        if (detail::cgns_block_dimension(ctype) == cgns_cell_dim)
             n_cells_at_dim += cb.NumCells();
     }
 
@@ -190923,42 +191032,55 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
         }
     }
     {
-        // A zone-wide CellCenter array has one value per zone cell, but
-        // meshio++'s cell_data is per BLOCK -- and only blocks at CellDim are
-        // zone cells. Concatenating block-major is therefore only well defined
-        // when every block is at CellDim; a mixed-dimension mesh (e.g. tets
-        // plus boundary triangles) has no way to distribute the array back
-        // across blocks on read without inventing values, so it is skipped
-        // with a warning rather than written wrongly.
-        bool all_at_cell_dim = rMesh.NumCellBlocks() > 0;
-        for (const auto cb : rMesh.CellRange())
-            if (cell_type_dimension(cell_type_from_name(std::string(cb.Type()))) != cgns_cell_dim)
-                all_at_cell_dim = false;
+        // A zone-wide CellCenter array has one row per zone cell, and only the
+        // blocks at CellDim are zone cells (SIDS): the values of a volume mesh's
+        // boundary triangles have no place in it.
+        std::vector<std::size_t> zone_blocks;
+        std::vector<std::size_t> facet_blocks;
+        for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+            const std::string ctype(rMesh.Cells(b).Type());
+            (detail::cgns_block_dimension(ctype) == cgns_cell_dim ? zone_blocks : facet_blocks)
+                .push_back(b);
+        }
+        // Rows follow the element numbers, and the face-based sections come first.
+        const auto section_rank = [&](std::size_t b) {
+            const std::string ctype(rMesh.Cells(b).Type());
+            return cgns_is_polyhedron_type(ctype) ? 0 : cgns_is_polygon_type(ctype) ? 1 : 2;
+        };
+        std::stable_sort(zone_blocks.begin(), zone_blocks.end(), [&](std::size_t a, std::size_t b) {
+            return section_rank(a) < section_rank(b);
+        });
+        const auto any_value = [&](const std::string& rName,
+                                   const std::vector<std::size_t>& rBlocks) {
+            return std::any_of(rBlocks.begin(), rBlocks.end(), [&](std::size_t b) {
+                const NDArray& d = rMesh.CellData(rName, b);
+                const detail::DoubleView values(d);
+                for (std::size_t i = 0; i < d.Size(); ++i)
+                    if (!std::isnan(values[i]))
+                        return true;
+                return false;
+            });
+        };
 
-        std::vector<std::string> cnames = rMesh.CellDataNames();
-        if (!cnames.empty() && !all_at_cell_dim) {
-            log::warn(
-                "CGNS: this mesh mixes cell blocks of different topological dimensions, so a "
-                "zone-wide CellCenter FlowSolution cannot be distributed back across them; {} "
-                "cell_data array(s) not written.",
-                cnames.size());
-            detail::provenance_note(
-                "data-dropped",
-                std::to_string(cnames.size()) +
-                    " cell_data array(s) not written -- CGNS's CellCenter FlowSolution is "
-                    "per-zone and this mesh mixes topological dimensions");
-        } else if (!cnames.empty()) {
-            h5::Hid sol = cgns_create_solution(zone, kCgnsCellSolution, "CellCenter");
-            for (const std::string& name : cnames) {
+        h5::Hid sol;
+        std::size_t dropped = 0;
+        if (!zone_blocks.empty()) {
+            for (const std::string& name : rMesh.CellDataNames()) {
                 if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks()) {
                     log::warn("CGNS: cell_data '{}' covers {} of {} blocks; not written.", name,
                               rMesh.CellDataNumBlocks(name), rMesh.NumCellBlocks());
                     continue;
                 }
-                const std::size_t k = detail::cols(rMesh.CellData(name, 0));
+                if (!facet_blocks.empty() && any_value(name, facet_blocks)) {
+                    ++dropped;
+                    // Data of the facets alone, such as a FaceCenter solution read earlier.
+                    if (name == kSideOfName || !any_value(name, zone_blocks))
+                        continue;
+                }
+                const std::size_t k = detail::cols(rMesh.CellData(name, zone_blocks.front()));
                 std::size_t rows = 0;
                 bool consistent = true;
-                for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+                for (const std::size_t b : zone_blocks) {
                     const NDArray& d = rMesh.CellData(name, b);
                     if (detail::cols(d) != k || detail::rows(d) != rMesh.Cells(b).NumCells())
                         consistent = false;
@@ -190971,13 +191093,15 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                         name);
                     continue;
                 }
-                // Concatenate the blocks block-major into one interleaved
+                if (!sol.Valid())
+                    sol = cgns_create_solution(zone, kCgnsCellSolution, "CellCenter");
+                // Concatenate the blocks, in element order, into one interleaved
                 // (n_cells, k) buffer, then split it per component.
                 NDArray merged(DType::Float64, k > 1 ? std::vector<std::size_t>{rows, k}
                                                      : std::vector<std::size_t>{rows});
                 double* dst = merged.As<double>();
                 std::size_t row = 0;
-                for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+                for (const std::size_t b : zone_blocks) {
                     const NDArray& d = rMesh.CellData(name, b);
                     const std::size_t nb = detail::rows(d);
                     const detail::DoubleView values(d);
@@ -190992,6 +191116,18 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                     cgns_write_solution_array(sol, cgns_component_name(name, k, i), merged, rows, k,
                                               i, gzip_level, has_unit ? &unit : nullptr);
             }
+        }
+        if (dropped > 0) {
+            log::warn(
+                "CGNS: a CellCenter FlowSolution holds the cells of the zone's own dimension "
+                "only; the values of {} cell_data array(s) on lower-dimensional cells were not "
+                "written.",
+                dropped);
+            detail::provenance_note(
+                "data-dropped",
+                std::to_string(dropped) +
+                    " cell_data array(s) lost their values on lower-dimensional cells -- CGNS's "
+                    "CellCenter FlowSolution holds the zone's own cells only");
         }
     }
 
@@ -191240,6 +191376,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         // Cell counts of the blocks this zone contributes, in emission order --
         // what a zone-wide CellCenter FlowSolution is split back across.
         std::vector<std::size_t> zone_block_cells;
+        detail::CgnsRegroupedCells regrouped;
         std::vector<CgnsSectionRange> zone_sections;  // fixed-size sections, for the regions
         std::int64_t cells_before = 0;
         for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b)
@@ -191332,6 +191469,15 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 const std::size_t nc = ps.Count();
                 if (nc == 0)
                     continue;
+                const std::size_t section_start = std::accumulate(
+                    zone_block_cells.begin(), zone_block_cells.end(), std::size_t{0});
+                std::size_t block_start = section_start;
+                const auto add_group = [&](const std::vector<std::size_t>& rMembers) {
+                    if (rMembers.size() != nc)
+                        regrouped.Add(section_start, nc, block_start, rMembers);
+                    block_start += rMembers.size();
+                    zone_block_cells.push_back(rMembers.size());
+                };
 
                 if (code == kCgnsNgon) {
                     // A face pool referenced by some NFACE_n is not a set of
@@ -191365,7 +191511,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         });
                         mesh.AddPolygonBlock("polygon" + std::to_string(kv.first), std::move(flat),
                                              std::move(row_offsets));
-                        zone_block_cells.push_back(cnt);
+                        add_group(members);
                     }
                     continue;
                 }
@@ -191459,7 +191605,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     mesh.AddPolyhedronBlock("polyhedron" + std::to_string(kv.first),
                                             std::move(flat), std::move(row_offsets),
                                             std::move(face_offsets));
-                    zone_block_cells.push_back(cnt);
+                    add_group(members);
                 }
                 continue;
             }
@@ -191535,9 +191681,11 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         zone_fields_here.mPoints = n_zone_points;
         zone_fields_here.mBlocks = zone_block_cells;
         {
+            // The zone's cells, which a CellCenter array has a row for each of.
             std::size_t zone_total_cells = 0;
-            for (std::size_t c : zone_block_cells)
-                zone_total_cells += c;
+            const std::vector<std::int64_t> cell_rows =
+                regrouped.Rows(mesh, mesh.NumCellBlocks() - zone_block_cells.size(),
+                               zone_block_cells, zone_total_cells);
 
             const CgnsIterativeData iter = cgns_read_iterative_data(base, zone);
 
@@ -191614,6 +191762,16 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                                 "'{}'; the later one wins.",
                                 name, it->second, child);
                         it->second = child;
+                        if (!cell_rows.empty()) {
+                            std::vector<NDArray> blocks;
+                            if (zone_fields_here.mCell.count(name))
+                                blocks = std::move(zone_fields_here.mCell.at(name));
+                            std::set<std::size_t> touched;
+                            detail::cgns_scatter_cells(arr, cell_rows, zone_block_cells, blocks,
+                                                       touched);
+                            zone_fields_here.AddCell(name, std::move(blocks));
+                            continue;
+                        }
                         // Split the zone-wide array back across the blocks.
                         const std::size_t k = detail::cols(arr);
                         std::vector<NDArray> blocks;
@@ -191640,8 +191798,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         mesh.NumCellBlocks() - zone_block_cells.size();
                     int zone_dim = 0;
                     for (std::size_t b = blocks_before; b < mesh.NumCellBlocks(); ++b)
-                        zone_dim = std::max(zone_dim, cell_type_dimension(cell_type_from_name(
-                                                          std::string(mesh.Cells(b).Type()))));
+                        zone_dim = std::max(zone_dim, detail::cgns_block_dimension(
+                                                          std::string(mesh.Cells(b).Type())));
                     std::vector<std::int64_t> ids, cells;
                     if (cgns_point_set(sol, ids)) {
                         for (const std::int64_t e : ids)
@@ -191649,6 +191807,15 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     } else {
                         cells = cgns_cells_of_dim(mesh, blocks_before, zone_block_cells,
                                                   location == "FaceCenter" ? zone_dim - 1 : 1);
+                    }
+                    // The faces of polyhedra are in the NGON_n pool, not cells of the mesh.
+                    if (std::none_of(cells.begin(), cells.end(),
+                                     [](std::int64_t c) { return c >= 0; })) {
+                        log::warn(
+                            "CGNS: FlowSolution '{}' has {} values on elements that are not cells "
+                            "of the mesh, so it was not read.",
+                            child, location);
+                        continue;
                     }
                     std::set<std::size_t> touched;
                     for (auto& [name, arr] :
@@ -191663,7 +191830,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         std::vector<NDArray> blocks;
                         if (zone_fields_here.mCell.count(name))
                             blocks = std::move(zone_fields_here.mCell.at(name));
-                        cgns_scatter_cells(arr, cells, zone_block_cells, blocks, touched);
+                        detail::cgns_scatter_cells(arr, cells, zone_block_cells, blocks, touched);
                         zone_fields_here.AddCell(name, std::move(blocks));
                     }
                     for (const std::size_t b : touched)
@@ -192109,6 +192276,7 @@ void CgnsSeriesWriter::Finalize() {
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -192132,7 +192300,9 @@ bool cgns_has_cgnslib() {
 
 #ifndef MESHIOPLUSPLUS_HAS_CGNSLIB
 
-Mesh read_cgns_mll(const std::string& rPath) { return read_cgns_mll(rPath, ReadOptions{}); }
+Mesh read_cgns_mll(const std::string& rPath) {
+    return read_cgns_mll(rPath, ReadOptions{});
+}
 
 Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& /*rOptions*/) {
     detail::LibraryLock lock;
@@ -192541,21 +192711,20 @@ CgnsMllIterativeData cgns_mll_read_iterative_data(int fn, int B, int Z) {
 /// warning when two of them write the same array name instead of silently
 /// letting the later one win.
 void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& rMesh,
-                             const std::string& rPath, const std::string* pTarget) {
+                             const detail::CgnsRegroupedCells& rRegrouped, const std::string& rPath,
+                             const std::string* pTarget) {
     int nsols = 0;
     if (cg_nsols(fn, B, Z, &nsols) != CG_OK || nsols < 1)
         return;
 
     // cell_data is per-BLOCK in meshio++ but per-ZONE in CGNS, so a zone-wide
-    // array is split back across the blocks in ElementRange order -- the same
-    // rule cgns.cpp applies, and the reason a mixed-dimension mesh cannot carry
-    // it at all.
+    // array is split back across the blocks of the zone's own dimension in
+    // ElementRange order -- the same rule cgns.cpp applies.
     std::vector<std::size_t> block_cells;
     for (const auto cb : rMesh.CellRange())
         block_cells.push_back(cb.NumCells());
     std::size_t total_cells = 0;
-    for (std::size_t n : block_cells)
-        total_cells += n;
+    const std::vector<std::int64_t> cell_rows = rRegrouped.Rows(rMesh, 0, block_cells, total_cells);
 
     std::unordered_map<std::string, std::string> point_array_origin, cell_array_origin;
     bool found_target = pTarget == nullptr;
@@ -192640,7 +192809,11 @@ void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& 
                 it->second = sol_name;
                 std::vector<NDArray> blocks;
                 std::size_t at = 0;
-                for (std::size_t n : block_cells) {
+                if (!cell_rows.empty()) {
+                    std::set<std::size_t> touched;
+                    detail::cgns_scatter_cells(arr, cell_rows, block_cells, blocks, touched);
+                }
+                for (std::size_t n : cell_rows.empty() ? block_cells : std::vector<std::size_t>{}) {
                     NDArray b = ncomp == 1 ? NDArray::Uninit(DType::Float64, {n})
                                            : NDArray::Uninit(DType::Float64, {n, ncomp});
                     std::memcpy(b.Data(), arr.As<double>() + at * ncomp,
@@ -192745,7 +192918,16 @@ void cgns_mll_add_zone_fields(Mesh& rMesh, const std::vector<Mesh>& rZones,
 /// shifted by `PointOffset` (the points of the zones read before it), in
 /// ascending ElementRange order -- the raw-HDF5 reader's rule per zone.
 void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
-                              const std::string& rPath, Mesh& rMesh) {
+                              const std::string& rPath, Mesh& rMesh,
+                              detail::CgnsRegroupedCells& rRegrouped) {
+    // The cells read so far, for the sections split by node count.
+    const std::size_t blocks_before = rMesh.NumCellBlocks();
+    const auto zone_cells = [&] {
+        std::size_t n = 0;
+        for (std::size_t b = blocks_before; b < rMesh.NumCellBlocks(); ++b)
+            n += rMesh.Cells(b).NumCells();
+        return n;
+    };
     // --- sections ----------------------------------------------------------
     int nsections = 0;
     if (cg_nsections(fn, B, Z, &nsections) != CG_OK)
@@ -192768,43 +192950,43 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
               [](const MllSection& a, const MllSection& b) { return a.mStart < b.mStart; });
 
     // NGON_n/NFACE_n are read together: NFACE_n's cells reference face ids that
-    // only NGON_n can resolve, so both are gathered before either is emitted.
-    std::vector<MllFaces> ngons;
-    std::vector<const MllSection*> nfaces;
+    // only NGON_n can resolve, so the faces are gathered before any block is emitted.
+    std::map<int, MllFaces> ngons;  // by section index
+    bool any_nface = false;
+    for (const MllSection& sec : secs) {
+        if (sec.mType == CGNS_ENUMV(NGON_n))
+            ngons.emplace(sec.mIndex, cgns_mll_read_ngon(fn, B, Z, sec, PointOffset, rPath));
+        any_nface = any_nface || sec.mType == CGNS_ENUMV(NFACE_n);
+    }
+    if (any_nface && ngons.empty())
+        throw ReadError(detail::format_compat(
+            "meshio++: CGNS (cgnslib): '{}' has an NFACE_n section but no NGON_n to resolve "
+            "its face ids against",
+            rPath));
+    // One flat face table across every NGON_n section, indexed by the CGNS
+    // element id the NFACE_n entries carry.
+    std::map<cgsize_t, std::pair<const MllFaces*, std::size_t> > by_id;
+    if (any_nface)
+        for (const auto& [index, faces] : ngons)
+            for (std::size_t f = 0; f < faces.Count(); ++f)
+                by_id.emplace(faces.mFirstId + static_cast<cgsize_t>(f), std::make_pair(&faces, f));
+
     for (const MllSection& sec : secs) {
         if (sec.mType == CGNS_ENUMV(NGON_n)) {
-            ngons.push_back(cgns_mll_read_ngon(fn, B, Z, sec, PointOffset, rPath));
-            continue;
-        }
-        if (sec.mType == CGNS_ENUMV(NFACE_n)) {
-            nfaces.push_back(&sec);
-            continue;
-        }
-        if (sec.mType == CGNS_ENUMV(MIXED))
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): element section '{}' has ElementType MIXED (20); "
-                "MIXED sections are not supported.",
-                sec.mName));
-        const std::string meshio = cgns_mll_meshio_name(sec.mType);
-        if (meshio.empty())
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): element section '{}' has ElementType {}, whose node "
-                "ordering meshio++ has not verified (the cubic/quartic Lagrange family); "
-                "refusing to guess.",
-                sec.mName, static_cast<int>(sec.mType)));
-        cgns_mll_read_fixed(fn, B, Z, sec, meshio, PointOffset, rPath, rMesh);
-    }
-
-    if (!ngons.empty() && nfaces.empty()) {
-        // Faces with no cells referencing them: a face mesh, not a volume one.
-        // Grouped by corner count into `polygon<n>` blocks, as the raw-HDF5
-        // reader groups them, so both engines read a face mesh alike.
-        for (const MllFaces& faces : ngons) {
+            if (any_nface)
+                continue;
+            // Faces with no cells referencing them: a face mesh, not a volume one.
+            // Grouped by corner count into `polygon<n>` blocks, as the raw-HDF5
+            // reader groups them, so both engines read a face mesh alike.
+            const MllFaces& faces = ngons.at(sec.mIndex);
             std::map<std::size_t, std::vector<std::size_t> > by_n;
             for (std::size_t i = 0; i < faces.Count(); ++i)
                 by_n[static_cast<std::size_t>(faces.mOffsets[i + 1] - faces.mOffsets[i])].push_back(
                     i);
+            const std::size_t section_start = zone_cells();
             for (const auto& [n, members] : by_n) {
+                if (by_n.size() > 1)
+                    rRegrouped.Add(section_start, faces.Count(), zone_cells(), members);
                 std::vector<std::int64_t> flat;
                 std::vector<std::int64_t> offsets(1, 0);
                 flat.reserve(members.size() * n);
@@ -192818,32 +193000,20 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
                 rMesh.AddPolygonBlock("polygon" + std::to_string(n), std::move(flat),
                                       std::move(offsets));
             }
+            continue;
         }
-    } else if (!nfaces.empty()) {
-        if (ngons.empty())
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): '{}' has an NFACE_n section but no NGON_n to resolve "
-                "its face ids against",
-                rPath));
-        // One flat face table across every NGON_n section, indexed by the CGNS
-        // element id the NFACE_n entries carry.
-        std::map<cgsize_t, std::pair<const MllFaces*, std::size_t> > by_id;
-        for (const MllFaces& faces : ngons)
-            for (std::size_t f = 0; f < faces.Count(); ++f)
-                by_id.emplace(faces.mFirstId + static_cast<cgsize_t>(f), std::make_pair(&faces, f));
-
-        for (const MllSection* sec : nfaces) {
-            const std::size_t ncells = static_cast<std::size_t>(sec->mEnd - sec->mStart + 1);
+        if (sec.mType == CGNS_ENUMV(NFACE_n)) {
+            const std::size_t ncells = static_cast<std::size_t>(sec.mEnd - sec.mStart + 1);
             cgsize_t data_size = 0;
-            if (cg_ElementDataSize(fn, B, Z, sec->mIndex, &data_size) != CG_OK)
-                cgns_mll_fail("cg_ElementDataSize failed for NFACE_n '" + sec->mName + "'", rPath);
+            if (cg_ElementDataSize(fn, B, Z, sec.mIndex, &data_size) != CG_OK)
+                cgns_mll_fail("cg_ElementDataSize failed for NFACE_n '" + sec.mName + "'", rPath);
             std::vector<cgsize_t> elems(static_cast<std::size_t>(data_size));
             std::vector<cgsize_t> offsets(ncells + 1, 0);
-            if (cg_poly_elements_read(fn, B, Z, sec->mIndex, elems.data(), offsets.data(),
+            if (cg_poly_elements_read(fn, B, Z, sec.mIndex, elems.data(), offsets.data(),
                                       nullptr) != CG_OK)
-                cgns_mll_fail("cg_poly_elements_read failed for NFACE_n '" + sec->mName + "'",
+                cgns_mll_fail("cg_poly_elements_read failed for NFACE_n '" + sec.mName + "'",
                               rPath);
-            cgns_mll_check_offsets(offsets, data_size, 1, sec->mName, rPath);
+            cgns_mll_check_offsets(offsets, data_size, 1, sec.mName, rPath);
 
             // Stage every cell's faces as one CSR triple (rings reversed in
             // place for a negative id), then group by unique node count into
@@ -192861,7 +193031,7 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
                         throw ReadError(detail::format_compat(
                             "meshio++: CGNS (cgnslib): NFACE_n section '{}' references face id "
                             "{}, which no NGON_n section defines",
-                            sec->mName, static_cast<long long>(id)));
+                            sec.mName, static_cast<long long>(id)));
                     const MllFaces& faces = *it->second.first;
                     const std::size_t f = it->second.second;
                     const auto first = flat.size();
@@ -192876,12 +193046,30 @@ void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
                 }
                 cell_faces.push_back(static_cast<std::int64_t>(rows.size() - 1));
             }
+            const std::size_t section_start = zone_cells();
             for (auto& g : detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows),
-                                                                 std::move(cell_faces)))
+                                                                 std::move(cell_faces))) {
+                if (g.mCells.size() != ncells)
+                    rRegrouped.Add(section_start, ncells, zone_cells(), g.mCells);
                 rMesh.AddPolyhedronBlock("polyhedron" + std::to_string(g.mNodeCount),
                                          std::move(g.mFlat), std::move(g.mRowOffsets),
                                          std::move(g.mFaceOffsets));
+            }
+            continue;
         }
+        if (sec.mType == CGNS_ENUMV(MIXED))
+            throw ReadError(detail::format_compat(
+                "meshio++: CGNS (cgnslib): element section '{}' has ElementType MIXED (20); "
+                "MIXED sections are not supported.",
+                sec.mName));
+        const std::string meshio = cgns_mll_meshio_name(sec.mType);
+        if (meshio.empty())
+            throw ReadError(detail::format_compat(
+                "meshio++: CGNS (cgnslib): element section '{}' has ElementType {}, whose node "
+                "ordering meshio++ has not verified (the cubic/quartic Lagrange family); "
+                "refusing to guess.",
+                sec.mName, static_cast<int>(sec.mType)));
+        cgns_mll_read_fixed(fn, B, Z, sec, meshio, PointOffset, rPath, rMesh);
     }
 }
 
@@ -192980,6 +193168,7 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
     std::vector<std::size_t> zone_point_counts;
     std::int64_t point_offset = 0;
     std::size_t npoints = 0;
+    detail::CgnsRegroupedCells regrouped;  // the only zone's
     for (const auto& [zone_name, Z] : zones) {
         CGNS_ENUMT(ZoneType_t) ztype = CGNS_ENUMV(ZoneTypeNull);
         if (cg_zone_type(fn, B, Z, &ztype) != CG_OK)
@@ -192997,14 +193186,16 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
         const std::size_t zone_points = static_cast<std::size_t>(zsize[0]);
 
         point_chunks.push_back(cgns_mll_read_coords(fn, B, Z, zone_points, rPath));
-        cgns_mll_read_zone_cells(fn, B, Z, point_offset, rPath, mesh);
+        regrouped = {};
+        cgns_mll_read_zone_cells(fn, B, Z, point_offset, rPath, mesh, regrouped);
 
         // Across zones every zone's FlowSolution_t is read into a scratch mesh of just
         // that zone and the arrays are stacked afterwards (NaN where a zone lacks one).
         if (nzones > 1) {
             Mesh scratch;
-            cgns_mll_read_zone_cells(fn, B, Z, 0, rPath, scratch);
-            cgns_mll_read_solutions(fn, B, Z, zone_points, scratch, rPath, nullptr);
+            regrouped = {};
+            cgns_mll_read_zone_cells(fn, B, Z, 0, rPath, scratch, regrouped);
+            cgns_mll_read_solutions(fn, B, Z, zone_points, scratch, regrouped, rPath, nullptr);
             zone_meshes.push_back(std::move(scratch));
             zone_point_counts.push_back(zone_points);
         }
@@ -193037,9 +193228,9 @@ Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
         if (!iter.mFlowSolutionPointers.empty()) {
             const std::size_t step = rOptions.ResolveTimeStep(iter.mFlowSolutionPointers.size());
             const std::string target = iter.mFlowSolutionPointers[step];
-            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, rPath, &target);
+            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, regrouped, rPath, &target);
         } else {
-            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, rPath, nullptr);
+            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, regrouped, rPath, nullptr);
         }
     }
 
@@ -199220,12 +199411,62 @@ const std::unordered_map<std::string, std::string>& exodus_to_meshio() {
         {"TRIANGLE", "triangle"},  {"TRI3", "triangle"},    {"TRI6", "triangle6"},
         {"TRI7", "triangle7"},     {"HEX", "hexahedron"},   {"HEXAHEDRON", "hexahedron"},
         {"HEX8", "hexahedron"},    {"HEX9", "hexahedron9"}, {"HEX20", "hexahedron20"},
-        {"HEX27", "hexahedron27"}, {"TETRA", "tetra"},      {"TETRA4", "tetra4"},
-        {"TET4", "tetra4"},        {"TETRA8", "tetra8"},    {"TETRA10", "tetra10"},
+        {"HEX27", "hexahedron27"}, {"TETRA", "tetra"},      {"TETRA4", "tetra"},
+        {"TET4", "tetra"},         {"TETRA8", "tetra8"},    {"TETRA10", "tetra10"},
         {"TETRA14", "tetra14"},    {"PYRAMID", "pyramid"},  {"WEDGE", "wedge"},
         {"PYRAMID5", "pyramid"},   {"WEDGE6", "wedge"},     {"PYRAMID13", "pyramid13"},
-        {"WEDGE15", "wedge15"}};
+        {"WEDGE15", "wedge15"},    {"WEDGE18", "wedge18"}};
     return m;
+}
+
+/// The mesh cell type of an element block: its `elem_type`, an exact name of the table when
+/// the node count agrees, else the family the name's letters give with that count -- "HEX" of
+/// 27 nodes is a hexahedron27, "SHELL" of 3 a triangle -- as SEACAS's own tools decide. Empty
+/// when there is no such type. Twin of `_cell_type_of`.
+std::string exo_cell_type(const std::string& rElemType, std::size_t NumNodes) {
+    const auto nodes_of = [](const std::string& rType) {
+        return cell_type_num_nodes(cell_type_from_name(rType));
+    };
+    const auto it = exodus_to_meshio().find(rElemType);
+    if (it != exodus_to_meshio().end() &&
+        static_cast<std::size_t>(std::max(0, nodes_of(it->second))) == NumNodes)
+        return it->second;
+    using Types = std::vector<const char*>;
+    static const Types vertex = {"vertex"}, line = {"line", "line3", "line4"};
+    static const Types triangle = {"triangle", "triangle6", "triangle7"};
+    static const Types quad = {"quad", "quad5", "quad8", "quad9"};
+    static const Types shell = {"quad", "quad8", "quad9", "triangle", "triangle6"};
+    static const Types tetra = {"tetra", "tetra8", "tetra10", "tetra14"};
+    static const Types hexahedron = {"hexahedron", "hexahedron9", "hexahedron20", "hexahedron27"};
+    static const Types wedge = {"wedge", "wedge15", "wedge18"};
+    static const Types pyramid = {"pyramid", "pyramid13", "pyramid14"};
+    static const std::unordered_map<std::string, const Types*> families = {
+        {"SPHERE", &vertex},
+        {"CIRCLE", &vertex},
+        {"POINT", &vertex},
+        {"BEAM", &line},
+        {"BAR", &line},
+        {"TRUSS", &line},
+        {"ROD", &line},
+        {"EDGE", &line},
+        {"TRI", &triangle},
+        {"TRIANGLE", &triangle},
+        {"TRISHELL", &triangle},
+        {"QUAD", &quad},
+        {"SHELL", &shell},
+        {"TET", &tetra},
+        {"TETRA", &tetra},
+        {"HEX", &hexahedron},
+        {"HEXAHEDRON", &hexahedron},
+        {"WEDGE", &wedge},
+        {"PYRAMID", &pyramid},
+        {"PYRA", &pyramid}};
+    const auto family = families.find(rElemType.substr(0, rElemType.find_first_of("0123456789")));
+    if (family != families.end())
+        for (const char* type : *family->second)
+            if (static_cast<std::size_t>(nodes_of(type)) == NumNodes)
+                return type;
+    return "";
 }
 
 // The Python reverse map is last-wins over dict order.
@@ -199238,7 +199479,7 @@ const std::unordered_map<std::string, std::string>& meshio_to_exodus() {
         {"hexahedron20", "HEX20"},  {"hexahedron27", "HEX27"}, {"tetra", "TETRA"},
         {"tetra4", "TET4"},         {"tetra8", "TETRA8"},      {"tetra10", "TETRA10"},
         {"tetra14", "TETRA14"},     {"pyramid", "PYRAMID"},    {"wedge", "WEDGE"},
-        {"pyramid13", "PYRAMID13"}, {"wedge15", "WEDGE15"}};
+        {"pyramid13", "PYRAMID13"}, {"wedge15", "WEDGE15"},    {"wedge18", "WEDGE18"}};
     return m;
 }
 
@@ -199335,6 +199576,8 @@ std::vector<double> exo_time_values(int ncid) {
         return {};
     std::vector<std::size_t> dims = var_dims(ncid, varid);
     const std::size_t n = dims.empty() ? 0 : dims[0];
+    if (dims.size() > 1)
+        throw ReadError("Exodus: time_whole has more than one dimension");
     std::vector<double> out(n, 0.0);
     if (n > 0)
         check(nc_get_var_double(ncid, varid, out.data()), "time_whole");
@@ -199825,7 +200068,42 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
     detail::set_region_tree_nodes(rMesh, tree);
 }
 
+/// Which file elements the mesh blocks hold. A block of polyhedra becomes one mesh block per
+/// node count, so its elements' numbers, values and attributes no longer run in mesh order.
+struct ExoElementOrder {
+    /// Per mesh block, its elements' positions in the file's block; empty: all, in order.
+    std::vector<std::vector<std::size_t>> mBlockCells;
+    std::vector<std::size_t> mFileBase;     // per mesh block, the file block's first element
+    std::map<int, std::size_t> mFileCells;  // elements of each file block
+    std::vector<std::int64_t> mCellOfElem;  // file element -> mesh cell; empty: the identity
+
+    void Resolve(const Mesh& rMesh, const std::vector<int>& rBlockKeys) {
+        const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+        bool moved = false;
+        for (std::size_t b = 0; b < rBlockKeys.size(); ++b) {
+            const bool same = b > 0 && rBlockKeys[b] == rBlockKeys[b - 1];
+            mFileBase.push_back(same ? mFileBase.back() : static_cast<std::size_t>(bases[b]));
+            moved = moved || !mBlockCells[b].empty();
+            mFileCells[rBlockKeys[b]] += rMesh.Cells(b).NumCells();
+        }
+        if (!moved)
+            return;
+        mCellOfElem.resize(static_cast<std::size_t>(bases.back()));
+        for (std::size_t b = 0; b < rBlockKeys.size(); ++b)
+            for (std::size_t r = 0; r < rMesh.Cells(b).NumCells(); ++r)
+                mCellOfElem[mFileBase[b] + Row(b, r)] = bases[b] + static_cast<std::int64_t>(r);
+    }
+    /// The position in its file block of cell @p R of mesh block @p B.
+    std::size_t Row(std::size_t B, std::size_t R) const {
+        return mBlockCells[B].empty() ? R : mBlockCells[B][R];
+    }
+    std::int64_t Cell(std::int64_t Element) const {
+        return mCellOfElem.empty() ? Element : mCellOfElem[static_cast<std::size_t>(Element)];
+    }
+};
+
 void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
+                     const std::vector<int>& rBlockKeys, const ExoElementOrder& rOrder,
                      const std::vector<std::string>& rEbNames,
                      const std::vector<std::int64_t>& rEbIds,
                      const std::vector<std::string>& rNsNames,
@@ -199839,16 +200117,21 @@ void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
     const std::int64_t total_cells = bases.empty() ? 0 : bases.back();
 
     // --- element blocks -> Cell regions -----------------------------------
-    // One per connect{k}. The name and tag come from per-block arrays, which is
-    // what keeps two blocks of the SAME element type distinguishable -- exactly
-    // the case a materials assignment depends on.
-    for (std::size_t k = 0; k < rBlockTypes.size() && k + 1 < bases.size(); ++k) {
+    // One per connect{k}, whatever number of mesh blocks it became. The name and
+    // tag come from per-block arrays at the file's own block number (a block
+    // without elements has no connect{k}), which is what keeps two blocks of the
+    // SAME element type distinguishable -- exactly the case a materials
+    // assignment depends on.
+    for (std::size_t b = 0, last = 0; b < rBlockTypes.size() && b + 1 < bases.size(); b = last) {
+        for (last = b + 1; last < rBlockKeys.size() && rBlockKeys[last] == rBlockKeys[b];)
+            ++last;
         std::vector<std::int64_t> entries;
-        entries.reserve(static_cast<std::size_t>(bases[k + 1] - bases[k]));
-        for (std::int64_t g = bases[k]; g < bases[k + 1]; ++g)
+        entries.reserve(static_cast<std::size_t>(bases[last] - bases[b]));
+        for (std::int64_t g = bases[b]; g < bases[last]; ++g)
             entries.push_back(g);
+        const std::size_t k = static_cast<std::size_t>(std::max(rBlockKeys[b], 1) - 1);
         const std::int64_t tag = k < rEbIds.size() ? rEbIds[k] : -1;
-        const auto td = topological_dimension().find(rBlockTypes[k]);
+        const auto td = topological_dimension().find(rBlockTypes[b]);
         const int dim = td == topological_dimension().end() ? -1 : td->second;
         rMesh.AddRegion(Region(exo_group_name(rEbNames, rEbIds, k, "Block"), RegionKind::Cell, dim,
                                tag, exo_entries(entries, 1)));
@@ -199884,9 +200167,10 @@ void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
         std::vector<std::int64_t> pairs;
         pairs.reserve(elems.size() * 2);
         for (std::size_t i = 0; i < elems.size() && i < sides.size(); ++i) {
-            const std::int64_t g = elems[i] - 1;  // Exodus is 1-based
-            if (g < 0 || g >= total_cells)
+            const std::int64_t element = elems[i] - 1;  // Exodus is 1-based
+            if (element < 0 || element >= total_cells)
                 continue;
+            const std::int64_t g = rOrder.Cell(element);
             const auto [b, row] = detail::global_to_block_row(bases, g);
             (void)row;
             if (b == static_cast<std::size_t>(-1) || b >= rBlockTypes.size())
@@ -199918,7 +200202,7 @@ void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
 // Values are always Float64 (Exodus attributes are floating point by definition,
 // and NaN needs somewhere to live) regardless of the on-disk type.
 void exo_add_attributes(Mesh& rMesh, const std::vector<int>& rBlockKeys,
-                        const std::map<int, NDArray>& rAttribs,
+                        const ExoElementOrder& rOrder, const std::map<int, NDArray>& rAttribs,
                         const std::map<int, std::vector<std::string>>& rNames) {
     const std::size_t nblocks = rBlockKeys.size();
     if (nblocks == 0 || rAttribs.empty())
@@ -199958,10 +200242,12 @@ void exo_add_attributes(Mesh& rMesh, const std::vector<int>& rBlockKeys,
             const std::size_t n = rMesh.Cells(b).NumCells();
             NDArray arr(DType::Float64, {n});
             auto it = kv.second.find(b);
-            for (std::size_t r = 0; r < n; ++r)
-                arr.As<double>()[r] = (it != kv.second.end() && r < it->second.size())
-                                          ? it->second[r]
+            for (std::size_t r = 0; r < n; ++r) {
+                const std::size_t row = rOrder.Row(b, r);
+                arr.As<double>()[r] = (it != kv.second.end() && row < it->second.size())
+                                          ? it->second[row]
                                           : std::numeric_limits<double>::quiet_NaN();
+            }
             per_block.push_back(std::move(arr));
         }
         rMesh.AddCellData(kv.first, std::move(per_block));
@@ -200114,6 +200400,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
         // (4) placeholder is resolved once its counts and face blocks have been met.
         int mKind = 0;
         std::vector<std::int64_t> mFlat, mRowOffsets, mFaceOffsets;
+        std::vector<std::size_t>
+            mCells;  // the file block's elements it holds; empty: all, in order
     };
     std::vector<std::pair<int, Block>> blocks;  // connect{k} in numeric order
     std::map<int, std::vector<std::int64_t>> ragged_counts, ragged_faces, face_counts, face_nodes;
@@ -200202,8 +200490,16 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             std::vector<std::int64_t> ids = read_ints(ncid, varid);
             for (std::int64_t& v : ids)
                 --v;
-            face_nodes[exo_suffix(key, 6)] = std::move(ids);
+            const int blk = exo_suffix(key, 6);
+            // `(faces, nodes per face)`: a face block of one shape, which has no fbepecnt.
+            if (dims.size() == 2)
+                face_counts.try_emplace(blk, dims[0], static_cast<std::int64_t>(dims[1]));
+            face_nodes[blk] = std::move(ids);
         } else if (key.rfind("facconn", 0) == 0) {
+            // Beside a connect{k}, the faces of ordinary elements, which their nodes give.
+            int connect = 0;
+            if (nc_inq_varid(ncid, ("connect" + key.substr(7)).c_str(), &connect) == NC_NOERR)
+                continue;
             // An NFACED element block: the face ids of every element, resolved below.
             std::vector<std::int64_t> ids = read_ints(ncid, varid);
             for (std::int64_t& v : ids)
@@ -200231,8 +200527,9 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                                     std::move(pending));
                 continue;
             }
-            auto it = exodus_to_meshio().find(elem_type);
-            if (it == exodus_to_meshio().end())
+            const std::string cell_type =
+                exo_cell_type(elem_type, dims.size() == 2 ? dims[1] : std::size_t{1});
+            if (cell_type.empty())
                 throw ReadError("Exodus: unknown element type " + elem_type);
             NDArray conn = read_var(ncid, varid, std::vector<std::size_t>(dims.size(), 0), dims);
             // 1-based to 0-based, the dtype switch taken once.
@@ -200255,10 +200552,10 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             }
             // The quadratic solids list their nodes in SEACAS's order: the
             // "exodus" entries of the node-ordering registry.
-            if (const detail::NodeOrder* order = detail::node_order("exodus", it->second))
+            if (const detail::NodeOrder* order = detail::node_order("exodus", cell_type))
                 conn = exo_gather_columns(conn, order->mToMeshio);
             int blk = key.size() > 7 ? std::atoi(key.c_str() + 7) : 1;
-            blocks.emplace_back(blk, Block{it->second, std::move(conn)});
+            blocks.emplace_back(blk, Block{cell_type, std::move(conn)});
         } else if (key == "coord") {
             NDArray coord = read_var(ncid, varid, std::vector<std::size_t>(dims.size(), 0), dims);
             std::size_t d = dims.size() >= 1 ? dims[0] : 0;
@@ -200329,6 +200626,18 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             if (!count.empty()) {
                 count[0] = 1;
                 start[0] = exo_step_offset(step, dims[0], key);
+            }
+            // The classic layout of the Exodus II 2.x API, one variable for them all:
+            // vals_nod_var(time_step, num_nod_var, num_nodes).
+            if (key.size() == 12 && dims.size() == 3) {
+                count[1] = 1;
+                for (std::size_t k = 0; k < dims[1]; ++k) {
+                    start[1] = k;
+                    NDArray v = read_var(ncid, varid, start, count);
+                    v.Reshape({dims[2]});
+                    pd.emplace(static_cast<int>(k), std::move(v));
+                }
+                continue;
             }
             NDArray v = read_var(ncid, varid, start, count);
             std::vector<std::size_t> shape(dims.begin() + 1, dims.end());
@@ -200432,6 +200741,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             for (auto& g : detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows),
                                                                  std::move(faces))) {
                 Block out;
+                if (g.mCells.size() != per_element.size())
+                    out.mCells = std::move(g.mCells);
                 out.mType = "polyhedron" + std::to_string(g.mNodeCount);
                 out.mKind = 2;
                 out.mFlat = std::move(g.mFlat);
@@ -200447,11 +200758,13 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                      [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<std::string> block_types;
     std::vector<int> block_keys;  // the file's block number per mesh block position
+    ExoElementOrder order;
     block_types.reserve(blocks.size());
     block_keys.reserve(blocks.size());
     for (auto& b : blocks) {
         block_types.push_back(b.second.mType);
         block_keys.push_back(b.first);
+        order.mBlockCells.push_back(std::move(b.second.mCells));
         if (b.second.mKind == 1)
             mesh.AddPolygonBlock(b.second.mType, std::move(b.second.mFlat),
                                  std::move(b.second.mRowOffsets));
@@ -200463,14 +200776,20 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             mesh.AddCellBlock(b.second.mType, std::move(b.second.mData));
     }
 
-    exo_add_regions(mesh, block_types, eb_names, eb_ids, ns_names, ns_ids, node_sets, ss_names,
-                    ss_ids, side_elems, side_sides);
+    order.Resolve(mesh, block_keys);
+
+    exo_add_regions(mesh, block_types, block_keys, order, eb_names, eb_ids, ns_names, ns_ids,
+                    node_sets, ss_names, ss_ids, side_elems, side_sides);
     rInfo.mAssemblies = exo_resolve_assemblies(raw_assemblies, eb_names, eb_ids, ns_names, ns_ids,
                                                ss_names, ss_ids);
     exo_add_assembly_regions(mesh, rInfo.mAssemblies);
-    exo_add_attributes(mesh, block_keys, attribs, attrib_names);
+    exo_add_attributes(mesh, block_keys, order, attribs, attrib_names);
 
     // Point data with X/Y/Z + _R/_Z recombination.
+    for (std::size_t k = 0; k < point_data_names.size(); ++k)
+        if (!pd.contains(static_cast<int>(k)))
+            throw ReadError("Exodus: no values for the nodal variable '" + point_data_names[k] +
+                            "'");
     if (!point_data_names.empty()) {
         Categorized cat = categorize(point_data_names);
         for (const auto& kv : cat.mSingle)
@@ -200484,55 +200803,53 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                                                                 &pd.at(cat.mTripleIdx[i][2])}));
     }
 
-    // Cell data: concatenate blocks, then re-split by cell-block sizes.
-    if (!cell_data_names.empty() && !cd.empty()) {
-        std::vector<std::size_t> sizes;
-        for (const auto cb : mesh.CellRange())
-            sizes.push_back(cb.NumCells());
-        std::size_t name_i = 0;
-        for (auto& kv : cd) {
-            if (name_i >= cell_data_names.size())
-                break;
-            const std::string& name = cell_data_names[name_i++];
-            // concatenate in block order. The component count comes from the
-            // variable's own trailing dimensions -- this used to be hard-coded
-            // scalar (`{total}` then `{s}`), which silently truncated a
-            // multi-component element variable to its first component. Standard
-            // Exodus element variables are scalar per element, so no real
-            // SEACAS file exercised that; meshio++'s own writer emits the
-            // trailing dims (as the nodal path already did), so it does.
-            DType dt = kv.second.begin()->second.Dtype();
-            std::size_t ncomp = 1;
-            {
-                const std::vector<std::size_t>& s0 = kv.second.begin()->second.Shape();
-                for (std::size_t d = 1; d < s0.size(); ++d)
-                    ncomp *= s0[d];
-            }
-            std::size_t total = 0;
-            for (const auto& b : kv.second)
-                total += b.second.Shape().empty() ? 0 : b.second.Shape()[0];
-            NDArray all(dt, ncomp > 1 ? std::vector<std::size_t>{total, ncomp}
-                                      : std::vector<std::size_t>{total});
-            std::size_t off = 0;
-            for (const auto& b : kv.second) {
-                if (b.second.Nbytes() != 0)
-                    std::memcpy(all.Data() + off, b.second.Data(), b.second.Nbytes());
-                off += b.second.Nbytes();
-            }
-            // split
-            const std::size_t row_bytes = ncomp * dtype_size(dt);
-            std::vector<NDArray> out_blocks;
-            std::size_t pos = 0;
-            for (std::size_t s : sizes) {
-                NDArray blk(dt, ncomp > 1 ? std::vector<std::size_t>{s, ncomp}
-                                          : std::vector<std::size_t>{s});
-                if (s * row_bytes != 0)
-                    std::memcpy(blk.Data(), all.Data() + pos * row_bytes, s * row_bytes);
-                pos += s;
-                out_blocks.push_back(std::move(blk));
-            }
-            mesh.AddCellData(name, std::move(out_blocks));
+    // Cell data, one variable per element variable and block. A variable a block does not
+    // have (a zero of `elem_var_tab`) is NaN there.
+    for (const auto& [index, of_block] : cd) {
+        if (index < 0 || static_cast<std::size_t>(index) >= cell_data_names.size())
+            continue;
+        // The component count comes from the variable's own trailing dimensions:
+        // standard Exodus element variables are scalar per element, meshio++'s
+        // own writer emits the trailing dims, as the nodal path does.
+        const NDArray& first = of_block.begin()->second;
+        std::size_t ncomp = 1;
+        for (std::size_t d = 1; d < first.Shape().size(); ++d)
+            ncomp *= first.Shape()[d];
+        const bool floating = first.Dtype() == DType::Float32 || first.Dtype() == DType::Float64;
+        const bool keep = std::all_of(block_keys.begin(), block_keys.end(), [&](int Key) {
+            const auto it = of_block.find(Key - 1);
+            return it == of_block.end() ? floating : it->second.Dtype() == first.Dtype();
+        });
+        const DType dt = keep ? first.Dtype() : DType::Float64;  // NaN needs a floating type
+        std::vector<NDArray> out_blocks;
+        for (std::size_t b = 0; b < block_keys.size(); ++b) {
+            const std::size_t n = mesh.Cells(b).NumCells();
+            NDArray out(
+                dt, ncomp > 1 ? std::vector<std::size_t>{n, ncomp} : std::vector<std::size_t>{n});
+            const auto it = of_block.find(block_keys[b] - 1);
+            detail::dispatch_dtype(dt, [&]<class T>() {
+                T* dst = out.As<T>();
+                if (it == of_block.end()) {
+                    std::fill(dst, dst + out.Size(), std::numeric_limits<T>::quiet_NaN());
+                    return;
+                }
+                if (it->second.Size() != order.mFileCells.at(block_keys[b]) * ncomp)
+                    throw ReadError("Exodus: the values of element variable '" +
+                                    cell_data_names[static_cast<std::size_t>(index)] +
+                                    "' do not fit block " + std::to_string(block_keys[b]));
+                const auto gather = [&](const auto& rSource) {
+                    for (std::size_t c = 0; c < n; ++c)
+                        for (std::size_t q = 0, at = order.Row(b, c) * ncomp; q < ncomp; ++q)
+                            dst[c * ncomp + q] = static_cast<T>(rSource[at + q]);
+                };
+                if (it->second.Dtype() == dt)
+                    gather(it->second.As<T>());
+                else
+                    gather(detail::DoubleView(it->second));
+            });
+            out_blocks.push_back(std::move(out));
         }
+        mesh.AddCellData(cell_data_names[static_cast<std::size_t>(index)], std::move(out_blocks));
     }
 
     // The number maps as the global ids of doc/ghosts.md: `global:node_id` per point and
@@ -200553,9 +200870,10 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                 std::size_t at = 0;
                 for (const auto cb : mesh.CellRange()) {
                     NDArray b(DType::Int64, {cb.NumCells()});
-                    std::copy(ids.As<std::int64_t>() + at,
-                              ids.As<std::int64_t>() + at + cb.NumCells(), b.As<std::int64_t>());
-                    at += cb.NumCells();
+                    for (std::size_t c = 0; c < cb.NumCells(); ++c)
+                        b.As<std::int64_t>()[c] =
+                            ids.As<std::int64_t>()[order.mFileBase[at] + order.Row(at, c)];
+                    ++at;
                     per_block.push_back(std::move(b));
                 }
                 mesh.AddCellData(detail::kGlobalCellId, std::move(per_block));
@@ -290020,9 +290338,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             if (share_faces) {
                 faces_per_cell.resize(types.size(), 0);
                 emit_i64("face_connectivity", table.mConnectivity);
-                emit_i64("face_offsets", detail::vtk_span_boundaries(table.mSizes));
+                emit_i64("face_offsets", detail::vtk_span_ends(table.mSizes));
                 emit_i64("polyhedron_to_faces", table.mToFaces);
-                emit_i64("polyhedron_offsets", detail::vtk_span_boundaries(faces_per_cell));
+                emit_i64("polyhedron_offsets", detail::vtk_span_ends(faces_per_cell));
             } else if (any_polyhedron) {
                 emit_i64("faces", faces);
                 emit_i64("faceoffsets", face_offsets);
@@ -320924,6 +321242,7 @@ const std::vector<DetectShared>& detect_shared_extensions() {
         {".inp", {"abaqus", "ansysInp"}}, {".msh", {"ansys", "gmsh", "freefem"}},
         {".dat", {"marc", "tecplot"}},    {".mesh", {"medit", "mfem"}},
         {".ele", {"tetgen", "triangle"}}, {".node", {"tetgen", "triangle"}},
+        {".g", {"exodus", "plot3d"}},
     };
     return table;
 }
@@ -412283,6 +412602,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".e", "exodus"},
         {".exo", "exodus"},
         {".ex2", "exodus"},
+        {".exii", "exodus"},
+        {".gen", "exodus"},
         {".nc", "ugrid_nc"},
     };
     return m;
@@ -412321,6 +412642,19 @@ bool registry_is_marc_dat(const std::string& rPath) {
     in.read(head.data(), static_cast<std::streamsize>(head.size()));
     head.resize(static_cast<std::size_t>(in.gcount()));
     return is_marc_deck(head);
+}
+
+// Whether `rPath` exists and is a netCDF container, classic or HDF5-based; only for the
+// `.g` suffix PLOT3D grids and Exodus geometry files (SEACAS, Cubit) share.
+bool registry_is_netcdf(const std::string& rPath) {
+    auto in = detail::make_classic_ifstream(rPath, std::ios::binary);
+    if (!in)
+        return false;
+    char head[4] = {0};
+    in.read(head, sizeof(head));
+    const std::string magic(head, static_cast<std::size_t>(in.gcount()));
+    return magic == "\x89HDF" || (magic.size() == 4 && magic.starts_with("CDF") &&
+                                  (magic[3] == 1 || magic[3] == 2 || magic[3] == 5));
 }
 
 // `d3plot01`, `d3plot02`... beside an existing `d3plot` (or `d3part01`... beside a `d3part`).
@@ -412389,6 +412723,9 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         // `.dat` is Tecplot's, and Marc's input deck's when it opens as one.
         if (Content && suffix == ".dat" && registry_is_marc_dat(rPath))
             return "marc";
+        // `.g` is a PLOT3D grid's, and an Exodus geometry file's when it is netCDF.
+        if (Content && suffix == ".g" && registry_is_netcdf(rPath))
+            return "exodus";
         return it->second;
     }
     // `cube.msh.gz`: the format is the one the name had before compression.

@@ -51,6 +51,7 @@ const std::vector<DetectShared>& detect_shared_extensions() {
         {".inp", {"abaqus", "ansysInp"}}, {".msh", {"ansys", "gmsh", "freefem"}},
         {".dat", {"marc", "tecplot"}},    {".mesh", {"medit", "mfem"}},
         {".ele", {"tetgen", "triangle"}}, {".node", {"tetgen", "triangle"}},
+        {".g", {"exodus", "plot3d"}},
     };
     return table;
 }

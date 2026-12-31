@@ -1199,6 +1199,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".e", "exodus"},
         {".exo", "exodus"},
         {".ex2", "exodus"},
+        {".exii", "exodus"},
+        {".gen", "exodus"},
         {".nc", "ugrid_nc"},
     };
     return m;
@@ -1237,6 +1239,19 @@ bool registry_is_marc_dat(const std::string& rPath) {
     in.read(head.data(), static_cast<std::streamsize>(head.size()));
     head.resize(static_cast<std::size_t>(in.gcount()));
     return is_marc_deck(head);
+}
+
+// Whether `rPath` exists and is a netCDF container, classic or HDF5-based; only for the
+// `.g` suffix PLOT3D grids and Exodus geometry files (SEACAS, Cubit) share.
+bool registry_is_netcdf(const std::string& rPath) {
+    auto in = detail::make_classic_ifstream(rPath, std::ios::binary);
+    if (!in)
+        return false;
+    char head[4] = {0};
+    in.read(head, sizeof(head));
+    const std::string magic(head, static_cast<std::size_t>(in.gcount()));
+    return magic == "\x89HDF" || (magic.size() == 4 && magic.starts_with("CDF") &&
+                                  (magic[3] == 1 || magic[3] == 2 || magic[3] == 5));
 }
 
 // `d3plot01`, `d3plot02`... beside an existing `d3plot` (or `d3part01`... beside a `d3part`).
@@ -1305,6 +1320,9 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         // `.dat` is Tecplot's, and Marc's input deck's when it opens as one.
         if (Content && suffix == ".dat" && registry_is_marc_dat(rPath))
             return "marc";
+        // `.g` is a PLOT3D grid's, and an Exodus geometry file's when it is netCDF.
+        if (Content && suffix == ".g" && registry_is_netcdf(rPath))
+            return "exodus";
         return it->second;
     }
     // `cube.msh.gz`: the format is the one the name had before compression.

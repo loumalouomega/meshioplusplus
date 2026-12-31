@@ -1332,62 +1332,75 @@ def write(filename, mesh, compression="gzip", compression_opts=4):
                     sol, _component_name(name, k, i), flat2[:, i], gzip_kwargs, unit
                 )
 
-    if mesh.cell_data:
-        all_at_cell_dim = len(mesh.cells) > 0 and all(
-            topological_dimension.get(cb.type, -1) == cgns_cell_dim for cb in mesh.cells
+    # A zone-wide CellCenter array has one row per zone cell, and only the blocks at
+    # CellDim are zone cells (SIDS): the values of a volume mesh's boundary triangles
+    # have no place in it.
+    zone_blocks = [
+        b
+        for b, cb in enumerate(mesh.cells)
+        if topological_dimension.get(cb.type, -1) == cgns_cell_dim
+    ]
+    facet_blocks = [b for b in range(len(mesh.cells)) if b not in zone_blocks]
+
+    def any_value(blocks, which):
+        return any(
+            not np.isnan(np.asarray(blocks[b], dtype=np.float64)).all() for b in which
         )
-        if not all_at_cell_dim:
+
+    sol = None
+    dropped = 0
+    for name in sorted(mesh.cell_data) if zone_blocks else []:
+        blocks = mesh.cell_data[name]
+        if len(blocks) != len(mesh.cells):
             warnings.warn(
-                "CGNS: this mesh mixes cell blocks of different topological dimensions, "
-                "so a zone-wide CellCenter FlowSolution cannot be distributed back "
-                f"across them; {len(mesh.cell_data)} cell_data array(s) not written.",
+                f"CGNS: cell_data '{name}' covers {len(blocks)} of "
+                f"{len(mesh.cells)} blocks; not written.",
                 stacklevel=2,
             )
-            _provenance.note(
-                "data-dropped",
-                f"{len(mesh.cell_data)} cell_data array(s) not written -- CGNS's "
-                "CellCenter FlowSolution is per-zone and this mesh mixes topological "
-                "dimensions",
+            continue
+        if any_value(blocks, facet_blocks):
+            dropped += 1
+            # Data of the facets alone, such as a FaceCenter solution read earlier.
+            if name == "meshio:side_of" or not any_value(blocks, zone_blocks):
+                continue
+        arrs = [np.asarray(blocks[b], dtype=np.float64) for b in zone_blocks]
+        k = int(np.prod(arrs[0].shape[1:])) if arrs[0].ndim > 1 else 1
+        ok = all(
+            (int(np.prod(a.shape[1:])) if a.ndim > 1 else 1) == k
+            and a.shape[0] == len(mesh.cells[b].data)
+            for a, b in zip(arrs, zone_blocks)
+        )
+        merged = (
+            np.concatenate([a.reshape(a.shape[0], k) for a in arrs], axis=0)
+            if ok
+            else None
+        )
+        if not ok or merged.shape[0] != n_cells_at_dim:
+            warnings.warn(
+                f"CGNS: cell_data '{name}' does not line up with the zone's "
+                "cells; not written.",
+                stacklevel=2,
             )
-        else:
+            continue
+        if sol is None:
             sol = _create_solution(zone, _CELL_SOLUTION, "CellCenter")
-            for name in sorted(mesh.cell_data):
-                blocks = mesh.cell_data[name]
-                if len(blocks) != len(mesh.cells):
-                    warnings.warn(
-                        f"CGNS: cell_data '{name}' covers {len(blocks)} of "
-                        f"{len(mesh.cells)} blocks; not written.",
-                        stacklevel=2,
-                    )
-                    continue
-                arrs = [np.asarray(b, dtype=np.float64) for b in blocks]
-                k = int(np.prod(arrs[0].shape[1:])) if arrs[0].ndim > 1 else 1
-                ok = all(
-                    (int(np.prod(a.shape[1:])) if a.ndim > 1 else 1) == k
-                    and a.shape[0] == len(cb.data)
-                    for a, cb in zip(arrs, mesh.cells)
-                )
-                merged = (
-                    np.concatenate([a.reshape(a.shape[0], k) for a in arrs], axis=0)
-                    if ok
-                    else None
-                )
-                if not ok or merged.shape[0] != n_cells_at_dim:
-                    warnings.warn(
-                        f"CGNS: cell_data '{name}' does not line up with the zone's "
-                        "cells; not written.",
-                        stacklevel=2,
-                    )
-                    continue
-                unit = field_unit(mesh, name)
-                for i in range(k):
-                    _write_solution_array(
-                        sol,
-                        _component_name(name, k, i),
-                        merged[:, i],
-                        gzip_kwargs,
-                        unit,
-                    )
+        unit = field_unit(mesh, name)
+        for i in range(k):
+            _write_solution_array(
+                sol, _component_name(name, k, i), merged[:, i], gzip_kwargs, unit
+            )
+    if dropped:
+        warnings.warn(
+            "CGNS: a CellCenter FlowSolution holds the cells of the zone's own "
+            f"dimension only; the values of {dropped} cell_data array(s) on "
+            "lower-dimensional cells were not written.",
+            stacklevel=2,
+        )
+        _provenance.note(
+            "data-dropped",
+            f"{dropped} cell_data array(s) lost their values on lower-dimensional "
+            "cells -- CGNS's CellCenter FlowSolution holds the zone's own cells only",
+        )
 
     _write_field_data(zone, mesh, skip=(LENGTH_UNIT_KEY,) if units_written else ())
     families = []
@@ -1659,7 +1672,12 @@ def _read_spec(f, base=None):
         ]
         zone_pd, zone_cd = {}, {}
         if sol_names:
-            zone_total_cells = sum(zone_block_cells)
+            # A CellCenter array has a row for each cell of the zone's own
+            # dimension (SIDS), none for a volume zone's boundary elements.
+            here = [t for t, _ in cells[len(cells) - len(zone_block_cells) :]]
+            zone_dim = max((topological_dimension[t] for t in here), default=0)
+            cell_rows = _cells_of_dim(here, zone_block_cells, zone_dim)
+            one_dim = len(cell_rows) == sum(zone_block_cells)
             for child in sol_names:
                 sol = zone[child]
                 location = "Vertex"
@@ -1673,8 +1691,15 @@ def _read_spec(f, base=None):
                         zone_pd[name] = arr
                 elif location == "CellCenter":
                     for name, arr in _read_solution(
-                        sol, child, zone_total_cells, solution_units
+                        sol, child, len(cell_rows), solution_units
                     ):
+                        if not one_dim:
+                            blocks = list(zone_cd.get(name, []))
+                            _scatter_cells(
+                                arr, cell_rows, zone_block_cells, blocks, set()
+                            )
+                            zone_cd[name] = blocks
+                            continue
                         # Split the zone-wide array back across the blocks.
                         blocks, row = [], 0
                         for nb in zone_block_cells:
@@ -1688,19 +1713,23 @@ def _read_spec(f, base=None):
                     # Values on the zone's face (edge) elements: its PointList or
                     # PointRange, else every element of that dimension in section
                     # order (roadmap 8.4).
-                    zone_types = [
-                        t for t, _ in cells[len(cells) - len(zone_block_cells) :]
-                    ]
-                    zone_dim = max(topological_dimension[t] for t in zone_types)
                     ids = _point_set(sol)
                     if ids is not None:
                         targets = [_zone_cell(zone_sections, e) for e in ids]
                     else:
                         targets = _cells_of_dim(
-                            zone_types,
+                            here,
                             zone_block_cells,
                             zone_dim - 1 if location == "FaceCenter" else 1,
                         )
+                    if all(c < 0 for c in targets):
+                        warnings.warn(
+                            f"CGNS: FlowSolution '{child}' has {location} values on "
+                            "elements that are not cells of the mesh, so it was not "
+                            "read.",
+                            stacklevel=2,
+                        )
+                        continue
                     touched = set()
                     for name, arr in _read_solution(
                         sol, child, len(targets), solution_units

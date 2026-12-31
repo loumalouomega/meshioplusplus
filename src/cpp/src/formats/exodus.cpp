@@ -49,6 +49,7 @@
 #include "../detail/nemesis_name.hpp"
 #include "../detail/netcdf_util.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
+#include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/node_order.hpp"
@@ -86,12 +87,62 @@ const std::unordered_map<std::string, std::string>& exodus_to_meshio() {
         {"TRIANGLE", "triangle"},  {"TRI3", "triangle"},    {"TRI6", "triangle6"},
         {"TRI7", "triangle7"},     {"HEX", "hexahedron"},   {"HEXAHEDRON", "hexahedron"},
         {"HEX8", "hexahedron"},    {"HEX9", "hexahedron9"}, {"HEX20", "hexahedron20"},
-        {"HEX27", "hexahedron27"}, {"TETRA", "tetra"},      {"TETRA4", "tetra4"},
-        {"TET4", "tetra4"},        {"TETRA8", "tetra8"},    {"TETRA10", "tetra10"},
+        {"HEX27", "hexahedron27"}, {"TETRA", "tetra"},      {"TETRA4", "tetra"},
+        {"TET4", "tetra"},         {"TETRA8", "tetra8"},    {"TETRA10", "tetra10"},
         {"TETRA14", "tetra14"},    {"PYRAMID", "pyramid"},  {"WEDGE", "wedge"},
         {"PYRAMID5", "pyramid"},   {"WEDGE6", "wedge"},     {"PYRAMID13", "pyramid13"},
-        {"WEDGE15", "wedge15"}};
+        {"WEDGE15", "wedge15"},    {"WEDGE18", "wedge18"}};
     return m;
+}
+
+/// The mesh cell type of an element block: its `elem_type`, an exact name of the table when
+/// the node count agrees, else the family the name's letters give with that count -- "HEX" of
+/// 27 nodes is a hexahedron27, "SHELL" of 3 a triangle -- as SEACAS's own tools decide. Empty
+/// when there is no such type. Twin of `_cell_type_of`.
+std::string exo_cell_type(const std::string& rElemType, std::size_t NumNodes) {
+    const auto nodes_of = [](const std::string& rType) {
+        return cell_type_num_nodes(cell_type_from_name(rType));
+    };
+    const auto it = exodus_to_meshio().find(rElemType);
+    if (it != exodus_to_meshio().end() &&
+        static_cast<std::size_t>(std::max(0, nodes_of(it->second))) == NumNodes)
+        return it->second;
+    using Types = std::vector<const char*>;
+    static const Types vertex = {"vertex"}, line = {"line", "line3", "line4"};
+    static const Types triangle = {"triangle", "triangle6", "triangle7"};
+    static const Types quad = {"quad", "quad5", "quad8", "quad9"};
+    static const Types shell = {"quad", "quad8", "quad9", "triangle", "triangle6"};
+    static const Types tetra = {"tetra", "tetra8", "tetra10", "tetra14"};
+    static const Types hexahedron = {"hexahedron", "hexahedron9", "hexahedron20", "hexahedron27"};
+    static const Types wedge = {"wedge", "wedge15", "wedge18"};
+    static const Types pyramid = {"pyramid", "pyramid13", "pyramid14"};
+    static const std::unordered_map<std::string, const Types*> families = {
+        {"SPHERE", &vertex},
+        {"CIRCLE", &vertex},
+        {"POINT", &vertex},
+        {"BEAM", &line},
+        {"BAR", &line},
+        {"TRUSS", &line},
+        {"ROD", &line},
+        {"EDGE", &line},
+        {"TRI", &triangle},
+        {"TRIANGLE", &triangle},
+        {"TRISHELL", &triangle},
+        {"QUAD", &quad},
+        {"SHELL", &shell},
+        {"TET", &tetra},
+        {"TETRA", &tetra},
+        {"HEX", &hexahedron},
+        {"HEXAHEDRON", &hexahedron},
+        {"WEDGE", &wedge},
+        {"PYRAMID", &pyramid},
+        {"PYRA", &pyramid}};
+    const auto family = families.find(rElemType.substr(0, rElemType.find_first_of("0123456789")));
+    if (family != families.end())
+        for (const char* type : *family->second)
+            if (static_cast<std::size_t>(nodes_of(type)) == NumNodes)
+                return type;
+    return "";
 }
 
 // The Python reverse map is last-wins over dict order.
@@ -104,7 +155,7 @@ const std::unordered_map<std::string, std::string>& meshio_to_exodus() {
         {"hexahedron20", "HEX20"},  {"hexahedron27", "HEX27"}, {"tetra", "TETRA"},
         {"tetra4", "TET4"},         {"tetra8", "TETRA8"},      {"tetra10", "TETRA10"},
         {"tetra14", "TETRA14"},     {"pyramid", "PYRAMID"},    {"wedge", "WEDGE"},
-        {"pyramid13", "PYRAMID13"}, {"wedge15", "WEDGE15"}};
+        {"pyramid13", "PYRAMID13"}, {"wedge15", "WEDGE15"},    {"wedge18", "WEDGE18"}};
     return m;
 }
 
@@ -201,6 +252,8 @@ std::vector<double> exo_time_values(int ncid) {
         return {};
     std::vector<std::size_t> dims = var_dims(ncid, varid);
     const std::size_t n = dims.empty() ? 0 : dims[0];
+    if (dims.size() > 1)
+        throw ReadError("Exodus: time_whole has more than one dimension");
     std::vector<double> out(n, 0.0);
     if (n > 0)
         check(nc_get_var_double(ncid, varid, out.data()), "time_whole");
@@ -691,7 +744,42 @@ void exo_add_assembly_regions(Mesh& rMesh, const std::vector<ExodusAssembly>& rA
     detail::set_region_tree_nodes(rMesh, tree);
 }
 
+/// Which file elements the mesh blocks hold. A block of polyhedra becomes one mesh block per
+/// node count, so its elements' numbers, values and attributes no longer run in mesh order.
+struct ExoElementOrder {
+    /// Per mesh block, its elements' positions in the file's block; empty: all, in order.
+    std::vector<std::vector<std::size_t>> mBlockCells;
+    std::vector<std::size_t> mFileBase;     // per mesh block, the file block's first element
+    std::map<int, std::size_t> mFileCells;  // elements of each file block
+    std::vector<std::int64_t> mCellOfElem;  // file element -> mesh cell; empty: the identity
+
+    void Resolve(const Mesh& rMesh, const std::vector<int>& rBlockKeys) {
+        const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+        bool moved = false;
+        for (std::size_t b = 0; b < rBlockKeys.size(); ++b) {
+            const bool same = b > 0 && rBlockKeys[b] == rBlockKeys[b - 1];
+            mFileBase.push_back(same ? mFileBase.back() : static_cast<std::size_t>(bases[b]));
+            moved = moved || !mBlockCells[b].empty();
+            mFileCells[rBlockKeys[b]] += rMesh.Cells(b).NumCells();
+        }
+        if (!moved)
+            return;
+        mCellOfElem.resize(static_cast<std::size_t>(bases.back()));
+        for (std::size_t b = 0; b < rBlockKeys.size(); ++b)
+            for (std::size_t r = 0; r < rMesh.Cells(b).NumCells(); ++r)
+                mCellOfElem[mFileBase[b] + Row(b, r)] = bases[b] + static_cast<std::int64_t>(r);
+    }
+    /// The position in its file block of cell @p R of mesh block @p B.
+    std::size_t Row(std::size_t B, std::size_t R) const {
+        return mBlockCells[B].empty() ? R : mBlockCells[B][R];
+    }
+    std::int64_t Cell(std::int64_t Element) const {
+        return mCellOfElem.empty() ? Element : mCellOfElem[static_cast<std::size_t>(Element)];
+    }
+};
+
 void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
+                     const std::vector<int>& rBlockKeys, const ExoElementOrder& rOrder,
                      const std::vector<std::string>& rEbNames,
                      const std::vector<std::int64_t>& rEbIds,
                      const std::vector<std::string>& rNsNames,
@@ -705,16 +793,21 @@ void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
     const std::int64_t total_cells = bases.empty() ? 0 : bases.back();
 
     // --- element blocks -> Cell regions -----------------------------------
-    // One per connect{k}. The name and tag come from per-block arrays, which is
-    // what keeps two blocks of the SAME element type distinguishable -- exactly
-    // the case a materials assignment depends on.
-    for (std::size_t k = 0; k < rBlockTypes.size() && k + 1 < bases.size(); ++k) {
+    // One per connect{k}, whatever number of mesh blocks it became. The name and
+    // tag come from per-block arrays at the file's own block number (a block
+    // without elements has no connect{k}), which is what keeps two blocks of the
+    // SAME element type distinguishable -- exactly the case a materials
+    // assignment depends on.
+    for (std::size_t b = 0, last = 0; b < rBlockTypes.size() && b + 1 < bases.size(); b = last) {
+        for (last = b + 1; last < rBlockKeys.size() && rBlockKeys[last] == rBlockKeys[b];)
+            ++last;
         std::vector<std::int64_t> entries;
-        entries.reserve(static_cast<std::size_t>(bases[k + 1] - bases[k]));
-        for (std::int64_t g = bases[k]; g < bases[k + 1]; ++g)
+        entries.reserve(static_cast<std::size_t>(bases[last] - bases[b]));
+        for (std::int64_t g = bases[b]; g < bases[last]; ++g)
             entries.push_back(g);
+        const std::size_t k = static_cast<std::size_t>(std::max(rBlockKeys[b], 1) - 1);
         const std::int64_t tag = k < rEbIds.size() ? rEbIds[k] : -1;
-        const auto td = topological_dimension().find(rBlockTypes[k]);
+        const auto td = topological_dimension().find(rBlockTypes[b]);
         const int dim = td == topological_dimension().end() ? -1 : td->second;
         rMesh.AddRegion(Region(exo_group_name(rEbNames, rEbIds, k, "Block"), RegionKind::Cell, dim,
                                tag, exo_entries(entries, 1)));
@@ -750,9 +843,10 @@ void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
         std::vector<std::int64_t> pairs;
         pairs.reserve(elems.size() * 2);
         for (std::size_t i = 0; i < elems.size() && i < sides.size(); ++i) {
-            const std::int64_t g = elems[i] - 1;  // Exodus is 1-based
-            if (g < 0 || g >= total_cells)
+            const std::int64_t element = elems[i] - 1;  // Exodus is 1-based
+            if (element < 0 || element >= total_cells)
                 continue;
+            const std::int64_t g = rOrder.Cell(element);
             const auto [b, row] = detail::global_to_block_row(bases, g);
             (void)row;
             if (b == static_cast<std::size_t>(-1) || b >= rBlockTypes.size())
@@ -784,7 +878,7 @@ void exo_add_regions(Mesh& rMesh, const std::vector<std::string>& rBlockTypes,
 // Values are always Float64 (Exodus attributes are floating point by definition,
 // and NaN needs somewhere to live) regardless of the on-disk type.
 void exo_add_attributes(Mesh& rMesh, const std::vector<int>& rBlockKeys,
-                        const std::map<int, NDArray>& rAttribs,
+                        const ExoElementOrder& rOrder, const std::map<int, NDArray>& rAttribs,
                         const std::map<int, std::vector<std::string>>& rNames) {
     const std::size_t nblocks = rBlockKeys.size();
     if (nblocks == 0 || rAttribs.empty())
@@ -824,10 +918,12 @@ void exo_add_attributes(Mesh& rMesh, const std::vector<int>& rBlockKeys,
             const std::size_t n = rMesh.Cells(b).NumCells();
             NDArray arr(DType::Float64, {n});
             auto it = kv.second.find(b);
-            for (std::size_t r = 0; r < n; ++r)
-                arr.As<double>()[r] = (it != kv.second.end() && r < it->second.size())
-                                          ? it->second[r]
+            for (std::size_t r = 0; r < n; ++r) {
+                const std::size_t row = rOrder.Row(b, r);
+                arr.As<double>()[r] = (it != kv.second.end() && row < it->second.size())
+                                          ? it->second[row]
                                           : std::numeric_limits<double>::quiet_NaN();
+            }
             per_block.push_back(std::move(arr));
         }
         rMesh.AddCellData(kv.first, std::move(per_block));
@@ -980,6 +1076,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
         // (4) placeholder is resolved once its counts and face blocks have been met.
         int mKind = 0;
         std::vector<std::int64_t> mFlat, mRowOffsets, mFaceOffsets;
+        std::vector<std::size_t>
+            mCells;  // the file block's elements it holds; empty: all, in order
     };
     std::vector<std::pair<int, Block>> blocks;  // connect{k} in numeric order
     std::map<int, std::vector<std::int64_t>> ragged_counts, ragged_faces, face_counts, face_nodes;
@@ -1068,8 +1166,16 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             std::vector<std::int64_t> ids = read_ints(ncid, varid);
             for (std::int64_t& v : ids)
                 --v;
-            face_nodes[exo_suffix(key, 6)] = std::move(ids);
+            const int blk = exo_suffix(key, 6);
+            // `(faces, nodes per face)`: a face block of one shape, which has no fbepecnt.
+            if (dims.size() == 2)
+                face_counts.try_emplace(blk, dims[0], static_cast<std::int64_t>(dims[1]));
+            face_nodes[blk] = std::move(ids);
         } else if (key.rfind("facconn", 0) == 0) {
+            // Beside a connect{k}, the faces of ordinary elements, which their nodes give.
+            int connect = 0;
+            if (nc_inq_varid(ncid, ("connect" + key.substr(7)).c_str(), &connect) == NC_NOERR)
+                continue;
             // An NFACED element block: the face ids of every element, resolved below.
             std::vector<std::int64_t> ids = read_ints(ncid, varid);
             for (std::int64_t& v : ids)
@@ -1097,8 +1203,9 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                                     std::move(pending));
                 continue;
             }
-            auto it = exodus_to_meshio().find(elem_type);
-            if (it == exodus_to_meshio().end())
+            const std::string cell_type =
+                exo_cell_type(elem_type, dims.size() == 2 ? dims[1] : std::size_t{1});
+            if (cell_type.empty())
                 throw ReadError("Exodus: unknown element type " + elem_type);
             NDArray conn = read_var(ncid, varid, std::vector<std::size_t>(dims.size(), 0), dims);
             // 1-based to 0-based, the dtype switch taken once.
@@ -1121,10 +1228,10 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             }
             // The quadratic solids list their nodes in SEACAS's order: the
             // "exodus" entries of the node-ordering registry.
-            if (const detail::NodeOrder* order = detail::node_order("exodus", it->second))
+            if (const detail::NodeOrder* order = detail::node_order("exodus", cell_type))
                 conn = exo_gather_columns(conn, order->mToMeshio);
             int blk = key.size() > 7 ? std::atoi(key.c_str() + 7) : 1;
-            blocks.emplace_back(blk, Block{it->second, std::move(conn)});
+            blocks.emplace_back(blk, Block{cell_type, std::move(conn)});
         } else if (key == "coord") {
             NDArray coord = read_var(ncid, varid, std::vector<std::size_t>(dims.size(), 0), dims);
             std::size_t d = dims.size() >= 1 ? dims[0] : 0;
@@ -1195,6 +1302,18 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             if (!count.empty()) {
                 count[0] = 1;
                 start[0] = exo_step_offset(step, dims[0], key);
+            }
+            // The classic layout of the Exodus II 2.x API, one variable for them all:
+            // vals_nod_var(time_step, num_nod_var, num_nodes).
+            if (key.size() == 12 && dims.size() == 3) {
+                count[1] = 1;
+                for (std::size_t k = 0; k < dims[1]; ++k) {
+                    start[1] = k;
+                    NDArray v = read_var(ncid, varid, start, count);
+                    v.Reshape({dims[2]});
+                    pd.emplace(static_cast<int>(k), std::move(v));
+                }
+                continue;
             }
             NDArray v = read_var(ncid, varid, start, count);
             std::vector<std::size_t> shape(dims.begin() + 1, dims.end());
@@ -1298,6 +1417,8 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             for (auto& g : detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows),
                                                                  std::move(faces))) {
                 Block out;
+                if (g.mCells.size() != per_element.size())
+                    out.mCells = std::move(g.mCells);
                 out.mType = "polyhedron" + std::to_string(g.mNodeCount);
                 out.mKind = 2;
                 out.mFlat = std::move(g.mFlat);
@@ -1313,11 +1434,13 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                      [](const auto& a, const auto& b) { return a.first < b.first; });
     std::vector<std::string> block_types;
     std::vector<int> block_keys;  // the file's block number per mesh block position
+    ExoElementOrder order;
     block_types.reserve(blocks.size());
     block_keys.reserve(blocks.size());
     for (auto& b : blocks) {
         block_types.push_back(b.second.mType);
         block_keys.push_back(b.first);
+        order.mBlockCells.push_back(std::move(b.second.mCells));
         if (b.second.mKind == 1)
             mesh.AddPolygonBlock(b.second.mType, std::move(b.second.mFlat),
                                  std::move(b.second.mRowOffsets));
@@ -1329,14 +1452,20 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
             mesh.AddCellBlock(b.second.mType, std::move(b.second.mData));
     }
 
-    exo_add_regions(mesh, block_types, eb_names, eb_ids, ns_names, ns_ids, node_sets, ss_names,
-                    ss_ids, side_elems, side_sides);
+    order.Resolve(mesh, block_keys);
+
+    exo_add_regions(mesh, block_types, block_keys, order, eb_names, eb_ids, ns_names, ns_ids,
+                    node_sets, ss_names, ss_ids, side_elems, side_sides);
     rInfo.mAssemblies = exo_resolve_assemblies(raw_assemblies, eb_names, eb_ids, ns_names, ns_ids,
                                                ss_names, ss_ids);
     exo_add_assembly_regions(mesh, rInfo.mAssemblies);
-    exo_add_attributes(mesh, block_keys, attribs, attrib_names);
+    exo_add_attributes(mesh, block_keys, order, attribs, attrib_names);
 
     // Point data with X/Y/Z + _R/_Z recombination.
+    for (std::size_t k = 0; k < point_data_names.size(); ++k)
+        if (!pd.contains(static_cast<int>(k)))
+            throw ReadError("Exodus: no values for the nodal variable '" + point_data_names[k] +
+                            "'");
     if (!point_data_names.empty()) {
         Categorized cat = categorize(point_data_names);
         for (const auto& kv : cat.mSingle)
@@ -1350,55 +1479,53 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                                                                 &pd.at(cat.mTripleIdx[i][2])}));
     }
 
-    // Cell data: concatenate blocks, then re-split by cell-block sizes.
-    if (!cell_data_names.empty() && !cd.empty()) {
-        std::vector<std::size_t> sizes;
-        for (const auto cb : mesh.CellRange())
-            sizes.push_back(cb.NumCells());
-        std::size_t name_i = 0;
-        for (auto& kv : cd) {
-            if (name_i >= cell_data_names.size())
-                break;
-            const std::string& name = cell_data_names[name_i++];
-            // concatenate in block order. The component count comes from the
-            // variable's own trailing dimensions -- this used to be hard-coded
-            // scalar (`{total}` then `{s}`), which silently truncated a
-            // multi-component element variable to its first component. Standard
-            // Exodus element variables are scalar per element, so no real
-            // SEACAS file exercised that; meshio++'s own writer emits the
-            // trailing dims (as the nodal path already did), so it does.
-            DType dt = kv.second.begin()->second.Dtype();
-            std::size_t ncomp = 1;
-            {
-                const std::vector<std::size_t>& s0 = kv.second.begin()->second.Shape();
-                for (std::size_t d = 1; d < s0.size(); ++d)
-                    ncomp *= s0[d];
-            }
-            std::size_t total = 0;
-            for (const auto& b : kv.second)
-                total += b.second.Shape().empty() ? 0 : b.second.Shape()[0];
-            NDArray all(dt, ncomp > 1 ? std::vector<std::size_t>{total, ncomp}
-                                      : std::vector<std::size_t>{total});
-            std::size_t off = 0;
-            for (const auto& b : kv.second) {
-                if (b.second.Nbytes() != 0)
-                    std::memcpy(all.Data() + off, b.second.Data(), b.second.Nbytes());
-                off += b.second.Nbytes();
-            }
-            // split
-            const std::size_t row_bytes = ncomp * dtype_size(dt);
-            std::vector<NDArray> out_blocks;
-            std::size_t pos = 0;
-            for (std::size_t s : sizes) {
-                NDArray blk(dt, ncomp > 1 ? std::vector<std::size_t>{s, ncomp}
-                                          : std::vector<std::size_t>{s});
-                if (s * row_bytes != 0)
-                    std::memcpy(blk.Data(), all.Data() + pos * row_bytes, s * row_bytes);
-                pos += s;
-                out_blocks.push_back(std::move(blk));
-            }
-            mesh.AddCellData(name, std::move(out_blocks));
+    // Cell data, one variable per element variable and block. A variable a block does not
+    // have (a zero of `elem_var_tab`) is NaN there.
+    for (const auto& [index, of_block] : cd) {
+        if (index < 0 || static_cast<std::size_t>(index) >= cell_data_names.size())
+            continue;
+        // The component count comes from the variable's own trailing dimensions:
+        // standard Exodus element variables are scalar per element, meshio++'s
+        // own writer emits the trailing dims, as the nodal path does.
+        const NDArray& first = of_block.begin()->second;
+        std::size_t ncomp = 1;
+        for (std::size_t d = 1; d < first.Shape().size(); ++d)
+            ncomp *= first.Shape()[d];
+        const bool floating = first.Dtype() == DType::Float32 || first.Dtype() == DType::Float64;
+        const bool keep = std::all_of(block_keys.begin(), block_keys.end(), [&](int Key) {
+            const auto it = of_block.find(Key - 1);
+            return it == of_block.end() ? floating : it->second.Dtype() == first.Dtype();
+        });
+        const DType dt = keep ? first.Dtype() : DType::Float64;  // NaN needs a floating type
+        std::vector<NDArray> out_blocks;
+        for (std::size_t b = 0; b < block_keys.size(); ++b) {
+            const std::size_t n = mesh.Cells(b).NumCells();
+            NDArray out(
+                dt, ncomp > 1 ? std::vector<std::size_t>{n, ncomp} : std::vector<std::size_t>{n});
+            const auto it = of_block.find(block_keys[b] - 1);
+            detail::dispatch_dtype(dt, [&]<class T>() {
+                T* dst = out.As<T>();
+                if (it == of_block.end()) {
+                    std::fill(dst, dst + out.Size(), std::numeric_limits<T>::quiet_NaN());
+                    return;
+                }
+                if (it->second.Size() != order.mFileCells.at(block_keys[b]) * ncomp)
+                    throw ReadError("Exodus: the values of element variable '" +
+                                    cell_data_names[static_cast<std::size_t>(index)] +
+                                    "' do not fit block " + std::to_string(block_keys[b]));
+                const auto gather = [&](const auto& rSource) {
+                    for (std::size_t c = 0; c < n; ++c)
+                        for (std::size_t q = 0, at = order.Row(b, c) * ncomp; q < ncomp; ++q)
+                            dst[c * ncomp + q] = static_cast<T>(rSource[at + q]);
+                };
+                if (it->second.Dtype() == dt)
+                    gather(it->second.As<T>());
+                else
+                    gather(detail::DoubleView(it->second));
+            });
+            out_blocks.push_back(std::move(out));
         }
+        mesh.AddCellData(cell_data_names[static_cast<std::size_t>(index)], std::move(out_blocks));
     }
 
     // The number maps as the global ids of doc/ghosts.md: `global:node_id` per point and
@@ -1419,9 +1546,10 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
                 std::size_t at = 0;
                 for (const auto cb : mesh.CellRange()) {
                     NDArray b(DType::Int64, {cb.NumCells()});
-                    std::copy(ids.As<std::int64_t>() + at,
-                              ids.As<std::int64_t>() + at + cb.NumCells(), b.As<std::int64_t>());
-                    at += cb.NumCells();
+                    for (std::size_t c = 0; c < cb.NumCells(); ++c)
+                        b.As<std::int64_t>()[c] =
+                            ids.As<std::int64_t>()[order.mFileBase[at] + order.Row(at, c)];
+                    ++at;
                     per_block.push_back(std::move(b));
                 }
                 mesh.AddCellData(detail::kGlobalCellId, std::move(per_block));

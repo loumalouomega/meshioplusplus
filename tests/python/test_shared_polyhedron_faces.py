@@ -2,7 +2,7 @@
 
 VTK XML 2.5 (``.vtu``) and VTKHDF 2.9 let the second cell name the face as
 ``-(n + 1)``. Both engines write the same arrays, and VTK, when it is installed,
-finds the same volumes.
+reads the same faces.
 """
 
 import re
@@ -207,11 +207,21 @@ def test_convert_share_faces(tmp_path):
         _cli.main(["convert", source, str(tmp_path / "out.vtk"), "--share-faces"])
 
 
-def _vtk_volumes(path):
-    """Cell volumes of a file, by VTK's reader and VTK's cell-size filter."""
+def _apart(n):
+    """``n`` cubes with nodes of their own and a tetrahedron after the first."""
+    row = _cubes(1)
+    points = np.vstack([row.points + [3 * c, 0, 0] for c in range(n)])
+    cubes = [[f + 8 * c for f in row.cells[0].data[0]] for c in range(n)]
+    tetra = ("tetra", np.array([[0, 2, 1, 4]]))
+    return mio.Mesh(
+        points, [("polyhedron8", cubes[:1]), tetra, ("polyhedron8", cubes[1:])]
+    )
+
+
+def _vtk_faces(path):
+    """The faces of a file's polyhedra, by VTK's own reader."""
     pytest.importorskip("vtkmodules")
-    from vtkmodules.util.numpy_support import vtk_to_numpy
-    from vtkmodules.vtkFiltersVerdict import vtkCellSizeFilter
+    from vtkmodules.vtkCommonCore import vtkIdList
     from vtkmodules.vtkIOHDF import vtkHDFReader
     from vtkmodules.vtkIOXML import vtkXMLUnstructuredGridReader
 
@@ -219,18 +229,106 @@ def _vtk_volumes(path):
         vtkHDFReader if path.suffix == ".vtkhdf" else vtkXMLUnstructuredGridReader
     )()
     reader.SetFileName(str(path))
-    size = vtkCellSizeFilter()
-    size.SetInputConnection(reader.GetOutputPort())
-    size.Update()
+    reader.Update()
     assert reader.GetErrorCode() == 0
-    return vtk_to_numpy(size.GetOutput().GetCellData().GetArray("Volume"))
+    grid = reader.GetOutput()
+    out = []
+    for c in range(grid.GetNumberOfCells()):
+        if grid.GetCellType(c) != 42:
+            continue
+        ids = vtkIdList()
+        grid.GetFaceStream(c, ids)
+        stream = [ids.GetId(i) for i in range(ids.GetNumberOfIds())]
+        faces, at = [], 1
+        for _ in range(stream[0]):
+            face = np.array(stream[at + 1 : at + 1 + stream[at]])
+            faces.append(tuple(np.roll(face, -int(np.argmin(face))).tolist()))
+            at += 1 + stream[at]
+        out.append(faces)
+    return out
 
 
-def test_vtk_finds_the_same_volumes(tmp_path, fmt):
+def _vtk_at_least(major, minor):
     vtk = pytest.importorskip("vtkmodules.vtkCommonCore")
-    if tuple(map(int, vtk.vtkVersion.GetVTKVersion().split(".")[:2])) < (9, 6):
-        pytest.skip("VTK older than the shared-face layouts")
+    version = tuple(map(int, vtk.vtkVersion.GetVTKVersion().split(".")[:2]))
+    if version < (major, minor):
+        pytest.skip(f"VTK older than {major}.{minor}")
+
+
+@pytest.mark.parametrize("share", [False, True])
+def test_vtk_reads_the_same_faces(tmp_path, fmt, share):
+    # No face is common, so a VTK that knows the four arrays but not the signed
+    # ids of a shared face (9.7) reads the file whichever way it is written.
+    ext, write = fmt
+    if share or ext == ".vtkhdf":
+        _vtk_at_least(9, 6)
+    path = tmp_path / f"v{ext}"
+    write(str(path), _apart(3), share_faces=share)
+    assert _vtk_faces(path) == _oriented(_apart(3))
+
+
+def test_vtk_reads_shared_faces(tmp_path, fmt):
+    model = pytest.importorskip("vtkmodules.vtkCommonDataModel")
+    if not hasattr(model, "vtkPolyhedronCellArray"):
+        # Such a VTK takes -(n + 1) for a face id and reads out of bounds.
+        pytest.skip("VTK without signed face ids (VTK XML 2.5, VTKHDF 2.9)")
     ext, write = fmt
     path = tmp_path / f"v{ext}"
     write(str(path), _cubes(4, mixed=True), share_faces=True)
-    np.testing.assert_allclose(_vtk_volumes(path), [1, 1 / 6, 1, 1, 1])
+    assert _vtk_faces(path) == _oriented(_cubes(4, mixed=True))
+
+
+# What VTK 9.7.3's vtkXMLUnstructuredGridWriter writes for _apart(1): the offsets
+# are where each face and each cell ends, without the first 0.
+_VTK_WRITTEN = """<?xml version="1.0"?>
+<VTKFile type="UnstructuredGrid" version="2.3" byte_order="LittleEndian" header_type="UInt32">
+<UnstructuredGrid><Piece NumberOfPoints="8" NumberOfCells="2">
+<Points><DataArray type="Float32" NumberOfComponents="3" format="ascii">
+0 0 0 0 0 1 0 1 0 0 1 1 1 0 0 1 0 1 1 1 0 1 1 1</DataArray></Points>
+<Cells>
+<DataArray type="Int64" Name="connectivity" format="ascii">0 2 1 4 0 1 2 3 4 5 6 7</DataArray>
+<DataArray type="Int64" Name="offsets" format="ascii">4 12</DataArray>
+<DataArray type="UInt8" Name="types" format="ascii">10 42</DataArray>
+<DataArray type="Int64" Name="face_connectivity" format="ascii">
+0 1 3 2 4 6 7 5 0 4 5 1 2 3 7 6 0 2 6 4 1 5 7 3</DataArray>
+<DataArray type="Int64" Name="face_offsets" format="ascii">%s</DataArray>
+<DataArray type="Int64" Name="polyhedron_to_faces" format="ascii">0 1 2 3 4 5</DataArray>
+<DataArray type="Int64" Name="polyhedron_offsets" format="ascii">%s</DataArray>
+</Cells></Piece></UnstructuredGrid></VTKFile>
+"""
+
+
+@pytest.mark.parametrize("read", [mio.vtu.read, _vtu.read])
+@pytest.mark.parametrize("first", ["", "0 "])
+def test_a_file_vtk_wrote(tmp_path, read, first):
+    path = tmp_path / "vtk.vtu"
+    path.write_text(_VTK_WRITTEN % (first + "4 8 12 16 20 24", first + "0 6"))
+    mesh = read(str(path))
+    assert [c.type for c in mesh.cells] == ["tetra", "polyhedron8"]
+    assert _oriented(mesh) == _oriented(_cubes(1))
+
+
+@pytest.mark.parametrize("read", [mio.vtu.read, _vtu.read])
+def test_polyhedron_offsets_of_another_length_are_refused(tmp_path, read):
+    path = tmp_path / "bad.vtu"
+    path.write_text(_VTK_WRITTEN % ("4 8 12 16 20 24", "6"))
+    with pytest.raises(mio.ReadError, match="NumberOfCells entries"):
+        read(str(path))
+
+
+@pytest.mark.parametrize("read", [mio.vtu.read, _vtu.read])
+def test_a_file_vtk_writes_here(tmp_path, read):
+    _vtk_at_least(9, 6)
+    from vtkmodules.vtkIOXML import (
+        vtkXMLUnstructuredGridReader,
+        vtkXMLUnstructuredGridWriter,
+    )
+
+    mio.vtu.write(str(tmp_path / "in.vtu"), _cubes(3, mixed=True))
+    reader = vtkXMLUnstructuredGridReader()
+    reader.SetFileName(str(tmp_path / "in.vtu"))
+    writer = vtkXMLUnstructuredGridWriter()
+    writer.SetInputConnection(reader.GetOutputPort())
+    writer.SetFileName(str(tmp_path / "out.vtu"))
+    assert writer.Write() == 1
+    assert _oriented(read(str(tmp_path / "out.vtu"))) == _oriented(_cubes(3, True))

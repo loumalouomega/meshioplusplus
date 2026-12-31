@@ -26,7 +26,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `avsucd` | double | dropped |
 | `cad_json` | dropped | dropped |
 | `cae` | dropped | rounded |
-| `cgns` | double | dropped |
+| `cgns` | double | double |
 | `code_aster` | dropped | dropped |
 | `dex` | double | dropped |
 | `dolfin-xml` | exact int64 | exact int64 |

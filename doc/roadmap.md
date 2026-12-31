@@ -119,14 +119,13 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
 - **State today.** Two core readers: the raw HDF5 path `cgns.cpp` (reads every zone, reads and writes `NGON_n`/`NFACE_n` since v9.21.0) and the cgnslib path `cgns_mll.cpp` (every zone too, in zone-name order, since 2.3.1's first step closed), tried first when `MESHIOPLUSPLUS_WITH_CGNSLIB=ON` (`cgns.cpp` lines 2141–2158), needed only for ADF containers and the CGNS 3.x inline-length NGON layout (refused by name at `cgns.cpp` lines 389–393).
 - **Steps.**
   - **2.3.1.2 What the structured read left open.** `BC_t` nodes are written back (a region with a `cgns:bc_type:` entry, both engines, `cgnscheck`-clean), Families are read and written as `/` region paths ([CGNS](./formats/cgns.md)), and structured-grid dimensions already travel in `field_data["meshio:structured:<block>"]` (`detail/structured_grid.hpp`).
-  - **2.3.1.3 Polyhedra checked by CGNS's own tool.** The writer stores a shared face once with signed `NFACE_n` ids, but no CI job runs `cgnscheck`, and no `NGON_n` fixture comes from another CGNS 4 writer.
 - **Done when.** `yf17.cgns` and `bump.cgns`-class examples read with their BC regions in both engines, and `meshioplusplus info` lists them. ([Details →](./roadmap_details/02_format_reach.md#231-cgns))
 
 #### 2.3.2 Exodus II **S**
 
 - **State today.** Global variables, set variables (`exodus:nset:`/`exodus:sset:`), `NSIDED` and `NFACED` blocks, the info and QA records (`mesh.info`, `mesh.qa_records`), and assemblies…
 - **Steps.**
-  - **2.3.2.4 Assemblies: remaining.** Read and verify an upstream SEACAS/Cubit-written assembly fixture against `exodiff`, and expose `ExodusInfo::mAssemblies` on `mio_format_info` across C, Fortran, Julia, R, Octave, Rust, and WASM (`readMetadata` included).
+  - **2.3.2.4 Assemblies in the flat bindings.** Expose `ExodusInfo::mAssemblies` on `mio_format_info` across C, Fortran, Julia, R, Octave, Rust, and WASM (`readMetadata` included).
 - **Done when.** `ncdump -h` of a file written back lists the same assembly, global, and set variable names as the SEACAS source, `exodiff` reports no difference on round trip, and C/Rust/WASM inspect… ([Details →](./roadmap_details/02_format_reach.md#232-exodus-ii))
 
 #### 2.3.3 EnSight Gold **M**

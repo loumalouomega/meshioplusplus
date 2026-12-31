@@ -486,6 +486,16 @@ def sniff_format(path) -> str:
 DETECT_CONFIDENCES = ("certain", "likely", "guess")
 
 
+def is_netcdf(path) -> bool:
+    """Whether ``path`` is a netCDF container, classic or HDF5-based. The magic
+    numbers of the core's ``registry_is_netcdf``."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) in (b"CDF\x01", b"CDF\x02", b"CDF\x05", b"\x89HDF")
+    except OSError:
+        return False
+
+
 def detect(path) -> list:
     """Every format ``path`` could be, ranked: ``[(format, confidence, reason)]``.
 

@@ -646,11 +646,20 @@ def _quadratic_cells():
     w = c[[0, 1, 3, 4, 5, 7]]
     w_edges = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)]
     w15 = np.vstack([w] + [(w[a] + w[b])[None] / 2 for a, b in w_edges])
-    return {"hexahedron20": h20, "hexahedron27": h27, "wedge15": w15}
+    quads = [(0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)]
+    w18 = np.vstack([w15] + [w[list(q)].mean(0)[None] for q in quads])
+    return {
+        "hexahedron20": h20,
+        "hexahedron27": h27,
+        "wedge15": w15,
+        "wedge18": w18,
+    }
 
 
 @pytest.mark.parametrize("engine", ["cpp", "python"])
-@pytest.mark.parametrize("cell_type", ["hexahedron20", "hexahedron27", "wedge15"])
+@pytest.mark.parametrize(
+    "cell_type", ["hexahedron20", "hexahedron27", "wedge15", "wedge18"]
+)
 def test_quadratic_solids_are_written_in_seacas_order(tmp_path, engine, cell_type):
     # SEACAS lists the vertical mid-edges before the top ring (Hex27: body
     # centre first, then the face centres). VTK's own Exodus reader applies the

@@ -1,11 +1,11 @@
-# Exodus II (`.e`, `.exo`, `.ex2`)
+# Exodus II (`.e`, `.exo`, `.ex2`, `.g`)
 
 The [Exodus II](https://nschloe.github.io/meshio/exodus.pdf) format, stored in netCDF using its classic variable/dimension conventions.
 
 | | |
 |---|---|
 | **Format name** | `exodus` |
-| **Extensions** | `.e`, `.exo`, `.ex2` |
+| **Extensions** | `.e`, `.exo`, `.ex2`, `.exii`, `.gen`; `.g` when the file is netCDF (a PLOT3D grid otherwise, and `.g` is written as PLOT3D unless the format is named) |
 | **Read / Write** | ✓ / ✓ |
 | **Extra dependencies** | `netCDF4` (or a C++ build with netCDF) |
 
@@ -39,7 +39,7 @@ Global attrs: `title`, `version=5.1f`, `api_version=5.1f`, `floating_point_word_
 - `attrib{k}(num_el_in_blk{k}, num_att_in_blk{k})` / `attrib_name{k}(num_att_in_blk{k}, len_string)` — per-element attributes, read and written as `cell_data` under the `exodus:attr:` prefix (see [Element attributes](#element-attributes)).
 - `name_nod_var`/`vals_nod_var{k}` — point-data names and values, sliced at the requested time step (see [Time steps](#time-steps)); the writer emits one step.
 - `name_elem_var`/`elem_var_tab`/`vals_elem_var{j}eb{k}` — ordinary (non-attribute) `cell_data`, one variable × block array each, read and written since v9.9.0 (see [Data mapping](#data-mapping)).
-- `name_elem_var`/`vals_elem_var{idx}[eb{block}]` — cell data indexed by `(variable index, element block)`, later concatenated across blocks in block order and re-split by target cell-block size.
+- `vals_nod_var(time_step, num_nod_var, num_nodes)` — the nodal values in one variable, as files older than the large-model layout have them; read only.
 - `eb_names(num_el_blk, len_string)` — element-block names, read into `Cell` regions and, since v9.9.0, written back from them (see [Named regions](#named-regions)).
 - `ns_names`/`ns_prop1`/`node_ns{k}` — node sets, 1-based; read/written from `Point` regions.
 - `ss_names`/`ss_prop1`/`elem_ss{k}`/`side_ss{k}` — side sets; read/written from `Side` regions.
@@ -47,7 +47,7 @@ Global attrs: `title`, `version=5.1f`, `api_version=5.1f`, `floating_point_word_
 - `qa_records` — one `[code name, version, date, time]` per producing code, read into `mesh.qa_records` (a list of four-string lists) and written back from it (each string cut to 32 bytes), by both engines. No record of meshio++'s own is added, so a file read and written back carries the same records and the list does not grow. Until ABI 47 they were appended to `mesh.info`, four strings each.
 - `name_glo_var`/`vals_glo_var(time_step, num_glo_var)` — global variables (MOOSE's postprocessor values), read at the selected step into `field_data["exodus:global:<name>"]` (one `float64`) and written back from those entries, by both engines. The series writer does not write them.
 - `name_nset_var`/`vals_nset_var{v}ns{s}` and `name_sset_var`/`vals_sset_var{v}ss{s}` — set variables, a value per node (or side) of a set in the set's own order, read into `field_data["exodus:nset:<set>:<name>"]` (`exodus:sset:` for side sets) under the name the set's region has, and written back.
-- `connect{k}` with `elem_type = NSIDED` plus `ebepecnt{k}` — polygon blocks (nodes of every element back to back, and how many each has); `facconn{k}` with `ebepecnt{k}` and the face blocks `fbconn{j}`/`fbepecnt{j}` — `NFACED` polyhedra, grouped by node count into `polyhedron<N>` blocks.  Both engines read and write them (before, an `NFACED` block was dropped without a word). The writer writes one face block per polyhedron block, one row per face, so a face two cells share is written twice. Attributes, element variables and block names of such a block are not carried.
+- `connect{k}` with `elem_type = NSIDED` plus `ebepecnt{k}` — polygon blocks (nodes of every element back to back, and how many each has); `facconn{k}` with `ebepecnt{k}` and the face blocks `fbconn{j}`/`fbepecnt{j}` — `NFACED` polyhedra, grouped by node count into `polyhedron<N>` blocks, the element variables, attributes, side sets and number maps following their elements; `fbconn{j}(faces, nodes per face)` needs no `fbepecnt{j}`. A `facconn{k}` or `edgconn{k}` beside a `connect{k}` lists the faces or edges of ordinary elements and is not read. Both engines read and write them (before, an `NFACED` block was dropped without a word). The writer writes one face block per polyhedron block, one row per face, so a face two cells share is written twice. Attributes, element variables and block names of such a block are not carried.
 
 ## Cell types
 
@@ -55,8 +55,8 @@ A large type table; representative entries:
 
 | Exodus | meshio++ | Exodus | meshio++ |
 |---|---|---|---|
-| `SPHERE` | `vertex` | `TETRA`, `TET4` | `tetra4` (note: **not** `"tetra"`) |
-| `BEAM`, `BEAM2`, `BAR2` | `line` | `TETRA4` | `tetra4` |
+| `SPHERE`, `CIRCLE` | `vertex` | `TETRA`, `TET4`, `TETRA4` | `tetra` |
+| `BEAM`, `BEAM2`, `BAR2`, `TRUSS` | `line` | `WEDGE18` | `wedge18` |
 | `BEAM3` | `line3` | `TETRA8` | `tetra8` |
 | `SHELL4`, `QUAD4` | `quad` | `TETRA10` | `tetra10` |
 | `SHELL8`, `QUAD8` | `quad8` | `TETRA14` | `tetra14` |
@@ -64,6 +64,8 @@ A large type table; representative entries:
 | `HEX8`, `HEXAHEDRON` | `hexahedron` | `WEDGE` | `wedge` |
 | `HEX20` | `hexahedron20` | `TRI3`, `TRIANGLE` | `triangle` |
 | `HEX27` | `hexahedron27` | `TRI6` | `triangle6` |
+
+The name gives the family and the block's node count the type, as SEACAS's own tools decide: `HEX` with 27 nodes is a `hexahedron27`, `SHELL` with 3 a `triangle`. A count the family has no meshio++ type for (`TETRA15`, `WEDGE21`) or an unknown family (`SUPERELEMENT_TOPOLOGY_8`) is a `ReadError` naming the element type.
 
 `WEDGE6`/`WEDGE15` and `PYRAMID5`/`PYRAMID13` read as `wedge`/`wedge15` and `pyramid`/`pyramid13`, and `wedge15` and `pyramid13` are written (v16.17.0). The quadratic solids list their nodes in SEACAS's order: `HEX20`, `HEX27` and `WEDGE15` put the vertical mid-edges before the top ring, and `HEX27` its body centre first (node 21), then the face centres z−, z+, x−, x+, y−, y+; the permutations are the `"exodus"` entries of the [node-ordering registry](../node_ordering.md), the same tables ParaView's `vtkExodusIIReader` applies. **Fixed in v16.17.0:** until then both engines read and wrote them in VTK's order, so ParaView placed the mid-edge nodes of a `HEX20`/`HEX27` meshio++ had written on the wrong edges, and quadratic Exodus meshes from Cubit or SEACAS read wrongly the same way.
 
@@ -74,7 +76,7 @@ The write-side reverse map picks one canonical Exodus name per meshio++ type (e.
 ## Data mapping
 
 - `point_data` — arbitrary names, with automatic recombination: names ending in `X`/`Y`/`Z` are checked for sibling `Y`/`Z` names and, if found, stacked into a 3-component vector; names ending `_R`/`_Z` are checked for a sibling and stacked into a 2-component vector.
-- `cell_data` — arbitrary names, split per cell block by node count. Written as element variables since v9.9.0 (`vals_elem_var{j}eb{k}`); before that, dropped.
+- `cell_data` — arbitrary names, one array per cell block. A variable the file has only for some blocks (a zero of `elem_var_tab`) is NaN on the others, and `float64` there if it was an integer. Written as element variables since v9.9.0 (`vals_elem_var{j}eb{k}`); before that, dropped.
 - `cell_data["exodus:attr:<NAME>"]` — per-element attributes (see [Element attributes](#element-attributes)).
 - `regions` — element blocks, node sets and side sets (see [Named regions](#named-regions)). `point_sets` is a compat view over the `Point` regions.
 - `mesh.info` — free-text strings from `info_records`; `mesh.qa_records` — the `qa_records`.
@@ -105,7 +107,7 @@ Since v8.6.0 the reader maps all three of Exodus's grouping concepts onto [regio
 
 | Exodus | Region kind | Name from | `tag` from |
 |---|---|---|---|
-| `connect{k}` (element block) | `cell` | `eb_names`, else `"Block <id>"` | `eb_prop1` |
+| `connect{k}` (element block `k`, blocks without elements counted) | `cell` | `eb_names`, else `"Block <id>"` | `eb_prop1` |
 | `node_ns{k}` (node set) | `point` | `ns_names`, else `"Nodeset <id>"` | `ns_prop1` |
 | `elem_ss{k}`+`side_ss{k}` (side set) | `side` | `ss_names`, else `"Sideset <id>"` | `ss_prop1` |
 
@@ -171,4 +173,5 @@ A decomposed run's files, `<base>.<N>.<p>` beside each other (`mesh.e.4.0` ... `
 - Read/written through the C++ core when built with `MESHIO_WITH_NETCDF`, otherwise through `netCDF4`.
 - Read/written through the C++ core when built with netCDF, otherwise through `netCDF4`.
 - The regression file itself is committed at `tests/python/meshes/exodus/DCBmodel_PD_solid.e` (Git-LFS): a real PeriLab double-cantilever-beam run — 504 one-node `SPHERE` particles in four blocks, 2-D coordinates, nine nodal fields, ten time steps, and a damage field that goes from 0 to 0.48 across them, so a reader silently pinned to step 0 fails rather than merely differs. It is BSD-3-Clause, redistributed unmodified with its notice and licence text; see that directory's `README.md`. A hand-authored fixture can reproduce the *shape*, but only a file written by that toolchain has the NUL-terminated `elem_type` naturally, which is why both exist.
+- `tests/python/meshes/exodus_vtk/` holds five files other tools wrote, from VTK's test data (BSD-3-Clause): the assemblies SEACAS's IOSS writes, `NFACED` blocks, face and edge connectivity, and `WEDGE18`. The values read from its larger files (`can.ex2`, `disk_out_ref.ex2`, `box-noglom.ex2` and others) were compared once with `vtkExodusIIReader`'s.
 - Tests round-trip synthetic meshes, **plus** two hand-authored fixtures built at test time by `tests/python/exodus_fixture.py`: a SEACAS/Cubit-shaped one (`qa_records`, two same-type element blocks, two node sets, one side set, three time steps) and a peridynamics-shaped one (2-D `coordx`/`coordy`, NUL-terminated `elem_type`, one-node `SPHERE` blocks, a `RADIUS` attribute on one block only). They are hand-authored because meshio++'s own writer emits none of that, so a round-trip test could not have caught either the `qa_records` defect or the `elem_type` one. The NUL-terminated attribute cannot be written through `netCDF4` at all (it strips the NUL), so the fixture patches the classic-format bytes: an attribute is `[nc_type][nelems][value padded to 4 bytes]`, and since `len("SPHERE")` is not a multiple of 4 the padded size is the same for 6 and 7 characters, so bumping the recorded count rewrites four bytes in place and shifts nothing. The gtest counterpart (`tests/cpp/test_netcdf_formats.cpp`) builds its fixture through the netCDF C API instead, where the length is simply a parameter.

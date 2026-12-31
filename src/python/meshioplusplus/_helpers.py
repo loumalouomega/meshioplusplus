@@ -232,6 +232,7 @@ def formats() -> dict[str, Any]:
 _EXTENSION_PRIORITY: dict[str, tuple[str, ...]] = {
     ".dat": ("marc", "tecplot"),
     ".ele": ("tetgen", "triangle"),
+    ".g": ("exodus", "plot3d"),
     ".inp": ("abaqus", "ansysInp"),
     ".mesh": ("medit", "mfem"),
     ".msh": ("ansys", "gmsh", "freefem"),
@@ -716,7 +717,7 @@ def _read_file(
     # candidate is still tried; the order only decides who goes first.
     attempts = list(possible_file_formats)
     if len(attempts) > 1:
-        from ._sniff import sniff_format
+        from ._sniff import is_netcdf, sniff_format
 
         try:
             sniffed = sniff_format(path)
@@ -725,6 +726,10 @@ def _read_file(
         if sniffed in attempts:
             attempts.remove(sniffed)
             attempts.insert(0, sniffed)
+        # ``.g``: PLOT3D's, and an Exodus file's when it is netCDF.
+        if "exodus" in attempts and not is_netcdf(path):
+            attempts.remove("exodus")
+            attempts.append("exodus")
 
     failures: list[tuple[str, ReadError]] = []
     for file_format in attempts:
@@ -840,9 +845,9 @@ def _pick_best_format(file_formats: Sequence[str], mesh: Mesh) -> str:
 
 # Extensions shared by several writable formats, and the one a write picks
 # (the native registry_extension_defaults agrees): a write never lets an
-# existing file's content choose, so ".dat" is Tecplot's even over a Marc deck,
-# which is written by name.
-_WRITE_DEFAULTS = {".dat": "tecplot"}
+# existing file's content choose, so ".dat" is Tecplot's even over a Marc deck and
+# ".g" PLOT3D's even over an Exodus file, which are written by name.
+_WRITE_DEFAULTS = {".dat": "tecplot", ".g": "plot3d"}
 
 
 def _write_format_for_path(

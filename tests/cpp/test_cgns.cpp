@@ -1212,6 +1212,104 @@ TEST(CgnsMll, ZonesAreReadInNameOrderWhateverTheirCreationOrder) {
     std::remove(path.c_str());
 }
 
+// One NFACE_n section holding a tetrahedron, a wedge and a tetrahedron, as polyhedra, with
+// a boundary triangle after it: a block per node count, and each cell keeps its own value.
+// The triangle is no cell of the zone, so the array has three rows (SIDS).
+TEST(CgnsMll, CellCenterValuesFollowRegroupedPolyhedra) {
+    const std::string path = mt::temp_path(".cgns");
+    int fn = 0, B = 0, Z = 0, S = 0, sol = 0, field = 0, c = 0;
+    ASSERT_EQ(cg_open(path.c_str(), CG_MODE_WRITE, &fn), CG_OK) << cg_get_error();
+    ASSERT_EQ(cg_base_write(fn, "Base", 3, 3, &B), CG_OK);
+    // The wedge 1 2 3 | 4 5 6, a tetrahedron below it (apex 7) and one above (apex 8).
+    cgsize_t zsize[3] = {8, 3, 0};
+    ASSERT_EQ(cg_zone_write(fn, B, "Zone", zsize, CGNS_ENUMV(Unstructured), &Z), CG_OK);
+    const double x[8] = {0, 1, 0, 0, 1, 0, 0, 0};
+    const double y[8] = {0, 0, 1, 0, 0, 1, 0, 0};
+    const double z[8] = {0, 0, 0, 1, 1, 1, -3, 3};
+    ASSERT_EQ(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateX", x, &c), CG_OK);
+    ASSERT_EQ(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateY", y, &c), CG_OK);
+    ASSERT_EQ(cg_coord_write(fn, B, Z, CGNS_ENUMV(RealDouble), "CoordinateZ", z, &c), CG_OK);
+    const cgsize_t faces[] = {1, 2, 3,           // 1: wedge bottom, normal up
+                              4, 5, 6,           // 2: wedge top, normal up
+                              1, 2, 5, 4,        // 3
+                              2, 3, 6, 5,        // 4
+                              3, 1, 4, 6,        // 5
+                              7, 2, 1, 7, 3, 2,  // 6, 7
+                              7, 1, 3, 4, 5, 8,  // 8, 9
+                              5, 6, 8, 6, 4, 8};
+    cgsize_t face_off[] = {0, 3, 6, 10, 14, 18, 21, 24, 27, 30, 33, 36};
+    ASSERT_EQ(
+        cg_poly_section_write(fn, B, Z, "Faces", CGNS_ENUMV(NGON_n), 1, 11, 0, faces, face_off, &S),
+        CG_OK)
+        << cg_get_error();
+    const cgsize_t cells[] = {1, 6, 7, 8, -1, 2, 3, 4, 5, -2, 9, 10, 11};
+    cgsize_t cell_off[] = {0, 4, 9, 13};
+    ASSERT_EQ(cg_poly_section_write(fn, B, Z, "Cells", CGNS_ENUMV(NFACE_n), 12, 14, 0, cells,
+                                    cell_off, &S),
+              CG_OK)
+        << cg_get_error();
+    const cgsize_t boundary[3] = {4, 5, 8};
+    ASSERT_EQ(cg_section_write(fn, B, Z, "Wall", CGNS_ENUMV(TRI_3), 15, 15, 0, boundary, &S),
+              CG_OK);
+    ASSERT_EQ(cg_sol_write(fn, B, Z, "Solution", CGNS_ENUMV(CellCenter), &sol), CG_OK);
+    const double values[3] = {10, 20, 30};
+    ASSERT_EQ(cg_field_write(fn, B, Z, sol, CGNS_ENUMV(RealDouble), "Label", values, &field), CG_OK)
+        << cg_get_error();
+    ASSERT_EQ(cg_close(fn), CG_OK);
+
+    for (const mt::Mesh& got :
+         {meshioplusplus::read_cgns_mll(path), meshioplusplus::read_cgns(path)}) {
+        ASSERT_EQ(got.NumCellBlocks(), 3u);
+        EXPECT_EQ(std::string(got.Cells(0).Type()), "polyhedron4");
+        EXPECT_EQ(std::string(got.Cells(1).Type()), "polyhedron6");
+        EXPECT_EQ(std::string(got.Cells(2).Type()), "triangle");
+        ASSERT_TRUE(got.HasCellData("Label"));
+        const auto value = [&](std::size_t Block, std::size_t Row) {
+            return meshioplusplus::detail::read_double(got.CellData("Label", Block), Row);
+        };
+        EXPECT_EQ(value(0, 0), 10.0);
+        EXPECT_EQ(value(0, 1), 30.0);
+        EXPECT_EQ(value(1, 0), 20.0);
+        EXPECT_TRUE(std::isnan(value(2, 0)));
+        EXPECT_NEAR(meshioplusplus::compute_stats(got).mUnsignedVolume, 0.5 + 0.5 + 1.0 / 3.0,
+                    1e-12);
+    }
+    std::remove(path.c_str());
+}
+
+// The face-based sections are written ahead of the fixed-size ones, and the CellCenter rows
+// follow the element numbers: both readers give each block its own values back.
+TEST(CgnsMll, CellDataOfAHexahedronBesideAPolyhedron) {
+    mt::Mesh m;
+    m.AssignPoints(mt::points_from({{0, 0, 0},
+                                    {1, 0, 0},
+                                    {1, 1, 0},
+                                    {0, 1, 0},
+                                    {0, 0, 1},
+                                    {1, 0, 1},
+                                    {1, 1, 1},
+                                    {0, 1, 1},
+                                    {0, 0, 5}}));
+    m.AddCellBlock("hexahedron", mt::conn_from({{0, 1, 2, 3, 4, 5, 6, 7}}));
+    m.AddPolyhedronBlock("polyhedron4", {{{{4, 6, 5}, {4, 5, 8}, {5, 6, 8}, {6, 4, 8}}}});
+    std::vector<meshioplusplus::NDArray> ids;
+    for (const double v : {1.0, 2.0}) {
+        ids.emplace_back(meshioplusplus::DType::Float64, std::vector<std::size_t>{1});
+        ids.back().As<double>()[0] = v;
+    }
+    m.AddCellData("id", std::move(ids));
+    const std::string path = mt::temp_path(".cgns");
+    meshioplusplus::write_cgns(path, m, -1);
+    for (const mt::Mesh& got :
+         {meshioplusplus::read_cgns_mll(path), meshioplusplus::read_cgns(path)}) {
+        ASSERT_EQ(got.NumCellBlocks(), 2u);
+        for (std::size_t b = 0; b < 2; ++b)
+            EXPECT_EQ(meshioplusplus::detail::read_double(got.CellData("id", b), 0),
+                      got.Cells(b).IsPolyhedron() ? 2.0 : 1.0);
+    }
+    std::remove(path.c_str());
+}
+
 #endif  // MESHIOPLUSPLUS_HAS_CGNSLIB
 
 // --------------------------------------------------------------------------
