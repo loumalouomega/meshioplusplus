@@ -1,6 +1,6 @@
 # Exodus II (`.e`, `.exo`, `.ex2`, `.g`)
 
-The [Exodus II](https://nschloe.github.io/meshio/exodus.pdf) format, stored in netCDF using its classic variable/dimension conventions.
+The [Exodus II](https://nschloe.github.io/meshio/exodus.pdf) format, stored in netCDF. Files are written as netCDF-4 (HDF5) in the layout SEACAS's tools and ParaView read, one scalar variable per component; every netCDF kind is read.
 
 | | |
 |---|---|
@@ -29,16 +29,16 @@ meshioplusplus.read_metadata("run.exo")["time_values"]  # e.g. [0.0, 0.5, 1.0]
 
 ## File structure
 
-Global attrs: `title`, `version=5.1f`, `api_version=5.1f`, `floating_point_word_size=8`. Dimensions: `num_nodes`, `num_dim`, `num_elem`, `num_el_blk`, `num_node_sets`, `len_string=33`, `len_line=81`, `four=4`, `time_step` (unlimited). Key variables:
+Global attrs: `title`, `version=5.1f`, `api_version=5.1f`, `floating_point_word_size=8`, `file_size=1` (the large model, which tells the Exodus library what the variables are called) and `meshio_exact_points=1` (see [Components](#components)). Dimensions: `num_nodes`, `num_dim`, `num_elem`, `num_el_blk`, `num_node_sets`, `len_string` (33, or more when a name needs it), `len_line=81`, `four=4`, `time_step` (unlimited). Key variables:
 
 - `time_whole(time_step)` — one step. The writer takes its value from `field_data["exodus:time"]` (v9.9.0) and both readers set that key to the time of the step they returned, so one frame of a transient solve keeps its label. Absent, it is `0.0`.
 - `coor_names(num_dim, len_string)` — single-character `"X"`, `"Y"`, `"Z"`.
-- `coord(num_dim, num_nodes)` — transposed relative to meshio++'s `(n, dim)` layout — or, alternatively, separate `coordx`/`coordy`/`coordz(num_nodes)` variables (both styles are accepted on read).
+- `coordx`/`coordy`/`coordz(num_nodes)` — the coordinates; `coord(num_dim, num_nodes)`, all of them in one variable, is read too.
 - `eb_prop1(num_el_blk)` — arbitrary distinct per-block ids (their exact values don't matter, only that they differ, per a ParaView requirement noted in the source).
 - `connect{k}(num_el_in_blk{k}, num_nod_per_el{k})` for `k = 1..num_el_blk`, with a text `elem_type` attribute; 1-based node indices. The attribute is trimmed of trailing NULs and spaces before the type lookup — see [Quirks](#quirks-limitations).
 - `attrib{k}(num_el_in_blk{k}, num_att_in_blk{k})` / `attrib_name{k}(num_att_in_blk{k}, len_string)` — per-element attributes, read and written as `cell_data` under the `exodus:attr:` prefix (see [Element attributes](#element-attributes)).
-- `name_nod_var`/`vals_nod_var{k}` — point-data names and values, sliced at the requested time step (see [Time steps](#time-steps)); the writer emits one step.
-- `name_elem_var`/`elem_var_tab`/`vals_elem_var{j}eb{k}` — ordinary (non-attribute) `cell_data`, one variable × block array each, read and written since v9.9.0 (see [Data mapping](#data-mapping)).
+- `name_nod_var`/`vals_nod_var{k}(time_step, num_nodes)` — the nodal variables' names and values, one scalar variable per component (see [Components](#components)), sliced at the requested time step (see [Time steps](#time-steps)); the writer emits one step.
+- `name_elem_var`/`elem_var_tab`/`vals_elem_var{j}eb{k}` — ordinary (non-attribute) `cell_data`, one array per scalar variable and block, read and written since v9.9.0 (see [Data mapping](#data-mapping)).
 - `vals_nod_var(time_step, num_nod_var, num_nodes)` — the nodal values in one variable, as files older than the large-model layout have them; read only.
 - `eb_names(num_el_blk, len_string)` — element-block names, read into `Cell` regions and, since v9.9.0, written back from them (see [Named regions](#named-regions)).
 - `ns_names`/`ns_prop1`/`node_ns{k}` — node sets, 1-based; read/written from `Point` regions.
@@ -75,7 +75,7 @@ The write-side reverse map picks one canonical Exodus name per meshio++ type (e.
 
 ## Data mapping
 
-- `point_data` — arbitrary names, with automatic recombination: names ending in `X`/`Y`/`Z` are checked for sibling `Y`/`Z` names and, if found, stacked into a 3-component vector; names ending `_R`/`_Z` are checked for a sibling and stacked into a 2-component vector.
+- `point_data` — arbitrary names, with automatic recombination: names ending in `X`/`Y`/`Z` are checked for sibling `Y`/`Z` names and, if found, stacked into a 3-component vector; names ending `_R`/`_Z` are checked for a sibling and stacked into a 2-component vector. An array of any shape is written, one variable per component (see [Components](#components)).
 - `cell_data` — arbitrary names, one array per cell block. A variable the file has only for some blocks (a zero of `elem_var_tab`) is NaN on the others, and `float64` there if it was an integer. Written as element variables since v9.9.0 (`vals_elem_var{j}eb{k}`); before that, dropped.
 - `cell_data["exodus:attr:<NAME>"]` — per-element attributes (see [Element attributes](#element-attributes)).
 - `regions` — element blocks, node sets and side sets (see [Named regions](#named-regions)). `point_sets` is a compat view over the `Point` regions.
@@ -153,9 +153,27 @@ Assemblies are also [regions](../regions.md#nested-groups), named by their `/` p
 
 A mesh without `exodus_assemblies` gets them from its cell regions, so that the groups of another format survive: a region made of several whole blocks, or of one and named by a `/` path or with regions below it, is written as an assembly. It is an assembly of assemblies where the regions right below it make it up and their last names are unique; otherwise it lists its blocks and has its whole path for a name, which reads back as the same region. A region that is one block under no plainer name stays that block's name, and one that cuts through a block has no counterpart in Exodus and is dropped, as before.
 
+## Components
+
+An Exodus variable is one number per node or element. An array with more is written as one variable per component: `<name>X`, `<name>Y`, `<name>Z` for three, `<name>_1`, `<name>_2`, ... for any other number, the array's trailing dimensions in C order. ParaView and SEACAS show the three as a vector.
+
+So that meshio++ reads back exactly the array it wrote, an integer attribute `meshio_shapes` on `name_nod_var` and `name_elem_var` lists `first variable, number of trailing dimensions, dimensions...` for each such array. It is used only while the variables still have the names above, so a file another tool edited reads as its scalars, joined by the `X`/`Y`/`Z` rule. The global attribute `meshio_exact_points` likewise has the points read back with their own number type and dimension. Files written before v24 kept several components in one variable with extra dimensions; they are still read, but SEACAS's tools find no variables in them.
+
 ## Nemesis families
 
-A decomposed run's files, `<base>.<N>.<p>` beside each other (`mesh.e.4.0` ... `mesh.e.4.3`, `p` zero-padded or not, `<base>` ending in `.e`, `.exo`, `.ex2`, `.g` or `.gen`), are read as one mesh by both engines: reading any member, or the missing base `mesh.e` whose members exist, reads every member and merges them by their number maps, `node_num_map` and `elem_num_map`, which are the global ids (`global:node_id`, `global:cell_id`; an absent map means the identity). Points come out in ascending global node id, each once; cells grouped by type and element block, in ascending global cell id; `cell_data["partition:part"]` names the member each cell came from; node sets, side sets and element blocks are unioned across the members; the info and QA records and the field data are the first member's. `piece=` reads one member alone (negative counts from the end). A missing member is a `ReadError` naming it, and the extension rule sends `mesh.e.4.0` to this reader in every binding and both CLIs. Checked against families meshio++ cut from a serial mesh (each read back equal to it); not yet against a family SEACAS `decomp` wrote. Nemesis' own metadata (`elem_mapi`, communication maps) is not read, and a family is not written.
+A decomposed run's files, `<base>.<N>.<p>` beside each other (`mesh.e.4.0` ... `mesh.e.4.3`, `p` zero-padded or not, `<base>` ending in `.e`, `.exo`, `.ex2`, `.g` or `.gen`), are read as one mesh by both engines: reading any member, or the missing base `mesh.e` whose members exist, reads every member and merges them by their number maps, `node_num_map` and `elem_num_map`, which are the global ids (`global:node_id`, `global:cell_id`; an absent map means the identity). Points come out in ascending global node id, each once; cells grouped by type and element block, in ascending global cell id; `cell_data["partition:part"]` names the member each cell came from; node sets, side sets and element blocks are unioned across the members; the info and QA records and the field data are the first member's. `piece=` reads one member alone (negative counts from the end). A missing member is a `ReadError` naming it, and the extension rule sends `mesh.e.4.0` to this reader in every binding and both CLIs. Nemesis' own metadata (`elem_mapi`, the communication maps) is not needed for that and not read.
+
+Writing to a member's name a mesh whose integer `cell_data["partition:part"]` says which piece each cell is in writes the whole family:
+
+```python
+mesh = meshioplusplus.read("mesh.e")
+mesh.cell_data["partition:part"] = parts  # one integer array per block, 0 to 3
+meshioplusplus.write("mesh.e.4.0", mesh)  # mesh.e.4.0 ... mesh.e.4.3
+```
+
+The name says how many pieces there are; a part outside them, or a piece without a cell, is a `WriteError` before anything is written. The piece number is as wide as the count (`mesh.e.16.07`), as SEACAS's tools want it. Without `partition:part` that name is written as the one file it is. Each member has every element block, node set and side set, empty or not, the number maps (from `global:node_id` and `global:cell_id` when the mesh has them, `1..n` otherwise) and what Nemesis adds: the whole mesh's counts, the internal and border nodes and elements, and per neighbouring piece the shared nodes (`n_comm_*`) and the shared sides (`e_comm_*`), in the same order in both pieces. Points no cell uses belong to no piece and are left out with a warning; variables of node and side sets are not split and are dropped.
+
+Checked both ways against SEACAS (`trilinos` 15.1.1 from conda-forge): a family its `decomp` wrote reads equal to the serial file (one is committed in `tests/python/meshes/nemesis/`), and the family meshio++ writes, joined by its `epu`, is the serial file to `exodiff`.
 
 ## Quirks & limitations
 
@@ -163,8 +181,8 @@ A decomposed run's files, `<base>.<N>.<p>` beside each other (`mesh.e.4.0` ... `
 - The point-data name recombination (`categorize()`) has a **deliberately preserved quirk**: the check for a paired variable uses Python truthiness on the found array index, so an index of exactly `0` is treated the same as "not found". This is a latent edge case in the reference implementation that the C++ port reproduces on purpose, rather than silently fixing — changing it would make the two implementations disagree on some inputs.
 - `qa_records`/`info_records` are **provenance strings**, and `NDArray` has no string dtype, so they cannot ride on the mesh. They travel in an `ExodusInfo` side-channel struct (the `MedInfo`/`OpenFoamInfo` pattern: `mInfoRecords` and `mQaRecords`) that the pybind binding attaches as `mesh.info` and `mesh.qa_records`, and takes back from them on write (`write_exodus(path, mesh, info)`). The flat bindings keep them, and the assemblies, in the handle `mio_read_with_info` returns: C `mio_exodus_info_*`, Fortran `info%exodus_*`, Julia `exodus_info`, R `mio_exodus_info`, Octave `mio.exodus_info`, Rust `FormatInfo::exodus`, and WASM `{info: true}` (`infoRecords`, `qaRecords`, `assemblies`).
 - Before v8.6.0 the C++ reader **threw** on `qa_records`, `info_records`, `ns_names` and `node_ns*`, routing the whole file to Python. Since every file SEACAS, Cubit or Sierra writes carries `qa_records`, that made Exodus entirely unreadable from **WASM**, which has no Python fallback to defer to. Fixed; see [Time steps](#time-steps) and [Named regions](#named-regions) for what those variables now produce.
-- **Ordinary `cell_data` round-trips since v9.9.0** as element variables (`name_elem_var`, an all-ones `elem_var_tab` truth table, and one `vals_elem_var{j}eb{k}` per variable × block). Before that neither writer emitted any of it, so every `cell_data` array except the `exodus:attr:`-prefixed ones was silently dropped while `point_data` round-tripped. The prefix stays explicit for the same reason it always was: an attribute is a *different* Exodus concept (constant in time, one column per element), so "write every cell_data as an attribute" was never the right rule. Trailing dimensions become extra netCDF dimensions exactly as the nodal path already does, so a vector cell field survives — standard Exodus element variables are scalar per element, making a k>1 array a meshio++ extension of the same kind the nodal path already is.
-- **Fixed in v9.9.0: a heap buffer overflow in the C++ reader.** Assembling a `cell_data` array allocated a scalar `{total}` buffer and then `memcpy`'d each block's full `Nbytes()` into it, so a multi-component element variable wrote `n*k` bytes into `n` bytes of space. Pre-existing, but unreachable until this release's writer started emitting element variables, and not reachable from any real SEACAS file — none carries a multi-component element variable, which is exactly why a format's own writer is not a sufficient test oracle for its reader.
+- **Ordinary `cell_data` round-trips since v9.9.0** as element variables (`name_elem_var`, an all-ones `elem_var_tab` truth table, and one `vals_elem_var{j}eb{k}` per variable × block). Before that neither writer emitted any of it, so every `cell_data` array except the `exodus:attr:`-prefixed ones was silently dropped while `point_data` round-tripped. The prefix stays explicit for the same reason it always was: an attribute is a *different* Exodus concept (constant in time, one column per element), so "write every cell_data as an attribute" was never the right rule. A field that does not have one shape on every block is skipped with a warning.
+- **Fixed in v9.9.0: a heap buffer overflow in the C++ reader.** Assembling a `cell_data` array allocated a scalar `{total}` buffer and then `memcpy`'d each block's full `Nbytes()` into it, so a multi-component element variable wrote `n*k` bytes into `n` bytes of space. Pre-existing, but unreachable until this release's writer started emitting element variables, and not reachable from any real SEACAS file: none carries a multi-component element variable, and since v24 meshio++ writes none either.
 - **One step per ordinary write.** A `Mesh` is one state; use [the stateful writer](#stateful-series-writing) for multiple steps in one file.
 - A file with `num_dim = 2` (`coordx`/`coordy`, no `coordz`) reads back with **3-component** points whose `z` column is zero, on both paths. That is upstream meshio's behaviour and is kept.
 

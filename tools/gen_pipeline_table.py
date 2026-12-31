@@ -134,8 +134,7 @@ def cpp_table(spec):
         "#include <utility>",
         "#include <vector>",
         "",
-        "namespace meshioplusplus {",
-        "namespace detail {",
+        "namespace meshioplusplus::detail {",
         "",
         "struct PipeOpSpec {",
         "    const char* mName;",
@@ -182,8 +181,7 @@ def cpp_table(spec):
         "    return table;",
         "}",
         "",
-        "}  // namespace detail",
-        "}  // namespace meshioplusplus",
+        "}  // namespace meshioplusplus::detail",
     ]
     return "\n".join(out) + "\n"
 

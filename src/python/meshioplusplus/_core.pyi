@@ -73,6 +73,7 @@ __all__: list[str] = [
     "avsucd_write",
     "bake_texture",
     "ball",
+    "bistride_hierarchy",
     "blend_steps",
     "boundary_layer",
     "box",
@@ -163,6 +164,9 @@ __all__: list[str] = [
     "e57_read",
     "e57_write",
     "edit_regions",
+    "egrid_read",
+    "egrid_time_values",
+    "egrid_write",
     "elmer_read",
     "elmer_write",
     "encode_cast",
@@ -234,6 +238,8 @@ __all__: list[str] = [
     "gmsh_read",
     "gradient",
     "graph_partitioner_names",
+    "grdecl_read",
+    "grdecl_write",
     "grid",
     "h5m_read",
     "h5m_write",
@@ -336,6 +342,7 @@ __all__: list[str] = [
     "mphbin_write",
     "mphtxt_read",
     "mphtxt_write",
+    "multiscale_graph",
     "nastran_h5_read",
     "nastran_h5_write",
     "nastran_op2_read",
@@ -1244,6 +1251,11 @@ def ball(
     max_cells: typing.SupportsInt | typing.SupportsIndex = 20000000,
     complete: bool = False,
 ) -> typing.Any: ...
+def bistride_hierarchy(
+    edge_index: numpy.ndarray,
+    positions: numpy.ndarray,
+    num_levels: typing.SupportsInt | typing.SupportsIndex,
+) -> tuple[list, list]: ...
 def blend_steps(
     a: typing.Any,
     b: typing.Any,
@@ -1927,6 +1939,28 @@ def e57_read(
 ) -> typing.Any: ...
 def e57_write(arg0: str, arg1: typing.Any) -> None: ...
 def edit_regions(mesh: typing.Any, edits: list) -> typing.Any: ...
+def egrid_read(
+    path: str,
+    pinch_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    drop_inactive: bool = False,
+    mapaxes: bool = False,
+    siblings: bool = True,
+    points_only: bool = False,
+    arrays: typing.Any = None,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+) -> typing.Any: ...
+def egrid_time_values(path: str) -> list[float]: ...
+def egrid_write(
+    path: str,
+    mesh: typing.Any,
+    dims: (
+        typing.Annotated[
+            collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex],
+            "FixedSize(3)",
+        ]
+        | None
+    ) = None,
+) -> None: ...
 def elmer_read(
     path: str,
     points_only: bool = False,
@@ -2384,6 +2418,27 @@ def gradient(
     overwrite: bool = False,
 ) -> dict: ...
 def graph_partitioner_names() -> list[str]: ...
+def grdecl_read(
+    path: str,
+    pinch_tolerance: typing.SupportsFloat | typing.SupportsIndex = 0.0,
+    drop_inactive: bool = False,
+    mapaxes: bool = False,
+    siblings: bool = True,
+    points_only: bool = False,
+    arrays: typing.Any = None,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+) -> typing.Any: ...
+def grdecl_write(
+    path: str,
+    mesh: typing.Any,
+    dims: (
+        typing.Annotated[
+            collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex],
+            "FixedSize(3)",
+        ]
+        | None
+    ) = None,
+) -> None: ...
 def grid(
     dims: typing.Annotated[
         collections.abc.Sequence[typing.SupportsInt | typing.SupportsIndex],
@@ -2914,6 +2969,15 @@ def mphbin_read(arg0: str) -> typing.Any: ...
 def mphbin_write(arg0: str, arg1: typing.Any) -> None: ...
 def mphtxt_read(arg0: str) -> typing.Any: ...
 def mphtxt_write(arg0: str, arg1: typing.Any) -> None: ...
+def multiscale_graph(
+    mesh: typing.Any,
+    num_levels: typing.SupportsInt | typing.SupportsIndex,
+    coarsening: str,
+    kind: str,
+    ratio: typing.SupportsFloat | typing.SupportsIndex,
+    edge_features: bool,
+    world_radius: typing.SupportsFloat | typing.SupportsIndex,
+) -> tuple[list, typing.Any, typing.Any]: ...
 def nastran_h5_read(
     path: str,
     points_only: bool = False,

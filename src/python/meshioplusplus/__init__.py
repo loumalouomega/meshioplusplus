@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         dolfin,
         dxf,
         e57,
+        egrid,
         elmer,
         ensight,
         exodus,
@@ -51,6 +52,7 @@ if TYPE_CHECKING:
         gifti,
         gltf,
         gmsh,
+        grdecl,
         h5m,
         hmf,
         iges,
@@ -285,6 +287,12 @@ if TYPE_CHECKING:
     from ._modal_decomposition import sequence_dmd, sequence_pod
     from ._morph import morph
     from ._mortar_interface import mortar_interface
+    from ._multiscale import (
+        MultiscaleGraph,
+        MultiscaleLevel,
+        multiscale_graph,
+        to_multiscale_pyg,
+    )
     from ._normals import compute_normals
     from ._octree import octree
     from ._octree_mesh import octree_mesh
@@ -729,6 +737,10 @@ _LAZY_ATTRS = {
     "progress_context": "_progress",
     "BistrideHierarchy": "_proximity",
     "bistride_hierarchy": "_proximity",
+    "MultiscaleGraph": "_multiscale",
+    "MultiscaleLevel": "_multiscale",
+    "multiscale_graph": "_multiscale",
+    "to_multiscale_pyg": "_multiscale",
     "edge_vectors": "_proximity",
     "proximity_graph": "_proximity",
     "attach_quality": "_quality",
@@ -844,6 +856,7 @@ __all__ = [
     "dolfin",
     "dxf",
     "e57",
+    "egrid",
     "elmer",
     "ensight",
     "exodus",
@@ -858,6 +871,7 @@ __all__ = [
     "gid",
     "gifti",
     "gltf",
+    "grdecl",
     "gmsh",
     "h5m",
     "las",
@@ -1284,6 +1298,10 @@ __all__ = [
     "geometry_descriptors",
     "BistrideHierarchy",
     "bistride_hierarchy",
+    "MultiscaleGraph",
+    "MultiscaleLevel",
+    "multiscale_graph",
+    "to_multiscale_pyg",
     "edge_vectors",
     "proximity_graph",
     "DatasetManifest",

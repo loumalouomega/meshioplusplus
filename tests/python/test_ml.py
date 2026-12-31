@@ -409,6 +409,44 @@ def test_hdf5_dataset_layout(tmp_path):
         assert handle["case_1"].attrs["num_rows"] == 4
 
 
+@pytest.mark.parametrize("layout", ["zarr", "hdf5"])
+def test_datasets_with_the_graph_hierarchy(tmp_path, layout):
+    module = pytest.importorskip("zarr" if layout == "zarr" else "h5py")
+    mesh = meshioplusplus.grid((3, 3, 3))
+    meshioplusplus.write(tmp_path / "box.vtu", mesh)
+    out = tmp_path / "dataset"
+    options = {"num_levels": 1, "world_radius": 1.5}
+    meshioplusplus.write_dataset(
+        [tmp_path / "box.vtu"], out, format=layout, multiscale=options
+    )
+
+    graph = meshioplusplus.multiscale_graph(mesh, **options)
+    root = (
+        module.open_group(str(out), mode="r")
+        if layout == "zarr"
+        else module.File(out, "r")
+    )
+    group = root["box"]["multiscale"]
+    assert json.loads(group.attrs["schema"]) == graph.schema
+    assert np.array_equal(group["world_edge_index"][...], graph.world_edge_index)
+    for i, level in enumerate(graph.levels):
+        stored = group[f"level_{i}"]
+        assert np.array_equal(stored["points"][...], level.points)
+        assert np.array_equal(stored["edge_index"][...], level.edge_index)
+        assert np.array_equal(stored["edge_features"][...], level.edge_features)
+    assert np.array_equal(
+        group["level_0"]["weights"][...], graph.levels[0].prolongation[2]
+    )
+    assert "ids" not in group["level_1"]
+    if layout == "hdf5":
+        root.close()
+
+
+def test_a_table_holds_no_graph(tmp_path):
+    with pytest.raises(ValueError, match="no place for a graph"):
+        meshioplusplus.write_dataset([], tmp_path / "out", multiscale={})
+
+
 def test_group_layout_drops_non_numeric_with_warning(tmp_path, monkeypatch):
     h5py = pytest.importorskip("h5py")
     recorded = []

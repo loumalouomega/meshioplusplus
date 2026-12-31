@@ -1324,6 +1324,14 @@ SPEC: dict[str, dict] = {
         "error": "no cell type round-trips",
         "note": "PLOT3D holds lattice blocks (`plot3d:dims`); the canonical mesh is not one, so the writer refuses it by name.",
     },
+    "grdecl": {
+        "error": "no cell type round-trips",
+        "note": "A corner-point grid is `nx * ny * nz` hexahedra on straight pillars; the canonical mesh is not one, so the writer refuses it by name.",
+    },
+    "egrid": {
+        "error": "no cell type round-trips",
+        "note": "A corner-point grid is `nx * ny * nz` hexahedra on straight pillars; the canonical mesh is not one, so the writer refuses it by name.",
+    },
     "amrex": {
         "error": "no cell type round-trips",
         "note": "An AMReX plotfile holds levels of lattices of hexahedra or quads; the canonical mesh is not one, so the writer refuses it by name.",

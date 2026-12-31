@@ -816,8 +816,8 @@ std::vector<std::string> completion_options(const std::string& rCmd,
     meshioplusplus::cli::set_cli_describe(true);
     try {
         cli_run_verb(rCmd, rArgs);
-    } catch (const meshioplusplus::cli::cli_describe_request& r) {
-        for (const cli_opt_spec& spec : r.specs) {
+    } catch (const meshioplusplus::cli::CliDescribeRequest& r) {
+        for (const CliOptSpec& spec : r.specs) {
             out.push_back("--" + spec.canonical);
             for (const std::string& alias : spec.aliases)
                 out.push_back(alias);

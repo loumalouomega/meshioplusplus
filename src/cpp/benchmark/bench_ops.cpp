@@ -40,7 +40,9 @@
  * values without their width, to compare mesh backends (`mesh_digest.hpp`).
  *
  * Usage: `meshioplusplus_bench_ops [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash]
- * [--canonical] [--instructions] [--list]`.
+ * [--canonical] [--dump DIR] [--instructions] [--list]`. `--dump` (with `--hash
+ * --canonical`) writes what each row hashes to `DIR/<op>_<cells>.bin`, which
+ * `tools/compare_digests.py` compares between platforms.
  *
  * `--instructions` replaces the timed runs by one run between Cachegrind's
  * start and stop requests, after the untimed warmup that builds the row's
@@ -112,6 +114,7 @@
 #include "meshioplusplus/operations/crop.hpp"
 #include "meshioplusplus/operations/extrude.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
+#include "meshioplusplus/operations/multiscale_graph.hpp"
 #include "meshioplusplus/operations/neighbors.hpp"
 #include "meshioplusplus/operations/tet_poly.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
@@ -772,6 +775,7 @@ int main(int argc, char** argv) {
     int runs = 3;
     bool hash = false;
     bool canonical = false;
+    std::string dump;
     bool instructions = false;
     bool allocs = false;
     bool list = false;
@@ -793,6 +797,8 @@ int main(int argc, char** argv) {
             hash = true;
         } else if (a == "--canonical") {
             canonical = true;
+        } else if (a == "--dump" && i + 1 < argc) {
+            dump = argv[++i];
         } else if (a == "--instructions") {
             instructions = true;
         } else if (a == "--allocs") {
@@ -803,7 +809,7 @@ int main(int argc, char** argv) {
             std::fprintf(
                 stderr,
                 "usage: %s [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash] [--canonical] "
-                "[--instructions] [--allocs] [--list]\n",
+                "[--dump DIR] [--instructions] [--allocs] [--list]\n",
                 argv[0]);
             return 2;
         }
@@ -934,7 +940,18 @@ int main(int argc, char** argv) {
             if (!wanted(pOp))
                 return;
             MeshDigest digest(canonical);
+            std::FILE* p_dump = nullptr;
+            if (hash && !dump.empty()) {
+                const std::string path =
+                    dump + "/" + pOp + "_" + std::to_string(ncells) + ".bin";
+                p_dump = std::fopen(path.c_str(), "wb");
+                if (p_dump == nullptr)
+                    std::fprintf(stderr, "cannot write %s\n", path.c_str());
+            }
+            digest.DumpTo(p_dump);
             rFn(hash ? &digest : nullptr);  // warmup, hashed with --hash
+            if (p_dump != nullptr)
+                std::fclose(p_dump);
             char dig[24] = "";
             if (hash)
                 std::snprintf(dig, sizeof dig, "%016llx",
@@ -2736,6 +2753,21 @@ int main(int argc, char** argv) {
                 pD->U64(static_cast<std::uint64_t>(r.mPoissonIterations));
             }
         });
+        for (const auto coarsening :
+             {mio::MultiscaleCoarsening::Bistride, mio::MultiscaleCoarsening::Decimate}) {
+            const bool bistride = coarsening == mio::MultiscaleCoarsening::Bistride;
+            row(bistride ? "multiscale_graph" : "multiscale_graph_decimate", [&](MeshDigest* pD) {
+                mio::MultiscaleGraphOptions o;
+                o.mCoarsening = coarsening;
+                auto g = mio::multiscale_graph(bistride ? volume : surface, o);
+                if (!pD)
+                    return;
+                for (const auto& level : g.mLevels)
+                    for (const NDArray* p_array : {&level.mEdgeIndex, &level.mEdgeFeatures,
+                                                   &level.mIndptr, &level.mIndices, &level.mWeights})
+                        pD->Array(*p_array);
+            });
+        }
         row("streamlines", [&](MeshDigest* pD) {
             mio::StreamlinesOptions o;
             o.mArray = "velocity";

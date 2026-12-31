@@ -986,7 +986,8 @@ D3Cells d3_cells(const D3Header& rH, const D3Geometry& rG) {
             v.push_back(d3_zero_based(rG.mSolid27[i + k]));
     }
     const auto solid = [&](std::size_t E, const std::int64_t* pRow) {
-        std::array<std::int64_t, 8> nodes{};
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
+        std::array<std::int64_t, 8> nodes;
         for (std::size_t k = 0; k < 8; ++k)
             nodes[k] = d3_zero_based(pRow[k]);
         const auto e = static_cast<std::int64_t>(E);
@@ -1012,7 +1013,8 @@ D3Cells d3_cells(const D3Header& rH, const D3Geometry& rG) {
         return std::make_pair(std::string(c.mType), c.mNodes);
     };
     const auto tshell = [&](std::size_t /*E*/, const std::int64_t* pRow) {
-        std::array<std::int64_t, 8> nodes{};
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
+        std::array<std::int64_t, 8> nodes;
         for (std::size_t k = 0; k < 8; ++k)
             nodes[k] = d3_zero_based(pRow[k]);
         const detail::CollapsedBrick c = detail::collapse_brick(nodes);
@@ -2640,7 +2642,7 @@ public:
                         mesh.FieldData(key).Size() == rModel.mNrigid * width)
                         mRigid[name] = width;
                 }
-            for (const char* name : KElementNames()) {
+            for (const char* name : ElementNames()) {
                 bool present = false;
                 const auto arrays = d3w_cell_array(mesh, name, present);
                 if (!present)
@@ -2737,7 +2739,7 @@ public:
             add(mBagCols, d3w_airbag_title(name.substr(14)), name, 0);
     }
 
-    static const std::vector<const char*>& KElementNames() {
+    static const std::vector<const char*>& ElementNames() {
         static const std::vector<const char*> v = {"stress",
                                                    "effective_plastic_strain",
                                                    "plastic_strain_tensor",

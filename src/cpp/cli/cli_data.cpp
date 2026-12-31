@@ -125,7 +125,7 @@ std::pair<std::string, std::string> data_split_assignment(const std::string& rVa
 }
 
 /// The IO options every data verb shares.
-std::vector<cli_opt_spec> data_io_specs(bool with_output) {
+std::vector<CliOptSpec> data_io_specs(bool with_output) {
     return with_output ? io_flag_specs() : input_flag_specs();
 }
 

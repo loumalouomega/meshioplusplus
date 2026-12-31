@@ -220,3 +220,64 @@ jobs:
           MESH_BACKENDS: "MESHIO NATIVE KRATOS"
           CMAKE_BUILD_PARALLEL_LEVEL: "2"
         run: tools/bench_ops.sh /tmp/mesh_backends_S.csv "SEQ" "1" -- --hash --tier S --runs 1
+
+  # --------------------------------------------------------------------------
+  # Tier S digests on x86-64 and aarch64 (roadmap 3.27; doc/benchmarks.md,
+  # "Across architectures"): every row must be bit-identical but those of
+  # benchmark/arch_rows.txt, which reach hypot, cbrt or a complex division.
+  # --------------------------------------------------------------------------
+  architecture-digests:
+    name: Tier S digests on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zlib1g-dev
+      - name: Build the operation benchmark
+        run: |
+          cmake --preset bench -B build/bench-arch -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
+          cmake --build build/bench-arch --target meshioplusplus_bench_ops --parallel 4
+      - name: Hash every tier S row
+        run: |
+          mkdir -p "digests/${ARCH}"
+          build/bench-arch/meshioplusplus_bench_ops --tier S --runs 1 \
+            --hash --canonical --dump "digests/${ARCH}" > "digests/${ARCH}.csv"
+        env:
+          ARCH: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ matrix.arch }}
+          path: digests/
+          retention-days: 7
+
+  architecture-parity:
+    name: Digest parity (x86_64, aarch64)
+    needs: [architecture-digests]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digests-*
+          path: digests
+          merge-multiple: true
+      - name: Compare
+        run: >-
+          python3 tools/compare_digests.py digests/x86_64.csv digests/aarch64.csv
+          --dumps digests/x86_64 digests/aarch64 --allow benchmark/arch_rows.txt

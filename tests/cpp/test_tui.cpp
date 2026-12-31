@@ -713,12 +713,12 @@ TEST(CutawayFlag, ParsesAxisAndSixNumberForms) {
 }
 
 TEST(CutawayFlag, TheFlagReachesTheOptions) {
-    const cli_parsed p = cli_parse({"--cutaway", "+x:0.5", "--cutaway=-y:1", "--cutaway-tint=#ff0000"},
-                                   render_flag_specs());
+    const CliParsed p = cli_parse(
+        {"--cutaway", "+x:0.5", "--cutaway=-y:1", "--cutaway-tint=#ff0000"}, render_flag_specs());
     const RenderOptions o = cli_render_options(p);
     ASSERT_EQ(o.mCutaways.size(), 2u);
     EXPECT_EQ(o.mCutawayTint, (RenderColor{255, 0, 0, 255}));
-    const cli_parsed lonely = cli_parse({"--cutaway-tint=#ff0000"}, render_flag_specs());
+    const CliParsed lonely = cli_parse({"--cutaway-tint=#ff0000"}, render_flag_specs());
     EXPECT_THROW(cli_render_options(lonely), std::runtime_error);
 }
 

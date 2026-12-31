@@ -376,6 +376,36 @@ TEST(Exodus, MultiComponentCellDataRoundTrips) {
         EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(got, i), static_cast<double>(i));
 }
 
+TEST(Exodus, ArraysOfAnyShapeComeBackAsTheyWere) {
+    // Exodus has scalar variables only: one per component, joined again on reading.
+    const std::string p = mt::temp_path(".e");
+    meshioplusplus::Mesh m;
+    m.AssignPoints(mt::points_from({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}));
+    m.AddCellBlock("triangle", mt::conn_from({{0, 1, 2}, {0, 2, 3}}));
+    meshioplusplus::NDArray velocity(meshioplusplus::DType::Int32, {4, 3});
+    for (std::size_t i = 0; i < 12; ++i)
+        velocity.As<std::int32_t>()[i] = static_cast<std::int32_t>(i);
+    m.AddPointData("U", std::move(velocity));
+    meshioplusplus::NDArray tensor(meshioplusplus::DType::Float32, {2, 2, 2});
+    for (std::size_t i = 0; i < 8; ++i)
+        tensor.As<float>()[i] = static_cast<float>(i);
+    m.AddCellData("F", {std::move(tensor)});
+    meshioplusplus::write_exodus(p, m);
+    const meshioplusplus::Mesh back = meshioplusplus::read_exodus(p);
+    std::filesystem::remove(p);
+
+    const meshioplusplus::NDArray& u = back.PointData("U");
+    ASSERT_EQ(u.Dtype(), meshioplusplus::DType::Int32);
+    ASSERT_EQ(u.Shape(), (std::vector<std::size_t>{4, 3}));
+    for (std::size_t i = 0; i < 12; ++i)
+        EXPECT_EQ(u.As<std::int32_t>()[i], static_cast<std::int32_t>(i));
+    const meshioplusplus::NDArray& f = back.CellData("F", 0);
+    ASSERT_EQ(f.Dtype(), meshioplusplus::DType::Float32);
+    ASSERT_EQ(f.Shape(), (std::vector<std::size_t>{2, 2, 2}));
+    for (std::size_t i = 0; i < 8; ++i)
+        EXPECT_EQ(f.As<float>()[i], static_cast<float>(i));
+}
+
 TEST(Exodus, BlockNamesRoundTripThroughCellRegions) {
     // The writer emitted no `eb_names`, so a block name became the reader's
     // synthetic "Block N" on the way back. It is now recovered from the Cell

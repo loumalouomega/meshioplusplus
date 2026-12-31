@@ -93,7 +93,7 @@ def write(
             )
         return _py_write_buffer(filename, mesh, **kwargs)
     try:
-        # By keyword: the names match the py::arg list in bindings/python/_core.cpp.
+        # By keyword: the names match the py::arg list in the _core bindings.
         _core.gltf_write(
             str(filename),
             mesh,

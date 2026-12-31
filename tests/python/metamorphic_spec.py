@@ -622,6 +622,7 @@ UNITS = {
     "delaunay_2d": {"longest_edge": 1},
     "triangulate_polygon_2d": {"0": 1},
     "edge_vectors": {"": [(3, ("v", 1)), (1, 1)]},
+    "multiscale_graph": {"features": [(3, ("v", 1)), (1, 1)], "positions": "p"},
     "iga_evaluate": {"derivatives": ("v", 1), "hessians": ("v", 1)},
     "iga_closest_point": {"distances": 1},
     "iga_refine": {"control_points": "p"},
@@ -1530,6 +1531,17 @@ RELATIONS = {
     ),
     "bistride_hierarchy": Rel(
         lambda m, T: mio.bistride_hierarchy(mio.edge_index(m), m.points)
+    ),
+    "multiscale_graph": Rel(
+        lambda m, T: [
+            {
+                "edges": level.edge_index,
+                "positions": level.points,
+                "features": level.edge_features,
+                "weights": level.prolongation and level.prolongation[2],
+            }
+            for level in mio.multiscale_graph(m, num_levels=2).levels
+        ]
     ),
     "partition_labels": Rel(
         lambda m, T: mio.partition_labels(m, 3), motions=AXES, why="see partition"

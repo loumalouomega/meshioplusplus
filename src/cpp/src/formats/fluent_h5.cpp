@@ -656,7 +656,8 @@ constexpr int kFlh5Gzip = 4;
 void flh5_put(hid_t Loc, const std::string& rName, const NDArray& rValues) {
     h5::write_dataset(Loc, rName, rValues, rValues.Size() == 0 ? -1 : kFlh5Gzip);
     const h5::Hid set = h5::open_dataset(Loc, rName);
-    flh5_check(set, rName);
+    if (!set.Valid())
+        throw WriteError("Fluent HDF5: could not write " + rName);
     flh5_put_attr(set, "chunkDim", static_cast<std::int64_t>(rValues.Shape()[0]), H5T_STD_U64LE);
 }
 

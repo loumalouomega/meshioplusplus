@@ -455,16 +455,13 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: >-
-          cmake -S . -B build -G Ninja
+          cmake --preset tests-seq -B build
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           "-DCMAKE_CXX_FLAGS=${{ matrix.flags }}"
           "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }}"
           "-DCMAKE_SHARED_LINKER_FLAGS=${{ matrix.flags }}"
           -DMESHIOPLUSPLUS_HARDENED_STL=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
           -DMESHIOPLUSPLUS_WITH_HDF5=OFF
           -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
           -DMESHIOPLUSPLUS_WITH_BZIP2=ON
@@ -530,15 +527,7 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
-          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
+          cmake --preset tests-minimal -B build
       # Compiling is the question; the tests need LFS fixtures and add nothing
       # to it, so the leg stops at the build.
       - name: Build
@@ -584,13 +573,9 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
+          cmake --preset tests-seq -B build
           -DMESHIOPLUSPLUS_WARNINGS=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
           -DMESHIOPLUSPLUS_WITH_HDF5=OFF
           -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
       - name: Build, keeping the compiler's output
@@ -916,11 +901,9 @@ jobs:
       # install does not disturb (or get disturbed by) it.
       - name: Configure
         run: >-
-          cmake -S . -B build -G Ninja
+          cmake --preset install-cpp -B build
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_INSTALL_CPP=ON
           "-DMESHIOPLUSPLUS_INSTALL_CPP_BACKENDS=${{ matrix.backends }}"
           -DMESHIOPLUSPLUS_BUILD_CLI=${{ matrix.cli }}
           -DBUILD_SHARED_LIBS=${{ matrix.shared }}
@@ -1296,12 +1279,7 @@ jobs:
       # cpp-tests matrix covers the netCDF formats.
       - name: Configure C++ tests with KaHIP
         run: >-
-          cmake -S . -B build-kahip -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_KAHIP=ON
+          cmake --preset kahip -B build-kahip
           -DKAHIP_ROOT=$HOME/kahip-install
       - name: Build
         run: cmake --build build-kahip
@@ -1377,18 +1355,8 @@ jobs:
         run: sh build/build-manifold.sh "$HOME/manifold-install" --jobs "$(nproc)"
       - name: Configure C++ tests with every provider
         run: >-
-          cmake -S . -B build-providers -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_METIS=ON
-          -DMESHIOPLUSPLUS_WITH_SCOTCH=ON
-          -DMESHIOPLUSPLUS_WITH_PROJ=ON
-          -DMESHIOPLUSPLUS_WITH_MANIFOLD=ON
+          cmake --preset providers -B build-providers
           -DMANIFOLD_ROOT=$HOME/manifold-install
-          -DMESHIOPLUSPLUS_WITH_DRACO=ON
-          -DMESHIOPLUSPLUS_WITH_MESHOPT=ON
       - name: Build
         run: cmake --build build-providers
       - name: Run the provider suites
@@ -1466,13 +1434,7 @@ jobs:
         run: build/build-cutcells.sh "$HOME/cutcells-install" --work /tmp/cutcells-work
       - name: Configure C++ tests with CutCells
         run: >-
-          cmake -S . -B build-cutcells -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
-          -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON
+          cmake --preset cutcells -B build-cutcells
           -DCUTCELLS_ROOT=$HOME/cutcells-install
       - name: Build
         run: cmake --build build-cutcells
@@ -1582,13 +1544,7 @@ jobs:
         run: echo "MESHIOPLUSPLUS_FTETWILD=$HOME/ftetwild-bin/FloatTetwild_bin" >> "$GITHUB_ENV"
       - name: Configure C++ tests with Netgen
         run: >-
-          cmake -S . -B build-netgen -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
-          -DMESHIOPLUSPLUS_WITH_NETGEN=ON
+          cmake --preset netgen -B build-netgen
       - name: Build
         run: cmake --build build-netgen
       - name: Run the tetrahedralize suite (Netgen, tetgen, gmsh and ftetwild live)
@@ -1667,14 +1623,7 @@ jobs:
           cmake --install /tmp/cgns-build
       - name: Configure C++ tests with cgnslib
         run: |
-          cmake -S . -B build-cgns -G Ninja \
-            -DMESHIOPLUSPLUS_BUILD_TESTS=ON \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_WITH_HDF5=ON \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
-            -DMESHIOPLUSPLUS_WITH_OCCT=OFF \
-            -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON \
+          cmake --preset cgnslib -B build-cgns \
             -DCGNS_ROOT="$HOME/cgns-install" \
             -DCMAKE_PREFIX_PATH="$HOME/cgns-install" | tee configure.log
           # A cgnslib the configure did not find compiles the CgnsMll suite
@@ -1743,14 +1692,7 @@ jobs:
         run: echo "LD_LIBRARY_PATH=$HOME/mmg-install/lib:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
       - name: Configure C++ tests with MMG
         run: >-
-          cmake -S . -B build-mmg -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
-          -DMESHIOPLUSPLUS_WITH_MMG=ON
+          cmake --preset mmg -B build-mmg
           -Dmmg_DIR=$HOME/mmg-install/lib/cmake/mmg
       - name: Build
         run: cmake --build build-mmg
@@ -1803,14 +1745,7 @@ jobs:
         run: python -m pip install --upgrade pip pybind11 cmake ninja pytest
       - name: Configure C++ tests with OpenCASCADE
         run: >-
-          cmake -S . -B build-occt -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=ON
+          cmake --preset occt -B build-occt
       - name: Build
         run: cmake --build build-occt
       - name: Run the CAD suites (fit_cad, mesh_cad; OpenCASCADE cases live)
@@ -1879,13 +1814,7 @@ jobs:
         run: sh build/build-occt.sh "$PWD/occt79"
       - name: Configure C++ tests with OpenCASCADE 7.9
         run: >-
-          cmake -S . -B build-occt -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset occt -B build-occt
           -DMESHIOPLUSPLUS_REQUIRE_OCCT=ON
           -DOpenCASCADE_DIR=$PWD/occt79/lib/cmake/opencascade
       - name: Build
@@ -2037,14 +1966,7 @@ jobs:
           cmake --install /tmp/e57format-build
       - name: Configure C++ tests with ADIOS2, TecIO, lazperf and libE57Format
         run: >-
-          cmake -S . -B build-optional -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_ADIOS2=ON
-          -DMESHIOPLUSPLUS_WITH_TECIO=ON
-          -DMESHIOPLUSPLUS_WITH_LAZ=ON
-          -DMESHIOPLUSPLUS_WITH_E57=ON
+          cmake --preset optional-readers -B build-optional
           -DTECIO_ROOT=$HOME/tecio
           -DCMAKE_PREFIX_PATH="$HOME/lazperf;$HOME/e57format"
       - name: Build
@@ -2146,12 +2068,7 @@ jobs:
       # cpp-tests matrix covers the netCDF formats.
       - name: Configure C++ tests with the KOKKOS backend
         run: >-
-          cmake -S . -B build-kokkos -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=KOKKOS
+          cmake --preset kokkos -B build-kokkos
           -DKokkos_DIR=$HOME/kokkos-install/lib/cmake/Kokkos
       - name: Build
         run: cmake --build build-kokkos
@@ -2194,8 +2111,7 @@ jobs:
         run: ./tools/include-cleanup.sh --check
 
   # Clang-Tidy on the changed lines of a pull request (roadmap 3.5.5): every check of
-  # .clang-tidy, findings only where the diff touches. The existing debt is recorded in
-  # tools/tidy/ and never blocks a change; tools/tidy-diff.sh reproduces the job locally.
+  # .clang-tidy, findings only where the diff touches; tools/tidy-diff.sh reproduces the job locally.
   tidy-diff:
     name: Clang-Tidy (changed lines)
     if: github.event_name == 'pull_request'
@@ -2218,13 +2134,18 @@ jobs:
       - name: Check the changed lines
         run: ./tools/tidy-diff.sh --base "origin/${{ github.base_ref }}"
 
-  # The whole tree against the per-family baselines of tools/tidy/ (roadmap 3.5.5):
-  # a finding that is in no baseline is listed (advisory), a fixed one is reported as resolved.
+  # The whole tree against the per-family baselines of tools/tidy/ (roadmap 3.5.5), which
+  # are empty: any finding is listed, and fails the job.
   tidy-report:
-    name: Clang-Tidy (full report)
+    name: Clang-Tidy (full report, ${{ matrix.mesh-backend }})
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: [lint]
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Code under #ifdef MESHIOPLUSPLUS_MESH_BACKEND_* is only read in its own tree.
+        mesh-backend: [MESHIO, NATIVE, KRATOS]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -2240,12 +2161,13 @@ jobs:
       - name: Compare with the baselines
         run: >-
           python tools/tidy_report.py --checks=config --jobs 4
+          --mesh-backend ${{ matrix.mesh-backend }}
           --out "$RUNNER_TEMP/tidy-report.json"
           $(for f in tools/tidy/*.json; do printf -- '--baseline %s ' "$f"; done)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: tidy-report
+          name: tidy-report-${{ matrix.mesh-backend }}
           path: ${{ runner.temp }}/tidy-report.json
 
   # Regenerate the committed single-header amalgamation and fail if it is stale,
@@ -3002,10 +2924,7 @@ jobs:
       # The configure fails the job if CMake does not find Conduit.
       - name: Configure the C++ adapter test
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_TESTS=ON -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_MESH_BACKEND=NATIVE -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF \
+          cmake --preset conduit -B build \
             -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
           grep -q meshioplusplus_conduit_tests build/build.ninja
       - name: C++ adapter tests against a real Conduit
@@ -3582,13 +3501,7 @@ jobs:
       # matrix covers those formats.
       - name: Configure with the viewer
         run: >-
-          cmake -S . -B build-view -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON
+          cmake --preset cli-polyscope -B build-view
       - name: Build
         run: cmake --build build-view
 
@@ -3688,12 +3601,8 @@ jobs:
       # needed to test the binding itself.
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset bindings-c-api -B build-capi \
+            -DMESHIOPLUSPLUS_WITH_HDF5=OFF
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"
 
@@ -3787,11 +3696,7 @@ jobs:
 
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset bindings-c-api -B build-capi
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"
 
@@ -3879,11 +3784,7 @@ jobs:
 
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset bindings-c-api -B build-capi
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"
 
@@ -3951,12 +3852,8 @@ jobs:
         run: python -m pip install --upgrade pip cmake ninja
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
+          cmake --preset bindings-c-api -B build-capi \
             -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
             -DMESHIOPLUSPLUS_WITH_OCCT=OFF
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"

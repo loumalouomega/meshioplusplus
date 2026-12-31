@@ -1037,7 +1037,6 @@ def roadmap_map():
                 ("2.3.1 CGNS", "L"),
                 ("2.3.3 EnSight particles", "M"),
                 ("2.3.7 VTK structured", "S"),
-                ("2.3.8 decomposed files", "M"),
                 ("2.3.9 glTF codecs", "M"),
                 ("2.3.11 STEP AP242 · PMI", "M"),
             ],
@@ -1045,9 +1044,7 @@ def roadmap_map():
         ),
         (
             "§2 new formats",
-            [
-                ("2.4.11 Eclipse grids", "M"),
-            ],
+            [],
             [],
         ),
         (
@@ -1055,7 +1052,7 @@ def roadmap_map():
             [
                 ("3.1 OSS-Fuzz submission", "S"),
                 ("3.3 meshing corpora", "S"),
-                ("3.5 Clang-Tidy", "M"),
+                ("3.5 required clang-tidy check", "S"),
                 ("3.10 analyzers", "S"),
                 ("3.11 coverage", "S"),
                 ("3.14 pinned installs in CI", "L"),
@@ -1070,8 +1067,7 @@ def roadmap_map():
                 ("3.15 platform matrix", "S"),
                 ("3.17 build ergonomics", "S"),
                 ("3.22 kahip wheel pin", "S"),
-                ("3.24 oversized units", "S"),
-                ("3.27 cross-ISA floats", "S"),
+                ("3.27 macOS, MSVC digests", "S"),
                 ("3.30 Safe C++ spike", "S"),
             ],
             [],
@@ -1094,7 +1090,6 @@ def roadmap_map():
             "§4 interop and apps",
             [
                 ("4.16 solver adapters (design first)", "L"),
-                ("4.21 multiscale graph", "M"),
                 ("4.4 CLI chatbot", "M"),
                 ("4.9 native MCP (design first)", "L"),
                 ("4.12 Jupyter widget", "M"),

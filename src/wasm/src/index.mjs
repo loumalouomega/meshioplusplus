@@ -431,6 +431,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   contactPairs: (slaveMesh: Mesh, slavePoints: string | object, masterCells: string | object, options?: {masterMesh?: Mesh, tolerance?: number, requireComplete?: boolean}) => object,
  *   splitInterface: (mesh: Mesh, side: string | object, options?: {addCohesive?: boolean}) => {mesh: Mesh, report: object},
  *   adjacency: (mesh: Mesh, kind?: 'node'|'clique'|'cell') => {indptr: Int32Array, indices: Int32Array},
+ *   multiscaleGraph: (mesh: Mesh, options?: object) => {levels: object[], worldEdgeIndex: Int32Array|null, worldEdgeFeatures: Float64Array|null},
  *   writeGraph: (mesh: Mesh, path: string, kind?: 'node'|'clique'|'cell', format?: 'metis'|'scotch') => {format: string, numVertices: number, numEdges: number, maxDegree: number},
  *   matchPeriodicNodes: (mesh: Mesh, slave: string | {name: string, kind?: string, dim?: number, tag?: number}, master: string | {name: string, kind?: string, dim?: number, tag?: number}, matrix: ArrayLike<number>, atol?: number, requireComplete?: boolean) => {slave: Int32Array, master: Int32Array, unmatched: Int32Array, numFixed: number, maxResidual: number},
  *   repair: (mesh: Mesh, fixOrientation?: boolean, orientOutward?: boolean, fillHoles?: boolean, splitNonManifold?: boolean, maxHoleEdges?: number, weldTolerance?: number, recordProvenance?: boolean, fillStyle?: string, orient?: string, maxHoleSize?: number, refine?: boolean) => {mesh: Mesh, qualityBefore: object, qualityAfter: object, numFlipped: number, numComponents: number, largestComponent: number, numOrientedOutward: number, numUnorientable: number, numVerticesSplit: number, numHolesDetected: number, numHolesFilled: number, numHolesSkipped: number, numFacesAdded: number, numPointsAdded: number, pointsWelded: number},
@@ -1486,6 +1487,7 @@ export async function loadMeshioPlusPlus(
             Module.contactPairs(slaveMesh, slavePoints, masterCells, options),
         splitInterface: (mesh, side, options = {}) => Module.splitInterface(mesh, side, options),
         adjacency: (mesh, kind = 'node') => Module.adjacency(mesh, kind),
+        multiscaleGraph: (mesh, options) => Module.multiscaleGraph(mesh, options),
         writeGraph: (mesh, path, kind = 'node', format = '') =>
             Module.writeGraph(mesh, path, kind, format ?? ''),
         matchPeriodicNodes: (mesh, slave, master, matrix, atol = 1e-8, requireComplete = true) =>

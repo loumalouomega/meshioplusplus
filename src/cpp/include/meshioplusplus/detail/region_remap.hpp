@@ -128,6 +128,10 @@ struct RegionRemap {
     /// Drop every side region, by name, instead of carrying it.
     bool mDropSideRegions = false;
 
+    /// The output is one piece of several, and what it lacks is in the others: a side
+    /// region that comes out shorter is not worth a warning.
+    bool mIsPiece = false;
+
     /// Operation name, used in the "regions dropped" warning.
     std::string mOpName;
 };

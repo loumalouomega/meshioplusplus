@@ -33,6 +33,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`dolfin-xml`](./formats/dolfin.md) | `.xml` | ✓ | ✓ | — | [1/8 cells · data PC](./conformance.md#dolfin-xml) |
 | [`dxf`](./formats/dxf.md) | `.dxf` | ✓ (a drawing: `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `SPLINE`) | ✓ | — | [1/8 cells · no data](./conformance.md#dxf) |
 | [`amrex`](./formats/amrex.md) | a directory (`plt00000`) | ✓ (AMReX plotfiles: every level, nodal multifabs; no particles) | ✓ (levels of lattices) | — | [fails](./conformance.md#amrex) |
+| [`egrid`](./formats/egrid.md) | `.egrid` | ✓ (Eclipse / OPM Flow grid with its `.init` and `.unrst` steps) | ✓ (grid and `.init`) | — | [fails](./conformance.md#egrid) |
 | [`elmer`](./formats/elmer.md) | a directory (`mesh.header`, …) | ✓ | ✓ | — | [7/8 cells · no data · regions C](./conformance.md#elmer) |
 | [`ensight`](./formats/ensight.md) | `.case` / `.geo` | ✓ | ✓ | — | [8/8 cells · data PC](./conformance.md#ensight) |
 | [`exodus`](./formats/exodus.md) | `.e`, `.exo`, `.ex2`, `.exii`, `.gen`, `.g` | ✓ | ✓ | `netCDF4` | [8/8 cells · data PC · regions CPS](./conformance.md#exodus) |
@@ -48,6 +49,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`gifti`](./formats/gifti.md) | `.gii` | ✓ | ✓ | — | [1/8 cells · data P](./conformance.md#gifti) |
 | [`gltf`](./formats/gltf.md) | `.glb`, `.gltf` | ✓ | ✓ | — | [3/8 cells · data P · regions C](./conformance.md#gltf) |
 | [`gmsh` / `gmsh22`](./formats/gmsh.md) | `.msh` | ✓ | ✓ | — | [8/8 cells · data PCF · regions C](./conformance.md#gmsh) |
+| [`grdecl`](./formats/grdecl.md) | `.grdecl` | ✓ (Eclipse corner-point grid with its properties) | ✓ (a lattice of hexahedra) | — | [fails](./conformance.md#grdecl) |
 | [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [7/8 cells · data PC · regions CP](./conformance.md#h5m) |
 | [`hmf`](./formats/hmf.md) | `.hmf` | ✓ | ✓ | `h5py` | [8/8 cells · data PC](./conformance.md#hmf) |
 | [`iges`](./formats/iges.md) | `.igs`, `.iges` | ✓ (OpenCASCADE) | — | OpenCASCADE | [read-only](./conformance.md#iges) |

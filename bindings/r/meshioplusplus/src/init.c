@@ -65,6 +65,7 @@ extern SEXP R_mio_edit_regions(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_remove_region(SEXP, SEXP);
 extern SEXP R_mio_match_periodic_nodes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_adjacency(SEXP, SEXP);
+extern SEXP R_mio_multiscale_graph(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
@@ -456,6 +457,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_remove_region, 2),
                                               CALLDEF(R_mio_match_periodic_nodes, 6),
                                               CALLDEF(R_mio_adjacency, 2),
+                                              CALLDEF(R_mio_multiscale_graph, 7),
                                               CALLDEF(R_mio_geodesic_distance, 7),
                                               CALLDEF(R_mio_parameterize, 7),
                                               CALLDEF(R_mio_deform_arap, 9),

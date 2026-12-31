@@ -2358,6 +2358,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
     bindings/c/c_api_mesh.cpp
     bindings/c/c_api_ops_surface.cpp
     bindings/c/c_api_ops_cad.cpp
+    bindings/c/c_api_ops_graph.cpp
     bindings/c/c_api_arrow.cpp
     bindings/c/c_api_ops_field.cpp
     bindings/c/c_api_io.cpp

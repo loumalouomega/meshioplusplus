@@ -1852,6 +1852,36 @@ mio_adjacency <- function(mesh, kind = "node") {
   .Call(R_mio_adjacency, mesh, as.character(kind))
 }
 
+#' A mesh's graph and its coarsenings
+#'
+#' The graph of `mesh` and `num_levels` coarsenings of it, as a multiscale graph
+#' network reads them. See `doc/proximity_graphs.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param num_levels How many coarsenings.
+#' @param coarsening `"bistride"` (every other breadth-first level of each
+#'   component), `"decimate"` (triangle meshes) or `"agglomerate"` (groups of
+#'   cells).
+#' @param kind `"node"` or `"cell"`; `NULL` for the one the coarsening needs.
+#' @param ratio The share of its triangles or cells a level keeps;
+#'   `"bistride"` does not read it.
+#' @param edge_features Compute the edges' displacements and lengths.
+#' @param world_radius Also join the finest level's nodes closer than this that
+#'   share no edge; 0 for none.
+#' @return A list of `levels` (the finest first), `world_edge_index` and
+#'   `world_edge_features`. Each level is a list, `NULL` where an array is
+#'   absent: `points` (`d x n`), `edge_index` (`e x 2`, **1-based**, both
+#'   directions), `edge_features` (`(d + 1) x e`), `ids` (the nodes the next level
+#'   keeps), and `indptr`, `indices` and `weights`: the interpolation from the
+#'   next level, whose row `i` is `indptr[i]:(indptr[i + 1] - 1)`.
+#' @export
+mio_multiscale_graph <- function(mesh, num_levels = 3, coarsening = "bistride", kind = NULL,
+                                 ratio = 0.25, edge_features = TRUE, world_radius = 0) {
+  .Call(R_mio_multiscale_graph, mesh, as.numeric(num_levels), as.character(coarsening),
+        if (is.null(kind)) "" else as.character(kind), as.numeric(ratio),
+        isTRUE(edge_features), as.numeric(world_radius))
+}
+
 #' @rdname mio_adjacency
 #' @export
 mio_write_graph <- function(mesh, path, kind = "node", format = NULL) {

@@ -5400,6 +5400,15 @@ export interface MeshioPlusPlusModule {
   ): { indptr: Int32Array; indices: Int32Array };
 
   /**
+   * The mesh's graph and `numLevels` coarsenings of it (default 3), the finest
+   * first. `coarsening` is `'bistride'` (the default: every other breadth-first
+   * level of each component), `'decimate'` (triangle meshes, to `ratio` of the
+   * triangles) or `'agglomerate'` (groups of cells). See doc/proximity_graphs.md.
+   * @throws {Error} on a level too small to connect, or past 2^31 entries.
+   */
+  multiscaleGraph(mesh: Mesh, options?: MultiscaleGraphOptions): MultiscaleGraph;
+
+  /**
    * Writes the mesh's `kind` graph to `path` (in `FS`) as a METIS
    * (`'metis'`, `.graph`) or Scotch (`'scotch'`, `.grf`) graph file; the
    * format defaults to the extension's. See doc/adjacency.md.
@@ -7629,6 +7638,45 @@ export interface FitCadFaceRecord {
     | 'kernelMeshCoarse'
     | 'budgetExceeded'
     | 'other';
+}
+
+/** The options of {@link MeshioPlusPlusModule.multiscaleGraph}; every key is optional. */
+export interface MultiscaleGraphOptions {
+  /** How many coarsenings (default 3). */
+  numLevels?: number;
+  coarsening?: 'bistride' | 'decimate' | 'agglomerate';
+  /** The graph; by default the one the coarsening needs (`'node'` for bistride). */
+  kind?: 'node' | 'cell';
+  /** The share of its triangles or cells a level keeps (default 0.25). */
+  ratio?: number;
+  /** Compute the edges' displacements and lengths (default true). */
+  edgeFeatures?: boolean;
+  /** Also join the finest level's nodes closer than this that share no edge (default 0: none). */
+  worldRadius?: number;
+}
+
+/** One level of a {@link MultiscaleGraph}; `null` where an array is absent. */
+export interface MultiscaleGraphLevel {
+  /** Row-major, `pointDim` values a node. */
+  points: Float64Array;
+  pointDim: number;
+  /** The `e` sources, then the `e` targets; both directions of every edge. */
+  edgeIndex: Int32Array;
+  /** `pointDim + 1` values an edge: source minus target, then its length. */
+  edgeFeatures: Float64Array | null;
+  /** The nodes the next level keeps (`'bistride'`). */
+  ids: Int32Array | null;
+  /** The interpolation from the next level, in compressed rows. */
+  indptr: Int32Array | null;
+  indices: Int32Array | null;
+  weights: Float64Array | null;
+}
+
+export interface MultiscaleGraph {
+  /** The finest first. */
+  levels: MultiscaleGraphLevel[];
+  worldEdgeIndex: Int32Array | null;
+  worldEdgeFeatures: Float64Array | null;
 }
 
 /**

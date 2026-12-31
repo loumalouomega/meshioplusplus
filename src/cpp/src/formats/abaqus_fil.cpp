@@ -401,11 +401,11 @@ const char* fil_energy_name(std::size_t Index, bool Explicit) {
     static const char* const standard[] = {"ALLKE", "ALLSE", "ALLWK", "ALLPD", "ALLCD", "ALLVD",
                                            "ALLKL", "ALLAE", "ALLQB", "ALLEE", "ALLIE", "ETOTAL",
                                            "ALLFD", "ALLJD", "ALLSD", "ALLDMD"};
-    static const char* const explicit_[] = {"ALLKE", "ALLSE", "ALLWK", "ALLPD",  "ALLCD",  "ALLVD",
-                                            nullptr, "ALLAE", "ALLDC", nullptr,  "ALLIE",  "ETOTAL",
-                                            "ALLFD", nullptr, "DMASS", "ALLDMD", "ALLIHE", "ALLHF"};
+    static const char* const explicit_energies[] = {
+        "ALLKE", "ALLSE", "ALLWK",  "ALLPD", "ALLCD", "ALLVD", nullptr,  "ALLAE",  "ALLDC",
+        nullptr, "ALLIE", "ETOTAL", "ALLFD", nullptr, "DMASS", "ALLDMD", "ALLIHE", "ALLHF"};
     if (Explicit)
-        return Index < 18 ? explicit_[Index] : nullptr;
+        return Index < 18 ? explicit_energies[Index] : nullptr;
     return Index < 16 ? standard[Index] : nullptr;
 }
 

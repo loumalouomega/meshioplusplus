@@ -230,7 +230,7 @@ std::array<std::int32_t, 3> cli_iga_triple(const std::string& rText, const char*
             values[std::min<std::size_t>(2, values.size() - 1)]};
 }
 
-meshioplusplus::IgaSampleOptions cli_iga_sample_options(const cli_parsed& rP,
+meshioplusplus::IgaSampleOptions cli_iga_sample_options(const CliParsed& rP,
                                                         const char* pSubdivisionsOption) {
     meshioplusplus::IgaSampleOptions so;
     if (has_opt(rP, pSubdivisionsOption))
@@ -256,7 +256,7 @@ void cli_iga_write(const std::string& rPath, const std::string& rFormat, const M
         write_mesh_cli(rPath, rMesh, rFormat);
 }
 
-void cli_iga_summary(const cli_parsed& rP, const char* pName, const char* pModel, const Mesh& rMesh,
+void cli_iga_summary(const CliParsed& rP, const char* pName, const char* pModel, const Mesh& rMesh,
                      std::size_t Patches,
                      const meshioplusplus::IgaRemoveKnotsReport* pRemoved = nullptr) {
     std::size_t ncells = 0;

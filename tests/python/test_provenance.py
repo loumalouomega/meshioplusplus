@@ -425,7 +425,7 @@ def test_timestamp_honours_source_date_epoch_and_the_off_switch(monkeypatch):
 
 
 def test_python_scope_drives_the_cpp_writer_via_the_bridge(tmp_path):
-    """The bridge (bindings/python/_core.cpp's provenance_scope_push/_pop): a
+    """The bridge (bindings/python/_core_provenance.cpp's provenance_scope_push/_pop): a
     scope opened from Python must be honoured by a direct `_core.<fmt>_write`
     call, not just the pure-Python fallback writers."""
     out = tmp_path / "bridge.obj"

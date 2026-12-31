@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <string_view>

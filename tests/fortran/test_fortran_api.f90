@@ -3367,7 +3367,8 @@ contains
         logical :: cad_valid, used_native
         character(:), allocatable :: msg
         integer(int64), allocatable :: s_ids(:), m_ids(:)
-        integer(int64), allocatable :: g_ptr(:), g_idx(:)
+        integer(int64), allocatable :: g_ptr(:), g_idx(:), ms_world(:, :)
+        type(mio_multiscale_level), allocatable :: ms_levels(:)
         integer(int64) :: g_nv, g_ne, g_md
         type(mio_mesh) :: square, dist, atlas, kite
         type(mio_intrinsic_delaunay_report) :: k_rep
@@ -3868,6 +3869,21 @@ contains
         call check(ierr == 0 .and. size(g_idx) == 24, 'every face of the cube meets four')
         call sq%adjacency(g_ptr, g_idx, kind='edge', stat=ierr)
         call check(ierr /= 0, 'adjacency rejects an unknown kind')
+        call sq%multiscale_graph(ms_levels, num_levels=1, world_radius=1.5_real64, &
+                                 world_edge_index=ms_world, stat=ierr)
+        call check(ierr == 0 .and. size(ms_levels) == 2, 'multiscale_graph has two levels')
+        if (ierr == 0) then
+            call check(all(shape(ms_levels(1)%points) == [3, 8]), 'the finest level is the cube')
+            call check(all(shape(ms_levels(1)%edge_index) == [24, 2]), 'with its 12 edges twice')
+            call check(size(ms_levels(1)%ids) == 4, 'four corners survive')
+            call check(all(ms_levels(1)%points(:, ms_levels(1)%ids) == ms_levels(2)%points), &
+                       'the ids are 1-based')
+            call check(ms_levels(1)%indptr(9) == size(ms_levels(1)%weights) + 1, 'and the rows')
+            call check(.not. allocated(ms_levels(2)%ids), 'the coarsest level keeps none')
+            call check(size(ms_world, 1) == 24, 'the face diagonals are world edges')
+        end if
+        call sq%multiscale_graph(ms_levels, coarsening='random', stat=ierr)
+        call check(ierr /= 0, 'multiscale_graph rejects an unknown coarsening')
         call sq%write_graph('fortran_cube.graph', num_vertices=g_nv, num_edges=g_ne, &
                             max_degree=g_md, stat=ierr)
         call check(ierr == 0 .and. g_nv == 8 .and. g_ne == 12 .and. g_md == 3, &

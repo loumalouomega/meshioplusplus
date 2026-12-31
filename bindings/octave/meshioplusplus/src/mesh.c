@@ -981,6 +981,52 @@ static mxArray *O_mio_adjacency(const mxArray **a) {
     return mio_o_struct(2, names, values);
 }
 
+/* One array of a level, rows x cols (integers 1-based), or [] when absent. The
+ * (2, e) edge index becomes e x 2, which is the C buffer as it lies. */
+static mxArray *O_multiscale_array(const mio_multiscale_graph *g, int64_t level, const char *name,
+                                   int ints, int edges) {
+    int64_t rows = -1, cols = 0;
+    const void *data = NULL;
+    if (ints)
+        data = mio_multiscale_graph_ints(g, level, name, &rows, &cols);
+    else
+        data = mio_multiscale_graph_reals(g, level, name, &rows, &cols);
+    if (rows < 0) return mio_o_empty();
+    if (edges) {
+        mxArray *out = mio_o_matrix(cols, rows);
+        if (rows * cols > 0)
+            mio_o_fill_real(mxGetPr(out), data, MIO_INT64, (size_t)(rows * cols), 1.0);
+        return out;
+    }
+    return mio_o_rows_from_c(data, ints ? MIO_INT64 : MIO_FLOAT64, rows, cols, ints ? 1.0 : 0.0);
+}
+
+/* multiscale_graph(mesh, num_levels, coarsening, kind, ratio, edge_features, world_radius) */
+static mxArray *O_mio_multiscale_graph(const mxArray **a) {
+    mio_multiscale_graph *g = mio_multiscale_graph_create(
+        mio_o_mesh(a[0]), mio_o_string(a[2], "coarsening"), mio_o_string(a[3], "kind"),
+        (int64_t)mxGetScalar(a[1]), mxGetScalar(a[4]), mxGetScalar(a[5]) != 0.0,
+        mxGetScalar(a[6]));
+    if (g == NULL) mio_o_fail("multiscale_graph");
+    static const char *kNames[] = {"points", "edge_index", "edge_features", "ids",
+                                   "indptr", "indices",    "weights"};
+    static const int kInts[] = {0, 1, 0, 1, 1, 1, 0};
+    const int64_t count = mio_multiscale_graph_num_levels(g);
+    const char *names[7];
+    for (int k = 0; k < 7; ++k) names[k] = kNames[k];
+    mxArray *levels = mio_o_struct_array(count, 7, names);
+    for (int64_t l = 0; l < count; ++l)
+        for (int k = 0; k < 7; ++k)
+            mxSetField(levels, (mwIndex)l, kNames[k],
+                       O_multiscale_array(g, l, kNames[k], kInts[k], k == 1));
+    mxArray *we = O_multiscale_array(g, 0, "world_edge_index", 1, 1);
+    mxArray *wf = O_multiscale_array(g, 0, "world_edge_features", 0, 0);
+    mio_multiscale_graph_free(g);
+    const char *fields[] = {"levels", "world_edge_index", "world_edge_features"};
+    mxArray *values[] = {levels, we, wf};
+    return mio_o_struct(3, fields, values);
+}
+
 /* write_graph(mesh, path, kind, format) */
 static mxArray *O_mio_write_graph(const mxArray **a) {
     int64_t nv = 0, ne = 0, md = 0;
@@ -1049,6 +1095,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_remove_region, 2),
     MIO_O_ENTRY(mio_match_periodic_nodes, 6),
     MIO_O_ENTRY(mio_adjacency, 2),
+    MIO_O_ENTRY(mio_multiscale_graph, 7),
     MIO_O_ENTRY(mio_write_graph, 4),
 };
 

@@ -47,6 +47,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <set>
 #include <stdexcept>
 #include <string>

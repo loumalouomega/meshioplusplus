@@ -122,6 +122,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/operations/curvature.hpp"
+#include "meshioplusplus/operations/multiscale_graph.hpp"
 #include "meshioplusplus/operations/neighbors.hpp"
 #include "meshioplusplus/operations/normals.hpp"
 #include "meshioplusplus/operations/repair.hpp"
@@ -939,6 +940,10 @@ MIO_ABI_LAYOUT(meshioplusplus::PolyToTetOptions, 1, 1);
 // the exported write_graph()/graph_summary(), and Adjacency holds two NDArrays.
 MIO_ABI_LAYOUT(meshioplusplus::GraphSummary, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::Adjacency, 144, 8);
+// ABI 52 (roadmap 4.21): multiscale_graph, a new header.
+MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraphOptions, 40, 8);
+MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraphLevel, 504, 8);
+MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraph, 168, 8);
 // ABI 50 (roadmap 17.1): mIntrinsicDelaunay, here and in MeshOperatorOptions,
 // EigenmodeOptions and SpectralDescriptorsOptions.
 MIO_ABI_LAYOUT(meshioplusplus::GeodesicOptions, 88, 8);

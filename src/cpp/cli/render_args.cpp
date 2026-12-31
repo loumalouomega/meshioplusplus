@@ -20,11 +20,10 @@ void set_cli_describe(bool On) {
     g_cli_describe = On;
 }
 
-cli_parsed cli_parse(const std::vector<std::string>& rArgs,
-                     const std::vector<cli_opt_spec>& rSpecs) {
+CliParsed cli_parse(const std::vector<std::string>& rArgs, const std::vector<CliOptSpec>& rSpecs) {
     if (g_cli_describe)
-        throw cli_describe_request{rSpecs};
-    cli_parsed out;
+        throw CliDescribeRequest{rSpecs};
+    CliParsed out;
     bool positional_only = false;
     for (std::size_t i = 0; i < rArgs.size(); ++i) {
         const std::string& tok = rArgs[i];
@@ -46,7 +45,7 @@ cli_parsed cli_parse(const std::vector<std::string>& rArgs,
             inline_value = tok.substr(eq + 1);
             has_inline = true;
         }
-        const cli_opt_spec* match = nullptr;
+        const CliOptSpec* match = nullptr;
         for (const auto& s : rSpecs) {
             if (name == "--" + s.canonical) {
                 match = &s;
@@ -82,28 +81,27 @@ cli_parsed cli_parse(const std::vector<std::string>& rArgs,
     return out;
 }
 
-std::string opt_value(const cli_parsed& rP, const std::string& rName,
-                      const std::string& rDefault) {
+std::string opt_value(const CliParsed& rP, const std::string& rName, const std::string& rDefault) {
     auto it = rP.values.find(rName);
     return it == rP.values.end() ? rDefault : it->second;
 }
-bool has_flag(const cli_parsed& rP, const std::string& rName) {
+bool has_flag(const CliParsed& rP, const std::string& rName) {
     return rP.flags.count(rName) != 0;
 }
 /// Every occurrence of a repeatable value-option, in order (empty if absent).
-const std::vector<std::string>& opt_values(const cli_parsed& rP, const std::string& rName) {
+const std::vector<std::string>& opt_values(const CliParsed& rP, const std::string& rName) {
     static const std::vector<std::string> empty;
     auto it = rP.multi.find(rName);
     return it == rP.multi.end() ? empty : it->second;
 }
 /// Whether a value-option was supplied at all (distinct from "supplied empty").
-bool has_opt(const cli_parsed& rP, const std::string& rName) {
+bool has_opt(const CliParsed& rP, const std::string& rName) {
     return rP.values.count(rName) != 0;
 }
 
 /// The numeric half of the `--color-by` family (`--component`, `--vmin`,
 /// `--vmax`), shared by `convert` and `snapshot` so both read them alike.
-void cli_color_values(const cli_parsed& rP, std::optional<int>& rComponent,
+void cli_color_values(const CliParsed& rP, std::optional<int>& rComponent,
                       std::optional<double>& rVMin, std::optional<double>& rVMax) {
     if (has_opt(rP, "component"))
         rComponent = std::stoi(opt_value(rP, "component"));
@@ -113,30 +111,30 @@ void cli_color_values(const cli_parsed& rP, std::optional<int>& rComponent,
         rVMax = meshioplusplus::detail::stod_c(opt_value(rP, "vmax"));
 }
 
-std::vector<cli_opt_spec> cli_specs(std::initializer_list<std::vector<cli_opt_spec>> Parts) {
+std::vector<CliOptSpec> cli_specs(std::initializer_list<std::vector<CliOptSpec>> Parts) {
     std::size_t total = 0;
     for (const auto& part : Parts)
         total += part.size();
-    std::vector<cli_opt_spec> out;
+    std::vector<CliOptSpec> out;
     out.reserve(total);
     for (const auto& part : Parts)
         out.insert(out.end(), part.begin(), part.end());
     return out;
 }
 
-std::vector<cli_opt_spec> input_flag_specs() {
+std::vector<CliOptSpec> input_flag_specs() {
     return {{"input-format", {"-i"}, true}};
 }
 
-std::vector<cli_opt_spec> io_flag_specs() {
+std::vector<CliOptSpec> io_flag_specs() {
     return {{"input-format", {"-i"}, true}, {"output-format", {"-o"}, true}};
 }
 
-std::vector<cli_opt_spec> report_flag_specs() {
+std::vector<CliOptSpec> report_flag_specs() {
     return {{"json", {}, false}, {"quiet", {"-q"}, false}};
 }
 
-std::vector<cli_opt_spec> color_flag_specs() {
+std::vector<CliOptSpec> color_flag_specs() {
     return {
         {"color-by", {}, true},  {"component", {}, true}, {"cmap", {}, true},
         {"vmin", {}, true},      {"vmax", {}, true},      {"nan-color", {}, true},
@@ -146,7 +144,7 @@ std::vector<cli_opt_spec> color_flag_specs() {
 
 /// The flags every software-rendering verb shares (snapshot now, the TUI's
 /// `:` commands later): one vocabulary, parsed by one function.
-std::vector<cli_opt_spec> render_flag_specs() {
+std::vector<CliOptSpec> render_flag_specs() {
     return cli_specs({
         {
             {"view", {}, true},        {"azimuth", {}, true},      {"elevation", {}, true},
@@ -286,7 +284,7 @@ meshioplusplus::RenderCutaway cli_parse_cutaway(const std::string& rText) {
     return cut;
 }
 
-RenderOptions cli_render_options(const cli_parsed& rP) {
+RenderOptions cli_render_options(const CliParsed& rP) {
     using meshioplusplus::detail::stod_c;
     meshioplusplus::RenderOptions o;
     o.mView = opt_value(rP, "view");
@@ -678,7 +676,7 @@ RenderFlags RenderFlags::FromOptions(const RenderOptions& rOptions) {
 }
 
 RenderFlags RenderFlags::FromTokens(const std::vector<std::string>& rTokens) {
-    const cli_parsed parsed = cli_parse(rTokens, render_flag_specs());
+    const CliParsed parsed = cli_parse(rTokens, render_flag_specs());
     RenderFlags f;
     for (const auto& [name, value] : parsed.ordered)
         f.Add(name, value);
@@ -693,14 +691,14 @@ RenderFlags RenderFlags::FromTokens(const std::vector<std::string>& rTokens) {
 }
 
 bool RenderFlags::Known(const std::string& rName) {
-    for (const cli_opt_spec& spec : render_flag_specs())
+    for (const CliOptSpec& spec : render_flag_specs())
         if (spec.canonical == rName)
             return true;
     return false;
 }
 
 bool RenderFlags::TakesValue(const std::string& rName) {
-    for (const cli_opt_spec& spec : render_flag_specs())
+    for (const CliOptSpec& spec : render_flag_specs())
         if (spec.canonical == rName)
             return spec.takes_value;
     return false;
@@ -742,7 +740,7 @@ void RenderFlags::Unset(const std::string& rName) {
 }
 
 RenderOptions RenderFlags::ToOptions() const {
-    cli_parsed parsed;
+    CliParsed parsed;
     for (const auto& [name, values] : mValues)
         for (const std::string& value : values) {
             parsed.values[name] = value;

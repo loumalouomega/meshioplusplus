@@ -159,6 +159,7 @@ std::string gid_meshio_type(const std::string& rGidName, int nnode) {
 
 class GidNumberToken {
 public:
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): mSmall is filled below or unused
     explicit GidNumberToken(std::string_view Token) : mSize(Token.size()) {
         if (mSize < sizeof mSmall) {
             Token.copy(mSmall, mSize);
@@ -171,7 +172,7 @@ public:
 
 private:
     std::size_t mSize;
-    char mSmall[64]{};
+    char mSmall[64];
     std::string mLarge;
 };
 

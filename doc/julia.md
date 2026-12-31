@@ -332,6 +332,7 @@ write_snapshot("part.png", mesh)                       # .png .txt .ansi .html .
 - `find_symmetry_plane(m; seed=nothing, tolerance=0.0, min_share=0.9, max_samples=4000, max_iterations=50) -> (; origin, normal, rms, share, tolerance, chosen_candidate)` — see [the symmetry plane](/registration#the-symmetry-plane).
 - `auto_align(m; angle_tolerance=10.0, subdivisions=3, region="", rotate_vector_data=false) -> (; mesh, matrix, mode, primary, secondary, share, face_share, axis_share, opening_area)` — see [auto-align](/registration#auto-align-from-the-scan-alone).
 - `adjacency(mesh; kind="node") -> (; indptr, indices)` — the node (`"node"`), FEM-sparsity (`"clique"`) or facet-sharing cell (`"cell"`) graph in CSR form, both arrays **1-based** (a `SparseMatrixCSC`'s `colptr`/`rowval` layout); `write_graph(path, mesh; kind="node", format=nothing) -> (; num_vertices, num_edges, max_degree)` writes it as a METIS `.graph` or Scotch `.grf` file. See [adjacency graphs](/adjacency).
+- `multiscale_graph(mesh; num_levels=3, coarsening="bistride", kind=nothing, ratio=0.25, edge_features=true, world_radius=0) -> (; levels, world_edge_index, world_edge_features)` — the mesh's graph and its coarsenings, the finest first. Each level is a named tuple of `points` (`d × n`), `edge_index` (`e × 2`, **1-based**), `edge_features` (`(d + 1) × e`), `ids`, `indptr`, `indices` and `weights`, `nothing` where absent; see [multiscale graphs](./proximity_graphs.md#a-mesh-s-whole-hierarchy-multiscale-graph).
 
 ## Math on meshes
 

@@ -38,6 +38,9 @@ using namespace meshioplusplus;
 TEST(Registry, ResolveFormatUsesExtensionDefault) {
     EXPECT_EQ(resolve_format("mesh.vtu", ""), "vtu");
     EXPECT_EQ(resolve_format("mesh.stl", ""), "stl");
+    // Whatever its case, as in Python.
+    EXPECT_EQ(resolve_format("CASE.EGRID", ""), "egrid");
+    EXPECT_EQ(resolve_format("part.Post.MSH", ""), "gid");
     // Ambiguous extensions get the repo's import-order default.
     EXPECT_EQ(resolve_format("mesh.msh", ""), "gmsh");
     EXPECT_EQ(resolve_format("mesh.inp", ""), "abaqus");

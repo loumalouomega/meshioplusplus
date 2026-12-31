@@ -136,7 +136,7 @@ jobs:
 
       # Two configure-only trees, mirroring the `coverage` job's two builds:
       # the GoogleTest/C API tree, and the Python extension's, the only one
-      # that compiles bindings/python/_core.cpp. A source both compile is
+      # that compiles bindings/python. A source both compile is
       # analysed once.
       - name: Generate the compilation database
         if: ${{ env.SONAR_TOKEN != '' && steps.coverage.outputs.scan == 'true' }}

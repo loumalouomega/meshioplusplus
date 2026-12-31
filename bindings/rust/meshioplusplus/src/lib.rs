@@ -13,6 +13,7 @@
 mod arrow;
 pub mod block_writer;
 pub mod error;
+pub mod graph;
 pub mod io;
 pub mod mesh;
 pub mod ops;
@@ -24,6 +25,7 @@ pub use meshioplusplus_sys as sys;
 
 pub use block_writer::{BlockWriter, BlockWriterBuilder};
 pub use error::{last_error, Error, Result};
+pub use graph::{multiscale_graph, GraphArray, MultiscaleGraph, MultiscaleGraphOptions};
 pub use io::{
     convert, format_readable, format_writable, read, read_ex, read_with_info, sniff_format, write,
     write_ex, write_with_info, ExodusAssembly, ExodusInfo, FormatInfo, ReadMetadata, ReadOptions, WriteOptions,

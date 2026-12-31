@@ -266,15 +266,17 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
     // nek5000 joined in v24.0.0: its steps are those a .nek5000 file lists.
     // amrex joined in v24.0.0: a plotfile is one step, but says its time.
     // selafin joined in v24.0.0, as in Python: its records are its steps.
-    return rFormat == "nek5000" || rFormat == "amrex" || rFormat == "selafin" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
-           rFormat == "lsdyna_d3plot" || rFormat == "lsdyna_binout" || rFormat == "radioss_th" ||
-           rFormat == "radioss_anim" || rFormat == "nastran_op2" || rFormat == "unv" ||
-           rFormat == "nastran_h5" || rFormat == "xplt" || rFormat == "ansys_rst" ||
-           rFormat == "ansys_rst_cyclic" || rFormat == "marc_t19" || rFormat == "femap" ||
-           rFormat == "xdmf" || rFormat == "exodus" || rFormat == "gid" || rFormat == "med" ||
-           rFormat == "cgns" || rFormat == "tecplot" || rFormat == "gmsh" || rFormat == "ensight" ||
-           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd" || rFormat == "gltf" ||
-           rFormat == "ugrid_nc";
+    // egrid joined in v24.0.0: its steps are the report steps of the .unrst.
+    return rFormat == "egrid" || rFormat == "nek5000" || rFormat == "amrex" ||
+           rFormat == "selafin" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" ||
+           rFormat == "abaqus_fil" || rFormat == "lsdyna_d3plot" || rFormat == "lsdyna_binout" ||
+           rFormat == "radioss_th" || rFormat == "radioss_anim" || rFormat == "nastran_op2" ||
+           rFormat == "unv" || rFormat == "nastran_h5" || rFormat == "xplt" ||
+           rFormat == "ansys_rst" || rFormat == "ansys_rst_cyclic" || rFormat == "marc_t19" ||
+           rFormat == "femap" || rFormat == "xdmf" || rFormat == "exodus" || rFormat == "gid" ||
+           rFormat == "med" || rFormat == "cgns" || rFormat == "tecplot" || rFormat == "gmsh" ||
+           rFormat == "ensight" || rFormat == "openfoam" || rFormat == "vtkhdf" ||
+           rFormat == "pvd" || rFormat == "gltf" || rFormat == "ugrid_nc";
 }
 
 std::size_t sequence_num_steps(const std::string& rPath, const std::string& rFormat) {

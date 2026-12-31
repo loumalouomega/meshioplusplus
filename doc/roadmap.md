@@ -137,15 +137,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
   - **2.3.7.5 Composites with time, and a `pvpython` gate: remaining.** Temporal composites read in both engines (`Steps` group per leaf block).
 - **Done when.** `read("grid.vts") → write("out.vts")` and `read("grid.vtr") → write("out.vtr")` round-trip in both engines, VTKHDF writes `StructuredGrid` and `RectilinearGrid` readable by `vtkHDFReader`… ([Details →](./roadmap_details/02_format_reach.md#237-the-structured-vtk-family))
 
-#### 2.3.8 Decomposed files, read whole without MPI **M**
-
-- **State today.** `detail/merge_by_global_id.{hpp,cpp}` (twin `_merge_by_global_id.py`) merges partitioned pieces by `global:node_id`/`global:cell_id`, used by the Nemesis family reader (`<base>.<N>.<p>`); `pvtu` emits `partition:part` beside `piece_i` regions in both engines; OpenFOAM reconstructs via `*ProcAddressing` (`openfoam.cpp`).
-- **Steps.**
-  - **2.3.8.1 Move Elmer and MFEM onto `merge_by_global_id`.** Refactor `elm_read_parts` (`elmer.cpp` line 543) to parse each partition `p` into a standalone piece `Mesh` carrying `global:node_id` (from `mesh.nodes` first column) and `global:cell_id` (from `mesh.elements` / `mesh.boundary`), then call `detail::merge_by_global_id`; do the same in `mf_read_parallel` (`mfem.cpp` line 1255) and their Python twins (`elmer/_elmer.py`, `mfem/_mfem.py`), verifying `tools/bench_ops.sh --hash` (`read_elmer`) keeps its exact digest or re-recording if global-id canonical ordering replaces partition-arrival ordering (stating the decision in `CHANGELOG.md`).
-  - **2.3.8.2 Nemesis family writer and `decomp` verification.** Emit `<base>.<N>.<p>` partitioned Exodus/Nemesis files from a mesh carrying `partition:part` (computing `node_num_map`, `elem_num_map`, internal/border node and element lists, and shared inter-partition `node_cmap_*` / `elem_cmap_*` communication maps in both engines), and verify reading a 4-rank SEACAS `decomp` family against its serial `.exo` file.
-  - **2.3.8.3 CGNS and MED one file per rank.** Revisit only with a real solver-written multi-file case in hand, since neither standardises a single per-rank filename convention.
-- **Done when.** Elmer, MFEM, and Nemesis share `detail/merge_by_global_id`, a written 4-part Nemesis family round-trips back to the serial mesh, and a 4-rank SEACAS `decomp` set reads equal (after… ([Details →](./roadmap_details/02_format_reach.md#238-decomposed-files-read-whole-without-mpi))
-
 #### 2.3.9 Smaller losses, one fix each **S–M**
 
 - **2.3.9.8 glTF extensions and compression in release wheels.** Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), `EXT_mesh_features`, and `EXT_structural_metadata` are read by both engines (`MESHIOPLUSPLUS_WITH_DRACO`, `MESHIOPLUSPLUS_WITH_MESHOPT`; `DracoPy` and `meshoptimizer` for the Python twin; [glTF](./formats/gltf.md#reading)). Remaining: the decoders in the release wheels, meshopt writing (the tiles of [`tile`](./tile.md) want it), and reading the successor `KHR_meshopt_compression`. **S–M**
@@ -196,14 +187,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
 - **Steps.** Get a `.re2` with `#v004` from a Nek5000 or NekRS user, or read the layout from the solver's source; correct `_read_re2` and its C++ twin; write it too if a solver needs it.
 - **Done when.** A `#v004` file from Nek5000 reads in both engines to the mesh of its `#v002` twin. ([Details →](./roadmap_details/02_format_reach.md#249-nek5000-re2-files-of-version-v004))
 
-#### 2.4.11 Subsurface and reservoir corner-point grids (Eclipse / OPM Flow `.grdecl` and `.egrid`) **M** {#eclipse-corner-point}
-
-- **State today.** No `grdecl` or `egrid` format exists: `ls src/cpp/src/formats | grep -E 'grdecl|egrid'` is empty and `detect` does not know the extensions.
-- **Steps.**
-  - **2.4.11.1 ASCII `.grdecl` (`formats/grdecl.{hpp,cpp}`, `grdecl/_grdecl.py`).** Parse `SPECGRID` / `DIMENS` `(nx, ny, nz)`, `MAPAXES` coordinate frame transform, `COORD` `6 * (nx + 1) * (ny + 1)` pillar top/bottom endpoints, `ZCORN` `8 * nx * ny * nz` corner z-values (interpolating `(x, y)` linearly along each pillar `(x_top, y_top, z_top) → (x_bot, y_bot, z_bot)` at `z_corner`, deduplicating coincident corners along unbroken pillars within `mPinchTolerance` while keeping fault-throw split nodes distinct), `ACTNUM` (`cell_data["eclipse:actnum"]`, with an option `drop_inactive=False` keeping the full `nx*ny*nz` logical indexing by default), and arbitrary scalar property keywords (`PORO`, `PERMX`, `PERMY`, `PERMZ`, `SATNUM`, `FIPNUM`) as `cell_data`.
-  - **2.4.11.2 Binary `.egrid` + `.init`/`.unrst` properties.** Parse Eclipse binary Fortran-record `.EGRID` (`FILEHEAD`, `GRIDHEAD`, `MAPAXES`, `COORD`, `ZCORN`, `ACTNUM`, `NNC1`/`NNC2` fault pairs stored in `field_data["eclipse:nnc"]`), optionally attaching static `.INIT` and transient `.X000n`/`.UNRST` step fields (`PRESSURE`, `SWAT`, `SGAS`, `RS`) through the sequence reader.
-- **Done when.** A faulted 3-layer corner-point grid with `MAPAXES`, `ACTNUM` pinch-outs, `PORO`/`PERMX`, and fault `NNC`s round-trips `.grdecl ↔ .egrid` and converts to `.vtu` with positive cell volumes… ([Details →](./roadmap_details/02_format_reach.md#eclipse-corner-point))
-
 ---
 
 ## 3. Quality of implementation {#quality-of-implementation}
@@ -227,14 +210,12 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
   - **3.3.2 ABC chunk sample.** Record the SHA-256 hashes of the selected ABC STEP chunk from a scheduled `cad_corpus.yml` run and commit them to the manifest.
 - **Done when.** The CAD corpus manifest names the NIST and ABC sources with pinned SHA-256 hashes and `cad_corpus.yml` stays green. ([Details →](./roadmap_details/03_quality_of_implementation.md#33-the-meshing-corpora-sources-and-first-numbers))
 
-### 3.5 Clang-Tidy beyond includes **S–M**
+### 3.5 Clang-Tidy beyond includes **XS** {#clang-tidy}
 
-- **State today.** `.clang-tidy` enables the families named above; `tools/tidy/{bugprone,cert,cppcoreguidelines,misc,modernize,performance,readability}.json` hold the baselines (`tools/tidy_baseline.py`), `tidy-diff` in `.github/workflows/ci.yml` gates changed lines and `tidy-report` runs on `master`.
+- **State today.** Every check of `.clang-tidy` is clean on the three mesh backends ([static analysis](./static_analysis.md#clang-tidy)): `tidy-diff` in `.github/workflows/ci.yml` gates changed lines and `tidy-report` reads the whole tree on `master`.
 - **Steps.**
-  - **3.5.1** Exclude `bindings/c/include/` from C++-only checks in `.clang-tidy` / `tools/tidy_baseline.py` and re-record `modernize.json` and `readability.json`…
-  - **3.5.2** Add `NATIVE` and `KRATOS` mesh-backend compile-db runs in `tools/tidy_report.py` / `tools/tidy/` (`build/configure.sh --mesh-backend NATIVE` and `KRATOS`…
   - **3.5.3** *(Repo admin)* Mark `tidy-diff` as a required status check in GitHub branch-protection settings for `master`.
-- **Done when.** All per-family baselines reach zero (or documented `NOLINT(<check>): <reason>`), `NATIVE` and `KRATOS` baselines exist, and `tidy-diff` is required on `master`. ([Details →](./roadmap_details/03_quality_of_implementation.md#35-clang-tidy-beyond-includes))
+- **Done when.** `tidy-diff` is required on `master`. ([Details →](./roadmap_details/03_quality_of_implementation.md#clang-tidy))
 
 ### 3.10 More analyzers, triaged once **S**
 
@@ -287,19 +268,12 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
   - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together.
 - **Done when.** A release newer than 3.28 imports and partitions on a CPU without AVX-512, and both bounds allow it. ([Details →](./roadmap_details/03_quality_of_implementation.md#kahip-327))
 
-### 3.24 Units still over the size target **S–M** {#cognitive-complexity}
+### 3.27 Operation digests on macOS and Windows **S** {#cross-isa-determinism}
 
-- **State today.** The nine monoliths are split and every unit is under 1,200 of cognitive complexity in SonarCloud's count ([numbers](./static_analysis.md#split-units)). Six are still over 1,600 lines of code: `mesh_cad_face.cpp`, which is one function, `pipeline_dispatch_b.cpp` and four C API units of flat wrappers.
+- **State today.** `tools/compare_digests.py` compares two runs of `meshioplusplus_bench_ops --hash --canonical --dump`, and `weekly_quality.yml` compares x86-64 with aarch64 on Linux. MSVC builds rely on `/fp:precise`, and no digest from macOS or Windows exists.
 - **Steps.**
-  - **3.24.5 The units over 1,600 lines of code.** Turn the phases of `mcad_mesh_face` into the methods of a class, with the digests of `mesh_cad_surface` unchanged; split the flat units only if their compile time asks for it (3.17.3).
-- **Done when.** `mesh_cad_face.cpp` is under 1,600 lines of code with the digests unchanged, and the flat units are split or declared exempt. ([Details →](./roadmap_details/03_quality_of_implementation.md#cognitive-complexity))
-
-### 3.27 Cross-ISA floating-point determinism audit (`x86_64`, `aarch64`, `wasm32`) **S** {#cross-isa-determinism}
-
-- **State today.** The core's compile options carry `-ffp-contract=off` for GNU and Clang (`_mio_core_copts`, `CMakeLists.txt` lines 836–845); MSVC's default `/fp:precise` never contracts.
-- **Steps.**
-  - **3.27.2 Cross-runner digest comparison (`x86_64` vs `aarch64` vs `wasm32`).** Run `meshioplusplus_bench_ops --hash --tier S` on `ubuntu-24.04` (`x86_64`), `ubuntu-24.04-arm` (`aarch64`), `macos-14` (`arm64`), `windows-latest`, and…
-- **Done when.** No unintended FMA contraction difference exists across Linux/macOS/Windows/WASM builds for pure-algebraic operations, and an `aarch64` determinism check runs in… ([Details →](./roadmap_details/03_quality_of_implementation.md#cross-isa-determinism))
+  - **3.27.2 Digests of Apple Clang and MSVC.** Add `macos-15` and `windows-2025` legs to the `architecture-digests` job and compare each with the Linux run of its architecture. Expect the rows that call the maths library to differ, and look for any row that does not call it.
+- **Done when.** Every tier S row that differs on macOS or Windows is explained by a maths function, and the result is in the benchmarks page. ([Details →](./roadmap_details/03_quality_of_implementation.md#cross-isa-determinism))
 
 ### 3.30 Compile-time memory-safety spike with Safe C++ (`safec++ -fsyntax-only`) **S** {#safe-cxx-spike}
 
@@ -364,7 +338,7 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 
 - **State today.** The provider registry, the add-on wheels and plugin loading work on Linux and macOS ([plan](./python_packages_plan.md)).
 - **Steps.**
-  - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` refuses MSYS and Cygwin (lines 30–36) and builds with `-fPIC -fvisibility=hidden` and `make`, so the Windows wheel sets `WITH_HDF5=OFF WITH_NETCDF=OFF` (`wheels.yml` lines 166–167) and Python falls back to h5py and netCDF4 (the `__has_hdf5__`-style flags, `bindings/python/_core.cpp` lines 2005–2057).
+  - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` refuses MSYS and Cygwin (lines 30–36) and builds with `-fPIC -fvisibility=hidden` and `make`, so the Windows wheel sets `WITH_HDF5=OFF WITH_NETCDF=OFF` (`wheels.yml` lines 166–167) and Python falls back to h5py and netCDF4 (the `__has_hdf5__`-style flags, set in `bindings/python/_core.cpp`).
   - **4.7.2 Plugins on Windows.** A DLL binds its imports at link time against a named import library, so a plugin cannot borrow its host's symbols as an ELF or Mach-O one does (`ENABLE_EXPORTS`, `CMakeLists.txt` line 2254; `cmake/plugins.cmake` stops with a fatal error on `WIN32`, lines 13–15).
 - **Done when.** The Windows wheel imports `meshioplusplus` with `__has_hdf5__` true and reads and writes `.h5` and `.nc` through the core (the existing HDF5 and netCDF round-trip tests under… ([Details →](./roadmap_details/04_ecosystem_reach.md#47-split-python-packages-windows))
 
@@ -419,10 +393,10 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 
 ### 4.17 A nanobind spike **M, spike** {#nanobind-spike}
 
-- **State today.** pybind11 is the only binding layer: `bindings/python/_core.cpp` (12,353 lines), `bindings/python/np_conversions.hpp` and the five add-on modules under `packages/python/`.
+- **State today.** pybind11 is the only binding layer: the 13 `bindings/python/_core*.cpp` units (14,000 lines), `bindings/python/np_conversions.hpp` and the five add-on modules under `packages/python/`.
 - **Steps.**
   - **4.17.1 Measure the baseline.** Record the five measurements of the paragraph above for the pybind11 build on `ubuntu-24.04`, with `python -X importtime`, `size` on the stripped…
-  - **4.17.2 Port one slice.** After 3.17.3 splits `_core.cpp`, port one domain unit to nanobind on a branch and repeat the five measurements, including the capsule lifetime tests of… Build it in linked mode and in split mode, the one that can target `abi3t`.
+  - **4.17.2 Port one slice.** Port one `_core_*.cpp` unit to nanobind on a branch and repeat the five measurements, including the capsule lifetime tests of… Build it in linked mode and in split mode, the one that can target `abi3t`.
   - **4.17.3 Decide.** Write the numbers into [spikes](./spikes.md) and either add a *Non-goals* entry or open a phased migration with the `NB_DOMAIN` question answered.
 - **Done when.** [Spikes](./spikes.md) has an entry with the five before-and-after numbers and a decision, and the branch is deleted or merged by it. ([Details →](./roadmap_details/04_ecosystem_reach.md#nanobind-spike))
 
@@ -445,14 +419,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.19.2 Reference C99 plugin and cross-runtime test.** Add `tests/cpp/plugin/fake_c_plugin.c` compiled as pure C99 with an incompatible C++/CRT configuration (`/MT` host + `/MD` plugin on Windows; `-static-libstdc++` host + `-fvisibility=hidden` C plugin on Linux) and assert clean registration, execution, and structured error propagation.
   - **4.19.3 Migrate CLI plugin archives (4.8.1, 4.8.2)** onto `mio_plugin_init_v1` so release plugins survive minor/major C++ ABI bumps and static-runtime CLIs on Linux, macOS, and Windows. **M**
 - **Done when.** A pure-C99 plugin and a Rust `cdylib` plugin compiled independently load into the statically linked Linux and Windows CLI executables and return structured errors without crossing C++… ([Details →](./roadmap_details/04_ecosystem_reach.md#c-abi-plugins))
-
-### 4.21 Native multi-scale graph-hierarchy builder (`multiscale_graph`) for physics-ML neural operators **M** {#multiscale-ml-graph}
-
-- **State today.** `src/python/meshioplusplus/_ml.py` builds single-level PyTorch Geometric `Data` objects (`to_pyg`, calling `operations/neighbors.hpp` for k-NN / radius / mesh-edge CSR graphs), `operations/decimate.hpp` and `operations/agglomerate.hpp` coarsen surface and volume meshes, and `operations/transfer_operator.hpp` builds two-level sparse CSR prolongation/restriction matrices (`TransferOperatorResult`).
-- **Steps.**
-  - **4.21.1 Core `multiscale_graph` operation (`include/meshioplusplus/operations/multiscale_graph.hpp`).** `MultiscaleGraphOptions` (`mNumLevels = 3`, `mCoarsenMethod = BiStrideBfs|GeometricDecimate|Agglomerate`, `mCoarsenRatio = 0.25`, `mIncludeWorldEdges = false`, `mWorldRadius = 0.0`, `mComputeEdgeFeatures = true`).
-  - **4.21.2 Zero-copy PyG / PhysicsNeMo / Arrow / DLPack handoff.** Expose `to_multiscale_pyg(mesh, levels=3, ...)` in `_ml.py` (wrapping the native `NDArray` buffers via DLPack / `torch.from_dlpack` with zero copies on…
-- **Done when.** Building a 4-level hierarchy on a 250k-node mixed aerodynamic surface+volume mesh completes in < 80 ms in C++ (`BiStrideBfs`, > 25× faster than Python NetworkX/SciPy preprocessing)… ([Details →](./roadmap_details/04_ecosystem_reach.md#multiscale-ml-graph))
 
 ### 4.25 IDE JSON Schema integration for pipeline files **S** {#ide-pipeline-schema}
 
@@ -650,12 +616,12 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
-2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside a new interchange format: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11).
+2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, the upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
-4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; the last oversized units in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
+4. **Quality and tooling ([§3](#quality-of-implementation))** — structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), digests on macOS and Windows (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings, physics-ML, and front ends** — the native multi-scale physics-ML graph builder (4.21) first, whose arrays the [Arrow C Data Interface](./interop.md#arrow-c-data) can hand over; then solver adapters (4.16), the Jupyter widget (4.12), and IDE pipeline schema registration (4.25).
+7. **Bindings and front ends** — solver adapters (4.16) first, then the Jupyter widget (4.12), and IDE pipeline schema registration (4.25).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
 10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
@@ -667,8 +633,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 
 ```
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
-2.3.8.1 Elmer/MFEM on merge_by_global_id ──► 2.3.8.2 Nemesis writer
-7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
+7.1 clean reliability and security ratings ──► 7.4 required gates
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
@@ -683,11 +648,11 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
-| Format depth and new domains | 1.1.2, 2.3.1 to 2.3.11, 2.4.9, 2.4.11 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.grdecl`/`.egrid` and STEP AP242 tessellated round-trip in both engines |
+| Format depth and new domains | 1.1.2, 2.3.1 to 2.3.11, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; STEP AP242 tessellated round-trip in both engines |
 | Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
-| Large data and physics-ML | 2.3.7.5, 4.21 | `multiscale_graph` feeds PyG/DLPack zero-copy |
+| Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.16, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 

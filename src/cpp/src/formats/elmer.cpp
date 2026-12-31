@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
@@ -539,6 +540,61 @@ void elm_read_serial(const fs::path& rDir, bool Lenient, ElmMesh& rMesh) {
     elm_read_names(rDir / "mesh.names", rMesh);
 }
 
+// `rRec`'s elements by ascending id, when no two of them share one (ElmerGrid
+// numbers the boundary elements of each part from 1: those keep the parts' order).
+void elm_sort_records(ElmRecords& rRec) {
+    const std::vector<std::int64_t>& ids = rRec.mIds;
+    if (std::is_sorted(ids.begin(), ids.end()))
+        return;
+    std::vector<std::size_t> order(rRec.Size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return ids[a] < ids[b]; });
+    for (std::size_t k = 1; k < order.size(); ++k)
+        if (ids[order[k - 1]] == ids[order[k]])
+            return;
+    ElmRecords out;
+    out.mNodes.reserve(rRec.mNodes.size());
+    for (const std::size_t e : order) {
+        out.mIds.push_back(ids[e]);
+        out.mTags.push_back(rRec.mTags[e]);
+        out.mCodes.push_back(rRec.mCodes[e]);
+        out.mParts.push_back(rRec.mParts[e]);
+        out.mParents.push_back(rRec.mParents[e]);
+        out.mNodes.insert(out.mNodes.end(),
+                          rRec.mNodes.begin() + static_cast<std::ptrdiff_t>(rRec.mOffsets[e]),
+                          rRec.mNodes.begin() + static_cast<std::ptrdiff_t>(rRec.mOffsets[e + 1]));
+        out.mOffsets.push_back(out.mNodes.size());
+    }
+    rRec = std::move(out);
+}
+
+// Nodes and elements by ascending global id, so the merged parts are the serial
+// mesh and not the order its partitioning visited it in.
+void elm_sort_by_id(ElmMesh& rMesh) {
+    const std::vector<std::int64_t>& ids = rMesh.mNodeIds;
+    if (!std::is_sorted(ids.begin(), ids.end())) {
+        std::vector<std::size_t> order(ids.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::sort(order.begin(), order.end(),
+                  [&](std::size_t a, std::size_t b) { return ids[a] < ids[b]; });
+        std::vector<std::int64_t> sorted_ids;
+        std::vector<double> coords;
+        sorted_ids.reserve(ids.size());
+        coords.reserve(rMesh.mCoords.size());
+        for (const std::size_t n : order) {
+            rMesh.mNodeIndex[ids[n]] = static_cast<std::int64_t>(sorted_ids.size());
+            sorted_ids.push_back(ids[n]);
+            coords.insert(coords.end(), rMesh.mCoords.begin() + static_cast<std::ptrdiff_t>(3 * n),
+                          rMesh.mCoords.begin() + static_cast<std::ptrdiff_t>(3 * n + 3));
+        }
+        rMesh.mNodeIds = std::move(sorted_ids);
+        rMesh.mCoords = std::move(coords);
+    }
+    elm_sort_records(rMesh.mBulk);
+    elm_sort_records(rMesh.mBoundary);
+}
+
 // Parts `First`..`Last` (0-based, inclusive) of a partitioning directory, merged.
 void elm_read_parts(const fs::path& rDir, std::size_t First, std::size_t Last, bool Lenient,
                     ElmMesh& rMesh) {
@@ -552,6 +608,8 @@ void elm_read_parts(const fs::path& rDir, std::size_t First, std::size_t Last, b
         elm_read_elements(rDir, stem + ".boundary", true, static_cast<int>(p), Lenient,
                           rMesh.mBoundary, seen, seen_sides);
     }
+    if (Last > First)
+        elm_sort_by_id(rMesh);
     rMesh.mHasParts = true;
     // ElmerGrid keeps mesh.names next to the partitioning directory.
     elm_read_names(rDir.parent_path() / "mesh.names", rMesh);

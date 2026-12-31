@@ -239,6 +239,7 @@ _TIME_CAPABLE_READERS = (
     "selafin",
     "nek5000",
     "amrex",
+    "egrid",
 )
 
 # Formats whose "file" is a DIRECTORY. A glob must keep those entries, which

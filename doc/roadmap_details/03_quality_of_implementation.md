@@ -28,24 +28,14 @@ The CAD corpus ([benchmarks](../benchmarks.md#cad-corpus), `tools/cad_corpus.py`
   - **3.3.2 ABC chunk sample.** Record the SHA-256 hashes of the selected ABC STEP chunk from a scheduled `cad_corpus.yml` run and commit them to the manifest.
 - **Done when.** The CAD corpus manifest names the NIST and ABC sources with pinned SHA-256 hashes and `cad_corpus.yml` stays green.
 
-### 3.5 Clang-Tidy beyond includes
+### 3.5 Clang-Tidy beyond includes {#clang-tidy}
 
-The checked set is enabled in `.clang-tidy`, baselined per family in `tools/tidy/*.json`, and gated on changed lines (`tidy-diff` in `.github/workflows/ci.yml`) and on `master` (`tidy-report`; see [static analysis](../static_analysis.md#clang-tidy)). `tools/tidy/misc.json` is at **0** findings, and splitting `src/cpp/cli/main.cpp`, `bindings/c/c_api.cpp`, `pipeline.cpp`, `openfoam.cpp`, `nastran_op2.cpp`, `mfem.cpp`, and `mesh_cad.cpp` removed **1,705+** baseline findings (with `bindings/c/.clang-tidy` exempting C99 `readability-identifier-naming` on `mio_*` parameter names). **S–M**
+Every check of `.clang-tidy` is clean on the MESHIO, NATIVE and KRATOS trees, with the exceptions marked in the code and the checks left off explained in the file's header; see [static analysis](../static_analysis.md#clang-tidy). **XS**
 
-- **State today.** `.clang-tidy` enables the families named above; `tools/tidy/{bugprone,cert,cppcoreguidelines,misc,modernize,performance,readability}.json` hold the baselines (`tools/tidy_baseline.py`), `tidy-diff` in `.github/workflows/ci.yml` gates changed lines and `tidy-report` runs on `master`. Only the C99 header exclusion, the per-family pay-down and the two admin items below remain.
-- **Remaining baseline inventory (4,235 total across 6 families).**
-  - **C99 public header noise (2,067 of 4,235 — 49% of total):** `bindings/c/include/meshioplusplus/meshioplusplus.h` alone accounts for `1,763` `readability-identifier-naming` and `304` `modernize-use-using` findings because C++ TUs include this C99 header. Tightening `HeaderFilterRegex` in root `.clang-tidy` from `(src/cpp/include|bindings/c/include)/meshioplusplus/.*` to `src/cpp/include/meshioplusplus/.*` while scanning `bindings/c/` with its own `bindings/c/.clang-tidy` (which disables `modernize-use-using` and C++ `readability-identifier-naming`) immediately eliminates all 2,067 false positives without touching the public C99 header.
-  - **`cert` (106 findings):** `cert-err33-c` (71, unchecked `snprintf`/`sscanf`/`fseek` returns — wrap or `(void)` where bounded by `snprintf_c`), `cert-err34-c` (19, `atoi`/`atof` → replace with `detail/fast_number.hpp` / `text_scan_int`), `cert-str34-c` (6, signed `char` cast to `int` before comparison → `static_cast<unsigned char>`). Top files: `src/cpp/src/formats/unv.cpp` (17), `src/cpp/src/formats/nastran.cpp` (14), `src/cpp/src/formats/ensight.cpp` (11).
-  - **`bugprone` (163 findings):** `bugprone-implicit-widening-of-multiplication-result` (50, `int * int` widened to `size_t` offset — cast left operand to `std::size_t` first, preventing 32-bit overflow on large meshes), `bugprone-unchecked-optional-access` (33), `bugprone-empty-catch` (18). Top files: `src/cpp/src/formats/tecplot.cpp` (19), `src/cpp/src/formats/gid_read.cpp` (7), `src/cpp/src/formats/ensight.cpp` (6).
-  - **`performance` (206 findings):** `performance-inefficient-string-concatenation` (71), `performance-unnecessary-copy-initialization` (57), `performance-inefficient-vector-operation` (56). Top files: `src/cpp/src/formats/nastran_h5.cpp` (12), `src/cpp/src/formats/pvtu.cpp` (9), `src/cpp/src/detail/step_brep.cpp` (8).
-  - **`cppcoreguidelines` (330 findings):** `cppcoreguidelines-init-variables` (250), `cppcoreguidelines-pro-type-member-init` (80). Top files: `src/cpp/src/formats/exodus.cpp` (61), `src/cpp/src/detail/primitive_geom.cpp` (12), `src/cpp/src/operations/primitives.cpp` (10).
-  - **`modernize` (1,148 findings; 844 outside `meshioplusplus.h`):** `modernize-use-using` (304, all in `meshioplusplus.h`), `modernize-concat-nested-namespaces` (289), `modernize-use-starts-ends-with` (202). Top C++ files: `src/cpp/src/formats/exodus.cpp` (25), `src/cpp/src/formats/lsdyna_d3plot.cpp` (22).
-  - **`readability` (2,282 findings; 519 outside `meshioplusplus.h`):** `readability-identifier-naming` (2,282). Top C++ files: `src/cpp/src/formats/vtu_read.cpp` (15), `src/cpp/src/operations/quality.cpp` (12).
-- **Remaining steps.**
-  - **3.5.1** Exclude `bindings/c/include/` from C++-only checks in `.clang-tidy` / `tools/tidy_baseline.py` and re-record `modernize.json` and `readability.json` (−2,067 findings), then pay down the remaining six per-family baselines in priority order (`cert` → `bugprone` → `performance` → `cppcoreguidelines` → `modernize` → `readability`), checking `tools/bench_ops.sh --hash` and `tools/bench_instructions.py --check` after each batch.
-  - **3.5.2** Add `NATIVE` and `KRATOS` mesh-backend compile-db runs in `tools/tidy_report.py` / `tools/tidy/` (`build/configure.sh --mesh-backend NATIVE` and `KRATOS` with `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`) so backend-specific `#ifdef` branches are checked as well.
+- **State today.** `tidy-diff` in `.github/workflows/ci.yml` gates changed lines on pull requests, and `tidy-report` compares the whole tree with the empty baselines of `tools/tidy/` on `master`.
+- **Steps.**
   - **3.5.3** *(Repo admin)* Mark `tidy-diff` as a required status check in GitHub branch-protection settings for `master`.
-- **Done when.** All per-family baselines reach zero (or documented `NOLINT(<check>): <reason>`), `NATIVE` and `KRATOS` baselines exist, and `tidy-diff` is required on `master`.
+- **Done when.** `tidy-diff` is required on `master`.
 
 ### 3.10 More analyzers, triaged once
 
@@ -96,23 +86,14 @@ Most `kahip` PyPI wheels from 3.27 on die with `Illegal instruction` (`SIGILL`) 
   - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together.
 - **Done when.** A release newer than 3.28 imports and partitions on a CPU without AVX-512, and both bounds allow it.
 
-### 3.24 Units still over the size target {#cognitive-complexity}
+### 3.27 Operation digests on macOS and Windows {#cross-isa-determinism}
 
-Nine multi-thousand-line translation units were split along internal seams, for incremental rebuilds, analyzer turnaround and reviewability, with no change to an ABI or a digest. The target was 1,600 lines of code and a cognitive complexity of 1,200 per unit, and [static analysis](../static_analysis.md#split-units) holds the numbers. **S–M**
+The digests of the tier S operations agree between x86-64, aarch64 and wasm32 wherever the maths library does ([across architectures](../benchmarks.md#across-architectures)). Apple's and Microsoft's libraries and compilers have not been compared. **S**
 
-- **State today.** Every unit is under the complexity target. Six are over the size target: `src/cpp/src/operations/mesh_cad_face.cpp` (1,818), `src/cpp/src/operations/pipeline_dispatch_b.cpp` (1,718) and the C API's `c_api_ops_geo.cpp` (2,124), `c_api_ops_render.cpp` (1,808), `c_api_ops_mesh.cpp` (1,792) and `c_api_ops_field.cpp` (1,607).
+- **State today.** `tools/compare_digests.py` compares two runs of `meshioplusplus_bench_ops --hash --canonical --dump`, and `weekly_quality.yml` compares x86-64 with aarch64 on Linux. MSVC builds rely on `/fp:precise`, and no digest from macOS or Windows exists.
 - **Steps.**
-  - **3.24.5 The units over 1,600 lines of code.** `mcad_mesh_face` is one function of 2,100 lines and most of the unit's complexity: turn its phases into the methods of a class, as `McadSurfaceRun` does for `mcad_surface_run`, and compare the digests of `mesh_cad_surface` over the CAD JSON fixtures and options before and after. The other five are flat wrappers, one per operation, whose complexity is 370 to 630: split them only if their compile time asks for it (3.17.3).
-- **Done when.** `mesh_cad_face.cpp` is under 1,600 lines of code with the digests unchanged, and the flat units are split or declared exempt.
-
-### 3.27 Cross-ISA floating-point determinism audit (`x86_64`, `aarch64`, `wasm32`) {#cross-isa-determinism}
-
-On `x86_64`, `tools/bench_ops.sh --hash` guarantees bit-identical digests across `SEQ`, `OPENMP`, `TBB`, and `THREADS` at 1, 4, and 8 threads because `CMakeLists.txt` compiles the core with `-ffp-contract=off` (preventing fused multiply-add `FMA` contraction differences). Whether all five split add-on wheels (`packages/python/meshioplusplus-*/CMakeLists.txt`), MSVC `/fp:precise` builds (which enable FMA contraction unless `/fp:contract-` or `fp_contract(off)` is set), ARM64 (`aarch64`, where FMA is baseline in hardware), and `wasm32` produce matching digests — and which operations call transcendental libm (`sin`, `cos`, `acos`, `atan2`, `exp`) that can differ by 1 ULP across glibc, Apple libSystem, Universal CRT, and musl — has never been tabulated. **S**
-
-- **State today.** The core's compile options carry `-ffp-contract=off` for GNU and Clang (`_mio_core_copts`, `CMakeLists.txt` lines 836–845); MSVC's default `/fp:precise` never contracts. `packages/python/meshioplusplus-*/` set no floating-point flag of their own, and `.github/workflows/weekly_quality.yml` has an `s390x-big-endian` job but no `aarch64` or `wasm32` digest comparison.
-- **Steps.**
-  - **3.27.2 Cross-runner digest comparison (`x86_64` vs `aarch64` vs `wasm32`).** Run `meshioplusplus_bench_ops --hash --tier S` on `ubuntu-24.04` (`x86_64`), `ubuntu-24.04-arm` (`aarch64`), `macos-14` (`arm64`), `windows-latest`, and Node `wasm32`, diffing every row's SHA-256 digest: classify operations into *ISA-bit-identical* (pure IEEE-754 `+,-,*,/,sqrt`, such as `refine`, `extract_surface`, `clean`, `subdivide`, `iga_sample`) and *libm-transcendental* (documenting maximum observed ULP difference in [benchmarks](../benchmarks.md#determinism-check)).
-- **Done when.** No unintended FMA contraction difference exists across Linux/macOS/Windows/WASM builds for pure-algebraic operations, and an `aarch64` determinism check runs in `.github/workflows/weekly_quality.yml`.
+  - **3.27.2 Digests of Apple Clang and MSVC.** Add `macos-15` and `windows-2025` legs to the `architecture-digests` job and compare each with the Linux run of its architecture. Expect the rows that call the maths library to differ, and look for any row that does not call it.
+- **Done when.** Every tier S row that differs on macOS or Windows is explained by a maths function, and the result is in the benchmarks page.
 
 ### 3.30 Compile-time memory-safety spike with Safe C++ (`safec++ -fsyntax-only`) {#safe-cxx-spike}
 

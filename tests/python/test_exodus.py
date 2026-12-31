@@ -554,7 +554,7 @@ def test_cell_data_round_trips_as_element_variables(reader, writer, tmp_path):
 @pytest.mark.parametrize("writer", _writers())
 @pytest.mark.parametrize("reader", _readers())
 def test_multi_component_cell_data_round_trips(reader, writer, tmp_path):
-    """A vector cell field: trailing dims become extra netCDF dimensions."""
+    """A vector cell field is one element variable per component."""
     mesh = _two_block_mesh()
     mesh.cell_data["stress"] = [
         np.array([[0.0, 1.0, 2.0]]),
@@ -569,6 +569,84 @@ def test_multi_component_cell_data_round_trips(reader, writer, tmp_path):
     assert values[1].shape == (2, 3)
     assert values[0].tolist() == [[0.0, 1.0, 2.0]]
     assert values[1].tolist() == [[3.0, 4.0, 5.0], [6.0, 7.0, 8.0]]
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_arrays_are_the_scalars_the_exodus_library_knows(reader, writer, tmp_path):
+    """Exodus has scalar variables only, found by the names of the file's storage
+    model (`file_size`). SEACAS's tools read nothing of a file that mixes the two."""
+    mesh = _two_block_mesh()
+    n = len(mesh.points)
+    long = "a name of more than thirty-three characters"
+    mesh.point_data = {
+        "T": np.arange(n, dtype=float),
+        "U": np.arange(3 * n, dtype=np.float32).reshape(n, 3),
+        "one": np.arange(n, dtype=np.int32).reshape(n, 1),
+        "tensor": np.arange(4 * n, dtype=float).reshape(n, 2, 2),
+        long: np.arange(2 * n, dtype=np.int64).reshape(n, 2),
+    }
+    mesh.cell_data = {
+        "F": [np.arange(4.0).reshape(1, 2, 2), np.arange(8.0).reshape(2, 2, 2)]
+    }
+    out = tmp_path / "scalars.exo"
+    writer(out, mesh)
+    with netCDF4.Dataset(out) as nc:
+        assert nc.file_size == 1
+        nc.set_auto_mask(False)
+        assert "coord" not in nc.variables
+        np.testing.assert_array_equal(nc["coordy"][:], mesh.points[:, 1])
+
+        def names(key):
+            return [b"".join(row).decode().rstrip("\0") for row in nc[key][:]]
+
+        assert names("name_nod_var") == ["T", "UX", "UY", "UZ"] + [
+            f"{long}_1",
+            f"{long}_2",
+            "one",
+            "tensor_1",
+            "tensor_2",
+            "tensor_3",
+            "tensor_4",
+        ]
+        assert names("name_elem_var") == ["F_1", "F_2", "F_3", "F_4"]
+        assert nc["elem_var_tab"].shape == (2, 4)
+        for k in range(11):
+            var = nc[f"vals_nod_var{k + 1}"]
+            assert var.dimensions == ("time_step", "num_nodes")
+        np.testing.assert_array_equal(
+            nc["vals_nod_var3"][0], mesh.point_data["U"][:, 1]
+        )
+        np.testing.assert_array_equal(nc["vals_elem_var2eb2"][0], [1.0, 5.0])
+
+    back = reader(out)
+    assert set(back.point_data) == set(mesh.point_data)
+    for name, values in mesh.point_data.items():
+        assert back.point_data[name].dtype == values.dtype, name
+        np.testing.assert_array_equal(back.point_data[name], values)
+    for got, want in zip(back.cell_data["F"], mesh.cell_data["F"]):
+        np.testing.assert_array_equal(got, want)
+
+
+@pytest.mark.parametrize("reader", _readers())
+def test_components_a_tool_renamed_stay_scalars(reader, tmp_path):
+    """The shapes are only used while the names are those the writer gave."""
+    mesh = _two_block_mesh()
+    n = len(mesh.points)
+    mesh.point_data = {"a": np.arange(2.0 * n).reshape(n, 2)}
+    out = tmp_path / "renamed.exo"
+    py_exodus.write(out, mesh)
+    with netCDF4.Dataset(out, "r+") as nc:
+        nc["name_nod_var"][1, 0] = b"b"
+    back = reader(out)
+    assert sorted(back.point_data) == ["a_1", "b_2"]
+    np.testing.assert_array_equal(back.point_data["b_2"], mesh.point_data["a"][:, 1])
+    # An attribute that describes more than there is.
+    for bad in ([0, 1, 9], [0, 5, 2], [-1, 1, 2], [0], [0, 1, 0]):
+        with netCDF4.Dataset(out, "r+") as nc:
+            nc["name_nod_var"][1, 0] = b"a"
+            nc["name_nod_var"].setncattr("meshio_shapes", np.array(bad, dtype="i8"))
+        assert sorted(reader(out).point_data) == ["a_1", "a_2"]
 
 
 @pytest.mark.parametrize("writer", _writers())

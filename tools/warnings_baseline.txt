@@ -54,11 +54,13 @@ src/cpp/src/formats/dolfin.cpp	log::warn	DOLFIN XML can only handle one cell typ
 src/cpp/src/formats/dolfin.cpp	log::warn	DOLFIN XML is a legacy format. Consider using XDMF instead
 src/cpp/src/formats/dolfin.cpp	log::warn	DOLFIN: cell_data '
 src/cpp/src/formats/dolfin.cpp	log::warn	DOLFIN: point_data '
+src/cpp/src/formats/egrid.cpp	log::warn	egrid: '
 src/cpp/src/formats/elmer.cpp	log::warn	Elmer mesh writer
 src/cpp/src/formats/elmer.cpp	log::warn	Elmer mesh writer: an Elmer mesh holds no data arrays; point, cell and field
 src/cpp/src/formats/ensight.cpp	log::warn	EnSight: skipping cell data '
 src/cpp/src/formats/ensight.cpp	log::warn	EnSight: skipping field data '
 src/cpp/src/formats/ensight.cpp	log::warn	EnSight: skipping point data '
+src/cpp/src/formats/exodus.cpp	log::warn	Exodus: '
 src/cpp/src/formats/exodus.cpp	log::warn	Exodus: assembly '
 src/cpp/src/formats/exodus.cpp	log::warn	Exodus: cell_data '
 src/cpp/src/formats/exodus.cpp	log::warn	Exodus: field_data '

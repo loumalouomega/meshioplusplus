@@ -6328,6 +6328,20 @@ step('tile returns a tileset', () => {
     assert.throws(() => m.tile(cubeSurface, { depth: 2 }), /depth/);
 });
 
+step('multiscaleGraph', () => {
+    const g = m.multiscaleGraph(cubeSurface, { numLevels: 1, worldRadius: 1.1 });
+    assert.equal(g.levels.length, 2);
+    const [fine, coarse] = g.levels;
+    assert.equal(fine.pointDim, 3);
+    assert.equal(fine.edgeIndex.length, 2 * 2 * 18);
+    assert.equal(fine.edgeFeatures.length, 4 * 2 * 18);
+    assert.equal(fine.indptr[8], fine.weights.length);
+    assert.equal(coarse.points.length, 3 * fine.ids.length);
+    assert.equal(coarse.ids, null);
+    assert.equal(g.worldEdgeIndex.length, 0); // every pair that near has an edge
+    assert.throws(() => m.multiscaleGraph(cubeSurface, { coarsening: 'random' }), /unknown/);
+});
+
 step('adjacency and writeGraph', () => {
     const g = m.adjacency(cubeSurface);
     assert.equal(g.indptr.length, 9);

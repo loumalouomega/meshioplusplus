@@ -311,17 +311,15 @@ def test_partitioned_write_reads_back(engine, tmp_path):
     )
     merged = engine.read(pdir)
 
-    # The merged mesh lists points part by part: compare cells by their corners
-    # and their part labels.
-    def cells(m, labels):
-        return sorted(
-            (c.type, tuple(sorted(map(tuple, m.points[row].tolist()))), int(lab))
-            for c, lab_block in zip(m.cells, labels)
-            for row, lab in zip(np.asarray(c.data), lab_block)
-        )
-
-    assert cells(merged, merged.cell_data["partition:part"]) == cells(
-        mesh, mesh.cell_data["partition:part"]
+    # The merged mesh is the serial one: points and cells by ascending global id.
+    np.testing.assert_array_equal(merged.points, mesh.points)
+    serial = engine.read(tmp_path / "out")
+    np.testing.assert_array_equal(merged.points, serial.points)
+    assert [c.type for c in merged.cells] == [c.type for c in serial.cells]
+    for key in range(len(serial.cells)):
+        np.testing.assert_array_equal(merged.cells[key].data, serial.cells[key].data)
+    np.testing.assert_array_equal(
+        merged.cell_data["partition:part"][0], serial.cell_data["partition:part"][0]
     )
     # shared nodes: `id count owner others`, the lowest part owning
     shared = (pdir / "part.2.shared").read_text().split("\n")

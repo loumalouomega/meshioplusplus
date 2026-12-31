@@ -2684,6 +2684,15 @@ end
     @test extrema(g.indices) == (1, 8)
     @test length(adjacency(cube; kind="cell").indptr) == 12 + 1
     @test_throws MeshioError adjacency(cube; kind="edge")
+    mg = multiscale_graph(cube; num_levels=1)
+    @test length(mg.levels) == 2
+    fine = mg.levels[1]
+    @test size(fine.points) == (3, 8) && size(fine.edge_index) == (2 * 18, 2)
+    @test extrema(fine.edge_index) == (1, 8) && size(fine.edge_features) == (4, 2 * 18)
+    @test fine.points[:, fine.ids] == mg.levels[2].points
+    @test fine.indptr[end] == length(fine.indices) + 1 == length(fine.weights) + 1
+    @test mg.levels[2].ids === nothing && mg.world_edge_index === nothing
+    @test_throws MeshioError multiscale_graph(cube; coarsening="random")
     gpath = joinpath(mktempdir(), "cube.graph")
     gs = write_graph(gpath, cube)
     @test (gs.num_vertices, gs.num_edges) == (8, 18)

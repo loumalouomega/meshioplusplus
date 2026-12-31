@@ -135,7 +135,8 @@ NDArray coord_convert_array(const NDArray& rIn, const std::string& rName,
     double* po = out.As<double>();
     parallel_for(rows, [&](std::size_t i) {
         Vec3 coords;
-        std::array<Vec3, 3> basis{};
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
+        std::array<Vec3, 3> basis;
         coord_local(rF, rOptions.mSystem, rPositions[i], coords, basis);
         double in[9];
         for (std::size_t k = 0; k < width; ++k)
@@ -268,7 +269,8 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
         std::int64_t singular = 0;
         for (std::size_t i = 0; i < n; ++i) {
             Vec3 c;
-            std::array<Vec3, 3> basis{};
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
+            std::array<Vec3, 3> basis;
             if (coord_local(frame, rOptions.mSystem, points[i], c, basis))
                 ++singular;
             pc[i * 3 + 0] = c[0];

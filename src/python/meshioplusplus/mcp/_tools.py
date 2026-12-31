@@ -441,6 +441,7 @@ _CACHE_UNSAFE_FORMATS = frozenset(
         "tetgen",
         "triangle",
         "dolfin",
+        "egrid",
         "elmer",
         "amrex",
         "febio",
@@ -455,6 +456,7 @@ _CACHE_UNSAFE_FORMATS = frozenset(
         "physicsnemo",
         # decks that follow include files
         "abaqus",
+        "grdecl",
         "lsdyna",
         "nastran",
         # directory formats
@@ -9443,12 +9445,15 @@ def tool_export_dataset(
     location="point",
     dataset_format="parquet",
     mesh_id="stem",
+    multiscale=None,
 ):
     """Export a set of meshes as one dataset keyed by mesh_id.
 
     Hive-partitioned Parquet (needs the [arrow] extra), or chunked zarr/hdf5
     groups (the [zarr] extra / h5py). Same input shape as the `sequence`
     tool: exactly one of input_pattern (a sandboxed glob) or input_paths.
+    ``multiscale``, a dictionary of ``multiscale_graph`` options, stores each mesh's
+    graph hierarchy as well (zarr/hdf5).
     """
     from .._ml import write_dataset
 
@@ -9471,6 +9476,7 @@ def tool_export_dataset(
         format=dataset_format,
         mesh_id=mesh_id,
         file_format=input_format,
+        multiscale=multiscale,
     )
     _cache_invalidate()  # a dataset is a directory of files
     return _json_safe({"output_path": resolved_out, **manifest})

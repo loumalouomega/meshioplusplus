@@ -28,6 +28,7 @@
 
 // System includes
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -59,13 +60,14 @@ public:
      */
     explicit MeshDigest(bool Canonical = false) : mCanonical(Canonical) {}
 
-    void Bytes(const void* pData, std::size_t n) {
-        const auto* b = static_cast<const unsigned char*>(pData);
-        for (std::size_t i = 0; i < n; ++i) {
-            mH ^= b[i];
-            mH *= 1099511628211ull;
-        }
-    }
+    /**
+     * Also write what is hashed to @p pFile, for `tools/compare_digests.py` to say how
+     * far apart two platforms' results are: records of a kind byte (0 anything else, 1
+     * the doubles of a floating array with `Canonical`), a 64-bit size and the bytes.
+     */
+    void DumpTo(std::FILE* pFile) { mpDump = pFile; }
+
+    void Bytes(const void* pData, std::size_t n) { Record(0, pData, n); }
     void U64(std::uint64_t v) { Bytes(&v, sizeof v); }
     void Str(const std::string& rS) {
         U64(rS.size());
@@ -138,6 +140,23 @@ public:
     std::uint64_t Value() const { return mH; }
 
 private:
+    void Hash(const void* pData, std::size_t n) {
+        const auto* b = static_cast<const unsigned char*>(pData);
+        for (std::size_t i = 0; i < n; ++i) {
+            mH ^= b[i];
+            mH *= 1099511628211ull;
+        }
+    }
+    void Record(unsigned char Kind, const void* pData, std::size_t n) {
+        Hash(pData, n);
+        if (mpDump != nullptr) {
+            const std::uint64_t size = n;
+            std::fwrite(&Kind, 1, 1, mpDump);
+            std::fwrite(&size, sizeof size, 1, mpDump);
+            if (n > 0)
+                std::fwrite(pData, 1, n, mpDump);
+        }
+    }
     void Widened(const meshioplusplus::NDArray& rA) {
         const bool floating = rA.Dtype() == meshioplusplus::DType::Float32 ||
                               rA.Dtype() == meshioplusplus::DType::Float64;
@@ -145,18 +164,21 @@ private:
         U64(rA.Shape().size());
         for (std::size_t d : rA.Shape())
             U64(d);
-        for (std::size_t i = 0; i < rA.Size(); ++i) {
-            if (floating) {
-                const double v = meshioplusplus::detail::read_double(rA, i);
-                Bytes(&v, sizeof v);
-            } else {
-                const std::int64_t v = meshioplusplus::detail::read_int(rA, i);
-                Bytes(&v, sizeof v);
-            }
+        if (floating) {
+            std::vector<double> values(rA.Size());
+            for (std::size_t i = 0; i < values.size(); ++i)
+                values[i] = meshioplusplus::detail::read_double(rA, i);
+            Record(1, values.data(), values.size() * sizeof(double));
+        } else {
+            std::vector<std::int64_t> values(rA.Size());
+            for (std::size_t i = 0; i < values.size(); ++i)
+                values[i] = meshioplusplus::detail::read_int(rA, i);
+            Record(0, values.data(), values.size() * sizeof(std::int64_t));
         }
     }
 
     bool mCanonical;
+    std::FILE* mpDump = nullptr;
     std::uint64_t mH = 14695981039346656037ull;
 };
 

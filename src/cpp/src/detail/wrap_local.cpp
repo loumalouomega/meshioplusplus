@@ -726,8 +726,10 @@ private:
                 if (loose(mTriPart[wlc_at(t)]))
                     continue;
                 const WlcTri& r_t = mWrap.mTris[wlc_at(t)];
-                edit.AddTriangle(point(r_t[0]), point(r_t[1]), point(r_t[2]), -1,
-                                 mAtTri[wlc_at(t)].mSourceCell);
+                // Braces, not arguments: `point` numbers a new point, and the order of a
+                // call's arguments is the compiler's.
+                const WlcTri made{point(r_t[0]), point(r_t[1]), point(r_t[2])};
+                edit.AddTriangle(made[0], made[1], made[2], -1, mAtTri[wlc_at(t)].mSourceCell);
                 place_of.push_back(static_cast<std::int64_t>(p));
             }
             for (const auto& [k, n] : pairs) {

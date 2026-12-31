@@ -397,6 +397,28 @@ def _read_serial(directory, lenient, mesh):
     _read_names(os.path.join(directory, "mesh.names"), mesh)
 
 
+def _sort_records(rec):
+    """``rec``'s elements by ascending id, when no two of them share one (ElmerGrid
+    numbers the boundary elements of each part from 1: those keep the parts' order)."""
+    if len(set(rec.ids)) != len(rec.ids):
+        return
+    order = sorted(range(len(rec.ids)), key=rec.ids.__getitem__)
+    for name in rec.__slots__:
+        values = getattr(rec, name)
+        setattr(rec, name, [values[e] for e in order])
+
+
+def _sort_by_id(mesh):
+    """Nodes and elements by ascending global id, so the merged parts are the serial
+    mesh and not the order its partitioning visited it in."""
+    order = sorted(range(len(mesh.node_ids)), key=mesh.node_ids.__getitem__)
+    mesh.node_ids = [mesh.node_ids[n] for n in order]
+    mesh.coords = [mesh.coords[n] for n in order]
+    mesh.node_index = {ident: k for k, ident in enumerate(mesh.node_ids)}
+    _sort_records(mesh.bulk)
+    _sort_records(mesh.boundary)
+
+
 def _read_parts(directory, first, last, lenient, mesh):
     seen, seen_sides = {}, set()
     for p in range(first, last + 1):
@@ -422,6 +444,8 @@ def _read_parts(directory, first, last, lenient, mesh):
             seen,
             seen_sides,
         )
+    if last > first:
+        _sort_by_id(mesh)
     mesh.has_parts = True
     _read_names(
         os.path.join(os.path.dirname(os.path.normpath(directory)), "mesh.names"), mesh

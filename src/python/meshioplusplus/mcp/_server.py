@@ -16,7 +16,7 @@ import inspect
 import json
 import os
 import sys
-from typing import Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Union
 
 try:  # mcp >= 2 renamed FastMCP to MCPServer (and moved it)
     from mcp.server.mcpserver import Image
@@ -6869,12 +6869,16 @@ def _register_gated(server: FastMCP) -> None:
         location: str = "point",
         dataset_format: str = "parquet",
         mesh_id: str = "stem",
+        multiscale: Optional[Dict[str, Any]] = None,
     ) -> dict:
         """Export a SET of meshes as one dataset keyed by mesh_id — a
         hive-partitioned Parquet directory (dataset_format: parquet, needs the
         [arrow] extra) or chunked zarr/hdf5 groups ([zarr] / h5py). Give
         exactly one of input_pattern (a glob) or input_paths; mesh_id: stem |
-        index. Returns the dataset manifest."""
+        index. multiscale (zarr/hdf5 only) also stores each mesh's graph
+        hierarchy: a dictionary with any of num_levels, coarsening
+        (bistride | decimate | agglomerate), kind, ratio, edge_features and
+        world_radius. Returns the dataset manifest."""
 
     @server.tool()
     @_forward(_tools.tool_export_cae)

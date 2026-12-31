@@ -536,7 +536,9 @@ inline void iga_net_elevate(IgaNet& rNet, std::size_t Dir, int T) {
 template <std::size_t N>
 class IgaScratch {
 public:
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): see mFixed
     IgaScratch() = default;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): see mFixed
     explicit IgaScratch(std::size_t Size, double Value = 0.0) { Assign(Size, Value); }
     IgaScratch(const IgaScratch&) = delete;
     IgaScratch& operator=(const IgaScratch&) = delete;
@@ -555,7 +557,9 @@ public:
     double operator[](std::size_t I) const { return mData[I]; }
 
 private:
-    std::array<double, N> mFixed{};
+    /// Not initialised: `Assign` fills what is used, and zeroing all of it cost up to a
+    /// quarter of an evaluation.
+    std::array<double, N> mFixed;
     std::vector<double> mHeap;
     double* mData = mFixed.data();
 };

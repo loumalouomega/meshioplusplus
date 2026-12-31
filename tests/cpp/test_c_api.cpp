@@ -8478,6 +8478,50 @@ TEST(CApi, TileWritesATileset) {
     mio_mesh_free(m);
 }
 
+TEST(CApi, MultiscaleGraph) {
+    mio_mesh* m = capi_cube_surface();
+    mio_multiscale_graph* g = mio_multiscale_graph_create(m, nullptr, nullptr, 1, 0.25, 1, 0.0);
+    ASSERT_NE(g, nullptr) << mio_last_error();
+    ASSERT_EQ(mio_multiscale_graph_num_levels(g), 2);
+    std::int64_t rows = 0, cols = 0;
+    ASSERT_NE(mio_multiscale_graph_reals(g, 0, "points", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, 8);
+    EXPECT_EQ(cols, 3);
+    ASSERT_NE(mio_multiscale_graph_ints(g, 0, "edge_index", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, 2);
+    EXPECT_EQ(cols, 2 * 18);
+    ASSERT_NE(mio_multiscale_graph_reals(g, 0, "edge_features", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, 2 * 18);
+    EXPECT_EQ(cols, 4);
+    const std::int64_t* start = mio_multiscale_graph_ints(g, 0, "indptr", &rows, nullptr);
+    ASSERT_NE(start, nullptr);
+    EXPECT_EQ(rows, 9);
+    ASSERT_NE(mio_multiscale_graph_ints(g, 0, "indices", &rows, nullptr), nullptr);
+    EXPECT_EQ(rows, start[8]);
+    ASSERT_NE(mio_multiscale_graph_reals(g, 0, "weights", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, start[8]);
+    EXPECT_EQ(cols, 1);
+    // Absent, and no such array.
+    EXPECT_EQ(mio_multiscale_graph_ints(g, 1, "ids", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -1);
+    EXPECT_EQ(mio_multiscale_graph_ints(g, 0, "world_edge_index", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -1);
+    for (const char* name : {"points", "nothing"}) {
+        EXPECT_EQ(mio_multiscale_graph_ints(g, 0, name, &rows, &cols), nullptr);
+        EXPECT_EQ(rows, -2);
+    }
+    EXPECT_EQ(mio_multiscale_graph_ints(g, 2, "ids", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -2);
+    EXPECT_EQ(mio_multiscale_graph_reals(nullptr, 0, "points", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -2);
+    mio_multiscale_graph_free(g);
+    mio_multiscale_graph_free(nullptr);
+    EXPECT_EQ(mio_multiscale_graph_num_levels(nullptr), 0);
+    EXPECT_EQ(mio_multiscale_graph_create(m, "random", nullptr, 1, 0.25, 1, 0.0), nullptr);
+    EXPECT_EQ(mio_multiscale_graph_create(nullptr, nullptr, nullptr, 1, 0.25, 1, 0.0), nullptr);
+    mio_mesh_free(m);
+}
+
 TEST(CApi, AdjacencyAndGraphFiles) {
     mio_mesh* m = capi_cube_surface();
     mio_adjacency* g = mio_adjacency_create(m, nullptr);  // "node"

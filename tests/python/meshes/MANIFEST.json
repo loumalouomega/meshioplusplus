@@ -5015,6 +5015,51 @@
    "source": "tests/python/meshes/nek5000/README.md"
   },
   {
+   "path": "tests/python/meshes/nemesis/box.e",
+   "bytes": 54135,
+   "sha256": "9d8c763320d59d6a72f1b4bd3e36e2c33cac71448113895178fe2214653fc004",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.0",
+   "bytes": 8864,
+   "sha256": "f649aaef93b3fdd71b7ac16df05321fbe68f45f9a1db6485b05d118ec8e4e3fa",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.1",
+   "bytes": 8796,
+   "sha256": "c8fa61a431d7ccbfce1139cd84a814e0b00064d7412f3330cfe8f5c93633ec20",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.2",
+   "bytes": 8936,
+   "sha256": "8a511defb0857b247288785808f61373c4f90241ec874a8dfa07f65e87cc55f4",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.3",
+   "bytes": 8872,
+   "sha256": "bf7df0f5db188ab577e469a4cfe1a2766131595d655341e856b8a0d6084e0a70",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
    "path": "tests/python/meshes/netgen/periodic_1d.vol",
    "bytes": 9854,
    "sha256": "6fd137054fdea70eb0e23779902884e72d6323d45733eadb88366bf30b8da94b",

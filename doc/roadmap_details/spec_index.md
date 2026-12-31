@@ -19,7 +19,6 @@ Entries unmarked below were checked against a search result for the title, autho
 | PyFR `.pyfrm` / `.pyfrs` | pyfr.org and github.com/PyFR/PyFR (`BSD-3-Clause`, verified) |
 | Nek5000 / NekRS `.re2` / `.fld` | nek5000.github.io/NekDoc and github.com/Nek5000/nekRS (`BSD-3-Clause`, verified) |
 | STEP AP242 tessellated & PMI | ISO 10303-242 (*Managed model-based 3D engineering*), CAx-IF Recommended Practices for Tessellated Geometry and PMI (cax-if.org) † |
-| Eclipse / OPM corner-point grids (`.grdecl`, `.egrid`) | OPM Flow manual and `opm-common` deck/EGRID format documentation (opm-project.org) † |
 | AMReX plotfiles | amrex-codes.github.io/amrex/docs_html/Visualization.html † |
 | libMeshb (`.meshb`) | github.com/LoicMarechal/libMeshb † |
 | glTF, Draco, meshopt, 3D Tiles | github.com/KhronosGroup/glTF (`KHR_draco_mesh_compression`, `EXT_meshopt_compression`, `KHR_meshopt_compression`); registry.khronos.org/glTF and github.com/CesiumGS/3d-tiles (`3DTILES_content_gltf`) † |

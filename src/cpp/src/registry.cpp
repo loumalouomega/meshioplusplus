@@ -81,6 +81,7 @@
 #include "meshioplusplus/formats/frd.hpp"
 #include "meshioplusplus/formats/ugrid_nc.hpp"
 #include "meshioplusplus/formats/e57.hpp"
+#include "meshioplusplus/formats/eclipse.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/formats/flac3d.hpp"
 #include "meshioplusplus/formats/fluent_h5.hpp"
@@ -597,6 +598,25 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_adcirc(rPath, rOpts);
              },
          .mMetadata = meshioplusplus::read_adcirc_metadata},
+        // Eclipse corner-point grids (roadmap 2.4.11): the ASCII deck, and the binary
+        // grid with its .init and .unrst results.
+        {.mName = "grdecl",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_grdecl(rPath); },
+         .mWrite = [](const std::string& rPath,
+                      const Mesh& rMesh) { meshioplusplus::write_grdecl(rPath, rMesh); },
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_grdecl(rPath, rOpts);
+             }},
+        {.mName = "egrid",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_egrid(rPath); },
+         .mWrite = [](const std::string& rPath,
+                      const Mesh& rMesh) { meshioplusplus::write_egrid(rPath, rMesh); },
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_egrid(rPath, rOpts);
+             },
+         .mMetadata = meshioplusplus::read_egrid_metadata},
         {.mName = "gifti",
          .mRead = meshioplusplus::read_gifti,
          .mWrite = meshioplusplus::write_gifti},
@@ -1151,6 +1171,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".slf", "selafin"},
         {".srf", "selafin"},
         {".grd", "adcirc"},
+        {".grdecl", "grdecl"},
+        {".egrid", "egrid"},
         {".p3d", "plot3d"},
         {".p3dfmt", "plot3d"},
         {".x", "plot3d"},
@@ -1325,7 +1347,12 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         return "radioss_th";
     for (std::size_t pos = base.find('.'); pos != std::string::npos;
          pos = base.find('.', pos + 1)) {
-        const std::string suffix = base.substr(pos);
+        // As in Python, an extension is one whatever its case: Eclipse's files are
+        // `CASE.EGRID` more often than not.
+        std::string suffix = base.substr(pos);
+        for (char& c : suffix)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
         auto it = defaults.find(suffix);
         if (it == defaults.end())
             continue;

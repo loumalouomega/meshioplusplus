@@ -174,10 +174,11 @@ std::size_t NastranH5SeriesWriter::NumSteps() const noexcept {
 void NastranH5SeriesWriter::Finalize() {
     if (!mpImpl || mpImpl->mDone)
         return;
-    if (mpImpl->mSteps.empty() || !mpImpl->mModel)
-        nh5w_fail("series: no step was written to " + mpImpl->mPath);
-    mpImpl->mDone = true;
-    nh5w_assemble(mpImpl->mPath, *mpImpl->mModel, mpImpl->mSteps);
+    Impl& s = *mpImpl;
+    if (s.mSteps.empty() || !s.mModel)
+        nh5w_fail("series: no step was written to " + s.mPath);
+    s.mDone = true;
+    nh5w_assemble(s.mPath, *s.mModel, s.mSteps);
 }
 
 }  // namespace meshioplusplus

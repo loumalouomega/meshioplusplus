@@ -433,6 +433,10 @@ NOTEBOOK_FIGURES = {
         "deform_uv_atlases.png",
     ),
     "109_3d_tiles.ipynb": ("tile_levels.png", "tile_chosen.png", None),
+    "110_corner_point_grids.ipynb": (
+        "corner_point_dome.png",
+        "corner_point_section.png",
+    ),
 }
 
 

@@ -238,12 +238,12 @@ using meshioplusplus::WriteError;
 
 using meshioplusplus::cli::cli_color_depth;
 using meshioplusplus::cli::cli_color_values;
-using meshioplusplus::cli::cli_opt_spec;
 using meshioplusplus::cli::cli_parse;
-using meshioplusplus::cli::cli_parsed;
 using meshioplusplus::cli::cli_render_options;
 using meshioplusplus::cli::cli_specs;
 using meshioplusplus::cli::cli_text_encoding;
+using meshioplusplus::cli::CliOptSpec;
+using meshioplusplus::cli::CliParsed;
 using meshioplusplus::cli::color_flag_specs;
 using meshioplusplus::cli::has_flag;
 using meshioplusplus::cli::has_opt;
@@ -309,22 +309,22 @@ void each_block_index(const CellView& rCv, F&& f) {
 }
 
 template <class T>
-void cli_opt_double(const cli_parsed& rP, const char* pName, T& rOut) {
+void cli_opt_double(const CliParsed& rP, const char* pName, T& rOut) {
     if (has_opt(rP, pName))
         rOut = meshioplusplus::detail::stod_c(opt_value(rP, pName));
 }
 template <class T>
-void cli_opt_int64(const cli_parsed& rP, const char* pName, T& rOut) {
+void cli_opt_int64(const CliParsed& rP, const char* pName, T& rOut) {
     if (has_opt(rP, pName))
         rOut = std::stoll(opt_value(rP, pName));
 }
 template <class T>
-void cli_opt_int(const cli_parsed& rP, const char* pName, T& rOut) {
+void cli_opt_int(const CliParsed& rP, const char* pName, T& rOut) {
     if (has_opt(rP, pName))
         rOut = std::stoi(opt_value(rP, pName));
 }
 template <class T>
-void cli_opt_string(const cli_parsed& rP, const char* pName, T& rOut) {
+void cli_opt_string(const CliParsed& rP, const char* pName, T& rOut) {
     if (has_opt(rP, pName))
         rOut = opt_value(rP, pName);
 }
@@ -332,7 +332,7 @@ void cli_opt_string(const cli_parsed& rP, const char* pName, T& rOut) {
 std::vector<double> parse_doubles(const std::string& rText);
 
 template <class TOptions>
-void cli_grid_bounds(const cli_parsed& rP, const char* pVerb, TOptions& rOptions) {
+void cli_grid_bounds(const CliParsed& rP, const char* pVerb, TOptions& rOptions) {
     if (rP.values.count("bounds")) {
         auto v = parse_doubles(opt_value(rP, "bounds"));
         if (v.size() != 6)
@@ -378,19 +378,19 @@ void cli_symmetry_json(meshioplusplus::cli::JsonOut& rJson,
 void cli_metadata_json(meshioplusplus::cli::JsonOut& rJson,
                        const meshioplusplus::MeshMetadata& rMeta);
 void cli_mesh_summary_json(meshioplusplus::cli::JsonOut& rJson, const Mesh& rMesh);
-int convert_sequence(const cli_parsed& rParsed, const std::string& rInfile,
+int convert_sequence(const CliParsed& rParsed, const std::string& rInfile,
                      const std::string& rOutfile, const std::string& rInFmt,
                      const std::string& rOutFmt, const meshioplusplus::ReadOptions& rOpts,
                      bool Ascii, bool Appended, const std::string& rFloatFmt,
                      const std::vector<std::string>& rExtraInputs);
-meshioplusplus::CadReadOptions cli_cad_read_options(const cli_parsed& rP);
+meshioplusplus::CadReadOptions cli_cad_read_options(const CliParsed& rP);
 // Cross-unit verb helpers
 std::string stats_g6(double v);
 std::vector<double> cli_numbers(const std::string& rText, std::size_t Count, const char* pFlag);
 std::vector<std::array<double, 3>> cli_triples(const std::string& rText, const char* pWhat);
-std::array<double, 3> cli_vec3(const cli_parsed& rP, const char* pName, const char* pVerb,
+std::array<double, 3> cli_vec3(const CliParsed& rP, const char* pName, const char* pVerb,
                                const std::array<double, 3>& rDefault);
-std::array<double, 3> cli_vec3(const cli_parsed& rP, const char* pName, const char* pVerb);
+std::array<double, 3> cli_vec3(const CliParsed& rP, const char* pName, const char* pVerb);
 meshioplusplus::SegmentMethod cli_segment_method(const std::string& rName, const char* pCommand);
 std::uint32_t cli_fit_types(const std::string& rList, const char* pCommand);
 std::uint64_t cli_ransac_seed(const std::string& rText, const char* pCommand);

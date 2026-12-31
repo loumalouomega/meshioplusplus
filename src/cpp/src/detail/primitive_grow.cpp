@@ -454,10 +454,10 @@ PrimitiveGrowRegion primitive_grow_from_seed(const PrimitiveGrowInput& rIn, std:
     const double curved_area = primitive_grow_area_of(rIn, curved_region);
     const std::vector<std::int64_t>* chosen = nullptr;
     if (curved_region.size() >= 3 && curved_area > 1.5 * plane_area)
+        // NOLINTNEXTLINE(bugprone-branch-clone): the order of the tests matters
         chosen = &curved_region;
     else if (plane_region.size() >= 2 && plane_area >= MinPlaneShare * AreaTotal)
         chosen = &plane_region;
-    // NOLINTNEXTLINE(bugprone-branch-clone): the order of the tests matters
     else if (curved_region.size() >= 3)
         chosen = &curved_region;
     PrimitiveGrowRegion out;

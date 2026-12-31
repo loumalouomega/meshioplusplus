@@ -289,6 +289,7 @@ std::vector<std::string_view> pcd_words(std::string_view rS) {
 // Keep long-token and embedded-NUL behavior without storing every token as a string.
 class PcdNumberToken {
 public:
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): mSmall is filled below or unused
     explicit PcdNumberToken(std::string_view Token) : mSize(Token.size()) {
         if (mSize < sizeof mSmall) {
             Token.copy(mSmall, mSize);
@@ -301,7 +302,7 @@ public:
 
 private:
     std::size_t mSize;
-    char mSmall[64]{};
+    char mSmall[64];
     std::string mLarge;
 };
 

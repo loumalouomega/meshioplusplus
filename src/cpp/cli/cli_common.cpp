@@ -393,7 +393,7 @@ void cli_mesh_summary_json(meshioplusplus::cli::JsonOut& rJson, const Mesh& rMes
 
 /// The transient half of `convert`: fan-in, fan-out or N->N. Kept separate so
 /// the single-file path above is physically untouched.
-int convert_sequence(const cli_parsed& rParsed, const std::string& rInfile,
+int convert_sequence(const CliParsed& rParsed, const std::string& rInfile,
                      const std::string& rOutfile, const std::string& rInFmt,
                      const std::string& rOutFmt, const meshioplusplus::ReadOptions& rOpts,
                      bool Ascii, bool Appended, const std::string& rFloatFmt,
@@ -464,7 +464,7 @@ int convert_sequence(const cli_parsed& rParsed, const std::string& rInfile,
 }
 
 // --heal and --sew-tolerance: how a STEP or IGES input is healed at read time.
-meshioplusplus::CadReadOptions cli_cad_read_options(const cli_parsed& rP) {
+meshioplusplus::CadReadOptions cli_cad_read_options(const CliParsed& rP) {
     meshioplusplus::CadReadOptions cad;
     cad.mHeal = has_flag(rP, "heal");
     if (has_opt(rP, "sew-tolerance"))

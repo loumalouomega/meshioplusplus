@@ -33,6 +33,7 @@ function tests = test_ops_core()
         'hulls, Delaunay and coordinate conversion', @t_hull_coords
         'interface search, contact projection and interface splitting', @t_interface
         'region adjacency between two cell regions', @t_region_adjacency
+        'a multiscale graph of the cube', @t_multiscale_graph
     };
 end
 
@@ -972,6 +973,21 @@ function t_region_adjacency()
     expect_equal(mio.num_cells(a), 1);
     b = mio.region_adjacency(m, {'upper', 'lower'});
     expect_equal(mio.num_cells(b), 1);
+end
+
+function t_multiscale_graph()
+    m = cube_surface();
+    g = mio.multiscale_graph(m, 'num_levels', 1);
+    expect_equal(numel(g.levels), 2);
+    fine = g.levels(1);
+    expect_equal(size(fine.points), [8 3]);
+    expect_equal(size(fine.edge_index), [36 2]);
+    expect_equal([min(fine.edge_index(:)) max(fine.edge_index(:))], [1 8]);
+    expect_equal(size(fine.edge_features), [36 4]);
+    expect_equal(fine.points(fine.ids, :), g.levels(2).points);
+    expect_equal(fine.indptr(end), numel(fine.weights) + 1);
+    expect_equal(isempty(g.levels(2).ids) && isempty(g.world_edge_index), true);
+    expect_error(@() mio.multiscale_graph(m, 'coarsening', 'random'), 'unknown coarsening');
 end
 
 function delete_if(path)

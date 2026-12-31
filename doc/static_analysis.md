@@ -31,7 +31,7 @@ Duplication is measured on library code only (`sonar.cpd.exclusions` lists `test
 
 ### The compilation database
 
-The C/C++ analyzer needs the exact compile command of every translation unit. The workflow gets it from CMake's configure step alone (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`), which is enough because no analysed source includes a header generated at build time. It configures two trees with HDF5, netCDF, zlib and OpenCASCADE on, mirroring the `coverage` job's two builds: the GoogleTest and C API tree, and the Python extension's tree, the only one that compiles `bindings/python/_core.cpp`. A step merges them into `compile_commands.json` and keeps one command per source. Sources neither tree compiles (the other mesh backends' headers) are not analysed.
+The C/C++ analyzer needs the exact compile command of every translation unit. The workflow gets it from CMake's configure step alone (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`), which is enough because no analysed source includes a header generated at build time. It configures two trees with HDF5, netCDF, zlib and OpenCASCADE on, mirroring the `coverage` job's two builds: the GoogleTest and C API tree, and the Python extension's tree, the only one that compiles `bindings/python/`. A step merges them into `compile_commands.json` and keeps one command per source. Sources neither tree compiles (the other mesh backends' headers) are not analysed.
 
 ```sh
 # The same database locally, without building:
@@ -86,7 +86,7 @@ The binding pass the same month took C++ to 20,554 of 250,625 (8.2%) and Python 
 
 The third pass took C++ to 19,411 of 249,708 (7.8%) and Python to 6,500 of 132,440 (4.9%). The report also counts `true`, `false`, `nullptr`, `True`, `False` and `None` as table tokens since then, so an option table's `{"name", {}, true}` rows no longer match each other, and it skips the generated pipeline step tables (`_pipeline_table.py`, `pipeline_table.hpp`).
 
-What remains at the top is mostly structure the report cannot tell apart from copying: the explicit `py::arg` signatures of `bindings/python/_core.cpp`, the `extern "C"` entry points of `bindings/c/c_api.cpp`, the argument tables of the native CLI and the typed MCP tool signatures. The rest is listed in roadmap 3.4.8 to 3.4.12.
+What remains at the top is mostly structure the report cannot tell apart from copying: the explicit `py::arg` signatures of `bindings/python/_core_*.cpp`, the `extern "C"` entry points of `bindings/c/c_api.cpp`, the argument tables of the native CLI and the typed MCP tool signatures. The rest is listed in roadmap 3.4.8 to 3.4.12.
 
 ## Split units {#split-units}
 
@@ -97,7 +97,7 @@ Nine translation units of several thousand lines were split along internal seams
 | `fit_cad_occt` / `_primitives` / `_freeform` / `_topology` | 764 / 1,280 / 726 / 1,432 | 235 / 608 / 325 / 740 |
 | `nastran_op2` / `_tables` / `_write` / `_write_results` | 1,268 / 1,165 / 1,073 / 913 | 811 / 671 / 513 / 501 |
 | `openfoam` / `_parse` / `_write` | 1,143 / 1,568 / 1,533 | 723 / 753 / 646 |
-| `mesh_cad_assemble` / `_curve` / `_face` | 1,330 / 762 / 1,818 | 1,087 / 373 / 1,178 |
+| `mesh_cad_assemble` / `_curve` | 1,330 / 762 | 1,087 / 373 |
 | `mfem_parse` / `_write` | 745 / 1,234 | 384 / 792 |
 | `pipeline` / `_dispatch_a` / `_dispatch_b` / `_json` | 1,277 / 1,509 / 1,718 / 448 | 452 / 424 / 370 / 190 |
 | `c_api_ops_geo` / `_mesh` / `_render` / `_field` / `_cad` / `_surface` | 2,124 / 1,792 / 1,808 / 1,607 / 1,596 / 1,036 | 628 / 546 / 519 / 464 / 451 / 217 |
@@ -106,7 +106,10 @@ Nine translation units of several thousand lines were split along internal seams
 | --- | --- | --- |
 | `nastran_h5` / `_domains` / `_results` / `_write` / `_write_results` | 145 / 772 / 505 / 1,425 / 726 | 29 / 355 / 266 / 555 / 534 |
 | `mesh_cad` / `_edges` / `_refine` | 528 / 852 / 793 | 203 / 567 / 839 |
+| `mesh_cad_face` / `_face_refine` / `_face_lift` / `_face_mesh.hpp` | 817 / 392 / 365 / 426 | 393 / 115 / 144 / – |
 | `mfem` / `_nurbs` | 1,513 / 1,336 | 972 / 853 |
+
+Five units stay over 1,600 lines on purpose: `pipeline_dispatch_b.cpp` and the C API's `c_api_ops_geo.cpp`, `c_api_ops_render.cpp`, `c_api_ops_mesh.cpp` and `c_api_ops_field.cpp`. Each is a flat list of wrappers, one per operation, with no state between them, a complexity of 370 to 630 and a compile time under ten seconds, so a split would only move wrappers about. A unit with one long function in it is different: turn the function's phases into the methods of a class (`McadSurfaceRun` and `McadFaceMesh` in `src/cpp/src/operations/`), and compare digests of its output before and after.
 
 ## Python API dump
 
@@ -135,10 +138,11 @@ A consumer's strict build must not break on the headers: `tools/check_headers.py
 `.clang-tidy` enables, beside the include gate, the `bugprone-*`, `cert-*`, `misc-*`, `performance-*` and `modernize-*` families, `cppcoreguidelines-init-variables`, `-slicing` and `-pro-type-member-init`, and `readability-identifier-naming` configured for the house style (PascalCase types and methods, `m` members, `p` pointer parameters, `snake_case` free functions, locals and namespaces). Each check it disables carries its reason in the file's header. `cppcoreguidelines-narrowing-conversions` is not listed because it is an alias of the enabled `bugprone-narrowing-conversions`, and the ownership and bounds families stay off because they fight the `NDArray` views.
 
 - **Include hygiene, on every pull request.** The `include-cleanup` CI job runs `tools/include-cleanup.sh --check`, which selects `misc-include-cleaner` explicitly. Unused includes fail the job; missing-include suggestions are advisory.
-- **Changed lines, on every pull request.** The `tidy-diff` job runs `tools/tidy-diff.sh`, which feeds `git diff -U0` against the merge base to `clang-tidy-diff -p1` over every check in `.clang-tidy`. A finding on a changed line fails; the existing debt never does. Fix it, or write `// NOLINT(<check>): <reason>` (`NOLINTNEXTLINE` above a line that is too long to extend).
-- **The whole tree, on `master`.** The `tidy-report` job runs `tools/tidy_report.py --checks=config` against the baselines in `tools/tidy/` and uploads the JSON; it is advisory until it has run green on `master` a few times.
+- **Changed lines, on every pull request.** The `tidy-diff` job runs `tools/tidy-diff.sh`, which feeds `git diff -U0` against the merge base to `clang-tidy-diff -p1` over every check in `.clang-tidy`. A finding on a changed line fails. Fix it, or write `// NOLINT(<check>): <reason>` (`NOLINTNEXTLINE` above a line that is too long to extend; keep the reason on that one line, since a comment that wraps covers the wrapped line and not the code). A `catch` that does nothing on purpose needs no `NOLINT`: start its comment with `Ignored:`.
+- **The whole tree, on `master`.** The `tidy-report` job runs `tools/tidy_report.py --checks=config` once per mesh backend (`MESHIO`, `NATIVE`, `KRATOS`; `--mesh-backend`), so the code under a backend's `#ifdef` is read too, compares with the baselines in `tools/tidy/` and uploads the JSON. The OpenCASCADE provider (`src/cpp/providers/occt/`) and the Python module are in no scanned tree.
 - **Family runner (`tools/tidy_report.py`).** Runs any `--checks` expression (`config` takes the `Checks` of `.clang-tidy`, whose `CheckOptions` always apply) over a Clang compilation database, emits deduplicated JSON, and takes repeatable `--baseline FILE` comparisons keyed by `(file, check, message)` (independent of line numbers) so new findings exit non-zero while baselined ones stay visible. `--file` limits a run to some translation units, which is how a long audit is split into resumable batches. `tools/performance-tidy.sh` and `tools/performance_tidy.py` are thin wrappers defaulting to `-*,performance-*`; see [the audit](./benchmarks.md#clang-tidy-performance-audit).
-- **Baselines (`tools/tidy/<family>.json`).** One file per check family, one finding per line, written by `tools/tidy_baseline.py REPORT.json...` from complete `tidy_report.py` reports, restricted to the checks enabled in `.clang-tidy`. Regenerate them after fixing findings (a fix shows as "resolved" in the comparison); a finding recorded here is debt, not approval. The counts on the MESHIO backend are: `readability` 3782 (mostly C-API pointer parameters without the `p` prefix, and snake_case locals), `modernize` 1171, `bugprone` 297, `cppcoreguidelines` 278, `performance` 200, `cert` 105 and `misc` 33.
+- **Baselines (`tools/tidy/<family>.json`).** One file per check family, one finding per line, written by `tools/tidy_baseline.py REPORT.json...` from complete `tidy_report.py` reports, restricted to the checks enabled in `.clang-tidy`. They have been empty since roadmap 3.5.1 closed (December 2026): 4,235 findings were fixed, marked with a reason, or belonged to a check that `.clang-tidy` now leaves off for the reason in its header. Keep them so: a finding recorded there is debt, not approval.
+- **A fix is not free.** Two of the checks can slow a hot path: `cppcoreguidelines-pro-type-member-init` zeroes a scratch array that is then overwritten (it cost the NURBS evaluation, and with it `mesh_cad_surface`, up to 25% of its instructions), so such an array stays uninitialised under a `NOLINT`. The [instruction-count gate](./benchmarks.md#instruction-count-gate) finds these.
 
 ### Which tool owns which rule
 

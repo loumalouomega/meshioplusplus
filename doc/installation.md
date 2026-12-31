@@ -160,6 +160,8 @@ build\configure.bat --backend STL --tests --build         # Windows
 
 They create a CMake tree under `build/cpp-<build-type>` and print the follow-up build/ctest commands.
 
+`CMakePresets.json` names the usual configurations, and the CI jobs use the same ones: `cmake --list-presets` lists them, `cmake --preset tests-seq && cmake --build --preset tests-seq` builds one, and `./build/configure.sh --preset NAME` does the same. `tests-minimal` is the build with no optional library, `sanitize`, `tsan` and `msan` the checked ones, and `kahip`, `providers`, `mmg`, `occt` and the like add one library each. A library outside the system prefix still needs its path, e.g. `cmake --preset kahip -DKAHIP_ROOT=<prefix>`.
+
 ### Mesh backends
 
 Standalone C++ builds can swap the in-memory mesh structure itself with `--mesh-backend` (CMake: `MESHIOPLUSPLUS_MESH_BACKEND`):

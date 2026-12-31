@@ -1126,6 +1126,59 @@ SEXP R_mio_adjacency(SEXP mesh, SEXP kind) {
     return out;
 }
 
+/* One array of a level: a column without `matrix`, else (cols, rows), which is
+ * the C buffer as it lies. NULL when absent; integers become 1-based. */
+static SEXP R_mio_multiscale_array(const mio_multiscale_graph *g, int64_t level, const char *name,
+                                   int ints, int matrix) {
+    int64_t rows = -1, cols = 0;
+    const int64_t *pi = NULL;
+    const double *pd = NULL;
+    if (ints)
+        pi = mio_multiscale_graph_ints(g, level, name, &rows, &cols);
+    else
+        pd = mio_multiscale_graph_reals(g, level, name, &rows, &cols);
+    if (rows < 0) return R_NilValue;
+    SEXP out = PROTECT(matrix ? Rf_allocMatrix(REALSXP, (int)cols, (int)rows)
+                              : Rf_allocVector(REALSXP, (R_xlen_t)rows));
+    double *dst = REAL(out);
+    const R_xlen_t n = (R_xlen_t)rows * (R_xlen_t)cols;
+    for (R_xlen_t i = 0; i < n; ++i) dst[i] = ints ? (double)pi[i] + 1.0 : pd[i];
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP R_mio_multiscale_graph(SEXP mesh, SEXP num_levels, SEXP coarsening, SEXP kind, SEXP ratio,
+                            SEXP edge_features, SEXP world_radius) {
+    mio_multiscale_graph *g = mio_multiscale_graph_create(
+        mio_r_mesh(mesh), mio_r_string(coarsening, "coarsening"), mio_r_string(kind, "kind"),
+        (int64_t)Rf_asReal(num_levels), Rf_asReal(ratio), Rf_asLogical(edge_features) == TRUE,
+        Rf_asReal(world_radius));
+    if (g == NULL) mio_r_fail("multiscale_graph");
+    static const char *kNames[] = {"points", "edge_index", "edge_features", "ids",
+                                   "indptr", "indices",    "weights"};
+    static const int kInts[] = {0, 1, 0, 1, 1, 1, 0};
+    static const int kMatrix[] = {1, 1, 1, 0, 0, 0, 0};
+    const int64_t count = mio_multiscale_graph_num_levels(g);
+    SEXP levels = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t)count));
+    for (int64_t l = 0; l < count; ++l) {
+        SEXP values[7];
+        for (int k = 0; k < 7; ++k)
+            values[k] = PROTECT(R_mio_multiscale_array(g, l, kNames[k], kInts[k], kMatrix[k]));
+        const char *names[7];
+        for (int k = 0; k < 7; ++k) names[k] = kNames[k];
+        SET_VECTOR_ELT(levels, (R_xlen_t)l, mio_r_named_list(7, names, values));
+        UNPROTECT(7);
+    }
+    SEXP we = PROTECT(R_mio_multiscale_array(g, 0, "world_edge_index", 1, 1));
+    SEXP wf = PROTECT(R_mio_multiscale_array(g, 0, "world_edge_features", 0, 1));
+    mio_multiscale_graph_free(g);
+    const char *names[] = {"levels", "world_edge_index", "world_edge_features"};
+    SEXP values[] = {levels, we, wf};
+    SEXP out = PROTECT(mio_r_named_list(3, names, values));
+    UNPROTECT(4);
+    return out;
+}
+
 SEXP R_mio_write_graph(SEXP mesh, SEXP path, SEXP kind, SEXP format) {
     int64_t nv = 0, ne = 0, md = 0;
     mio_r_check(mio_write_graph(mio_r_mesh(mesh), mio_r_string(kind, "kind"),

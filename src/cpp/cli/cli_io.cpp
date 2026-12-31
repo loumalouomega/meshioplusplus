@@ -15,6 +15,10 @@
 //  Main authors:    Vicente Mataix Ferrandiz
 //
 //
+// System includes
+#include <numbers>
+
+// Project includes
 #include "cli_internal.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 
@@ -629,7 +633,7 @@ void cli_print_regions_json(meshioplusplus::cli::JsonOut& rJson, const Mesh& rMe
 int cmd_regions(const std::vector<std::string>& rArgs) {
     static const char* const edits[] = {"union",  "intersection", "difference",
                                         "rename", "retag",        "delete"};
-    std::vector<cli_opt_spec> specs =
+    std::vector<CliOptSpec> specs =
         cli_specs({io_flag_specs(), {{"json", {}, false}, {"drop-inputs", {}, false}}});
     for (const char* e : edits)
         specs.push_back({e, {}, true});

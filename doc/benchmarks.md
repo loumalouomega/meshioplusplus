@@ -1288,6 +1288,7 @@ The phase above a third is the overlap computation itself. Its allocations were 
 Roadmap 5.1.5. Forty-six rows were added to `meshioplusplus_bench_ops` for the operations that had none, so the determinism check and the instruction gate now see a change to them. Each runs on the tier's cube, its surface or its points, with the options a user would pass first, and its digest covers the returned mesh and the result's counters and measures (the transform for `registration`, `register_landmarks` and `auto_align`; the pixels for `bake_texture`; the report for `stats`, `check_quality`, `check_tetrahedra`, `data_info` and `data_integrate`):
 
 - **Cutting and outlines:** `clip` and `silhouette` of the surface, and `fit_curves` on a chained `slice` of it. The planes sit 0.3 of a lattice step off the lattice so that no point lies on one.
+- **Graphs:** `multiscale_graph` (three bistride coarsenings of the tetrahedral cube) and `multiscale_graph_decimate` (three decimations of the surface), each with edge features and the interpolation.
 - **Surface geometry:** `geodesic` (from point 0), `parameterize`, `bake_texture` (a 256² image of a point field on the parameterized surface), `eigenmodes` (ten Laplacian modes), `offset_surface` and `thicken` (half a lattice step), `remove_islands` (the surface beside a copy shrunk to a fiftieth), `deviation` (the inflated surface against the surface), `measure` (two seeded planes, their distance and a flatness), `auto_align`, `refine_patches` and `constrain_primitives` (the cube's segmented and fitted skin), `recognize_holes` (an 8 × 8 grid of fitted tubes), and `fit_cad_iterate` (two rounds on the native backend).
 - **Curved cells, sweeps and clean-up:** `check_curved_jacobian` and `untangle_curved` (the quadratic cube with every 200th inner node thrown into its neighbours), `sweep_path` (a square of quads round a trefoil), `loft` (four sections), `sweep_hex` (the skin of a bent block), `clean_quads` (a square of quads with a doublet in every seventh), `pillow_hex` (a block of hexahedra), and `boundary_layer_curved` (layers on the quadratic cube's skin). Their digests agree on SEQ, OpenMP, THREADS and TBB; `NATIVE` and `KRATOS` agree with each other and widen the 32-bit cell data to 64 bits, as for `boundary_layer`, so the rows that attach some differ from `MESHIO`'s.
 - **Point sets:** `hull` (the jittered cube's points), `delaunay_2d` (its bottom face), `point_normals` and `reconstruct_surface` (the surface's points, with no cells), and `registration` (point-to-point ICP of the shifted surface onto the surface, from the identity) and `register_landmarks` (the same points as landmarks).
@@ -1529,6 +1530,23 @@ BASELINE=before.csv CMAKE_BUILD_PARALLEL_LEVEL=4 tools/bench_ops.sh after.csv "S
 The `determinism` job in `ci.yml` runs the first form on the small tier at 1 and 4 threads on every pull request. The digest is also available to the C++ tests (`src/cpp/benchmark/mesh_digest.hpp`), where golden digests pin an operation's output across a rewrite.
 
 `MESH_BACKENDS="MESHIO NATIVE KRATOS"` compares the [mesh backends](./cpp_backends.md) too, with `--canonical`: numbers are then hashed as `double` or `int64`, since NATIVE and KRATOS store nothing else. A change of an output's width shows only without it.
+
+#### Across architectures
+
+`tools/compare_digests.py A.csv B.csv` compares the digests of two builds, and with `--dumps DIR_A DIR_B` (the directories two runs of `meshioplusplus_bench_ops --hash --canonical --dump DIR` filled) says how far apart a differing row is, in units of the last place and relative to the array's largest value, or `structure` when a count or an index moved. `--allow FILE` fails on a differing row the file does not list.
+
+Tier S, SEQ, GCC 13 with glibc 2.39 on x86-64 (a CPU with FMA) as the reference, December 2026. The aarch64 build ran under `qemu-aarch64`, the wasm32 one (Emscripten 4.0.9) in Node:
+
+| Compared with x86-64 glibc | Rows in both | Bit-identical | Why the others differ |
+| --- | --- | --- | --- |
+| aarch64, glibc 2.39 | 257 | 251 | `quality`, `diagnose_volume`, `parameterize_slim`, `sequence_pod`, `sequence_dmd`, `vector_field_topology` (`benchmark/arch_rows.txt`): glibc's `hypot`, `cbrt` and `exp2` and libgcc's complex division are compiled once per architecture, fused on aarch64 and not on x86-64 |
+| wasm32, musl | 257 | 207 | the maths library: 48 of the 50 are identical when the x86-64 build runs with musl's |
+
+The arithmetic itself (`+`, `-`, `*`, `/`, `sqrt`) gives the same bits on the three, since the core is compiled with `-ffp-contract=off`. The rest is the maths library: most differing rows are within 4 units of the last place, such as `quality`, `coordinates`, `metric`, `interpolate` and `morph`. In an operation that branches on a rounded value (`adapt_volume`, `optimize_volume`, `reconstruct_pivot`, `mesh_cad_surface_quads`, `tetrahedralize_native`) one such unit can change the connectivity, so those outputs are reproducible per platform and not across platforms. An x86-64 CPU without FMA counts as another platform here: glibc picks its `sin`, `exp`, `pow` and the like by CPU when the program starts, and the two variants do not agree on every argument.
+
+The comparison found one difference that was a defect: `wrap(local=True)` numbered new points in the order a call evaluated its arguments, which GCC and Clang choose differently per target. `mesh_boolean` had the same construct. Both now fix the order.
+
+The `architecture-digests` and `architecture-parity` jobs of `weekly_quality.yml` repeat the x86-64 and aarch64 comparison on native runners. macOS and Windows have not been measured.
 
 ### Instruction-count gate
 

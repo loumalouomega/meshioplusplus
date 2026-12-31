@@ -2519,6 +2519,19 @@ module meshioplusplus
         real(real64), allocatable :: values(:)
     end type mio_csr
 
+    !> One level of a multiscale graph (`mesh%multiscale_graph`), **1-based**. An
+    !> array that is absent is not allocated.
+    type, public :: mio_multiscale_level
+        real(real64), allocatable :: points(:, :)        !< (d, n)
+        integer(int64), allocatable :: edge_index(:, :)  !< (e, 2), both directions
+        real(real64), allocatable :: edge_features(:, :) !< (d + 1, e): source - target, length
+        integer(int64), allocatable :: ids(:)            !< the nodes the next level keeps
+        !> The interpolation from the next level: row `i` is
+        !> `indptr(i):indptr(i + 1) - 1` of `indices` and `weights`.
+        integer(int64), allocatable :: indptr(:), indices(:)
+        real(real64), allocatable :: weights(:)
+    end type mio_multiscale_level
+
     !> The exterior calculus of a mesh (`mio_dec_operators`): the points (0-based)
     !> of each edge and face, the incidence matrices and the diagonals of the
     !> Hodge stars. `d2` and `star3` are empty on triangles.
@@ -4117,6 +4130,7 @@ module meshioplusplus
         procedure :: remove_region => mesh_remove_region
         procedure :: match_periodic_nodes => mesh_match_periodic_nodes
         procedure :: adjacency => mesh_adjacency
+        procedure :: multiscale_graph => mesh_multiscale_graph
         procedure :: write_graph => mesh_write_graph
         procedure :: check_quality => mesh_check_quality
         procedure :: repair => mesh_repair
@@ -5979,6 +5993,50 @@ module meshioplusplus
         end function
 
         subroutine c_mio_adjacency_free(g) bind(c, name="mio_adjacency_free")
+            import :: c_ptr
+            type(c_ptr), value :: g
+        end subroutine
+
+        function c_mio_multiscale_graph_create(h, coarsening, kind, num_levels, ratio, &
+                                               edge_features, world_radius) &
+                bind(c, name="mio_multiscale_graph_create") result(r)
+            import :: c_ptr, c_char, c_int64_t, c_int32_t, c_double
+            type(c_ptr), value :: h
+            character(kind=c_char), dimension(*), intent(in) :: coarsening, kind
+            integer(c_int64_t), value :: num_levels
+            real(c_double), value :: ratio, world_radius
+            integer(c_int32_t), value :: edge_features
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_multiscale_graph_num_levels(g) &
+                bind(c, name="mio_multiscale_graph_num_levels") result(r)
+            import :: c_ptr, c_int64_t
+            type(c_ptr), value :: g
+            integer(c_int64_t) :: r
+        end function
+
+        function c_mio_multiscale_graph_ints(g, level, name, rows, cols) &
+                bind(c, name="mio_multiscale_graph_ints") result(r)
+            import :: c_ptr, c_char, c_int64_t
+            type(c_ptr), value :: g
+            integer(c_int64_t), value :: level
+            character(kind=c_char), dimension(*), intent(in) :: name
+            integer(c_int64_t), intent(out) :: rows, cols
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_multiscale_graph_reals(g, level, name, rows, cols) &
+                bind(c, name="mio_multiscale_graph_reals") result(r)
+            import :: c_ptr, c_char, c_int64_t
+            type(c_ptr), value :: g
+            integer(c_int64_t), value :: level
+            character(kind=c_char), dimension(*), intent(in) :: name
+            integer(c_int64_t), intent(out) :: rows, cols
+            type(c_ptr) :: r
+        end function
+
+        subroutine c_mio_multiscale_graph_free(g) bind(c, name="mio_multiscale_graph_free")
             import :: c_ptr
             type(c_ptr), value :: g
         end subroutine
@@ -15332,6 +15390,127 @@ contains
         end if
         call c_mio_adjacency_free(g)
         call clear_status(stat, errmsg)
+    end subroutine
+
+    !> The mesh's graph and `num_levels` coarsenings of it (default 3), the
+    !> finest first, in `levels(1:num_levels + 1)`. `coarsening` is "bistride"
+    !> (the default: every other breadth-first level of each component),
+    !> "decimate" (triangle meshes, to `ratio` of the triangles) or
+    !> "agglomerate" (groups of cells). With a `world_radius`,
+    !> `world_edge_index` and `world_edge_features` join the finest level's nodes
+    !> closer than it that share no edge. See `mio_multiscale_level` and
+    !> doc/proximity_graphs.md.
+    subroutine mesh_multiscale_graph(self, levels, num_levels, coarsening, kind, ratio, &
+                                     edge_features, world_radius, world_edge_index, &
+                                     world_edge_features, stat, errmsg)
+        class(mio_mesh), intent(in) :: self
+        type(mio_multiscale_level), allocatable, intent(out) :: levels(:)
+        integer, intent(in), optional :: num_levels
+        character(*), intent(in), optional :: coarsening, kind
+        real(real64), intent(in), optional :: ratio, world_radius
+        logical, intent(in), optional :: edge_features
+        integer(int64), allocatable, intent(out), optional :: world_edge_index(:, :)
+        real(real64), allocatable, intent(out), optional :: world_edge_features(:, :)
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(c_ptr) :: g
+        integer(c_int64_t) :: count, features, l
+        real(c_double) :: share, radius
+        character(:), allocatable :: how, k
+
+        count = 3
+        if (present(num_levels)) count = int(num_levels, c_int64_t)
+        how = 'bistride'
+        if (present(coarsening)) how = coarsening
+        k = ''
+        if (present(kind)) k = kind
+        share = 0.25_c_double
+        if (present(ratio)) share = ratio
+        features = 1
+        if (present(edge_features)) features = merge(1, 0, edge_features)
+        radius = 0.0_c_double
+        if (present(world_radius)) radius = world_radius
+        g = c_mio_multiscale_graph_create(self%handle, c_str(how), c_str(k), count, share, &
+                                          int(features, c_int32_t), radius)
+        if (.not. c_associated(g)) then
+            allocate (levels(0))
+            call handle_failure('multiscale_graph', mio_error_message(), stat, errmsg)
+            return
+        end if
+        allocate (levels(c_mio_multiscale_graph_num_levels(g)))
+        do l = 1, size(levels, kind=c_int64_t)
+            call multiscale_reals(g, l - 1, 'points', levels(l)%points)
+            call multiscale_ints(g, l - 1, 'edge_index', levels(l)%edge_index)
+            call multiscale_reals(g, l - 1, 'edge_features', levels(l)%edge_features)
+            call multiscale_int_list(g, l - 1, 'ids', levels(l)%ids)
+            call multiscale_int_list(g, l - 1, 'indptr', levels(l)%indptr)
+            call multiscale_int_list(g, l - 1, 'indices', levels(l)%indices)
+            call multiscale_real_list(g, l - 1, 'weights', levels(l)%weights)
+        end do
+        if (present(world_edge_index)) &
+            call multiscale_ints(g, 0_c_int64_t, 'world_edge_index', world_edge_index)
+        if (present(world_edge_features)) &
+            call multiscale_reals(g, 0_c_int64_t, 'world_edge_features', world_edge_features)
+        call c_mio_multiscale_graph_free(g)
+        call clear_status(stat, errmsg)
+    end subroutine
+
+    ! One array of a level, left unallocated when it is absent. The C buffer is
+    ! row-major, so its dimensions come out exchanged; integers become 1-based.
+    subroutine multiscale_ints(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        integer(int64), allocatable, intent(out) :: out(:, :)
+        integer(c_int64_t) :: rows, cols
+        integer(c_int64_t), pointer :: p(:, :)
+        type(c_ptr) :: raw
+
+        raw = c_mio_multiscale_graph_ints(g, level, c_str(name), rows, cols)
+        if (rows < 0) return
+        allocate (out(cols, rows))
+        if (size(out) == 0) return
+        call c_f_pointer(raw, p, [cols, rows])
+        out = int(p, int64) + 1_int64
+    end subroutine
+
+    subroutine multiscale_reals(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        real(real64), allocatable, intent(out) :: out(:, :)
+        integer(c_int64_t) :: rows, cols
+        real(c_double), pointer :: p(:, :)
+        type(c_ptr) :: raw
+
+        raw = c_mio_multiscale_graph_reals(g, level, c_str(name), rows, cols)
+        if (rows < 0) return
+        allocate (out(cols, rows))
+        if (size(out) == 0) return
+        call c_f_pointer(raw, p, [cols, rows])
+        out = p
+    end subroutine
+
+    subroutine multiscale_int_list(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        integer(int64), allocatable, intent(out) :: out(:)
+        integer(int64), allocatable :: table(:, :)
+
+        call multiscale_ints(g, level, name, table)
+        if (allocated(table)) out = table(1, :)
+    end subroutine
+
+    subroutine multiscale_real_list(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        real(real64), allocatable, intent(out) :: out(:)
+        real(real64), allocatable :: table(:, :)
+
+        call multiscale_reals(g, level, name, table)
+        if (allocated(table)) out = table(1, :)
     end subroutine
 
     !> Write the mesh's `kind` graph (see `adjacency`) to `path` as a METIS

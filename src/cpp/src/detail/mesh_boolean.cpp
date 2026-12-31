@@ -824,8 +824,10 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
                 r_pts.erase(std::unique(r_pts.begin(), r_pts.end()), r_pts.end());
                 for (const std::int64_t q : r_pts)
                     tr.Insert(q);
-                for (const auto& [u, v] : rCut[t].mSegments)
-                    tr.Constrain(tr.Insert(u), tr.Insert(v));
+                for (const auto& [u, v] : rCut[t].mSegments) {
+                    const auto from = tr.Insert(u);  // one after the other on every compiler
+                    tr.Constrain(from, tr.Insert(v));
+                }
                 tr.Check("retriangulation");
                 curves.insert(tr.Constrained().begin(), tr.Constrained().end());
                 for (const MbTri& r_sub : tr.Triangles()) {

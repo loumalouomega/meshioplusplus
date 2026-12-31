@@ -45,8 +45,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -579,5 +578,4 @@ std::string fluent_data_beside(const std::string& rCase, const std::string& rSuf
     return rCase.substr(0, rCase.size() - cas.size()) + ".dat" + rSuffix;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

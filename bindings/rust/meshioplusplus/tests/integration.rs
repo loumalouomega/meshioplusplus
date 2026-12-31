@@ -687,3 +687,40 @@ fn arrow_exports_share_and_outlive_the_mesh() {
     assert_eq!(values.value(3), 1.0);
     assert_eq!(ids.len(), 2);
 }
+
+#[test]
+fn multiscale_graph_levels() {
+    use meshioplusplus::{multiscale_graph, MultiscaleGraphOptions};
+
+    // A row of six segments: the ends are the odd depths from the middle.
+    let mut m = Mesh::new().unwrap();
+    let points: Vec<f64> = (0..7).flat_map(|i| [i as f64, 0.0, 0.0]).collect();
+    m.set_points_f64(&points, 3).unwrap();
+    let cells: Vec<i64> = (0..6).flat_map(|i| [i, i + 1]).collect();
+    m.add_cell_block_i64("line", &cells, 2).unwrap();
+    let options = MultiscaleGraphOptions {
+        num_levels: 1,
+        world_radius: 2.0,
+        ..Default::default()
+    };
+    let g = multiscale_graph(&m, &options).unwrap();
+    assert_eq!(g.num_levels(), 2);
+    let ids = g.ints(0, "ids").unwrap().unwrap();
+    assert_eq!(ids.data, &[1, 3, 5]);
+    let edges = g.ints(0, "edge_index").unwrap().unwrap();
+    assert_eq!((edges.rows, edges.cols), (2, 12));
+    let start = g.ints(0, "indptr").unwrap().unwrap();
+    let weights = g.reals(0, "weights").unwrap().unwrap();
+    assert_eq!(start.data[7] as usize, weights.data.len());
+    assert_eq!(&weights.data[..2], &[1.0, 1.0]);
+    let world = g.reals(0, "world_edge_features").unwrap().unwrap();
+    assert_eq!((world.rows, world.cols), (10, 4));
+    assert!(g.ints(1, "ids").unwrap().is_none());
+    assert!(g.ints(0, "nothing").is_err());
+    assert!(g.reals(2, "points").is_err());
+    let unknown = MultiscaleGraphOptions {
+        coarsening: "random".into(),
+        ..Default::default()
+    };
+    assert!(multiscale_graph(&m, &unknown).is_err());
+}

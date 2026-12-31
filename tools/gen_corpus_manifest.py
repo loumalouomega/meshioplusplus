@@ -301,6 +301,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "https://github.com/SteveDoyle2/pyNastran",
         "third_party": True,
     },
+    "tests/python/meshes/nemesis": {
+        "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+        "licence": "MIT",
+        "source": "tests/python/meshes/nemesis/README.md",
+        "third_party": False,
+    },
     "tests/python/meshes/netgen": {
         "producer": "Netgen / meshio++ test fixtures",
         "licence": "MIT",

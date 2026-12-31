@@ -127,7 +127,7 @@ struct ExodusInfo {
 inline constexpr const char* kExodusAttributePrefix = "exodus:attr:";
 
 /**
- * @brief Write `mesh` as an Exodus II (netCDF classic) file.
+ * @brief Write `mesh` as an Exodus II (netCDF-4) file.
  *
  * Writes global attrs (`title`, `version=5.1f`, `api_version=5.1f`,
  * `floating_point_word_size=8`), a dummy single `0.0` `time_whole` step, one
@@ -135,12 +135,18 @@ inline constexpr const char* kExodusAttributePrefix = "exodus:attr:";
  * canonical meshio++ -> Exodus reverse table, e.g. `hexahedron -> HEX8`,
  * `tetra -> TETRA`, `tetra4 -> TET4` as a distinct entry from plain
  * `tetra`), and point_data/cell_data as `vals_nod_var`/`vals_elem_var`
- * variables.
+ * variables, one scalar variable per component.
+ *
+ * The name of a Nemesis member (`mesh.e.4.0`) with a mesh whose integer cell data
+ * `partition:part` holds the parts 0 to 3 writes the whole family, `mesh.e.4.0` to
+ * `mesh.e.4.3`, as SEACAS's `decomp` lays one out; without that array it writes the
+ * one file.
  *
  * @param rPath filesystem path to write
  * @param rMesh the mesh to write
  * @throws WriteError if a cell block's type has no entry in the meshio++ ->
- *         Exodus type table, or if the connectivity dtype is unsupported
+ *         Exodus type table, if the connectivity dtype is unsupported, or if the
+ *         parts are not those the family's name says
  * Point and Side regions are written as node and side sets, preserving names,
  * explicit ids and empty groups. Invalid memberships and duplicate ids throw.
  */

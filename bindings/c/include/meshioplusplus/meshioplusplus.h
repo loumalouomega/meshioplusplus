@@ -10606,6 +10606,55 @@ MIO_API mio_status mio_write_graph(const mio_mesh* mesh, const char* kind, const
                                    const char* format, int64_t* num_vertices, int64_t* num_edges,
                                    int64_t* max_degree);
 
+/** Opaque multiscale graph. Destroy with mio_multiscale_graph_free(). */
+typedef struct mio_multiscale_graph mio_multiscale_graph;
+
+/**
+ * The graph of `mesh` and `num_levels` coarsenings of it
+ * (doc/proximity_graphs.md; unreleased, after v23.1.1).
+ * @param coarsening `"bistride"` (NULL means this): every other breadth-first
+ *        level of each component; `"decimate"`: the triangle mesh after
+ *        mio_decimate; `"agglomerate"`: the groups of cells of mio_agglomerate.
+ * @param kind `"node"` or `"cell"`; NULL for the one the coarsening needs.
+ * @param ratio the share of its triangles or cells a level keeps, in (0, 1);
+ *        `"bistride"` does not read it.
+ * @param edge_features nonzero to compute them.
+ * @param world_radius also join the finest level's nodes closer than this that
+ *        share no edge; 0 for none.
+ * @return the graph (free with mio_multiscale_graph_free), or NULL on failure.
+ */
+MIO_API mio_multiscale_graph* mio_multiscale_graph_create(const mio_mesh* mesh,
+                                                          const char* coarsening, const char* kind,
+                                                          int64_t num_levels, double ratio,
+                                                          int32_t edge_features,
+                                                          double world_radius);
+
+/** The number of levels, the finest included: `num_levels + 1`. */
+MIO_API int64_t mio_multiscale_graph_num_levels(const mio_multiscale_graph* graph);
+
+/**
+ * Borrow an Int64 array of level `level` (0 the finest), row-major and valid
+ * until mio_multiscale_graph_free(): `"edge_index"` (2, e), 0-based; `"ids"`, the
+ * nodes that are the next level's; `"indptr"` and `"indices"`, the rows of the
+ * interpolation from the next level; and on level 0 `"world_edge_index"`.
+ * `*rows` is -1 for an array that is absent, and -2 on failure: no such level
+ * or name (see mio_last_error()). NULL shape pointers are allowed.
+ * @return the data, or NULL when it is absent or empty, or on failure.
+ */
+MIO_API const int64_t* mio_multiscale_graph_ints(const mio_multiscale_graph* graph, int64_t level,
+                                                 const char* name, int64_t* rows, int64_t* cols);
+
+/**
+ * As mio_multiscale_graph_ints, for the Float64 arrays: `"points"` (n, d);
+ * `"edge_features"` (e, d + 1), source minus target and its length;
+ * `"weights"`, beside `"indices"`; and on level 0 `"world_edge_features"`.
+ */
+MIO_API const double* mio_multiscale_graph_reals(const mio_multiscale_graph* graph, int64_t level,
+                                                 const char* name, int64_t* rows, int64_t* cols);
+
+/** Destroy a multiscale graph. Safe to call with NULL. */
+MIO_API void mio_multiscale_graph_free(mio_multiscale_graph* graph);
+
 /* --------------------------------------------------------------------------
  * Software rendering (v16.33.0 core, v16.34.0 field rendering): a
  * deterministic software rasterizer and its terminal, HTML and PNG encodings.

@@ -225,6 +225,10 @@ A new R entry point gets its Octave counterpart in the same change:
 
 `mio.intrinsic_delaunay(mesh)` returns the cotangent Laplacian and lumped mass of a triangle surface over its [intrinsic Delaunay triangulation](./intrinsic_delaunay.md), with the flip report; `'max_flips'` caps the flips. `mio.mesh_operator`, `mio.geodesic_distance` and `mio.laplacian_eigenmodes` take `'intrinsic_delaunay', true`.
 
+## Multiscale graphs
+
+`mio.multiscale_graph(mesh, ...)` returns the mesh's graph and its coarsenings, [as a multiscale graph network reads them](./proximity_graphs.md#a-mesh-s-whole-hierarchy-multiscale-graph): a struct of `levels` (a struct array, the finest first), `world_edge_index` and `world_edge_features`. A level has `points` (`n` by `d`), `edge_index` (`e` by 2, 1-based), `edge_features` (`e` by `d + 1`), `ids`, `indptr`, `indices` and `weights`, `[]` where absent. The options are `'num_levels'`, `'coarsening'`, `'kind'`, `'ratio'`, `'edge_features'` and `'world_radius'`.
+
 ## Math on meshes
 
 The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
