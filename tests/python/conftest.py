@@ -8,10 +8,15 @@ check below turns that into one message that names the command to run.
 
 import pathlib
 import re
+import sys
 
 import pytest
 
 _HERE = pathlib.Path(__file__).parent
+# The GUI package is pure Python and tested from the source tree.
+sys.path.append(
+    str(_HERE.parents[1] / "packages" / "python" / "meshioplusplus-gui" / "src")
+)
 _FIXTURE_ROOTS = ("meshes", "input")
 _POINTER_MAGIC = b"version https://git-lfs.github.com/spec/v1"
 
