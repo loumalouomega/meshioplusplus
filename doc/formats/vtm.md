@@ -62,7 +62,7 @@ for region in back.regions:
     print(region.name, region.kind, len(region.entries))  # one "cell" region per piece
 ```
 
-Nested `<Block>` elements are read structurally (every `<DataSet>` anywhere under `<vtkMultiBlockDataSet>` is collected, in document order) but the nesting itself is not reproduced — there is nothing in the uniform mesh API to hold a block hierarchy, only the flat list of named regions above. A hand-written `.vtm` mixing `.vtu` and `.vtp` pieces reads correctly even though this writer always emits `.vtu`.
+Nested `<Block>` elements are read structurally (every `<DataSet>` anywhere under `<vtkMultiBlockDataSet>` is collected, in document order) and the names of the blocks above a piece are its region's path, `Vehicle/Wing/Skin` ([nested groups](../regions.md#nested-groups)); a named block with nothing below it is an entry of `field_data["meshio:tree"]`. The writer nests blocks by the same paths, natively. A cell in two groups is written once only by [`.vtpc`](./vtpc.md), VTK's newer container. A hand-written `.vtm` mixing `.vtu` and `.vtp` pieces reads correctly even though this writer always emits `.vtu`.
 
 ## Data mapping
 

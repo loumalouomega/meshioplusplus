@@ -33,6 +33,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -496,6 +497,112 @@ std::vector<std::string> exo_assembly_paths(const std::vector<ExodusAssembly>& r
         std::reverse(chain.begin(), chain.end());
         out.push_back(detail::join_region_path(chain, chain.size()));
     }
+    return out;
+}
+
+/// The assemblies the `Cell` regions describe, for a mesh that brings none of its own
+/// (another format's groups): a region that is several whole blocks, or one and is named
+/// by a `/` path or has regions below it, is an assembly of those blocks. One made up of the
+/// regions right below it is an assembly of assemblies; any other keeps its full path as its name,
+/// which the reader takes for the same path. The deepest region over a block no plain one names
+/// stays that block's name. Twin of
+/// `_assemblies_from_regions`.
+template <class M>
+std::vector<ExodusAssembly> exo_assemblies_from_regions(const M& rMesh) {
+    std::map<std::string, std::vector<const Region*>> named;
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i)
+        named[rMesh.Region(i).mName].push_back(&rMesh.Region(i));
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    // The blocks a region is made of; empty when it holds part of one.
+    const auto blocks_of = [&](const Region& rR) {
+        std::vector<std::size_t> out;
+        const std::int64_t* e = rR.Entries();
+        const std::size_t n = rR.NumEntries();
+        for (std::size_t i = 0; i < n;) {
+            const auto next = std::upper_bound(bases.begin(), bases.end(), e[i]);
+            if (next == bases.begin() || next == bases.end() || *(next - 1) != e[i])
+                return std::vector<std::size_t>{};
+            const std::size_t size = static_cast<std::size_t>(*next - e[i]);
+            if (i + size > n || e[i + size - 1] != *next - 1)
+                return std::vector<std::size_t>{};
+            out.push_back(static_cast<std::size_t>(next - bases.begin()) - 1);
+            i += size;
+        }
+        return out;
+    };
+    std::map<std::string, std::vector<std::size_t>> found;  // path -> blocks
+    std::vector<char> has_name(rMesh.NumCellBlocks(), 0);
+    for (const auto& [name, regions] : named) {
+        if (regions.size() != 1 || regions[0]->mKind != RegionKind::Cell)
+            continue;
+        const std::vector<std::size_t> blocks = blocks_of(*regions[0]);
+        if (blocks.empty())
+            continue;
+        const auto segments = detail::split_region_path(name);
+        const auto below = named.lower_bound(name + "/");
+        if (blocks.size() > 1 || segments.size() > 1 ||
+            (below != named.end() && below->first.starts_with(name + "/"))) {
+            if (detail::join_region_path(segments, segments.size()) == name)
+                found.emplace(name, blocks);
+        } else {
+            has_name[blocks[0]] = 1;
+        }
+    }
+    for (std::size_t k = 0; k < has_name.size(); ++k) {
+        auto best = found.end();
+        std::size_t depth = 0;
+        for (auto it = found.begin(); !has_name[k] && it != found.end(); ++it) {
+            const std::size_t d = detail::split_region_path(it->first).size();
+            if (it->second.size() == 1 && it->second[0] == k && d > depth) {
+                best = it;
+                depth = d;
+            }
+        }
+        if (best != found.end())
+            found.erase(best);
+    }
+    if (found.empty())
+        return {};
+
+    std::map<std::string, int> leaves;
+    std::map<std::string, std::vector<std::string>> below;
+    for (const auto& [path, blocks] : found) {
+        ++leaves[detail::leaf_region_name(path)];
+        below[detail::parent_region_path(path)].push_back(path);
+    }
+    std::set<std::string> linked;  // named by its leaf, a member of the one above
+    std::vector<ExodusAssembly> out;
+    std::vector<const std::vector<std::size_t>*> block_sets;
+    for (const auto& [path, blocks] : found) {  // a parent before what is below it
+        ExodusAssembly a;
+        a.mName = linked.count(path) != 0 ? detail::leaf_region_name(path) : path;
+        a.mId = static_cast<std::int64_t>(out.size()) + 1;
+        a.mType = 1;
+        // A chain of leaves gives the path back only from a root down.
+        const bool whole_path = linked.count(path) != 0 || path.find('/') == std::string::npos;
+        std::set<std::size_t> covered;
+        bool unique = whole_path;
+        for (const std::string& child : below[path]) {
+            unique = unique && leaves[detail::leaf_region_name(child)] == 1;
+            covered.insert(found[child].begin(), found[child].end());
+        }
+        if (unique && covered == std::set<std::size_t>(blocks.begin(), blocks.end())) {
+            a.mType = 16;
+            for (const std::string& child : below[path]) {
+                linked.insert(child);
+                a.mMembers.push_back(detail::leaf_region_name(child));
+            }
+        }
+        out.push_back(std::move(a));
+        block_sets.push_back(&blocks);
+    }
+    const std::vector<std::string> block_names =
+        exo_block_names_from_regions(rMesh, exo_assembly_paths(out));
+    for (std::size_t i = 0; i < out.size(); ++i)
+        if (out[i].mType == 1)
+            for (const std::size_t k : *block_sets[i])
+                out[i].mMembers.push_back(block_names[k].empty() ? "Block " + std::to_string(k)
+                                                                 : block_names[k]);
     return out;
 }
 
@@ -1598,7 +1705,8 @@ void exo_put_assemblies(int Ncid, const M& rMesh, const std::vector<ExoWriteSet>
             bool found = false;
             if (a.mType == 1) {
                 for (std::size_t k = 0; k < blocks.size() && !found; ++k)
-                    if (blocks[k] == m) {
+                    if (blocks[k] == m ||
+                        (blocks[k].empty() && m == "Block " + std::to_string(k))) {
                         ids.push_back(static_cast<long long>(k));
                         found = true;
                     }
@@ -1744,8 +1852,10 @@ template <class M>
 void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, bool DoubleTime,
                     const ExodusInfo* pInfo = nullptr, ExoStreamVars* pStream = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
-    const std::vector<std::string> assembly_paths =
-        pInfo ? exo_assembly_paths(pInfo->mAssemblies) : std::vector<std::string>{};
+    const std::vector<ExodusAssembly> assemblies = pInfo && !pInfo->mAssemblies.empty()
+                                                       ? pInfo->mAssemblies
+                                                       : exo_assemblies_from_regions(rMesh);
+    const std::vector<std::string> assembly_paths = exo_assembly_paths(assemblies);
     const auto node_sets = exo_write_sets(rMesh, RegionKind::Point, assembly_paths);
     const auto side_sets = exo_write_sets(rMesh, RegionKind::Side, assembly_paths);
     std::size_t string_size = 33;
@@ -2303,8 +2413,8 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
 
     exo_put_sets(ncid, d_str, node_sets, false);
     exo_put_sets(ncid, d_str, side_sets, true);
-    if (pInfo && !pInfo->mAssemblies.empty())
-        exo_put_assemblies(ncid, rMesh, node_sets, side_sets, pInfo->mAssemblies);
+    if (!assemblies.empty())
+        exo_put_assemblies(ncid, rMesh, node_sets, side_sets, assemblies);
     if (EmitStep) {
         // Set variables: `field_data["exodus:nset:<set>:<name>"]` (and `sset`) as `name_nset_var`
         // and `vals_nset_var{v}ns{s}`, one value per node (side) of the set in its own order.

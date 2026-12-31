@@ -362,6 +362,11 @@ def _sniff_format_py(path) -> str:
             return "vts"
         if b"RectilinearGrid" in head:
             return "vtr"
+        # The longer name first: it contains the other.
+        if b"vtkPartitionedDataSetCollection" in head:
+            return "vtpc"
+        if b"vtkPartitionedDataSet" in head:
+            return "vtpd"
         if b"MultiBlockDataSet" in head:
             return "vtm"
     if b"<Xdmf" in head:

@@ -48,6 +48,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "region_field_data.hpp"
 #include "row_writer.hpp"
+#include "text_utils.hpp"
 #include "vtu_decode.hpp"
 
 namespace meshioplusplus {
@@ -103,7 +104,7 @@ struct VtkXmlEmitter {
 
     /// A `<DataArray>` start tag; @p Ncomp 0 leaves NumberOfComponents out.
     void Header(const char* pType, const std::string& rName, int Ncomp) const {
-        mOs << "<DataArray type=\"" << pType << "\" Name=\"" << rName << "\"";
+        mOs << "<DataArray type=\"" << pType << "\" Name=\"" << TextUtils::XmlEscape(rName) << "\"";
         if (Ncomp > 0)
             mOs << " NumberOfComponents=\"" << Ncomp << "\"";
         mOs << " format=\"" << (mBinary ? "binary" : "ascii") << "\">\n";

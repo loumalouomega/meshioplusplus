@@ -91,3 +91,16 @@ def pytest_collection_modifyitems(config, items):
             and {"qtbot", "qapp"}.intersection(getattr(item, "fixturenames", ()))
         ):
             item.add_marker(needs_qt)
+
+
+@pytest.fixture(autouse=True)
+def _no_leftover_provenance_notes():
+    """Start each test with no provenance note of the one before it.
+
+    A format's own ``write`` resets nothing (``meshioplusplus.write`` does), so
+    a note raised by one test would lead the next file written this way.
+    """
+    from meshioplusplus import _provenance
+
+    _provenance.begin_write()
+    yield

@@ -203,6 +203,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/dec_operators.hpp"
 #include "meshioplusplus/operations/error_metric.hpp"
 #include "meshioplusplus/operations/modal_decomposition.hpp"
+#include "meshioplusplus/operations/merge.hpp"
 #include "meshioplusplus/operations/mortar_interface.hpp"
 #include "meshioplusplus/operations/vector_field_topology.hpp"
 #include "meshioplusplus/operations/vortex_criteria.hpp"
@@ -927,6 +928,7 @@ static_assert(sizeof(meshioplusplus::InterfaceMode) == 4 &&
 // from the release that introduces them. Both results embed a Mesh.
 // ABI 52 appends mDual and mCollapseEdges: 16 -> 24.
 MIO_ABI_LAYOUT(meshioplusplus::TetToPolyOptions, 24, 8);
+MIO_ABI_LAYOUT(meshioplusplus::MergeOptions, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SelectOptions, 352, 8);
 MIO_ABI_LAYOUT(meshioplusplus::PolyToTetOptions, 1, 1);
 

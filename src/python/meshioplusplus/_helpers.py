@@ -196,6 +196,8 @@ _MULTIFILE_FORMATS = (
     "pvd",
     "pvtu",
     "pvtp",
+    "vtpd",
+    "vtpc",
     # A DOLFINx VTX `.bp` is a directory ADIOS2 opens itself.
     "vtx",
 )

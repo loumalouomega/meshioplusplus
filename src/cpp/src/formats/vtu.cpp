@@ -42,6 +42,7 @@
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "../detail/block_sink.hpp"
 #include "../detail/row_writer.hpp"
+#include "../detail/text_utils.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/vtk_xml_write.hpp"
 #include "../detail/vtu_decode.hpp"
@@ -165,7 +166,8 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
     const char* fmt = is_appended ? "appended" : (binary ? "binary" : "ascii");
 
     auto da_header = [&](const char* type, const std::string& name, int ncomp) {
-        os << "<DataArray type=\"" << type << "\" Name=\"" << name << "\"";
+        os << "<DataArray type=\"" << type << "\" Name=\"" << detail::TextUtils::XmlEscape(name)
+           << "\"";
         if (ncomp > 0)
             os << " NumberOfComponents=\"" << ncomp << "\"";
         os << " format=\"" << fmt << "\"";
@@ -240,8 +242,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             }
             // vtu_write_field_array's element, with the payload appended.
             const std::vector<std::size_t>& shape = arr.Shape();
-            os << "<DataArray type=\"" << vtu_type_str(arr.Dtype()) << "\" Name=\"" << name
-               << "\" NumberOfTuples=\"" << (shape.empty() ? 1 : shape[0]) << "\"";
+            os << "<DataArray type=\"" << vtu_type_str(arr.Dtype()) << "\" Name=\""
+               << detail::TextUtils::XmlEscape(name) << "\" NumberOfTuples=\""
+               << (shape.empty() ? 1 : shape[0]) << "\"";
             if (shape.size() >= 2) {
                 std::size_t components = 1;
                 for (std::size_t d = 1; d < shape.size(); ++d)

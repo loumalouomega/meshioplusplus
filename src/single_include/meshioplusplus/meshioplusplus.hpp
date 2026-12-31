@@ -26870,6 +26870,56 @@ MESHIOPLUSPLUS_API MeshMetadata read_vtp_metadata(const std::string& rPath,
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/vtp.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/vtpc.hpp =====
+/**
+ * @file formats/vtpc.hpp
+ * @brief VTK XML PartitionedDataSetCollection (`.vtpc`): an index of partitioned
+ * datasets, each a list of `.vtu` (or `.vtp`/`.vti`/`.vtr`/`.vts`) files, and the
+ * `<DataAssembly>` tree that arranges them (roadmap 2.4.10.2).
+ */
+
+// System includes
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/**
+ * @brief Write a mesh as a VTK XML PartitionedDataSetCollection (`.vtpc`).
+ *
+ * The cells are divided so that no cell is written twice whatever its regions:
+ * each distinct set of `Cell` regions a cell is in makes one partitioned dataset,
+ * and each region is an assembly node, at the path its `/` name gives, listing the
+ * datasets it is made of. `cell_data["partition:part"]` divides a dataset into its
+ * partitions. The files are `<stem>/<stem>_<dataset>_<partition>.vtu`, as VTK
+ * names them; they carry the `Point` and `Side` regions.
+ */
+MESHIOPLUSPLUS_API void write_vtpc(const std::string& rPath, const Mesh& rMesh, bool binary = true,
+                                   bool zlib = true);
+
+/** @brief `write_vtpc` with an explicit block codec for the pieces. */
+MESHIOPLUSPLUS_API void write_vtpc_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
+                                         detail::VtkCodec codec);
+
+/**
+ * @brief Read a VTK XML PartitionedDataSetCollection (`.vtpc`), merging its files
+ * without welding.
+ *
+ * An assembly node that lists datasets is a `Cell` region of their cells, named by
+ * the `/` path of the nodes' labels below the root; one with nothing below it is an
+ * entry of `field_data["meshio:tree"]`. A dataset whose name no such node has is a
+ * region too. `ReadOptions::mPiece` picks one file, counted over every dataset.
+ */
+MESHIOPLUSPLUS_API Mesh read_vtpc(const std::string& rPath,
+                                  const ReadOptions& rOptions = ReadOptions{});
+
+/** @brief Summarize a `.vtpc` from its files' headers. */
+MESHIOPLUSPLUS_API MeshMetadata read_vtpc_metadata(const std::string& rPath,
+                                                   const ReadOptions& rOptions = ReadOptions{});
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/vtpc.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/vtpd.hpp =====
 /**
  * @file formats/vtpd.hpp
@@ -38688,6 +38738,9 @@ struct MergeOptions {
     bool source_tag = true;  ///< Add Int64 cell_data "source_mesh_id".
     MergeDataPolicy data_policy = MergeDataPolicy::Intersection;  ///< Missing-key policy.
     bool drop_duplicate_cells = false;  ///< After welding, drop cells with identical connectivity.
+    /// One group per input: blocks of a type are joined within a group only, so that each
+    /// output block belongs to one group. Empty (the default) joins them all. C++ only.
+    std::vector<std::int64_t> block_groups;
 };
 
 /**
@@ -79056,6 +79109,25 @@ struct TextUtils {
         return true;
     }
 
+    /// `Text` as the content of an XML element or of a double-quoted attribute.
+    static std::string XmlEscape(std::string_view Text) {
+        std::string out;
+        out.reserve(Text.size());
+        for (const char c : Text) {
+            if (c == '&')
+                out += "&amp;";
+            else if (c == '<')
+                out += "&lt;";
+            else if (c == '>')
+                out += "&gt;";
+            else if (c == '"')
+                out += "&quot;";
+            else
+                out += c;
+        }
+        return out;
+    }
+
     /// `TrimView` as an owned string.
     static MIO_ALWAYS_INLINE std::string Trim(std::string_view Text,
                                               std::string_view Set = kBlanks) {
@@ -82084,7 +82156,7 @@ struct VtkXmlEmitter {
 
     /// A `<DataArray>` start tag; @p Ncomp 0 leaves NumberOfComponents out.
     void Header(const char* pType, const std::string& rName, int Ncomp) const {
-        mOs << "<DataArray type=\"" << pType << "\" Name=\"" << rName << "\"";
+        mOs << "<DataArray type=\"" << pType << "\" Name=\"" << TextUtils::XmlEscape(rName) << "\"";
         if (Ncomp > 0)
             mOs << " NumberOfComponents=\"" << Ncomp << "\"";
         mOs << " format=\"" << (mBinary ? "binary" : "ascii") << "\">\n";
@@ -84905,31 +84977,6 @@ namespace fs = std::filesystem;
 inline constexpr const char* kGhostName = detail::kVtkGhostType;
 inline constexpr const char* kPartitionGhost = detail::kPartitionGhost;
 
-/// The value of an XML attribute, escaped for a double-quoted context.
-inline std::string escape_attr(const std::string& rValue) {
-    std::string out;
-    out.reserve(rValue.size());
-    for (const char c : rValue) {
-        switch (c) {
-            case '&':
-                out += "&amp;";
-                break;
-            case '<':
-                out += "&lt;";
-                break;
-            case '>':
-                out += "&gt;";
-                break;
-            case '"':
-                out += "&quot;";
-                break;
-            default:
-                out += c;
-        }
-    }
-    return out;
-}
-
 /**
  * Where a piece named by @p rFile lives: resolved against the index's own
  * directory; an absolute path is used as written. There is deliberately no
@@ -84988,49 +85035,81 @@ inline Mesh empty_mesh() {
     return empty;
 }
 
-/**
- * Read one piece with the reader for its extension. @p Wide widens the set to
- * what a `.pvd` may name (`.vtm`, `.pvtu`, `.pvtp` as well); a parallel index
- * names serial files only, so the only nesting is a `.pvd` over them and no
- * cycle is expressible.
- */
-inline Mesh read_child(const fs::path& rPath, const ReadOptions& rOpts, bool Wide) {
+/// What an index may name. Only a `.pvd` names another index, and no index names a
+/// `.pvd`, so no cycle is expressible.
+enum class Children {
+    Unstructured,  ///< `.pvtu`, `.pvtp`: `.vtu` and `.vtp`
+    Serial,        ///< `.vtpd`, `.vtpc`: every serial VTK XML file
+    Any            ///< `.pvd`: those and every other index
+};
+
+[[noreturn]] inline void refuse_child(const fs::path& rPath, Children Allowed) {
+    const std::string serial = Allowed == Children::Unstructured ? "" : "/.vti/.vtr/.vts";
+    const std::string any = Allowed == Children::Any ? "/.vtm/.vtpd/.vtpc/.pvtu/.pvtp" : "";
+    throw ReadError("meshio++: unsupported piece '" + rPath.string() + "': only .vtu/.vtp" +
+                    serial + any + " pieces are read");
+}
+
+/// Read one piece with the reader for its extension.
+inline Mesh read_child(const fs::path& rPath, const ReadOptions& rOpts, Children Allowed) {
     const std::string ext = rPath.extension().string();
     const ReadOptions child = child_options(rOpts);
     if (ext == ".vtu")
         return read_vtu(rPath.string(), child);
     if (ext == ".vtp")
         return read_vtp(rPath.string(), child);
-    if (Wide) {
+    if (Allowed != Children::Unstructured) {
+        if (ext == ".vti")
+            return read_vti(rPath.string(), child);
+        if (ext == ".vtr")
+            return read_vtr(rPath.string(), child);
+        if (ext == ".vts")
+            return read_vts(rPath.string(), child);
+    }
+    if (Allowed == Children::Any) {
         if (ext == ".vtm")
             return read_vtm(rPath.string(), child);
+        if (ext == ".vtpd")
+            return read_vtpd(rPath.string(), child);
+        if (ext == ".vtpc")
+            return read_vtpc(rPath.string(), child);
         if (ext == ".pvtu")
             return read_pvtu(rPath.string(), child);
         if (ext == ".pvtp")
             return read_pvtp(rPath.string(), child);
     }
-    throw ReadError("meshio++: unsupported piece '" + rPath.string() + "': only " +
-                    (Wide ? ".vtu/.vtp/.vtm/.pvtu/.pvtp" : ".vtu/.vtp") + " pieces are read");
+    refuse_child(rPath, Allowed);
 }
 
 inline MeshMetadata read_child_metadata(const fs::path& rPath, const ReadOptions& rOpts,
-                                        bool Wide) {
+                                        Children Allowed) {
     const std::string ext = rPath.extension().string();
     const ReadOptions child = child_options(rOpts);
     if (ext == ".vtp")
         return read_vtp_metadata(rPath.string(), child);
     if (ext == ".vtu")
         return read_vtu_metadata(rPath.string(), child);
-    if (Wide) {
+    if (Allowed != Children::Unstructured) {
+        if (ext == ".vti")
+            return read_vti_metadata(rPath.string(), child);
+        if (ext == ".vtr")
+            return read_vtr_metadata(rPath.string(), child);
+        if (ext == ".vts")
+            return read_vts_metadata(rPath.string(), child);
+    }
+    if (Allowed == Children::Any) {
         if (ext == ".vtm")
             return read_vtm_metadata(rPath.string(), child);
+        if (ext == ".vtpd")
+            return read_vtpd_metadata(rPath.string(), child);
+        if (ext == ".vtpc")
+            return read_vtpc_metadata(rPath.string(), child);
         if (ext == ".pvtu")
             return read_pvtu_metadata(rPath.string(), child);
         if (ext == ".pvtp")
             return read_pvtp_metadata(rPath.string(), child);
     }
-    throw ReadError("meshio++: unsupported piece '" + rPath.string() + "': only " +
-                    (Wide ? ".vtu/.vtp/.vtm/.pvtu/.pvtp" : ".vtu/.vtp") + " pieces are read");
+    refuse_child(rPath, Allowed);
 }
 
 /// Whether every entry of @p rArray is zero (any integer dtype).
@@ -85107,17 +85186,27 @@ inline MergeResult merge_keeping_field_data(const std::vector<const Mesh*>& rPie
     return result;
 }
 
-/**
- * Merge @p rPieces without welding and add one `Cell` region per piece, named
- * `rNames[i]`. A single piece is returned as read: wrapping it in one all-cells
- * region would hide the regions it already has (a `.pvd` step that is one
- * `.pvtu`).
- */
-inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames,
-                         bool AddPartitionPart = false) {
-    if (Pieces.size() == 1)
-        return std::move(Pieces.front());
+/// Give the cells of each piece its partition number as `partition:part`, unless a piece
+/// brings the array.
+inline void tag_partitions(std::vector<Mesh>& rPieces, const std::vector<std::int64_t>& rParts) {
+    for (const Mesh& piece : rPieces)
+        if (piece.HasCellData(detail::kPartitionPart))
+            return;
+    for (std::size_t i = 0; i < rPieces.size(); ++i) {
+        std::vector<NDArray> part;
+        for (const auto cb : rPieces[i].CellRange()) {
+            part.emplace_back(DType::Int64, std::vector<std::size_t>{cb.NumCells()});
+            std::fill_n(part.back().As<std::int64_t>(), cb.NumCells(), rParts[i]);
+        }
+        if (!part.empty())
+            rPieces[i].AddCellData(detail::kPartitionPart, std::move(part));
+    }
+}
 
+/// Merge the pieces of one dataset without welding: a region several of them have is one,
+/// and a block holds the cells of one of @p BlockGroups (one per piece; default: any).
+inline MergeResult merge_shared(std::vector<Mesh> Pieces,
+                                std::vector<std::int64_t> BlockGroups = {}) {
     // The pieces of ONE dataset share their named regions (a partitioned
     // "wall" is one wall), so they are carried here and unioned by name
     // rather than left to merge(), which keeps two inputs' same-named regions
@@ -85139,6 +85228,7 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
     mopts.weld = false;
     mopts.source_tag = false;
     mopts.data_policy = MergeDataPolicy::Fill;
+    mopts.block_groups = std::move(BlockGroups);
     MergeResult result = merge_keeping_field_data(ptrs, mopts);
 
     std::map<std::tuple<int, std::string, int, std::int64_t>, std::vector<std::int64_t>> unions;
@@ -85167,6 +85257,20 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
         result.mMesh.AddRegion(
             Region(std::get<1>(key), kind, std::get<2>(key), std::get<3>(key), std::move(entries)));
     }
+    return result;
+}
+
+/**
+ * `merge_shared`, and one `Cell` region per piece, named `rNames[i]`. A single piece
+ * is returned as read: wrapping it in one all-cells region would hide the regions it
+ * already has (a `.pvd` step that is one `.pvtu`).
+ */
+inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames,
+                         bool AddPartitionPart = false) {
+    if (Pieces.size() == 1)
+        return std::move(Pieces.front());
+    const std::size_t num_pieces = Pieces.size();
+    MergeResult result = merge_shared(std::move(Pieces));
 
     if (AddPartitionPart && !result.mMesh.HasCellData(detail::kPartitionPart) &&
         result.mMesh.NumCellBlocks() > 0) {
@@ -85179,7 +85283,7 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
             bases[b + 1] = bases[b] + nc;
             parts.emplace_back(DType::Int64, std::vector<std::size_t>{nc});
         }
-        for (std::size_t i = 0; i < Pieces.size(); ++i) {
+        for (std::size_t i = 0; i < num_pieces; ++i) {
             const NDArray& cmap = result.mCellMaps[i];
             const std::int64_t* gids = cmap.As<std::int64_t>();
             for (std::size_t k = 0; k < cmap.Size(); ++k) {
@@ -85194,7 +85298,7 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
         result.mMesh.AddCellData(detail::kPartitionPart, std::move(parts));
     }
 
-    for (std::size_t i = 0; i < Pieces.size(); ++i)
+    for (std::size_t i = 0; i < num_pieces; ++i)
         result.mMesh.AddRegion(Region(rNames[i], RegionKind::Cell, std::move(result.mCellMaps[i])));
     return std::move(result.mMesh);
 }
@@ -173605,8 +173709,8 @@ void vtu_write_field_array(std::ostream& rOs, const std::string& rName, const ND
                            bool Binary, VtkCodec Codec, std::size_t Hsz) {
     const std::vector<std::size_t>& shape = rArray.Shape();
     const std::size_t tuples = shape.empty() ? 1 : shape[0];
-    rOs << "<DataArray type=\"" << vtu_type_str(rArray.Dtype()) << "\" Name=\"" << rName
-        << "\" NumberOfTuples=\"" << tuples << "\"";
+    rOs << "<DataArray type=\"" << vtu_type_str(rArray.Dtype()) << "\" Name=\""
+        << TextUtils::XmlEscape(rName) << "\" NumberOfTuples=\"" << tuples << "\"";
     if (shape.size() >= 2) {
         std::size_t components = 1;
         for (std::size_t d = 1; d < shape.size(); ++d)
@@ -199070,6 +199174,7 @@ void EnsightSeriesWriter::Finalize() {
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -199510,6 +199615,112 @@ std::vector<std::string> exo_assembly_paths(const std::vector<ExodusAssembly>& r
         std::reverse(chain.begin(), chain.end());
         out.push_back(detail::join_region_path(chain, chain.size()));
     }
+    return out;
+}
+
+/// The assemblies the `Cell` regions describe, for a mesh that brings none of its own
+/// (another format's groups): a region that is several whole blocks, or one and is named
+/// by a `/` path or has regions below it, is an assembly of those blocks. One made up of the
+/// regions right below it is an assembly of assemblies; any other keeps its full path as its name,
+/// which the reader takes for the same path. The deepest region over a block no plain one names
+/// stays that block's name. Twin of
+/// `_assemblies_from_regions`.
+template <class M>
+std::vector<ExodusAssembly> exo_assemblies_from_regions(const M& rMesh) {
+    std::map<std::string, std::vector<const Region*>> named;
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i)
+        named[rMesh.Region(i).mName].push_back(&rMesh.Region(i));
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    // The blocks a region is made of; empty when it holds part of one.
+    const auto blocks_of = [&](const Region& rR) {
+        std::vector<std::size_t> out;
+        const std::int64_t* e = rR.Entries();
+        const std::size_t n = rR.NumEntries();
+        for (std::size_t i = 0; i < n;) {
+            const auto next = std::upper_bound(bases.begin(), bases.end(), e[i]);
+            if (next == bases.begin() || next == bases.end() || *(next - 1) != e[i])
+                return std::vector<std::size_t>{};
+            const std::size_t size = static_cast<std::size_t>(*next - e[i]);
+            if (i + size > n || e[i + size - 1] != *next - 1)
+                return std::vector<std::size_t>{};
+            out.push_back(static_cast<std::size_t>(next - bases.begin()) - 1);
+            i += size;
+        }
+        return out;
+    };
+    std::map<std::string, std::vector<std::size_t>> found;  // path -> blocks
+    std::vector<char> has_name(rMesh.NumCellBlocks(), 0);
+    for (const auto& [name, regions] : named) {
+        if (regions.size() != 1 || regions[0]->mKind != RegionKind::Cell)
+            continue;
+        const std::vector<std::size_t> blocks = blocks_of(*regions[0]);
+        if (blocks.empty())
+            continue;
+        const auto segments = detail::split_region_path(name);
+        const auto below = named.lower_bound(name + "/");
+        if (blocks.size() > 1 || segments.size() > 1 ||
+            (below != named.end() && below->first.starts_with(name + "/"))) {
+            if (detail::join_region_path(segments, segments.size()) == name)
+                found.emplace(name, blocks);
+        } else {
+            has_name[blocks[0]] = 1;
+        }
+    }
+    for (std::size_t k = 0; k < has_name.size(); ++k) {
+        auto best = found.end();
+        std::size_t depth = 0;
+        for (auto it = found.begin(); !has_name[k] && it != found.end(); ++it) {
+            const std::size_t d = detail::split_region_path(it->first).size();
+            if (it->second.size() == 1 && it->second[0] == k && d > depth) {
+                best = it;
+                depth = d;
+            }
+        }
+        if (best != found.end())
+            found.erase(best);
+    }
+    if (found.empty())
+        return {};
+
+    std::map<std::string, int> leaves;
+    std::map<std::string, std::vector<std::string>> below;
+    for (const auto& [path, blocks] : found) {
+        ++leaves[detail::leaf_region_name(path)];
+        below[detail::parent_region_path(path)].push_back(path);
+    }
+    std::set<std::string> linked;  // named by its leaf, a member of the one above
+    std::vector<ExodusAssembly> out;
+    std::vector<const std::vector<std::size_t>*> block_sets;
+    for (const auto& [path, blocks] : found) {  // a parent before what is below it
+        ExodusAssembly a;
+        a.mName = linked.count(path) != 0 ? detail::leaf_region_name(path) : path;
+        a.mId = static_cast<std::int64_t>(out.size()) + 1;
+        a.mType = 1;
+        // A chain of leaves gives the path back only from a root down.
+        const bool whole_path = linked.count(path) != 0 || path.find('/') == std::string::npos;
+        std::set<std::size_t> covered;
+        bool unique = whole_path;
+        for (const std::string& child : below[path]) {
+            unique = unique && leaves[detail::leaf_region_name(child)] == 1;
+            covered.insert(found[child].begin(), found[child].end());
+        }
+        if (unique && covered == std::set<std::size_t>(blocks.begin(), blocks.end())) {
+            a.mType = 16;
+            for (const std::string& child : below[path]) {
+                linked.insert(child);
+                a.mMembers.push_back(detail::leaf_region_name(child));
+            }
+        }
+        out.push_back(std::move(a));
+        block_sets.push_back(&blocks);
+    }
+    const std::vector<std::string> block_names =
+        exo_block_names_from_regions(rMesh, exo_assembly_paths(out));
+    for (std::size_t i = 0; i < out.size(); ++i)
+        if (out[i].mType == 1)
+            for (const std::size_t k : *block_sets[i])
+                out[i].mMembers.push_back(block_names[k].empty() ? "Block " + std::to_string(k)
+                                                                 : block_names[k]);
     return out;
 }
 
@@ -200612,7 +200823,8 @@ void exo_put_assemblies(int Ncid, const M& rMesh, const std::vector<ExoWriteSet>
             bool found = false;
             if (a.mType == 1) {
                 for (std::size_t k = 0; k < blocks.size() && !found; ++k)
-                    if (blocks[k] == m) {
+                    if (blocks[k] == m ||
+                        (blocks[k].empty() && m == "Block " + std::to_string(k))) {
                         ids.push_back(static_cast<long long>(k));
                         found = true;
                     }
@@ -200758,8 +200970,10 @@ template <class M>
 void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, bool DoubleTime,
                     const ExodusInfo* pInfo = nullptr, ExoStreamVars* pStream = nullptr) {
     // Validate memberships and ids before creating or truncating the destination.
-    const std::vector<std::string> assembly_paths =
-        pInfo ? exo_assembly_paths(pInfo->mAssemblies) : std::vector<std::string>{};
+    const std::vector<ExodusAssembly> assemblies = pInfo && !pInfo->mAssemblies.empty()
+                                                       ? pInfo->mAssemblies
+                                                       : exo_assemblies_from_regions(rMesh);
+    const std::vector<std::string> assembly_paths = exo_assembly_paths(assemblies);
     const auto node_sets = exo_write_sets(rMesh, RegionKind::Point, assembly_paths);
     const auto side_sets = exo_write_sets(rMesh, RegionKind::Side, assembly_paths);
     std::size_t string_size = 33;
@@ -201317,8 +201531,8 @@ void exo_write_file(const std::string& rPath, const M& rMesh, bool EmitStep, boo
 
     exo_put_sets(ncid, d_str, node_sets, false);
     exo_put_sets(ncid, d_str, side_sets, true);
-    if (pInfo && !pInfo->mAssemblies.empty())
-        exo_put_assemblies(ncid, rMesh, node_sets, side_sets, pInfo->mAssemblies);
+    if (!assemblies.empty())
+        exo_put_assemblies(ncid, rMesh, node_sets, side_sets, assemblies);
     if (EmitStep) {
         // Set variables: `field_data["exodus:nset:<set>:<name>"]` (and `sset`) as `name_nset_var`
         // and `vals_nset_var{v}ns{s}`, one value per node (side) of the set in its own order.
@@ -202390,29 +202604,6 @@ Mesh read_febio(const std::string& rPath, const ReadOptions& rOptions) {
 
 namespace {
 
-std::string feb_escape(const std::string& rText) {
-    std::string out;
-    for (char c : rText) {
-        switch (c) {
-            case '&':
-                out += "&amp;";
-                break;
-            case '<':
-                out += "&lt;";
-                break;
-            case '>':
-                out += "&gt;";
-                break;
-            case '"':
-                out += "&quot;";
-                break;
-            default:
-                out += c;
-        }
-    }
-    return out;
-}
-
 void feb_append_int(std::string& rOut, std::int64_t Value) {
     char buf[24];
     const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), Value);
@@ -202702,7 +202893,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         out += "\t\t<material id=\"";
         feb_append_int(out, ++mat_id);
         out +=
-            "\" name=\"" + feb_escape(names[b]) +
+            "\" name=\"" + detail::TextUtils::XmlEscape(names[b]) +
             "\" type=\"isotropic elastic\">\n\t\t\t<E>1</E>\n\t\t\t<v>0.3</v>\n\t\t</material>\n";
     }
     out += "\t</Material>\n\t<Mesh>\n\t\t<Nodes>\n";
@@ -202735,7 +202926,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         const std::size_t k = cb.NodesPerCell();
         const bool elements = kinds[b] == FebBlockKind::Elements;
         if (kinds[b] == FebBlockKind::Discrete) {
-            out += "\t\t<DiscreteSet name=\"" + feb_escape(names[b]) + "\">\n";
+            out += "\t\t<DiscreteSet name=\"" + detail::TextUtils::XmlEscape(names[b]) + "\">\n";
             for (std::size_t r = 0; r < cb.NumCells(); ++r) {
                 out += "\t\t\t<delem>";
                 feb_append_int(out, conn[r * k] + 1);
@@ -202752,7 +202943,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         out += std::string("\t\t<") + outer;
         if (elements)
             out += std::string(" type=\"") + ftype + "\"";
-        out += " name=\"" + feb_escape(names[b]) + "\">\n";
+        out += " name=\"" + detail::TextUtils::XmlEscape(names[b]) + "\">\n";
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
             const std::int64_t g = bases[b] + static_cast<std::int64_t>(r);
             out += std::string("\t\t\t<") + (elements ? "elem" : ftype) + " id=\"";
@@ -202788,7 +202979,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
             ids.assign(e, e + n);
             for (std::int64_t& v : ids)
                 ++v;
-            out += "\t\t<NodeSet name=\"" + feb_escape(reg.mName) + "\">";
+            out += "\t\t<NodeSet name=\"" + detail::TextUtils::XmlEscape(reg.mName) + "\">";
             feb_append_ids(out, ids);
             out += "</NodeSet>\n";
         } else if (reg.mKind == RegionKind::Side) {
@@ -202815,8 +203006,9 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
                 continue;
             }
             const char* outer = edge ? "Edge" : "Surface";
-            out += std::string("\t\t<") + outer + " name=\"" + feb_escape(reg.mName) + "\">\n" +
-                   body + "\t\t</" + outer + ">\n";
+            out += std::string("\t\t<") + outer + " name=\"" +
+                   detail::TextUtils::XmlEscape(reg.mName) + "\">\n" + body + "\t\t</" + outer +
+                   ">\n";
         } else {
             ids.clear();
             for (std::size_t j = 0; j < n; ++j)
@@ -202826,7 +203018,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
                 ++skipped;
                 continue;
             }
-            out += "\t\t<ElementSet name=\"" + feb_escape(reg.mName) + "\">";
+            out += "\t\t<ElementSet name=\"" + detail::TextUtils::XmlEscape(reg.mName) + "\">";
             feb_append_ids(out, ids);
             out += "</ElementSet>\n";
         }
@@ -202837,7 +203029,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
     // The sets the MeshData arrays live on.
     for (const FebArray& a : arrays) {
         out += std::string("\t\t<") + (a.mNodal ? "NodeSet" : "ElementSet") + " name=\"" +
-               feb_escape("meshdata:" + a.mName) + "\">";
+               detail::TextUtils::XmlEscape("meshdata:" + a.mName) + "\">";
         feb_append_ids(out, a.mMembers);
         out += std::string("</") + (a.mNodal ? "NodeSet" : "ElementSet") + ">\n";
     }
@@ -202849,17 +203041,18 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         const char* domain = dims[b] == 3   ? "SolidDomain"
                              : dims[b] == 2 ? "ShellDomain"
                                             : "BeamDomain";
-        out += std::string("\t\t<") + domain + " name=\"" + feb_escape(names[b]) + "\" mat=\"" +
-               feb_escape(names[b]) + "\"/>\n";
+        out += std::string("\t\t<") + domain + " name=\"" + detail::TextUtils::XmlEscape(names[b]) +
+               "\" mat=\"" + detail::TextUtils::XmlEscape(names[b]) + "\"/>\n";
     }
     out += "\t</MeshDomains>\n";
     if (!arrays.empty()) {
         out += "\t<MeshData>\n";
         for (const FebArray& a : arrays) {
             const char* tag = a.mNodal ? "NodeData" : "ElementData";
-            out += std::string("\t\t<") + tag + " name=\"" + feb_escape(a.mName) + "\" " +
-                   (a.mNodal ? "node_set" : "elem_set") + "=\"" +
-                   feb_escape("meshdata:" + a.mName) + "\" data_type=\"" + a.mType + "\">\n";
+            out += std::string("\t\t<") + tag + " name=\"" + detail::TextUtils::XmlEscape(a.mName) +
+                   "\" " + (a.mNodal ? "node_set" : "elem_set") + "=\"" +
+                   detail::TextUtils::XmlEscape("meshdata:" + a.mName) + "\" data_type=\"" +
+                   a.mType + "\">\n";
             for (std::size_t m = 0; m < a.mMembers.size(); ++m) {
                 out += std::string("\t\t\t<") + (a.mNodal ? "node" : "e") + " lid=\"";
                 feb_append_int(out, static_cast<std::int64_t>(m + 1));
@@ -263743,7 +263936,7 @@ pvd_index pvd_parse(const std::string& rPath) {
         ReadOptions probe;
         probe.mDataArrays = std::vector<std::string>{"TimeValue", kSequenceTimeKey};
         const Mesh piece = pidx::read_child(pidx::resolve_path(rPath, e.mFile, "pvd", "file"),
-                                            probe, /*Wide=*/true);
+                                            probe, pidx::Children::Any);
         if (!pvd_field_scalar(piece, "TimeValue", e.mTime))
             pvd_field_scalar(piece, kSequenceTimeKey, e.mTime);
     }
@@ -263815,7 +264008,7 @@ struct PvdSeriesWriter::Impl {
         os << "<Collection>\n";
         for (const auto& entry : mEntries)
             os << "<DataSet timestep=\"" << pvd_format_time(entry.first) << "\" part=\"0\" file=\""
-               << pidx::escape_attr(entry.second) << "\"/>\n";
+               << detail::TextUtils::XmlEscape(entry.second) << "\"/>\n";
         os << "</Collection>\n";
         os << "</VTKFile>\n";
         if (!os)
@@ -263902,7 +264095,7 @@ Mesh read_pvd(const std::string& rPath, const ReadOptions& rOpts) {
 
     auto one = [&](const pvd_entry& rEntry) {
         Mesh m = pidx::read_child(pidx::resolve_path(rPath, rEntry.mFile, "pvd", "file"), rOpts,
-                                  /*Wide=*/true);
+                                  pidx::Children::Any);
         if (rOpts.mGhosts == GhostPolicy::Drop)
             return pidx::drop_ghosts(std::move(m));
         return m;
@@ -263933,7 +264126,7 @@ MeshMetadata read_pvd_metadata(const std::string& rPath, const ReadOptions& rOpt
     if (!index.mEntries.empty())
         for (const pvd_entry* e : pvd_step_entries(index, 0))
             parts.push_back(pidx::read_child_metadata(
-                pidx::resolve_path(rPath, e->mFile, "pvd", "file"), rOpts, /*Wide=*/true));
+                pidx::resolve_path(rPath, e->mFile, "pvd", "file"), rOpts, pidx::Children::Any));
     MeshMetadata meta = pidx::aggregate_metadata(parts, "pvd");
     meta.mTimeValues = index.mTimes;
     return meta;
@@ -264826,7 +265019,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
         os << "<" << section.first << ">\n";
         for (const auto& kv : *section.second) {
             os << "<PDataArray type=\"" << kv.second.mType << "\" Name=\""
-               << pidx::escape_attr(kv.first) << "\"";
+               << detail::TextUtils::XmlEscape(kv.first) << "\"";
             if (kv.second.mComp != 1)
                 os << " NumberOfComponents=\"" << kv.second.mComp << "\"";
             os << "/>\n";
@@ -264836,7 +265029,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
     os << "<PPoints>\n<PDataArray type=\"" << decls.mPoints.mType
        << "\" Name=\"Points\" NumberOfComponents=\"3\"/>\n</PPoints>\n";
     for (const std::string& name : names)
-        os << "<Piece Source=\"" << pidx::escape_attr(stem + "/" + name) << "\"/>\n";
+        os << "<Piece Source=\"" << detail::TextUtils::XmlEscape(stem + "/" + name) << "\"/>\n";
     os << "</" << info.mRoot << ">\n";
     os << "</VTKFile>\n";
     if (!os)
@@ -264902,7 +265095,7 @@ std::vector<fs::path> pvtu_parse_index(pvtu_kind Kind, const std::string& rPath)
 }
 
 Mesh pvtu_read_one(const fs::path& rSource, const ReadOptions& rOpts) {
-    Mesh piece = pidx::read_child(rSource, rOpts, /*Wide=*/false);
+    Mesh piece = pidx::read_child(rSource, rOpts, pidx::Children::Unstructured);
     if (rOpts.mGhosts == GhostPolicy::Drop)
         return pidx::drop_ghosts(std::move(piece));
     return piece;
@@ -264932,7 +265125,7 @@ MeshMetadata pvtu_read_metadata(pvtu_kind Kind, const std::string& rPath,
     std::vector<MeshMetadata> parts;
     parts.reserve(sources.size());
     for (const fs::path& s : sources)
-        parts.push_back(pidx::read_child_metadata(s, rOpts, /*Wide=*/false));
+        parts.push_back(pidx::read_child_metadata(s, rOpts, pidx::Children::Unstructured));
     return pidx::aggregate_metadata(parts, pvtu_info(Kind).mFormat);
 }
 
@@ -277243,23 +277436,6 @@ Mesh read_3mf(const std::string& rPath) {
 
 namespace {
 
-std::string tmf_attr_escape(const std::string& rText) {
-    std::string out;
-    for (const char c : rText) {
-        if (c == '&')
-            out += "&amp;";
-        else if (c == '<')
-            out += "&lt;";
-        else if (c == '>')
-            out += "&gt;";
-        else if (c == '"')
-            out += "&quot;";
-        else
-            out += c;
-    }
-    return out;
-}
-
 std::string tmf_g(double V) {
     char buf[40];
     detail::snprintf_c(buf, sizeof buf, "%.17g", V);
@@ -277356,7 +277532,7 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
         const int id = next_id++;
         ids.push_back(id);
         x += "<object id=\"" + std::to_string(id) + "\" type=\"model\" name=\"" +
-             tmf_attr_escape(names[o]) + "\">\n<mesh>\n<vertices>\n";
+             detail::TextUtils::XmlEscape(names[o]) + "\">\n<mesh>\n<vertices>\n";
         std::vector<std::int64_t> local(np, -1);
         std::vector<std::size_t> order;
         for (std::size_t t = 0; t < tris.size(); ++t)
@@ -286926,20 +287102,6 @@ std::vector<std::string> vtm_piece_names(const Mesh& rMesh) {
     return names;
 }
 
-std::string vtm_xml_attr(const std::string& rText) {
-    std::string out;
-    for (const char c : rText) {
-        switch (c) {
-            case '&': out += "&amp;"; break;
-            case '<': out += "&lt;"; break;
-            case '>': out += "&gt;"; break;
-            case '"': out += "&quot;"; break;
-            default: out += c;
-        }
-    }
-    return out;
-}
-
 }  // namespace
 
 void write_vtm_codec(const std::string& rPath, const Mesh& rMesh, bool binary, detail::VtkCodec codec) {
@@ -286994,8 +287156,9 @@ void write_vtm_codec(const std::string& rPath, const Mesh& rMesh, bool binary, d
     if (!has_hierarchy) {
         os << "<Block index=\"0\">\n";
         for (std::size_t i = 0; i < piece_files.size(); ++i)
-            os << "<DataSet index=\"" << i << "\" name=\"" << vtm_xml_attr(piece_names[i])
-               << "\" file=\"" << piece_files[i] << "\"/>\n";
+            os << "<DataSet index=\"" << i << "\" name=\""
+               << detail::TextUtils::XmlEscape(piece_names[i]) << "\" file=\"" << piece_files[i]
+               << "\"/>\n";
         os << "</Block>\n";
     } else {
         struct VtmTreeNode {
@@ -287038,13 +287201,14 @@ void write_vtm_codec(const std::string& rPath, const Mesh& rMesh, bool binary, d
         auto emit_node = [&](auto&& self, const VtmTreeNode& rNode) -> void {
             std::size_t idx = 0;
             for (const auto& [leaf, pi] : rNode.mDatasets) {
-                os << "<DataSet index=\"" << idx++ << "\" name=\"" << vtm_xml_attr(leaf)
-                   << "\" file=\"" << piece_files[pi] << "\"/>\n";
+                os << "<DataSet index=\"" << idx++ << "\" name=\""
+                   << detail::TextUtils::XmlEscape(leaf) << "\" file=\"" << piece_files[pi]
+                   << "\"/>\n";
             }
             for (const std::string& cname : rNode.mChildOrder) {
                 const VtmTreeNode& child = *rNode.mChildren.at(cname);
-                os << "<Block index=\"" << idx++ << "\" name=\"" << vtm_xml_attr(child.mName)
-                   << "\">\n";
+                os << "<Block index=\"" << idx++ << "\" name=\""
+                   << detail::TextUtils::XmlEscape(child.mName) << "\">\n";
                 self(self, child);
                 os << "</Block>\n";
             }
@@ -287417,6 +287581,562 @@ MeshMetadata read_vtp_metadata(const std::string& rPath, const ReadOptions&) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/vtp_read.cpp =====
+// ===== begin src/cpp/src/formats/vtpc.cpp =====
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// External includes
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+/// vtkDataAssembly has no limit; a file nested deeper than this is refused rather
+/// than recursed into.
+constexpr std::size_t kVtpcMaxDepth = 256;
+
+struct VtpcFile {
+    fs::path mPath;
+    std::int64_t mPartition = 0;
+    std::size_t mDataset = 0;  ///< position in `VtpcIndex::mNames`
+};
+
+/// An assembly node that is a region.
+struct VtpcNode {
+    std::string mPath;
+    int mDim = -1;
+    std::int64_t mTag = -1;
+    std::vector<std::size_t> mDatasets;  ///< positions, sorted
+};
+
+struct VtpcIndex {
+    std::vector<std::string> mNames;  ///< each dataset's own, may be empty
+    std::vector<VtpcFile> mFiles;     ///< in dataset, then partition order
+    std::vector<VtpcNode> mNodes;
+    std::vector<std::string> mEmptyNodes;
+    bool mHasAssembly = false;
+};
+
+/// `rName` as vtkDataAssembly allows a node to be called
+/// (`vtkDataAssembly::MakeValidNodeName`), and never the reserved `dataset`.
+std::string vtpc_node_name(const std::string& rName) {
+    const auto is_letter = [](char C) { return (C >= 'a' && C <= 'z') || (C >= 'A' && C <= 'Z'); };
+    std::string out;
+    for (const char c : rName)
+        if (is_letter(c) || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.')
+            out += c;
+    if (out.empty() || out == "dataset" || (!is_letter(out[0]) && out[0] != '_'))
+        out.insert(out.begin(), '_');
+    return out;
+}
+
+/// Read the node `rNode` and what is below it. Returns whether there is anything.
+bool vtpc_walk_assembly(const pugi::xml_node& rNode, const std::string& rParent, bool IsRoot,
+                        const std::map<std::int64_t, std::size_t>& rPositions, std::size_t Depth,
+                        VtpcIndex& rIndex, std::set<std::string>& rCovered,
+                        const std::string& rFile) {
+    if (Depth > kVtpcMaxDepth)
+        throw ReadError("meshio++: vtpc: the DataAssembly is nested deeper than " +
+                        std::to_string(kVtpcMaxDepth) + " levels: " + rFile);
+    VtpcNode node;
+    const std::string label = rNode.attribute("label").as_string("");
+    const std::string shown = label.empty() ? std::string(rNode.name()) : label;
+    if (!IsRoot)
+        node.mPath = rParent.empty() ? shown : rParent + "/" + shown;
+    bool any_child = false;
+    for (const pugi::xml_node child : rNode.children()) {
+        if (child.type() != pugi::node_element)
+            continue;
+        if (std::string(child.name()) != "dataset")
+            continue;
+        const std::int64_t id = child.attribute("id").as_llong(-1);
+        const auto it = rPositions.find(id);
+        if (it == rPositions.end()) {
+            log::warn(
+                "meshio++: vtpc: assembly node '{}' lists dataset {}, which the file does not have",
+                node.mPath, id);
+            continue;
+        }
+        node.mDatasets.push_back(it->second);
+        if (!IsRoot)
+            for (const std::string& name : {shown, std::string(rNode.name())})
+                rCovered.insert(std::to_string(it->second) + ":" + name);
+    }
+    std::sort(node.mDatasets.begin(), node.mDatasets.end());
+    node.mDatasets.erase(std::unique(node.mDatasets.begin(), node.mDatasets.end()),
+                         node.mDatasets.end());
+    const bool is_region =
+        !node.mDatasets.empty() || std::string(rNode.attribute("kind").as_string("")) == "cell";
+    if (is_region && !IsRoot) {
+        node.mDim = rNode.attribute("dim").as_int(-1);
+        node.mTag = rNode.attribute("tag").as_llong(-1);
+        rIndex.mNodes.push_back(node);
+    }
+    for (const pugi::xml_node child : rNode.children())
+        if (child.type() == pugi::node_element && std::string(child.name()) != "dataset") {
+            vtpc_walk_assembly(child, node.mPath, false, rPositions, Depth + 1, rIndex, rCovered,
+                               rFile);
+            any_child = true;
+        }
+    if (!is_region && !any_child && !IsRoot)
+        rIndex.mEmptyNodes.push_back(node.mPath);
+    return is_region || any_child;
+}
+
+VtpcIndex vtpc_parse_index(const std::string& rPath) {
+    pugi::xml_document doc;
+    const pugi::xml_parse_result parsed = doc.load_file(rPath.c_str());
+    if (!parsed)
+        throw ReadError("Could not parse .vtpc XML: " + rPath + ": " + parsed.description());
+    const pugi::xml_node root = doc.child("VTKFile");
+    if (!root)
+        throw ReadError("Expected tag 'VTKFile': " + rPath);
+    if (std::string(root.attribute("type").as_string()) != "vtkPartitionedDataSetCollection")
+        throw ReadError("Expected type vtkPartitionedDataSetCollection: " + rPath);
+    const pugi::xml_node pdc = root.child("vtkPartitionedDataSetCollection");
+    if (!pdc)
+        throw ReadError("Expected tag 'vtkPartitionedDataSetCollection': " + rPath);
+
+    VtpcIndex out;
+    std::map<std::int64_t, std::size_t> positions;
+    for (const pugi::xml_node ds : pdc.children("Partitions")) {
+        const std::size_t at = out.mNames.size();
+        positions.emplace(ds.attribute("index").as_llong(static_cast<long long>(at)), at);
+        out.mNames.emplace_back(ds.attribute("name").as_string(""));
+        std::int64_t seq = 0;
+        for (const pugi::xml_node file : ds.children("DataSet")) {
+            VtpcFile f;
+            f.mPath =
+                pidx::resolve_path(rPath, file.attribute("file").as_string(""), "vtpc", "file");
+            f.mPartition = file.attribute("index").as_llong(seq);
+            f.mDataset = at;
+            out.mFiles.push_back(std::move(f));
+            ++seq;
+        }
+    }
+
+    std::set<std::string> covered;
+    if (const pugi::xml_node da = pdc.child("DataAssembly")) {
+        // VTK encodes the tree's own document; one written in place is read too.
+        pugi::xml_document tree;
+        pugi::xml_node top;
+        const std::string text = da.text().as_string("");
+        if (std::string(da.attribute("encoding").as_string("")) == "base64" ||
+            (!da.first_element_by_path("*") && text.find('<') == std::string::npos)) {
+            const std::vector<unsigned char> bytes = detail::b64decode(text.data(), text.size());
+            const pugi::xml_parse_result ok = tree.load_buffer(bytes.data(), bytes.size());
+            if (!ok)
+                throw ReadError("Could not parse the DataAssembly of " + rPath + ": " +
+                                ok.description());
+            top = tree.document_element();
+        } else {
+            for (const pugi::xml_node child : da.children())
+                if (child.type() == pugi::node_element) {
+                    top = child;
+                    break;
+                }
+        }
+        if (top) {
+            out.mHasAssembly = true;
+            vtpc_walk_assembly(top, "", true, positions, 0, out, covered, rPath);
+        }
+    }
+    // A dataset's own name is a region where no node above it says the same.
+    const bool several = out.mNames.size() > 1;
+    for (std::size_t i = 0; i < out.mNames.size(); ++i) {
+        VtpcNode own;
+        own.mPath = out.mNames[i];
+        own.mDatasets = {i};
+        if (own.mPath.empty()) {
+            if (out.mHasAssembly || !several)
+                continue;
+            own.mPath = "block_" + std::to_string(i);
+        } else if (covered.count(std::to_string(i) + ":" + own.mPath) != 0 ||
+                   covered.count(std::to_string(i) + ":" + vtpc_node_name(own.mPath)) != 0) {
+            continue;
+        }
+        out.mNodes.push_back(std::move(own));
+    }
+    return out;
+}
+
+/// One partitioned dataset to write.
+struct VtpcAtom {
+    std::string mName;
+    std::vector<std::int64_t> mCells;  ///< global, ascending
+};
+
+/// The assembly while it is built: VTK's node names need not be the labels.
+struct VtpcOutNode {
+    std::string mLabel;
+    std::string mAttributes;
+    std::vector<std::size_t> mDatasets;
+    std::vector<VtpcOutNode> mChildren;
+    bool mIsRegion = false;
+};
+
+VtpcOutNode& vtpc_out_node(VtpcOutNode& rRoot, const std::vector<std::string>& rSegments,
+                           bool NewLeaf) {
+    VtpcOutNode* cur = &rRoot;
+    for (std::size_t d = 0; d < rSegments.size(); ++d) {
+        const bool leaf = NewLeaf && d + 1 == rSegments.size();
+        auto it =
+            std::find_if(cur->mChildren.begin(), cur->mChildren.end(), [&](const VtpcOutNode& rN) {
+                return rN.mLabel == rSegments[d] && !(leaf && rN.mIsRegion);
+            });
+        if (it == cur->mChildren.end()) {
+            VtpcOutNode child;
+            child.mLabel = rSegments[d];
+            cur->mChildren.push_back(std::move(child));
+            it = cur->mChildren.end() - 1;
+        }
+        cur = &*it;
+    }
+    return *cur;
+}
+
+void vtpc_render(const VtpcOutNode& rNode, const std::string& rName, std::size_t Depth,
+                 int& rNextId, std::string& rOut) {
+    const std::string pad(2 * Depth, ' ');
+    rOut += pad + "<" + rName;
+    if (Depth == 0)
+        rOut += " type=\"vtkDataAssembly\" version=\"1.0\"";
+    rOut += " id=\"" + std::to_string(rNextId++) + "\"";
+    if (Depth > 0)
+        rOut += " label=\"" + detail::TextUtils::XmlEscape(rNode.mLabel) + "\"" + rNode.mAttributes;
+    if (rNode.mDatasets.empty() && rNode.mChildren.empty()) {
+        rOut += "/>\n";
+        return;
+    }
+    rOut += ">\n";
+    for (const std::size_t id : rNode.mDatasets)
+        rOut += pad + "  <dataset id=\"" + std::to_string(id) + "\"/>\n";
+    std::set<std::string> used;
+    for (const VtpcOutNode& child : rNode.mChildren) {
+        const std::string base = vtpc_node_name(child.mLabel);
+        std::string name = base;
+        for (int k = 1; !used.insert(name).second; ++k)
+            name = base + "_" + std::to_string(k);
+        vtpc_render(child, name, Depth + 1, rNextId, rOut);
+    }
+    rOut += pad + "</" + rName + ">\n";
+}
+
+/// The cells by the set of cell regions they are in, in the order of each set's first
+/// cell, and the assembly over them.
+std::vector<VtpcAtom> vtpc_atoms(const Mesh& rMesh, VtpcOutNode& rAssembly) {
+    const std::size_t total = static_cast<std::size_t>(detail::block_bases(rMesh).back());
+    std::vector<const Region*> regions;
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i)
+        if (rMesh.Region(i).mKind == RegionKind::Cell)
+            regions.push_back(&rMesh.Region(i));
+
+    // Partition refinement: a region moves its cells of each class to a new class.
+    std::vector<std::size_t> label(total, 0), moved(total, 0);
+    std::size_t next = 1;
+    for (std::size_t r = 0; r < regions.size(); ++r) {
+        std::unordered_map<std::size_t, std::size_t> to;
+        const std::int64_t* e = regions[r]->Entries();
+        for (std::size_t k = 0; k < regions[r]->NumEntries(); ++k) {
+            if (e[k] < 0 || static_cast<std::size_t>(e[k]) >= total)
+                throw WriteError("meshio++: vtpc: region '" + regions[r]->mName +
+                                 "' names a cell the mesh does not have");
+            const std::size_t c = static_cast<std::size_t>(e[k]);
+            if (moved[c] == r + 1)
+                continue;
+            moved[c] = r + 1;
+            const auto it = to.emplace(label[c], next);
+            next += it.second ? 1 : 0;
+            label[c] = it.first->second;
+        }
+    }
+    std::vector<VtpcAtom> atoms;
+    std::vector<std::size_t> number(next, 0);  // class -> atom + 1
+    for (std::size_t c = 0; c < total; ++c) {
+        std::size_t& n = number[label[c]];
+        if (n == 0) {
+            atoms.emplace_back();
+            n = atoms.size();
+        }
+        atoms[n - 1].mCells.push_back(static_cast<std::int64_t>(c));
+    }
+    if (atoms.empty())
+        atoms.emplace_back();
+
+    std::vector<std::size_t> smallest(atoms.size(), 0);
+    for (std::size_t r = 0; r < regions.size(); ++r) {
+        const Region& reg = *regions[r];
+        std::set<std::size_t> of;
+        for (std::size_t k = 0; k < reg.NumEntries(); ++k)
+            of.insert(number[label[static_cast<std::size_t>(reg.Entries()[k])]] - 1);
+        std::vector<std::string> segments = detail::split_region_path(reg.mName);
+        if (segments.empty())
+            segments.push_back("region_" + std::to_string(r));
+        VtpcOutNode& node = vtpc_out_node(rAssembly, segments, true);
+        node.mIsRegion = true;
+        node.mAttributes = " kind=\"cell\"";
+        if (reg.mDim != -1)
+            node.mAttributes += " dim=\"" + std::to_string(reg.mDim) + "\"";
+        if (reg.mTag != -1)
+            node.mAttributes += " tag=\"" + std::to_string(reg.mTag) + "\"";
+        node.mDatasets.assign(of.begin(), of.end());
+        // A dataset is called after the smallest region holding it.
+        std::size_t size = 0;
+        for (const std::size_t a : of)
+            size += atoms[a].mCells.size();
+        for (const std::size_t a : of)
+            if (smallest[a] == 0 || size < smallest[a]) {
+                smallest[a] = size;
+                atoms[a].mName = segments.back();
+            }
+    }
+    return atoms;
+}
+
+/// `rCells` by their `partition:part`, or all of them under 0.
+std::map<std::int64_t, std::vector<std::int64_t>> vtpc_parts(
+    const Mesh& rMesh, const std::vector<std::int64_t>& rBases, const VtpcAtom& rAtom) {
+    std::map<std::int64_t, std::vector<std::int64_t>> parts;
+    if (!rMesh.HasCellData(detail::kPartitionPart) || rAtom.mCells.empty()) {
+        parts[0] = rAtom.mCells;
+        return parts;
+    }
+    std::size_t b = 0;
+    for (const std::int64_t g : rAtom.mCells) {
+        while (g >= rBases[b + 1])
+            ++b;
+        parts[detail::read_int(rMesh.CellData(detail::kPartitionPart, b),
+                               static_cast<std::size_t>(g - rBases[b]))]
+            .push_back(g);
+    }
+    return parts;
+}
+
+/// The facets of @p rSide on the global cells @p rCells, which a piece numbers in order.
+Region vtpc_piece_side(const Region& rSide, const std::vector<std::int64_t>& rCells) {
+    std::vector<std::int64_t> kept;
+    const std::int64_t* e = rSide.Entries();
+    for (std::size_t k = 0; k < rSide.NumEntries(); ++k) {
+        const auto it = std::lower_bound(rCells.begin(), rCells.end(), e[2 * k]);
+        if (it == rCells.end() || *it != e[2 * k])
+            continue;
+        kept.push_back(it - rCells.begin());
+        kept.push_back(e[2 * k + 1]);
+    }
+    NDArray entries(DType::Int64, {kept.size() / 2, 2});
+    std::copy(kept.begin(), kept.end(), entries.As<std::int64_t>());
+    return Region(rSide.mName, rSide.mKind, rSide.mDim, rSide.mTag, std::move(entries));
+}
+
+}  // namespace
+
+void write_vtpc(const std::string& rPath, const Mesh& rMesh, bool binary, bool zlib) {
+    write_vtpc_codec(rPath, rMesh, binary,
+                     (binary && zlib) ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+}
+
+void write_vtpc_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
+                      detail::VtkCodec codec) {
+    if (binary && codec != detail::VtkCodec::None)
+        detail::vtk_codec_require_write(codec);
+    const fs::path index_path(rPath);
+    const std::string stem = index_path.stem().string();
+    const fs::path parent = index_path.parent_path();
+    std::error_code ec;
+    fs::create_directories(parent / stem, ec);
+    if (ec)
+        throw WriteError("Could not create .vtpc piece directory: " + (parent / stem).string() +
+                         ": " + ec.message());
+
+    VtpcOutNode assembly;
+    const std::vector<VtpcAtom> atoms = vtpc_atoms(rMesh, assembly);
+    for (const std::string& path : detail::get_region_tree_nodes(rMesh))
+        (void)vtpc_out_node(assembly, detail::split_region_path(path), false);
+
+    // The assembly holds the cell regions and the tree, so the pieces do not.
+    const std::string tree_key(detail::kRegionTreeKey);
+    Mesh rest =
+        detail::clone_mesh(rMesh, [&](DataLocation Where, const std::string& rName, std::string&) {
+            return Where != DataLocation::Field ||
+                   (rName != tree_key && rName != detail::string_offsets_key(tree_key));
+        });
+    for (std::size_t i = rest.NumRegions(); i-- > 0;)
+        if (rest.Region(i).mKind == RegionKind::Cell)
+            rest.RemoveRegion(i);
+
+    // A side region is divided here: `build_cell_subset` would report the facets of
+    // the other files as lost.
+    std::vector<Region> sides;
+    const auto take_sides = [&]() {
+        for (std::size_t i = rest.NumRegions(); i-- > 0;)
+            if (rest.Region(i).mKind == RegionKind::Side) {
+                sides.push_back(rest.Region(i));
+                rest.RemoveRegion(i);
+            }
+    };
+
+    const std::vector<std::int64_t> bases = detail::block_bases(rMesh);
+    std::string xml = "<?xml version=\"1.0\"?>\n<!-- " +
+                      detail::provenance_lines(detail::SlotTier::Bounded)[0] +
+                      " -->\n<VTKFile type=\"vtkPartitionedDataSetCollection\" version=\"1.0\" "
+                      "byte_order=\"LittleEndian\">\n  <vtkPartitionedDataSetCollection>\n";
+    for (std::size_t a = 0; a < atoms.size(); ++a) {
+        xml += "    <Partitions index=\"" + std::to_string(a) + "\"";
+        if (!atoms[a].mName.empty())
+            xml += " name=\"" + detail::TextUtils::XmlEscape(atoms[a].mName) + "\"";
+        xml += ">\n";
+        const auto parts = vtpc_parts(rMesh, bases, atoms[a]);
+        const bool whole = atoms.size() == 1 && parts.size() == 1;
+        if (!whole)
+            take_sides();
+        std::size_t p = 0;
+        for (const auto& [part, cells] : parts) {
+            const std::string rel =
+                stem + "/" + stem + "_" + std::to_string(a) + "_" + std::to_string(p) + ".vtu";
+            const std::string file = (parent / rel).string();
+            const detail::VtkCodec used = binary ? codec : detail::VtkCodec::None;
+            if (whole) {
+                write_vtu_codec(file, rest, binary, used);  // its loose points too
+            } else {
+                std::vector<std::vector<std::int64_t>> kept(rMesh.NumCellBlocks());
+                std::size_t b = 0;
+                for (const std::int64_t g : cells) {
+                    while (g >= bases[b + 1])
+                        ++b;
+                    kept[b].push_back(g - bases[b]);
+                }
+                Mesh piece = detail::build_cell_subset(rest, kept, "", "",
+                                                       /*drop_empty_blocks=*/true, "vtpc")
+                                 .mMesh;
+                for (const Region& side : sides)
+                    piece.AddRegion(vtpc_piece_side(side, cells));
+                write_vtu_codec(file, piece, binary, used);
+            }
+            xml += "      <DataSet index=\"" + std::to_string(p) + "\" file=\"" +
+                   detail::TextUtils::XmlEscape(rel) + "\"/>\n";
+            ++p;
+        }
+        xml += "    </Partitions>\n";
+    }
+    if (!assembly.mChildren.empty()) {
+        std::string tree = "<?xml version=\"1.0\"?>\n";
+        int id = 0;
+        vtpc_render(assembly, "Regions", 0, id, tree);
+        xml += "    <DataAssembly encoding=\"base64\">\n      " +
+               detail::b64encode(reinterpret_cast<const unsigned char*>(tree.data()), tree.size()) +
+               "\n    </DataAssembly>\n";
+    }
+    xml += "  </vtkPartitionedDataSetCollection>\n</VTKFile>\n";
+
+    auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
+    if (!os)
+        throw WriteError("Could not open .vtpc file for writing: " + rPath);
+    os.write(xml.data(), static_cast<std::streamsize>(xml.size()));
+    if (!os)
+        throw WriteError("Failed writing .vtpc file: " + rPath);
+}
+
+Mesh read_vtpc(const std::string& rPath, const ReadOptions& rOptions) {
+    const VtpcIndex index = vtpc_parse_index(rPath);
+    const ReadOptions child_opts = pidx::child_options(rOptions);
+    if (rOptions.mPieceSet)
+        return pidx::read_child(index.mFiles[rOptions.ResolvePiece(index.mFiles.size())].mPath,
+                                child_opts, pidx::Children::Serial);
+
+    std::vector<Mesh> pieces;
+    pieces.reserve(index.mFiles.size());
+    for (const VtpcFile& f : index.mFiles)
+        pieces.push_back(pidx::read_child(f.mPath, child_opts, pidx::Children::Serial));
+
+    MergeResult merged;
+    if (pieces.empty()) {
+        merged.mMesh = pidx::empty_mesh();
+    } else {
+        // VTK's own partition of a dataset, unless the files say something finer.
+        std::vector<std::size_t> per_dataset(index.mNames.size(), 0);
+        for (const VtpcFile& f : index.mFiles)
+            ++per_dataset[f.mDataset];
+        if (std::any_of(per_dataset.begin(), per_dataset.end(),
+                        [](std::size_t n) { return n > 1; })) {
+            std::vector<std::int64_t> parts;
+            for (const VtpcFile& f : index.mFiles)
+                parts.push_back(f.mPartition);
+            pidx::tag_partitions(pieces, parts);
+        }
+        if (pieces.size() == 1) {  // as read
+            const auto n = static_cast<std::size_t>(detail::block_bases(pieces[0]).back());
+            merged.mCellMaps.emplace_back(DType::Int64, std::vector<std::size_t>{n});
+            for (std::size_t c = 0; c < n; ++c)
+                merged.mCellMaps[0].As<std::int64_t>()[c] = static_cast<std::int64_t>(c);
+            merged.mMesh = std::move(pieces[0]);
+        } else {
+            std::vector<std::int64_t> datasets;  // whose blocks stay apart
+            for (const VtpcFile& f : index.mFiles)
+                datasets.push_back(static_cast<std::int64_t>(f.mDataset));
+            merged = pidx::merge_shared(std::move(pieces), std::move(datasets));
+        }
+    }
+
+    for (const VtpcNode& node : index.mNodes) {
+        std::vector<std::int64_t> cells;
+        for (std::size_t i = 0; i < index.mFiles.size(); ++i) {
+            if (!std::binary_search(node.mDatasets.begin(), node.mDatasets.end(),
+                                    index.mFiles[i].mDataset))
+                continue;
+            const NDArray& map = merged.mCellMaps[i];
+            const std::int64_t* p = map.As<std::int64_t>();
+            cells.insert(cells.end(), p, p + map.Size());
+        }
+        std::sort(cells.begin(), cells.end());
+        NDArray entries(DType::Int64, {cells.size()});
+        std::copy(cells.begin(), cells.end(), entries.As<std::int64_t>());
+        merged.mMesh.AddRegion(
+            Region(node.mPath, RegionKind::Cell, node.mDim, node.mTag, std::move(entries)));
+    }
+    if (!index.mEmptyNodes.empty())
+        detail::set_region_tree_nodes(merged.mMesh, index.mEmptyNodes);
+    return std::move(merged.mMesh);
+}
+
+MeshMetadata read_vtpc_metadata(const std::string& rPath, const ReadOptions& rOptions) {
+    const VtpcIndex index = vtpc_parse_index(rPath);
+    const ReadOptions child_opts = pidx::child_options(rOptions);
+    std::vector<MeshMetadata> parts;
+    parts.reserve(index.mFiles.size());
+    std::vector<std::size_t> num_cells(index.mNames.size(), 0);
+    for (const VtpcFile& f : index.mFiles) {
+        parts.push_back(pidx::read_child_metadata(f.mPath, child_opts, pidx::Children::Serial));
+        for (const CellBlockInfo& cb : parts.back().mCellBlocks)
+            num_cells[f.mDataset] += cb.mNumCells;
+    }
+    MeshMetadata meta = pidx::aggregate_metadata(parts, "vtpc");
+    for (const VtpcNode& node : index.mNodes) {
+        RegionSummary r;
+        r.mName = node.mPath;
+        r.mKind = RegionKind::Cell;
+        r.mDim = node.mDim;
+        r.mTag = node.mTag;
+        for (const std::size_t d : node.mDatasets)
+            r.mNumEntries += num_cells[d];
+        meta.mRegions.push_back(std::move(r));
+    }
+    return meta;
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/vtpc.cpp =====
 // ===== begin src/cpp/src/formats/vtpd.cpp =====
 #include <algorithm>
 #include <cstddef>
@@ -287532,7 +288252,7 @@ void write_vtpd_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
             index_path.parent_path().empty() ? fs::path(rel) : (index_path.parent_path() / rel);
         write_vtu_codec(abs_piece.string(), piece, binary, codec);
         xml += "    <DataSet index=\"" + std::to_string(pid) + "\" file=\"" +
-               pidx::escape_attr(rel) + "\"/>\n";
+               detail::TextUtils::XmlEscape(rel) + "\"/>\n";
     }
     xml += "  </vtkPartitionedDataSet>\n";
     xml += "</VTKFile>\n";
@@ -287554,18 +288274,21 @@ Mesh read_vtpd(const std::string& rPath, const ReadOptions& rOptions) {
     const ReadOptions child_opts = pidx::child_options(rOptions);
     if (rOptions.mPieceSet) {
         const std::size_t idx = rOptions.ResolvePiece(refs.size());
-        return pidx::read_child(refs[idx].mPath, child_opts, /*Wide=*/true);
+        return pidx::read_child(refs[idx].mPath, child_opts, pidx::Children::Serial);
     }
 
     std::vector<Mesh> pieces;
     std::vector<std::string> names;
+    std::vector<std::int64_t> parts;
     pieces.reserve(refs.size());
     names.reserve(refs.size());
     for (const auto& ref : refs) {
-        pieces.push_back(pidx::read_child(ref.mPath, child_opts, /*Wide=*/true));
+        pieces.push_back(pidx::read_child(ref.mPath, child_opts, pidx::Children::Serial));
         names.push_back(ref.mName);
+        parts.push_back(ref.mIndex);
     }
-    return pidx::merge_pieces(std::move(pieces), names, /*AddPartitionPart=*/true);
+    pidx::tag_partitions(pieces, parts);
+    return pidx::merge_pieces(std::move(pieces), names);
 }
 
 MeshMetadata read_vtpd_metadata(const std::string& rPath, const ReadOptions& rOptions) {
@@ -287580,7 +288303,7 @@ MeshMetadata read_vtpd_metadata(const std::string& rPath, const ReadOptions& rOp
     std::vector<MeshMetadata> parts;
     parts.reserve(refs.size());
     for (const auto& ref : refs)
-        parts.push_back(pidx::read_child_metadata(ref.mPath, child_opts, /*Wide=*/true));
+        parts.push_back(pidx::read_child_metadata(ref.mPath, child_opts, pidx::Children::Serial));
     return pidx::aggregate_metadata(parts, "vtpd");
 }
 
@@ -287850,7 +288573,8 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
     const char* fmt = is_appended ? "appended" : (binary ? "binary" : "ascii");
 
     auto da_header = [&](const char* type, const std::string& name, int ncomp) {
-        os << "<DataArray type=\"" << type << "\" Name=\"" << name << "\"";
+        os << "<DataArray type=\"" << type << "\" Name=\"" << detail::TextUtils::XmlEscape(name)
+           << "\"";
         if (ncomp > 0)
             os << " NumberOfComponents=\"" << ncomp << "\"";
         os << " format=\"" << fmt << "\"";
@@ -287925,8 +288649,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             }
             // vtu_write_field_array's element, with the payload appended.
             const std::vector<std::size_t>& shape = arr.Shape();
-            os << "<DataArray type=\"" << vtu_type_str(arr.Dtype()) << "\" Name=\"" << name
-               << "\" NumberOfTuples=\"" << (shape.empty() ? 1 : shape[0]) << "\"";
+            os << "<DataArray type=\"" << vtu_type_str(arr.Dtype()) << "\" Name=\""
+               << detail::TextUtils::XmlEscape(name) << "\" NumberOfTuples=\""
+               << (shape.empty() ? 1 : shape[0]) << "\"";
             if (shape.size() >= 2) {
                 std::size_t components = 1;
                 for (std::size_t d = 1; d < shape.size(); ++d)
@@ -338332,6 +339057,7 @@ AlignDatumsResult align_datums(const Mesh& rMesh, const std::string& rPrimary,
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -338605,7 +339331,8 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
         std::size_t pre_count = 0;
     };
     std::vector<OutBlock> blocks;
-    std::unordered_map<std::string, std::size_t> type_index;
+    // Per group (`block_groups`), its output block of each type.
+    std::map<std::pair<std::int64_t, std::string>, std::size_t> type_index;
     // Per-mesh input-global-cell base per block (for the cell maps).
     std::vector<std::vector<std::size_t>> in_block_base(nm);
     std::vector<std::size_t> in_ncells(nm, 0);
@@ -338617,10 +339344,12 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
             in_block_base[m][b + 1] = in_block_base[m][b] + cv.NumCells();
             const std::string type(cv.Type());
             std::size_t oi;
-            auto it = type_index.find(type);
+            const std::pair<std::int64_t, std::string> key(
+                rOpts.block_groups.empty() ? 0 : rOpts.block_groups[m], type);
+            auto it = type_index.find(key);
             if (it == type_index.end()) {
                 oi = blocks.size();
-                type_index.emplace(type, oi);
+                type_index.emplace(key, oi);
                 OutBlock ob;
                 ob.type = type;
                 ob.poly = cv.IsPolyhedron();
@@ -338631,6 +339360,13 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                 oi = it->second;
             }
             OutBlock& ob = blocks[oi];
+            if (ob.pre_count == 0)
+                ob.npc = cv.NodesPerCell();
+            // Polygons of one size are stored rectangular, so a group's blocks of the
+            // type may differ in size or in storage: the output is then ragged.
+            ob.ragged =
+                ob.ragged ||
+                (!ob.poly && (cv.IsRagged() || (cv.NumCells() > 0 && cv.NodesPerCell() != ob.npc)));
             Contribution con{m, b, cv.NumCells(), ob.pre_count};
             ob.pre_count += cv.NumCells();
             ob.contribs.push_back(con);
@@ -338681,7 +339417,7 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                         nnodes[p] = total;
                     } else {
                         nfaces[p] = 1;
-                        nnodes[p] = cv.RowSize(c);
+                        nnodes[p] = cv.IsRagged() ? cv.RowSize(c) : cv.NodesPerCell();
                     }
                 });
             }
@@ -338708,9 +339444,11 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                         }
                     } else {
                         bb.prow[p] = pos;
-                        const std::int64_t* row = cv.Row(c);
+                        const std::int64_t* row = cv.IsRagged() ? cv.Row(c) : nullptr;
                         for (std::size_t k = 0; k < nnodes[p]; ++k)
-                            bb.pflat[pos++] = remap_node(con.mesh, row[k]);
+                            bb.pflat[pos++] = remap_node(
+                                con.mesh,
+                                row ? row[k] : detail::read_int(cv.Conn(), c * nnodes[p] + k));
                     }
                 });
             }
@@ -391686,6 +392424,11 @@ std::string sniff_format(const std::string& rPath) {
             return "vts";
         if (sniff_contains(head, "RectilinearGrid"))
             return "vtr";
+        // The longer name first: it contains the other.
+        if (sniff_contains(head, "vtkPartitionedDataSetCollection"))
+            return "vtpc";
+        if (sniff_contains(head, "vtkPartitionedDataSet"))
+            return "vtpd";
         if (sniff_contains(head, "MultiBlockDataSet"))
             return "vtm";
     }
@@ -409920,6 +410663,14 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_vtm,
          .mMetadata = meshioplusplus::read_vtm_metadata},
+        {.mName = "vtpc",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_vtpc(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_vtpc(p, mm, /*binary=*/true, kRegistryZlib);
+             },
+         .mReadEx = meshioplusplus::read_vtpc,
+         .mMetadata = meshioplusplus::read_vtpc_metadata},
         {.mName = "vtpd",
          .mRead = [](const std::string& path) { return meshioplusplus::read_vtpd(path); },
          .mWrite =
@@ -410361,6 +411112,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vts", "vts"},
         {".vtr", "vtr"},
         {".vtm", "vtm"},
+        {".vtpc", "vtpc"},
         {".vtpd", "vtpd"},
         {".pvd", "pvd"},
         {".pvti", "pvti"},

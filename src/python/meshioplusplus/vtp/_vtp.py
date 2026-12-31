@@ -21,6 +21,7 @@ from .. import _ghosts, _provenance
 from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
+from .._pvtk_index import quote
 from .._region_field_data import (
     FILE_INDEX_KEY,
     file_to_global_from,
@@ -251,7 +252,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
             # VTK's reserved ghost-flag name: always UInt8 on disk (see the VTU writer).
             data = data.astype(np.uint8)
         vtu_type = numpy_to_vtu_type[data.dtype.newbyteorder("=")]
-        out = [f'<DataArray type="{vtu_type}" Name="{name}"']
+        out = [f'<DataArray type="{vtu_type}" Name={quote(name)}']
         if ntuples is not None:
             # <FieldData> arrays carry an explicit tuple count (VTK requires it).
             out.append(f' NumberOfTuples="{ntuples}"')

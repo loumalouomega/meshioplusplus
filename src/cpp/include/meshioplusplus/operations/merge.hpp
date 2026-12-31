@@ -69,6 +69,9 @@ struct MergeOptions {
     bool source_tag = true;  ///< Add Int64 cell_data "source_mesh_id".
     MergeDataPolicy data_policy = MergeDataPolicy::Intersection;  ///< Missing-key policy.
     bool drop_duplicate_cells = false;  ///< After welding, drop cells with identical connectivity.
+    /// One group per input: blocks of a type are joined within a group only, so that each
+    /// output block belongs to one group. Empty (the default) joins them all. C++ only.
+    std::vector<std::int64_t> block_groups;
 };
 
 /**

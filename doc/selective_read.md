@@ -82,6 +82,7 @@ meta["fell_back_to_full_read"]  # False -> the summary really was cheap
 | XDMF | native | native, and genuinely O(1) | ✗ (takes the first step) |
 | VTU / VTP | native | native | n/a |
 | PVTU / PVTP | native (`arrays`, `piece`), forwarded to every piece | native, the sum of the pieces' own summaries | n/a |
+| VTPD / VTPC | native (`arrays`, `piece`), forwarded to every piece | native, the sum of the pieces' own summaries | n/a |
 | PVD | native (`arrays`, `time_step`, `piece`), forwarded to every entry | native: every step's time from the index alone, plus step 0's pieces' summary | native |
 | VTKHDF | native (`arrays`, `time_step`, `piece`) | native for a polyhedron-free `UnstructuredGrid` (steps from `Steps/Values`); otherwise a full read | native |
 | FEBio `.xplt` | native (`arrays`, `time_step`; only the chosen state's data is decoded) | falls back to a full read of the mesh, with every state's time from its header | ✅ |

@@ -1898,6 +1898,23 @@ SPEC: dict[str, dict] = {
         "field_data": False,
         "regions": ["cell"],
     },
+    "vtpc": {
+        "cells": {
+            "vertex": "exact",
+            "line": "exact",
+            "triangle": "exact",
+            "quad": "exact",
+            "tetra": "exact",
+            "hexahedron": "exact",
+            "wedge": "exact",
+            "pyramid": "exact",
+        },
+        "points": "exact",
+        "point_data": {"p_f64": "float64", "p_i32": "int32", "p_vec": "float64"},
+        "cell_data": {"c_f64": "float64", "c_i32": "int32"},
+        "field_data": True,
+        "regions": ["cell", "point", "side"],
+    },
     "vtpd": {
         "cells": {
             "vertex": "exact",

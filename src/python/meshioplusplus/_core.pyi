@@ -562,6 +562,9 @@ __all__: list[str] = [
     "vtp_read",
     "vtp_write",
     "vtp_write_codec",
+    "vtpc_read",
+    "vtpc_write",
+    "vtpc_write_codec",
     "vtpd_read",
     "vtpd_write",
     "vtpd_write_codec",
@@ -4324,8 +4327,21 @@ def vtp_write(arg0: str, arg1: typing.Any, arg2: bool, arg3: bool) -> None: ...
 def vtp_write_codec(
     path: str, mesh: typing.Any, binary: bool = True, codec: str = "zlib"
 ) -> None: ...
+def vtpc_read(
+    path: str,
+    points_only: bool = False,
+    arrays: typing.Any = None,
+    piece: typing.Any = None,
+) -> typing.Any: ...
+def vtpc_write(arg0: str, arg1: typing.Any, arg2: bool, arg3: bool) -> None: ...
+def vtpc_write_codec(
+    path: str, mesh: typing.Any, binary: bool = True, codec: str = "zlib"
+) -> None: ...
 def vtpd_read(
-    path: str, points_only: bool = False, arrays: typing.Any = None
+    path: str,
+    points_only: bool = False,
+    arrays: typing.Any = None,
+    piece: typing.Any = None,
 ) -> typing.Any: ...
 def vtpd_write(arg0: str, arg1: typing.Any, arg2: bool, arg3: bool) -> None: ...
 def vtpd_write_codec(

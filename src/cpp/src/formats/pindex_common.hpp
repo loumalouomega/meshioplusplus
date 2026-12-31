@@ -43,13 +43,19 @@
 #include <vector>
 
 // Project includes
+#include "../detail/text_utils.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/vtk_xml.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/pvtp.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
+#include "meshioplusplus/formats/vti.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
 #include "meshioplusplus/formats/vtp.hpp"
+#include "meshioplusplus/formats/vtpc.hpp"
+#include "meshioplusplus/formats/vtpd.hpp"
+#include "meshioplusplus/formats/vtr.hpp"
+#include "meshioplusplus/formats/vts.hpp"
 #include "meshioplusplus/formats/vtu.hpp"
 #include "meshioplusplus/operations/crop.hpp"
 #include "meshioplusplus/detail/region_remap.hpp"
@@ -66,31 +72,6 @@ namespace fs = std::filesystem;
 /// tags its halo layers with; the names live in `detail/ghost_names.hpp`.
 inline constexpr const char* kGhostName = detail::kVtkGhostType;
 inline constexpr const char* kPartitionGhost = detail::kPartitionGhost;
-
-/// The value of an XML attribute, escaped for a double-quoted context.
-inline std::string escape_attr(const std::string& rValue) {
-    std::string out;
-    out.reserve(rValue.size());
-    for (const char c : rValue) {
-        switch (c) {
-            case '&':
-                out += "&amp;";
-                break;
-            case '<':
-                out += "&lt;";
-                break;
-            case '>':
-                out += "&gt;";
-                break;
-            case '"':
-                out += "&quot;";
-                break;
-            default:
-                out += c;
-        }
-    }
-    return out;
-}
 
 /**
  * Where a piece named by @p rFile lives: resolved against the index's own
@@ -150,49 +131,81 @@ inline Mesh empty_mesh() {
     return empty;
 }
 
-/**
- * Read one piece with the reader for its extension. @p Wide widens the set to
- * what a `.pvd` may name (`.vtm`, `.pvtu`, `.pvtp` as well); a parallel index
- * names serial files only, so the only nesting is a `.pvd` over them and no
- * cycle is expressible.
- */
-inline Mesh read_child(const fs::path& rPath, const ReadOptions& rOpts, bool Wide) {
+/// What an index may name. Only a `.pvd` names another index, and no index names a
+/// `.pvd`, so no cycle is expressible.
+enum class Children {
+    Unstructured,  ///< `.pvtu`, `.pvtp`: `.vtu` and `.vtp`
+    Serial,        ///< `.vtpd`, `.vtpc`: every serial VTK XML file
+    Any            ///< `.pvd`: those and every other index
+};
+
+[[noreturn]] inline void refuse_child(const fs::path& rPath, Children Allowed) {
+    const std::string serial = Allowed == Children::Unstructured ? "" : "/.vti/.vtr/.vts";
+    const std::string any = Allowed == Children::Any ? "/.vtm/.vtpd/.vtpc/.pvtu/.pvtp" : "";
+    throw ReadError("meshio++: unsupported piece '" + rPath.string() + "': only .vtu/.vtp" +
+                    serial + any + " pieces are read");
+}
+
+/// Read one piece with the reader for its extension.
+inline Mesh read_child(const fs::path& rPath, const ReadOptions& rOpts, Children Allowed) {
     const std::string ext = rPath.extension().string();
     const ReadOptions child = child_options(rOpts);
     if (ext == ".vtu")
         return read_vtu(rPath.string(), child);
     if (ext == ".vtp")
         return read_vtp(rPath.string(), child);
-    if (Wide) {
+    if (Allowed != Children::Unstructured) {
+        if (ext == ".vti")
+            return read_vti(rPath.string(), child);
+        if (ext == ".vtr")
+            return read_vtr(rPath.string(), child);
+        if (ext == ".vts")
+            return read_vts(rPath.string(), child);
+    }
+    if (Allowed == Children::Any) {
         if (ext == ".vtm")
             return read_vtm(rPath.string(), child);
+        if (ext == ".vtpd")
+            return read_vtpd(rPath.string(), child);
+        if (ext == ".vtpc")
+            return read_vtpc(rPath.string(), child);
         if (ext == ".pvtu")
             return read_pvtu(rPath.string(), child);
         if (ext == ".pvtp")
             return read_pvtp(rPath.string(), child);
     }
-    throw ReadError("meshio++: unsupported piece '" + rPath.string() + "': only " +
-                    (Wide ? ".vtu/.vtp/.vtm/.pvtu/.pvtp" : ".vtu/.vtp") + " pieces are read");
+    refuse_child(rPath, Allowed);
 }
 
 inline MeshMetadata read_child_metadata(const fs::path& rPath, const ReadOptions& rOpts,
-                                        bool Wide) {
+                                        Children Allowed) {
     const std::string ext = rPath.extension().string();
     const ReadOptions child = child_options(rOpts);
     if (ext == ".vtp")
         return read_vtp_metadata(rPath.string(), child);
     if (ext == ".vtu")
         return read_vtu_metadata(rPath.string(), child);
-    if (Wide) {
+    if (Allowed != Children::Unstructured) {
+        if (ext == ".vti")
+            return read_vti_metadata(rPath.string(), child);
+        if (ext == ".vtr")
+            return read_vtr_metadata(rPath.string(), child);
+        if (ext == ".vts")
+            return read_vts_metadata(rPath.string(), child);
+    }
+    if (Allowed == Children::Any) {
         if (ext == ".vtm")
             return read_vtm_metadata(rPath.string(), child);
+        if (ext == ".vtpd")
+            return read_vtpd_metadata(rPath.string(), child);
+        if (ext == ".vtpc")
+            return read_vtpc_metadata(rPath.string(), child);
         if (ext == ".pvtu")
             return read_pvtu_metadata(rPath.string(), child);
         if (ext == ".pvtp")
             return read_pvtp_metadata(rPath.string(), child);
     }
-    throw ReadError("meshio++: unsupported piece '" + rPath.string() + "': only " +
-                    (Wide ? ".vtu/.vtp/.vtm/.pvtu/.pvtp" : ".vtu/.vtp") + " pieces are read");
+    refuse_child(rPath, Allowed);
 }
 
 /// Whether every entry of @p rArray is zero (any integer dtype).
@@ -269,17 +282,27 @@ inline MergeResult merge_keeping_field_data(const std::vector<const Mesh*>& rPie
     return result;
 }
 
-/**
- * Merge @p rPieces without welding and add one `Cell` region per piece, named
- * `rNames[i]`. A single piece is returned as read: wrapping it in one all-cells
- * region would hide the regions it already has (a `.pvd` step that is one
- * `.pvtu`).
- */
-inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames,
-                         bool AddPartitionPart = false) {
-    if (Pieces.size() == 1)
-        return std::move(Pieces.front());
+/// Give the cells of each piece its partition number as `partition:part`, unless a piece
+/// brings the array.
+inline void tag_partitions(std::vector<Mesh>& rPieces, const std::vector<std::int64_t>& rParts) {
+    for (const Mesh& piece : rPieces)
+        if (piece.HasCellData(detail::kPartitionPart))
+            return;
+    for (std::size_t i = 0; i < rPieces.size(); ++i) {
+        std::vector<NDArray> part;
+        for (const auto cb : rPieces[i].CellRange()) {
+            part.emplace_back(DType::Int64, std::vector<std::size_t>{cb.NumCells()});
+            std::fill_n(part.back().As<std::int64_t>(), cb.NumCells(), rParts[i]);
+        }
+        if (!part.empty())
+            rPieces[i].AddCellData(detail::kPartitionPart, std::move(part));
+    }
+}
 
+/// Merge the pieces of one dataset without welding: a region several of them have is one,
+/// and a block holds the cells of one of @p BlockGroups (one per piece; default: any).
+inline MergeResult merge_shared(std::vector<Mesh> Pieces,
+                                std::vector<std::int64_t> BlockGroups = {}) {
     // The pieces of ONE dataset share their named regions (a partitioned
     // "wall" is one wall), so they are carried here and unioned by name
     // rather than left to merge(), which keeps two inputs' same-named regions
@@ -301,6 +324,7 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
     mopts.weld = false;
     mopts.source_tag = false;
     mopts.data_policy = MergeDataPolicy::Fill;
+    mopts.block_groups = std::move(BlockGroups);
     MergeResult result = merge_keeping_field_data(ptrs, mopts);
 
     std::map<std::tuple<int, std::string, int, std::int64_t>, std::vector<std::int64_t>> unions;
@@ -329,6 +353,20 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
         result.mMesh.AddRegion(
             Region(std::get<1>(key), kind, std::get<2>(key), std::get<3>(key), std::move(entries)));
     }
+    return result;
+}
+
+/**
+ * `merge_shared`, and one `Cell` region per piece, named `rNames[i]`. A single piece
+ * is returned as read: wrapping it in one all-cells region would hide the regions it
+ * already has (a `.pvd` step that is one `.pvtu`).
+ */
+inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string>& rNames,
+                         bool AddPartitionPart = false) {
+    if (Pieces.size() == 1)
+        return std::move(Pieces.front());
+    const std::size_t num_pieces = Pieces.size();
+    MergeResult result = merge_shared(std::move(Pieces));
 
     if (AddPartitionPart && !result.mMesh.HasCellData(detail::kPartitionPart) &&
         result.mMesh.NumCellBlocks() > 0) {
@@ -341,7 +379,7 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
             bases[b + 1] = bases[b] + nc;
             parts.emplace_back(DType::Int64, std::vector<std::size_t>{nc});
         }
-        for (std::size_t i = 0; i < Pieces.size(); ++i) {
+        for (std::size_t i = 0; i < num_pieces; ++i) {
             const NDArray& cmap = result.mCellMaps[i];
             const std::int64_t* gids = cmap.As<std::int64_t>();
             for (std::size_t k = 0; k < cmap.Size(); ++k) {
@@ -356,7 +394,7 @@ inline Mesh merge_pieces(std::vector<Mesh> Pieces, const std::vector<std::string
         result.mMesh.AddCellData(detail::kPartitionPart, std::move(parts));
     }
 
-    for (std::size_t i = 0; i < Pieces.size(); ++i)
+    for (std::size_t i = 0; i < num_pieces; ++i)
         result.mMesh.AddRegion(Region(rNames[i], RegionKind::Cell, std::move(result.mCellMaps[i])));
     return std::move(result.mMesh);
 }

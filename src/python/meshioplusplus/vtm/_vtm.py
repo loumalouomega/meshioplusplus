@@ -32,12 +32,22 @@ from .._pvtk_index import share_field_data
 from .._regions import Region
 
 
-def _collect_datasets(node, out):
+def _collect_datasets(node, prefix, out, empty):
+    """Every ``<DataSet>`` below ``node`` as ``(path of its blocks, element)``, and the
+    paths of the named blocks that hold none. Returns whether there is any."""
+    found = False
     for child in node:
         if child.tag == "DataSet":
-            out.append(child)
-        else:
-            _collect_datasets(child, out)
+            out.append((prefix, child))
+            found = True
+            continue
+        name = child.get("name", "") if child.tag == "Block" else ""
+        path = f"{prefix}/{name}" if prefix and name else name or prefix
+        below = _collect_datasets(child, path, out, empty)
+        if name and not below:
+            empty.append(path)
+        found = found or below
+    return found
 
 
 def _read_piece(path):
@@ -64,21 +74,23 @@ def read(filename):
     if mb is None:
         raise ReadError("Expected tag 'vtkMultiBlockDataSet'")
 
-    datasets = []
-    _collect_datasets(mb, datasets)
+    datasets, empty = [], []
+    _collect_datasets(mb, "", datasets, empty)
+    tree = {"meshio:tree": sorted(set(empty))} if empty else {}
     if not datasets:
-        return Mesh(np.zeros((0, 3), dtype=np.float64), [])
+        return Mesh(np.zeros((0, 3), dtype=np.float64), [], field_data=tree)
 
     base = os.path.dirname(str(filename))
     pieces = []
     names = []
-    for i, ds in enumerate(datasets):
+    for i, (prefix, ds) in enumerate(datasets):
         file_attr = ds.get("file")
         if not file_attr:
             raise ReadError("<DataSet> is missing its 'file' attribute")
         path = os.path.join(base, file_attr) if base else file_attr
         pieces.append(_read_piece(path))
-        names.append(ds.get("name") or f"block_{i}")
+        leaf = ds.get("name") or f"block_{i}"
+        names.append(f"{prefix}/{leaf}" if prefix else leaf)
 
     out, _point_maps, cell_maps = _merge_py(
         pieces,
@@ -92,6 +104,7 @@ def read(filename):
     share_field_data(out, pieces)
     for name, cmap in zip(names, cell_maps):
         out.regions.append(Region(name, "cell", np.asarray(cmap, dtype=np.int64)))
+    out.field_data.update(tree)
     return out
 
 

@@ -502,6 +502,8 @@ export default defineConfig({
           { text: "vtk", link: "/formats/vtk" },
           { text: "vtkhdf", link: "/formats/vtkhdf" },
           { text: "vtm", link: "/formats/vtm" },
+          { text: "vtpc", link: "/formats/vtpc" },
+          { text: "vtpd", link: "/formats/vtpd" },
           { text: "vtr", link: "/formats/vtr" },
           { text: "vts", link: "/formats/vts" },
           { text: "vtp", link: "/formats/vtp" },

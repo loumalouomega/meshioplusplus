@@ -114,6 +114,8 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`vts`](./formats/vts.md) | `.vts` | ✓ | ✓ | — | [fails](./conformance.md#vts) |
 | [`vtr`](./formats/vtr.md) | `.vtr` | ✓ | ✓ | — | [fails](./conformance.md#vtr) |
 | [`vtm`](./formats/vtm.md) | `.vtm` | ✓ | ✓ | — | [8/8 cells · data PC · regions C](./conformance.md#vtm) |
+| [`vtpc`](./formats/vtpc.md) | `.vtpc` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#vtpc) |
+| [`vtpd`](./formats/vtpd.md) | `.vtpd` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#vtpd) |
 | [`vtp`](./formats/vtp.md) | `.vtp` | ✓ | ✓ | — | [4/8 cells · data PCF · regions CP](./conformance.md#vtp) |
 | [`vtu`](./formats/vtu.md) | `.vtu` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#vtu) |
 | [`vtx`](./formats/vtx.md) | `.bp` (DOLFINx VTX or ParaView Fides: an ADIOS2 directory, also by content) | ✓ | ✓ | ADIOS2 (a core built with it, or `adios2`) | [8/8 cells · data PC](./conformance.md#vtx) |
@@ -181,6 +183,8 @@ Each format name links to a detailed reference page (structure, options, data ma
 **Note on `vtr`** (v11.6.0): VTK XML RectilinearGrid states the same topology via three independent per-axis coordinate arrays (a tensor product) instead of explicit points. **Reading is fully general** — a genuinely graded (non-uniformly spaced) grid reads correctly, with no uniformity check at all. **Writing still requires a *uniform* lattice**, since recovering three arbitrary per-axis arrays needs a detector that does not exist yet; a graded mesh raises `WriteError` — a documented follow-up.
 
 **Note on `vtm`** (v11.6.0): VTK XML MultiBlock is an index file plus one `.vtu` piece per cell block, so unlike `vti`/`vts`/`vtr` it has **no lattice restriction at all** — any mesh with one or more cell blocks round-trips. Writing carves the mesh into pieces (points pruned per piece via `clean`); reading combines the pieces with [`merge()`](./merge.md) (no welding), attaching one named "cell" region per piece. See [its own page](./formats/vtm.md) for the directory layout and the region-naming asymmetry between read and write.
+
+**Note on `vtpd` and `vtpc`**: the containers VTK put in place of `.vtm`. A `.vtpd` is one dataset in several partitions (`partition:part`); a `.vtpc` is several of those and a tree of names over them, so overlapping and nested cell regions are kept without writing a cell twice. See [`.vtpc`](./formats/vtpc.md).
 
 **Note on `pvd`, `pvtu` and `pvtp`** (v15.0.0): the ParaView index formats, the on-disk face of [`partition`](./partition.md) and of the [sequence engine](./sequences.md). A `.pvtu` (or `.pvtp`, over `.vtp` pieces) declares the arrays every piece holds and names one `.vtu` piece per *part*, where `.vtm` carves by cell *block*: writing carves a mesh by the integer `partition:part` cell array (what `partition_labels` produces), or takes already-carved pieces (`pvtu.write_pieces`, e.g. `partition` output with its `ghost_layers` halos, which become `vtkGhostType` cells and points and the index's `GhostLevel`); every piece must declare identical arrays, checked before anything is written. Reading merges the pieces without welding, one `piece_<i>` cell region each, or keeps one with `piece=`; ghost cells are kept unless `ghosts="drop"` (`--drop-ghosts`, `ReadOptions::mGhosts`, and the same switch on every binding). A `.pvd` is a time-indexed collection of serial or parallel XML files: `timestep=` selects the step (`time_step=`) and `part=` the piece within it (`piece=`), it is a series reader and writer for `read_sequence`/`write_sequence`, and a step that is one `.pvtu` nests without special cases. `.vtu` and `.vtp` carry `field_data` in a `<FieldData>` element (v15.0.0), which is what lets a piece carry a `TimeValue`; a `.pvd` entry with no `timestep=` takes its time from it. ParaView opens all three formats (verified against 6.1.1).
 
@@ -360,7 +364,7 @@ The table below is the audit this fixed: every format's comment syntax (if any),
 | `vts` | XML `<!-- -->` | Anywhere in the document | Yes |
 | `vtr` | XML `<!-- -->` | Anywhere in the document | Yes |
 | `vtkhdf` | The `VTKHDF` group's `meshioplusplus:provenance` attribute (plain UTF-8 text) | Group metadata; ignored by `vtkHDFReader` | Yes |
-| `vtm` | XML `<!-- -->` (the index file only; each piece carries its own) | Anywhere in the document | Yes |
+| `vtm` / `vtpd` / `vtpc` | XML `<!-- -->` (the index file only; each piece carries its own) | Anywhere in the document | Yes |
 | `pvd` / `pvtu` / `pvtp` | XML `<!-- -->` (the index file only; each piece carries its own) | Anywhere in the document | Yes |
 | `radioss` | `#` or `$` prefix (`#include` and `#enddata` excepted) | Anywhere; the writer puts it after `#RADIOSS STARTER` (v16.17.0) | Yes |
 | `nastran_op2` | None (a binary results file with no free-text slot) | n/a | — |
@@ -487,6 +491,16 @@ meshioplusplus.vtr.write(filename, mesh,   # mesh must be a UNIFORM dense lattic
 
 ```python
 meshioplusplus.vtm.write(filename, mesh,   # any mesh with one or more cell blocks -- no lattice restriction
+    binary=True,
+    compression="zlib",   # "zlib", "lz4", "zstd", or None
+    header_type=None,     # "UInt32" or "UInt64"
+)
+```
+
+### VTPD (`.vtpd`) and VTPC (`.vtpc`)
+
+```python
+meshioplusplus.vtpc.write(filename, mesh,   # one dataset per set of cell regions; vtpd: one per partition:part
     binary=True,
     compression="zlib",   # "zlib", "lz4", "zstd", or None
     header_type=None,     # "UInt32" or "UInt64"

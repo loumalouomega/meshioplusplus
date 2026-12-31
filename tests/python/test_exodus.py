@@ -999,6 +999,100 @@ def test_a_mixed_assembly_is_an_empty_tree_node(tmp_path, reader, writer):
     assert list(back.field_data["meshio:tree"]) == ["everything"]
 
 
+_FROM_REGIONS = {
+    # what the regions hold, by block -> the assemblies written
+    "nested": (
+        {
+            "b0": [0],
+            "b1": [1],
+            "b2": [2],
+            "top": [0, 1, 2],
+            "top/core": [0, 1],
+            "top/rest": [2],
+        },
+        [
+            ("top", 16, ["core", "rest"]),
+            ("core", 1, ["b0", "b1"]),
+            ("rest", 1, ["b2"]),
+        ],
+    ),
+    "flat": ({"b0": [0], "pair": [0, 1]}, [("pair", 1, ["b0", "Block 1"])]),
+    "a parent that holds more": (
+        {"top": [0, 1, 2], "top/core": [0, 1]},
+        [
+            ("top", 1, ["Block 0", "Block 1", "Block 2"]),
+            ("top/core", 1, ["Block 0", "Block 1"]),
+        ],
+    ),
+    "one leaf name twice": (
+        {"a": [0, 1], "a/x": [0, 1], "b": [1, 2], "b/x": [1, 2]},
+        [
+            ("a", 1, ["Block 0", "Block 1"]),
+            ("a/x", 1, ["Block 0", "Block 1"]),
+            ("b", 1, ["Block 1", "Block 2"]),
+            ("b/x", 1, ["Block 1", "Block 2"]),
+        ],
+    ),
+    "a parent of the block names": (
+        {"m": [0, 1], "m/p": [0], "m/q": [1]},
+        [("m", 1, ["m/p", "m/q"])],
+    ),
+    "three levels": (
+        {"a": [0, 1], "a/b": [0, 1], "a/b/c": [0, 1]},
+        [("a", 16, ["b"]), ("b", 16, ["c"]), ("c", 1, ["Block 0", "Block 1"])],
+    ),
+    "nothing to say": ({"b0": [0], "b1": [1]}, []),
+}
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+@pytest.mark.parametrize("case", _FROM_REGIONS)
+def test_regions_of_whole_blocks_are_assemblies(tmp_path, reader, writer, case):
+    # A mesh of another format has its hierarchy in its regions alone.
+    held, assemblies = _FROM_REGIONS[case]
+    hexes = meshioplusplus.box((6, 1, 1))
+    data = np.asarray(hexes.cells[0].data)
+    mesh = meshioplusplus.Mesh(
+        hexes.points, [("hexahedron", data[k : k + 2]) for k in (0, 2, 4)]
+    )
+    mesh.regions = [
+        meshioplusplus.Region(
+            name, "cell", [c for b in blocks for c in (2 * b, 2 * b + 1)]
+        )
+        for name, blocks in held.items()
+    ] + [meshioplusplus.Region("odd/part", "cell", [1, 2])]
+    writer(tmp_path / "a.e", mesh)
+    back = reader(tmp_path / "a.e")
+    got = [(a["name"], a["type"], a["members"]) for a in back.exodus_assemblies]
+    assert got == assemblies
+    regions = {r.name: list(r.entries) for r in back.regions}
+    for r in mesh.regions[:-1]:
+        assert regions[r.name] == list(r.entries)
+    assert "odd/part" not in regions  # part of a block: Exodus has no such group
+    writer(tmp_path / "b.e", back)
+    assert reader(tmp_path / "b.e").exodus_assemblies == back.exodus_assemblies
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_a_nested_hierarchy_survives_vtpc(tmp_path, reader, writer):
+    # roadmap 2.4.10.2
+    from meshioplusplus.vtpc import _vtpc
+
+    vtpc = _vtpc if reader is py_exodus.read else meshioplusplus.vtpc
+    writer(tmp_path / "a.e", _assembly_mesh())
+    first = reader(tmp_path / "a.e")
+    vtpc.write(tmp_path / "a.vtpc", first)
+    writer(tmp_path / "b.e", vtpc.read(tmp_path / "a.vtpc"))
+    second = reader(tmp_path / "b.e")
+
+    def cells(mesh):
+        return {r.name: list(r.entries) for r in mesh.regions if r.kind == "cell"}
+
+    assert cells(second) == cells(first)
+
+
 def test_assembly_cycles_end():
     from meshioplusplus.exodus._exodus import _assembly_paths
 

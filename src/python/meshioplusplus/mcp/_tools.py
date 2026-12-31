@@ -433,6 +433,8 @@ _CACHE_UNSAFE_FORMATS = frozenset(
         "pvtp",
         "pvd",
         "vtm",
+        "vtpd",
+        "vtpc",
         "ensight",
         "gid",
         "gltf",
@@ -1509,6 +1511,8 @@ def _variant_kwargs(out_fmt, mode, compression):
             "vts",
             "vtr",
             "vtm",
+            "vtpd",
+            "vtpc",
             "vtu",
             "vtp",
             "pvd",
@@ -1517,7 +1521,7 @@ def _variant_kwargs(out_fmt, mode, compression):
         ):
             raise ValueError(
                 f"meshio++: mcp: compression '{compression}' selects the VTK XML "
-                "block codec and only vti/vts/vtr/vtm/vtu/vtp/pvd/pvtu/pvtp have one"
+                "block codec and only vti/vts/vtr/vtm/vtpd/vtpc/vtu/vtp/pvd/pvtu/pvtp have one"
             )
         kwargs.update({"binary": True, "compression": compression})
     elif compression == "lzf":

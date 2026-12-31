@@ -27,6 +27,7 @@ from .. import _provenance
 from .._exceptions import ReadError, WriteError
 from .._grid import _lattice_py, lattice_from_mesh
 from .._mesh import Mesh
+from .._pvtk_index import quote
 from .._region_field_data import field_arrays_for_write
 from .._vtk_xml_read import field_arrays
 from .._vtk_xml_read import load as _load_xml
@@ -190,7 +191,7 @@ def emit_data_arrays(
         data = np.asarray(data)
         data = data.astype(data.dtype.newbyteorder("="), copy=False)
         vtu_type = numpy_to_vtu_type[data.dtype]
-        head = f'<DataArray type="{vtu_type}" Name="{name}"'
+        head = f'<DataArray type="{vtu_type}" Name={quote(name)}'
         if field:
             # <FieldData> arrays carry an explicit tuple count (VTK requires it).
             head += f' NumberOfTuples="{data.shape[0] if data.ndim else 1}"'

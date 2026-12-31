@@ -39,6 +39,7 @@
 #include "parallel_workers.hpp"
 #include "row_writer.hpp"
 #include "text_cursor.hpp"
+#include "text_utils.hpp"
 #include "vtu_decode.hpp"
 #include "typed_view.hpp"
 #include "dtype_table.hpp"
@@ -356,8 +357,8 @@ void vtu_write_field_array(std::ostream& rOs, const std::string& rName, const ND
                            bool Binary, VtkCodec Codec, std::size_t Hsz) {
     const std::vector<std::size_t>& shape = rArray.Shape();
     const std::size_t tuples = shape.empty() ? 1 : shape[0];
-    rOs << "<DataArray type=\"" << vtu_type_str(rArray.Dtype()) << "\" Name=\"" << rName
-        << "\" NumberOfTuples=\"" << tuples << "\"";
+    rOs << "<DataArray type=\"" << vtu_type_str(rArray.Dtype()) << "\" Name=\""
+        << TextUtils::XmlEscape(rName) << "\" NumberOfTuples=\"" << tuples << "\"";
     if (shape.size() >= 2) {
         std::size_t components = 1;
         for (std::size_t d = 1; d < shape.size(); ++d)

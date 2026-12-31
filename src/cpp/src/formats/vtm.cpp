@@ -37,6 +37,7 @@
 #include "pugixml.hpp"
 
 // Project includes
+#include "../detail/text_utils.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
 #include "pindex_common.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
@@ -185,20 +186,6 @@ std::vector<std::string> vtm_piece_names(const Mesh& rMesh) {
     return names;
 }
 
-std::string vtm_xml_attr(const std::string& rText) {
-    std::string out;
-    for (const char c : rText) {
-        switch (c) {
-            case '&': out += "&amp;"; break;
-            case '<': out += "&lt;"; break;
-            case '>': out += "&gt;"; break;
-            case '"': out += "&quot;"; break;
-            default: out += c;
-        }
-    }
-    return out;
-}
-
 }  // namespace
 
 void write_vtm_codec(const std::string& rPath, const Mesh& rMesh, bool binary, detail::VtkCodec codec) {
@@ -253,8 +240,9 @@ void write_vtm_codec(const std::string& rPath, const Mesh& rMesh, bool binary, d
     if (!has_hierarchy) {
         os << "<Block index=\"0\">\n";
         for (std::size_t i = 0; i < piece_files.size(); ++i)
-            os << "<DataSet index=\"" << i << "\" name=\"" << vtm_xml_attr(piece_names[i])
-               << "\" file=\"" << piece_files[i] << "\"/>\n";
+            os << "<DataSet index=\"" << i << "\" name=\""
+               << detail::TextUtils::XmlEscape(piece_names[i]) << "\" file=\"" << piece_files[i]
+               << "\"/>\n";
         os << "</Block>\n";
     } else {
         struct VtmTreeNode {
@@ -297,13 +285,14 @@ void write_vtm_codec(const std::string& rPath, const Mesh& rMesh, bool binary, d
         auto emit_node = [&](auto&& self, const VtmTreeNode& rNode) -> void {
             std::size_t idx = 0;
             for (const auto& [leaf, pi] : rNode.mDatasets) {
-                os << "<DataSet index=\"" << idx++ << "\" name=\"" << vtm_xml_attr(leaf)
-                   << "\" file=\"" << piece_files[pi] << "\"/>\n";
+                os << "<DataSet index=\"" << idx++ << "\" name=\""
+                   << detail::TextUtils::XmlEscape(leaf) << "\" file=\"" << piece_files[pi]
+                   << "\"/>\n";
             }
             for (const std::string& cname : rNode.mChildOrder) {
                 const VtmTreeNode& child = *rNode.mChildren.at(cname);
-                os << "<Block index=\"" << idx++ << "\" name=\"" << vtm_xml_attr(child.mName)
-                   << "\">\n";
+                os << "<Block index=\"" << idx++ << "\" name=\""
+                   << detail::TextUtils::XmlEscape(child.mName) << "\">\n";
                 self(self, child);
                 os << "</Block>\n";
             }

@@ -33,6 +33,7 @@
 // Project includes
 #include "meshioplusplus/formats/vtpd.hpp"
 #include "pindex_common.hpp"
+#include "../detail/text_utils.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
@@ -144,7 +145,7 @@ void write_vtpd_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
             index_path.parent_path().empty() ? fs::path(rel) : (index_path.parent_path() / rel);
         write_vtu_codec(abs_piece.string(), piece, binary, codec);
         xml += "    <DataSet index=\"" + std::to_string(pid) + "\" file=\"" +
-               pidx::escape_attr(rel) + "\"/>\n";
+               detail::TextUtils::XmlEscape(rel) + "\"/>\n";
     }
     xml += "  </vtkPartitionedDataSet>\n";
     xml += "</VTKFile>\n";
@@ -166,18 +167,21 @@ Mesh read_vtpd(const std::string& rPath, const ReadOptions& rOptions) {
     const ReadOptions child_opts = pidx::child_options(rOptions);
     if (rOptions.mPieceSet) {
         const std::size_t idx = rOptions.ResolvePiece(refs.size());
-        return pidx::read_child(refs[idx].mPath, child_opts, /*Wide=*/true);
+        return pidx::read_child(refs[idx].mPath, child_opts, pidx::Children::Serial);
     }
 
     std::vector<Mesh> pieces;
     std::vector<std::string> names;
+    std::vector<std::int64_t> parts;
     pieces.reserve(refs.size());
     names.reserve(refs.size());
     for (const auto& ref : refs) {
-        pieces.push_back(pidx::read_child(ref.mPath, child_opts, /*Wide=*/true));
+        pieces.push_back(pidx::read_child(ref.mPath, child_opts, pidx::Children::Serial));
         names.push_back(ref.mName);
+        parts.push_back(ref.mIndex);
     }
-    return pidx::merge_pieces(std::move(pieces), names, /*AddPartitionPart=*/true);
+    pidx::tag_partitions(pieces, parts);
+    return pidx::merge_pieces(std::move(pieces), names);
 }
 
 MeshMetadata read_vtpd_metadata(const std::string& rPath, const ReadOptions& rOptions) {
@@ -192,7 +196,7 @@ MeshMetadata read_vtpd_metadata(const std::string& rPath, const ReadOptions& rOp
     std::vector<MeshMetadata> parts;
     parts.reserve(refs.size());
     for (const auto& ref : refs)
-        parts.push_back(pidx::read_child_metadata(ref.mPath, child_opts, /*Wide=*/true));
+        parts.push_back(pidx::read_child_metadata(ref.mPath, child_opts, pidx::Children::Serial));
     return pidx::aggregate_metadata(parts, "vtpd");
 }
 

@@ -15738,6 +15738,9 @@
   "vtp": {
    "kind": "module"
   },
+  "vtpc": {
+   "kind": "module"
+  },
   "vtpd": {
    "kind": "module"
   },

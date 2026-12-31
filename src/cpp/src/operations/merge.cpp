@@ -31,6 +31,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -313,7 +314,8 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
         std::size_t pre_count = 0;
     };
     std::vector<OutBlock> blocks;
-    std::unordered_map<std::string, std::size_t> type_index;
+    // Per group (`block_groups`), its output block of each type.
+    std::map<std::pair<std::int64_t, std::string>, std::size_t> type_index;
     // Per-mesh input-global-cell base per block (for the cell maps).
     std::vector<std::vector<std::size_t>> in_block_base(nm);
     std::vector<std::size_t> in_ncells(nm, 0);
@@ -325,10 +327,12 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
             in_block_base[m][b + 1] = in_block_base[m][b] + cv.NumCells();
             const std::string type(cv.Type());
             std::size_t oi;
-            auto it = type_index.find(type);
+            const std::pair<std::int64_t, std::string> key(
+                rOpts.block_groups.empty() ? 0 : rOpts.block_groups[m], type);
+            auto it = type_index.find(key);
             if (it == type_index.end()) {
                 oi = blocks.size();
-                type_index.emplace(type, oi);
+                type_index.emplace(key, oi);
                 OutBlock ob;
                 ob.type = type;
                 ob.poly = cv.IsPolyhedron();
@@ -339,6 +343,13 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                 oi = it->second;
             }
             OutBlock& ob = blocks[oi];
+            if (ob.pre_count == 0)
+                ob.npc = cv.NodesPerCell();
+            // Polygons of one size are stored rectangular, so a group's blocks of the
+            // type may differ in size or in storage: the output is then ragged.
+            ob.ragged =
+                ob.ragged ||
+                (!ob.poly && (cv.IsRagged() || (cv.NumCells() > 0 && cv.NodesPerCell() != ob.npc)));
             Contribution con{m, b, cv.NumCells(), ob.pre_count};
             ob.pre_count += cv.NumCells();
             ob.contribs.push_back(con);
@@ -389,7 +400,7 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                         nnodes[p] = total;
                     } else {
                         nfaces[p] = 1;
-                        nnodes[p] = cv.RowSize(c);
+                        nnodes[p] = cv.IsRagged() ? cv.RowSize(c) : cv.NodesPerCell();
                     }
                 });
             }
@@ -416,9 +427,11 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                         }
                     } else {
                         bb.prow[p] = pos;
-                        const std::int64_t* row = cv.Row(c);
+                        const std::int64_t* row = cv.IsRagged() ? cv.Row(c) : nullptr;
                         for (std::size_t k = 0; k < nnodes[p]; ++k)
-                            bb.pflat[pos++] = remap_node(con.mesh, row[k]);
+                            bb.pflat[pos++] = remap_node(
+                                con.mesh,
+                                row ? row[k] : detail::read_int(cv.Conn(), c * nnodes[p] + k));
                     }
                 });
             }

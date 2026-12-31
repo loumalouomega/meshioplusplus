@@ -131,6 +131,7 @@
 #include "meshioplusplus/formats/vtx.hpp"
 #include "meshioplusplus/formats/szplt.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
+#include "meshioplusplus/formats/vtpc.hpp"
 #include "meshioplusplus/formats/vtpd.hpp"
 #include "meshioplusplus/formats/vtp.hpp"
 #include "meshioplusplus/formats/vtu.hpp"
@@ -712,6 +713,14 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_vtm,
          .mMetadata = meshioplusplus::read_vtm_metadata},
+        {.mName = "vtpc",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_vtpc(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_vtpc(p, mm, /*binary=*/true, kRegistryZlib);
+             },
+         .mReadEx = meshioplusplus::read_vtpc,
+         .mMetadata = meshioplusplus::read_vtpc_metadata},
         {.mName = "vtpd",
          .mRead = [](const std::string& path) { return meshioplusplus::read_vtpd(path); },
          .mWrite =
@@ -1153,6 +1162,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vts", "vts"},
         {".vtr", "vtr"},
         {".vtm", "vtm"},
+        {".vtpc", "vtpc"},
         {".vtpd", "vtpd"},
         {".pvd", "pvd"},
         {".pvti", "pvti"},

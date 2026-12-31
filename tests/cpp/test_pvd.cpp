@@ -531,7 +531,7 @@ TEST(Pvd, RefusesWhatItCannotRead) {
         } catch (const ReadError& e) {
             const std::string msg = e.what();
             EXPECT_NE(msg.find("unsupported piece"), std::string::npos) << msg;
-            EXPECT_NE(msg.find(".vtu/.vtp/.vtm/.pvtu/.pvtp"), std::string::npos) << msg;
+            EXPECT_NE(msg.find("/.vtm/.vtpd/.vtpc/.pvtu/.pvtp"), std::string::npos) << msg;
         }
     }
     pvd_write_index(d / "m.pvd", {"timestep=\"0\" file=\"gone/x.vtu\""});

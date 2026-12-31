@@ -43,6 +43,7 @@
 
 // Project includes
 #include "pindex_common.hpp"
+#include "../detail/text_utils.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
@@ -432,7 +433,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
         os << "<" << section.first << ">\n";
         for (const auto& kv : *section.second) {
             os << "<PDataArray type=\"" << kv.second.mType << "\" Name=\""
-               << pidx::escape_attr(kv.first) << "\"";
+               << detail::TextUtils::XmlEscape(kv.first) << "\"";
             if (kv.second.mComp != 1)
                 os << " NumberOfComponents=\"" << kv.second.mComp << "\"";
             os << "/>\n";
@@ -442,7 +443,7 @@ void pvtu_write_pieces(pvtu_kind Kind, const std::string& rPath,
     os << "<PPoints>\n<PDataArray type=\"" << decls.mPoints.mType
        << "\" Name=\"Points\" NumberOfComponents=\"3\"/>\n</PPoints>\n";
     for (const std::string& name : names)
-        os << "<Piece Source=\"" << pidx::escape_attr(stem + "/" + name) << "\"/>\n";
+        os << "<Piece Source=\"" << detail::TextUtils::XmlEscape(stem + "/" + name) << "\"/>\n";
     os << "</" << info.mRoot << ">\n";
     os << "</VTKFile>\n";
     if (!os)
@@ -508,7 +509,7 @@ std::vector<fs::path> pvtu_parse_index(pvtu_kind Kind, const std::string& rPath)
 }
 
 Mesh pvtu_read_one(const fs::path& rSource, const ReadOptions& rOpts) {
-    Mesh piece = pidx::read_child(rSource, rOpts, /*Wide=*/false);
+    Mesh piece = pidx::read_child(rSource, rOpts, pidx::Children::Unstructured);
     if (rOpts.mGhosts == GhostPolicy::Drop)
         return pidx::drop_ghosts(std::move(piece));
     return piece;
@@ -538,7 +539,7 @@ MeshMetadata pvtu_read_metadata(pvtu_kind Kind, const std::string& rPath,
     std::vector<MeshMetadata> parts;
     parts.reserve(sources.size());
     for (const fs::path& s : sources)
-        parts.push_back(pidx::read_child_metadata(s, rOpts, /*Wide=*/false));
+        parts.push_back(pidx::read_child_metadata(s, rOpts, pidx::Children::Unstructured));
     return pidx::aggregate_metadata(parts, pvtu_info(Kind).mFormat);
 }
 

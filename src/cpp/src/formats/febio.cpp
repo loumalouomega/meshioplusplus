@@ -746,29 +746,6 @@ Mesh read_febio(const std::string& rPath, const ReadOptions& rOptions) {
 
 namespace {
 
-std::string feb_escape(const std::string& rText) {
-    std::string out;
-    for (char c : rText) {
-        switch (c) {
-            case '&':
-                out += "&amp;";
-                break;
-            case '<':
-                out += "&lt;";
-                break;
-            case '>':
-                out += "&gt;";
-                break;
-            case '"':
-                out += "&quot;";
-                break;
-            default:
-                out += c;
-        }
-    }
-    return out;
-}
-
 void feb_append_int(std::string& rOut, std::int64_t Value) {
     char buf[24];
     const auto [ptr, ec] = std::to_chars(buf, buf + sizeof(buf), Value);
@@ -1058,7 +1035,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         out += "\t\t<material id=\"";
         feb_append_int(out, ++mat_id);
         out +=
-            "\" name=\"" + feb_escape(names[b]) +
+            "\" name=\"" + detail::TextUtils::XmlEscape(names[b]) +
             "\" type=\"isotropic elastic\">\n\t\t\t<E>1</E>\n\t\t\t<v>0.3</v>\n\t\t</material>\n";
     }
     out += "\t</Material>\n\t<Mesh>\n\t\t<Nodes>\n";
@@ -1091,7 +1068,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         const std::size_t k = cb.NodesPerCell();
         const bool elements = kinds[b] == FebBlockKind::Elements;
         if (kinds[b] == FebBlockKind::Discrete) {
-            out += "\t\t<DiscreteSet name=\"" + feb_escape(names[b]) + "\">\n";
+            out += "\t\t<DiscreteSet name=\"" + detail::TextUtils::XmlEscape(names[b]) + "\">\n";
             for (std::size_t r = 0; r < cb.NumCells(); ++r) {
                 out += "\t\t\t<delem>";
                 feb_append_int(out, conn[r * k] + 1);
@@ -1108,7 +1085,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         out += std::string("\t\t<") + outer;
         if (elements)
             out += std::string(" type=\"") + ftype + "\"";
-        out += " name=\"" + feb_escape(names[b]) + "\">\n";
+        out += " name=\"" + detail::TextUtils::XmlEscape(names[b]) + "\">\n";
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
             const std::int64_t g = bases[b] + static_cast<std::int64_t>(r);
             out += std::string("\t\t\t<") + (elements ? "elem" : ftype) + " id=\"";
@@ -1144,7 +1121,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
             ids.assign(e, e + n);
             for (std::int64_t& v : ids)
                 ++v;
-            out += "\t\t<NodeSet name=\"" + feb_escape(reg.mName) + "\">";
+            out += "\t\t<NodeSet name=\"" + detail::TextUtils::XmlEscape(reg.mName) + "\">";
             feb_append_ids(out, ids);
             out += "</NodeSet>\n";
         } else if (reg.mKind == RegionKind::Side) {
@@ -1171,8 +1148,9 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
                 continue;
             }
             const char* outer = edge ? "Edge" : "Surface";
-            out += std::string("\t\t<") + outer + " name=\"" + feb_escape(reg.mName) + "\">\n" +
-                   body + "\t\t</" + outer + ">\n";
+            out += std::string("\t\t<") + outer + " name=\"" +
+                   detail::TextUtils::XmlEscape(reg.mName) + "\">\n" + body + "\t\t</" + outer +
+                   ">\n";
         } else {
             ids.clear();
             for (std::size_t j = 0; j < n; ++j)
@@ -1182,7 +1160,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
                 ++skipped;
                 continue;
             }
-            out += "\t\t<ElementSet name=\"" + feb_escape(reg.mName) + "\">";
+            out += "\t\t<ElementSet name=\"" + detail::TextUtils::XmlEscape(reg.mName) + "\">";
             feb_append_ids(out, ids);
             out += "</ElementSet>\n";
         }
@@ -1193,7 +1171,7 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
     // The sets the MeshData arrays live on.
     for (const FebArray& a : arrays) {
         out += std::string("\t\t<") + (a.mNodal ? "NodeSet" : "ElementSet") + " name=\"" +
-               feb_escape("meshdata:" + a.mName) + "\">";
+               detail::TextUtils::XmlEscape("meshdata:" + a.mName) + "\">";
         feb_append_ids(out, a.mMembers);
         out += std::string("</") + (a.mNodal ? "NodeSet" : "ElementSet") + ">\n";
     }
@@ -1205,17 +1183,18 @@ void write_febio(const std::string& rPath, const Mesh& rMesh) {
         const char* domain = dims[b] == 3   ? "SolidDomain"
                              : dims[b] == 2 ? "ShellDomain"
                                             : "BeamDomain";
-        out += std::string("\t\t<") + domain + " name=\"" + feb_escape(names[b]) + "\" mat=\"" +
-               feb_escape(names[b]) + "\"/>\n";
+        out += std::string("\t\t<") + domain + " name=\"" + detail::TextUtils::XmlEscape(names[b]) +
+               "\" mat=\"" + detail::TextUtils::XmlEscape(names[b]) + "\"/>\n";
     }
     out += "\t</MeshDomains>\n";
     if (!arrays.empty()) {
         out += "\t<MeshData>\n";
         for (const FebArray& a : arrays) {
             const char* tag = a.mNodal ? "NodeData" : "ElementData";
-            out += std::string("\t\t<") + tag + " name=\"" + feb_escape(a.mName) + "\" " +
-                   (a.mNodal ? "node_set" : "elem_set") + "=\"" +
-                   feb_escape("meshdata:" + a.mName) + "\" data_type=\"" + a.mType + "\">\n";
+            out += std::string("\t\t<") + tag + " name=\"" + detail::TextUtils::XmlEscape(a.mName) +
+                   "\" " + (a.mNodal ? "node_set" : "elem_set") + "=\"" +
+                   detail::TextUtils::XmlEscape("meshdata:" + a.mName) + "\" data_type=\"" +
+                   a.mType + "\">\n";
             for (std::size_t m = 0; m < a.mMembers.size(); ++m) {
                 out += std::string("\t\t\t<") + (a.mNodal ? "node" : "e") + " lid=\"";
                 feb_append_int(out, static_cast<std::int64_t>(m + 1));

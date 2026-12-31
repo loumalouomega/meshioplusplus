@@ -243,7 +243,9 @@ def _points_2d(mesh):
     return p
 
 
-def _merge_py(meshes, weld, atol, source_tag, data_policy, drop_duplicate_cells):
+def _merge_py(
+    meshes, weld, atol, source_tag, data_policy, drop_duplicate_cells, block_groups=None
+):
     nps = [len(m.points) for m in meshes]
     poff = np.cumsum([0] + nps)
     total = int(poff[-1])
@@ -285,13 +287,19 @@ def _merge_py(meshes, weld, atol, source_tag, data_policy, drop_duplicate_cells)
                     "merge numpy fallback: ragged/polyhedron cell blocks are "
                     "only supported by the C++ core"
                 )
-            t = cb.type
-            if t not in type_index:
-                type_index[t] = len(out_types)
-                out_types.append(t)
+            # blocks of a type are joined within a group only
+            key = (block_groups[i] if block_groups else 0, cb.type)
+            if key not in type_index:
+                type_index[key] = len(out_types)
+                out_types.append(cb.type)
                 contribs.append([])
                 npc_list.append(data.shape[1])
-            oi = type_index[t]
+            oi = type_index[key]
+            if npc_list[oi] != data.shape[1]:
+                raise NotImplementedError(
+                    "merge numpy fallback: polygon blocks of different sizes are "
+                    "only merged by the C++ core"
+                )
             start = sum(c[2] for c in contribs[oi])
             contribs[oi].append((i, b, data.shape[0], start))
 

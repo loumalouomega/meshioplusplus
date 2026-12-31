@@ -30,6 +30,7 @@
 #include <vector>
 
 // Project includes
+#include "../detail/text_utils.hpp"
 #include "meshioplusplus/formats/threemf.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
@@ -288,23 +289,6 @@ Mesh read_3mf(const std::string& rPath) {
 
 namespace {
 
-std::string tmf_attr_escape(const std::string& rText) {
-    std::string out;
-    for (const char c : rText) {
-        if (c == '&')
-            out += "&amp;";
-        else if (c == '<')
-            out += "&lt;";
-        else if (c == '>')
-            out += "&gt;";
-        else if (c == '"')
-            out += "&quot;";
-        else
-            out += c;
-    }
-    return out;
-}
-
 std::string tmf_g(double V) {
     char buf[40];
     detail::snprintf_c(buf, sizeof buf, "%.17g", V);
@@ -401,7 +385,7 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
         const int id = next_id++;
         ids.push_back(id);
         x += "<object id=\"" + std::to_string(id) + "\" type=\"model\" name=\"" +
-             tmf_attr_escape(names[o]) + "\">\n<mesh>\n<vertices>\n";
+             detail::TextUtils::XmlEscape(names[o]) + "\">\n<mesh>\n<vertices>\n";
         std::vector<std::int64_t> local(np, -1);
         std::vector<std::size_t> order;
         for (std::size_t t = 0; t < tris.size(); ++t)

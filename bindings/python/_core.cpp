@@ -143,6 +143,7 @@
 #include "meshioplusplus/formats/pvtk_structured.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
+#include "meshioplusplus/formats/vtpc.hpp"
 #include "meshioplusplus/formats/vtpd.hpp"
 #include "meshioplusplus/formats/vtk.hpp"
 #include "meshioplusplus/formats/wkt.hpp"
@@ -1149,15 +1150,37 @@ void core_def_read_options(py::module_& rM, const char* pName, const char* pForm
            py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none());
 }
 
+/// `core_def_read_options` for a format whose files are several pieces:
+/// `pName(path, points_only=False, arrays=None, piece=None)`.
+template <class TRead>
+void core_def_read_piece(py::module_& rM, const char* pName, const char* pFormat, TRead read_fn) {
+    rM.def(
+        pName,
+        guard_read(pFormat,
+                   [read_fn](const std::string& path, bool points_only, py::object arrays,
+                             py::object piece) {
+                       return meshioplusplus_py::mesh_to_py(core_nogil(
+                           [&, opts = core_read_options(points_only, arrays, 0, piece, false,
+                                                        "keep")] { return read_fn(path, opts); }));
+                   }),
+        py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
+        py::arg("piece") = py::none());
+}
+
 /// Binds a VTK XML format's `<fmt>_write_codec`, `<fmt>_write` and `<fmt>_read`,
-/// in that order. `pFormat` must be a string literal: `guard_read` keeps it.
+/// in that order; the reader takes `piece` when @p pieces. `pFormat` must be a string literal:
+/// `guard_read` keeps it.
 template <class TWriteCodec, class TWrite, class TRead>
 void core_def_vtk_xml(py::module_& rM, const char* pFormat, bool allow_ragged,
-                      TWriteCodec write_codec_fn, TWrite write_fn, TRead read_fn) {
+                      TWriteCodec write_codec_fn, TWrite write_fn, TRead read_fn,
+                      bool pieces = false) {
     const std::string name(pFormat);
     core_def_write_codec(rM, (name + "_write_codec").c_str(), allow_ragged, write_codec_fn);
     core_def_write_flags(rM, (name + "_write").c_str(), allow_ragged, write_fn);
-    core_def_read_options(rM, (name + "_read").c_str(), pFormat, read_fn);
+    if (pieces)
+        core_def_read_piece(rM, (name + "_read").c_str(), pFormat, read_fn);
+    else
+        core_def_read_options(rM, (name + "_read").c_str(), pFormat, read_fn);
 }
 
 /// Binds `pName(args...)` to a function that builds a mesh from plain
@@ -2682,8 +2705,10 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     // (via write_vtu_codec) is the one that actually validates it.
     core_def_vtk_xml(m, "vtm", /*allow_ragged=*/true, &meshioplusplus::write_vtm_codec,
                      &meshioplusplus::write_vtm, &meshioplusplus::read_vtm);
+    core_def_vtk_xml(m, "vtpc", /*allow_ragged=*/true, &meshioplusplus::write_vtpc_codec,
+                     &meshioplusplus::write_vtpc, &meshioplusplus::read_vtpc, /*pieces=*/true);
     core_def_vtk_xml(m, "vtpd", /*allow_ragged=*/true, &meshioplusplus::write_vtpd_codec,
-                     &meshioplusplus::write_vtpd, &meshioplusplus::read_vtpd);
+                     &meshioplusplus::write_vtpd, &meshioplusplus::read_vtpd, /*pieces=*/true);
 
     // ParaView parallel indices (.pvtu / .pvtp, v15.0.0): an index
     // plus one .vtu/.vtp piece per part. allow_ragged=true like vtm -- a piece is a
@@ -2713,18 +2738,8 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     for (const auto& [name, format, fn] :
          {std::tuple{"pvti_read", "pvti", &meshioplusplus::read_pvti},
           std::tuple{"pvtr_read", "pvtr", &meshioplusplus::read_pvtr},
-          std::tuple{"pvts_read", "pvts", &meshioplusplus::read_pvts}}) {
-        m.def(name,
-              guard_read(format,
-                         [fn](const std::string& path, bool points_only, py::object arrays,
-                              py::object piece) {
-                             return meshioplusplus_py::mesh_to_py(core_nogil(
-                                 [&, opts = core_read_options(points_only, arrays, 0, piece, false,
-                                                              "keep")] { return fn(path, opts); }));
-                         }),
-              py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
-              py::arg("piece") = py::none());
-    }
+          std::tuple{"pvts_read", "pvts", &meshioplusplus::read_pvts}})
+        core_def_read_piece(m, name, format, fn);
     for (const auto& [name, fn] : {std::pair{"pvti_write", &meshioplusplus::write_pvti},
                                    std::pair{"pvtr_write", &meshioplusplus::write_pvtr},
                                    std::pair{"pvts_write", &meshioplusplus::write_pvts}}) {

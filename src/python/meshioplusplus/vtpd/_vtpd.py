@@ -9,31 +9,13 @@ from xml.sax.saxutils import quoteattr
 import numpy as np
 
 from .. import _provenance
+from .. import _pvtk_index as _ix
 from .._crop import crop
 from .._exceptions import ReadError
-from .._merge import _merge_py
-from .._mesh import Mesh
-from .._pvtk_index import share_field_data
 
 
-def _read_piece(path):
-    ext = os.path.splitext(path)[1].lower()
-    if ext == ".vtu":
-        from .. import vtu as pkg
-    elif ext == ".vtp":
-        from .. import vtp as pkg
-    elif ext == ".vti":
-        from .. import vti as pkg
-    elif ext == ".vtr":
-        from .. import vtr as pkg
-    elif ext == ".vts":
-        from .. import vts as pkg
-    else:
-        raise ReadError(f"Unsupported .vtpd piece '{path}': extension '{ext}'")
-    return pkg.read(path)
-
-
-def read(filename, piece=-1):
+def _parse(filename):
+    """``[(partition, name, path)]``."""
     tree = ET.parse(str(filename))
     root = tree.getroot()
     if root.tag != "VTKFile":
@@ -43,49 +25,26 @@ def read(filename, piece=-1):
     pds = root.find("vtkPartitionedDataSet")
     if pds is None:
         raise ReadError(f"Expected tag 'vtkPartitionedDataSet': {filename}")
-
-    base = os.path.dirname(os.path.abspath(str(filename)))
     refs = []
     for seq, ds in enumerate(pds.findall("DataSet")):
-        file_attr = ds.attrib.get("file", "")
-        if not file_attr:
-            raise ReadError(f"<DataSet> is missing its 'file' attribute: {filename}")
-        p = file_attr if os.path.isabs(file_attr) else os.path.join(base, file_attr)
-        idx = int(ds.attrib.get("index", seq))
-        refs.append((idx, p))
+        path = _ix.resolve_path(filename, ds.get("file", ""), "vtpd")
+        index = int(ds.get("index", seq))
+        refs.append((index, ds.get("name") or f"part_{index}", path))
+    return refs
 
+
+def read(filename, piece=None):
+    refs = _parse(filename)
     if not refs:
-        return Mesh(np.zeros((0, 3), dtype=np.float64), [])
-
-    if piece >= 0:
-        if piece >= len(refs):
-            raise ReadError(
-                f"meshio++: vtpd: piece {piece} out of range (have {len(refs)})"
-            )
-        return _read_piece(refs[piece][1])
-
-    meshes = []
-    for idx, p in refs:
-        m = _read_piece(p)
-        if m.cells:
-            m.cell_data["partition:part"] = [
-                np.full(len(cb.data), idx, dtype=np.int64) for cb in m.cells
-            ]
-        meshes.append(m)
-
-    if len(meshes) == 1:
-        return meshes[0]
-
-    merged, _point_maps, _cell_maps = _merge_py(
-        meshes,
-        weld=False,
-        atol=1e-8,
-        source_tag=False,
-        data_policy="fill",
-        drop_duplicate_cells=False,
-    )
-    share_field_data(merged, meshes)
-    return merged
+        return _ix.empty_mesh()
+    if piece is not None:
+        path = refs[_ix.resolve_piece(piece, len(refs))][2]
+        return _ix.read_child(path, extensions=_ix.SERIAL_EXTENSIONS)
+    meshes = [
+        _ix.read_child(path, extensions=_ix.SERIAL_EXTENSIONS) for _, _, path in refs
+    ]
+    _ix.tag_partitions(meshes, [index for index, _, _ in refs])
+    return _ix.merge_pieces(meshes, [name for _, name, _ in refs])
 
 
 def _split_by_partition(mesh):

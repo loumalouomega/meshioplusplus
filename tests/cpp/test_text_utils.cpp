@@ -90,3 +90,8 @@ TEST(TextUtils, EndsWithLoweredComparesTheTailWithoutCase) {
     EXPECT_FALSE(TextUtils::EndsWithLowered("b", ".glb"));
     EXPECT_TRUE(TextUtils::EndsWithLowered(".glb", ".glb"));
 }
+
+TEST(TextUtils, XmlEscapeCoversTextAndQuotedAttributes) {
+    EXPECT_EQ(TextUtils::XmlEscape("a<b>&\"c\"'"), "a&lt;b&gt;&amp;&quot;c&quot;'");
+    EXPECT_EQ(TextUtils::XmlEscape("plain"), "plain");
+}

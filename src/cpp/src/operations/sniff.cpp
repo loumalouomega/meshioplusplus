@@ -453,6 +453,11 @@ std::string sniff_format(const std::string& rPath) {
             return "vts";
         if (sniff_contains(head, "RectilinearGrid"))
             return "vtr";
+        // The longer name first: it contains the other.
+        if (sniff_contains(head, "vtkPartitionedDataSetCollection"))
+            return "vtpc";
+        if (sniff_contains(head, "vtkPartitionedDataSet"))
+            return "vtpd";
         if (sniff_contains(head, "MultiBlockDataSet"))
             return "vtm";
     }

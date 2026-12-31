@@ -207,7 +207,7 @@ Modern MBE (Model-Based Engineering) CAD workflows export ISO 10303-242 (`AP242`
 
 Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](#landing-checklists).
 
-Items 2.4.1–2.4.9 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; items 2.4.10–2.4.12 are new high-value interchange formats for modern VTK/ParaView assemblies, subsurface energy/reservoir simulation, and block-structured AMR solvers.
+Items 2.4.1–2.4.9 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; items 2.4.11 and 2.4.12 are new high-value interchange formats for subsurface energy/reservoir simulation, and block-structured AMR solvers.
 
 #### 2.4.1 Fluent case and data
 
@@ -255,16 +255,6 @@ Items 2.4.1–2.4.9 are implemented in the tree and await upstream solver/viewer
 - **State today.** Both readers and writers ship in both engines (`src/cpp/src/formats/pyfr.cpp` + `pyfr/_pyfr.py`, [PyFR](../formats/pyfr.md); `src/cpp/src/formats/nek5000.cpp` + `nek5000/_nek5000.py`, [Nek5000](../formats/nek5000.md)), mapping arbitrary-order PyFR shape points and Nek5000 2-D/3-D GLL spectral nodes onto VTK Lagrange elements via `detail/reference_element.hpp` and boundary conditions onto `RegionKind::Side`.
 - **Steps & blocker.** Cross-check against upstream `BSD-3-Clause` solver cases: (1) install `pyfr` in an optional-readers CI step (or generate a frozen `.npz` reference from `pyfr import` + `pyfr export` on PyFR's `inc_cylinder_2d` / `euler_vortex_2d` curved `.pyfrm`/`.pyfrs`) and verify element node permutations and conservative field values match to 10⁻¹²; (2) cross-check Nek5000's `turbChannel` / `eddy_uv` `.re2` + `#std` `.f00001` against VTK's `vtkNek5000Reader` (`pvpython` / `vtk` Python wheel), and add `#v004` double-precision `.re2` writing (`WriteOptions`) alongside `#v002`. **S**
 - **Done when.** Upstream curved PyFR `.pyfrm`/`.pyfrs` and Nek5000 `.re2`/`.f00001` fixtures pass parity against `pyfr export` and `vtkNek5000Reader` in both engines (`MESHIOPLUSPLUS_STRICT_CORE=1`).
-
-#### 2.4.10 VTK `PartitionedDataSet` and `PartitionedDataSetCollection` XML (`.vtpd`, `.vtpc`) {#vtk-vtpc}
-
-VTK 9.2+ and ParaView 5.10+ deprecated `vtkMultiBlockDataSet` (`.vtm`) in favour of `vtkPartitionedDataSet` (`.vtpd`) and `vtkPartitionedDataSetCollection` (`.vtpc`), which pair partitioned piece files (`vtu`, `vtp`, `vti`, `vtr`, `vts`) with an explicit `<DataAssembly>` XML hierarchy tree so assemblies and overlapping region memberships survive without duplicating geometry. Catalyst 2, Fides, ParaView's IOSS Exodus writer, and VTK's modern composite writers emit `.vtpc` by default. **S–M**
-
-- **State today.** `src/cpp/src/formats/vtm.cpp` (`vtm_parse_index`, `write_vtm_codec`, lines 119–250) and `vtm/_vtm.py` read and write `.vtm` only (`ReadError` on `type="vtkPartitionedDataSetCollection"` at line 129); VTKHDF already handles `PartitionedDataSetCollection` in HDF5 (`vtkhdf.cpp`), and `detail/region_tree.hpp` encodes `/` region hierarchies in `field_data["meshio:tree"]`.
-- **Reuse.** `vtm.cpp`, `src/cpp/src/formats/pindex_common.hpp` (`pidx::merge_pieces`), `detail/vtk_xml.hpp`, `detail/region_tree.hpp` (`build_region_tree`, `set_region_tree_nodes`, `get_region_tree_nodes`), and Python's `_pvtk_index.py`.
-- **Steps.**
-  - **2.4.10.2 `.vtpc` reader and writer with `<DataAssembly>` hierarchy (`formats/vtpc.{hpp,cpp}`, `vtpc/_vtpc.py`).** Parse `<Partition index="i" name="…">` groups and the embedded `<DataAssembly>` XML attribute/child tree (`id`, `label`/`name`, `<DataSetIndices>`), mapping assembly paths onto `/` hierarchical `Cell` regions and `field_data["meshio:tree"]` (`detail/region_tree.hpp`); on write, carve partitions by top-level region or `vtpc:partition` and serialize the `<DataAssembly>` hierarchy so ParaView's *Multiblock Inspector / Data Assembly* tree matches `Exodus` and `CGNS` assembly trees 1-to-1. Land by [checklist F](#landing-checklists). **S–M**
-- **Done when.** A multi-assembly Exodus II file converted `exo → vtpc → exo` preserves its nested assembly hierarchy in both engines, and ParaView / `vtkXMLPartitionedDataSetCollectionReader` reads meshio++-written `.vtpc` and `.vtpd` files with zero warnings.
 
 #### 2.4.11 Subsurface and reservoir corner-point grids (Eclipse / OPM Flow `.grdecl` and `.egrid`) {#eclipse-corner-point}
 

@@ -105,10 +105,11 @@ def time_values_shim(
 
 
 def vtk_xml_shims(
-    module: str, fmt: str, read_doc: str, write_doc: str
+    module: str, fmt: str, read_doc: str, write_doc: str, pieces: bool = False
 ) -> tuple[Callable[..., Any], Callable[..., Any]]:
     """The VTK XML family's ``read(filename, points_only, arrays)`` and
-    ``write(filename, mesh, binary, compression, header_type)``.
+    ``write(filename, mesh, binary, compression, header_type)``; with ``pieces`` the
+    reader takes ``piece`` too, the one file of an index to read.
 
     The core reads with the narrowing options and writes through
     ``_core.<fmt>_write_codec`` when :func:`cpp_codec_ok` accepts the codec and
@@ -130,6 +131,24 @@ def vtk_xml_shims(
                 if not core_declined(exc, fmt, "read", filename):
                     raise
         return pkg._py_read(filename)
+
+    def read_piece(
+        filename: Any,
+        points_only: bool = False,
+        arrays: Any = None,
+        piece: int | None = None,
+    ) -> Any:
+        if piece is None:
+            return read(filename, points_only, arrays)
+        pkg = sys.modules[module]
+        try:
+            return getattr(pkg._core, f"{fmt}_read")(
+                str(filename), points_only=points_only, arrays=arrays, piece=piece
+            )
+        except Exception as exc:
+            if not core_declined(exc, fmt, "read", filename):
+                raise
+        return pkg._py_read(filename, piece=piece)
 
     def write(
         filename: Any,
@@ -160,7 +179,7 @@ def vtk_xml_shims(
         )
 
     return (
-        _named(read, module, "read", read_doc),
+        _named(read_piece if pieces else read, module, "read", read_doc),
         _named(write, module, "write", write_doc),
     )
 

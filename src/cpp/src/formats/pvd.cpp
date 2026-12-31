@@ -39,6 +39,7 @@
 
 // Project includes
 #include "pindex_common.hpp"
+#include "../detail/text_utils.hpp"
 #include "meshioplusplus/formats/pvd.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
@@ -158,7 +159,7 @@ pvd_index pvd_parse(const std::string& rPath) {
         ReadOptions probe;
         probe.mDataArrays = std::vector<std::string>{"TimeValue", kSequenceTimeKey};
         const Mesh piece = pidx::read_child(pidx::resolve_path(rPath, e.mFile, "pvd", "file"),
-                                            probe, /*Wide=*/true);
+                                            probe, pidx::Children::Any);
         if (!pvd_field_scalar(piece, "TimeValue", e.mTime))
             pvd_field_scalar(piece, kSequenceTimeKey, e.mTime);
     }
@@ -230,7 +231,7 @@ struct PvdSeriesWriter::Impl {
         os << "<Collection>\n";
         for (const auto& entry : mEntries)
             os << "<DataSet timestep=\"" << pvd_format_time(entry.first) << "\" part=\"0\" file=\""
-               << pidx::escape_attr(entry.second) << "\"/>\n";
+               << detail::TextUtils::XmlEscape(entry.second) << "\"/>\n";
         os << "</Collection>\n";
         os << "</VTKFile>\n";
         if (!os)
@@ -317,7 +318,7 @@ Mesh read_pvd(const std::string& rPath, const ReadOptions& rOpts) {
 
     auto one = [&](const pvd_entry& rEntry) {
         Mesh m = pidx::read_child(pidx::resolve_path(rPath, rEntry.mFile, "pvd", "file"), rOpts,
-                                  /*Wide=*/true);
+                                  pidx::Children::Any);
         if (rOpts.mGhosts == GhostPolicy::Drop)
             return pidx::drop_ghosts(std::move(m));
         return m;
@@ -348,7 +349,7 @@ MeshMetadata read_pvd_metadata(const std::string& rPath, const ReadOptions& rOpt
     if (!index.mEntries.empty())
         for (const pvd_entry* e : pvd_step_entries(index, 0))
             parts.push_back(pidx::read_child_metadata(
-                pidx::resolve_path(rPath, e->mFile, "pvd", "file"), rOpts, /*Wide=*/true));
+                pidx::resolve_path(rPath, e->mFile, "pvd", "file"), rOpts, pidx::Children::Any));
     MeshMetadata meta = pidx::aggregate_metadata(parts, "pvd");
     meta.mTimeValues = index.mTimes;
     return meta;

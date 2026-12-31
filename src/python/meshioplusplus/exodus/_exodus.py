@@ -690,11 +690,87 @@ def _add_assembly_regions(mesh, assemblies):
 _TYPE_NAMES = {1: "element block", 2: "node set", 3: "side set", 16: "assembly"}
 
 
+def _assemblies_for_write(mesh):
+    """The mesh's own assemblies, or those its regions describe."""
+    return getattr(mesh, "exodus_assemblies", None) or _assemblies_from_regions(mesh)
+
+
+def _assemblies_from_regions(mesh):
+    """The assemblies the cell regions describe, for a mesh that brings none of its
+    own. Twin of ``exo_assemblies_from_regions``, which has the rules."""
+    named = {}
+    for r in getattr(mesh, "regions", None) or []:
+        named.setdefault(r.name, []).append(r)
+    bases = np.cumsum([0] + [len(cb.data) for cb in mesh.cells])
+
+    def blocks_of(entries):
+        """The blocks a region is made of; none when it holds part of one."""
+        out = [
+            k
+            for k in range(len(mesh.cells))
+            if bases[k + 1] > bases[k] and np.isin(bases[k], entries)
+        ]
+        size = sum(int(bases[k + 1] - bases[k]) for k in out)
+        whole = [np.arange(bases[k], bases[k + 1]) for k in out]
+        same = size == len(entries) and out
+        return out if same and np.array_equal(np.concatenate(whole), entries) else []
+
+    def segments(path):
+        return [s for s in path.split("/") if s]
+
+    found, has_name = {}, set()
+    for name in sorted(named):
+        if len(named[name]) != 1 or named[name][0].kind != "cell":
+            continue
+        blocks = blocks_of(np.asarray(named[name][0].entries))
+        if not blocks:
+            continue
+        nested = len(segments(name)) > 1
+        if len(blocks) > 1 or nested or any(n.startswith(name + "/") for n in named):
+            if "/".join(segments(name)) == name:
+                found[name] = blocks
+        else:
+            has_name.add(blocks[0])
+    for k in range(len(mesh.cells)):
+        over = [p for p, blocks in found.items() if blocks == [k]]
+        if over and k not in has_name:
+            del found[max(over, key=lambda p: len(segments(p)))]
+    if not found:
+        return []
+
+    def leaf(path):
+        return path.rpartition("/")[2]
+
+    leaves = [leaf(p) for p in found]
+    linked, out = set(), []
+    for path, blocks in found.items():  # sorted: a parent before what is below it
+        below = [p for p in found if p.rpartition("/")[0] == path]
+        a = {"name": leaf(path) if path in linked else path, "id": len(out) + 1}
+        # a chain of leaves gives the path back only from a root down
+        whole_path = path in linked or "/" not in path
+        unique = all(leaves.count(leaf(p)) == 1 for p in below)
+        if (
+            whole_path
+            and unique
+            and set().union(*(found[p] for p in below)) == {*blocks}
+        ):
+            linked.update(below)
+            a.update(type=16, members=[leaf(p) for p in below])
+        else:
+            a.update(type=1, members=blocks)
+        out.append(a)
+    names = _block_names_from_regions(mesh, _assembly_paths(out))
+    for a in out:
+        if a["type"] == 1:
+            a["members"] = [names[k] or f"Block {k}" for k in a["members"]]
+    return out
+
+
 def _write_assemblies(rootgrp, mesh, node_sets, side_sets):
     """``mesh.exodus_assemblies`` as ``assembly_entity<id>`` variables, their members
     mapped to the ids this write gives the blocks and sets. Twin of
     ``exo_put_assemblies``."""
-    assemblies = getattr(mesh, "exodus_assemblies", None) or []
+    assemblies = _assemblies_for_write(mesh)
     if not assemblies:
         return
     blocks = _block_names_from_regions(mesh)
@@ -705,7 +781,9 @@ def _write_assemblies(rootgrp, mesh, node_sets, side_sets):
         for m in a["members"]:
             found = None
             if kind == 1:
-                found = next((k for k, b in enumerate(blocks) if b == m), None)
+                found = next(
+                    (k for k, b in enumerate(blocks) if (b or f"Block {k}") == m), None
+                )
             elif kind in (2, 3):
                 found = next(
                     (
@@ -1046,7 +1124,7 @@ numpy_to_exodus_dtype = {
 }
 
 
-def _block_names_from_regions(mesh):
+def _block_names_from_regions(mesh, assembly_paths=None):
     """One name per cell block, from the ``Cell`` region covering exactly it.
 
     The inverse of the reader's element-block half: it gives every ``connect{k}``
@@ -1061,7 +1139,9 @@ def _block_names_from_regions(mesh):
     if not regions:
         return names
     # An assembly's region (roadmap 8.5) does not name a block.
-    skip = set(_assembly_paths(getattr(mesh, "exodus_assemblies", None) or []))
+    if assembly_paths is None:
+        assembly_paths = _assembly_paths(_assemblies_for_write(mesh))
+    skip = set(assembly_paths)
     bases = [0]
     for cb in mesh.cells:
         bases.append(bases[-1] + len(cb.data))
@@ -1188,7 +1268,7 @@ def _sets_for_write(mesh, kind):
     from .._regions import block_bases
 
     # An assembly's region (roadmap 8.5) goes back as the assembly, not as a set.
-    skip = set(_assembly_paths(getattr(mesh, "exodus_assemblies", None) or []))
+    skip = set(_assembly_paths(_assemblies_for_write(mesh)))
     regions = sorted(
         (r for r in mesh.regions if r.kind == kind and r.name not in skip),
         key=lambda r: (r.name, r.dim, r.tag),
