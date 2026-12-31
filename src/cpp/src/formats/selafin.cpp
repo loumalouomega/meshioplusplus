@@ -143,6 +143,8 @@ SlfHeader slf_header(SlfRecords& rS) {
     const std::string_view iparam = rS.Next("IPARAM");
     if (iparam.size() != 40)
         throw ReadError("meshio++: selafin: IPARAM is not ten integers");
+    // The origin of the mesh, whole metres the X and Y records leave out.
+    const double origin_x = slf_i32(iparam, 2), origin_y = slf_i32(iparam, 3);
     h.mNplan = slf_i32(iparam, 6);
     if (slf_i32(iparam, 9) == 1)
         rS.Next("date");
@@ -180,8 +182,8 @@ SlfHeader slf_header(SlfRecords& rS) {
     h.mX.resize(h.mNpoin);
     h.mY.resize(h.mNpoin);
     for (std::size_t k = 0; k < h.mNpoin; ++k) {
-        h.mX[k] = slf_real(x, k, h.mW);
-        h.mY[k] = slf_real(y, k, h.mW);
+        h.mX[k] = slf_real(x, k, h.mW) + origin_x;
+        h.mY[k] = slf_real(y, k, h.mW) + origin_y;
     }
     h.mFirstStep = rS.mAt;
     // Every complete step: a time record and one record per variable.

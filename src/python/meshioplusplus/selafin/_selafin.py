@@ -118,8 +118,9 @@ def _header(rec):
         w=w,
         ikle=(ikle - 1).reshape(nelem, ndp),
         ipobo=np.frombuffer(ipobo, dtype=">i4").astype(np.int32),
-        x=np.frombuffer(x, dtype=dt).astype(np.float64),
-        y=np.frombuffer(y, dtype=dt).astype(np.float64),
+        # IPARAM(3) and (4): the origin, whole metres the X and Y records leave out
+        x=np.frombuffer(x, dtype=dt).astype(np.float64) + iparam[2],
+        y=np.frombuffer(y, dtype=dt).astype(np.float64) + iparam[3],
         first=rec.at,
         dtype=dt,
     )

@@ -23549,13 +23549,14 @@ MESHIOPLUSPLUS_API Mesh read_openfoam(const std::string& rPath, const ReadOption
  * @brief Read one Lagrangian cloud of a case: the particles as `vertex` cells at their positions,
  *        with the cloud's per-particle fields as `point_data`.
  *
- * `<case>/<time>/lagrangian/<cloud>/coordinates` (Cartesian positions) and every ASCII list file of
- * the same length beside it (`d`, `U`, ...). `ReadOptions::mTimeStep` selects among the time
- * directories that hold the cloud. A cloud written with only barycentric `positions` is refused:
- * placing a particle needs the mesh's tetrahedra. A particle is not a node of the case's mesh, so
- * this is a separate mesh, not part of `read_openfoam`.
+ * `<case>/<time>/lagrangian/<cloud>/` holds the positions and a list file of the same length per
+ * field (`d`, `U`, ...), text or binary. Cartesian `positions` are used where there are any;
+ * barycentric ones (`positions` in the Foundation's OpenFOAM, `coordinates` in OpenCFD's) are
+ * placed in the tetrahedra of the case's mesh, which is read for that. `ReadOptions::mTimeStep`
+ * selects among the time directories that hold the cloud. A particle is not a node of the case's
+ * mesh, so this is a separate mesh, not part of `read_openfoam`.
  *
- * @throws ReadError when no time directory holds the cloud, it has no `coordinates`, or the step is
+ * @throws ReadError when no time directory holds the cloud, it has no positions, or the step is
  *         out of range
  */
 MESHIOPLUSPLUS_API Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
@@ -23627,7 +23628,7 @@ MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMe
  * writes `points`/`owner`/`neighbour`/zone label lists as raw little-endian
  * bytes (count, `(`, bytes, `)`) and `faces` the same length-prefixed-per-face
  * way the reader already expects (see "Binary write" in `doc/formats/openfoam.md`) —
- * not `CompactListList`, which this reader does not read. The header's
+ * not the `faceCompactList` OpenFOAM itself writes; it reads both. The header's
  * `format`/`arch` lines record the encoding and widths, exactly as the reader
  * requires to parse it back (see `read_openfoam`'s `detect_format`).
  *
@@ -23659,7 +23660,7 @@ MESHIOPLUSPLUS_API void write_openfoam_region(const std::string& rPath, const Me
  *        processor named in `cell_data["partition:part"]` (`meshioplusplus.partition_labels`), with
  *        `processor` patches between neighbours, the four `*ProcAddressing` lists the reader
  *        reassembles the global case from, and each processor's share of the fields in
- *        `processorN/0/`. Zones (`cellZones`/`faceZones`/`pointZones`) are written per processor
+ *        `processorN/0/`. Zones (`cellZones`/`faceZones`/`pointZones`) and sets are written per processor
  *        in processor-local ids and merged back on read. Write into a fresh directory: a serial
  *        `constant/polyMesh` beside the processors is the one a reader prefers.
  * @throws WriteError as `write_openfoam`, and without `partition:part` labels
@@ -84813,6 +84814,14 @@ struct Patch {
 struct Zone {
     std::string mName;
     std::vector<std::int64_t> mIds;
+    std::vector<std::uint8_t> mFlip = {};  ///< a face zone's `flipMap`, or empty
+};
+
+/// A list whose bracket follows its count (`4(1 2 3 4)`, `4{0}`); see `foam_short_list`.
+struct FoamShortList {
+    std::int64_t mCount = 0;
+    bool mUniform = false;
+    std::string_view mInside;  ///< between the brackets
 };
 
 struct FlatFaces {
@@ -84879,8 +84888,14 @@ T read_le(const char* pP) {
 bool foam_file_exists(const std::filesystem::path& rPath);
 FoamText read_whole(const std::string& rPath);
 FoamFormat detect_format(std::string_view rRaw);
+std::string foam_header_class(std::string_view Raw);
+std::size_t foam_body_start(std::string_view Raw);
+std::optional<FoamShortList> foam_short_list(std::string_view Body);
+std::vector<double> foam_list_numbers(std::string_view Inside);
 std::string strip_comments_and_header(std::string_view rText);
 std::pair<std::int64_t, std::size_t> data_start(std::string_view rRaw);
+int foam_number_width(std::string_view Raw, std::size_t Start, std::int64_t Count,
+                      std::size_t PerEntry, int Declared, int First);
 void foam_check_binary_extent(std::string_view rRaw, std::size_t Start, std::int64_t Count,
                               std::size_t EntryBytes, const char* pWhat);
 std::vector<std::array<double, 3>> read_points(const std::filesystem::path& rPath);
@@ -84917,7 +84932,8 @@ struct CollatedCase {
 
 RawPolyMesh reconstruct_decomposed(const std::filesystem::path& rCaseRoot,
                                    const std::vector<std::size_t>& rProcIds);
-std::vector<Zone> foam_read_zone_file(const std::filesystem::path& rPath, const char* pKey);
+std::vector<Zone> foam_read_zones(const std::filesystem::path& rPoly, const char* pFile,
+                                  const char* pKey);
 std::vector<Zone> foam_read_decomposed_zones(const std::filesystem::path& rCaseRoot,
                                              const std::vector<std::size_t>& rProcIds,
                                              const char* pFile, const char* pKey,
@@ -256017,10 +256033,11 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             return -1;
         };
 
-        // A decomposed case keeps its zones per processor, in processor-local ids.
-        auto read_zone_file = [&](const char* pFile, const char* pKey) {
+        // Zones, and topoSets as zones named `set:<name>`. A decomposed case keeps them per
+        // processor, in processor-local ids.
+        auto read_zones = [&](const char* pFile, const char* pKey) {
             if (!decomposed)
-                return foam_read_zone_file(poly / pFile, pKey);
+                return foam_read_zones(poly, pFile, pKey);
             const std::string file = pFile;
             return foam_read_decomposed_zones(case_root, proc_ids, pFile, pKey,
                                               file == "cellZones"    ? "cellProcAddressing"
@@ -256029,52 +256046,9 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
                                               file == "faceZones" ? &raw_face_of_global : nullptr);
         };
 
-        // `polyMesh/sets/<name>` (topoSet's cellSet, faceSet and pointSet): the same label
-        // lists as zones, kept as regions named `set:<name>`. A decomposed case keeps
-        // its sets per processor and is left as it is.
-        std::vector<Zone> cell_sets, point_sets, face_sets;
-        if (!decomposed) {
-            std::error_code ec;
-            std::vector<fs::path> set_files;
-            for (const auto& entry : fs::directory_iterator(poly / "sets", ec))
-                if (entry.is_regular_file(ec))
-                    set_files.push_back(entry.path());
-            std::sort(set_files.begin(), set_files.end());
-            for (const fs::path& set_file : set_files) {
-                std::string base = set_file.filename().string();
-                if (base.size() > 3 && base.compare(base.size() - 3, 3, ".gz") == 0)
-                    base.resize(base.size() - 3);
-                const FoamText source = read_whole(set_file.string());
-                const std::string_view inner_raw = source.View();
-                const std::size_t at = inner_raw.find("class");
-                std::string cls;
-                if (at != std::string_view::npos) {
-                    std::size_t b = at + 5;
-                    while (b < inner_raw.size() &&
-                           std::isspace(static_cast<unsigned char>(inner_raw[b])))
-                        ++b;
-                    std::size_t e = b;
-                    while (e < inner_raw.size() && inner_raw[e] != ';' &&
-                           !std::isspace(static_cast<unsigned char>(inner_raw[e])))
-                        ++e;
-                    cls = std::string(inner_raw.substr(b, e - b));
-                }
-                std::vector<Zone>* target = cls == "cellSet"    ? &cell_sets
-                                            : cls == "pointSet" ? &point_sets
-                                            : cls == "faceSet"  ? &face_sets
-                                                                : nullptr;
-                if (target == nullptr)
-                    continue;
-                target->push_back({"set:" + base, read_int_list(set_file)});
-            }
-        }
-
-        std::vector<Zone> cell_zones = read_zone_file("cellZones", "cellLabels");
-        cell_zones.insert(cell_zones.end(), cell_sets.begin(), cell_sets.end());
-        std::vector<Zone> point_zones = read_zone_file("pointZones", "pointLabels");
-        point_zones.insert(point_zones.end(), point_sets.begin(), point_sets.end());
-        std::vector<Zone> face_zones = read_zone_file("faceZones", "faceLabels");
-        face_zones.insert(face_zones.end(), face_sets.begin(), face_sets.end());
+        const std::vector<Zone> cell_zones = read_zones("cellZones", "cellLabels");
+        const std::vector<Zone> point_zones = read_zones("pointZones", "pointLabels");
+        const std::vector<Zone> face_zones = read_zones("faceZones", "faceLabels");
 
         for (const Zone& z : cell_zones) {
             std::size_t n_dropped = 0;
@@ -256111,12 +256085,18 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             std::size_t n_dropped = 0;
             std::vector<std::int64_t> pairs;
             pairs.reserve(z.mIds.size() * 2);
-            for (std::int64_t fid : z.mIds) {
+            for (std::size_t k = 0; k < z.mIds.size(); ++k) {
+                const std::int64_t fid = z.mIds[k];
                 if (fid < 0 || static_cast<std::size_t>(fid) >= faces.NumFaces()) {
                     ++n_dropped;
                     continue;
                 }
-                const std::int64_t cid = owner[static_cast<std::size_t>(fid)];
+                // A flipped face's normal leaves its neighbour cell, so that cell names it.
+                const bool flipped = k < z.mFlip.size() && z.mFlip[k] != 0 &&
+                                     static_cast<std::size_t>(fid) < neighbour.size() &&
+                                     neighbour[static_cast<std::size_t>(fid)] >= 0;
+                const std::int64_t cid = flipped ? neighbour[static_cast<std::size_t>(fid)]
+                                                 : owner[static_cast<std::size_t>(fid)];
                 const std::int64_t global = orig_cell_to_global[static_cast<std::size_t>(cid)];
                 const int facet = local_facet(static_cast<std::size_t>(cid), fid);
                 if (global < 0 || facet < 0) {
@@ -256503,6 +256483,8 @@ std::vector<std::array<double, 3>> foam_cloud_cell_centres(const RawPolyMesh& rR
         ++c_cnt[c];
     }
     for (std::size_t f = 0; f < rRaw.mNeighbour.size(); ++f) {
+        if (rRaw.mNeighbour[f] < 0)
+            continue;  // a boundary face, in a list padded to every face
         const std::size_t c = static_cast<std::size_t>(rRaw.mNeighbour[f]);
         for (int k = 0; k < 3; ++k)
             c_est[c][static_cast<std::size_t>(k)] += fc[f][static_cast<std::size_t>(k)];
@@ -256531,7 +256513,8 @@ std::vector<std::array<double, 3>> foam_cloud_cell_centres(const RawPolyMesh& rR
     for (std::size_t f = 0; f < rRaw.mOwner.size(); ++f)
         accum(static_cast<std::size_t>(rRaw.mOwner[f]), f, 1.0);
     for (std::size_t f = 0; f < rRaw.mNeighbour.size(); ++f)
-        accum(static_cast<std::size_t>(rRaw.mNeighbour[f]), f, -1.0);
+        if (rRaw.mNeighbour[f] >= 0)
+            accum(static_cast<std::size_t>(rRaw.mNeighbour[f]), f, -1.0);
     for (std::size_t c = 0; c < ncells; ++c) {
         if (std::abs(cvol[c]) > 0.0) {
             for (int k = 0; k < 3; ++k)
@@ -256618,8 +256601,6 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
         return out;
     }
     std::string body = strip_comments_and_header(raw);
-    if (const std::size_t close = body.find('}'); close != std::string::npos)
-        body.erase(0, close + 1);
     const std::size_t open = body.find('(');
     if (open == std::string::npos)
         throw ReadError("OpenFOAM: malformed barycentric coordinates file");
@@ -256648,10 +256629,143 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
     return out;
 }
 
+/// The particles of a cloud's `positions` or `coordinates` file: Cartesian points, or
+/// barycentric coordinates in a tetrahedron of the mesh (`mBary`, with the cell, the face and the
+/// face's point that name it, the last two empty when the file does not carry them).
+struct FoamCloudEntries {
+    std::vector<std::array<double, 3>> mCartesian;
+    std::vector<std::array<double, 4>> mBary;
+    std::vector<std::int64_t> mCell, mTetFace, mTetPoint;
+};
+
+/// One binary particle list with @p Coords coordinates and @p Labels labels per `( ... )`
+/// entry; false when the brackets do not fall where that entry size puts them.
+bool foam_scan_binary_cloud(std::string_view Raw, std::size_t Start, std::size_t Count,
+                            const FoamFormat& rFormat, std::size_t Coords, std::size_t Labels,
+                            FoamCloudEntries& rOut) {
+    const auto sb = static_cast<std::size_t>(rFormat.mScalarBytes);
+    const auto lb = static_cast<std::size_t>(rFormat.mLabelBytes);
+    const std::size_t entry = Coords * sb + Labels * lb;
+    if (Count > (Raw.size() - Start) / (entry + 2))
+        return false;
+    FoamCloudEntries out;
+    std::size_t p = Start;
+    for (std::size_t i = 0; i < Count; ++i) {
+        while (p < Raw.size() && std::isspace(static_cast<unsigned char>(Raw[p])) != 0)
+            ++p;
+        if (p + entry + 2 > Raw.size() || Raw[p] != '(' || Raw[p + entry + 1] != ')')
+            return false;
+        const char* base = Raw.data() + p + 1;
+        std::array<double, 4> v{};
+        for (std::size_t c = 0; c < Coords; ++c)
+            v[c] = sb == 4 ? static_cast<double>(read_le<float>(base + c * sb))
+                           : read_le<double>(base + c * sb);
+        std::array<std::int64_t, 3> ids{};
+        base += Coords * sb;
+        for (std::size_t c = 0; c < Labels; ++c)
+            ids[c] = lb == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + c * lb))
+                             : read_le<std::int64_t>(base + c * lb);
+        if (Coords == 3) {
+            out.mCartesian.push_back({v[0], v[1], v[2]});
+        } else {
+            out.mBary.push_back(v);
+            out.mTetFace.push_back(ids[1]);
+            out.mTetPoint.push_back(ids[2]);
+        }
+        out.mCell.push_back(ids[0]);
+        p += entry + 2;
+    }
+    rOut = std::move(out);
+    return true;
+}
+
+/// Read a `(x y z) cell` or `(a b c d) cell [tetFace tetPoint]` list, text or binary.
+FoamCloudEntries foam_read_cloud_entries(const fs::path& rPath) {
+    const FoamText source = read_whole(rPath.string());
+    const std::string_view raw = source.View();
+    const FoamFormat fmt = detect_format(raw);
+    const std::string where = "'" + rPath.string() + "'";
+    FoamCloudEntries out;
+    if (fmt.mBinary) {
+        const auto [count, start] = data_start(raw);
+        const auto n = static_cast<std::size_t>(count);
+        // Without an `arch` entry (the Foundation's files) the widths are the ones that fit.
+        std::vector<FoamFormat> widths{fmt};
+        if (raw.substr(0, foam_body_start(raw)).find("arch") == std::string_view::npos)
+            widths = {{true, 4, 8}, {true, 8, 8}, {true, 4, 4}, {true, 8, 4}};
+        const bool read =
+            n == 0 || std::any_of(widths.begin(), widths.end(), [&](const FoamFormat& rFormat) {
+                return foam_scan_binary_cloud(raw, start, n, rFormat, 3, 1, out) ||
+                       foam_scan_binary_cloud(raw, start, n, rFormat, 4, 3, out);
+            });
+        if (!read)
+            throw ReadError("OpenFOAM: the binary particle list " + where +
+                            " does not hold the entries its count names");
+        return out;
+    }
+    std::string body = strip_comments_and_header(raw);
+    const std::size_t outer = body.find('(');
+    if (outer == std::string::npos)
+        throw ReadError("OpenFOAM: malformed `positions` file " + where);
+    const long long n_raw = std::strtoll(body.substr(0, outer).c_str(), nullptr, 10);
+    if (n_raw < 0)
+        throw ReadError("OpenFOAM: negative particle count in `positions`");
+    const auto n = static_cast<std::size_t>(n_raw);
+    const std::string_view text(body);
+    std::size_t pos = outer + 1;
+    for (std::size_t i = 0; i < n; ++i) {
+        std::size_t lp = text.find('(', pos);
+        if (lp == std::string_view::npos)
+            throw ReadError("OpenFOAM: truncated `positions` file " + where);
+        // Both `((a b c d) cell)` and `(a b c d) cell` are written.
+        const std::size_t inner = text.find_first_not_of(" \t\r\n", lp + 1);
+        if (inner != std::string_view::npos && text[inner] == '(')
+            lp = inner;
+        const std::size_t rp = text.find(')', lp + 1);
+        if (rp == std::string_view::npos)
+            throw ReadError("OpenFOAM: truncated tuple in `positions` file");
+        const std::vector<double> tuple = foam_list_numbers(text.substr(lp + 1, rp - lp - 1));
+        const bool is_bary = tuple.size() == 4;
+        if ((tuple.size() != 3 && !is_bary) || (i > 0 && is_bary != !out.mBary.empty()))
+            throw ReadError("OpenFOAM: unexpected coordinate tuple size in `positions`");
+        const std::size_t next = std::min(text.find_first_of("()", rp + 1), text.size());
+        const std::vector<double> ids = foam_list_numbers(text.substr(rp + 1, next - rp - 1));
+        if (ids.empty())
+            throw ReadError("OpenFOAM: missing celli after tuple in `positions`");
+        out.mCell.push_back(static_cast<std::int64_t>(ids[0]));
+        if (is_bary) {
+            out.mBary.push_back({tuple[0], tuple[1], tuple[2], tuple[3]});
+            if (ids.size() >= 3) {
+                out.mTetFace.push_back(static_cast<std::int64_t>(ids[1]));
+                out.mTetPoint.push_back(static_cast<std::int64_t>(ids[2]));
+            }
+        } else {
+            out.mCartesian.push_back({tuple[0], tuple[1], tuple[2]});
+        }
+        pos = next < text.size() && text[next] == ')' ? next + 1 : next;
+    }
+    return out;
+}
+
+/// The particles' Cartesian positions. OpenCFD's OpenFOAM writes them into `positions` and the
+/// barycentric form into `coordinates`; the Foundation's writes the barycentric form into
+/// `positions`; `coordinates` can also be a plain vector list, or a barycentric field with its
+/// cells, faces and face points in files of their own.
 std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCaseRoot,
                                                              const fs::path& rCloudDir,
                                                              const std::string& rCloud) {
-    if (foam_file_exists(rCloudDir / "coordinates")) {
+    const bool has_coordinates = foam_file_exists(rCloudDir / "coordinates");
+    const bool has_positions = foam_file_exists(rCloudDir / "positions");
+    if (!has_coordinates && !has_positions)
+        throw ReadError("OpenFOAM: the cloud '" + rCloud +
+                        "' has neither a `coordinates` nor a `positions` file");
+    FoamCloudEntries entries;
+    if (has_positions) {
+        entries = foam_read_cloud_entries(rCloudDir / "positions");
+        if (entries.mBary.empty() && (!entries.mCartesian.empty() || !has_coordinates))
+            return entries.mCartesian;
+    }
+    if (entries.mBary.empty()) {
         const std::string cls = foam_field_file_class(rCloudDir / "coordinates");
         if (cls.find("barycentric") != std::string::npos) {
             if (!foam_file_exists(rCloudDir / "celli") ||
@@ -256664,86 +256778,21 @@ std::vector<std::array<double, 3>> foam_read_cloud_positions(const fs::path& rCa
                 read_int_list(rCloudDir / "celli"), read_int_list(rCloudDir / "tetFacei"),
                 read_int_list(rCloudDir / "tetPti"));
         }
-        return read_points(rCloudDir / "coordinates");
+        if (!cls.starts_with("Cloud<"))
+            return read_points(rCloudDir / "coordinates");
+        entries = foam_read_cloud_entries(rCloudDir / "coordinates");
+        if (entries.mBary.empty())
+            return entries.mCartesian;
     }
-    if (!foam_file_exists(rCloudDir / "positions"))
-        throw ReadError("OpenFOAM: the cloud '" + rCloud +
-                        "' has neither a `coordinates` nor a `positions` file");
-    const FoamText source = read_whole((rCloudDir / "positions").string());
-    const std::string_view raw = source.View();
-    if (detect_format(raw).mBinary)
-        throw ReadError("OpenFOAM: binary `positions` file in cloud '" + rCloud +
-                        "' is not supported; use `coordinates` or ASCII `positions`");
-    std::string body = strip_comments_and_header(raw);
-    if (const std::size_t close = body.find('}'); close != std::string::npos)
-        body.erase(0, close + 1);
-    const std::size_t outer = body.find('(');
-    if (outer == std::string::npos)
-        throw ReadError("OpenFOAM: malformed `positions` file in cloud '" + rCloud + "'");
-    const long long n_raw = std::strtoll(body.substr(0, outer).c_str(), nullptr, 10);
-    if (n_raw < 0)
-        throw ReadError("OpenFOAM: negative particle count in `positions`");
-    const std::size_t n = static_cast<std::size_t>(n_raw);
-    if (n == 0)
-        return {};
-    // Parse each `(c0 c1 ...) celli` entry inside the outer `(...)`.
-    std::vector<std::array<double, 3>> cart;
-    std::vector<std::array<double, 4>> bary;
-    std::vector<std::int64_t> celli;
-    std::size_t pos = outer + 1;
-    bool is_bary = false;
-    for (std::size_t i = 0; i < n; ++i) {
-        std::size_t lp = body.find('(', pos);
-        if (lp == std::string::npos)
-            throw ReadError("OpenFOAM: truncated `positions` file in cloud '" + rCloud + "'");
-        // Handle both `((a b c d) celli)` and `(a b c d) celli`.
-        std::size_t next_nonspace = lp + 1;
-        while (next_nonspace < body.size() &&
-               std::isspace(static_cast<unsigned char>(body[next_nonspace])))
-            ++next_nonspace;
-        bool had_outer = false;
-        if (next_nonspace < body.size() && body[next_nonspace] == '(') {
-            lp = next_nonspace;
-            had_outer = true;
-        }
-        const std::size_t rp = body.find(')', lp + 1);
-        if (rp == std::string::npos)
-            throw ReadError("OpenFOAM: truncated tuple in `positions` file");
-        std::vector<double> tuple;
-        detail::TextStream ts(std::string_view(body).substr(lp + 1, rp - lp - 1));
-        double v = 0.0;
-        while (ts >> v)
-            tuple.push_back(v);
-        if (i == 0)
-            is_bary = (tuple.size() == 4);
-        if ((is_bary && tuple.size() != 4) || (!is_bary && tuple.size() != 3))
-            throw ReadError("OpenFOAM: unexpected coordinate tuple size in `positions`");
-        // Next integer token after `)` is celli.
-        detail::TextStream after(std::string_view(body).substr(rp + 1));
-        std::int64_t ci = 0;
-        if (!(after >> ci))
-            throw ReadError("OpenFOAM: missing celli after tuple in `positions`");
-        if (is_bary) {
-            bary.push_back({tuple[0], tuple[1], tuple[2], tuple[3]});
-            celli.push_back(ci);
-        } else {
-            cart.push_back({tuple[0], tuple[1], tuple[2]});
-        }
-        pos = rp + 1;
-        if (had_outer) {
-            const std::size_t outer_rp = body.find(')', pos);
-            if (outer_rp != std::string::npos)
-                pos = outer_rp + 1;
-        }
+    if (entries.mTetFace.size() != entries.mBary.size()) {
+        if (!foam_file_exists(rCloudDir / "tetFacei") || !foam_file_exists(rCloudDir / "tetPti"))
+            throw ReadError("OpenFOAM: barycentric `positions` in cloud '" + rCloud +
+                            "' require sibling `tetFacei` and `tetPti` files");
+        entries.mTetFace = read_int_list(rCloudDir / "tetFacei");
+        entries.mTetPoint = read_int_list(rCloudDir / "tetPti");
     }
-    if (!is_bary)
-        return cart;
-    if (!foam_file_exists(rCloudDir / "tetFacei") || !foam_file_exists(rCloudDir / "tetPti"))
-        throw ReadError("OpenFOAM: barycentric `positions` in cloud '" + rCloud +
-                        "' require sibling `tetFacei` and `tetPti` files");
-    return foam_cloud_barycentric_to_cartesian(rCaseRoot, bary, celli,
-                                               read_int_list(rCloudDir / "tetFacei"),
-                                               read_int_list(rCloudDir / "tetPti"));
+    return foam_cloud_barycentric_to_cartesian(rCaseRoot, entries.mBary, entries.mCell,
+                                               entries.mTetFace, entries.mTetPoint);
 }
 
 }  // namespace
@@ -256786,6 +256835,7 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
         mesh.AddCellBlock("vertex", std::move(conn));
     }
     // The per-particle fields: ASCII or binary list files of `n` entries.
+    std::string ragged_fields;
     for (const std::string& name : foam_field_files(dir)) {
         if (name == "coordinates" || name == "positions" || !rOptions.WantsAnyData() ||
             !rOptions.WantsArray(name))
@@ -256794,8 +256844,13 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
         const FoamText source = read_whole(fpath.string());
         const std::string_view raw = source.View();
         const FoamFormat fmt = detect_format(raw);
+        const std::string cls = foam_header_class(raw);
+        // A list per particle (collision records) has no place in an array of rows.
+        if (cls.ends_with("FieldField") || cls.ends_with("CompactField")) {
+            ragged_fields += (ragged_fields.empty() ? "" : ", ") + name;
+            continue;
+        }
         if (fmt.mBinary) {
-            const std::string cls = foam_field_file_class(fpath);
             std::size_t width = 0;
             bool is_label = false;
             if (cls == "scalarField" || cls == "scalarIOField") {
@@ -256817,7 +256872,8 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
             if (count < 0 || static_cast<std::size_t>(count) != n)
                 continue;
             if (is_label) {
-                const std::size_t lb = static_cast<std::size_t>(fmt.mLabelBytes);
+                const auto lb = static_cast<std::size_t>(
+                    foam_number_width(raw, start, count, 1, fmt.mLabelBytes, 4));
                 foam_check_binary_extent(raw, start, count, lb, name.c_str());
                 NDArray arr(DType::Int64, {n});
                 auto* dst = arr.As<std::int64_t>();
@@ -256827,7 +256883,8 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
                                      : read_le<std::int64_t>(p + i * 8);
                 mesh.AddPointData(name, std::move(arr));
             } else {
-                const std::size_t sb = static_cast<std::size_t>(fmt.mScalarBytes);
+                const auto sb = static_cast<std::size_t>(
+                    foam_number_width(raw, start, count, width, fmt.mScalarBytes, 8));
                 foam_check_binary_extent(raw, start, count, width * sb, name.c_str());
                 NDArray arr(DType::Float64, width == 1 ? std::vector<std::size_t>{n}
                                                        : std::vector<std::size_t>{n, width});
@@ -256841,37 +256898,46 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
             continue;
         }
         std::string body = strip_comments_and_header(raw);
-        // The `FoamFile { ... }` header is still in front of the list.
-        if (const std::size_t close = body.find('}'); close != std::string::npos)
-            body.erase(0, close + 1);
-        // `N ( v v v ... )` or `N ( (a b c) ... )`: every number after the first `(` in order.
-        const std::size_t open = body.find('(');
-        if (open == std::string::npos)
-            continue;
-        const std::string count_text = body.substr(0, open);
-        const long long count = std::strtoll(count_text.c_str(), nullptr, 10);
-        if (count < 0 || static_cast<std::size_t>(count) != n)
-            continue;  // not a per-particle list
+        // `N ( v v v ... )`, `N ( (a b c) ... )`, or one value for every particle, `N{v}`.
         std::vector<double> values;
-        detail::TextStream numbers(std::string_view(body).substr(open + 1));
-        std::string token;
-        while (numbers >> token) {
-            for (char& ch : token)
-                if (ch == '(' || ch == ')')
-                    ch = ' ';
-            detail::TextStream inner(token);
-            double v = 0.0;
-            while (inner >> v)
-                values.push_back(v);
+        if (const auto list = foam_short_list(body)) {
+            if (static_cast<std::size_t>(list->mCount) != n)
+                continue;  // not a per-particle list
+            values = foam_list_numbers(list->mInside);
+            if (list->mUniform) {
+                const std::vector<double> one = std::move(values);
+                values.clear();
+                values.reserve(one.size() * n);
+                for (std::size_t i = 0; i < n; ++i)
+                    values.insert(values.end(), one.begin(), one.end());
+            }
+        } else {
+            const std::size_t open = body.find('(');
+            if (open == std::string::npos)
+                continue;
+            const long long count = std::strtoll(body.substr(0, open).c_str(), nullptr, 10);
+            if (count < 0 || static_cast<std::size_t>(count) != n)
+                continue;  // not a per-particle list
+            values = foam_list_numbers(std::string_view(body).substr(open + 1));
         }
         if (n == 0 || values.empty() || values.size() % n != 0)
             continue;
         const std::size_t width = values.size() / n;
+        if (cls.starts_with("label") && width == 1) {
+            NDArray ids(DType::Int64, {n});
+            std::transform(values.begin(), values.end(), ids.As<std::int64_t>(),
+                           [](double v) { return static_cast<std::int64_t>(v); });
+            mesh.AddPointData(name, std::move(ids));
+            continue;
+        }
         NDArray arr(DType::Float64,
                     width == 1 ? std::vector<std::size_t>{n} : std::vector<std::size_t>{n, width});
         std::copy(values.begin(), values.end(), arr.As<double>());
         mesh.AddPointData(name, std::move(arr));
     }
+    if (!ragged_fields.empty())
+        log::warn("OpenFOAM: cloud '{}': fields that hold a list per particle are not read: {}",
+                  rCloud, ragged_fields);
     return mesh;
 }
 
@@ -257036,6 +257102,21 @@ FoamFormat detect_format(std::string_view rRaw) {
     return fmt;
 }
 
+/// The `class` word of a file's `FoamFile` header ("" without one).
+std::string foam_header_class(std::string_view Raw) {
+    detail::TextCursor lines(Raw);
+    while (!lines.AtEnd()) {
+        const std::string_view s = foam_trim(lines.Line());
+        if (s.starts_with("class") && s.size() > 5 && (s[5] == ' ' || s[5] == '\t')) {
+            const std::string_view word = foam_trim(s.substr(5));
+            return std::string(word.substr(0, word.find_first_of("; \t")));
+        }
+        if (s == "}")
+            break;
+    }
+    return "";
+}
+
 // Strip C-style /* */ and // comments and drop the FoamFile { ... } block.
 std::string strip_comments_and_header(std::string_view rText) {
     std::string out;
@@ -257064,6 +257145,7 @@ std::string strip_comments_and_header(std::string_view rText) {
     std::string result;
     result.reserve(out.size() + 1);
     bool in_header = false;
+    bool opened = false;  // its `{` is usually on the line after `FoamFile`
     int depth = 0;
     while (!lines.AtEnd()) {
         const std::string_view line = lines.Line();
@@ -257071,12 +257153,13 @@ std::string strip_comments_and_header(std::string_view rText) {
             in_header = true;
         if (in_header) {
             for (char c : line) {
-                if (c == '{')
+                if (c == '{') {
                     ++depth;
-                else if (c == '}')
+                    opened = true;
+                } else if (c == '}')
                     --depth;
             }
-            if (depth <= 0)
+            if (opened && depth <= 0)
                 in_header = false;
             continue;
         }
@@ -257100,8 +257183,76 @@ std::size_t openfoam_count_hint(std::string_view rCount, std::size_t BodySize,
     return static_cast<std::size_t>(std::min<std::uint64_t>(n, BodySize / MinBytes));
 }
 
+/// The list a body opens with when its bracket follows the count on the same line, as
+/// OpenFOAM writes lists of up to ten entries (`8((0 0 0) (1 0 0) ...)`, `6(1 5 8 9 14 15)`)
+/// and lists of one repeated value (`6{0}`). Empty for the one-entry-per-line form.
+std::optional<FoamShortList> foam_short_list(std::string_view Body) {
+    std::size_t p = Body.find_first_not_of(" \t\r\n");
+    if (p == std::string_view::npos)
+        return std::nullopt;
+    FoamShortList list;
+    const auto r = std::from_chars(Body.data() + p, Body.data() + Body.size(), list.mCount);
+    if (r.ec != std::errc{} || list.mCount < 0)
+        return std::nullopt;
+    p = Body.find_first_not_of(" \t", static_cast<std::size_t>(r.ptr - Body.data()));
+    if (p == std::string_view::npos || (Body[p] != '(' && Body[p] != '{'))
+        return std::nullopt;
+    list.mUniform = Body[p] == '{';
+    const char open = Body[p];
+    const char close = list.mUniform ? '}' : ')';
+    int depth = 0;
+    for (std::size_t q = p; q < Body.size(); ++q) {
+        if (Body[q] == open)
+            ++depth;
+        else if (Body[q] == close && --depth == 0) {
+            list.mInside = Body.substr(p + 1, q - p - 1);
+            return list;
+        }
+    }
+    return std::nullopt;
+}
+
+/// The numbers of a list's text in order, its brackets ignored.
+std::vector<double> foam_list_numbers(std::string_view Inside) {
+    std::string t(Inside);
+    for (char& c : t)
+        if (c == '(' || c == ')')
+            c = ' ';
+    detail::TextStream numbers{std::string_view(t)};
+    std::vector<double> out;
+    double v = 0.0;
+    while (numbers >> v)
+        out.push_back(v);
+    return out;
+}
+
+/// The labels of a short list. One repeated label is an owner or neighbour list of a mesh of
+/// one or two cells, so a long one is a damaged count, refused before it sizes anything.
+std::vector<std::int64_t> foam_short_labels(const FoamShortList& rList) {
+    std::vector<std::int64_t> out;
+    detail::TextStream numbers(rList.mInside);
+    std::int64_t v = 0;
+    while (numbers >> v)
+        out.push_back(v);
+    if (rList.mUniform) {
+        constexpr std::int64_t k_max_repeat = 1 << 20;
+        if (out.size() != 1 || rList.mCount > k_max_repeat)
+            throw ReadError("OpenFOAM: malformed list of one repeated label");
+        out.assign(static_cast<std::size_t>(rList.mCount), out.front());
+    }
+    return out;
+}
+
 std::vector<std::array<double, 3>> parse_points_ascii(std::string_view rBody) {
     std::vector<std::array<double, 3>> pts;
+    if (const auto list = foam_short_list(rBody); list && !list->mUniform) {
+        const std::vector<double> v = foam_list_numbers(list->mInside);
+        if (v.size() % 3 != 0)
+            throw ReadError("OpenFOAM: a point does not have three coordinates");
+        for (std::size_t i = 0; i + 2 < v.size(); i += 3)
+            pts.push_back({v[i], v[i + 1], v[i + 2]});
+        return pts;
+    }
     detail::TextCursor lines(rBody);
     std::string t;  // one point's text with its parentheses blanked, reused
     bool in_block = false;
@@ -257172,6 +257323,8 @@ FlatFaces parse_faces_ascii(std::string_view rBody) {
 }
 
 std::vector<std::int64_t> parse_int_list_ascii(std::string_view rBody) {
+    if (const auto list = foam_short_list(rBody))
+        return foam_short_labels(*list);
     std::vector<std::int64_t> out;
     detail::TextCursor lines(rBody);
     bool in_block = false, have_n = false;
@@ -257318,17 +257471,13 @@ std::vector<Patch> parse_boundary(const std::string& rBody) {
  * @brief Read the `List<label>` value of key @p pKey out of a zone block.
  *
  * Zone blocks look like `type cellZone; cellLabels List<label> 3(0 5 9);` --
- * `flipMap` (a `faceZone`-only `List<bool>`) is deliberately never read: a
- * flip only matters for a zone consumer that walks faces directionally
- * (cyclic AMI construction, e.g.), and `Region`'s `Side` entries carry no
- * orientation bit to hold it in. See doc/formats/openfoam.md.
  */
 std::vector<std::int64_t> foam_zone_label_list(const std::string& rBlock, const char* pKey) {
     std::size_t p = rBlock.find(pKey);
     if (p == std::string::npos)
         return {};
-    std::size_t lp = rBlock.find('(', p);
-    if (lp == std::string::npos)
+    std::size_t lp = rBlock.find_first_of("(;", p);
+    if (lp == std::string::npos || rBlock[lp] == ';')
         return {};
     std::size_t rp = lp + 1;
     int depth = 1;
@@ -257348,6 +257497,31 @@ std::vector<std::int64_t> foam_zone_label_list(const std::string& rBlock, const 
     return out;
 }
 
+/// A `faceZone`'s `flipMap List<bool>`, for @p Count faces: `4(0 1 0 0)`, `4{0}`, or with the
+/// words OpenFOAM has for a truth value (the Foundation's writes `4{false}`).
+std::vector<std::uint8_t> foam_zone_flip_map(const std::string& rBlock, std::size_t Count) {
+    const std::size_t key = rBlock.find("flipMap");
+    const std::size_t open = key == std::string::npos ? key : rBlock.find_first_of("({;", key);
+    if (open == std::string::npos || rBlock[open] == ';')
+        return {};
+    const std::size_t close = rBlock.find_first_of(")}", open);
+    std::vector<std::uint8_t> flips;
+    std::string word;
+    for (std::size_t i = open + 1; i <= close && i < rBlock.size(); ++i) {
+        const char c = rBlock[i];
+        if (i < close && std::isspace(static_cast<unsigned char>(c)) == 0) {
+            word += c;
+        } else if (!word.empty()) {
+            flips.push_back(word == "1" || word[0] == 't' || word[0] == 'y' || word == "on" ? 1
+                                                                                            : 0);
+            word.clear();
+        }
+    }
+    if (rBlock[open] == '{')
+        flips.assign(Count, flips.empty() ? 0 : flips.front());
+    return flips;
+}
+
 /// Parse an **ASCII** `cellZones`/`faceZones`/`pointZones` file body (the
 /// comment-and-header-stripped text). `parse_zone_file_binary`, further
 /// down, is the binary counterpart -- it cannot reuse this one, since
@@ -257356,11 +257530,44 @@ std::vector<std::int64_t> foam_zone_label_list(const std::string& rBlock, const 
 std::vector<Zone> parse_zone_file(const std::string& rBody, const char* pLabelKey) {
     std::vector<Zone> zones;
     for (const auto& [name, block] : foam_named_blocks(rBody))
-        zones.push_back({name, foam_zone_label_list(block, pLabelKey)});
+        zones.push_back({name, foam_zone_label_list(block, pLabelKey), {}});
+    if (std::string_view(pLabelKey) == "faceLabels") {
+        std::size_t i = 0;
+        for (const auto& [name, block] : foam_named_blocks(rBody)) {
+            zones[i].mFlip = foam_zone_flip_map(block, zones[i].mIds.size());
+            ++i;
+        }
+    }
     return zones;
 }
 
 // ---- binary parsers ----
+
+/// Just past the `FoamFile` header, whose `meta` block of names has braces of its own
+/// (0 without a header).
+std::size_t foam_body_start(std::string_view Raw) {
+    const std::size_t head = Raw.find("FoamFile");
+    std::size_t p = head == std::string_view::npos ? head : Raw.find('{', head);
+    if (p == std::string_view::npos)
+        return 0;
+    int depth = 0;
+    for (; p < Raw.size(); ++p) {
+        if (Raw[p] == '{')
+            ++depth;
+        else if (Raw[p] == '}' && --depth == 0)
+            return p + 1;
+    }
+    return Raw.size();
+}
+
+/// Whether the next number from @p Pos is the count 0: a binary list with no entries is
+/// written as that count alone, without the brackets the readers look for.
+bool foam_binary_list_is_empty(std::string_view Raw, std::size_t Pos) {
+    const std::size_t digit = Raw.find_first_of("0123456789(", Pos);
+    if (digit == std::string_view::npos || Raw[digit] != '0')
+        return false;
+    return digit + 1 >= Raw.size() || std::isdigit(static_cast<unsigned char>(Raw[digit + 1])) == 0;
+}
 
 // Return (N, offset just after the outer '(').
 std::pair<std::int64_t, std::size_t> data_start(std::string_view rRaw) {
@@ -257390,6 +257597,26 @@ std::pair<std::int64_t, std::size_t> data_start(std::string_view rRaw) {
     return {n, lp + 1};
 }
 
+/// The width of a binary list's numbers. A header with an `arch` entry names it (@p Declared);
+/// the OpenFOAM Foundation's files have none, and then it is the width, @p First or the other of
+/// 4 and 8, that puts the list's closing `)` where one is, with a space or `;` after it.
+int foam_number_width(std::string_view Raw, std::size_t Start, std::int64_t Count,
+                      std::size_t PerEntry, int Declared, int First) {
+    if (Count <= 0 || Raw.substr(0, foam_body_start(Raw)).find("arch") != std::string_view::npos)
+        return Declared;
+    for (const int width : {First, 12 - First}) {
+        const std::size_t entry = PerEntry * static_cast<std::size_t>(width);
+        if (Start > Raw.size() || static_cast<std::uint64_t>(Count) > (Raw.size() - Start) / entry)
+            continue;
+        const std::size_t end = Start + static_cast<std::size_t>(Count) * entry;
+        if (end < Raw.size() && Raw[end] == ')' &&
+            (end + 1 == Raw.size() || Raw[end + 1] == ';' ||
+             std::isspace(static_cast<unsigned char>(Raw[end + 1])) != 0))
+            return width;
+    }
+    return Declared;
+}
+
 /// A binary list of @p Count entries of @p EntryBytes each, starting at
 /// @p Start, must lie inside the file: the count comes from the file's own
 /// text, so a truncated or edited file would otherwise be read past its end.
@@ -257403,6 +257630,7 @@ void foam_check_binary_extent(std::string_view rRaw, std::size_t Start, std::int
 
 std::vector<std::array<double, 3>> read_binary_points(std::string_view rRaw, int scalar_bytes) {
     auto [n, start] = data_start(rRaw);
+    scalar_bytes = foam_number_width(rRaw, start, n, 3, scalar_bytes, 8);
     foam_check_binary_extent(rRaw, start, n, 3 * static_cast<std::size_t>(scalar_bytes), "points");
     std::vector<std::array<double, 3>> pts(static_cast<std::size_t>(n));
     const char* base = rRaw.data() + start;
@@ -257419,7 +257647,10 @@ std::vector<std::array<double, 3>> read_binary_points(std::string_view rRaw, int
 }
 
 std::vector<std::int64_t> read_binary_labels(std::string_view rRaw, int label_bytes) {
+    if (foam_binary_list_is_empty(rRaw, foam_body_start(rRaw)))
+        return {};
     auto [n, start] = data_start(rRaw);
+    label_bytes = foam_number_width(rRaw, start, n, 1, label_bytes, 4);
     foam_check_binary_extent(rRaw, start, n, static_cast<std::size_t>(label_bytes), "label");
     std::vector<std::int64_t> out(static_cast<std::size_t>(n));
     const char* base = rRaw.data() + start;
@@ -257432,8 +257663,78 @@ std::vector<std::int64_t> read_binary_labels(std::string_view rRaw, int label_by
     return out;
 }
 
+/// The two label lists of a `faceCompactList`, the form a binary `faces` file has: where each
+/// face starts in the second list (one more entry than there are faces), then every face's
+/// points back to back.
+FlatFaces read_binary_compact_faces(std::string_view rRaw, int label_bytes) {
+    const std::vector<std::int64_t> starts = read_binary_labels(rRaw, label_bytes);
+    FlatFaces faces;
+    if (starts.empty())
+        return faces;
+    label_bytes = foam_number_width(rRaw, data_start(rRaw).second,
+                                    static_cast<std::int64_t>(starts.size()), 1, label_bytes, 4);
+    const auto width = static_cast<std::size_t>(label_bytes);
+    const std::size_t rest = data_start(rRaw).second + starts.size() * width + 1;
+    if (rest >= rRaw.size())
+        throw ReadError("OpenFOAM: the compact face list has no point list");
+    if (starts.back() != 0) {
+        const std::string_view tail = rRaw.substr(rest);
+        const std::size_t open = tail.find('(');
+        std::int64_t count = 0;
+        const std::size_t digit = tail.find_first_not_of(" \t\r\n");
+        if (open == std::string_view::npos || digit >= open ||
+            std::from_chars(tail.data() + digit, tail.data() + open, count).ec != std::errc{})
+            throw ReadError("OpenFOAM: the compact face list has no point list");
+        foam_check_binary_extent(tail, open + 1, count, width, "face points");
+        faces.mNodes.resize(static_cast<std::size_t>(count));
+        const char* base = tail.data() + open + 1;
+        for (std::size_t i = 0; i < faces.mNodes.size(); ++i)
+            faces.mNodes[i] =
+                label_bytes == 4
+                    ? static_cast<std::int64_t>(read_le<std::int32_t>(base + i * width))
+                    : read_le<std::int64_t>(base + i * width);
+    }
+    faces.mOffsets.reserve(starts.size());
+    for (std::size_t i = 0; i < starts.size(); ++i) {
+        if (i == 0 ? starts[i] != 0 : starts[i] < starts[i - 1])
+            throw ReadError("OpenFOAM: the compact face list's starts do not ascend from 0");
+        if (i > 0)
+            faces.mOffsets.push_back(static_cast<std::size_t>(starts[i]));
+    }
+    if (faces.mOffsets.back() != faces.mNodes.size())
+        throw ReadError("OpenFOAM: the compact face list's starts and points disagree");
+    return faces;
+}
+
+/// Whether every `n(...)` face of a per-face binary list closes where labels of @p Width bytes
+/// put its bracket.
+bool foam_faces_close(std::string_view Raw, std::size_t Pos, std::int64_t NumFaces,
+                      std::size_t Width) {
+    for (std::int64_t i = 0; i < NumFaces; ++i) {
+        const std::size_t digit = Raw.find_first_not_of(" \t\r\n", Pos);
+        std::uint64_t count = 0;
+        if (digit == std::string_view::npos)
+            return false;
+        const auto r = std::from_chars(Raw.data() + digit, Raw.data() + Raw.size(), count);
+        const auto open = static_cast<std::size_t>(r.ptr - Raw.data());
+        if (r.ec != std::errc{} || open >= Raw.size() || Raw[open] != '(' ||
+            count > (Raw.size() - open) / Width)
+            return false;
+        Pos = open + 1 + static_cast<std::size_t>(count) * Width;
+        if (Pos >= Raw.size() || Raw[Pos] != ')')
+            return false;
+        ++Pos;
+    }
+    return true;
+}
+
 FlatFaces read_binary_faces(std::string_view rRaw, int label_bytes) {
+    if (foam_header_class(rRaw) == "faceCompactList")
+        return read_binary_compact_faces(rRaw, label_bytes);
     auto [nfaces, pos] = data_start(rRaw);
+    if (label_bytes == 8 && !foam_faces_close(rRaw, pos, nfaces, 8) &&
+        foam_faces_close(rRaw, pos, nfaces, 4))
+        label_bytes = 4;
     foam_check_binary_extent(rRaw, pos, nfaces, 1, "faces");
     FlatFaces faces;
     faces.Reserve(static_cast<std::size_t>(nfaces), 4);
@@ -257492,9 +257793,17 @@ std::vector<Zone> parse_zone_file_binary(std::string_view rRaw, const char* pLab
         const std::size_t key_pos = rRaw.find(pLabelKey, brace + 1);
         if (key_pos == std::string_view::npos)
             throw ReadError("OpenFOAM: zone '" + name + "' has no '" + pLabelKey + "'");
-        const std::size_t lparen = rRaw.find('(', key_pos);
+        const std::size_t lparen = rRaw.find_first_of("(;", key_pos);
         if (lparen == std::string_view::npos)
             throw ReadError("OpenFOAM: zone '" + name + "' has no '(' after '" + pLabelKey + "'");
+        if (rRaw[lparen] == ';') {  // `List<label> 0;`: no member, so no brackets
+            const std::size_t end = rRaw.find('}', lparen);
+            if (end == std::string_view::npos)
+                throw ReadError("OpenFOAM: zone '" + name + "' has no closing '}'");
+            zones.push_back({name, {}, {}});
+            p = end + 1;
+            continue;
+        }
 
         std::int64_t count = 0;
         bool found = false;
@@ -257509,6 +257818,7 @@ std::vector<Zone> parse_zone_file_binary(std::string_view rRaw, const char* pLab
         if (!found)
             throw ReadError("OpenFOAM: zone '" + name + "' has no count before '('");
 
+        LabelBytes = foam_number_width(rRaw, lparen + 1, count, 1, LabelBytes, 4);
         foam_check_binary_extent(rRaw, lparen + 1, count, static_cast<std::size_t>(LabelBytes),
                                  "zone");
         std::vector<std::int64_t> ids(static_cast<std::size_t>(count));
@@ -257520,7 +257830,7 @@ std::vector<Zone> parse_zone_file_binary(std::string_view rRaw, const char* pLab
                 LabelBytes == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + off))
                                 : read_le<std::int64_t>(base + off);
         }
-        zones.push_back({name, std::move(ids)});
+        zones.push_back({name, std::move(ids), {}});
 
         // Resume the text scan only *after* the raw blob -- everything from
         // here to this zone's own closing '}' (its `);` terminator, the
@@ -257530,12 +257840,37 @@ std::vector<Zone> parse_zone_file_binary(std::string_view rRaw, const char* pLab
         const std::size_t zone_close = rRaw.find('}', blob_end);
         if (zone_close == std::string_view::npos)
             throw ReadError("OpenFOAM: zone '" + name + "' has no closing '}'");
+        // `flipMap List<bool> N (N bytes of 0 or 1);`
+        const std::string_view after = rRaw.substr(blob_end, zone_close - blob_end);
+        const std::size_t flip_key = after.find("flipMap");
+        const std::size_t flips =
+            flip_key == std::string_view::npos ? flip_key : after.find('(', flip_key);
+        if (count > 0 && flips != std::string_view::npos &&
+            after.size() - flips - 1 >= static_cast<std::size_t>(count)) {
+            std::vector<std::uint8_t>& r_flip = zones.back().mFlip;
+            r_flip.resize(static_cast<std::size_t>(count));
+            for (std::size_t i = 0; i < r_flip.size(); ++i)
+                r_flip[i] = after[flips + 1 + i] == 0 ? 0 : 1;
+        }
         p = zone_close + 1;
     }
     return zones;
 }
 
 // ---- dispatch readers ----
+
+/// Whether a binary `cellSet`/`faceSet`/`pointSet` holds text: OpenFOAM writes a hash table's
+/// keys as text whatever the file's format, while meshio++ before v24 wrote raw labels.
+bool foam_is_text_set(std::string_view Raw) {
+    const std::string cls = foam_header_class(Raw);
+    if (cls != "cellSet" && cls != "faceSet" && cls != "pointSet")
+        return false;
+    const std::size_t open = Raw.find_first_of("({", foam_body_start(Raw));
+    if (open == std::string_view::npos)
+        return true;
+    const std::size_t end = Raw.find_first_not_of("0123456789 \t\r\n", open + 1);
+    return end != std::string_view::npos && (Raw[end] == ')' || Raw[end] == '}');
+}
 
 std::vector<std::array<double, 3>> read_points(const fs::path& rPath) {
     const FoamText source = read_whole(rPath.string());
@@ -257559,7 +257894,7 @@ std::vector<std::int64_t> read_int_list(const fs::path& rPath) {
     const FoamText source = read_whole(rPath.string());
     const std::string_view raw = source.View();
     const FoamFormat fmt = detect_format(raw);
-    if (fmt.mBinary)
+    if (fmt.mBinary && !foam_is_text_set(raw))
         return read_binary_labels(raw, fmt.mLabelBytes);
     return parse_int_list_ascii(strip_comments_and_header(raw));
 }
@@ -257577,8 +257912,8 @@ using face_cells::P3;
 /// `reconstruct_decomposed`.
 
 /// Refuse a polyMesh whose lists disagree, before anything indexes one list
-/// with another's values: a face naming a point that is not there, an owner or
-/// neighbour list longer than the faces, a negative owner, a cell id the lists
+/// with another's values: a face naming a point that is not there, an owner list of another
+/// length than the faces, a neighbour list longer than them, a negative owner, a cell id the lists
 /// cannot account for, a patch reaching past the last face. A short points
 /// list (one line skipped for having fewer than three numbers, or a list the
 /// parser read nothing from) used to leave the cell reconstruction reading past
@@ -257592,7 +257927,7 @@ void foam_check_polymesh(const RawPolyMesh& rRaw) {
                 throw ReadError(detail::format_compat(
                     "OpenFOAM: face {} names point {}, but the mesh has {} points", f, id,
                     n_points));
-    if (rRaw.mOwner.size() > n_faces)
+    if (rRaw.mOwner.size() != n_faces)
         throw ReadError(detail::format_compat("OpenFOAM: owner lists {} faces, but the mesh has {}",
                                               rRaw.mOwner.size(), n_faces));
     if (rRaw.mNeighbour.size() > n_faces)
@@ -257643,6 +257978,42 @@ struct ProcMesh {
     std::vector<std::int64_t> mFaceAddr;      ///< local face -> signed (global face id + 1)
     std::vector<std::int64_t> mBoundaryAddr;  ///< local patch -> global patch id, -1 if none
 };
+
+/// Refuse addressing that does not fit its processor's mesh, before the reconstruction indexes one
+/// with the other: one entry per point and face, one for every cell the faces name, no negative
+/// point or cell id and no zero face id (they are signed and start at 1).
+void foam_check_addressing(const ProcMesh& rProc, std::size_t Proc) {
+    const auto refuse = [&](const char* pWhat) {
+        throw ReadError(detail::format_compat(
+            "OpenFOAM: processor{}: {}ProcAddressing does not fit its mesh", Proc, pWhat));
+    };
+    const auto negative = [](std::int64_t Id) { return Id < 0; };
+    if (rProc.mPointAddr.size() != rProc.mRaw.mPoints.size() ||
+        std::any_of(rProc.mPointAddr.begin(), rProc.mPointAddr.end(), negative))
+        refuse("point");
+    std::int64_t last_cell = -1;
+    for (const std::int64_t id : rProc.mRaw.mOwner)
+        last_cell = std::max(last_cell, id);
+    for (const std::int64_t id : rProc.mRaw.mNeighbour)
+        last_cell = std::max(last_cell, id);
+    if (last_cell >= static_cast<std::int64_t>(rProc.mCellAddr.size()) ||
+        std::any_of(rProc.mCellAddr.begin(), rProc.mCellAddr.end(), negative))
+        refuse("cell");
+    if (rProc.mFaceAddr.size() != rProc.mRaw.mFaces.NumFaces() ||
+        std::any_of(rProc.mFaceAddr.begin(), rProc.mFaceAddr.end(), [](std::int64_t Id) {
+            return Id == 0 || Id == std::numeric_limits<std::int64_t>::min();
+        }))
+        refuse("face");
+}
+
+/// Refuse a global id far beyond what the processors hold together, which only damage explains and
+/// which would size the global arrays. Not the exact count: a case may lack some processors.
+void foam_check_global_id(const char* pWhat, std::int64_t Last, std::size_t Held) {
+    if (Last / 1000 > static_cast<std::int64_t>(Held) + 1000)
+        throw ReadError(detail::format_compat(
+            "OpenFOAM: a processor names global {} {}, but they hold {} between them", pWhat, Last,
+            Held));
+}
 
 /// The processor-local face (and its orientation) claiming a given global
 /// face id -- one entry for a face interior to one processor or an original
@@ -257734,6 +258105,33 @@ bool foam_read_uint(std::string_view rBuf, std::size_t& rPos, std::size_t& rVal)
     return true;
 }
 
+/// `len(bytes)` blocks from @p Pos to the end of the text, only comments between them; false
+/// when the text is anything else.
+bool foam_scan_collated_blocks(std::string_view rBuf, std::size_t Pos,
+                               std::vector<std::string_view>& rOut) {
+    std::vector<std::string_view> out;
+    for (;;) {
+        foam_skip_ws_comments(rBuf, Pos);
+        if (Pos >= rBuf.size())
+            break;
+        std::size_t len = 0;
+        if (!foam_read_uint(rBuf, Pos, len))
+            return false;
+        foam_skip_ws_comments(rBuf, Pos);
+        if (Pos >= rBuf.size() || rBuf[Pos] != '(')
+            return false;
+        ++Pos;
+        if (len >= rBuf.size() - Pos || rBuf[Pos + len] != ')')
+            return false;
+        out.push_back(rBuf.substr(Pos, len));
+        Pos += len + 1;
+    }
+    if (out.empty())
+        return false;
+    rOut = std::move(out);
+    return true;
+}
+
 void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot, const fs::path& rRelPath,
                          std::size_t NProcs) {
     const FoamText text = read_whole(rSrc.string());
@@ -257746,6 +258144,24 @@ void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot, const f
         view.substr(ff, rb - ff).find("decomposedBlockData") == std::string_view::npos)
         return;
     const std::vector<std::string_view> blocks = foam_parse_collated_blocks(view, NProcs);
+    // Only the first block has a header: the others are the bare list or dictionary, in the
+    // format and of the class the file's own header names under `data.`.
+    const std::string_view header = view.substr(ff, foam_body_start(view) - ff);
+    const auto entry = [&](std::string_view Key) {
+        const std::size_t at = header.find(Key);
+        if (at == std::string_view::npos)
+            return std::string();
+        const std::string_view line = header.substr(at, header.find('\n', at) - at);
+        return std::string(foam_trim(line.substr(Key.size(), line.rfind(';') - Key.size())));
+    };
+    const std::string format = entry("data.format");
+    const std::string arch = entry("arch");
+    const std::string cls = entry("data.class");
+    std::string block_header = "FoamFile\n{\n    format " + (format.empty() ? "ascii" : format) +
+                               ";\n    class " + cls + ";\n";
+    if (!arch.empty())
+        block_header += "    arch " + arch + ";\n";
+    block_header += "}\n";
     for (std::size_t k = 0; k < blocks.size(); ++k) {
         const fs::path dst = rDstRoot / ("processor" + std::to_string(k)) / rRelPath;
         std::error_code ec;
@@ -257753,6 +258169,8 @@ void foam_uncollate_file(const fs::path& rSrc, const fs::path& rDstRoot, const f
         auto os = detail::make_classic_ofstream(dst.string(), std::ios::binary);
         if (!os)
             throw ReadError("OpenFOAM: could not stage collated block to " + dst.string());
+        if (blocks[k].substr(0, 4096).find("FoamFile") == std::string_view::npos)
+            os << block_header;
         os.write(blocks[k].data(), static_cast<std::streamsize>(blocks[k].size()));
     }
 }
@@ -257779,15 +258197,22 @@ std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
             }
         }
     }
+    // OpenFOAM writes the blocks one after the other to the end of the file.
+    std::vector<std::string_view> blocks;
+    if (foam_scan_collated_blocks(rBuf, pos, blocks)) {
+        if (ExpectedN > 0 && blocks.size() != ExpectedN)
+            throw ReadError("OpenFOAM: decomposedBlockData holds " + std::to_string(blocks.size()) +
+                            " block(s), expected " + std::to_string(ExpectedN));
+        return blocks;
+    }
+    // Otherwise a list of blocks, `N ( len(...) len(...) )`.
     std::size_t declared = 0;
-    const bool has_count = foam_read_uint(rBuf, pos, declared);
+    foam_read_uint(rBuf, pos, declared);  // optional; the blocks are counted as they come
     foam_skip_ws_comments(rBuf, pos);
     if (pos >= rBuf.size() || rBuf[pos] != '(')
         throw ReadError("OpenFOAM: decomposedBlockData missing opening '('");
     ++pos;
     std::vector<std::string_view> out;
-    if (has_count)
-        out.reserve(declared);
     for (;;) {
         foam_skip_ws_comments(rBuf, pos);
         if (pos >= rBuf.size())
@@ -257847,6 +258272,9 @@ CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
         const std::string name = foam_strip_gz(entry.path().filename().string());
         foam_uncollate_file(entry.path(), mRoot, fs::path("constant") / "polyMesh" / name, NProcs);
     }
+    for (const std::string& name : foam_field_files(poly / "sets"))
+        foam_uncollate_file(poly / "sets" / name, mRoot,
+                            fs::path("constant") / "polyMesh" / "sets" / name, NProcs);
     for (const auto& tentry : fs::directory_iterator(rCollatedDir, ec)) {
         if (!tentry.is_directory(ec))
             continue;
@@ -257895,6 +258323,7 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
                                    const std::vector<std::size_t>& rProcIds) {
     std::vector<ProcMesh> procs(rProcIds.size());
     std::int64_t max_point = -1, max_cell = -1, max_face = -1;
+    std::size_t held_points = 0, held_cells = 0, held_faces = 0;
     for (std::size_t k = 0; k < rProcIds.size(); ++k) {
         const fs::path poly =
             rCaseRoot / ("processor" + std::to_string(rProcIds[k])) / "constant" / "polyMesh";
@@ -257905,6 +258334,10 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
         pm.mFaceAddr = read_int_list(poly / "faceProcAddressing");
         if (foam_file_exists(poly / "boundaryProcAddressing"))
             pm.mBoundaryAddr = read_int_list(poly / "boundaryProcAddressing");
+        foam_check_addressing(pm, rProcIds[k]);
+        held_points += pm.mPointAddr.size();
+        held_cells += pm.mCellAddr.size();
+        held_faces += pm.mFaceAddr.size();
         for (std::int64_t v : pm.mPointAddr)
             max_point = std::max(max_point, v);
         for (std::int64_t v : pm.mCellAddr)
@@ -257912,6 +258345,9 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
         for (std::int64_t v : pm.mFaceAddr)
             max_face = std::max(max_face, std::abs(v) - 1);
     }
+    foam_check_global_id("point", max_point, held_points);
+    foam_check_global_id("cell", max_cell, held_cells);
+    foam_check_global_id("face", max_face, held_faces);
     const std::size_t n_points = static_cast<std::size_t>(max_point + 1);
     const std::size_t n_faces = static_cast<std::size_t>(max_face + 1);
 
@@ -257927,10 +258363,9 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
         const auto& fa = procs[k].mFaceAddr;
         for (std::size_t i = 0; i < fa.size(); ++i) {
             const std::size_t g = static_cast<std::size_t>(std::abs(fa[i]) - 1);
-            const std::uint8_t slot = n_claims[g]++;
-            if (slot < 2)
-                claims[g][slot] = {static_cast<std::int64_t>(k), static_cast<std::int64_t>(i),
-                                   fa[i] < 0};
+            if (n_claims[g] < 2)  // a face has two sides
+                claims[g][n_claims[g]++] = {static_cast<std::int64_t>(k),
+                                            static_cast<std::int64_t>(i), fa[i] < 0};
         }
     }
 
@@ -258053,16 +258488,26 @@ RawPolyMesh reconstruct_decomposed(const fs::path& rCaseRoot,
 }
 
 /// One `cellZones`/`faceZones`/`pointZones` file; empty when the file is absent.
-std::vector<Zone> foam_read_zone_file(const fs::path& rPath, const char* pKey) {
-    if (!foam_file_exists(rPath))
-        return {};
-    const FoamText source = read_whole(rPath.string());
-    const FoamFormat fmt = detect_format(source.View());
-    // strip_comments_and_header's comment-removal pass scans the whole body and is unsafe over
-    // raw id bytes -- see parse_zone_file_binary's own doc comment.
-    if (fmt.mBinary)
-        return parse_zone_file_binary(source.View(), pKey, fmt.mLabelBytes);
-    return parse_zone_file(strip_comments_and_header(source.View()), pKey);
+/// The zones of @p pFile (`cellZones`, `faceZones` or `pointZones`) of one polyMesh directory,
+/// then the topoSets of the same kind (`sets/<name>`) as zones named `set:<name>`.
+std::vector<Zone> foam_read_zones(const fs::path& rPoly, const char* pFile, const char* pKey) {
+    std::vector<Zone> zones;
+    if (foam_file_exists(rPoly / pFile)) {
+        const FoamText source = read_whole((rPoly / pFile).string());
+        const FoamFormat fmt = detect_format(source.View());
+        // strip_comments_and_header's comment-removal pass scans the whole body and is unsafe
+        // over raw id bytes -- see parse_zone_file_binary's own doc comment.
+        zones = fmt.mBinary ? parse_zone_file_binary(source.View(), pKey, fmt.mLabelBytes)
+                            : parse_zone_file(strip_comments_and_header(source.View()), pKey);
+    }
+    const std::string file = pFile;
+    const std::string cls = file == "cellZones"    ? "cellSet"
+                            : file == "pointZones" ? "pointSet"
+                                                   : "faceSet";
+    for (const std::string& name : foam_field_files(rPoly / "sets"))
+        if (foam_header_class(read_whole((rPoly / "sets" / name).string()).View()) == cls)
+            zones.push_back({"set:" + name, read_int_list(rPoly / "sets" / name), {}});
+    return zones;
 }
 
 /// A decomposed case's zones of one kind, back in the global numbering: each processor's
@@ -258077,39 +258522,47 @@ std::vector<Zone> foam_read_decomposed_zones(const fs::path& rCaseRoot,
                                              const char* pAddressing,
                                              const std::vector<std::int64_t>* pFaceOfGlobal) {
     std::vector<std::string> order;
-    std::map<std::string, std::set<std::int64_t>> merged;
+    std::map<std::string, std::map<std::int64_t, bool>> merged;  // id -> flipped
     for (const std::size_t proc : rProcIds) {
         const fs::path poly =
             rCaseRoot / ("processor" + std::to_string(proc)) / "constant" / "polyMesh";
-        const std::vector<Zone> zones = foam_read_zone_file(poly / pFile, pKey);
+        const std::vector<Zone> zones = foam_read_zones(poly, pFile, pKey);
         if (zones.empty())
             continue;
         const std::vector<std::int64_t> addr = read_int_list(poly / pAddressing);
         for (const Zone& z : zones) {
             if (!merged.count(z.mName))
                 order.push_back(z.mName);
-            std::set<std::int64_t>& out = merged[z.mName];
-            for (const std::int64_t local : z.mIds) {
+            std::map<std::int64_t, bool>& out = merged[z.mName];
+            for (std::size_t k = 0; k < z.mIds.size(); ++k) {
+                const std::int64_t local = z.mIds[k];
+                bool flipped = k < z.mFlip.size() && z.mFlip[k] != 0;
                 if (local < 0 || static_cast<std::size_t>(local) >= addr.size())
                     continue;
                 std::int64_t id = addr[static_cast<std::size_t>(local)];
                 if (pFaceOfGlobal) {
                     const std::int64_t g = std::abs(id) - 1;
+                    flipped = flipped != (id < 0);  // this processor holds the face turned
                     if (g < 0 || static_cast<std::size_t>(g) >= pFaceOfGlobal->size())
                         continue;
                     id = (*pFaceOfGlobal)[static_cast<std::size_t>(g)];
                     if (id < 0)
                         continue;
                 }
-                out.insert(id);
+                out.emplace(id, flipped);
             }
         }
     }
     std::vector<Zone> result;
     result.reserve(order.size());
-    for (const std::string& name : order)
-        result.push_back(
-            {name, std::vector<std::int64_t>(merged[name].begin(), merged[name].end())});
+    for (const std::string& name : order) {
+        Zone zone{name, {}, {}};
+        for (const auto& [id, flipped] : merged[name]) {
+            zone.mIds.push_back(id);
+            zone.mFlip.push_back(flipped ? 1 : 0);
+        }
+        result.push_back(std::move(zone));
+    }
     return result;
 }
 
@@ -258119,17 +258572,22 @@ std::vector<Zone> foam_read_decomposed_zones(const fs::path& rCaseRoot,
 /// points (`pointScalarField`/`pointVectorField`) rather than cells.
 
 FoamFieldClass foam_field_class(const std::string& rClass) {
-    if (rClass == "volScalarField")
+    // `volScalarField::Internal` holds the cell values alone, under `value`.
+    constexpr std::string_view k_internal = "::Internal";
+    std::string cls = rClass;
+    if (cls.ends_with(k_internal))
+        cls.resize(cls.size() - k_internal.size());
+    if (cls == "volScalarField")
         return {1, false, true};
-    if (rClass == "volVectorField")
+    if (cls == "volVectorField")
         return {3, false, true};
-    if (rClass == "volSymmTensorField")
+    if (cls == "volSymmTensorField")
         return {6, false, true};
-    if (rClass == "volTensorField")
+    if (cls == "volTensorField")
         return {9, false, true};
-    if (rClass == "pointScalarField")
+    if (cls == "pointScalarField")
         return {1, true, true};
-    if (rClass == "pointVectorField")
+    if (cls == "pointVectorField")
         return {3, true, true};
     return {0, false, false};  // e.g. surfaceScalarField: no cell/point home
 }
@@ -258164,6 +258622,19 @@ std::vector<double> foam_scan_uniform_value(std::string_view rText, int componen
 /// buffer rather than a text view.
 FoamField foam_scan_nonuniform_list(std::string_view rText, int components) {
     FoamField out;
+    // `nonuniform List<T> 8((..) ..)` or `8{..}`: up to ten entries share the count's line.
+    std::size_t list_at = std::string_view("nonuniform").size();
+    if (const std::size_t gt = rText.find('>'); gt < rText.find_first_of("\n(;"))
+        list_at = gt + 1;
+    if (const auto list = foam_short_list(rText.substr(list_at))) {
+        out.mUniform = list->mUniform;
+        out.mCount = list->mCount;
+        out.mFlat = foam_list_numbers(list->mInside);
+        const std::size_t entries = list->mUniform ? 1 : static_cast<std::size_t>(list->mCount);
+        if (out.mFlat.size() != entries * static_cast<std::size_t>(components))
+            throw ReadError("OpenFOAM: a field's list does not hold the values its count names");
+        return out;
+    }
     detail::TextCursor lines(rText);
     bool have_n = false;
     std::int64_t n = 0;
@@ -258219,11 +258690,16 @@ FoamField foam_scan_nonuniform_list(std::string_view rText, int components) {
 FoamField foam_read_internal_field(const fs::path& rPath, int components) {
     const FoamText source = read_whole(rPath.string());
     const std::string_view raw = source.View();
-    const FoamFormat fmt = detect_format(raw);
-    const std::size_t kp = raw.find("internalField");
+    FoamFormat fmt = detect_format(raw);
+    std::string_view key = "internalField";
+    std::size_t kp = raw.find(key);
+    if (kp == std::string::npos) {  // an `::Internal` field
+        key = "\nvalue";
+        kp = raw.find(key, foam_body_start(raw));
+    }
     if (kp == std::string::npos)
         throw ReadError("OpenFOAM: field file has no internalField: " + rPath.string());
-    std::size_t p = kp + std::strlen("internalField");
+    std::size_t p = kp + key.size();
     while (p < raw.size() && std::isspace(static_cast<unsigned char>(raw[p])))
         ++p;
     if (raw.compare(p, 7, "uniform") == 0) {
@@ -258238,7 +258714,12 @@ FoamField foam_read_internal_field(const fs::path& rPath, int components) {
     if (!fmt.mBinary)
         return foam_scan_nonuniform_list(raw.substr(p), components);
 
+    if (const std::size_t gt = raw.find('>', p);
+        gt != std::string_view::npos && foam_binary_list_is_empty(raw, gt))
+        return {};
     auto [n, start] = data_start(raw);
+    fmt.mScalarBytes =
+        foam_number_width(raw, start, n, static_cast<std::size_t>(components), fmt.mScalarBytes, 8);
     foam_check_binary_extent(
         raw, start, n,
         static_cast<std::size_t>(components) * static_cast<std::size_t>(fmt.mScalarBytes), "field");
@@ -258538,6 +259019,8 @@ private:
             }
             return;
         }
+        if (count == 0 && mPos < mRaw.size() && mRaw[mPos] != '(')
+            return;  // a binary list without entries has no brackets
         if (mPos >= mRaw.size() || mRaw[mPos] != '(') {
             mFailed = true;
             return;
@@ -258557,6 +259040,11 @@ private:
             mFailed = true;
             return;
         }
+        if (comps < 0)
+            mFormat.mLabelBytes = foam_number_width(mRaw, mPos, count, 1, mFormat.mLabelBytes, 4);
+        else
+            mFormat.mScalarBytes = foam_number_width(
+                mRaw, mPos, count, static_cast<std::size_t>(comps), mFormat.mScalarBytes, 8);
         const std::size_t entry = comps < 0 ? static_cast<std::size_t>(mFormat.mLabelBytes)
                                             : static_cast<std::size_t>(comps) *
                                                   static_cast<std::size_t>(mFormat.mScalarBytes);
@@ -259328,19 +259816,30 @@ bool foam_is_set_region(const std::string& rName) {
 
 /// One zone as it will be written: a name plus its member ids, already
 /// converted to the OpenFOAM numbering (compact cell id / point id / written
-/// face id -- see the three `foam_collect_*_zones` callers).
-using FoamZoneOut = std::pair<std::string, std::vector<std::int64_t>>;
+/// face id -- see the three `foam_collect_*_zones` callers), and for faces which
+/// of them the zone sees from the neighbour cell (`flipMap`).
+struct FoamZoneOut {
+    std::string mName;
+    std::vector<std::int64_t> mIds;
+    std::vector<std::uint8_t> mFlip = {};
+};
 
-void foam_write_zone_file(const fs::path& rPath, const char* pClass, const char* pObject,
-                          const char* pZoneType, const char* pLabelKey,
-                          const std::vector<FoamZoneOut>& rZones,
+void foam_write_zone_file(const fs::path& rPath, const char* pObject, const char* pZoneType,
+                          const char* pLabelKey, const std::vector<FoamZoneOut>& rZones,
                           const OpenFoamWriteOptions& rOpts) {
     auto f = foam_open(rPath, rOpts.mCompress);
-    foam_write_header(f, pClass, pObject, rOpts);
+    // The class OpenFOAM's own zone lists carry; it refuses to read another.
+    foam_write_header(f, "regIOobject", pObject, rOpts);
+    const bool faces = std::string_view(pZoneType) == "faceZone";
     f << rZones.size() << "\n(\n";
-    for (const auto& [name, ids] : rZones) {
+    for (const auto& [name, ids, flip] : rZones) {
         f << name << "\n{\n";
         f << "    type " << pZoneType << ";\n";
+        if (rOpts.mBinary && ids.empty()) {  // no entries, so no brackets
+            f << "    " << pLabelKey << " List<label> 0;\n"
+              << (faces ? "    flipMap List<bool> 0;\n}\n" : "}\n");
+            continue;
+        }
         f << "    " << pLabelKey << " List<label>\n    " << ids.size() << "\n    (";
         if (rOpts.mBinary) {
             for (std::int64_t id : ids)
@@ -259351,6 +259850,17 @@ void foam_write_zone_file(const fs::path& rPath, const char* pClass, const char*
             for (std::int64_t id : ids)
                 f << "    " << id << "\n";
             f << "    );\n";
+        }
+        if (faces) {  // required: a faceZone without it is an error
+            f << "    flipMap List<bool>\n    " << ids.size() << "\n    (";
+            for (std::size_t i = 0; i < ids.size(); ++i) {
+                const bool flipped = i < flip.size() && flip[i] != 0;
+                if (rOpts.mBinary)
+                    f.put(flipped ? '\1' : '\0');
+                else
+                    f << (i % 40 == 0 ? "\n    " : " ") << (flipped ? '1' : '0');
+            }
+            f << (rOpts.mBinary ? ");\n" : "\n    );\n");
         }
         f << "}\n";
     }
@@ -259382,7 +259892,7 @@ std::vector<FoamZoneOut> foam_collect_cell_zones(
         if (n_dropped > 0)
             log::warn("OpenFOAM: cellZone '{}' drops {} entr{} outside the volume mesh", r.mName,
                       n_dropped, n_dropped == 1 ? "y" : "ies");
-        zones.emplace_back(Sets ? r.mName.substr(4) : r.mName, std::move(ids));
+        zones.push_back({Sets ? r.mName.substr(4) : r.mName, std::move(ids)});
     }
     return zones;
 }
@@ -259405,8 +259915,8 @@ std::vector<FoamZoneOut> foam_collect_point_zones(const Mesh& rMesh, bool Sets =
 /// `Region`s of kind `Side` -> `faceZones` entries. A `(global cell, local
 /// facet)` pair becomes a written face id via `rG2C` (global -> compact cell),
 /// `GlobalFaces::CellFaces` (compact cell + local facet -> signed GlobalFaces
-/// face id) and `rOldToNew` (`FoamFaceOrder::mNewToOld` inverted). `flipMap` is
-/// never written -- see `foam_zone_label_list`'s doc comment on the read side.
+/// face id) and `rOldToNew` (`FoamFaceOrder::mNewToOld` inverted). A face named from
+/// its neighbour cell is flipped: the zone's normal leaves the cell the region names.
 std::vector<FoamZoneOut> foam_collect_face_zones(
     const Mesh& rMesh, const detail::GlobalFaces& rFaces,
     const std::unordered_map<std::int64_t, std::int64_t>& rG2C,
@@ -259417,6 +259927,7 @@ std::vector<FoamZoneOut> foam_collect_face_zones(
         if (r.mKind != RegionKind::Side || foam_is_set_region(r.mName) != Sets)
             continue;
         std::vector<std::int64_t> ids;
+        std::vector<std::uint8_t> flip;
         const std::int64_t* e = r.Entries();
         std::size_t n_dropped = 0;
         for (std::size_t k = 0; k < r.NumEntries(); ++k) {
@@ -259435,11 +259946,12 @@ std::vector<FoamZoneOut> foam_collect_face_zones(
             const std::int64_t signed_face = rFaces.CellFaces(compact)[facet];
             const std::size_t old_face = static_cast<std::size_t>(std::abs(signed_face) - 1);
             ids.push_back(rOldToNew[old_face]);
+            flip.push_back(rFaces.mOwner[old_face] != it->second);
         }
         if (n_dropped > 0)
             log::warn("OpenFOAM: faceZone '{}' drops {} entr{} outside the volume mesh", r.mName,
                       n_dropped, n_dropped == 1 ? "y" : "ies");
-        zones.emplace_back(Sets ? r.mName.substr(4) : r.mName, std::move(ids));
+        zones.push_back({Sets ? r.mName.substr(4) : r.mName, std::move(ids), std::move(flip)});
     }
     return zones;
 }
@@ -259481,7 +259993,8 @@ const char* foam_field_class_name(std::size_t Components, bool IsPoint, const ch
 }
 
 /// Patch types whose field patches are fixed by OpenFOAM (`empty`, `wedge`, `symmetry`,
-/// `symmetryPlane`): a `calculated` entry with values there is refused, so they get none.
+/// `symmetryPlane`): a `calculated` entry there is refused, so the field names the patch's own
+/// type.
 bool foam_is_constraint_patch(const std::string& rType) {
     return rType == "empty" || rType == "wedge" || rType == "symmetry" || rType == "symmetryPlane";
 }
@@ -259590,7 +260103,12 @@ void foam_write_value_list(std::ostream& rOs, const FoamFieldOut& rField,
                            const std::vector<double>& rValues, const OpenFoamWriteOptions& rOpts,
                            const char* pClose) {
     const std::size_t entries = rValues.size() / rField.mComponents;
-    rOs << "nonuniform List<" << rField.mListType << ">\n" << entries << "\n(";
+    rOs << "nonuniform List<" << rField.mListType << ">\n" << entries << "\n";
+    if (rOpts.mBinary && entries == 0) {  // a binary list without entries has no brackets
+        rOs << pClose;
+        return;
+    }
+    rOs << "(";
     if (rOpts.mBinary) {
         for (const double v : rValues)
             foam_write_binary_scalar(rOs, v, rOpts.mScalarBits);
@@ -259637,9 +260155,16 @@ void foam_emit_fields(const fs::path& rDir, const std::string& rLocation,
         // catch-all patch value keeps the case loadable for every other patch, and a solver
         // replaces these with its real conditions.
         f << "\nboundaryField\n{\n";
+        for (const FoamPatchOut& patch : rPatches)
+            if (foam_is_constraint_patch(patch.mType) ||
+                (field.mIsPoint && patch.mType == "processor"))
+                f << "    " << patch.mName << "\n    {\n        type            " << patch.mType
+                  << ";\n    }\n";
         for (const FoamFieldOut::PatchValues& pv : field.mPatches) {
-            f << "    " << rPatches[pv.mPatch].mName
-              << "\n    {\n        type            calculated;\n        value           ";
+            const FoamPatchOut& patch = rPatches[pv.mPatch];
+            f << "    " << patch.mName << "\n    {\n        type            "
+              << (patch.mType == "processor" ? "processor" : "calculated")
+              << ";\n        value           ";
             foam_write_value_list(f, field, pv.mValues, rOpts, "\n        ;\n");
             f << "    }\n";
         }
@@ -259713,14 +260238,18 @@ struct FoamLocalFace {
 /// ids), which a decomposed write splits per processor.
 struct FoamZonesOut {
     std::vector<FoamZoneOut> mCell, mPoint, mFace;
+    std::vector<FoamZoneOut> mCellSets, mPointSets, mFaceSets;
 };
 
 void foam_emit_label_list(const fs::path& rFile, const char* pObject,
                           const std::vector<std::int64_t>& rValues,
-                          const OpenFoamWriteOptions& rOpts, const char* pClass = "labelList") {
+                          const OpenFoamWriteOptions& rOpts, const char* pClass = "labelList",
+                          bool AsText = false) {
     auto f = foam_open(rFile, rOpts.mCompress);
     foam_write_header(f, pClass, pObject, rOpts);
-    if (rOpts.mBinary) {
+    if (rOpts.mBinary && !AsText && rValues.empty()) {
+        f << "0\n";  // a binary list without entries has no brackets
+    } else if (rOpts.mBinary && !AsText) {
         f << rValues.size() << "\n(";
         for (const std::int64_t v : rValues)
             foam_write_binary_label(f, v, rOpts.mLabelBits);
@@ -259730,6 +260259,18 @@ void foam_emit_label_list(const fs::path& rFile, const char* pObject,
         for (const std::int64_t v : rValues)
             f << v << "\n";
         f << ")\n";
+    }
+}
+
+/// topoSets of one class, each its own file under `polyMesh/sets/`. A set is a hash table, whose
+/// entries are text in a binary file too.
+void foam_write_sets(const fs::path& rPoly, const std::vector<FoamZoneOut>& rSets,
+                     const char* pClass, const OpenFoamWriteOptions& rOpts) {
+    for (const FoamZoneOut& set : rSets) {
+        std::error_code ec;
+        fs::create_directories(rPoly / "sets", ec);
+        foam_emit_label_list(rPoly / "sets" / set.mName, set.mName.c_str(), set.mIds, rOpts, pClass,
+                             true);
     }
 }
 
@@ -259949,31 +260490,35 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
             auto localize = [&](const std::vector<FoamZoneOut>& rGlobal,
                                 const std::vector<std::int64_t>& rMap) {
                 std::vector<FoamZoneOut> local;
-                for (const auto& [name, ids] : rGlobal) {
+                for (const auto& [name, ids, flip] : rGlobal) {
                     FoamZoneOut z{name, {}};
-                    for (const std::int64_t g : ids) {
-                        const std::int64_t l = rMap[static_cast<std::size_t>(g)];
-                        if (l >= 0)
-                            z.second.push_back(l);
+                    for (std::size_t i = 0; i < ids.size(); ++i) {
+                        const std::int64_t l = rMap[static_cast<std::size_t>(ids[i])];
+                        if (l < 0)
+                            continue;
+                        z.mIds.push_back(l);
+                        if (i < flip.size())  // a face turned on this processor turns back
+                            z.mFlip.push_back((flip[i] != 0) !=
+                                              all[static_cast<std::size_t>(l)].mFlipped);
                     }
                     local.push_back(std::move(z));
                 }
                 return local;
             };
             auto emit = [&](const char* pFile, const std::vector<FoamZoneOut>& rLocal,
-                            const char* pClass, const char* pType, const char* pKey) {
+                            const char* pType, const char* pKey) {
                 if (rLocal.empty()) {
                     foam_remove_case_file(poly / pFile);
                     return;
                 }
-                foam_write_zone_file(poly / pFile, pClass, pFile, pType, pKey, rLocal, rOpts);
+                foam_write_zone_file(poly / pFile, pFile, pType, pKey, rLocal, rOpts);
             };
-            emit("cellZones", localize(rZones.mCell, cell_local), "cellZoneList", "cellZone",
-                 "cellLabels");
-            emit("pointZones", localize(rZones.mPoint, point_local), "pointZoneList", "pointZone",
-                 "pointLabels");
-            emit("faceZones", localize(rZones.mFace, face_local), "faceZoneList", "faceZone",
-                 "faceLabels");
+            emit("cellZones", localize(rZones.mCell, cell_local), "cellZone", "cellLabels");
+            emit("pointZones", localize(rZones.mPoint, point_local), "pointZone", "pointLabels");
+            emit("faceZones", localize(rZones.mFace, face_local), "faceZone", "faceLabels");
+            foam_write_sets(poly, localize(rZones.mCellSets, cell_local), "cellSet", rOpts);
+            foam_write_sets(poly, localize(rZones.mPointSets, point_local), "pointSet", rOpts);
+            foam_write_sets(poly, localize(rZones.mFaceSets, face_local), "faceSet", rOpts);
         }
 
         // this processor's share of the fields
@@ -259987,8 +260532,7 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
                 for (std::size_t c = 0; c < field.mComponents; ++c)
                     part.mValues.push_back(
                         field.mValues[static_cast<std::size_t>(g) * field.mComponents + c]);
-            // A processor keeps the values of the faces of each original patch it holds; the
-            // `processor` patches that follow them (index >= the original count) get none.
+            // A processor keeps the values of the faces of each original patch it holds.
             for (const FoamFieldOut::PatchValues& pv : field.mPatches) {
                 if (by_patch[pv.mPatch].empty())
                     continue;
@@ -260000,6 +260544,22 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
                         lpv.mValues.push_back(pv.mValues[at * field.mComponents + c]);
                 }
                 part.mPatches.push_back(std::move(lpv));
+            }
+            // A `processor` patch holds the values of the cells across it.
+            std::size_t patch = rOrder.mPatches.size();
+            for (const auto& [other, list] : by_proc) {
+                FoamFieldOut::PatchValues across{patch++, {}};
+                if (field.mIsPoint)
+                    continue;
+                for (const FoamLocalFace& lf : list) {
+                    const auto gf = static_cast<std::size_t>(
+                        rOrder.mNewToOld[static_cast<std::size_t>(lf.mSerial)]);
+                    const auto cell = static_cast<std::size_t>(lf.mFlipped ? rFaces.mOwner[gf]
+                                                                           : rFaces.mNeighbour[gf]);
+                    for (std::size_t c = 0; c < field.mComponents; ++c)
+                        across.mValues.push_back(field.mValues[cell * field.mComponents + c]);
+                }
+                part.mPatches.push_back(std::move(across));
             }
             local.push_back(std::move(part));
         }
@@ -260102,6 +260662,10 @@ void foam_write_impl(const std::string& rPath, const Mesh& rMesh, const OpenFoam
         zones.mCell = foam_collect_cell_zones(rMesh, global_to_compact);
         zones.mPoint = foam_collect_point_zones(rMesh);
         zones.mFace = foam_collect_face_zones(rMesh, faces, global_to_compact, old_to_new);
+        zones.mCellSets = foam_collect_cell_zones(rMesh, global_to_compact, true);
+        zones.mPointSets = foam_collect_point_zones(rMesh, true);
+        zones.mFaceSets =
+            foam_collect_face_zones(rMesh, faces, global_to_compact, old_to_new, true);
         foam_write_decomposed(rPath, rMesh, faces, order, assign, rOpts, *rTarget.mParts,
                               rTarget.mTime, zones);
         return;
@@ -260267,31 +260831,25 @@ void foam_write_impl(const std::string& rPath, const Mesh& rMesh, const OpenFoam
             old_to_new[static_cast<std::size_t>(order.mNewToOld[i])] = static_cast<std::int64_t>(i);
 
         auto write_or_remove = [&](const char* pFile, const std::vector<FoamZoneOut>& rZones,
-                                   const char* pClass, const char* pZoneType,
-                                   const char* pLabelKey) {
+                                   const char* pZoneType, const char* pLabelKey) {
             if (rZones.empty()) {
                 if (foam_remove_case_file(poly / pFile))
                     log::info("OpenFOAM: removed stale {}", pFile);
                 return;
             }
-            foam_write_zone_file(poly / pFile, pClass, pFile, pZoneType, pLabelKey, rZones, rOpts);
+            foam_write_zone_file(poly / pFile, pFile, pZoneType, pLabelKey, rZones, rOpts);
         };
 
-        write_or_remove("cellZones", foam_collect_cell_zones(rMesh, global_to_compact),
-                        "cellZoneList", "cellZone", "cellLabels");
-        write_or_remove("pointZones", foam_collect_point_zones(rMesh), "pointZoneList", "pointZone",
-                        "pointLabels");
+        write_or_remove("cellZones", foam_collect_cell_zones(rMesh, global_to_compact), "cellZone",
+                        "cellLabels");
+        write_or_remove("pointZones", foam_collect_point_zones(rMesh), "pointZone", "pointLabels");
         write_or_remove("faceZones",
                         foam_collect_face_zones(rMesh, faces, global_to_compact, old_to_new),
-                        "faceZoneList", "faceZone", "faceLabels");
+                        "faceZone", "faceLabels");
 
         // Regions named `set:<name>` go to `polyMesh/sets/<name>`.
         const auto write_sets = [&](const std::vector<FoamZoneOut>& rSets, const char* pClass) {
-            for (const auto& [name, ids] : rSets) {
-                std::error_code inner_ec;
-                fs::create_directories(poly / "sets", inner_ec);
-                foam_emit_label_list(poly / "sets" / name, name.c_str(), ids, rOpts, pClass);
-            }
+            foam_write_sets(poly, rSets, pClass, rOpts);
         };
         write_sets(foam_collect_cell_zones(rMesh, global_to_compact, true), "cellSet");
         write_sets(foam_collect_point_zones(rMesh, true), "pointSet");
@@ -271047,6 +271605,8 @@ SlfHeader slf_header(SlfRecords& rS) {
     const std::string_view iparam = rS.Next("IPARAM");
     if (iparam.size() != 40)
         throw ReadError("meshio++: selafin: IPARAM is not ten integers");
+    // The origin of the mesh, whole metres the X and Y records leave out.
+    const double origin_x = slf_i32(iparam, 2), origin_y = slf_i32(iparam, 3);
     h.mNplan = slf_i32(iparam, 6);
     if (slf_i32(iparam, 9) == 1)
         rS.Next("date");
@@ -271084,8 +271644,8 @@ SlfHeader slf_header(SlfRecords& rS) {
     h.mX.resize(h.mNpoin);
     h.mY.resize(h.mNpoin);
     for (std::size_t k = 0; k < h.mNpoin; ++k) {
-        h.mX[k] = slf_real(x, k, h.mW);
-        h.mY[k] = slf_real(y, k, h.mW);
+        h.mX[k] = slf_real(x, k, h.mW) + origin_x;
+        h.mY[k] = slf_real(y, k, h.mW) + origin_y;
     }
     h.mFirstStep = rS.mAt;
     // Every complete step: a time record and one record per variable.
@@ -280077,6 +280637,22 @@ struct UgFile {
 };
 
 /// The topology variable, its dimensions, and the time axis of its data.
+/// Whether variable @p Varid is the mesh's own coordinates or connectivity, not data: Delft3D-FM
+/// and MDAL give those `mesh` and `location` attributes too.
+bool ug_is_mesh_part(int Ncid, int Topology, int Varid) {
+    if (!ug_att(Ncid, Varid, "cf_role").empty())
+        return true;
+    char name[NC_MAX_NAME + 1] = {0};
+    ug_check(nc_inq_varname(Ncid, Varid, name), "inq_varname");
+    for (const char* p_att :
+         {"node_coordinates", "edge_coordinates", "face_coordinates", "volume_coordinates"}) {
+        const std::vector<std::string> names = ug_split(ug_att(Ncid, Topology, p_att));
+        if (std::find(names.begin(), names.end(), name) != names.end())
+            return true;
+    }
+    return false;
+}
+
 UgFile ug_scan(int Ncid) {
     UgFile f;
     f.mNcid = Ncid;
@@ -280118,7 +280694,8 @@ UgFile ug_scan(int Ncid) {
                                       : ug_dimid(Ncid, edge_dim);
     // The time axis: the leading extra dimension of the first data variable that has one.
     for (int v = 0; v < nvars && f.mTimeDim < 0; ++v) {
-        if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty())
+        if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty() ||
+            ug_is_mesh_part(Ncid, topo, v))
             continue;
         const std::vector<int> dims = ug_dimids(Ncid, v);
         if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mVolumeDim &&
@@ -280341,7 +280918,7 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
         std::string name = ug_att(ncid, v, kUgNameAtt);
         if (name.empty())
             name = vname;
-        if (loc_dim < 0 || !rOptions.WantsArray(name))
+        if (loc_dim < 0 || !rOptions.WantsArray(name) || ug_is_mesh_part(ncid, topo, v))
             continue;
         const std::vector<int> dims = ug_dimids(ncid, v);
         std::vector<std::size_t> start(dims.size(), 0), count(dims.size(), 1);

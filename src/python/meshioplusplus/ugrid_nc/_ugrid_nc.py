@@ -100,6 +100,19 @@ def _connectivity(nc, name, along, num_nodes):
     return rows
 
 
+def _is_mesh_part(nc, topo, vname):
+    """Whether a variable is the mesh's own coordinates or connectivity, not data.
+
+    Delft3D-FM and MDAL give those ``mesh`` and ``location`` attributes too.
+    """
+    if _att(nc.variables[vname], "cf_role"):
+        return True
+    return any(
+        vname in (_att(nc.variables[topo], f"{what}_coordinates") or "").split()
+        for what in ("node", "edge", "face", "volume")
+    )
+
+
 def _scan(nc):
     topo = None
     for name, var in nc.variables.items():
@@ -138,6 +151,8 @@ def _scan(nc):
     time_dim = None
     for vname, var in nc.variables.items():
         if _att(var, "mesh") != topo or not _att(var, "location"):
+            continue
+        if _is_mesh_part(nc, topo, vname):
             continue
         _named_dims(vname, var)
         dims = var.dimensions
@@ -331,7 +346,7 @@ def read(filename, time_step=0):
                 continue
             location = _att(var, "location")
             loc_dim = locations.get(location)
-            if loc_dim is None:
+            if loc_dim is None or _is_mesh_part(nc, topo, vname):
                 continue
             name = _att(var, NAME_ATT) or vname
             _named_dims(vname, var)

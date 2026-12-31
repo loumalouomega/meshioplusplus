@@ -615,19 +615,30 @@ bool foam_is_set_region(const std::string& rName) {
 
 /// One zone as it will be written: a name plus its member ids, already
 /// converted to the OpenFOAM numbering (compact cell id / point id / written
-/// face id -- see the three `foam_collect_*_zones` callers).
-using FoamZoneOut = std::pair<std::string, std::vector<std::int64_t>>;
+/// face id -- see the three `foam_collect_*_zones` callers), and for faces which
+/// of them the zone sees from the neighbour cell (`flipMap`).
+struct FoamZoneOut {
+    std::string mName;
+    std::vector<std::int64_t> mIds;
+    std::vector<std::uint8_t> mFlip = {};
+};
 
-void foam_write_zone_file(const fs::path& rPath, const char* pClass, const char* pObject,
-                          const char* pZoneType, const char* pLabelKey,
-                          const std::vector<FoamZoneOut>& rZones,
+void foam_write_zone_file(const fs::path& rPath, const char* pObject, const char* pZoneType,
+                          const char* pLabelKey, const std::vector<FoamZoneOut>& rZones,
                           const OpenFoamWriteOptions& rOpts) {
     auto f = foam_open(rPath, rOpts.mCompress);
-    foam_write_header(f, pClass, pObject, rOpts);
+    // The class OpenFOAM's own zone lists carry; it refuses to read another.
+    foam_write_header(f, "regIOobject", pObject, rOpts);
+    const bool faces = std::string_view(pZoneType) == "faceZone";
     f << rZones.size() << "\n(\n";
-    for (const auto& [name, ids] : rZones) {
+    for (const auto& [name, ids, flip] : rZones) {
         f << name << "\n{\n";
         f << "    type " << pZoneType << ";\n";
+        if (rOpts.mBinary && ids.empty()) {  // no entries, so no brackets
+            f << "    " << pLabelKey << " List<label> 0;\n"
+              << (faces ? "    flipMap List<bool> 0;\n}\n" : "}\n");
+            continue;
+        }
         f << "    " << pLabelKey << " List<label>\n    " << ids.size() << "\n    (";
         if (rOpts.mBinary) {
             for (std::int64_t id : ids)
@@ -638,6 +649,17 @@ void foam_write_zone_file(const fs::path& rPath, const char* pClass, const char*
             for (std::int64_t id : ids)
                 f << "    " << id << "\n";
             f << "    );\n";
+        }
+        if (faces) {  // required: a faceZone without it is an error
+            f << "    flipMap List<bool>\n    " << ids.size() << "\n    (";
+            for (std::size_t i = 0; i < ids.size(); ++i) {
+                const bool flipped = i < flip.size() && flip[i] != 0;
+                if (rOpts.mBinary)
+                    f.put(flipped ? '\1' : '\0');
+                else
+                    f << (i % 40 == 0 ? "\n    " : " ") << (flipped ? '1' : '0');
+            }
+            f << (rOpts.mBinary ? ");\n" : "\n    );\n");
         }
         f << "}\n";
     }
@@ -669,7 +691,7 @@ std::vector<FoamZoneOut> foam_collect_cell_zones(
         if (n_dropped > 0)
             log::warn("OpenFOAM: cellZone '{}' drops {} entr{} outside the volume mesh", r.mName,
                       n_dropped, n_dropped == 1 ? "y" : "ies");
-        zones.emplace_back(Sets ? r.mName.substr(4) : r.mName, std::move(ids));
+        zones.push_back({Sets ? r.mName.substr(4) : r.mName, std::move(ids)});
     }
     return zones;
 }
@@ -692,8 +714,8 @@ std::vector<FoamZoneOut> foam_collect_point_zones(const Mesh& rMesh, bool Sets =
 /// `Region`s of kind `Side` -> `faceZones` entries. A `(global cell, local
 /// facet)` pair becomes a written face id via `rG2C` (global -> compact cell),
 /// `GlobalFaces::CellFaces` (compact cell + local facet -> signed GlobalFaces
-/// face id) and `rOldToNew` (`FoamFaceOrder::mNewToOld` inverted). `flipMap` is
-/// never written -- see `foam_zone_label_list`'s doc comment on the read side.
+/// face id) and `rOldToNew` (`FoamFaceOrder::mNewToOld` inverted). A face named from
+/// its neighbour cell is flipped: the zone's normal leaves the cell the region names.
 std::vector<FoamZoneOut> foam_collect_face_zones(
     const Mesh& rMesh, const detail::GlobalFaces& rFaces,
     const std::unordered_map<std::int64_t, std::int64_t>& rG2C,
@@ -704,6 +726,7 @@ std::vector<FoamZoneOut> foam_collect_face_zones(
         if (r.mKind != RegionKind::Side || foam_is_set_region(r.mName) != Sets)
             continue;
         std::vector<std::int64_t> ids;
+        std::vector<std::uint8_t> flip;
         const std::int64_t* e = r.Entries();
         std::size_t n_dropped = 0;
         for (std::size_t k = 0; k < r.NumEntries(); ++k) {
@@ -722,11 +745,12 @@ std::vector<FoamZoneOut> foam_collect_face_zones(
             const std::int64_t signed_face = rFaces.CellFaces(compact)[facet];
             const std::size_t old_face = static_cast<std::size_t>(std::abs(signed_face) - 1);
             ids.push_back(rOldToNew[old_face]);
+            flip.push_back(rFaces.mOwner[old_face] != it->second);
         }
         if (n_dropped > 0)
             log::warn("OpenFOAM: faceZone '{}' drops {} entr{} outside the volume mesh", r.mName,
                       n_dropped, n_dropped == 1 ? "y" : "ies");
-        zones.emplace_back(Sets ? r.mName.substr(4) : r.mName, std::move(ids));
+        zones.push_back({Sets ? r.mName.substr(4) : r.mName, std::move(ids), std::move(flip)});
     }
     return zones;
 }
@@ -768,7 +792,8 @@ const char* foam_field_class_name(std::size_t Components, bool IsPoint, const ch
 }
 
 /// Patch types whose field patches are fixed by OpenFOAM (`empty`, `wedge`, `symmetry`,
-/// `symmetryPlane`): a `calculated` entry with values there is refused, so they get none.
+/// `symmetryPlane`): a `calculated` entry there is refused, so the field names the patch's own
+/// type.
 bool foam_is_constraint_patch(const std::string& rType) {
     return rType == "empty" || rType == "wedge" || rType == "symmetry" || rType == "symmetryPlane";
 }
@@ -877,7 +902,12 @@ void foam_write_value_list(std::ostream& rOs, const FoamFieldOut& rField,
                            const std::vector<double>& rValues, const OpenFoamWriteOptions& rOpts,
                            const char* pClose) {
     const std::size_t entries = rValues.size() / rField.mComponents;
-    rOs << "nonuniform List<" << rField.mListType << ">\n" << entries << "\n(";
+    rOs << "nonuniform List<" << rField.mListType << ">\n" << entries << "\n";
+    if (rOpts.mBinary && entries == 0) {  // a binary list without entries has no brackets
+        rOs << pClose;
+        return;
+    }
+    rOs << "(";
     if (rOpts.mBinary) {
         for (const double v : rValues)
             foam_write_binary_scalar(rOs, v, rOpts.mScalarBits);
@@ -924,9 +954,16 @@ void foam_emit_fields(const fs::path& rDir, const std::string& rLocation,
         // catch-all patch value keeps the case loadable for every other patch, and a solver
         // replaces these with its real conditions.
         f << "\nboundaryField\n{\n";
+        for (const FoamPatchOut& patch : rPatches)
+            if (foam_is_constraint_patch(patch.mType) ||
+                (field.mIsPoint && patch.mType == "processor"))
+                f << "    " << patch.mName << "\n    {\n        type            " << patch.mType
+                  << ";\n    }\n";
         for (const FoamFieldOut::PatchValues& pv : field.mPatches) {
-            f << "    " << rPatches[pv.mPatch].mName
-              << "\n    {\n        type            calculated;\n        value           ";
+            const FoamPatchOut& patch = rPatches[pv.mPatch];
+            f << "    " << patch.mName << "\n    {\n        type            "
+              << (patch.mType == "processor" ? "processor" : "calculated")
+              << ";\n        value           ";
             foam_write_value_list(f, field, pv.mValues, rOpts, "\n        ;\n");
             f << "    }\n";
         }
@@ -1000,14 +1037,18 @@ struct FoamLocalFace {
 /// ids), which a decomposed write splits per processor.
 struct FoamZonesOut {
     std::vector<FoamZoneOut> mCell, mPoint, mFace;
+    std::vector<FoamZoneOut> mCellSets, mPointSets, mFaceSets;
 };
 
 void foam_emit_label_list(const fs::path& rFile, const char* pObject,
                           const std::vector<std::int64_t>& rValues,
-                          const OpenFoamWriteOptions& rOpts, const char* pClass = "labelList") {
+                          const OpenFoamWriteOptions& rOpts, const char* pClass = "labelList",
+                          bool AsText = false) {
     auto f = foam_open(rFile, rOpts.mCompress);
     foam_write_header(f, pClass, pObject, rOpts);
-    if (rOpts.mBinary) {
+    if (rOpts.mBinary && !AsText && rValues.empty()) {
+        f << "0\n";  // a binary list without entries has no brackets
+    } else if (rOpts.mBinary && !AsText) {
         f << rValues.size() << "\n(";
         for (const std::int64_t v : rValues)
             foam_write_binary_label(f, v, rOpts.mLabelBits);
@@ -1017,6 +1058,18 @@ void foam_emit_label_list(const fs::path& rFile, const char* pObject,
         for (const std::int64_t v : rValues)
             f << v << "\n";
         f << ")\n";
+    }
+}
+
+/// topoSets of one class, each its own file under `polyMesh/sets/`. A set is a hash table, whose
+/// entries are text in a binary file too.
+void foam_write_sets(const fs::path& rPoly, const std::vector<FoamZoneOut>& rSets,
+                     const char* pClass, const OpenFoamWriteOptions& rOpts) {
+    for (const FoamZoneOut& set : rSets) {
+        std::error_code ec;
+        fs::create_directories(rPoly / "sets", ec);
+        foam_emit_label_list(rPoly / "sets" / set.mName, set.mName.c_str(), set.mIds, rOpts, pClass,
+                             true);
     }
 }
 
@@ -1236,31 +1289,35 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
             auto localize = [&](const std::vector<FoamZoneOut>& rGlobal,
                                 const std::vector<std::int64_t>& rMap) {
                 std::vector<FoamZoneOut> local;
-                for (const auto& [name, ids] : rGlobal) {
+                for (const auto& [name, ids, flip] : rGlobal) {
                     FoamZoneOut z{name, {}};
-                    for (const std::int64_t g : ids) {
-                        const std::int64_t l = rMap[static_cast<std::size_t>(g)];
-                        if (l >= 0)
-                            z.second.push_back(l);
+                    for (std::size_t i = 0; i < ids.size(); ++i) {
+                        const std::int64_t l = rMap[static_cast<std::size_t>(ids[i])];
+                        if (l < 0)
+                            continue;
+                        z.mIds.push_back(l);
+                        if (i < flip.size())  // a face turned on this processor turns back
+                            z.mFlip.push_back((flip[i] != 0) !=
+                                              all[static_cast<std::size_t>(l)].mFlipped);
                     }
                     local.push_back(std::move(z));
                 }
                 return local;
             };
             auto emit = [&](const char* pFile, const std::vector<FoamZoneOut>& rLocal,
-                            const char* pClass, const char* pType, const char* pKey) {
+                            const char* pType, const char* pKey) {
                 if (rLocal.empty()) {
                     foam_remove_case_file(poly / pFile);
                     return;
                 }
-                foam_write_zone_file(poly / pFile, pClass, pFile, pType, pKey, rLocal, rOpts);
+                foam_write_zone_file(poly / pFile, pFile, pType, pKey, rLocal, rOpts);
             };
-            emit("cellZones", localize(rZones.mCell, cell_local), "cellZoneList", "cellZone",
-                 "cellLabels");
-            emit("pointZones", localize(rZones.mPoint, point_local), "pointZoneList", "pointZone",
-                 "pointLabels");
-            emit("faceZones", localize(rZones.mFace, face_local), "faceZoneList", "faceZone",
-                 "faceLabels");
+            emit("cellZones", localize(rZones.mCell, cell_local), "cellZone", "cellLabels");
+            emit("pointZones", localize(rZones.mPoint, point_local), "pointZone", "pointLabels");
+            emit("faceZones", localize(rZones.mFace, face_local), "faceZone", "faceLabels");
+            foam_write_sets(poly, localize(rZones.mCellSets, cell_local), "cellSet", rOpts);
+            foam_write_sets(poly, localize(rZones.mPointSets, point_local), "pointSet", rOpts);
+            foam_write_sets(poly, localize(rZones.mFaceSets, face_local), "faceSet", rOpts);
         }
 
         // this processor's share of the fields
@@ -1274,8 +1331,7 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
                 for (std::size_t c = 0; c < field.mComponents; ++c)
                     part.mValues.push_back(
                         field.mValues[static_cast<std::size_t>(g) * field.mComponents + c]);
-            // A processor keeps the values of the faces of each original patch it holds; the
-            // `processor` patches that follow them (index >= the original count) get none.
+            // A processor keeps the values of the faces of each original patch it holds.
             for (const FoamFieldOut::PatchValues& pv : field.mPatches) {
                 if (by_patch[pv.mPatch].empty())
                     continue;
@@ -1287,6 +1343,22 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
                         lpv.mValues.push_back(pv.mValues[at * field.mComponents + c]);
                 }
                 part.mPatches.push_back(std::move(lpv));
+            }
+            // A `processor` patch holds the values of the cells across it.
+            std::size_t patch = rOrder.mPatches.size();
+            for (const auto& [other, list] : by_proc) {
+                FoamFieldOut::PatchValues across{patch++, {}};
+                if (field.mIsPoint)
+                    continue;
+                for (const FoamLocalFace& lf : list) {
+                    const auto gf = static_cast<std::size_t>(
+                        rOrder.mNewToOld[static_cast<std::size_t>(lf.mSerial)]);
+                    const auto cell = static_cast<std::size_t>(lf.mFlipped ? rFaces.mOwner[gf]
+                                                                           : rFaces.mNeighbour[gf]);
+                    for (std::size_t c = 0; c < field.mComponents; ++c)
+                        across.mValues.push_back(field.mValues[cell * field.mComponents + c]);
+                }
+                part.mPatches.push_back(std::move(across));
             }
             local.push_back(std::move(part));
         }
@@ -1389,6 +1461,10 @@ void foam_write_impl(const std::string& rPath, const Mesh& rMesh, const OpenFoam
         zones.mCell = foam_collect_cell_zones(rMesh, global_to_compact);
         zones.mPoint = foam_collect_point_zones(rMesh);
         zones.mFace = foam_collect_face_zones(rMesh, faces, global_to_compact, old_to_new);
+        zones.mCellSets = foam_collect_cell_zones(rMesh, global_to_compact, true);
+        zones.mPointSets = foam_collect_point_zones(rMesh, true);
+        zones.mFaceSets =
+            foam_collect_face_zones(rMesh, faces, global_to_compact, old_to_new, true);
         foam_write_decomposed(rPath, rMesh, faces, order, assign, rOpts, *rTarget.mParts,
                               rTarget.mTime, zones);
         return;
@@ -1554,31 +1630,25 @@ void foam_write_impl(const std::string& rPath, const Mesh& rMesh, const OpenFoam
             old_to_new[static_cast<std::size_t>(order.mNewToOld[i])] = static_cast<std::int64_t>(i);
 
         auto write_or_remove = [&](const char* pFile, const std::vector<FoamZoneOut>& rZones,
-                                   const char* pClass, const char* pZoneType,
-                                   const char* pLabelKey) {
+                                   const char* pZoneType, const char* pLabelKey) {
             if (rZones.empty()) {
                 if (foam_remove_case_file(poly / pFile))
                     log::info("OpenFOAM: removed stale {}", pFile);
                 return;
             }
-            foam_write_zone_file(poly / pFile, pClass, pFile, pZoneType, pLabelKey, rZones, rOpts);
+            foam_write_zone_file(poly / pFile, pFile, pZoneType, pLabelKey, rZones, rOpts);
         };
 
-        write_or_remove("cellZones", foam_collect_cell_zones(rMesh, global_to_compact),
-                        "cellZoneList", "cellZone", "cellLabels");
-        write_or_remove("pointZones", foam_collect_point_zones(rMesh), "pointZoneList", "pointZone",
-                        "pointLabels");
+        write_or_remove("cellZones", foam_collect_cell_zones(rMesh, global_to_compact), "cellZone",
+                        "cellLabels");
+        write_or_remove("pointZones", foam_collect_point_zones(rMesh), "pointZone", "pointLabels");
         write_or_remove("faceZones",
                         foam_collect_face_zones(rMesh, faces, global_to_compact, old_to_new),
-                        "faceZoneList", "faceZone", "faceLabels");
+                        "faceZone", "faceLabels");
 
         // Regions named `set:<name>` go to `polyMesh/sets/<name>`.
         const auto write_sets = [&](const std::vector<FoamZoneOut>& rSets, const char* pClass) {
-            for (const auto& [name, ids] : rSets) {
-                std::error_code inner_ec;
-                fs::create_directories(poly / "sets", inner_ec);
-                foam_emit_label_list(poly / "sets" / name, name.c_str(), ids, rOpts, pClass);
-            }
+            foam_write_sets(poly, rSets, pClass, rOpts);
         };
         write_sets(foam_collect_cell_zones(rMesh, global_to_compact, true), "cellSet");
         write_sets(foam_collect_point_zones(rMesh, true), "pointSet");

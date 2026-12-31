@@ -4,12 +4,14 @@ Tests for the OpenFOAM polyMesh reader.
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 import meshioplusplus
+from meshioplusplus._data_average import _FACES
 from meshioplusplus.openfoam._openfoam import (
     _build_boundary_cells,
     _build_boundary_polygons,
@@ -1844,12 +1846,14 @@ def test_no_boundary_values_keeps_the_catch_all_only(tmp_path):
     assert (tmp_path / "b" / "0" / "p").read_bytes() == first
 
 
-def test_constraint_patches_get_no_values(tmp_path):
+def test_constraint_patches_get_their_type_and_no_values(tmp_path):
     mesh = _boundary_mesh(tmp_path, types={-2: "symmetry"})
     meshioplusplus.openfoam.write(tmp_path / "case.foam", mesh)
     text = (tmp_path / "0" / "p").read_text()
     assert "    ends\n" in text
-    assert "    sides\n" not in text
+    # its own type and no value: OpenFOAM refuses `calculated` there
+    sides = text[text.index("    sides\n") :]
+    assert sides[: sides.index("}")].split()[2:] == ["type", "symmetry;"]
 
 
 def test_partially_missing_boundary_values_write_no_patch_entry(tmp_path):
@@ -1901,7 +1905,8 @@ def test_boundary_patch_values_in_a_decomposed_case(binary, tmp_path):
     meshioplusplus.openfoam.write(case, mesh, decomposed=True, binary=binary)
     for k in range(3):
         text = (case.parent / f"processor{k}" / "0" / "p").read_bytes()
-        assert b"procBoundary" not in text
+        # a processor patch holds the values across it, under its own type
+        assert b"procBoundary" in text and text.count(b" processor;") > 0
         assert b"    ends\n" in text or b"    sides\n" in text
     back = meshioplusplus.openfoam.read(case, arrays=["p", "U"])
     assert _face_values(back, "p") == _face_values(mesh, "p")
@@ -2290,7 +2295,6 @@ def test_a_lagrangian_cloud_is_read_as_vertex_cells(tmp_path):
             _FOAM_HEADER.format(cls="vectorField", obj="U")
             + "3\n(\n(0 0 1)\n(0 1 0)\n(1 0 0)\n)\n"
         )
-        (cloud / "positions").write_text("not read")
     case = tmp_path / "case.foam"
     case.write_text("")
     last = meshioplusplus.openfoam.read(case, cloud="kinematicCloud", time_step=-1)
@@ -2367,3 +2371,232 @@ def test_barycentric_cloud_and_binary_fields(tmp_path):
     assert np.linalg.norm(m.points[1] - m.points[0]) > 0.2
     np.testing.assert_allclose(m.point_data["T"], [300.0, 350.0])
     np.testing.assert_allclose(m.point_data["U"], [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]])
+
+
+# --- cases written by OpenFOAM itself (tests/python/meshes/openfoam) ---------
+
+FOAM_CASES = Path(__file__).resolve().parent / "meshes" / "openfoam"
+
+
+def _assert_same_case(mesh, reference, atol=0.0):
+    np.testing.assert_allclose(mesh.points, reference.points, rtol=0, atol=atol)
+    assert [c.type for c in mesh.cells] == [c.type for c in reference.cells]
+    for ours, theirs in zip(mesh.cells, reference.cells):
+        np.testing.assert_array_equal(ours.data, theirs.data)
+    assert mesh.cell_tags == reference.cell_tags
+
+
+def _assert_same_data(mesh, reference, atol):
+    for kind in ("point_data", "cell_data"):
+        ours, theirs = getattr(mesh, kind), getattr(reference, kind)
+        assert set(ours) == set(theirs)
+        for name, values in theirs.items():
+            pairs = [(ours[name], values)]
+            if kind == "cell_data":
+                pairs = zip(ours[name], values)
+            for a, b in pairs:
+                assert np.asarray(a).dtype == np.asarray(b).dtype
+                np.testing.assert_allclose(a, b, rtol=0, atol=atol)
+
+
+@pytest.mark.parametrize("form", ["gzip", "binary", "collated"])
+def test_an_openfoam_run_reads_the_same_in_every_form(form, monkeypatch):
+    monkeypatch.setenv("MESHIOPLUSPLUS_STRICT_CORE", "1")
+    reference = meshioplusplus.openfoam.read(FOAM_CASES / "esi_ascii", time_step=0)
+    mesh = meshioplusplus.openfoam.read(FOAM_CASES / f"esi_{form}", time_step=0)
+    _assert_same_case(mesh, reference, atol=1e-8)
+    _assert_same_data(mesh, reference, atol=1e-7)
+    assert _region_entries(mesh) == _region_entries(reference)
+    # what blockMesh and topoSet reported
+    regions = _region_entries(reference)
+    assert regions[("left", "cell")] == list(range(8))
+    assert regions[("right", "cell")] == list(range(8, 20))
+    assert regions[("coreZone", "cell")] == [1, 5, 8, 9, 14, 15]
+    assert regions[("set:core", "cell")] == [1, 5, 8, 9, 14, 15]
+    assert regions[("set:corner", "point")] == [0, 1, 9, 10]
+    assert len(regions[("inflowZone", "side")]) == 4
+    assert regions[("set:inflow", "side")] == regions[("inflowZone", "side")]
+    assert reference.cell_tags == {-1: ["inlet"], -2: ["outlet"], -3: ["walls"]}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "esi_ascii",
+        "esi_gzip",
+        "esi_binary",
+        "esi_one_cell",
+        "esi_one_cell_binary",
+        "foundation_ascii",
+        "foundation_binary",
+    ],
+)
+def test_both_engines_read_openfoams_own_mesh_files(case, monkeypatch):
+    monkeypatch.setenv("MESHIOPLUSPLUS_STRICT_CORE", "1")
+    core = meshioplusplus.openfoam.read(FOAM_CASES / case)
+    _assert_same_case(read(FOAM_CASES / case), core)
+    hexahedra = 1 if "one_cell" in case else 20
+    assert core.cells[0].type == "hexahedron"
+    assert len(core.cells[0].data) == hexahedra
+    corners = core.points[core.cells[0].data]
+    edges = [corners[:, k] - corners[:, 0] for k in (1, 3, 4)]
+    assert (np.einsum("ij,ij->i", np.cross(edges[0], edges[1]), edges[2]) > 0).all()
+    volume = meshioplusplus.mass_properties(core)["total"]["measure"]
+    assert volume == pytest.approx(1.0 if "one_cell" in case else 2.25, rel=1e-6)
+
+
+@pytest.mark.parametrize("form", ["ascii", "binary"])
+def test_the_foundations_openfoam_reads_like_opencfds(form, monkeypatch):
+    monkeypatch.setenv("MESHIOPLUSPLUS_STRICT_CORE", "1")
+    reference = meshioplusplus.openfoam.read(FOAM_CASES / "esi_ascii")
+    mesh = meshioplusplus.openfoam.read(FOAM_CASES / f"foundation_{form}")
+    _assert_same_case(mesh, reference, atol=1e-8)
+    assert _region_entries(mesh) == _region_entries(reference)
+
+
+def test_a_case_of_one_cell_reads_its_one_line_lists(monkeypatch):
+    monkeypatch.setenv("MESHIOPLUSPLUS_STRICT_CORE", "1")
+    ascii_, binary = (
+        meshioplusplus.openfoam.read(FOAM_CASES / name)
+        for name in ("esi_one_cell", "esi_one_cell_binary")
+    )
+    assert sorted(map(tuple, ascii_.points.tolist()))[-1] == (1.0, 1.0, 1.0)
+    assert _region_entries(ascii_)[("set:core", "cell")] == [0]
+    assert ascii_.cell_data["U"][0].shape == (1, 3)
+    assert np.isfinite(ascii_.cell_data["p"][0]).all()
+    _assert_same_case(binary, ascii_)
+    _assert_same_data(binary, ascii_, atol=1e-7)
+    assert _region_entries(binary) == _region_entries(ascii_)
+
+
+def _cloud(case, **kwargs):
+    return meshioplusplus.openfoam.read(case, cloud="kinematicCloud", **kwargs)
+
+
+def test_openfoams_cloud_positions_are_the_ones_it_wrote(capfd):
+    cloud = _cloud(FOAM_CASES / "esi_ascii")
+    assert "OpenFOAM: cloud 'kinematicCloud': fields" in capfd.readouterr().err
+    np.testing.assert_allclose(
+        cloud.points,
+        [
+            [0.26772096, 0.49772364, 0.5],
+            [0.76624286, 0.39777122, 0.25],
+            [1.2145228, 0.79798769, 0.75],
+            [1.7182164, 0.29869644, 0.6],
+        ],
+    )
+    assert cloud.point_data["origId"].tolist() == [0, 1, 2, 3]
+    assert cloud.point_data["origId"].dtype == np.int64
+    assert cloud.point_data["active"].tolist() == [1, 1, 1, 1]  # `4{1}`
+    assert cloud.point_data["U"].shape == (4, 3)
+    # a list per particle has no place in an array of rows
+    assert "collisionRecordsPairAccessed" not in cloud.point_data
+
+
+@pytest.mark.parametrize("form", ["gzip", "binary"])
+def test_openfoams_cloud_reads_the_same_in_every_form(form):
+    reference = _cloud(FOAM_CASES / "esi_ascii")
+    cloud = _cloud(FOAM_CASES / f"esi_{form}")
+    # The binary run restarted from full-precision fields, the ASCII one from eight digits.
+    np.testing.assert_allclose(cloud.points, reference.points, atol=1e-5)
+    _assert_same_data(cloud, reference, atol=1e-4)
+
+
+@pytest.mark.parametrize("form", ["ascii", "binary"])
+def test_barycentric_coordinates_place_the_particles_where_positions_does(
+    form, tmp_path
+):
+    source = FOAM_CASES / f"esi_{form}"
+    reference = _cloud(source)
+    shutil.copytree(source, tmp_path / "case")
+    cloud = tmp_path / "case" / "0.04" / "lagrangian" / "kinematicCloud"
+    (cloud / "positions").unlink()
+    np.testing.assert_allclose(
+        _cloud(tmp_path / "case").points, reference.points, atol=2e-8
+    )
+    # the Foundation's OpenFOAM keeps this form in `positions`
+    (cloud / "coordinates").rename(cloud / "positions")
+    np.testing.assert_allclose(
+        _cloud(tmp_path / "case").points, reference.points, atol=2e-8
+    )
+
+
+def test_the_foundations_cloud_is_read():
+    text, binary = (
+        _cloud(FOAM_CASES / f"foundation_{form}") for form in ("ascii", "binary")
+    )
+    np.testing.assert_allclose(text.points, binary.points, atol=1e-5)
+    _assert_same_data(text, binary, atol=1e-3)
+    # injected at these heights, moving in x
+    np.testing.assert_allclose(text.points[:, 2], [0.5, 0.25, 0.75, 0.6], atol=1e-6)
+
+
+def test_a_damaged_compact_face_list_is_refused(tmp_path):
+    shutil.copytree(FOAM_CASES / "esi_binary", tmp_path / "case")
+    faces = tmp_path / "case" / "constant" / "polyMesh" / "faces"
+    raw = faces.read_bytes()
+    at = raw.index(b"85\n(") + 4
+    for damaged in (
+        raw[: at + 200],
+        raw[:at] + np.int32(3).tobytes() + raw[at + 4 :],
+        raw[: at + 4] + np.int32(2**30).tobytes() + raw[at + 8 :],
+    ):
+        faces.write_bytes(damaged)
+        with pytest.raises(meshioplusplus.ReadError):
+            meshioplusplus._core.openfoam_read(str(tmp_path / "case"))
+        with pytest.raises(Exception):
+            read(tmp_path / "case")
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_written_zones_have_the_forms_openfoam_reads(tmp_path, binary):
+    mesh = _grid(2)
+    # the face between cells 0 and 1 from its owner's side, then its neighbour's
+    sides = {}
+    for facet in range(6):
+        for cell in (0, 1):
+            corners = mesh.cells[0].data[cell][list(_FACES["hexahedron"][facet])]
+            sides.setdefault(tuple(sorted(corners)), []).append((cell, facet))
+    owner, neighbour = next(v for v in sides.values() if len(v) == 2)
+    mesh.regions = [
+        meshioplusplus.Region("ahead", "side", np.array([owner])),
+        meshioplusplus.Region("back", "side", np.array([neighbour])),
+        meshioplusplus.Region("empty", "cell", np.empty(0, dtype=np.int64)),
+        meshioplusplus.Region("set:few", "cell", np.array([1, 3])),
+    ]
+    meshioplusplus.openfoam.write(tmp_path / "case.foam", mesh, binary=binary)
+    poly = tmp_path / "constant" / "polyMesh"
+    zones = (poly / "faceZones").read_bytes()
+    assert b"class       regIOobject;" in zones  # faceZoneList is refused
+    assert zones.count(b"flipMap List<bool>") == 2
+    if binary:
+        assert b"cellLabels List<label> 0;" in (poly / "cellZones").read_bytes()
+    # a set's entries are text whatever the file's format
+    assert (poly / "sets" / "few").read_text().endswith("2\n(\n1\n3\n)\n")
+    regions = _region_entries(meshioplusplus.openfoam.read(tmp_path / "case.foam"))
+    assert [e[0] for e in regions[("ahead", "side")]] == [owner[0]]
+    assert [e[0] for e in regions[("back", "side")]] == [neighbour[0]]
+    assert regions[("empty", "cell")] == []
+    assert regions[("set:few", "cell")] == [1, 3]
+
+
+def test_a_decomposed_write_keeps_sets_and_gives_processor_patches_their_type(tmp_path):
+    mesh = _grid(2)
+    cells = len(mesh.cells[0].data)
+    mesh.cell_data = {
+        "T": [np.arange(cells, dtype=float)],
+        "partition:part": [np.arange(cells) % 2],
+    }
+    mesh.regions = [
+        meshioplusplus.Region("set:few", "cell", np.array([1, 3, 4])),
+        meshioplusplus.Region("set:rim", "point", np.array([0, 5])),
+    ]
+    meshioplusplus.openfoam.write(tmp_path / "case.foam", mesh, decomposed=True)
+    field = (tmp_path / "processor0" / "0" / "T").read_text()
+    patch = field[field.index("procBoundary0to1") :]
+    assert patch.split("type")[1].split(";")[0].strip() == "processor"
+    back = meshioplusplus.openfoam.read(tmp_path / "case.foam")
+    regions = _region_entries(back)
+    assert regions[("set:few", "cell")] == [1, 3, 4]
+    assert regions[("set:rim", "point")] == [0, 5]
+    np.testing.assert_array_equal(back.cell_data["T"][0].ravel(), np.arange(cells))

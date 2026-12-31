@@ -142,18 +142,6 @@ Transient geometry, structured parts on write, multiple time sets, and measured 
 - **Tests and fixtures.** `tests/python/test_ensight.py`, `test_ensight.cpp`; fixtures in `tests/python/meshes/ensight/`.
 - **Done when.** A structured `block` part round-trips as `block` in `.geo`, multi-time-set `.case` files resolve each variable's own step table, and an EnSight-written binary particle case reads identically to its ASCII export.
 
-#### 2.3.5 OpenFOAM
-
-Fixtures and a `checkMesh` run for what the readers already do. **S**
-
-- **State today.** `openfoam.cpp` + `openfoam_parse.cpp` + `openfoam_write.cpp` / `openfoam/_openfoam.py` (single-region `polyMesh` only, `PARTIAL_ENGINE_EXEMPT["openfoam"]`). Both readers take `writeCompression on` cases (`points.gz`, …) and `write_openfoam` writes them through `OpenFoamWriteOptions::mCompress` and Python's `compression="gzip"` ([compressed cases](../formats/openfoam.md#compressed-cases)); `polyMesh/sets` is read and written (`set:<name>` regions); decomposed `processorN/` and collated `processors<N>/` (`decomposedBlockData`) cases reconstruct through `reconstruct_decomposed` in the core. Tests build cases inline (`tests/python/test_openfoam.py`, `tests/cpp/test_openfoam.cpp`); there is no fixture directory.
-- **Blocker.** Upstream OpenFOAM tutorial fixtures (`blockMesh` + `simpleFoam` with `writeCompression on`, `sets`, `lagrangian`, and collated `processors<N>/`) and an optional `checkMesh` CI job (ESI OpenFOAM and OpenFOAM Foundation containers) require OpenFOAM binaries/containers not present locally.
-- **Steps.**
-  - **2.3.5.1 Fixtures.** Commit a `blockMesh` + `simpleFoam` tutorial case written with `writeCompression on`, one with `sets`, one with a `lagrangian` cloud and one collated `processors<N>/` case under `tests/python/meshes/openfoam/` by [checklist F](#landing-checklists) step 6, each with its `README.md` and, if third party, the `CITATION.cff` paragraph.
-  - **2.3.5.2 Read-equality tests.** In `tests/python/test_openfoam.py` and `tests/cpp/test_openfoam.cpp`, read each compressed case and its uncompressed twin and compare points, faces, owner, neighbour and regions bit for bit in both engines (`MESHIOPLUSPLUS_STRICT_CORE=1`).
-  - **2.3.5.3 `checkMesh` job.** An optional job in `.github/workflows/` running ESI and Foundation containers on a case `write_openfoam` wrote.
-- **Done when.** A tutorial case's `sets`, a `lagrangian` cloud, a collated `processors<N>/` case, and a `blockMesh` + `simpleFoam` case written by OpenFOAM with `writeCompression on` read equal to their uncompressed twins (synthetic cases stand in until upstream OpenFOAM fixtures are committed). An optional `checkMesh` job (ESI and Foundation containers) is clean on a case meshio++ wrote.
-
 #### 2.3.7 The structured VTK family
 
 - **State today.** `.pvts`, `.pvtr`, and `.pvti` are read and written by both engines (splitting by `partition:part` when parts are axis-aligned boxes). `ImageData`, `RectilinearGrid` and `StructuredGrid` in VTKHDF are read (static and transient) and written (static, by `dataset_type`), and `Table` is read, checked against VTK 9.7's `vtkHDFReader`/`vtkHDFWriter`. `vti`, `vtr`, and `vts` still carry `error` in `tests/python/conformance_spec.py` because the canonical unstructured test mesh has no lattice annotation.
@@ -222,10 +210,10 @@ Items 2.4.1–2.4.9 are implemented in the tree and await upstream solver/viewer
 - **Why.** Triangles and mixed polygons with nodal/elemental shallow-water fields and a timeline. Consumer: Delft3D-FM / ADCIRC / TELEMAC → ParaView, QGIS (`MDAL`), `xugrid`, or flood-surrogate training sets.
 - **Blocker.** All three formats read and write in both engines (including multi-step `SeriesWriter` / `write_sequence` for `ugrid_nc` and `selafin`, CF `grid_mapping` CRS on `ugrid_nc`, and shared `meshio:unit:*` on `selafin`); what remains is external-fixture verification against upstream solver outputs (Delft3D-FM `_map.nc`, ADCIRC quarter-annular `fort.14`/`fort.63`/`fort.64`, and local verification against a TELEMAC `r2d_*.slf` without committing GPL TELEMAC data).
 - **Steps.**
-  - **2.4.3.2 UGRID-conventions NetCDF: verify.** Test `ugrid_nc` on an upstream Delft3D-FM `_map.nc` (mixed triangles/quads/pentagons with `mesh2d_face_nodes` `_FillValue` padding and face/edge velocity variables). **XS**
+  - **2.4.3.2 UGRID-conventions NetCDF: verify.** Test `ugrid_nc` (which agrees with `MDAL` both ways) on an upstream Delft3D-FM `_map.nc` (mixed triangles/quads/pentagons with `mesh2d_face_nodes` `_FillValue` padding and face/edge velocity variables). **XS**
   - **2.4.3.3 ADCIRC: verify.** Test `adcirc` on ADCIRC's public quarter-annular tidal harbour benchmark (`fort.14`, `fort.63`, `fort.64`), add weir/barrier pair columns (`IBTYPE = 4, 24` front/back node pairs and crest heights in `field_data`), and verify NetCDF `fort.63.nc` delegates cleanly through `ugrid_nc`. **XS**
-  - **2.4.3.4 TELEMAC Selafin: verify.** Cross-check `selafin` single/double-precision 2-D and 3-D sigma-layer (`NPLAN > 1` prisms) outputs against Blue Kenue / QGIS `MDAL` (`MIT`/`LGPL` via subprocess) or a local TELEMAC run. **XS**
-- **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and `selafin` 3-D prism extrusion matches `MDAL`. **S**
+  - **2.4.3.4 TELEMAC-3D Selafin: verify.** Read a 3-D file (`NPLAN > 1` prisms) a local TELEMAC-3D run or Blue Kenue wrote. 2-D files agree with `MDAL` in both directions (`tests/python/test_mdal.py`); `MDAL` refuses 3-D ones. **XS**
+- **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. **S**
 
 #### 2.4.5 3MF: verify
 

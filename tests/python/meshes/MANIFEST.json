@@ -4331,6 +4331,1338 @@
    "source": "meshio++ test suite"
   },
   {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.02/U",
+   "bytes": 1996,
+   "sha256": "1dcd90681378153158ff2bf72e1526aa90ec24812e725f41917254464fb5c9c6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.02/p",
+   "bytes": 1436,
+   "sha256": "50ce20b25d06ab5fa21e7df1663e97996db4038e96ba92e5c87fff2261710650",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/U",
+   "bytes": 1996,
+   "sha256": "bc5890420271996d1871f6d0411724cab7966f0d22df602c52599fc927f392d7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 1081,
+   "sha256": "bba189511baa147d439d8d5ba8261dc35c42c32001e0cb9a604c0020c22507b0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 928,
+   "sha256": "8b8f20595b320c85c8da076423e1d239774444aa331fad70f5f039427f4dbaa9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 929,
+   "sha256": "ff0e642d76f1ff7248c8a6f5218fd997b4068a7232ca650a77c9c71988720e33",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 974,
+   "sha256": "bda1e35e4ea41e8d409d68dfd26c883ad60ab9bbb14f17b91bd38d568a81db60",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/coordinates",
+   "bytes": 1167,
+   "sha256": "76046e7c79e5a081a3ffdc425150baf51baf57b32cb2b2362f518a8b526c0918",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 973,
+   "sha256": "edbfc446643d386d1f0457436332a2f5238a07d1b296db4ce1ed5cc0aa525956",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 934,
+   "sha256": "af7fe007bab899aef440fa665e0997308ca836ea44a3ecff16de01c5dce13d3a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 1081,
+   "sha256": "dd09366b1de53298106bcba4ca26c706f1c83a72087a9b3121340664c012bcc0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/boundary",
+   "bytes": 1282,
+   "sha256": "38b5bda46b92f7b33e5da707515a22d0d070e9ea05093e0e13ddc8bbf5a834cd",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/cellZones",
+   "bytes": 1291,
+   "sha256": "c8ade219658b4c4986cd6901785a123bc6981cb3dcafa3d108673af020ab1817",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/faceZones",
+   "bytes": 1112,
+   "sha256": "1fab14cd345947f0c13c6469f101fbedfea21fda2a0d733e45e3d612c095c1ae",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/faces",
+   "bytes": 2124,
+   "sha256": "e01071cb2673094f7e7550768db639617e643b95720f2e7dbd255a0520d177ee",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/neighbour",
+   "bytes": 1086,
+   "sha256": "7b8c95a4876ef96a7e317d035cec12ed5cd5ce913c2eb898449d406e3e0504ba",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/owner",
+   "bytes": 1194,
+   "sha256": "f20da82e9d2cfee03aea06a666a37e02aa20a1e887fa14522e1d799a427d8019",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/points",
+   "bytes": 1808,
+   "sha256": "b0844a7c4907645502de44a1869745a5e4ad9fea4cdf5421e49aa6a394fc7bec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/sets/core",
+   "bytes": 927,
+   "sha256": "e4949d1bdbb1b82ec53a55845e732a0abe1a0115a023595630bde8c3b99ebeb0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/sets/corner",
+   "bytes": 925,
+   "sha256": "8d6bbc289991e1aafb03df9b1ba73efd34bbeb831a7ec1f897a58c5cd2e677a4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/sets/inflow",
+   "bytes": 927,
+   "sha256": "e44ace216f3becc9c2462719bebd0b43e5b46d14ad564fd805e4dc9ff2cf51d8",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.02/U",
+   "bytes": 1694,
+   "sha256": "187c8be85c238c9c95a3d9c12085b1722e221afa87402d693e8bce39176471e9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.02/p",
+   "bytes": 1374,
+   "sha256": "f76712f3a0d07e027ef17d761677b51932200031b9ce11d63c0d09b6d72b399a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/U",
+   "bytes": 1694,
+   "sha256": "b4ed8cbfeac1610027128717b7bc24ed29c43441278ddfc2e3a63551f8df137f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 1022,
+   "sha256": "2068cefc865800a9f684cdd8a3d5c728993d20e3e872c2a9d71948927da16029",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 946,
+   "sha256": "294d0687d76c28eff4311edd604a47a205a1b6236aa4cd4e336b54db5594430d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 960,
+   "sha256": "f25c1b23e0c7878365b8f7b327304a475fd8986931cb67dc66fd85cb3336d378",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 987,
+   "sha256": "f7615a671fd56b766c2c6f9871b2a704a200da319574393fbf19cbf47437734c",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/coordinates",
+   "bytes": 1150,
+   "sha256": "99e9575a6332ecb2b9004774d46895022b69c7ddd74739d95161d0e84aadcfce",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 958,
+   "sha256": "f130741e5a67218fabdf7deed09bd90f9480425b0a1fcd3b44354cf7a645ea7e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 946,
+   "sha256": "279e9856cb2b00783344cfd195a96ecd7b280a4bd1f335fe347a5b817a5948c2",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 1084,
+   "sha256": "e9092b2a3cce5e2dd70c1d16b10175ec6c311de846b2f99fe9559b51195cb011",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/boundary",
+   "bytes": 1283,
+   "sha256": "446cec842c8243511b541cb912c6516fbe0c370beb3f0edd8bd9765da2e07986",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/cellZones",
+   "bytes": 1336,
+   "sha256": "4680f129b530ee118c7324767a6e1e1a4ad62358cb522cfff719e23424115ed4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/faceZones",
+   "bytes": 1125,
+   "sha256": "c6d23434bbd0ab8f615453e28bee10c7486deefda6b6105f36c687cc2127a619",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/faces",
+   "bytes": 2613,
+   "sha256": "13b16c996309305ada2169f82edcc9f3b362b47ac11adbfcb7a649624994be61",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/neighbour",
+   "bytes": 1135,
+   "sha256": "85627a0259cc86a47376aa23ec815bbd217f94a12c44795e3699984f8cdf28b6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/owner",
+   "bytes": 1323,
+   "sha256": "9d545fe40dc7086a86300416e4fda581ae110de483cc2b0cc4d190cedc6ed29d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/points",
+   "bytes": 2215,
+   "sha256": "919f34f42cdb007d86c3006c98ad06ffa08ddaf082e17f80b280dca889ff117b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/sets/core",
+   "bytes": 928,
+   "sha256": "f8837f57b0b216cefa4bdeb83926a70ab0bb294f9b33cc8874870b65b32a82e3",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/sets/corner",
+   "bytes": 926,
+   "sha256": "dcb5d64a8d40af2664750392bba10d979d941b6de53498669e6e383eca9b1e2d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/sets/inflow",
+   "bytes": 928,
+   "sha256": "90a1a291305e69d2ef36afcbc5447b4dd45c3948ed68f170acb5ffda85f66538",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/U",
+   "bytes": 3226,
+   "sha256": "1d698478e185ed2a8f72a387b44ffd0e81e1808484f8c93df4cb2e56bed27190",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/p",
+   "bytes": 2334,
+   "sha256": "c5989d2f47dea4c934f627782c3836cb7653e1fdb4bc4a49a778265800b5ba67",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/uniform/cumulativeContErr",
+   "bytes": 1001,
+   "sha256": "bcd6dea7b00306784490bded35bd57cf4889a33e773218214fb0271f06231c20",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/uniform/functionObjects/functionObjectProperties",
+   "bytes": 940,
+   "sha256": "662ecd367eff1be3edd7f9e92f2f061d88f7d7b8a23f2e5218c88edf11c81579",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/uniform/time",
+   "bytes": 1034,
+   "sha256": "0b94c0e41322503f6cb4f6e887dac307e1b94c8c948fcb07ebd93a6e6be600d6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/boundary",
+   "bytes": 2424,
+   "sha256": "7cf3a89aa5e9245f5b7e6003bc0af8bea61c871627c1d4c1ffd5536f52d196f7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/boundaryProcAddressing",
+   "bytes": 1173,
+   "sha256": "9f086b367613b6b4a0524eefb7ead10363c45557fb5a9109fb2ff45b5741967b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/cellProcAddressing",
+   "bytes": 1199,
+   "sha256": "93df6f03bf76de945d46b622a5098c0fdd903ca2f07c438a3639f7c889720e6a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/cellZones",
+   "bytes": 1796,
+   "sha256": "797dedd5d7c30f21ebebdf913f8755740eb8d0e582a48a012b3a5d24917b6bef",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/faceProcAddressing",
+   "bytes": 1427,
+   "sha256": "6391e15783090cccd9979e7a758f35f665b26465c6d8bdd2db1c83cc26115143",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/faceZones",
+   "bytes": 1512,
+   "sha256": "56dbf41d1f55774cbebd14220bb1c3d4a57a9bb40eb9067615df1141e668622a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/faces",
+   "bytes": 2393,
+   "sha256": "699139ba7cef8cee3f4e4f65c29398938ed40ee0369d3c764adffbee9354d520",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/neighbour",
+   "bytes": 1343,
+   "sha256": "ad75f2be8307298a9e59df9041a7d9f1e761fd0747d95691949b0878a11547cb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/owner",
+   "bytes": 1455,
+   "sha256": "87839be3fc30bb1b33e26a31b8bfcfa4fbc0cc4b696f024d56cd2101ae2f5ca0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/pointProcAddressing",
+   "bytes": 1348,
+   "sha256": "11510516b1b3aa4e485285350db22c03c6515165faf2dc0c68c642da51085444",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/points",
+   "bytes": 2252,
+   "sha256": "c1dfe2eeddadbca595d45b91108abbaf548121183c4e4eb3826da6d978b1c81d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/sets/core",
+   "bytes": 1136,
+   "sha256": "a3ad507395331a73894c1ea8c56b6dabc3508dd5c8c28cd81fef10a0ab116eec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/sets/corner",
+   "bytes": 1140,
+   "sha256": "52c4cc2c5595a13365aeccbe7866fcbb58853de01b70134ef565dca7e949bbb1",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/sets/inflow",
+   "bytes": 1141,
+   "sha256": "d4b9b0e4bd2745143aa6a796b690d2f71bb8bdd69a7529ba40f86caf33a065ff",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.02/U.gz",
+   "bytes": 710,
+   "sha256": "23d48fda83a8e06211188d2da38bf1875bd9769174a5acd201f8520d60b94501",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.02/p.gz",
+   "bytes": 515,
+   "sha256": "3e34f0f6ae53534ec82d1c1151c9cbfb5c4980293418e4b3c6eaa85172705466",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/U.gz",
+   "bytes": 710,
+   "sha256": "28832fded18c2cc351ab1a853fc5d8e5a72244710f4b46ef568c6398e29cd1ae",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/U.gz",
+   "bytes": 432,
+   "sha256": "d7f417f1d117c2e4803a751260ec15226900e990cf52d9579d7a2555ab97ee1b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/active.gz",
+   "bytes": 330,
+   "sha256": "3282c5885076b60bb93474f995682f93dc0b51333374a1b3b773af290b8b81d6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/age.gz",
+   "bytes": 329,
+   "sha256": "b089f039a922db50fbaf760c637dccea5fb8cc472b10be6f87ce83874271d812",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed.gz",
+   "bytes": 354,
+   "sha256": "09e78b19a5693576d85bbe992dfd4051549894168c30a2fbd697f43b0892fd14",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/coordinates.gz",
+   "bytes": 486,
+   "sha256": "cb3c6d8a77f6f8f11b01a10ea7e62aff2830f19bc12f08c93cd193409f938556",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/d.gz",
+   "bytes": 358,
+   "sha256": "9cd14b8f70f32695edc19fe895df12a137b9bf7fbaba21c725395aea871d9c5e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/origId.gz",
+   "bytes": 336,
+   "sha256": "5a7e16506ca0f8e62b60add6f32194c98dabd1c936045dada7b0cf9e406ff22a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/positions.gz",
+   "bytes": 434,
+   "sha256": "86b436e82a19aff3deade3f6ed96825ae1b2d8bfd5d4354a2d20c5b967d769f7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/boundary",
+   "bytes": 1282,
+   "sha256": "38b5bda46b92f7b33e5da707515a22d0d070e9ea05093e0e13ddc8bbf5a834cd",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/cellZones.gz",
+   "bytes": 461,
+   "sha256": "f79a6b614da74f8320f5a70a1c768e6d214d1d7a6c1c4ec57e88ff34dc357354",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/faceZones.gz",
+   "bytes": 416,
+   "sha256": "a636aebf1ab03f7f13fc60935e808980a4d91af656e7b9640d1ed3c2c5e39bea",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/faces.gz",
+   "bytes": 806,
+   "sha256": "501ab8c89e4623d42adce5ff8af91fcaec72c4255ea144b55fa7e9282b01c3d6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/neighbour.gz",
+   "bytes": 423,
+   "sha256": "e0f6746418081665ecc53f29df13be01ae38c9baaf77cd724e5108ecd0205b5b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/owner.gz",
+   "bytes": 461,
+   "sha256": "729717c3a0631b5c34de48e28f41ac1dfe89375c6accc23594bc6bc8a479baaf",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/points.gz",
+   "bytes": 536,
+   "sha256": "1ff014f05f60244963dc4667278cae6ceead39b4ef1717e22c679c60b29fcc2b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/sets/core.gz",
+   "bytes": 333,
+   "sha256": "8317a8ab1a7d3338304cecb94ea7682af83f18570ea18903dadcca06b7f55f14",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/sets/corner.gz",
+   "bytes": 331,
+   "sha256": "5d2f46ced53a814af81e8632ea4a8120c9f71c073dd76c0a46b5ac02957ccbe9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/sets/inflow.gz",
+   "bytes": 334,
+   "sha256": "206803cc697656d170da58c5525085b142fbacd9602743a0f0a04f86a8776d3f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/0.02/U",
+   "bytes": 1207,
+   "sha256": "1f51be0540e754519302efe322bf63bff10f37e802664d48c8d765fa6e35fc43",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/0.02/p",
+   "bytes": 1200,
+   "sha256": "6c8e29a480d0bd7ab0023d50d78caacad441ca60a22720d4a5a438f5920c068e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/boundary",
+   "bytes": 1278,
+   "sha256": "b5a74ae8979c951d0234d64cdb847c1455ab80fdb8e14ea4cdd385139f2a1197",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/cellZones",
+   "bytes": 1143,
+   "sha256": "f118713aaffd6395b23d7f9d562dc39189cd0ee25caf36be4170540b9890f1a7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/faceZones",
+   "bytes": 1102,
+   "sha256": "6d820f92e8e760e22f4cedca8c7709da4a2acc82c6a3d8e76507f52597ed10aa",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/faces",
+   "bytes": 981,
+   "sha256": "4d8ec5ac2652474fcc0389cde69399d61f8a84640fd732081fff7ea92854053b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/neighbour",
+   "bytes": 983,
+   "sha256": "33a49af8e87255809d1bfbc346ec3359631c416a5145261606adb702abb73b60",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/owner",
+   "bytes": 980,
+   "sha256": "8f33292ef61d4abe037d8d66ffed80281baa1da5b0cb512a11cfe4a7ce5df980",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/points",
+   "bytes": 978,
+   "sha256": "b4ba2b526a1bb3ec95bb6e79ee0c3fe245f3176e81dbc2a598ea4a704914de7a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/sets/core",
+   "bytes": 915,
+   "sha256": "c067ec78a040376bd37d7912f613546fd9bb39e6dc7cfbc2f5b1625a81f96bfb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/sets/corner",
+   "bytes": 918,
+   "sha256": "86fdb023cd38f204e521f908c2b472c4e04d3dc129387dc4f16932ad141adc6b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/sets/inflow",
+   "bytes": 917,
+   "sha256": "1902f83dbec60df41cd978f35187afe13c284b10fe90d112376944659b4ffd02",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/0.02/U",
+   "bytes": 1208,
+   "sha256": "f33a0b3e9ab177bdbdf0bd4d0f91881b8509611e18f14e6990fb005948d30723",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/0.02/p",
+   "bytes": 1201,
+   "sha256": "cff565b7efb708ebfe7a3e3fad36a9476351f451e62e7251499bfcb55329564b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/boundary",
+   "bytes": 1279,
+   "sha256": "f46bf068523ca04bba159224c9e61f1c06240ecee0cefab6677319ada04d6966",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/cellZones",
+   "bytes": 1154,
+   "sha256": "053e7b83d93746253c9ff62750decb1eef46da0bee2ec7a659bc6ee6865c5153",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/faceZones",
+   "bytes": 1110,
+   "sha256": "f0519886eb0269b7d31484b08c34312f3c4aedcdf93bb86b41a9fe709a3762c6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/faces",
+   "bytes": 1051,
+   "sha256": "7e7addb05e551b3c7de71dd3b4b63d08e471f3a32a52a3c447626fc7e5e663df",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/neighbour",
+   "bytes": 984,
+   "sha256": "f82832143d7d94dbcf8f79c124ab3ed367eae1038b16e15dad1f6dc537f9bafb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/owner",
+   "bytes": 1006,
+   "sha256": "71d104904dd383f78b82ca2915e4e9fb9cbf54ece84d46de2fca37ac9d6e8930",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/points",
+   "bytes": 1110,
+   "sha256": "28d536dbd73bce06c43d83805bfcf8ab3a9fe096d42d99ed8dea59f6a4577ef1",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/sets/core",
+   "bytes": 916,
+   "sha256": "5a91c056406ebd0c91d62394a60d51540d8b20e9086c448de7d15e05b74f91b7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/sets/corner",
+   "bytes": 919,
+   "sha256": "15b42b4544076f85e0bb00b9cf7da6294daa85b1723b3dfde1444514468ad5cc",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/sets/inflow",
+   "bytes": 918,
+   "sha256": "78d9f20da404a10083a0d80ebc7c80d82efed39a7ed3fc0f531ef97ca8fdf2f9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.02/U",
+   "bytes": 1761,
+   "sha256": "67962ffc2c60ca4f1f7d7ee78083c640eed3bde72b0f3d28a569a1148bba7c06",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.02/p",
+   "bytes": 1208,
+   "sha256": "8874a2c9f3bde415aa1235bd516dfd498433356ed390ae8469a048a1068da772",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/U",
+   "bytes": 1766,
+   "sha256": "9f1dd330a5833519335c0ee2ef6864c2e3dc35d4cd3fd0c92a970b6fa21ef2e4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 842,
+   "sha256": "80627d64e63bc2c8dfa1bffcab42cea0fb665109c9cb07c77474210124f50adb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 688,
+   "sha256": "fd333ded3aada85612544788cf875aa0df561a1d97d6d0440bd916db02e98b7a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 689,
+   "sha256": "32d2f878e5cf30147d1fbe351bcc5754bd419dacc23bb2b9d4389032703cb47b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 734,
+   "sha256": "35680c9fa34d7858f8c78a9cbdfb37f608a57f9efbbc4b7df8ea81f3f5e9d90e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 732,
+   "sha256": "371b3839fc6cd9dcf1509a79e360cdb1a1e379f645ae5fb0433477efaca71fd4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 694,
+   "sha256": "750cb6bb9a9c3d2b37609eaa960177a4810881a2499a603717b797018239e3ec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 908,
+   "sha256": "fb25e1755f12bbd6393d499347e40fdadcb5f71648f5ba5c31756dd4751059ec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/p",
+   "bytes": 1216,
+   "sha256": "0303120292dee7379572a4058585b8c778d05393ee41595e6cb2575e3f7f3d02",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/boundary",
+   "bytes": 1062,
+   "sha256": "e6be2fce82e616358577a212d2eedb3693c107a7617c918f277b9dd8db3c4cdc",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/cellZones",
+   "bytes": 946,
+   "sha256": "289923c8a1616ecd0ac42f6544e727877d11841cd1bdcb2f71336366d96daaa3",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/faceZones",
+   "bytes": 804,
+   "sha256": "45fee177895aa898dde206333f3d0743e29cfb67866d0000b510222a6e0c4fa5",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/faces",
+   "bytes": 1893,
+   "sha256": "acf83bc313e81442ff41ab5fa9c79836d31a9fdcb34d1260834e891f818f2954",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/neighbour",
+   "bytes": 856,
+   "sha256": "f0de6cb6b50fb49c05e35f19bf1b6685c004d204066fa71ad71663cba1378800",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/owner",
+   "bytes": 964,
+   "sha256": "72cadd7f32d401241547d6ee5220d3a36e638d236769ed29ec270d145c41fea8",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/points",
+   "bytes": 1577,
+   "sha256": "94574447197f0abfde76c31491f0ec80ef271f7a6d46208f5ace47dfb997b03b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/sets/core",
+   "bytes": 706,
+   "sha256": "bb4cfbb0edba110878939872573fc0eea26639edab6b8fda397c76c608763c67",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/sets/corner",
+   "bytes": 702,
+   "sha256": "cb077f937c71bf191b998d3fd1368925f0c1e6f230f3530c8b1b2393ba2a0122",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/sets/inflow",
+   "bytes": 704,
+   "sha256": "e38a2588c3acd8ad6e63b301d7901a32137cc3fb9705880ed7ced42134e29d08",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.02/U",
+   "bytes": 1463,
+   "sha256": "cf97255c81c09988805cfb58a3704b15482299100a8a360f8d9446551c603cad",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.02/p",
+   "bytes": 1143,
+   "sha256": "b5a0d9ac3c40129bef5d8895612652bafe9f04d7b229a1245abc6d8f307257fb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/U",
+   "bytes": 1463,
+   "sha256": "5015fb2f2a0396d22a83bf84d3a00c2d3d28cdfcc4e98efa33ea3d7b72fb135c",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 782,
+   "sha256": "4818f0dbea3558aa097bc08e0f3fbaef73d795e0702f574a305452e36d13754e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 706,
+   "sha256": "d97f3755f2a9a3a988e31832886a9cc06c643c0500ada61988f0d7ea3ce786ba",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 720,
+   "sha256": "e817b160486fcf40031920d5a7e02ac78fe595f6a192335c964f4c3a515b422d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 747,
+   "sha256": "cbdc8a6e57797734a9822274aabd47d132be7b35464ff0c7f3c18442f805e39a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 718,
+   "sha256": "61ea8e6ca1f3e918a454e019e2d68d7611351f977b871e9bd28248f1485c2f18",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 706,
+   "sha256": "72efbe80608156aa8ec991f78bed11d76007c7a821570faf745f197ed845cc73",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 882,
+   "sha256": "f90afc7b46aa6363129f98ad0459a9800ac1784acf4b386516423aa40cef0fb8",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/p",
+   "bytes": 1143,
+   "sha256": "41b8238d31375d79bcc613afe5b3b66deb29ec86eb868d2c5ef5ce1145357e45",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/boundary",
+   "bytes": 1063,
+   "sha256": "e6e6de434f3909e6fc54fd7219bda9b3e49d2d695013a4c8f19f506e0554374f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/cellZones",
+   "bytes": 991,
+   "sha256": "508128776572bbb0958df548ef989ee4588350bc8294d0b53b9dbc8258a9e564",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/faceZones",
+   "bytes": 813,
+   "sha256": "89583e10941d1f3c41a4dab3ad6073a6283d3aaed51d31e986cd15c2d3e9edd4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/faces",
+   "bytes": 2382,
+   "sha256": "9233a48359401b1c8247feafc245cffa7a7c0197385f2172ae968694aed9ed8f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/neighbour",
+   "bytes": 905,
+   "sha256": "bb9671176723d4e2e43729c52af7a9e01160b73ddbd2a24a9dc11e06529d4afb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/owner",
+   "bytes": 1093,
+   "sha256": "59654a6a9bca8989701330fbaf16d604fc358b40a01751addb04e2ac79d61b8a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/points",
+   "bytes": 1984,
+   "sha256": "fca7aaa96956551caf3047c085f8c91e44b83b7081ece8cb152ada5f5b023c6c",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/sets/core",
+   "bytes": 707,
+   "sha256": "8650ec0ffdf83dbe0e9d2a8b7bfed2bf4ac830cacf128ea34faa5ac5ca3195a4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/sets/corner",
+   "bytes": 703,
+   "sha256": "9500db26af598e7435139899af375628bfc639e4dcc37c0e01fd6fcf8a965e6e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/sets/inflow",
+   "bytes": 705,
+   "sha256": "e7faf52177eedf146c70cb1fe73dc3a474e165b37032a477a1ad33bec567e2c2",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
    "path": "tests/python/meshes/patran/mixed_linear.pat",
    "bytes": 7225,
    "sha256": "f8467ba08f2d8eedc418ad54407c15728eac06798c919ba10a483c16853bb067",

@@ -2889,7 +2889,7 @@ jobs:
   # would skip on.
   # --------------------------------------------------------------------------
   dolfinx-open3d:
-    name: DOLFINx and Open3D bridges
+    name: DOLFINx and Open3D bridges, MDAL
     needs: [lint]
     runs-on: ubuntu-24.04
     defaults:
@@ -2906,6 +2906,7 @@ jobs:
           environment-name: fem
           create-args: >-
             -c conda-forge python=3.12 fenics-dolfinx cxx-compiler cmake ninja pybind11 scikit-build-core numpy rich pytest pip
+            mdal netcdf4 libnetcdf hdf5
       - name: Build meshio++ and install Open3D
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: "4"
@@ -2916,6 +2917,9 @@ jobs:
         run: python -c "import dolfinx, open3d; print(dolfinx.__version__, open3d.__version__)"
       - name: Bridge tests, on one rank and two
         run: python -m pytest tests/python/test_dolfinx.py tests/python/test_open3d.py -v
+      # MDAL is QGIS's mesh library, on conda-forge only: Selafin and UGRID both ways.
+      - name: Selafin and UGRID against MDAL
+        run: MESHIOPLUSPLUS_MDAL_LIB="$CONDA_PREFIX/lib/libmdal.so" python -m pytest tests/python/test_mdal.py -v
 
   # --------------------------------------------------------------------------
   # The Conduit Mesh Blueprint adapter (roadmap 10.1) against LLNL Conduit

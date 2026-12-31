@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1638,7 +1639,7 @@ TEST(OpenFoamPatchValuesOutput, NoBoundaryValuesLeavesTheCatchAllAlone) {
     fs::remove_all(base, ec);
 }
 
-TEST(OpenFoamPatchValuesOutput, ConstraintPatchesGetNoValues) {
+TEST(OpenFoamPatchValuesOutput, ConstraintPatchesGetTheirTypeAndNoValues) {
     meshioplusplus::OpenFoamInfo info;
     const meshioplusplus::Mesh m = single_hex_with_boundary(true, info);
     info.mPatchTypes[-2] = "symmetry";
@@ -1646,7 +1647,8 @@ TEST(OpenFoamPatchValuesOutput, ConstraintPatchesGetNoValues) {
     meshioplusplus::write_openfoam((base / "case.foam").string(), m, info);
     const std::string text = slurp(base / "0" / "p");
     EXPECT_NE(text.find("    alpha\n"), std::string::npos);
-    EXPECT_EQ(text.find("    beta\n"), std::string::npos);
+    EXPECT_NE(text.find("    beta\n    {\n        type            symmetry;\n    }\n"),
+              std::string::npos);
     std::error_code ec;
     fs::remove_all(base, ec);
 }
@@ -1708,7 +1710,8 @@ TEST(OpenFoamPatchValuesOutput, RegionAndDecomposedCasesCarryPatchValues) {
     meshioplusplus::write_openfoam_decomposed((dbase / "case.foam").string(), grid, dinfo, {});
     const std::string proc0 = slurp(dbase / "processor0" / "0" / "p");
     EXPECT_NE(proc0.find("defaultFaces"), std::string::npos);
-    EXPECT_EQ(proc0.find("procBoundary"), std::string::npos);
+    EXPECT_NE(proc0.find("    {\n        type            processor;\n", proc0.find("procBoundary")),
+              std::string::npos);
     meshioplusplus::OpenFoamInfo dread;
     const meshioplusplus::Mesh dback = read_case(dbase / "case.foam", dread);
     EXPECT_EQ(boundary_face_values(dback, "p", 1), boundary_face_values(grid, "p", 1));
@@ -2037,5 +2040,273 @@ TEST(OpenFoamWriter, CollatedProcessorsLayoutReconstructs) {
     ASSERT_GE(back.NumCellBlocks(), 1u);
     EXPECT_EQ(back.Cells(0).NumCells(), 8u);
     EXPECT_EQ(back.NumPoints(), 27u);
+    fs::remove_all(base, ec);
+}
+
+// The forms OpenFOAM's own files have (the Python suite reads real ones, tests/python/meshes/
+// openfoam); each is built here from bytes.
+namespace {
+
+std::string foam_real_header(const std::string& rClass, const std::string& rFormat) {
+    return "FoamFile\n{\n    version     2.0;\n    format      " + rFormat + ";\n    class       " +
+           rClass +
+           ";\n    object      any;\n    meta\n    {\n        names 1 ( a );\n    }\n}\n// * "
+           "//\n\n";
+}
+
+template <typename T>
+std::string foam_raw(const std::vector<T>& rValues) {
+    std::string out(rValues.size() * sizeof(T), '\0');
+    std::memcpy(out.data(), rValues.data(), out.size());
+    return out;
+}
+
+void foam_put(const fs::path& rPath, const std::string& rText) {
+    fs::create_directories(rPath.parent_path());
+    std::ofstream(rPath, std::ios::binary) << rText;
+}
+
+/// One unit hexahedron, its lists on one line as OpenFOAM writes short ones.
+fs::path foam_one_cell() {
+    const fs::path base = temp_case_dir();
+    const fs::path poly = base / "constant" / "polyMesh";
+    foam_put(poly / "points",
+             foam_real_header("vectorField", "ascii") +
+                 "8((0 0 0) (1 0 0) (1 1 0) (0 1 0) (0 0 1) (1 0 1) (1 1 1) (0 1 1))\n");
+    foam_put(poly / "faces", foam_real_header("faceList", "ascii") +
+                                 "6\n(\n4(0 4 7 3)\n4(1 2 6 5)\n4(0 1 5 4)\n4(3 7 6 2)\n"
+                                 "4(0 3 2 1)\n4(4 5 6 7)\n)\n");
+    foam_put(poly / "owner", foam_real_header("labelList", "ascii") + "6{0}\n");
+    foam_put(poly / "neighbour", foam_real_header("labelList", "ascii") + "0()\n");
+    foam_put(poly / "boundary",
+             foam_real_header("polyBoundaryMesh", "ascii") +
+                 "1\n(\n    walls\n    {\n        type wall;\n        nFaces 6;\n"
+                 "        startFace 0;\n    }\n)\n");
+    return base;
+}
+
+void foam_expect_one_cell(const fs::path& rBase) {
+    meshioplusplus::OpenFoamInfo info;
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_openfoam(rBase.string(), info);
+    ASSERT_EQ(mesh.NumPoints(), 8u);
+    ASSERT_EQ(mesh.NumCellBlocks(), 2u);
+    EXPECT_EQ(mesh.Cells(0).Type(), "hexahedron");
+    EXPECT_EQ(mesh.Cells(0).NumCells(), 1u);
+    EXPECT_EQ(mesh.Cells(1).NumCells(), 6u);
+    EXPECT_DOUBLE_EQ(mesh.Points().As<double>()[6 * 3 + 2], 1.0);
+}
+
+}  // namespace
+
+TEST(OpenFoamRealForms, ShortAndUniformListsOnOneLine) {
+    const fs::path base = foam_one_cell();
+    foam_expect_one_cell(base);
+    foam_put(base / "constant" / "polyMesh" / "owner",
+             foam_real_header("labelList", "ascii") + "6000000000{0}\n");
+    meshioplusplus::OpenFoamInfo info;
+    EXPECT_THROW(meshioplusplus::read_openfoam(base.string(), info), meshioplusplus::ReadError);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+// Neither file names an `arch`, as the Foundation's do not: 32-bit labels are told by where the
+// brackets close.
+TEST(OpenFoamRealForms, BinaryCompactFacesWithoutAnArch) {
+    const fs::path base = foam_one_cell();
+    const fs::path poly = base / "constant" / "polyMesh";
+    const std::vector<std::int32_t> starts{0, 4, 8, 12, 16, 20, 24};
+    const std::vector<std::int32_t> nodes{0, 4, 7, 3, 1, 2, 6, 5, 0, 1, 5, 4,
+                                          3, 7, 6, 2, 0, 3, 2, 1, 4, 5, 6, 7};
+    const std::string head = foam_real_header("faceCompactList", "binary") + "\n7\n(";
+    foam_put(poly / "faces", head + foam_raw(starts) + ")\n24\n(" + foam_raw(nodes) + ")\n");
+    foam_put(poly / "owner", foam_real_header("labelList", "binary") + "\n6\n(" +
+                                 foam_raw(std::vector<std::int32_t>(6, 0)) + ")\n");
+    foam_put(poly / "neighbour", foam_real_header("labelList", "binary") + "\n0\n");
+    foam_expect_one_cell(base);
+
+    const std::vector<std::int64_t> starts64(starts.begin(), starts.end());
+    const std::vector<std::int64_t> nodes64(nodes.begin(), nodes.end());
+    foam_put(poly / "faces", head + foam_raw(starts64) + ")\n24\n(" + foam_raw(nodes64) + ")\n");
+    foam_expect_one_cell(base);
+
+    meshioplusplus::OpenFoamInfo info;
+    for (const std::vector<std::int32_t>& r_bad :
+         {std::vector<std::int32_t>{0, 4, 8, 12, 16, 20, 23},
+          std::vector<std::int32_t>{0, 4, 8, 6, 16, 20, 24},
+          std::vector<std::int32_t>{1, 4, 8, 12, 16, 20, 24},
+          std::vector<std::int32_t>{0, 4, 8, 12, 16, 20, 2000000000}}) {
+        foam_put(poly / "faces", head + foam_raw(r_bad) + ")\n24\n(" + foam_raw(nodes) + ")\n");
+        EXPECT_THROW(meshioplusplus::read_openfoam(base.string(), info), meshioplusplus::ReadError);
+    }
+    foam_put(poly / "faces", head + foam_raw(starts) + ")\n");
+    EXPECT_THROW(meshioplusplus::read_openfoam(base.string(), info), meshioplusplus::ReadError);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+// OpenFOAM writes the blocks one after the other with no list around them, and gives only the
+// first a header.
+TEST(OpenFoamRealForms, CollatedBlocksWithoutAnEnclosingList) {
+    const fs::path base = foam_one_cell();
+    const fs::path poly = base / "constant" / "polyMesh";
+    const fs::path collated = base / "processors1" / "constant" / "polyMesh";
+    const auto block = [](const std::string& rText) {
+        return "\n\n// processor0\n" + std::to_string(rText.size()) + "\n(" + rText + ")\n";
+    };
+    const auto outer = [](const std::string& rClass) {
+        return "FoamFile\n{\n    format      binary;\n    arch        \"LSB;label=32;scalar=64\";\n"
+               "    class       decomposedBlockData;\n    data.format ascii;\n    data.class  " +
+               rClass + ";\n}\n// * //\n";
+    };
+    for (const char* p_name : {"points", "faces", "owner", "neighbour", "boundary"}) {
+        std::ifstream in(poly / p_name, std::ios::binary);
+        std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        // without its header, the form of every block but the first
+        foam_put(collated / p_name, outer("any") + block(text.substr(text.find("// * //"))));
+    }
+    foam_put(collated / "pointProcAddressing",
+             outer("labelList") + block("\n8(0 1 2 3 4 5 6 7)\n"));
+    foam_put(collated / "cellProcAddressing", outer("labelList") + block("\n1(0)\n"));
+    foam_put(collated / "faceProcAddressing", outer("labelList") + block("\n6(1 2 3 4 5 6)\n"));
+    foam_put(collated / "boundaryProcAddressing", outer("labelList") + block("\n1(0)\n"));
+    foam_put(collated / "sets" / "one",
+             outer("cellSet") + block(foam_real_header("cellSet", "ascii") + "1(0)\n"));
+    std::error_code ec;
+    fs::remove_all(base / "constant", ec);
+    foam_expect_one_cell(base);
+    meshioplusplus::OpenFoamInfo info;
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_openfoam(base.string(), info);
+    ASSERT_EQ(mesh.NumRegions(), 1u);
+    EXPECT_EQ(mesh.Region(0).mName, "set:one");
+    fs::remove_all(base, ec);
+}
+
+TEST(OpenFoamRealForms, ZoneFlipMapsNameTheNeighbourCell) {
+    const fs::path base = temp_case_dir();
+    meshioplusplus::Mesh grid = foam_test_grid(2);
+    meshioplusplus::write_openfoam((base / "case.foam").string(), grid, {}, {});
+    const auto side = [&](const std::string& rFlips) {
+        foam_put(base / "constant" / "polyMesh" / "faceZones",
+                 foam_real_header("regIOobject", "ascii") +
+                     "1\n(\nsheet\n{\n    type faceZone;\nfaceLabels      List<label> 2(0 1);\n"
+                     "flipMap         List<bool> " +
+                     rFlips + ";\n}\n)\n");
+        meshioplusplus::OpenFoamInfo info;
+        const meshioplusplus::Mesh mesh =
+            meshioplusplus::read_openfoam((base / "case.foam").string(), info);
+        const std::int64_t* e = mesh.Region(0).Entries();
+        return std::vector<std::int64_t>{e[0], e[2]};
+    };
+    const std::vector<std::int64_t> owners = side("2{false}");
+    const std::vector<std::int64_t> neighbours = side("2{true}");
+    EXPECT_EQ(side("2(0 0)"), owners);
+    EXPECT_EQ(side("2(1 1)"), neighbours);
+    // a region sorts its entries, so the owner's comes first
+    EXPECT_EQ(side("2(true false)"), (std::vector<std::int64_t>{owners[1], neighbours[0]}));
+    EXPECT_NE(owners[0], neighbours[0]);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
+TEST(OpenFoamRealForms, CloudPositionsInTextAndBinary) {
+    const fs::path base = foam_one_cell();
+    const fs::path cloud = base / "1" / "lagrangian" / "c";
+    const auto points = [&]() {
+        const meshioplusplus::Mesh mesh =
+            meshioplusplus::read_openfoam_cloud(base.string(), "c", {});
+        const double* p = mesh.Points().As<double>();
+        return std::vector<double>(p, p + mesh.NumPoints() * 3);
+    };
+    const std::vector<double> want{0.25, 0.5, 0.5, 0.5, 0.5, 0.75};
+    foam_put(cloud / "positions", foam_real_header("Cloud<basicParcel>", "ascii") +
+                                      "2\n(\n(0.25 0.5 0.5) 0\n(0.5 0.5 0.75) 0\n)\n");
+    EXPECT_EQ(points(), want);
+
+    const auto entry = [](const std::vector<double>& rValues,
+                          const std::vector<std::int32_t>& rLabels) {
+        return "(" + foam_raw(rValues) + foam_raw(rLabels) + ")\n";
+    };
+    foam_put(cloud / "positions", foam_real_header("Cloud<basicParcel>", "binary") + "\n2\n(\n" +
+                                      entry({0.25, 0.5, 0.5}, {0}) + entry({0.5, 0.5, 0.75}, {0}) +
+                                      ")\n");
+    EXPECT_EQ(points(), want);
+
+    // Halfway from the cell's centre to face 5's first point, then the centre: the
+    // Foundation's `positions`, and what OpenCFD's puts beside them in `coordinates`.
+    const std::string bary =
+        entry({0.5, 0.5, 0.0, 0.0}, {0, 5, 1}) + entry({1.0, 0.0, 0.0, 0.0}, {0, 5, 1});
+    const std::string file =
+        foam_real_header("Cloud<basicParcel>", "binary") + "\n2\n(\n" + bary + ")\n";
+    const std::vector<double> placed{0.25, 0.25, 0.75, 0.5, 0.5, 0.5};
+    foam_put(cloud / "positions", file);
+    EXPECT_EQ(points(), placed);
+    std::error_code ec;
+    fs::rename(cloud / "positions", cloud / "coordinates", ec);
+    EXPECT_EQ(points(), placed);
+
+    foam_put(cloud / "positions", file.substr(0, file.size() - 20));
+    EXPECT_THROW(points(), meshioplusplus::ReadError);
+    fs::remove_all(base, ec);
+}
+
+// Found by mutating real cases: each read past an array before the lists were checked against
+// one another.
+TEST(OpenFoamRealForms, ListsThatDoNotFitOneAnotherAreRefused) {
+    const fs::path base = foam_one_cell();
+    const fs::path poly = base / "constant" / "polyMesh";
+    meshioplusplus::OpenFoamInfo info;
+    const auto refused = [&]() {
+        EXPECT_THROW(meshioplusplus::read_openfoam(base.string(), info), meshioplusplus::ReadError);
+    };
+    foam_put(poly / "owner", foam_real_header("labelList", "ascii") + "5{0}\n");
+    refused();
+    foam_put(poly / "owner", foam_real_header("labelList", "ascii") + "6{0}\n");
+
+    // The same cell as the only processor of a decomposed case.
+    const fs::path proc = base / "processor0" / "constant" / "polyMesh";
+    std::error_code ec;
+    fs::create_directories(proc.parent_path(), ec);
+    fs::rename(poly, proc, ec);
+    const auto addressing = [&](const char* pName, const std::string& rList) {
+        foam_put(proc / pName, foam_real_header("labelList", "ascii") + rList + "\n");
+    };
+    const auto good = [&]() {
+        addressing("pointProcAddressing", "8(0 1 2 3 4 5 6 7)");
+        addressing("cellProcAddressing", "1(0)");
+        addressing("faceProcAddressing", "6(1 2 3 4 5 6)");
+        addressing("boundaryProcAddressing", "1(0)");
+    };
+    good();
+    foam_expect_one_cell(base);
+    for (const auto& [p_name, p_list] : std::vector<std::pair<const char*, const char*>>{
+             {"pointProcAddressing", "7(0 1 2 3 4 5 6)"},
+             {"pointProcAddressing", "8(0 1 2 3 4 5 6 -7)"},
+             {"pointProcAddressing", "8(0 1 2 3 4 5 6 99999999999)"},
+             {"cellProcAddressing", "0()"},
+             {"cellProcAddressing", "1(-1)"},
+             {"cellProcAddressing", "1(99999999999)"},
+             {"faceProcAddressing", "7(1 2 3 4 5 6 7)"},
+             {"faceProcAddressing", "6(1 2 3 4 5 0)"},
+             {"faceProcAddressing", "6(1 2 3 4 5 99999999999)"}}) {
+        good();
+        addressing(p_name, p_list);
+        SCOPED_TRACE(std::string(p_name) + " " + p_list);
+        refused();
+    }
+    fs::remove_all(base, ec);
+}
+
+// Older files pad `neighbour` to every face with -1.
+TEST(OpenFoamRealForms, ACloudOverAPaddedNeighbourList) {
+    const fs::path base = foam_one_cell();
+    foam_put(base / "constant" / "polyMesh" / "neighbour",
+             foam_real_header("labelList", "ascii") + "6{-1}\n");
+    foam_put(base / "1" / "lagrangian" / "c" / "positions",
+             foam_real_header("Cloud<basicParcel>", "ascii") + "1\n(\n(1 0 0 0) 0 5 1\n)\n");
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_openfoam_cloud(base.string(), "c", {});
+    ASSERT_EQ(mesh.NumPoints(), 1u);
+    EXPECT_DOUBLE_EQ(mesh.Points().As<double>()[0], 0.5);
+    std::error_code ec;
     fs::remove_all(base, ec);
 }

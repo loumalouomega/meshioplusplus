@@ -136,15 +136,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
   - **2.3.3.5 Measured binary verification.** Verify the C-binary (`80`-char header + `int32` count + `[id, x, y, z]` vs planar `[x..][y..][z..]`) and Fortran-record particle file layout against a binary `measured:` file written by Ansys EnSight itself.
 - **Done when.** A structured `block` part round-trips as `block` in `.geo`, multi-time-set `.case` files resolve each variable's own step table, and an EnSight-written binary particle case reads… ([Details →](./roadmap_details/02_format_reach.md#233-ensight-gold))
 
-#### 2.3.5 OpenFOAM **S**
-
-- **State today.** `openfoam.cpp` + `openfoam_parse.cpp` + `openfoam_write.cpp` / `openfoam/_openfoam.py` (single-region `polyMesh` only, `PARTIAL_ENGINE_EXEMPT["openfoam"]`).
-- **Steps.**
-  - **2.3.5.1 Fixtures.** Commit a `blockMesh` + `simpleFoam` tutorial case written with `writeCompression on`, one with `sets`, one with a `lagrangian` cloud and one collated…
-  - **2.3.5.2 Read-equality tests.** In `tests/python/test_openfoam.py` and `tests/cpp/test_openfoam.cpp`, read each compressed case and its uncompressed twin and compare points, faces…
-  - **2.3.5.3 `checkMesh` job.** An optional job in `.github/workflows/` running ESI and Foundation containers on a case `write_openfoam` wrote.
-- **Done when.** A tutorial case's `sets`, a `lagrangian` cloud, a collated `processors<N>/` case, and a `blockMesh` + `simpleFoam` case written by OpenFOAM with `writeCompression on` read equal to their uncompressed twins (synthetic cases stand in until upstream OpenFOAM fixtures are committed). ([Details →](./roadmap_details/02_format_reach.md#235-openfoam))
-
 #### 2.3.7 The structured VTK family **S**
 
 - **State today.** `.pvts`, `.pvtr`, and `.pvti` are read and written by both engines (splitting by `partition:part` when parts are axis-aligned boxes).
@@ -198,10 +189,10 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
 
 - **State today.** `formats/adcirc.cpp`, `formats/ugrid_nc.cpp` and `formats/selafin.cpp` with their Python twins read and write meshes, nodal and elemental fields and time series, tested on inline-built files (`tests/python/test_adcirc.py`, `test_ugrid_nc.py`, `test_selafin.py`).
 - **Steps.**
-  - **2.4.3.2 UGRID-conventions NetCDF: verify.** Test `ugrid_nc` on an upstream Delft3D-FM `_map.nc` (mixed triangles/quads/pentagons with `mesh2d_face_nodes` `_FillValue` padding and face/edge velocity variables).
+  - **2.4.3.2 UGRID-conventions NetCDF: verify.** Test `ugrid_nc` (which agrees with `MDAL` both ways) on an upstream Delft3D-FM `_map.nc` (mixed triangles/quads/pentagons with `mesh2d_face_nodes` `_FillValue` padding and face/edge velocity variables).
   - **2.4.3.3 ADCIRC: verify.** Test `adcirc` on ADCIRC's public quarter-annular tidal harbour benchmark (`fort.14`, `fort.63`, `fort.64`), add weir/barrier pair columns (`IBTYPE = 4, 24` front/back node pairs and crest heights in `field_data`), and verify NetCDF `fort.63.nc` delegates cleanly through `ugrid_nc`.
-  - **2.4.3.4 TELEMAC Selafin: verify.** Cross-check `selafin` single/double-precision 2-D and 3-D sigma-layer (`NPLAN > 1` prisms) outputs against Blue Kenue / QGIS `MDAL` (`MIT`/`LGPL` via subprocess) or a local TELEMAC run.
-- **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and `selafin` 3-D prism extrusion matches `MDAL`. ([Details →](./roadmap_details/02_format_reach.md#243-coastal-and-ocean-meshes))
+  - **2.4.3.4 TELEMAC-3D Selafin: verify.** Read a 3-D file (`NPLAN > 1` prisms) a local TELEMAC-3D run or Blue Kenue wrote. 2-D files agree with `MDAL` in both directions (`tests/python/test_mdal.py`); `MDAL` refuses 3-D ones.
+- **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. ([Details →](./roadmap_details/02_format_reach.md#243-coastal-and-ocean-meshes))
 
 #### 2.4.5 3MF: verify **XS**
 

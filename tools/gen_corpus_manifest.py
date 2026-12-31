@@ -295,6 +295,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "meshio++ test suite",
         "third_party": False,
     },
+    "tests/python/meshes/openfoam": {
+        "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+        "licence": "MIT",
+        "source": "tools/gen_openfoam_fixtures.py",
+        "third_party": False,
+    },
     "tests/python/meshes/patran": {
         "producer": "meshio++ test fixtures",
         "licence": "MIT",

@@ -247,6 +247,22 @@ struct UgFile {
 };
 
 /// The topology variable, its dimensions, and the time axis of its data.
+/// Whether variable @p Varid is the mesh's own coordinates or connectivity, not data: Delft3D-FM
+/// and MDAL give those `mesh` and `location` attributes too.
+bool ug_is_mesh_part(int Ncid, int Topology, int Varid) {
+    if (!ug_att(Ncid, Varid, "cf_role").empty())
+        return true;
+    char name[NC_MAX_NAME + 1] = {0};
+    ug_check(nc_inq_varname(Ncid, Varid, name), "inq_varname");
+    for (const char* p_att :
+         {"node_coordinates", "edge_coordinates", "face_coordinates", "volume_coordinates"}) {
+        const std::vector<std::string> names = ug_split(ug_att(Ncid, Topology, p_att));
+        if (std::find(names.begin(), names.end(), name) != names.end())
+            return true;
+    }
+    return false;
+}
+
 UgFile ug_scan(int Ncid) {
     UgFile f;
     f.mNcid = Ncid;
@@ -288,7 +304,8 @@ UgFile ug_scan(int Ncid) {
                                       : ug_dimid(Ncid, edge_dim);
     // The time axis: the leading extra dimension of the first data variable that has one.
     for (int v = 0; v < nvars && f.mTimeDim < 0; ++v) {
-        if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty())
+        if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty() ||
+            ug_is_mesh_part(Ncid, topo, v))
             continue;
         const std::vector<int> dims = ug_dimids(Ncid, v);
         if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mVolumeDim &&
@@ -511,7 +528,7 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
         std::string name = ug_att(ncid, v, kUgNameAtt);
         if (name.empty())
             name = vname;
-        if (loc_dim < 0 || !rOptions.WantsArray(name))
+        if (loc_dim < 0 || !rOptions.WantsArray(name) || ug_is_mesh_part(ncid, topo, v))
             continue;
         const std::vector<int> dims = ug_dimids(ncid, v);
         std::vector<std::size_t> start(dims.size(), 0), count(dims.size(), 1);

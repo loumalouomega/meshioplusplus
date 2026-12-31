@@ -113,6 +113,43 @@ jobs:
             --gtest_filter="-FitCad*:OctreeMesh*:MeshCad*:PatchNetwork*:HexDualSchemes*"
 
   # --------------------------------------------------------------------------
+  # OpenFOAM's own checkMesh, foamToVTK and reconstructPar on cases meshio++
+  # wrote, in OpenCFD's container and the Foundation's. Weekly because the
+  # images are 2 and 4 GB. The tests skip without MESHIOPLUSPLUS_OPENFOAM_IMAGE.
+  # --------------------------------------------------------------------------
+  openfoam-checkmesh:
+    name: OpenFOAM checkMesh (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: OpenCFD v2412
+            image: opencfd/openfoam-default:2412@sha256:1ba02114b1c025c370f2e269a07677c16c9bea8d990fcd75ac8378aff9d41b50
+          - name: Foundation 11
+            image: openfoam/openfoam11-paraview510:11@sha256:fd10956e0b1eb70f9808baf2857e4baf846a0f6f272f73b6d00546eae96be181
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Pull OpenFOAM
+        run: docker pull "${{ matrix.image }}"
+      - name: Install meshio++
+        run: |
+          python -m pip install --upgrade pip
+          pip install . pytest
+      - name: checkMesh, foamToVTK and reconstructPar on written cases
+        env:
+          MESHIOPLUSPLUS_OPENFOAM_IMAGE: ${{ matrix.image }}
+        run: python -m pytest tests/python/test_openfoam_checkmesh.py -v
+
+  # --------------------------------------------------------------------------
   # Check pinned C/C++ libraries in build/deps-pins.sh against upstream latest
   # releases (roadmap 3.14).
   # --------------------------------------------------------------------------

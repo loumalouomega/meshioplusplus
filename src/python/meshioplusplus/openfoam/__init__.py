@@ -32,11 +32,11 @@ def read(filename, region="", points_only=False, arrays=None, time_step=0, cloud
     rather than silently falling back to a worse or plain-wrong result.
 
     ``cloud`` reads one Lagrangian cloud (``<case>/<time>/lagrangian/<cloud>/``)
-    instead of the mesh: its particles as ``vertex`` cells at the Cartesian
-    ``coordinates``, with the cloud's per-particle fields as ``point_data``.
+    instead of the mesh: its particles as ``vertex`` cells, with the cloud's
+    per-particle fields as ``point_data``. The Cartesian ``positions`` are used where
+    there are any; barycentric ones are placed in the case's mesh.
     ``time_step`` selects among the time directories that hold the cloud. A particle
-    is not a node of the case's mesh, so this is a separate mesh; clouds with only
-    barycentric ``positions`` are refused. Core only.
+    is not a node of the case's mesh, so this is a separate mesh. Core only.
     """
     if cloud:
         return _core.openfoam_read_cloud(

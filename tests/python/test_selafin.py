@@ -13,7 +13,7 @@ from meshioplusplus.selafin import _selafin
 L = (4, ">")
 
 
-def _slf(path, *, double=False, steps=2, nplan=0, ndp=3, date=False):
+def _slf(path, *, double=False, steps=2, nplan=0, ndp=3, date=False, origin=(0, 0)):
     dt = ">f8" if double else ">f4"
     if ndp == 6:  # two planes of a triangle: one prism
         x = np.array([0.0, 1.0, 0.0, 0.0, 1.0, 0.0])
@@ -34,7 +34,9 @@ def _slf(path, *, double=False, steps=2, nplan=0, ndp=3, date=False):
     for n, u in zip(names, ["M", "M/S"]):
         out.append(fortran_record(n.ljust(16).encode() + u.ljust(16).encode(), L))
     out.append(
-        fortran_record(struct.pack(">10i", 1, 0, 0, 0, 0, 0, nplan, 0, 0, int(date)), L)
+        fortran_record(
+            struct.pack(">10i", 1, 0, *origin, 0, 0, nplan, 0, 0, int(date)), L
+        )
     )
     if date:
         out.append(fortran_record(struct.pack(">6i", 2024, 1, 2, 3, 4, 5), L))
@@ -82,6 +84,12 @@ def test_steps_and_precision(tmp_path, reader, double, date):
     assert np.allclose(last.field_data["meshio:time"], [100.0])
     with pytest.raises(mio.ReadError, match="out of range"):
         reader(path, time_step=3)
+
+
+def test_the_origin_is_added_to_the_points(tmp_path, reader):
+    _slf(tmp_path / "a.slf", origin=(650000, -120))
+    mesh = reader(tmp_path / "a.slf")
+    assert mesh.points[2].tolist() == [650001.0, -119.0, 0.0]
 
 
 def test_time_values_and_a_truncated_last_step(tmp_path):

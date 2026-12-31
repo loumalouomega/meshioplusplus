@@ -1037,7 +1037,6 @@ def roadmap_map():
                 ("2.3.1 CGNS", "L"),
                 ("2.3.2 Exodus assemblies", "S"),
                 ("2.3.3 EnSight particles", "M"),
-                ("2.3.5 OpenFOAM", "S"),
                 ("2.3.7 VTK structured", "S"),
                 ("2.3.8 decomposed files", "M"),
                 ("2.3.9 glTF codecs", "M"),

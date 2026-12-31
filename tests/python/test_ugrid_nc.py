@@ -92,6 +92,33 @@ def test_mixed_faces_edges_and_steps(tmp_path, reader, transposed, start):
         reader(path, time_step=5)
 
 
+@pytest.mark.parametrize("transposed", [False, True])
+def test_the_meshs_own_variables_are_not_data(tmp_path, reader, transposed):
+    """Delft3D-FM and MDAL put `mesh` and `location` on the coordinates and tables too."""
+    path = tmp_path / "m.nc"
+    _mixed_file(path, transposed)
+    plain = reader(path, time_step=1)
+    with netCDF4.Dataset(path, "a") as nc:
+        nc["Mesh2"].face_coordinates = "Mesh2_face_x"
+        nc.createVariable("Mesh2_face_x", "f8", ("nFaces",))[:] = [0.5, 1.5, 1.5]
+        for name, location in [
+            ("Mesh2_node_x", "node"),
+            ("Mesh2_node_y", "node"),
+            ("Mesh2_face_nodes", "face"),
+            ("Mesh2_face_x", "face"),
+            ("Mesh2_edge_nodes", "edge"),
+        ]:
+            nc[name].mesh = "Mesh2"
+            nc[name].location = location
+    mesh = reader(path, time_step=1)
+    assert set(mesh.point_data) == set(plain.point_data) == {"waterlevel"}
+    assert set(mesh.cell_data) == set(plain.cell_data)
+    assert mesh.field_data["meshio:time"].tolist() == [20.0]
+    np.testing.assert_array_equal(
+        mesh.point_data["waterlevel"], plain.point_data["waterlevel"]
+    )
+
+
 def test_edge_data_of_a_face_topology_carries_side_of(tmp_path, reader):
     # roadmap 8.4: edge (0, 3) is the quad's edge 3, (2, 5) edge 1 of the
     # triangle (1, 2, 5); global cells number the triangles first.
