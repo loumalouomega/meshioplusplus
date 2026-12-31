@@ -176,6 +176,8 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Fixed:** the Python MDPA writer dropped `cell_data` in the library's own layout, one array per block, and with it its preserved ids and property ids.
 - **Fixed: smaller Linux and macOS wheels.** They carried the core library three times, once per versioned name, because a wheel stores no symbolic links: 40 of the 65.6 MB of a v23.1.1 Linux wheel. They now hold one file, `libmeshioplusplus_core_meshio.so` (`.dylib`), without a version in its name; `find_package` and pkg-config find it as before, and the ABI check does not depend on the name. The pkg-config file of a wheel named an include directory that does not exist, which is fixed too.
 - **Decided: the Python bindings stay on pybind11.** One binding unit was ported to nanobind and measured ([findings](doc/spikes.md#nanobind-formerly-roadmap-4-17), roadmap 4.17).
+- **Added:** [`to_manim(mesh)`](doc/manim.md) turns a mesh into a [ManimCommunity](https://www.manim.community/) group with one polygon per face, for animations: whole quadrilaterals and polygons, curved edges on curved cells, colours from any array, feature edges, cells drawn apart. The new extra is `[manim]`; `has_manim()` tells whether it works. `example/manim/` holds animations built on it (a field played back, a mode shape, a mesh refined, wiped, exploded or grown) and twelve short episodes that explain meshes; a release attaches them as videos (roadmap 13).
+- **Fixed:** the [tessellation](doc/tessellation.md) page says that `levels` counts divisions for quadrilaterals and hexahedra but splits for triangles and tetrahedra, `2**levels` divisions per edge.
 
 ## v23.1.1 (2026-12-27)
 

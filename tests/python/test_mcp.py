@@ -2861,6 +2861,8 @@ _NOT_TOOLS = {
     "from_open3d",
     "to_dolfinx",
     "from_dolfinx",
+    # A mobject is a picture in memory; render_mesh writes a picture to a file.
+    "to_manim",
     # A solver's mesh in memory; `convert` writes the .mesh and .mdpa files.
     "to_petsc_dmplex",
     "from_petsc_dmplex",
@@ -2883,6 +2885,7 @@ _NOT_TOOLS = {
     "has_pandas",
     "has_polars",
     "has_open3d",
+    "has_manim",
     "has_dolfinx",
     "has_petsc",
     "has_mfem",

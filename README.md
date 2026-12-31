@@ -1437,6 +1437,7 @@ mesh = meshioplusplus.read("bracket.msh")
 grid = meshioplusplus.to_pyvista(mesh)      # a pyvista.UnstructuredGrid
 tm = meshioplusplus.to_trimesh(mesh)        # a trimesh.Trimesh (triangles only)
 surface = meshioplusplus.to_open3d(mesh)    # an open3d.t.geometry.TriangleMesh
+group = meshioplusplus.to_manim(mesh)       # a manim.VGroup, one polygon per face
 fem = meshioplusplus.to_dolfinx(mesh)       # a dolfinx mesh, its tags and functions
 dm = meshioplusplus.to_petsc_dmplex(mesh)   # a PETSc DMPlex, its labels and vectors
 fes = meshioplusplus.to_mfem(mesh)          # an MFEM mesh, its attributes and functions
@@ -1954,6 +1955,7 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | [PyVista](https://pyvista.org/) | `[pyvista]` / `[interop]` | `to_pyvista()` / `from_pyvista()` | BSD-3-Clause |
 | [trimesh](https://trimesh.org/) | `[trimesh]` / `[interop]` | `to_trimesh()` / `from_trimesh()` | MIT |
 | [Open3D](https://www.open3d.org/) | `[open3d]` | `to_open3d()` / `from_open3d()` | MIT |
+| [ManimCommunity](https://www.manim.community/) | `[manim]` | `to_manim()`, for [animations](doc/manim.md) | MIT |
 | [DOLFINx](https://github.com/FEniCS/dolfinx) | — (conda-forge `fenics-dolfinx`, or apt) | `to_dolfinx()` / `from_dolfinx()` | LGPL-3.0-or-later |
 | [PETSc](https://petsc.org/) | — (conda-forge `petsc4py`) | `to_petsc_dmplex()` / `from_petsc_dmplex()` | BSD-2-Clause |
 | [PyMFEM](https://github.com/mfem/PyMFEM) | — (`pip install mfem`) | `to_mfem()` / `from_mfem()` | BSD-3-Clause |

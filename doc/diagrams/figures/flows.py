@@ -463,6 +463,7 @@ def interop_layers():
         [
             ("Open3D", "surface, points or tetrahedra"),
             ("DOLFINx", "regions as tags, data as functions"),
+            ("ManimCommunity", "one flat polygon per face"),
         ]
     ):
         c.box(
@@ -477,9 +478,9 @@ def interop_layers():
             sub_size=8.5,
         )
     c.label(
-        384,
+        560,
         346,
-        "to_open3d (tensor classes, shared buffers) and to_dolfinx (one cell type, basix node order, MPI)",
+        "to_open3d · from_open3d · to_dolfinx · from_dolfinx · to_manim",
         anchor="start",
     )
     c.text(
@@ -1111,18 +1112,6 @@ def roadmap_map():
                 ("23.15 native tetrahedra", "L"),
             ],
             [],
-        ),
-        (
-            "§13 manim videos",
-            [
-                ("13.1 decisions (design first)", "S"),
-                ("13.2 payload layer", "M"),
-                ("13.3 bridge and helpers", "M"),
-                ("13.4 animations", "M"),
-                ("13.5 scene library", "L"),
-                ("13.6 tests · CI · docs", "M"),
-            ],
-            [(0, 1), (1, 2), (2, 3), (3, 4)],
         ),
         (
             "§14 the paper",

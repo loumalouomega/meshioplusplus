@@ -266,6 +266,7 @@ if TYPE_CHECKING:
     from ._ip_ops import ip_to_cells, ip_to_points, points_to_ip
     from ._isosurface import isosurface
     from ._kratos import from_kratos_model_part, has_kratos, to_kratos_model_part
+    from ._manim import has_manim, to_manim
     from ._mass_properties import mass_properties
     from ._measure import align_datums, measure, measure_table
     from ._merge import merge
@@ -503,6 +504,8 @@ _LAZY_ATTRS = {
     "to_petsc_dmplex": "_petsc",
     "has_dolfinx": "_dolfinx",
     "to_dolfinx": "_dolfinx",
+    "has_manim": "_manim",
+    "to_manim": "_manim",
     "from_open3d": "_open3d",
     "has_open3d": "_open3d",
     "to_open3d": "_open3d",
@@ -1257,6 +1260,7 @@ __all__ = [
     "to_blender",
     "to_open3d",
     "from_open3d",
+    "to_manim",
     "to_dolfinx",
     "from_dolfinx",
     "to_kratos_model_part",
@@ -1281,6 +1285,7 @@ __all__ = [
     "has_pandas",
     "has_polars",
     "has_open3d",
+    "has_manim",
     "has_dolfinx",
     "has_kratos",
     "has_mfem",

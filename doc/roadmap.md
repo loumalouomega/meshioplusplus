@@ -16,7 +16,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [4. Ecosystem reach](#ecosystem-reach) | Packaging, interop, MCP, Arrow, ML graphs | [04_ecosystem_reach.md](./roadmap_details/04_ecosystem_reach.md) |
 | [5. Performance](#performance) | Parallel runtimes, streaming I/O, XL memory & speed | [05_performance.md](./roadmap_details/05_performance.md) |
 | [7. SonarCloud findings](#sonarcloud-findings) | Duplication and complexity tracking | [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md) |
-| [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
 | [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
 | [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
@@ -395,79 +394,6 @@ Full context, code anchors, and probes: [07_sonarcloud.md](./roadmap_details/07_
 
 ---
 
-## 13. Educational animation with manim {#manim}
-
-Full context, code anchors, and probes: [13_manim.md](./roadmap_details/13_manim.md).
-
-### 13.1 Decisions to take first **S, design pass first** {#manim-decisions}
-
-- **State today.** Nothing of the manim work exists: there is no `example/manim/`, no `doc/manim.md`, no `manim` extra in `pyproject.toml` and no `to_manim` in `_interop.py`.
-- **Steps.**
-  - **13.1.1 Which manim.** ManimCommunity, because it is what `pip install manim` installs, it is documented, and its Cairo renderer works headless.
-  - **13.1.2 Where each piece lives.** The payload and `to_manim` in meshio++ (a module beside `_interop.py`, Python-only, lazy, in the pattern of `_open3d.py`), because they are mesh code and the payload tests with no manim installed; `to_manim` returns a plain `manim.VGroup` of `Polygon`s, so the library defines no manim subclass and pins no private manim API.
-  - **13.1.3 Installation.** `pip install "meshioplusplus[manim]"`, a new extra left out of `all` as the other interop-sized extras are (the rule is in the comments of `pyproject.toml` lines 67 to 140), and the hint of `_require` (`_interop.py` line 1035) names it.
-  - **13.1.4 Where videos live.** Never in git, and not in LFS (a re-render replaces every byte).
-  - **13.1.5 Sound and language.** Recommended for v1: no voice, on-screen captions in English drawn by the scene and a WebVTT file generated from the same strings, so a translation is a string table and not a re-render of the picture.
-  - **13.1.6 What a video may claim.** Every number shown on screen (a cell count, a quality value, a timing) is computed by the scene from the mesh at render time, never typed, the rule 14.5.3…
-- **Done when.** The six decisions are on the page with their dates, and 13.2 to 13.6 are edited to match any that went the other way. ([Details →](./roadmap_details/13_manim.md#manim-decisions))
-
-### 13.2 The payload layer **S–M** {#manim-payload}
-
-- **State today.** `_to_triangles_payload(mesh, zero_copy_only=False)` (`_interop.py` line 698) returns a `TrianglesPayload` (line 645: `vertices` `(V, 3)` float64, `faces` `(F, 3)` int64, `vertex_data`, `face_data`, region masks, `ops`, `notes`), composing `extract_surface`, `convert_cells("linearize")` and `convert_cells("simplexify")` in `_triangulate` (line 665), never a reimplementation.
-- **Steps.**
-  - **13.2.1 The dataclass.** `ManimPayload` beside the three payloads there, frozen: `vertices` `(V, 3)` float64 (ManimCommunity takes double-precision arrays, so there is no float32…
-  - **13.2.2 The builder.** `_to_manim_payload(mesh, *, color_by=None, cmap="viridis", vmin=None, vmax=None, symmetric=False, steps=0, component=None, color="#808080", opacity=1.0, edges="cell", feature_angle=30.0, fit_height=6.0, fit=None, max_faces=None, shrink=None, triangulate=False)`.
-  - **13.2.3 Edges.** `edges="cell"`: the outline of each face, which is the outline of the *input* cell's face and not of the triangles a quad was split into, and which a Cairo polygon draws with its stroke, so no separate edge list exists for a skin of polygons (a hexahedral mesh shows quads without any work).
-  - **13.2.4 High order and volume interiors.** A higher-order skin is tessellated rather than linearized when `curved=True` (default for meshes that hold such cells), so a `triangle6` shows its curvature.
-  - **13.2.5 Size.** The cost is per face, not per byte: each face becomes a `Polygon`, a Python object and a Cairo path, and the faces of a 3D scene are depth-sorted on the CPU every frame†.
-  - **13.2.6 Precision.** Subtract the centre and scale in float64, the arrays staying float64, so a mesh in UTM coordinates does not lose its shape.
-- **Done when.** `python -c "from meshioplusplus._interop import _to_manim_payload"` builds a payload for `example/data/hook.mdpa` whose `face_cell` has one entry per face, with no manim importable. ([Details →](./roadmap_details/13_manim.md#manim-payload))
-
-### 13.3 The bridge and the helpers **M** {#manim-mobjects}
-
-- **State today.** As the section's first paragraph. Mobject calls this section relies on and that are to be probed against the pinned release†: `Polygon(*points)` for a planar face, `VGroup`, `set_fill(color, opacity)` and `set_stroke(color, width, opacity)`, `set_shade_in_3d(True)` (which darkens a face by its normal and the camera's light source†), `Line3D`, `Dot3D`, and in a `ThreeDScene` `set_camera_orientation(phi, theta)`, `begin_ambient_camera_rotation`, `add_fixed_in_frame_mobjects` and `ValueTracker`.
-- **Steps.**
-  - **13.3.1 `to_manim` in meshio++.** `to_manim(mesh, **payload_options)` in `_interop.py`: `_require("manim", …)` with the extra's hint of 13.1.3, then a `VGroup` with one `Polygon` per face of `_to_manim_payload` (`set_fill` from `face_rgba`, `set_stroke` from the edge style, `set_shade_in_3d(True)`), the submobject order equal to the face order so an index is a face, the payload attached as `group.meshio_payload` so a scene reaches `fit`, `scalar_range` and the maps.
-  - **13.3.2 Helpers on that group.** In `meshio_scenes/mesh.py`, functions of a group and its payload, addressing faces through `face_cell`: `highlight_cells(group, cell_ids, color)` and…
-  - **13.3.3 Edges that no face outlines, and points.** Line cells and feature edges as one `Line3D` each, or as the subpaths of a single `VMobject` (`set_points_as_corners` per edge, or the subpath constructor the class has†): measure both at 10², 10³ and 10⁴ edges and keep the one that renders faster at equal quality.
-  - **13.3.4 Shading.** Flat, one colour and one lighting factor per face, and no smooth shading in the Cairo path: a sphere looks faceted.
-  - **13.3.5 Large meshes: a raster path.** For a mesh above `max_faces` (the bunny, a CAD skin), draw it with meshio++'s own [`render`](./tui.md) and bring the frames in as pictures: a turntable as an image sequence, or a field playback as one frame per step, shown with `ImageMobject` and updated by an updater.
-  - **13.3.6 Beyond Cairo.** *Verify first, S–M.* Whether ManimCommunity's OpenGL renderer† (`--renderer=opengl`, with `OpenGLSurface` and custom shaders) can draw an indexed triangle list with a colour per vertex and a normal for smooth shading, and whether it is maintained enough to depend on; and whether a ManimGL (`manimgl`) target, a second set of helpers over the same payload, is worth the maintenance.
-- **Done when.** `meshioplusplus.to_manim(meshioplusplus.read("example/data/hook.mdpa"))` returns a `VGroup` that a three-line `ThreeDScene` renders with `manim -ql -s`. ([Details →](./roadmap_details/13_manim.md#manim-mobjects))
-
-### 13.4 Animations **M** {#manim-animations}
-
-- **State today.** No animation classes exist (see 13.1). The data they read is shipped: `TimeSeries` (`_sequence.py` line 712), `geodesic_distance`, `adjacency` and `colorize`.
-- **Steps.**
-  - **13.4.1 A field over time.** `FieldPlayback(group, series, field, run_time, *, cmap, vmin, vmax)`: an `Animation` whose `interpolate_mobject(alpha)` picks the step from a [`TimeSeries`](./sequences.md) (`_sequence.py` line 712: indexable, holds the plan and never a mesh) and recolours the faces through `set_field`.
-  - **13.4.2 Warping.** `WarpByVector(group, displacement, factor)`: vertices moved by a point vector field times an animatable factor (a `ValueTracker`), for mode shapes ([eigenmodes](./eigenmodes.md)) and deformations; with 13.4.1 for a transient.
-  - **13.4.3 Before and after an operation.** Topology changes, so `Transform` between the two meshes is wrong by construction (it would align faces by index).
-  - **13.4.4 Building and taking apart.** `GrowCells(group, order)`: faces revealed in a given cell order (by index, by distance from a seed through [`geodesic_distance`](./geodesic.md), by an…
-  - **13.4.5 Annotations.** `ColorBar(scalar_range, cmap, label, steps)` fixed in frame (`add_fixed_in_frame_mobjects` in a `ThreeDScene`†), its ticks computed, with the same colour…
-  - **13.4.6 Camera helpers.** `frame_mesh(scene, group, margin)` and an orbit through `begin_ambient_camera_rotation`, with a fixed default view (the 70°/110° of `diaglib/project.py`…
-- **Done when.** A scene of under 40 lines shows `hook.mdpa` coloured by a field over a series with a colour bar, then wipes to its refined version. ([Details →](./roadmap_details/13_manim.md#manim-animations))
-
-### 13.5 The scene library and the series **L** {#manim-series}
-
-- **State today.** No `example/manim/` directory exists; the episodes below are the plan, and the documentation pages they point to exist.
-- **Steps.**
-  - **13.5.13 Pilot first.** Write and render episode 13.5.1 end to end (storyboard, scenes, `-ql` render in CI) before scripting any other episode, so the pipeline's problems surface…
-  - **13.5.14 Then in table order.** One pull request per episode, each adding its storyboard, its scene file and its row in the shot-list test.
-- **Done when.** `example/manim/render_all.sh --quality l` renders all twelve from a clean checkout with `pip install "meshioplusplus[manim]"`, each storyboard's shot list matches the scene classes of its… ([Details →](./roadmap_details/13_manim.md#manim-series))
-
-### 13.6 Tests, CI and documentation **S–M** {#manim-ci}
-
-- **State today.** No `manim` CI job, `example/manim/tests/` or `bench_frames.py` exists. The pattern for the job is the `interop` job of `.github/workflows/ci.yml` (line 2702).
-- **Steps.**
-  - **13.6.1 Gated tests in meshio++.** The manim block of 13.3's tests, skipped by `has_manim()`, plus the payload tests of 13.2 that run everywhere.
-  - **13.6.2 A `manim` CI job.** In `.github/workflows/ci.yml`, in the pattern of `interop` (line 2702: `needs: [lint]`, Python 3.12, the submodule action): `apt-get install ffmpeg libcairo2-dev libpango1.0-dev pkg-config`, `pip install ".[interop,manim]"`, then the frame tests of 13.4 and one episode at `-ql`, uploading the video as an artifact.
-  - **13.6.3 A ManimGL leg** , allowed to fail, recording whether the helpers of 13.3 and 13.4 port to `manimgl`; its result is an input to 13.3.6.
-  - **13.6.4 Measurements.** `example/manim/bench_frames.py`: time per frame against face count (10², 10³, 5·10³, 10⁴) for an opaque mesh, a transparent one, a field update per frame…
-  - **13.6.5 Documentation.** `doc/manim.md` (the decisions; installation with the named hint; the payload and what forces a copy, on the layout of [interop](./interop.md); the…
-- **Done when.** The `manim` job is green on a pull request that touches `_interop.py`, and `doc/manim.md` embeds the pilot episode. ([Details →](./roadmap_details/13_manim.md#manim-ci))
-
----
-
 ## 14. The paper {#paper}
 
 Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper.md).
@@ -522,7 +448,7 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
   - **14.5.1 Diagrams.** The architecture, layering and flow figures come from `doc/diagrams/gen_diagrams.py` (`figures/REGISTRY`), which writes SVG: add a `--pdf` output (through `rsvg-convert -f pdf`, the tool the PNG twins already use, so the text stays vector) into `paper/figures/`, and a paper-specific figure only by adding a function there, so the paper and the documentation never show two versions of one diagram.
   - **14.5.2 Plots.** One script per plot under `paper/figures/` reading only the CSVs of 14.4.5 and writing PDF: no number typed into a script.
   - **14.5.3 Generated numbers.** `tools/gen_paper_numbers.py` writes `paper/numbers.tex`, one `\newcommand` per count the text states, each computed: formats read and written from the registry (the table `tools/gen_format_table.py` generates), conformance classes, operations (the operations table of [architecture](./architecture.md#the-operations-layer)), pipeline steps (`tools/pipeline_steps.json`), C API functions (parsed from `bindings/c/include/meshioplusplus/meshioplusplus.h`), MCP tools (`TOOL_REGISTRY`), bindings, tests collected (`pytest --collect-only -q`, `ctest -N`), lines of code by language (a pinned counter, generated files and vendored code excluded and the exclusions listed).
-  - **14.5.4 A gallery.** One composed figure of what the library handles (a volume mesh cut open, a high-order surface, a CAD model meshed, a result field), rendered off-screen by `screenshot` or the software rasteriser from meshes built by a script, at 300 dpi; or stills from the episodes of 13.5 if they exist by then.
+  - **14.5.4 A gallery.** One composed figure of what the library handles (a volume mesh cut open, a high-order surface, a CAD model meshed, a result field), rendered off-screen by `screenshot` or the software rasteriser from meshes built by a script, at 300 dpi; or stills from the [manim episodes](./manim.md#episodes).
 - **Done when.** `make -C paper figures numbers` regenerates every figure and `numbers.tex` from a clean checkout plus the results directory, and `git status` is clean afterwards. ([Details →](./roadmap_details/14_paper.md#paper-figures))
 
 ### 14.6 Build and checks **S** {#paper-build}
@@ -568,8 +494,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 7. **Bindings and front ends** — IDE pipeline schema registration (4.25), one add-on wheel per platform (4.26).
 8. **The embeddable MCP server (4.9)** — its design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
-10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
-11. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
+10. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
 ### Dependency overview
 
@@ -580,10 +505,9 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 7.1 clean reliability and security ratings ──► 7.4 required gates
 4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
-13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
 14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
 4.1.8 container image ──► 14.4.5 (the reviewer's container)
-13.5 episodes ──► 14.5.4 gallery (optional)     4.1 registries ──► 14.2.3's availability section (optional)
+4.1 registries ──► 14.2.3's availability section (optional)
 ```
 
 ### Milestones
@@ -598,7 +522,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
-| Reach and outreach | 4.1, 4.25, 4.26, 13.1 to 13.6, 14.1 to 14.7 | SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
+| Reach and outreach | 4.1, 4.25, 4.26, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 

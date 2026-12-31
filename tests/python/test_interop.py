@@ -492,6 +492,8 @@ def test_public_api_is_exported():
         "from_pyvista",
         "to_trimesh",
         "from_trimesh",
+        "to_manim",
+        "has_manim",
         "to_open3d",
         "from_open3d",
         "to_dolfinx",

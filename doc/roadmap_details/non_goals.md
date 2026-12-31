@@ -101,3 +101,4 @@ Recorded so they are not re-proposed as gaps. A decision is reopened when what i
 ---
 
 [← Back to Roadmap overview](../roadmap.md)
+- **ManimGL, and ManimCommunity's OpenGL renderer** (formerly roadmap 13.3.6 and 13.6.3): both need an OpenGL context, so CI could not check them, for larger meshes and smooth shading that [`raster_mesh`](../manim.md#speed-and-limits) already gives in 0.05 s a frame. The Cairo renderer is the only target.

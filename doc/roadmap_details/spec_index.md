@@ -32,7 +32,7 @@ Entries unmarked below were checked against a search result for the title, autho
 | nanobind | github.com/wjakob/nanobind, nanobind.readthedocs.io (*Packaging*, *Split mode*) |
 | Python packaging and versions | PEP 619 and 790 (3.10 and 3.15 schedules), PEP 740 (attestations), PEP 779 (free-threading), PEP 803 (`abi3t`), at peps.python.org |
 | OSS-Fuzz | google.github.io/oss-fuzz (*Accepting new projects*, *New project guide*, *Continuous integration*) |
-| ManimCommunity, ManimGL | github.com/ManimCommunity/manim and docs.manim.community; github.com/3b1b/manim and 3b1b.github.io/manim (the second backend of 13.3.6) † |
+| ManimCommunity, ManimGL | github.com/ManimCommunity/manim and docs.manim.community; github.com/3b1b/manim and 3b1b.github.io/manim ([animation with manim](../manim.md)) † |
 | WebVTT | w3.org/TR/webvtt1 † |
 | arXiv: submission, TeX, categories, licences, endorsement, AI policy | info.arxiv.org/help (*submit*, *submit_tex*, *endorsement*, *license*), arxiv.org/category_taxonomy, info.arxiv.org/help/moderation † |
 | Journal author guidelines | joss.readthedocs.io (JOSS); the *Guide for authors* of SoftwareX, Advances in Engineering Software and Computer Physics Communications at sciencedirect.com; dl.acm.org/journal/toms (ACM TOMS); link.springer.com/journal/366 (Engineering with Computers) † |

@@ -8120,6 +8120,12 @@
     "parameters": []
    }
   },
+  "has_manim": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "has_mfem": {
    "kind": "function",
    "signature": {
@@ -15178,6 +15184,31 @@
       "default": "True",
       "kind": "KEYWORD_ONLY",
       "name": "data"
+     }
+    ]
+   }
+  },
+  "to_manim": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "1.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "stroke_width"
+     },
+     {
+      "default": "0.04",
+      "kind": "KEYWORD_ONLY",
+      "name": "point_radius"
+     },
+     {
+      "kind": "VAR_KEYWORD",
+      "name": "options"
      }
     ]
    }

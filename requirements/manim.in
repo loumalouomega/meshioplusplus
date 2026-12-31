@@ -1,0 +1,5 @@
+# The manim bridge and the scene library (roadmap 13) of ci.yml's and
+# videos.yml's jobs, which have Python 3.12.
+# extras: manim
+-r test.in
+pillow

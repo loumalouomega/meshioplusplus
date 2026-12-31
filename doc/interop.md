@@ -10,7 +10,7 @@ grid = mio.to_pyvista(mesh)          # a pyvista.UnstructuredGrid, buffers share
 grid.plot(scalars="T")
 ```
 
-The targets are **PyVista**, **trimesh**, [**Open3D**](#open3d), [**DOLFINx**](#dolfinx), the solvers [**PETSc**, **MFEM**, **Kratos** and **preCICE**](#solvers), **Apache Arrow / Parquet**, **pandas**, **polars** and [**Conduit**](#conduit-mesh-blueprint). The same story continues on the [GPU handoff page](./gpu) — DLPack export and CuPy transfer — and the [ML data handling page](./ml) — graphs, feature matrices, dataset export and PyTorch/JAX tensors — both built on this module's payload conventions.
+The targets are **PyVista**, **trimesh**, [**Open3D**](#open3d), [**DOLFINx**](#dolfinx), [**manim**](#manim), the solvers [**PETSc**, **MFEM**, **Kratos** and **preCICE**](#solvers), **Apache Arrow / Parquet**, **pandas**, **polars** and [**Conduit**](#conduit-mesh-blueprint). The same story continues on the [GPU handoff page](./gpu) — DLPack export and CuPy transfer — and the [ML data handling page](./ml) — graphs, feature matrices, dataset export and PyTorch/JAX tensors — both built on this module's payload conventions.
 
 Apart from the [Arrow C Data Interface](#arrow-c-data), nothing here is part of the C++ core, which stays dependency-free. This is pure Python over the numpy the readers already return: no format is added, no binding is touched, and every third-party import is lazy.
 
@@ -24,7 +24,8 @@ Apart from the [Arrow C Data Interface](#arrow-c-data), nothing here is part of 
 | `meshioplusplus[pandas]` | [pandas](https://pandas.pydata.org/) (BSD-3-Clause) | `to_pandas` |
 | `meshioplusplus[polars]` | [polars](https://pola.rs/) (MIT) | `to_polars` |
 | `meshioplusplus[open3d]` | [Open3D](https://www.open3d.org/) (MIT) | `to_open3d` / `from_open3d` |
-| `meshioplusplus[interop]` | all but Open3D | everything else on this page |
+| `meshioplusplus[manim]` | [ManimCommunity](https://www.manim.community/) (MIT) | [`to_manim`](./manim.md) |
+| `meshioplusplus[interop]` | all but Open3D and manim | everything else on this page |
 | — (conda-forge or apt) | [DOLFINx](https://github.com/FEniCS/dolfinx) (LGPL-3.0-or-later) | `to_dolfinx` / `from_dolfinx` |
 | — | PETSc, MFEM, Kratos, preCICE | [the solver bridges](#solvers) |
 
@@ -37,7 +38,7 @@ ImportError: meshio++: to_pyvista: pyvista is not installed;
              install it with `pip install meshioplusplus[pyvista]`
 ```
 
-`has_pyvista()`, `has_trimesh()`, `has_arrow()`, `has_pandas()`, `has_polars()`, `has_open3d()`, `has_dolfinx()`, `has_petsc()`, `has_mfem()`, `has_kratos()` and `has_precice()` answer the same question without raising.
+`has_pyvista()`, `has_trimesh()`, `has_arrow()`, `has_pandas()`, `has_polars()`, `has_open3d()`, `has_manim()`, `has_dolfinx()`, `has_petsc()`, `has_mfem()`, `has_kratos()` and `has_precice()` answer the same question without raising.
 
 ## Architecture: the pure payload layer
 
@@ -368,6 +369,14 @@ A surface and a point set become Open3D's **tensor** classes, `open3d.t.geometry
 A `TetraMesh` exists in the legacy API only: it always copies, so `zero_copy_only=True` refuses it, and it holds coordinates and cells and nothing else. Volume cells that are not tetrahedra are split first. `from_open3d` takes the tensor `TriangleMesh`, `PointCloud` and `LineSet` and the legacy `TriangleMesh`, `PointCloud`, `LineSet` and `TetraMesh`; the arrays of a tensor geometry on the CPU are shared.
 
 `[open3d]` is not in `[interop]`: the wheel is 400 MB on Linux, where it bundles CUDA (`open3d-cpu`, 100 MB, is the same library without it and works as well here).
+
+## manim
+
+```python
+group = mio.to_manim(mesh, color_by="T")       # a manim.VGroup, one Polygon per face
+```
+
+A picture of the mesh for [ManimCommunity](https://www.manim.community/) scenes, so there is no way back and nothing is shared. [Animation with manim](./manim.md) describes the options, the payload the group carries (`group.meshio_payload`: which cell each face belongs to, the colours, the scale) and the scene library of `example/manim/`.
 
 ## DOLFINx
 
