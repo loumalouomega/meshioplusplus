@@ -63,6 +63,7 @@ from ..operations import MissingPipelineOutput, command_spec
 from ..render import BACKGROUND, COLORMAPS, Scene, text_color_for
 from ..selection_ops import lasso_crossing
 from ..session import Session, call_text, find_macros
+from ..views import VIEWS
 from .announcements import Announcements, selection_summary
 from .appearance import THEMES, gradient_icon, style_window
 from .console import Console
@@ -219,8 +220,8 @@ class MainWindow(QMainWindow):
         self.axes.SetOrientationMarker(self._axes_actor)
         self.axes.SetInteractor(window.GetInteractor())
         self.axes.SetViewport(0, 0, 0.16, 0.16)
-        self.axes.EnabledOn()
-        self.axes.InteractiveOff()
+        # Off at first: the navigation cube shows the axes too.
+        self.axes.EnabledOff()
 
         from .acceptance_dock import AcceptanceDock
         from .analysis_dock import AnalysisDock
@@ -1240,18 +1241,11 @@ class MainWindow(QMainWindow):
             act.triggered.connect(slot)
             actions[key] = act
 
-        for key, direction in (
-            ("front", (0, 0, 1)),
-            ("back", (0, 0, -1)),
-            ("left", (-1, 0, 0)),
-            ("right", (1, 0, 0)),
-            ("top", (0, 1, 0)),
-            ("bottom", (0, -1, 0)),
-        ):
+        for key in VIEWS:
             add(
                 key,
                 key.title() + " view",
-                lambda checked=False, d=direction: self._orient(d),
+                lambda checked=False, k=key: self._orient(k),
             )
         add(
             "pick_probe",
@@ -1268,8 +1262,16 @@ class MainWindow(QMainWindow):
             lambda active: self._cancel_probe() if active else None
         )
         add("axes", "Orientation axes", self._toggle_axes, True)
-        actions["axes"].setChecked(True)
         actions["axes"].setIconText("Axes")
+        add("nav_cube", "Navigation cube", self.viewport_grid.show_nav_cube, True)
+        actions["nav_cube"].setChecked(True)
+        actions["nav_cube"].setIconText("Nav cube")
+        self.viewport_grid.nav_cube_hidden.connect(
+            lambda: actions["nav_cube"].trigger()
+        )
+        self.viewport_grid.projection_changed.connect(
+            lambda parallel: actions["ortho"].setChecked(parallel)
+        )
         add("ortho", "Orthographic projection", self._projection, True)
         add("choose_field", "Choose a result field…", self._choose_field)
         add("bookmark", "Store camera", self._store_camera)
@@ -1592,6 +1594,7 @@ class MainWindow(QMainWindow):
         for key in (
             "ortho",
             "axes",
+            "nav_cube",
             "edges",
             "wire",
             "points",
@@ -1816,6 +1819,7 @@ class MainWindow(QMainWindow):
     def apply_options(self, prefs):
         self.options = read_options(prefs)
         self.setAnimated(not self.options["reduce_motion"])
+        self.viewport_grid.reduce_motion = self.options["reduce_motion"]
         self._apply_text_size(self.options["text_percent"])
         self.time_bar.fps.setValue(self.options["playback_fps"])
         del self.recent_files[self.options["recent_limit"] :]
@@ -2039,13 +2043,8 @@ class MainWindow(QMainWindow):
         dock.raise_()
         dock.start()
 
-    def _orient(self, direction):
-        renderer = self.scene.renderer
-        camera = renderer.GetActiveCamera()
-        camera.SetFocalPoint(0, 0, 0)
-        camera.SetPosition(*direction)
-        camera.SetViewUp(*((0, 0, -1) if direction[1] else (0, 1, 0)))
-        self.scene.fit_camera()
+    def _orient(self, name):
+        self.scene.look_from(*VIEWS[name])
         self._render()
 
     def _toggle_axes(self, on):
@@ -3743,6 +3742,7 @@ class MainWindow(QMainWindow):
             "workspace_view": snapshot(self),
             "theme": self.theme,
             "white_canvas": self.white_canvas.isChecked(),
+            "nav_cube": self.commands["nav_cube"].isChecked(),
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
             "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
             "recent_files": list(self.recent_files),
@@ -3758,6 +3758,9 @@ class MainWindow(QMainWindow):
         prefs = load_workspace_prefs() if prefs is None else prefs
         self.apply_options(prefs)
         self.white_canvas.setChecked(bool(prefs.get("white_canvas", False)))
+        cube = bool(prefs.get("nav_cube", True))
+        self.commands["nav_cube"].setChecked(cube)
+        self.viewport_grid.show_nav_cube(cube)
         if prefs.get("theme") in THEMES:
             self.set_theme(prefs["theme"])
         for key, restore in (

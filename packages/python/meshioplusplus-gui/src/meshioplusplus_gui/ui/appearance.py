@@ -57,6 +57,7 @@ _PATHS = {
     "range": "M7 4H3v16h4M17 4h4v16h-4M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3",
     "auto": "M3 18l10-10 3 3L6 21zM6 3v6M3 6h6M18 14v6m-3-3h6M18 2v4m-2-2h4",
     "reset": "M3 9V3m0 6h6M3 9a9 9 0 1 1 1 9",
+    "nav_cube": "M5 9l7-4 7 4v7l-7 4-7-4z M5 9l7 4 7-4 M12 13v7 M9 2h6 M2 10v5 M22 10v5",
     "axes": "M6 3v15h15 M6 18L18 6 M3 6l3-3 3 3 M18 15l3 3-3 3",
     "ortho": "M3 3h13v13H3z M8 8h13v13H8z",
     "front": "M4 4h16v16H4z M8 16V8h8M8 12h6",
@@ -249,8 +250,7 @@ def style_window(window, theme: str = "dark"):
     for role in (QPalette.Text, QPalette.WindowText, QPalette.ButtonText):
         palette.setColor(QPalette.Disabled, role, QColor(t["disabled"]))
     window.setWindowIcon(icon("wire", stroke=t["icon_stroke"]))
-    window.setStyleSheet(
-        f"""
+    window.setStyleSheet(f"""
         QWidget {{ color:{t["text"]}; background-color:{t["window"]}; selection-background-color:{t["highlight"]}; selection-color:{t["hi_text"]}; }}
         QWidget:disabled {{ color:{t["disabled"]}; }}
         QToolButton, QLabel, QCheckBox, QTabBar, QMenuBar::item {{ background:transparent; }}
@@ -337,6 +337,5 @@ def style_window(window, theme: str = "dark"):
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color:{t["accent"]}; }}
         QMainWindow::separator:hover {{ background:{t["accent"]}; }}
         QStatusBar::item {{ border:0; }}
-    """
-    )
+    """)
     window.setPalette(palette)

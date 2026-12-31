@@ -28,7 +28,7 @@ PAGES = {
     "Home": {
         "File": "open save",
         "Camera": "reset frame front back left right top bottom ortho bookmark restore",
-        "Display": "edges wire points translucent clip split_view axes presentation",
+        "Display": "edges wire points translucent clip split_view nav_cube axes presentation",
         "Layers": "scenes isolate show_all",
         "Capture": "capture",
     },

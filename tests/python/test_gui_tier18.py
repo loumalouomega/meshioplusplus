@@ -399,7 +399,7 @@ def test_18_1_5_navigation_themes_and_model_tree_dock(qtbot):
     win.commands["bottom"].trigger()
     win.recall_named_camera("rear_check")
     cam = win.scene.renderer.GetActiveCamera()
-    assert cam.GetDirectionOfProjection() == pytest.approx((0, 0, 1))
+    assert cam.GetDirectionOfProjection() == pytest.approx((0, -1, 0))
 
     # Theme cycling: dark -> light -> high_contrast
     assert win.theme == "dark"
