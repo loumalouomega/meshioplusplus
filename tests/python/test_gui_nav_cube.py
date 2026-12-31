@@ -297,18 +297,41 @@ def test_an_animated_turn_ends_on_the_view(window, qtbot):
 
 
 @needs_qtbot
-def test_snapshots_leave_the_cube_out(window, tmp_path):
-    from meshioplusplus_gui.render import capture_png
+def test_snapshots_leave_the_cube_out(qtbot, tmp_path):
+    from meshioplusplus_gui.render import Scene, capture_png
+    from meshioplusplus_gui.session import Session
+    from meshioplusplus_gui.ui.nav_cube import NavCube
     from PySide6.QtGui import QImage
+    from PySide6.QtWidgets import QWidget
+    from vtkmodules.vtkRenderingCore import vtkRenderWindow, vtkRenderWindowInteractor
 
-    cube = _cube(window)
-    view = window.scene.renderer.GetRenderWindow()
-    corner = {}
-    for shown in (True, False):
-        cube.set_enabled(shown)
-        capture_png(view, window.scene.renderer, tmp_path / f"{shown}.png")
-        corner[shown] = QImage(str(tmp_path / f"{shown}.png"))
-    assert corner[True] == corner[False]
-    cube.set_enabled(True)
-    view.Render()
-    assert cube.renderer.GetDraw()
+    require_offscreen_gl()
+    # A window of its own: a shown one draws nothing without a display.
+    view = vtkRenderWindow()
+    view.SetOffScreenRendering(1)
+    view.SetSize(400, 300)
+    interactor = vtkRenderWindowInteractor()
+    interactor.SetRenderWindow(view)
+    canvas = QWidget()
+    canvas.resize(400, 300)
+    canvas.GetRenderWindow = lambda: view
+    qtbot.addWidget(canvas)
+    session = Session()
+    session.add(_box(), "box")
+    scene = Scene(session)
+    view.AddRenderer(scene.renderer)
+    scene.sync()
+    scene.reset_camera()
+    cube = NavCube(scene, canvas)
+
+    def picture(name):
+        capture_png(view, scene.renderer, tmp_path / name)
+        return QImage(str(tmp_path / name))
+
+    snapshot = picture("with.png")
+    assert cube.renderer.GetDraw()  # back on the screen afterwards
+    cube.renderer.overlay_control = False
+    assert picture("seen.png") != snapshot  # it would show if not left out
+    cube.renderer.overlay_control = True
+    cube.set_enabled(False)
+    assert picture("without.png") == snapshot

@@ -23,8 +23,9 @@ excel = ["openpyxl>=3.1"]
 cad = ["cadquery>=2.6,<3"]
 # Boundary layers grown by Netgen (LGPL), run in a subprocess.
 netgen-layers = ["netgen-mesher>=6.2.2604"]
-# The assistant dock's Claude engine; without it the dock offers its offline rules.
-assistant = ["anthropic>=2.21"]
+# The assistant's models (Claude, OpenAI-compatible endpoints), its MCP servers
+# and the system keychain; without them it offers its offline rules.
+assistant = ["anthropic>=2.21", "openai>=1.60", "mcp>=1.2,<3", "keyring>=24"]
 
 [project.scripts]
 meshioplusplus-gui = "meshioplusplus_gui.app:main"

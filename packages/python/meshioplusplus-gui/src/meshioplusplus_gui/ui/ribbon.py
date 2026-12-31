@@ -115,7 +115,7 @@ _SYMBOLS = {
     "style": "palette",
     "runs": "run",
     "graph": "pipeline",
-    "assistant": "search",
+    "assistant": "chat",
     "studies": "plots",
     "local_edit": "operation",
     "range_steps": "range",

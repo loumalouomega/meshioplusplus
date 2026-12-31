@@ -172,7 +172,7 @@ class MainWindow(QMainWindow):
         self._was_folded = False
         #: Commands waiting for the running one: ``(code, background, record)``.
         self._queue = deque()
-        self._then = None
+        self._then = self._done = None
         self.persist_workspace = persist_workspace
         self.recent_files: list[str] = []
         #: Whether the application opens on the start page (a preference).
@@ -783,9 +783,12 @@ class MainWindow(QMainWindow):
 
         self.assistant_dock = AssistantDock(
             self.session,
-            on_render=self._render_canvas,
             parent=self,
             run=self.run_command,
+            picture=self._view_picture,
+        )
+        self.assistant_dock.preferences_requested.connect(
+            lambda: self.edit_preferences("Assistant")
         )
         self.addDockWidget(Qt.RightDockWidgetArea, self.assistant_dock)
         self.assistant_dock.hide()
@@ -1489,6 +1492,8 @@ class MainWindow(QMainWindow):
                 docks[key] = dock
             else:
                 panels.addAction(actions[key])
+        actions["assistant"].setShortcut("Ctrl+Shift+L")
+        actions["assistant"].triggered.connect(self._show_assistant)
         panels.addSeparator()
         tool_panels.install(self, panels, docks)
         for key, label in {
@@ -1810,8 +1815,8 @@ class MainWindow(QMainWindow):
     def _show_layers(self, isolate):
         self.run_command(call_text("session", "show_layers", isolate=isolate))
 
-    def edit_preferences(self):
-        dialog = Preferences(self)
+    def edit_preferences(self, page=None):
+        dialog = Preferences(self, page or None)
         if dialog.exec() == QDialog.Accepted:
             dialog.apply(self)
         dialog.deleteLater()
@@ -1857,6 +1862,7 @@ class MainWindow(QMainWindow):
         self.plot_dock.refresh(self.session.document())
         self.view_bar.set_theme(theme)
         self.empty_view.set_theme(theme)
+        self.assistant_dock.set_theme(theme)
         with QSignalBlocker(self.doc_list):
             for i in range(self.doc_list.count()):
                 self.doc_list.item(i).setIcon(self.view_bar.document.icon())
@@ -2574,17 +2580,23 @@ class MainWindow(QMainWindow):
 
     # -- commands -----------------------------------------------------------------
     def run_command(
-        self, code: str, background: bool = False, record: bool = True, then=None
+        self,
+        code: str,
+        background: bool = False,
+        record: bool = True,
+        then=None,
+        done=None,
     ) -> None:
         """Run one line of Python in the session namespace and log it.
 
         ``background`` runs it on a worker thread (operations, reads, macros);
         view changes run inline so the controls answer at once. A command
         given while another runs waits in a queue. ``then`` is called with no
-        arguments once the command has succeeded.
+        arguments once the command has succeeded. ``done`` is always called in
+        the end, with ``None`` or the exception, which is then not shown.
         """
         if self._busy:
-            self._queue.append((code, background, record, then))
+            self._queue.append((code, background, record, then, done))
             self.statusBar().showMessage(
                 f"Queued behind the running command ({len(self._queue)} waiting)",
                 3000,
@@ -2601,12 +2613,17 @@ class MainWindow(QMainWindow):
             except Exception as exc:
                 self.time_bar.stop()
                 self.time_bar.refresh(self.session.document())
-                self._report(code, exc)
+                if done is None:
+                    self._report(code, exc)
+                else:
+                    done(exc)
             else:
                 if then is not None:
                     then()
+                if done is not None:
+                    done(None)
             return
-        self._then = then
+        self._then, self._done = then, done
         self._busy = True
         self.menuBar().setEnabled(False)
         self.console.setEnabled(False)
@@ -2648,15 +2665,26 @@ class MainWindow(QMainWindow):
         self.cancel_button.hide()
         self.statusBar().showMessage("Ready" if exc is None else "Failed", 3000)
         then, self._then = self._then, None
+        done, self._done = self._done, None
         if exc is None and then is not None:
             then()
         if exc is not None:
             # What waited may depend on what failed: drop it, and say so.
-            dropped = len(self._queue)
+            dropped = list(self._queue)
             self._queue.clear()
-            if dropped:
-                exc = type(exc)(f"{exc}\n\n{dropped} queued command(s) were not run.")
-            self._report(code, exc)
+            for *_, waiting in dropped:
+                if waiting is not None:
+                    waiting(RuntimeError(f"Not run: the command before failed ({exc})"))
+            if done is not None:
+                done(exc)
+            else:
+                if dropped:
+                    exc = type(exc)(
+                        f"{exc}\n\n{len(dropped)} queued command(s) were not run."
+                    )
+                self._report(code, exc)
+        elif done is not None:
+            done(None)
         self._run_next()
 
     def _report(self, code, exc):
@@ -3250,6 +3278,20 @@ class MainWindow(QMainWindow):
         if path:
             self.run_command(call_text("session", "save", path), True)
 
+    def _show_assistant(self, shown: bool) -> None:
+        if shown:
+            self.assistant_dock.raise_()
+            self.assistant_dock.input.setFocus()
+
+    def _view_picture(self) -> bytes:
+        """A PNG of the 3D view, for the assistant."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "view.png"
+            self._capture(str(path))
+            return path.read_bytes()
+
     def _screenshot_dialog(self):
         dialog = QDialog(self)
         dialog.setWindowTitle("Save screenshot")
@@ -3743,6 +3785,7 @@ class MainWindow(QMainWindow):
             "theme": self.theme,
             "white_canvas": self.white_canvas.isChecked(),
             "nav_cube": self.commands["nav_cube"].isChecked(),
+            "assistant": self.assistant_dock.settings(),
             "geometry": bytes(self.saveGeometry().toBase64()).decode("ascii"),
             "window_state": bytes(self.saveState().toBase64()).decode("ascii"),
             "recent_files": list(self.recent_files),
@@ -3761,6 +3804,7 @@ class MainWindow(QMainWindow):
         cube = bool(prefs.get("nav_cube", True))
         self.commands["nav_cube"].setChecked(cube)
         self.viewport_grid.show_nav_cube(cube)
+        self.assistant_dock.apply_settings(prefs.get("assistant"))
         if prefs.get("theme") in THEMES:
             self.set_theme(prefs["theme"])
         for key, restore in (
@@ -3892,6 +3936,7 @@ class MainWindow(QMainWindow):
         if self.persist_workspace:
             self.save_workspace()
         self.session.screenshot_provider = None
+        self.assistant_dock.shutdown()
         self.viewport_grid.shutdown()
         self.console.shutdown()
         self.axes.EnabledOff()

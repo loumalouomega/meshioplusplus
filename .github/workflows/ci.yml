@@ -2414,7 +2414,7 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri libxkbcommon0
-          pip install pytest-qt openpyxl ./packages/python/meshioplusplus-gui
+          pip install pytest-qt openpyxl './packages/python/meshioplusplus-gui[assistant]'
           env -u DISPLAY python -m pytest -ra tests/python/test_gui*.py
 
       - name: Verify installed package typing (mypy --strict, roadmap 3.7)

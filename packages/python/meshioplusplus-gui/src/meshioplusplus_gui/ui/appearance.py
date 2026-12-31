@@ -57,6 +57,13 @@ _PATHS = {
     "range": "M7 4H3v16h4M17 4h4v16h-4M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3",
     "auto": "M3 18l10-10 3 3L6 21zM6 3v6M3 6h6M18 14v6m-3-3h6M18 2v4m-2-2h4",
     "reset": "M3 9V3m0 6h6M3 9a9 9 0 1 1 1 9",
+    "chat": "M4 4h16v12H11l-5 5v-5H4z M8 8h8M8 12h5",
+    "extensions": "M3 4h18v7H3z M3 14h18v7H3z M7 7.5h1M7 17.5h1",
+    "chat_history": "M3 9V4m0 5h5M3 9a9 9 0 1 1 1 7 M12 7v5l4 2",
+    "plus": "M12 4v16M4 12h16",
+    "attach": "M20 11l-8 8a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8",
+    "send": "M3 11L21 3l-7 18-3-8z M11 13L21 3",
+    "stop": "M6 6h12v12H6z",
     "nav_cube": "M5 9l7-4 7 4v7l-7 4-7-4z M5 9l7 4 7-4 M12 13v7 M9 2h6 M2 10v5 M22 10v5",
     "axes": "M6 3v15h15 M6 18L18 6 M3 6l3-3 3 3 M18 15l3 3-3 3",
     "ortho": "M3 3h13v13H3z M8 8h13v13H8z",
@@ -128,6 +135,9 @@ _THEME_TOKENS = {
         "summary": "#c1d7f0",
         "section": "#86c4ff",
         "icon_stroke": "#c2d4eb",
+        "ok": "#6fd394",
+        "bad": "#ff8b80",
+        "warn": "#e8c14f",
     },
     "light": {
         "window": "#f3f5f8",
@@ -147,6 +157,9 @@ _THEME_TOKENS = {
         "summary": "#1e3a5f",
         "section": "#13528c",
         "icon_stroke": "#16548a",
+        "ok": "#1b7a3d",
+        "bad": "#b3261e",
+        "warn": "#8a5d00",
     },
     "high_contrast": {
         "window": "#000000",
@@ -166,6 +179,9 @@ _THEME_TOKENS = {
         "summary": "#ffdd00",
         "section": "#ffdd00",
         "icon_stroke": "#ffdd00",
+        "ok": "#3dff7f",
+        "bad": "#ff8080",
+        "warn": "#ffdd00",
     },
 }
 
@@ -215,6 +231,11 @@ def icon(name, stroke: str = "#c2d4eb"):
     QSvgRenderer(QByteArray(svg.encode())).render(painter)
     painter.end()
     return QIcon(pixmap)
+
+
+def token(name, theme) -> str:
+    """A colour of ``theme``, such as ``"ok"`` or ``"caption"``."""
+    return _THEME_TOKENS[theme][name]
 
 
 def themed_icon(name, theme):
@@ -336,6 +357,38 @@ def style_window(window, theme: str = "dark"):
         #meshStats {{ padding:5px 10px; color:{t["summary"]}; }}
         QLineEdit, QSpinBox, QDoubleSpinBox {{ border:1px solid {t["border"]}; border-radius:4px; }}
         QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border-color:{t["accent"]}; }}
+        #chatScroll QScrollBar:vertical {{ background:transparent; width:9px; margin:0; }}
+        #chatScroll QScrollBar::handle:vertical {{ background:{t["border"]}; border-radius:4px; min-height:28px; }}
+        #chatScroll QScrollBar::handle:vertical:hover {{ background:{t["accent"]}; }}
+        #chatScroll QScrollBar::add-line, #chatScroll QScrollBar::sub-line, #chatScroll QScrollBar::add-page, #chatScroll QScrollBar::sub-page {{ background:transparent; height:0; }}
+        #chatHeader {{ border-bottom:1px solid {t["border"]}; }}
+        #chatTitle {{ font-weight:bold; }}
+        #chatHint, #chatNote, #chatMeta {{ color:{t["caption"]}; }}
+        #chatError {{ color:{t["bad"]}; }}
+        #chatWarn {{ color:{t["warn"]}; }}
+        #chatHeading {{ color:{t["caption"]}; font-weight:bold; padding-top:8px; }}
+        #chatHeader QToolButton, #chatComposer QToolButton, #chatPage QToolButton {{ border:1px solid transparent; border-radius:4px; padding:4px; }}
+        #chatHeader QToolButton:hover, #chatComposer QToolButton:hover, #chatPage QToolButton:hover {{ background:{t["alt"]}; }}
+        #chatHeader QToolButton:checked {{ background:{t["highlight"]}; }}
+        #chatHeader QToolButton:focus, #chatComposer QToolButton:focus, #chatPage QToolButton:focus {{ border-color:{t["accent"]}; }}
+        #chatUser {{ background:{t["highlight"]}; border-radius:8px; }}
+        #chatUser QLabel {{ color:{t["hi_text"]}; }}
+        #chatAnswer {{ background:transparent; border:0; }}
+        #chatCard {{ background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:7px; }}
+        #chatCard QLabel, #chatCard QWidget {{ background:transparent; }}
+        #chatCard #chatRule {{ background:{t["border"]}; }}
+        #chatCard QToolButton {{ border:1px solid transparent; border-radius:4px; }}
+        #chatCard QToolButton:focus {{ border-color:{t["accent"]}; }}
+        #chatChip {{ background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:6px; }}
+        #chatComposer QPlainTextEdit {{ background:{t["base"]}; border:1px solid {t["border"]}; border-radius:6px; padding:4px; }}
+        #chatComposer QPlainTextEdit:focus {{ border-color:{t["accent"]}; }}
+        #chatPrimary {{ background:{t["highlight"]}; color:{t["hi_text"]}; font-weight:bold; padding:6px 12px; }}
+        #chatPrimary:disabled {{ background:{t["button"]}; color:{t["disabled"]}; }}
+        #chatCard #chatPrimary {{ background:{t["highlight"]}; }}
+        #chatCard #chatAlways {{ background:{t["button"]}; padding:6px 10px; }}
+        #chatStop {{ background:#b3261e; color:#ffffff; font-weight:bold; padding:6px 12px; }}
+        #chatCard #chatDeny, #chatDeny {{ background:transparent; color:{t["bad"]}; border:1px solid transparent; padding:6px 10px; }}
+        #chatDeny:hover, #chatDeny:focus {{ border-color:{t["bad"]}; }}
         QMainWindow::separator:hover {{ background:{t["accent"]}; }}
         QStatusBar::item {{ border:0; }}
     """
