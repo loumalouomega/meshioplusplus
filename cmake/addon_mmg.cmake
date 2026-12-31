@@ -15,7 +15,7 @@ endif()
 include(${CMAKE_CURRENT_LIST_DIR}/MmgProbe.cmake)
 
 file(GLOB _mio_mmg_sources src/cpp/providers/mmg/*.cpp src/cpp/providers/mmg/addon/*.cpp)
-pybind11_add_module(_mmg ${_mio_mmg_sources})
+meshioplusplus_add_addon(_mmg ${_mio_mmg_sources})
 target_compile_definitions(_mmg PRIVATE MESHIOPLUSPLUS_HAS_MMG
   MESHIOPLUSPLUS_MMG_VERSION="${_mio_mmg_version}")
 if(_mio_mmg_int64)
@@ -26,4 +26,3 @@ if(_mio_mmg_elas)
 endif()
 target_include_directories(_mmg PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/src)
 target_link_libraries(_mmg PRIVATE meshioplusplus::core_meshio Mmg::libmmg_so ${_mio_mmg_elas_libs})
-meshioplusplus_finish_addon(_mmg meshioplusplus_mmg)

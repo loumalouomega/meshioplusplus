@@ -332,7 +332,9 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-occt
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -429,7 +431,9 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-netgen
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -530,7 +534,9 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-mmg
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -618,7 +624,9 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-manifold
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -707,7 +715,9 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-openvdb
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
@@ -874,9 +884,9 @@ jobs:
             --platform ${{ matrix.platform }} \
             --python-tag ${{ matrix.python }} \
             --local-wheel 'wheelhouse/meshioplusplus-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_occt-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_netgen-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_mmg-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_occt-*-cp311-abi3-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_netgen-*-cp311-abi3-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_mmg-*-cp311-abi3-*${{ steps.check.outputs.tag }}.whl' \
             --outdir dist
       - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         if: steps.check.outputs.present == 'true'

@@ -13,8 +13,7 @@ set(MESHIOPLUSPLUS_NETGEN_VERSION "unknown" CACHE STRING
 
 file(GLOB _mio_netgen_sources src/cpp/providers/netgen/*.cpp
      src/cpp/providers/netgen/addon/*.cpp)
-pybind11_add_module(_netgen ${_mio_netgen_sources})
+meshioplusplus_add_addon(_netgen ${_mio_netgen_sources})
 target_compile_definitions(_netgen PRIVATE MESHIOPLUSPLUS_HAS_NETGEN
   MESHIOPLUSPLUS_NETGEN_VERSION="${MESHIOPLUSPLUS_NETGEN_VERSION}")
 target_link_libraries(_netgen PRIVATE meshioplusplus::core_meshio netgen::nglib)
-meshioplusplus_finish_addon(_netgen meshioplusplus_netgen)

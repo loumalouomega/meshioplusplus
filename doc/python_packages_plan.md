@@ -63,15 +63,15 @@ Two consequences need care:
 
 ### The add-on wheels
 
-Each add-on is its own project under `packages/python/meshioplusplus-<name>/`, with a `pyproject.toml` whose scikit-build-core build points `cmake.source-dir` at the repository root with `-DMESHIOPLUSPLUS_ADDON=<name>`. Its build requirements are `meshioplusplus==X.Y.Z`, pybind11 and the library itself (OpenCASCADE from `build/build-occt.sh --shared`, Netgen and MMG from new `build/build-netgen.sh` and the existing `build/build-mmg.sh`). The extension module is about a hundred lines:
+Each add-on is its own project under `packages/python/meshioplusplus-<name>/`, with a `pyproject.toml` whose scikit-build-core build points `cmake.source-dir` at the repository root with `-DMESHIOPLUSPLUS_ADDON=<name>`. Its build requirements are `meshioplusplus==X.Y.Z` and the library itself (OpenCASCADE from `build/build-occt.sh --shared`, Netgen and MMG from new `build/build-netgen.sh` and the existing `build/build-mmg.sh`). The extension module is one macro of `src/cpp/providers/addon_module.hpp`, which calls the registration and names the versions:
 
 ```cpp
-PYBIND11_MODULE(_occt, m) {
-    meshioplusplus::providers::register_occt();     // the CAD kernel and the step/iges readers
-    m.attr("__version__") = MESHIOPLUSPLUS_VERSION_STRING;
-    m.attr("__occt_version__") = OCC_VERSION_COMPLETE;
-}
+MESHIOPLUSPLUS_ADDON_MODULE(_occt, "OpenCASCADE CAD kernel for meshio++",
+                            meshioplusplus::providers::register_occt, "__occt_version__",
+                            OCC_VERSION_COMPLETE)
 ```
+
+It uses only Python's limited API, without pybind11, so one `cp311-abi3` wheel per platform serves every Python with a GIL from 3.11 on (`wheel.py-api` in the add-on's `pyproject.toml`). A free-threaded Python has no such ABI before 3.15 and gets its own wheel, `cp314t` and `cp315t`. cibuildwheel builds the `abi3` wheel on 3.11, audits it with `abi3audit` and runs the smoke test with that file on every later Python.
 
 Meshes never cross a Python boundary: the base `_core` converts the arguments, calls `fit_cad`, and the core reaches the provider in-process. The add-on's Python package is just its `__init__.py`, which imports `_occt`, and an entry point:
 

@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==23.1.1"]
+requires = ["scikit-build-core>=0.11", "meshioplusplus==23.1.1"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -20,6 +20,8 @@ minimum-version = "0.11"
 build-dir = "build/{wheel_tag}"
 wheel.packages = ["src/meshioplusplus_manifold"]
 cmake.source-dir = "../../.."
+cmake.version = ">=3.26"  # Development.SABIModule
+wheel.py-api = "cp311"  # one abi3 wheel per platform
 cmake.build-type = "Release"
 
 [tool.scikit-build.cmake.define]

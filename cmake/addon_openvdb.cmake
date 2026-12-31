@@ -11,9 +11,8 @@ if(NOT TARGET OpenVDB::openvdb)
   message(FATAL_ERROR "meshio++: OpenVDB not found (build/build-openvdb.sh, then OPENVDB_ROOT)")
 endif()
 
-pybind11_add_module(_openvdb src/cpp/providers/openvdb/openvdb_provider.cpp
-                    src/cpp/providers/openvdb/addon/module_openvdb.cpp)
+meshioplusplus_add_addon(_openvdb src/cpp/providers/openvdb/openvdb_provider.cpp
+                         src/cpp/providers/openvdb/addon/module_openvdb.cpp)
 target_compile_definitions(_openvdb PRIVATE MESHIOPLUSPLUS_HAS_OPENVDB
   MESHIOPLUSPLUS_OPENVDB_VERSION="${OpenVDB_VERSION}")
 target_link_libraries(_openvdb PRIVATE meshioplusplus::core_meshio OpenVDB::openvdb)
-meshioplusplus_finish_addon(_openvdb meshioplusplus_openvdb)

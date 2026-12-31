@@ -14,7 +14,7 @@ The wheels cover Linux with glibc 2.34 or later (`manylinux_2_34`) and, for the 
 
 A Python version is supported until its CPython end of life ([PEP 602](https://peps.python.org/pep-0602/): five years after its first release), and the first release after that date drops it. The minimum is Python 3.11 (`requires-python = ">=3.11"`) since v24.0.0, with wheels built for 3.11 through 3.15. On Python 3.10, `pip install meshioplusplus` gives v23.1.1, the last release that supports it.
 
-Free-threaded CPython wheels (`cp314t`, `cp315t` for the base package; `cp314t` for the add-ons) declare `py::mod_gil_not_used()`, so importing `meshioplusplus` leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process. Every wheel runs `tests/wheel_threads_smoke.py` before it is published: eight threads read, write and operate at once, must agree with a serial run bit for bit, and must leave the GIL off on a free-threaded build.
+Free-threaded CPython wheels (`cp314t`, `cp315t`) declare that they do not need the GIL, so importing `meshioplusplus` or an add-on leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process. Every wheel runs `tests/wheel_threads_smoke.py` before it is published: eight threads read, write and operate at once, must agree with a serial run bit for bit, and must leave the GIL off on a free-threaded build.
 
 ## The `[all]` extra
 
