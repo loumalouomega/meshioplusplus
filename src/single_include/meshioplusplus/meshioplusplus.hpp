@@ -165072,7 +165072,7 @@ void tet_native_renew_try(const TetNativePart& rPart, const std::vector<std::siz
             continue;
         piece.mGone.push_back(t);
         old.push_back(rPart.mTets[t]);
-        piece.mWas += rPart.mFlat[t] != 0 ? 1 : 0;
+        piece.mWas += rPart.mFlat[t] != 0 ? 1U : 0U;
     }
     if (old.size() > kTetNativeRenewCells)
         return;
@@ -170689,7 +170689,7 @@ private:
             // All of them, not those of `next` alone: a point that moved can make others bad.
             for (std::size_t at = from, k = 0; at < t; ++at) {
                 const auto c = static_cast<std::int32_t>(at);
-                k += k < next.size() && next[k] < c ? 1 : 0;
+                k += k < next.size() && next[k] < c ? 1U : 0U;
                 if (!Bad(at))
                     continue;
                 any = true;

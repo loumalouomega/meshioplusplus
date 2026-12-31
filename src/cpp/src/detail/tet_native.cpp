@@ -1157,7 +1157,7 @@ void tet_native_renew_try(const TetNativePart& rPart, const std::vector<std::siz
             continue;
         piece.mGone.push_back(t);
         old.push_back(rPart.mTets[t]);
-        piece.mWas += rPart.mFlat[t] != 0 ? 1 : 0;
+        piece.mWas += rPart.mFlat[t] != 0 ? 1U : 0U;
     }
     if (old.size() > kTetNativeRenewCells)
         return;
