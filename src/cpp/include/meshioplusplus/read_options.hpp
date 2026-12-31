@@ -171,7 +171,7 @@ struct ReadOptions {
      * @brief Which piece of a partitioned file to materialize; meaningful only
      * when @ref mPieceSet is true.
      *
-     * A partitioned file (VTKHDF partitions or composite blocks, and `.pvtu`/`.vtm`
+     * A partitioned file (CGNS bases, VTKHDF partitions or composite blocks, and `.pvtu`/`.vtm`
      * pieces) holds several pieces that the historical read merges into one mesh.
      * `0` is the first piece, negative values count from the end (`-1` = last).
      * Out of range is an error naming the piece count, never a clamp.

@@ -255,7 +255,7 @@ Narrow what a read materializes (see `doc/selective_read.md`).
   warning plus a skip (currently mdpa's `Table`/`Geometries`/`Mesh`/
   `Constraints` blocks; VTKHDF's poly-vertex/poly-line/strip cells). Not "ignore
   all errors": a malformed file still fails.
-* `piece` — keep only this piece of a partitioned file (VTKHDF partitions or
+* `piece` — keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
   composite blocks): `0` is the first, negative counts from the end. `nothing`
   (the default) merges every piece into one mesh with one cell region per piece.
   Out of range fails the read, naming the piece count.

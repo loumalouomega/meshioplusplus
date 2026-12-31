@@ -382,7 +382,7 @@ typedef struct mio_read_opts {
      *  historical behaviour. Takes one of the former `reserved` slots, keeping
      *  the struct's size and every preceding field's offset unchanged. */
     int64_t lenient;
-    /** Which piece of a partitioned file to keep (VTKHDF partitions or composite
+    /** Which piece of a partitioned file to keep (CGNS bases, VTKHDF partitions or composite
      *  blocks); meaningful only when `piece_set` is nonzero. 0 is the first,
      *  negative counts from the end (-1 = last); out of range fails the call
      *  naming the piece count. Takes one of the former `reserved` slots, keeping

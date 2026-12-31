@@ -225,7 +225,7 @@ void med_write_multi_js(const std::string& rPath, const val& rMeshes, const val&
  *   a warning plus a skip (currently mdpa's Table/Geometries/Mesh/Constraints
  *   blocks, and VTKHDF's poly-vertex/poly-line/strip cells). Not "ignore all
  *   errors": a malformed file still throws.
- * @param rPiece keep only this piece of a partitioned file (VTKHDF partitions or
+ * @param rPiece keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
  *   composite blocks): a number, 0 the first, negative counting from the end.
  *   `null`/`undefined` merges every piece into one mesh with one cell region per
  *   piece. Out of range throws naming the piece count.

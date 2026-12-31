@@ -19,8 +19,7 @@
 /**
  * @file detail/cgns_units.hpp
  * @brief SIDS physical units of a CGNS `DataArray_t` and `meshio:unit:<array>`
- * (roadmap 9.10.1), shared by the raw HDF5 path (formats/cgns.cpp) and the
- * cgnslib one (formats/cgns_mll.cpp).
+ * (roadmap 9.10.1), for formats/cgns.cpp.
  *
  * A field unit is written as the array's own `DimensionalUnits_t` (always SI:
  * Kilogram, Meter, Second, Kelvin, Radian), `DimensionalExponents_t` (Mass,

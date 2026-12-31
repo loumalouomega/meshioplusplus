@@ -268,9 +268,11 @@ def register_format(
 
 def deregister_format(format_name: str) -> None:
     with _REGISTRY_LOCK:
-        for value in extension_to_filetypes.values():
+        for extension, value in list(extension_to_filetypes.items()):
             if format_name in value:
                 value.remove(format_name)
+                if not value:
+                    del extension_to_filetypes[extension]
 
         if format_name in reader_map:
             reader_map.pop(format_name)

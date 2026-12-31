@@ -627,7 +627,7 @@ def _register_conversion(server: FastMCP) -> None:
         output as <stem>.<name>.gf files beside it; elmer_halo adds ElmerGrid's
         -halo layer to the partitioning an Elmer output writes from
         partition:part. points_only/arrays/time_step narrow the read; piece
-        keeps one partition/block of a partitioned file (VTKHDF, .pvtu/.pvtp,
+        keeps one partition/block of a partitioned file (VTKHDF, .pvtu/.pvtp, a CGNS base,
         or one part of a .pvd step) instead of the merged mesh; ghosts=drop
         removes the ghost cells (halo) of a .pvtu/.pvtp/.pvd. mode selects ascii|binary output where the format
         supports it, or raw_appended (VTU: raw binary in one <AppendedData>

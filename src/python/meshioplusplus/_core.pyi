@@ -1377,7 +1377,9 @@ def cells_to_sides(
     mesh: typing.Any, region_name: str = "", drop_facet_blocks: bool = False
 ) -> tuple[typing.Any, dict]: ...
 def cgns_read(
-    path: str, time_step: typing.SupportsInt | typing.SupportsIndex = 0
+    path: str,
+    time_step: typing.SupportsInt | typing.SupportsIndex = 0,
+    piece: typing.SupportsInt | typing.SupportsIndex | None = None,
 ) -> typing.Any: ...
 def cgns_read_base(
     path: str, base: str, time_step: typing.SupportsInt | typing.SupportsIndex = 0

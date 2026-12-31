@@ -129,8 +129,7 @@ def _read_label(obj):
 @pytest.mark.parametrize("engine", ["python", "cpp"])
 def test_mixed_dimension_cell_data(engine, tmp_path):
     """A CellCenter array holds the zone's own cells (SIDS): the tetrahedra's values are
-    written and read back beside the boundary triangle, whose own value is dropped with
-    a warning. A file with one value per element of any dimension is not CGNS's."""
+    written there, and the boundary triangle's in a FaceData subregion."""
     import h5py
 
     if engine == "cpp" and not _HAS_HDF5:
@@ -152,20 +151,24 @@ def test_mixed_dimension_cell_data(engine, tmp_path):
 
     p = tmp_path / "mixed.cgns"
     if engine == "python":
-        with pytest.warns(UserWarning, match="2 cell_data.*lower-dimensional"):
-            _cgns.write(p, mesh, compression=None)
+        _cgns.write(p, mesh, compression=None)
     else:
         _core.cgns_write(str(p), mesh, -1)
     with h5py.File(p, "r") as f:
         solution = f["Base/Zone1/FlowSolutionCells"]
         assert solution["a/ data"][()].tolist() == [2.0, 3.0]
         assert "facet_only" not in solution
+        faces = f["Base/Zone1/FaceData"]
+        assert faces["a/ data"][()].tolist() == [1.0]
+        assert faces["facet_only/ data"][()].tolist() == [5.0]
     readers = [_cgns.read] + ([lambda q: _core.cgns_read(str(q))] if _HAS_HDF5 else [])
     for read in readers:
         back = read(p)
         assert [c.type for c in back.cells] == ["triangle", "tetra"]
-        assert sorted(back.cell_data) == ["a", "v"]
-        np.testing.assert_array_equal(back.cell_data["a"][0], [np.nan])
+        assert {"a", "facet_only", "v"} <= set(back.cell_data)
+        np.testing.assert_array_equal(back.cell_data["facet_only"][0], [5.0])
+        np.testing.assert_array_equal(back.cell_data["facet_only"][1], [np.nan] * 2)
+        np.testing.assert_array_equal(back.cell_data["a"][0], [1.0])
         np.testing.assert_array_equal(back.cell_data["a"][1], [2.0, 3.0])
         np.testing.assert_array_equal(back.cell_data["v"][0], mesh.cell_data["v"][0])
         np.testing.assert_array_equal(back.cell_data["v"][1], mesh.cell_data["v"][1])
@@ -950,9 +953,9 @@ def _structured_cgns(path, dims=(3, 2, 2), with_solution=True, extra_zone=False)
             link = _cgns._c1_node(conn, "to_block2", "GridConnectivity1to1_t", "Block2")
             rng = _cgns._create_group(link, "PointRange")
             _cgns._write_node_attrs(rng, "PointRange", "IndexRange_t", "I4")
-            # the i = ni face of the first zone: i fixed at 3, all j, all k
+            # the i = ni face of the first zone, corner to corner
             rng.create_dataset(
-                " data", data=np.array([[3, 3], [1, 2], [1, 2]], dtype="<i4")
+                " data", data=np.array([[3, 1, 1], [3, 2, 2]], dtype="<i4")
             )
 
 

@@ -2778,7 +2778,7 @@ export interface MeshioPlusPlusModule {
    * info-bearing reader takes selective-read options (med/mdpa/gmsh/exodus).
    *
    * `piece` keeps one partition or composite block of a partitioned file
-   * (VTKHDF): `0` is the first, negative counts from the end. `null` (the
+   * (VTKHDF), or one base of a CGNS file: `0` is the first, negative counts from the end. `null` (the
    * default) merges every piece into one mesh with one `cell` region per piece.
    *
    * `dropGhosts: true` removes the ghost cells (halo) of a partitioned `.pvtu`,

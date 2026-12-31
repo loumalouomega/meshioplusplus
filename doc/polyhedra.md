@@ -80,7 +80,7 @@ Julia's `polygon_block`/`polyhedron_block` copy out of that snapshot and free it
 
 ## Format support
 
-Reading polyhedra: **MED** (`POE`), **EnSight** (`nfaced`), **OpenFOAM**, **VTU** (type 42), **VTKHDF** (type 42 plus the four face arrays, since v14.0.0) and **CGNS** (`NGON_n`+`NFACE_n`). CGNS additionally reads ADF containers and the CGNS 3.x section layout on a build with the optional [cgnslib backend](/formats/cgns). **Tecplot** (`FEPOLYHEDRON`, ASCII and `.plt`) since v16.11.0. Reading jagged polygons: **MED** (`POG`/`POG2`), **EnSight** (`nsided`), **VTP**, **OpenFOAM**, **Tecplot** (`FEPOLYGON`, since v16.11.0).
+Reading polyhedra: **MED** (`POE`), **EnSight** (`nfaced`), **OpenFOAM**, **VTU** (type 42), **VTKHDF** (type 42 plus the four face arrays, since v14.0.0) and **CGNS** (`NGON_n`+`NFACE_n`). CGNS reads both the 3.x and the 4.0 section layouts and cells given by their faces' `ParentElements`, and ADF containers on a build with the optional [cgnslib backend](/formats/cgns). **Tecplot** (`FEPOLYHEDRON`, ASCII and `.plt`) since v16.11.0. Reading jagged polygons: **MED** (`POG`/`POG2`), **EnSight** (`nsided`), **VTP**, **OpenFOAM**, **Tecplot** (`FEPOLYGON`, since v16.11.0).
 
 Writing polyhedra: **MED** (`POE`), **EnSight** (`nfaced`) and **VTU** (type 42) since v9.19.0; **VTKHDF** since v14.0.0 (declared as VTKHDF 2.5); **OpenFOAM** since v9.20.0, where they are the native cell shape; **CGNS** (`NGON_n`+`NFACE_n`) since v9.21.0. **Tecplot** ASCII (`FEPOLYHEDRON`) since v16.11.0. Writing jagged polygons: **MED** (`POG`/`POG2`), **EnSight** (`nsided`; the Python twin writes `nsided` and `nfaced` too, with identical bytes), **VTP**, **CGNS** (`NGON_n`), **Tecplot** ASCII (`FEPOLYGON`, since v16.11.0).
 

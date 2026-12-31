@@ -3695,7 +3695,7 @@ module meshioplusplus
         !> Constraints blocks). Not "ignore all errors": a malformed file still
         !> fails. Takes a second former `reserved` slot; size unchanged.
         integer(c_int64_t) :: lenient = 0
-        !> Which piece of a partitioned file to keep (VTKHDF partitions or composite
+        !> Which piece of a partitioned file to keep (CGNS bases, VTKHDF partitions or composite
         !> blocks); meaningful only when `piece_set` is nonzero. 0 is the first,
         !> negative counts from the end. Takes a third former `reserved` slot; size
         !> unchanged.
@@ -10507,7 +10507,7 @@ contains
         logical, intent(in), optional :: lenient
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
-        !> Keep only this piece of a partitioned file (VTKHDF partitions or
+        !> Keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
         !> composite blocks): 0 is the first, negative counts from the end.
         !> Omitted merges every piece into one mesh with one cell region per
         !> piece. Out of range fails, never clamps. Last in the argument list so

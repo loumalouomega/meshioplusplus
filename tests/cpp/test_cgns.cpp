@@ -35,12 +35,14 @@
 #include <hdf5.h>
 
 #include "meshioplusplus/detail/cell_subdivision.hpp"
+#include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/hdf5_util.hpp"
 #include "meshioplusplus/detail/length_unit.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/cgns.hpp"
 #ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+#include <cgns_io.h>
 #include <cgnslib.h>
 #endif
 #include "meshioplusplus/operations/sequence.hpp"
@@ -399,20 +401,8 @@ TEST(Cgns, LegacyRead) {
 }
 
 TEST(Cgns, TransientReadSelectsOneStepByFlowSolutionPointers) {
-    // roadmap §1 tier B1: the raw-HDF5 reader's own BaseIterativeData_t/
-    // ZoneIterativeData_t parsing, hand-built via h5:: calls rather than
-    // cgnslib (see CgnsMll's twin test for the MLL path against real cgnslib
-    // bytes, which this fixture -- close enough to satisfy this reader, not
-    // close enough to satisfy cgnslib's own stricter internal validation --
-    // does not reach). When cgnslib IS linked in, read_cgns/read_cgns_metadata
-    // try it FIRST, so this test -- which exists to pin the raw path
-    // specifically -- skips rather than asserting on the MLL's (already
-    // separately covered) behaviour on a fixture not built to its exact
-    // requirements.
-    if (meshioplusplus::cgns_has_cgnslib())
-        GTEST_SKIP() << "raw-HDF5-path-specific fixture; see CgnsMll's own transient test for "
-                        "the cgnslib path";
-
+    // BaseIterativeData_t and ZoneIterativeData_t, hand-built via h5:: calls (CgnsMll's
+    // twin test reads cgnslib's own bytes).
     meshioplusplus::Mesh m;
     m.AssignPoints(mt::points_from({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}));
     m.AddCellBlock("tetra", mt::conn_from({{0, 1, 2, 3}}));
@@ -701,7 +691,7 @@ void cgns_expect_two_copies(const mt::Mesh& rOne, const mt::Mesh& rOut) {
 }  // namespace
 
 TEST(Cgns, EveryZoneIsReadAndConcatenated) {
-    // roadmap 2.3.1.1 (CgnsMll.ReadsEveryZoneAsTheRawReaderDoes is the cgnslib half).
+    // roadmap 2.3.1.1 (CgnsMll.ReadsEveryZone is the cgnslib half).
     mt::Mesh m = mt::tri_quad_mesh();
     m.AddPointData("p", mt::data_array({0, 1, 2, 3, 4, 5, 6}));
     const std::string one = mt::temp_path("_one_zone.cgns");
@@ -894,61 +884,74 @@ TEST(CgnsOrdering, PermutationsAreInvolutions) {
     }
 }
 
-// --- the cgnslib (MLL) backend ----------------------------------------------
-//
-// Two capabilities justify the optional dependency, and both are things the
-// raw-HDF5 reader in cgns.cpp fundamentally cannot have. Everything else about
-// the backend is covered for free by the suite above, which runs through it
-// whenever the flag is on.
+// --- cgnslib: the ADF container, and files its own API writes ------------------
 
-TEST(CgnsMll, ReportsWhetherTheBackendIsBuilt) {
-    // The predicate must agree with the macro, or every skip below is a lie.
+TEST(CgnsMll, AnAdfFileNeedsCgnslib) {
 #ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
     EXPECT_TRUE(meshioplusplus::cgns_has_cgnslib());
 #else
     EXPECT_FALSE(meshioplusplus::cgns_has_cgnslib());
-    // Compiled out, the entry point still exists and throws NAMING the flag --
-    // the partition_kahip_parts contract. A link error would break the
-    // Python-fallback shim; a silent downgrade would answer a different
-    // question than the caller asked.
-    EXPECT_THROW(meshioplusplus::read_cgns_mll("nonexistent.cgns"), meshioplusplus::ReadError);
-    try {
-        meshioplusplus::read_cgns_mll("nonexistent.cgns");
-    } catch (const meshioplusplus::ReadError& e) {
-        EXPECT_NE(std::string(e.what()).find("MESHIOPLUSPLUS_WITH_CGNSLIB"), std::string::npos);
-    }
 #endif
+    // The first record of an ADF file, and nothing after it: without cgnslib the error names
+    // the flag, with it it is cgnslib's own.
+    const std::string path = mt::temp_path("_adf_header.cgns");
+    {
+        auto out = meshioplusplus::detail::make_classic_ofstream(path, std::ios::binary);
+        out << "@(#)ADF Database Version A02011>";
+    }
+    try {
+        meshioplusplus::read_cgns(path);
+        ADD_FAILURE() << "read a file that is only a header";
+    } catch (const meshioplusplus::ReadError& e) {
+        const std::string what = e.what();
+        EXPECT_NE(what.find("ADF"), std::string::npos) << what;
+        EXPECT_EQ(what.find("MESHIOPLUSPLUS_WITH_CGNSLIB") == std::string::npos,
+                  meshioplusplus::cgns_has_cgnslib())
+            << what;
+    }
+    std::remove(path.c_str());
 }
 
 #ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
 
-TEST(CgnsMll, ReadsAnAdfContainerTheRawHdf5ReaderCannotOpen) {
-    // `.cgns` has two on-disk containers. cgns.cpp speaks HDF5 directly, so an
-    // ADF file is not merely unimplemented there -- it is unreachable by
-    // construction. This is the strongest single argument for the backend, and
-    // it is what makes the CGNS project's own example meshes usable.
-    if (!std::system("command -v cgnsconvert > /dev/null 2>&1") == 0)
-        GTEST_SKIP() << "cgnsconvert not on PATH";
-
-    const mt::Mesh m =
-        mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "tetra", {{0, 1, 2, 3}});
-    const std::string hdf5 = mt::temp_path("_mll_hdf5.cgns");
-    const std::string adf = mt::temp_path("_mll_adf.cgns");
+TEST(CgnsMll, AnAdfFileReadsAsItsHdf5TwinDoes) {
+    // What only the main reader maps comes from both containers: a boundary condition and
+    // field_data beside the mesh and its arrays.
+    mt::Mesh m = mt::tri_quad_mesh();
+    m.AddPointData("p", mt::data_array({0, 1, 2, 3, 4, 5, 6}));
+    meshioplusplus::NDArray entries(meshioplusplus::DType::Int64, {2});
+    entries.As<std::int64_t>()[0] = 0;
+    entries.As<std::int64_t>()[1] = 1;
+    m.AddRegion(
+        meshioplusplus::Region("wall", meshioplusplus::RegionKind::Point, std::move(entries)));
+    const std::string type = "BCWall";
+    meshioplusplus::NDArray text(meshioplusplus::DType::UInt8, {type.size()});
+    std::copy(type.begin(), type.end(), text.As<std::uint8_t>());
+    m.AddFieldData("cgns:bc_type:wall", std::move(text));
+    const std::string hdf5 = mt::temp_path("_twin_hdf5.cgns");
+    const std::string adf = mt::temp_path("_twin_adf.cgns");
     meshioplusplus::write_cgns(hdf5, m, -1);
 
-    // `-a` rewrites into the ADF container through cgnslib's own API.
-    const std::string cmd = "cgnsconvert -a '" + hdf5 + "' '" + adf + "' > /dev/null 2>&1";
-    if (std::system(cmd.c_str()) != 0) {
-        std::remove(hdf5.c_str());
-        GTEST_SKIP() << "cgnsconvert -a failed (this cgnslib may be built without ADF)";
-    }
+    int from = 0, to = 0;
+    ASSERT_EQ(cgio_open_file(hdf5.c_str(), CGIO_MODE_READ, CGIO_FILE_HDF5, &from), 0);
+    ASSERT_EQ(cgio_open_file(adf.c_str(), CGIO_MODE_WRITE, CGIO_FILE_ADF, &to), 0);
+    ASSERT_EQ(cgio_copy_file(from, to, 0), 0);
+    cgio_close_file(from);
+    cgio_close_file(to);
 
-    // The MLL reads it...
-    const mt::Mesh via_mll = meshioplusplus::read_cgns_mll(adf);
-    EXPECT_EQ(via_mll.NumPoints(), 4u);
-    ASSERT_EQ(via_mll.NumCellBlocks(), 1u);
-    EXPECT_EQ(std::string(via_mll.Cells(0).Type()), "tetra");
-
+    const mt::Mesh want = meshioplusplus::read_cgns(hdf5);
+    const mt::Mesh got = meshioplusplus::read_cgns(adf);
+    EXPECT_EQ(got.NumPoints(), want.NumPoints());
+    ASSERT_EQ(got.NumCellBlocks(), want.NumCellBlocks());
+    for (std::size_t b = 0; b < want.NumCellBlocks(); ++b)
+        EXPECT_EQ(std::string(got.Cells(b).Type()), std::string(want.Cells(b).Type()));
+    EXPECT_TRUE(got.HasPointData("p"));
+    ASSERT_EQ(got.NumRegions(), 1u);
+    EXPECT_EQ(got.Region(0).mName, "wall");
+    EXPECT_TRUE(got.HasFieldData("cgns:bc_type:wall"));
+    EXPECT_EQ(meshioplusplus::read_cgns_base(adf, "Base").NumPoints(), want.NumPoints());
+    EXPECT_EQ(meshioplusplus::read_cgns_metadata(adf, meshioplusplus::ReadOptions{}).mNumPoints,
+              want.NumPoints());
     std::remove(hdf5.c_str());
     std::remove(adf.c_str());
 }
@@ -995,7 +998,7 @@ TEST(CgnsMll, ReadsNgonNfacePolyhedralSections) {
         << cg_get_error();
     ASSERT_EQ(cg_close(fn), CG_OK);
 
-    const mt::Mesh got = meshioplusplus::read_cgns_mll(path);
+    const mt::Mesh got = meshioplusplus::read_cgns(path);
     EXPECT_EQ(got.NumPoints(), 8u);
     ASSERT_EQ(got.NumCellBlocks(), 1u);
     const auto cb = got.Cells(0);
@@ -1014,7 +1017,7 @@ TEST(CgnsMll, ReadsNgonNfacePolyhedralSections) {
 TEST(CgnsMll, LengthUnitsAgreeWithCgnslib) {
     // Both directions of DimensionalUnits_t against cgnslib itself: a file
     // cgnslib writes (the base in centimetres, then a zone overriding it in
-    // millimetres) reads with that unit through the MLL, and the unit
+    // millimetres) reads with that unit, and the unit
     // meshio++'s writer puts under the base is what cg_units_read returns.
     const std::string path = mt::temp_path("_mll_units.cgns");
     for (const bool zone_override : {false, true}) {
@@ -1042,8 +1045,8 @@ TEST(CgnsMll, LengthUnitsAgreeWithCgnslib) {
         }
         ASSERT_EQ(cg_close(fn), CG_OK);
         const double want = zone_override ? 1e-3 : 1e-2;
-        EXPECT_DOUBLE_EQ(
-            meshioplusplus::detail::mesh_length_unit(meshioplusplus::read_cgns_mll(path)), want);
+        EXPECT_DOUBLE_EQ(meshioplusplus::detail::mesh_length_unit(meshioplusplus::read_cgns(path)),
+                         want);
     }
 
     mt::Mesh m =
@@ -1062,7 +1065,7 @@ TEST(CgnsMll, LengthUnitsAgreeWithCgnslib) {
     ASSERT_EQ(cg_units_read(&mass, &length, &time, &temperature, &angle), CG_OK) << cg_get_error();
     EXPECT_EQ(length, CGNS_ENUMV(Inch));
     ASSERT_EQ(cg_close(fn), CG_OK);
-    EXPECT_DOUBLE_EQ(meshioplusplus::detail::mesh_length_unit(meshioplusplus::read_cgns_mll(path)),
+    EXPECT_DOUBLE_EQ(meshioplusplus::detail::mesh_length_unit(meshioplusplus::read_cgns(path)),
                      0.0254);
     std::remove(path.c_str());
 }
@@ -1113,7 +1116,7 @@ TEST(CgnsMll, TransientReadSelectsOneStepByFlowSolutionPointers) {
 
     // Metadata: two steps, native (no full read), no point/cell decode needed.
     meshioplusplus::ReadOptions opts;
-    const meshioplusplus::MeshMetadata meta = meshioplusplus::read_cgns_mll_metadata(path, opts);
+    const meshioplusplus::MeshMetadata meta = meshioplusplus::read_cgns_metadata(path, opts);
     EXPECT_FALSE(meta.mFellBackToFullRead);
     ASSERT_EQ(meta.mTimeValues.size(), 2u);
     EXPECT_DOUBLE_EQ(meta.mTimeValues[0], 0.0);
@@ -1123,49 +1126,42 @@ TEST(CgnsMll, TransientReadSelectsOneStepByFlowSolutionPointers) {
     // Step 0 -> FlowSolution1; step 1 (and -1) -> FlowSolution2.
     meshioplusplus::ReadOptions first;
     first.mTimeStep = 0;
-    const mt::Mesh out0 = meshioplusplus::read_cgns_mll(path, first);
+    const mt::Mesh out0 = meshioplusplus::read_cgns(path, first);
     ASSERT_TRUE(out0.HasPointData("Pressure"));
     EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(out0.PointData("Pressure"), 0), 10.0);
 
     meshioplusplus::ReadOptions second;
     second.mTimeStep = 1;
-    const mt::Mesh out1 = meshioplusplus::read_cgns_mll(path, second);
+    const mt::Mesh out1 = meshioplusplus::read_cgns(path, second);
     EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(out1.PointData("Pressure"), 0), 11.0);
 
     meshioplusplus::ReadOptions last;
     last.mTimeStep = -1;
-    const mt::Mesh out_last = meshioplusplus::read_cgns_mll(path, last);
+    const mt::Mesh out_last = meshioplusplus::read_cgns(path, last);
     EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(out_last.PointData("Pressure"), 0), 11.0);
 
     // Out of range names the count, not a silent clamp.
     meshioplusplus::ReadOptions too_far;
     too_far.mTimeStep = 5;
-    EXPECT_THROW(meshioplusplus::read_cgns_mll(path, too_far), meshioplusplus::ReadError);
+    EXPECT_THROW(meshioplusplus::read_cgns(path, too_far), meshioplusplus::ReadError);
 
-    // The registry-driven read_cgns overload (and the sequence layer behind
-    // it) resolve identically through read_cgns.
-    const mt::Mesh via_registry = meshioplusplus::read_cgns(path, second);
-    EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(via_registry.PointData("Pressure"), 0),
-                     11.0);
     EXPECT_TRUE(meshioplusplus::seq_format_may_have_steps("cgns"));
     EXPECT_EQ(meshioplusplus::sequence_num_steps(path, "cgns"), 2u);
 
     std::remove(path.c_str());
 }
 
-TEST(CgnsMll, ReadsEveryZoneAsTheRawReaderDoes) {
-    // roadmap 2.3.1.1: the cgnslib path read zone 1 only, so building with
-    // cgnslib narrowed what a multi-zone file read to.
+TEST(CgnsMll, ReadsEveryZone) {
     mt::Mesh m = mt::tri_quad_mesh();
     m.AddPointData("p", mt::data_array({0, 1, 2, 3, 4, 5, 6}));
     const std::string one = mt::temp_path("_mll_one_zone.cgns");
     meshioplusplus::write_cgns(one, m, -1);
-    const mt::Mesh single = meshioplusplus::read_cgns_mll(one);
+    const mt::Mesh single = meshioplusplus::read_cgns(one);
 
     const std::string two = cgns_two_zone_file(m);
-    cgns_expect_two_copies(single, meshioplusplus::read_cgns_mll(two));
+    cgns_expect_two_copies(single, meshioplusplus::read_cgns(two));
     const meshioplusplus::MeshMetadata meta =
-        meshioplusplus::read_cgns_mll_metadata(two, meshioplusplus::ReadOptions{});
+        meshioplusplus::read_cgns_metadata(two, meshioplusplus::ReadOptions{});
     EXPECT_EQ(meta.mNumPoints, 2 * single.NumPoints());
     EXPECT_EQ(meta.mCellBlocks.size(), 2 * single.NumCellBlocks());
 
@@ -1174,8 +1170,7 @@ TEST(CgnsMll, ReadsEveryZoneAsTheRawReaderDoes) {
 }
 
 TEST(CgnsMll, ZonesAreReadInNameOrderWhateverTheirCreationOrder) {
-    // The raw reader walks zones in HDF5 name order; written through cgnslib
-    // as "B" (a triangle) then "A" (a tetra), both readers start with "A".
+    // Written through cgnslib as "B" (a triangle) then "A" (a tetra).
     const std::string path = mt::temp_path("_mll_zone_order.cgns");
     std::remove(path.c_str());
     int fn = 0, B = 0, Z = 0, S = 0, c = 0;
@@ -1202,7 +1197,7 @@ TEST(CgnsMll, ZonesAreReadInNameOrderWhateverTheirCreationOrder) {
     }
     ASSERT_EQ(cg_close(fn), CG_OK);
 
-    const mt::Mesh out = meshioplusplus::read_cgns_mll(path);
+    const mt::Mesh out = meshioplusplus::read_cgns(path);
     ASSERT_EQ(out.NumPoints(), 7u);
     ASSERT_EQ(out.NumCellBlocks(), 2u);
     EXPECT_EQ(std::string(out.Cells(0).Type()), "tetra");
@@ -1257,8 +1252,8 @@ TEST(CgnsMll, CellCenterValuesFollowRegroupedPolyhedra) {
         << cg_get_error();
     ASSERT_EQ(cg_close(fn), CG_OK);
 
-    for (const mt::Mesh& got :
-         {meshioplusplus::read_cgns_mll(path), meshioplusplus::read_cgns(path)}) {
+    {
+        const mt::Mesh got = meshioplusplus::read_cgns(path);
         ASSERT_EQ(got.NumCellBlocks(), 3u);
         EXPECT_EQ(std::string(got.Cells(0).Type()), "polyhedron4");
         EXPECT_EQ(std::string(got.Cells(1).Type()), "polyhedron6");
@@ -1278,7 +1273,7 @@ TEST(CgnsMll, CellCenterValuesFollowRegroupedPolyhedra) {
 }
 
 // The face-based sections are written ahead of the fixed-size ones, and the CellCenter rows
-// follow the element numbers: both readers give each block its own values back.
+// follow the element numbers: each block gets its own values back.
 TEST(CgnsMll, CellDataOfAHexahedronBesideAPolyhedron) {
     mt::Mesh m;
     m.AssignPoints(mt::points_from({{0, 0, 0},
@@ -1300,8 +1295,8 @@ TEST(CgnsMll, CellDataOfAHexahedronBesideAPolyhedron) {
     m.AddCellData("id", std::move(ids));
     const std::string path = mt::temp_path(".cgns");
     meshioplusplus::write_cgns(path, m, -1);
-    for (const mt::Mesh& got :
-         {meshioplusplus::read_cgns_mll(path), meshioplusplus::read_cgns(path)}) {
+    {
+        const mt::Mesh got = meshioplusplus::read_cgns(path);
         ASSERT_EQ(got.NumCellBlocks(), 2u);
         for (std::size_t b = 0; b < 2; ++b)
             EXPECT_EQ(meshioplusplus::detail::read_double(got.CellData("id", b), 0),

@@ -6404,7 +6404,7 @@ struct ReadOptions {
      * @brief Which piece of a partitioned file to materialize; meaningful only
      * when @ref mPieceSet is true.
      *
-     * A partitioned file (VTKHDF partitions or composite blocks, and `.pvtu`/`.vtm`
+     * A partitioned file (CGNS bases, VTKHDF partitions or composite blocks, and `.pvtu`/`.vtm`
      * pieces) holds several pieces that the historical read merges into one mesh.
      * `0` is the first piece, negative values count from the end (`-1` = last).
      * Out of range is an error naming the piece count, never a clamp.
@@ -18174,23 +18174,24 @@ MESHIOPLUSPLUS_API void write_cgns(const std::string& rPath, const Mesh& rMesh, 
  * The spec path is selected by the presence of a root child node whose
  * `label` attribute is `"CGNSBase_t"` — the discriminator is structural,
  * never the file extension or a version number, and a file with neither
- * shape is a `ReadError` naming both. Every `Unstructured` zone under the
- * first `CGNSBase_t` is concatenated (a `Structured` zone is rejected rather
- * than silently dropped); `Elements_t` sections are found by `label`, never
- * by name, and ordered ascending by `ElementRange[0]` (which reproduces
- * `write_cgns`'s own block order exactly). The point array's column count
+ * shape is a `ReadError` naming both. Every zone under the first
+ * `CGNSBase_t` is concatenated, a `Structured` one expanded to its lattice;
+ * `Elements_t` sections are found by `label`, never by name, and ordered
+ * ascending by `ElementRange[0]` (which reproduces `write_cgns`'s own block
+ * order exactly), and a `MIXED` one gives a block per cell type. Solutions,
+ * boundary conditions, families and interfaces are mapped as
+ * doc/formats/cgns.md says. The point array's column count
  * follows however many of `CoordinateX/Y/Z` the file actually has (at least
  * 2) rather than always `(n,3)`, so a 2-D-authored file round-trips its
  * point shape.
  *
  * @param rPath filesystem path to read
- * @return the read Mesh (points + one cell block per section, in
- *         `ElementRange`-sorted order; no point_data/cell_data/field_data)
+ * @return the read Mesh
  * @throws ReadError if the file has neither a spec `CGNSBase_t` node nor the
- *         legacy `Base/Zone1/GridElements` layout, a zone is `Structured`, a
- *         section has a `MIXED`/`NGON_n`/`NFACE_n`/unknown/unverified-
- *         ordering `ElementType`, or a section's connectivity size doesn't
- *         match its declared element count
+ *         legacy `Base/Zone1/GridElements` layout, is an ADF container and
+ *         the build has no cgnslib (@ref cgns_has_cgnslib), a section has an
+ *         unknown or unverified-ordering `ElementType`, or a section's
+ *         connectivity size doesn't match its declared element count
  */
 MESHIOPLUSPLUS_API Mesh read_cgns(const std::string& rPath);
 
@@ -18218,9 +18219,7 @@ MESHIOPLUSPLUS_API Mesh read_cgns(const std::string& rPath, const ReadOptions& r
 /**
  * @brief `read_cgns` of one base of a multi-base file, by name or by position (`"0"` is the first).
  *
- * Reads through the raw HDF5 path (the files a cgnslib-only build can read -- ADF containers --
- * have no such choice here). Reading every base into one mesh stays out: bases may differ in
- * dimension.
+ * Reading every base into one mesh stays out: bases may differ in dimension.
  * @throws ReadError when the file has no such base.
  */
 MESHIOPLUSPLUS_API Mesh read_cgns_base(const std::string& rPath, const std::string& rBase,
@@ -18245,71 +18244,16 @@ MESHIOPLUSPLUS_API MeshMetadata read_cgns_metadata(const std::string& rPath,
                                                    const ReadOptions& rOptions);
 
 /**
- * @brief Whether this build carries the official CGNS library (cgnslib / the
- *        CGNS Mid-Level Library) backend.
+ * @brief Whether this build carries the official CGNS library (cgnslib), and so reads
+ *        CGNS files in the ADF container.
  *
- * The backend is optional and OFF by default
- * (`-DMESHIOPLUSPLUS_WITH_CGNSLIB=ON`, bring-your-own via `CGNS_ROOT`). It is
- * **additive**: the hand-rolled ADF-over-HDF5 reader and writer above are
- * unchanged and remain the default, so nothing regresses without it.
+ * `.cgns` has two on-disk containers with one node tree, HDF5 and ADF, and much of the
+ * real-world corpus (the CGNS project's own example files included) is ADF. The readers here
+ * speak HDF5; with cgnslib (`-DMESHIOPLUSPLUS_WITH_CGNSLIB=ON`, bring-your-own via
+ * `CGNS_ROOT`) an ADF file is first copied into a temporary HDF5 file, so both containers
+ * read the same. Without it an ADF file is a `ReadError` that says so.
  */
 MESHIOPLUSPLUS_API bool cgns_has_cgnslib();
-
-/**
- * @brief Read a CGNS file through cgnslib, which reaches two things the
- *        raw-HDF5 reader fundamentally cannot.
- *
- * 1. **ADF-container files.** `.cgns` has two on-disk containers, HDF5 and ADF.
- *    @ref read_cgns speaks HDF5 directly and so can never open an ADF file, no
- *    matter how much of the spec it implements; much of the real-world corpus
- *    (including the CGNS project's own example meshes) is ADF.
- * 2. **`NGON_n` / `NFACE_n` polyhedral sections.** `NGON_n` lists faces as node
- *    lists, `NFACE_n` each cell as a list of **signed** face ids (the sign
- *    meaning "traverse this face reversed"). The MLL's
- *    `cg_poly_elements_read` also absorbs the CGNS 3.x-vs-4.0
- *    `ElementStartOffset` split, which is the single most error-prone part of
- *    the encoding and would otherwise have to be re-derived for both layouts.
- *
- * `NGON_n` **without** an `NFACE_n` is a face mesh, not a volume one, and maps
- * to `polygon` blocks; with one, the faces are dereferenced (and reversed where
- * the id is negative) into `polyhedron<N>` blocks grouped by unique node count
- * — the same convention the OpenFOAM and EnSight readers use.
- *
- * @param rPath filesystem path to read
- * @return the read Mesh
- * @throws ReadError when the build has no cgnslib (naming the CMake flag), or
- *         when cgnslib cannot open or parse the file
- */
-MESHIOPLUSPLUS_API Mesh read_cgns_mll(const std::string& rPath);
-
-/**
- * @brief `read_cgns_mll` with read options — resolves one step of a
- *        transient file the same way the `read_cgns` overload does, via
- *        cgnslib's own `cg_biter_read`/`cg_ziter_read`/`cg_array_read` rather
- *        than hand-parsed HDF5 groups.
- *
- * @param rPath filesystem path to read
- * @param rOptions read options; only `mTimeStep` is consulted
- * @return the read Mesh, as the plain overload
- * @throws ReadError as the plain overload, plus a `mTimeStep` out of range
- *         naming the step count
- */
-MESHIOPLUSPLUS_API Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions);
-
-/**
- * @brief `read_cgns_metadata`'s cgnslib-backed path: `cg_biter_read`/
- *        `cg_ziter_read`/`cg_array_read` for time values, `cg_zone_read` for
- *        point/cell counts, `cg_nsections`/`cg_section_read` for cell-block
- *        shapes -- no coordinate or connectivity array is read.
- *
- * @param rPath filesystem path to read
- * @param rOptions unused (metadata carries no timestep of its own to select)
- * @return the file's shape and time values
- * @throws ReadError when the build has no cgnslib, or cgnslib cannot open or
- *         parse the file
- */
-MESHIOPLUSPLUS_API MeshMetadata read_cgns_mll_metadata(const std::string& rPath,
-                                                       const ReadOptions& rOptions);
 
 /**
  * @brief A time series in one CGNS file: the mesh with the first step, then one `FlowSolution_t`
@@ -24449,7 +24393,10 @@ MESHIOPLUSPLUS_API Mesh read_permas(const std::string& rPath);
  * a `uint8`). A `.q` solution (`solution=`) adds the conserved variables as point
  * data (`density`, `momentum` as a vector, `energy`) and its four reference values
  * per block to `field_data["plot3d:q_reference"]` (mach, alpha, Reynolds number,
- * time); a `.f` function file (`function=`) adds `plot3d:f` (`(npoints, nvar)`).
+ * time); OVERFLOW's own `.q` layout is read too, with `gamma`, `plot3d:species` and
+ * `plot3d:turbulence` when it holds them and its other reference values in
+ * `field_data["plot3d:overflow_reference"]`. A `.f` function file (`function=`) adds
+ * `plot3d:f` (`(npoints, nvar)`).
  *
  * The writer emits the Fortran unformatted multi-block double-precision form
  * (little-endian, 4-byte markers), 3-D, with `iblank` when the mesh carries
@@ -58397,12 +58344,50 @@ inline std::vector<std::uint8_t> cell_region_mask(const Mesh& rMesh, const std::
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/cell_region_mask.hpp =====
+// ===== begin src/cpp/src/detail/cgns_adf.hpp =====
+/**
+ * @file detail/cgns_adf.hpp
+ * @brief CGNS files in the ADF container, read through an HDF5 copy (roadmap 2.3.1).
+ *
+ * A **core-private** header. `.cgns` has two on-disk containers with one node tree, HDF5 and
+ * ADF. The reader of formats/cgns.cpp speaks HDF5; the optional cgnslib copies an ADF file's
+ * tree into an HDF5 file node by node (what its `cgnsconvert -h` does), so that one reader
+ * serves both.
+ */
+
+// System includes
+#include <string>
+
+namespace meshioplusplus::detail {
+
+/// Whether the file at @p rPath starts as an ADF container does; `false` when it cannot be
+/// read.
+bool cgns_is_adf(const std::string& rPath);
+
+/// An HDF5 copy of an ADF file in a private temporary directory, removed with this object.
+class CgnsHdf5Copy {
+public:
+    /// @throws ReadError when the build has no cgnslib, naming the CMake flag, or when cgnslib
+    /// cannot read the file.
+    explicit CgnsHdf5Copy(const std::string& rPath);
+    ~CgnsHdf5Copy();
+    CgnsHdf5Copy(const CgnsHdf5Copy&) = delete;
+    CgnsHdf5Copy& operator=(const CgnsHdf5Copy&) = delete;
+
+    /// The path of the copy.
+    const std::string& Path() const { return mPath; }
+
+private:
+    std::string mDirectory, mPath;
+};
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/cgns_adf.hpp =====
 // ===== begin src/cpp/src/detail/cgns_units.hpp =====
 /**
  * @file detail/cgns_units.hpp
  * @brief SIDS physical units of a CGNS `DataArray_t` and `meshio:unit:<array>`
- * (roadmap 9.10.1), shared by the raw HDF5 path (formats/cgns.cpp) and the
- * cgnslib one (formats/cgns_mll.cpp).
+ * (roadmap 9.10.1), for formats/cgns.cpp.
  *
  * A field unit is written as the array's own `DimensionalUnits_t` (always SI:
  * Kilogram, Meter, Second, Kelvin, Radian), `DimensionalExponents_t` (Mass,
@@ -112479,6 +112464,104 @@ const std::vector<CellQuadFace>& cell_refine_quad_faces(CellType Type) {
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/cell_subdivision.cpp =====
+// ===== begin src/cpp/src/detail/cgns_adf.cpp =====
+#include <array>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <system_error>
+
+// Project includes
+
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+// External includes
+#include <cgns_io.h>
+#endif
+
+namespace meshioplusplus::detail {
+
+bool cgns_is_adf(const std::string& rPath) {
+    // The first record is "@(#)ADF Database Version ...", its first four characters with the
+    // high bit set in the files of later versions.
+    constexpr std::string_view what = "ADF Database";
+    std::array<char, 4 + what.size()> head{};
+    auto in = make_classic_ifstream(rPath, std::ios::binary);
+    in.read(head.data(), head.size());
+    return in && std::string_view(head.data() + 4, what.size()) == what;
+}
+
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+
+namespace {
+
+[[noreturn]] void cgns_adf_fail(const std::string& rPath) {
+    std::array<char, CGIO_MAX_ERROR_LENGTH + 1> text{};
+    cgio_error_message(text.data());
+    throw ReadError(
+        format_compat("CGNS: cgnslib cannot read the ADF file '{}': {}", rPath, text.data()));
+}
+
+/// One of cgnslib's low-level file handles.
+class CgioFile {
+public:
+    CgioFile(const std::string& rPath, int Mode, int Type) {
+        mOpen = cgio_open_file(rPath.c_str(), Mode, Type, &mId) == 0;
+    }
+    ~CgioFile() { Close(); }
+    CgioFile(const CgioFile&) = delete;
+    CgioFile& operator=(const CgioFile&) = delete;
+
+    bool IsOpen() const { return mOpen; }
+    int Id() const { return mId; }
+    bool Close() {
+        const bool closed = !mOpen || cgio_close_file(mId) == 0;
+        mOpen = false;
+        return closed;
+    }
+
+private:
+    int mId = 0;
+    bool mOpen = false;
+};
+
+}  // namespace
+
+CgnsHdf5Copy::CgnsHdf5Copy(const std::string& rPath) : mDirectory(make_temp_dir("cgns")) {
+    mPath = (std::filesystem::path(mDirectory) / "copy.cgns").string();
+    try {
+        CgioFile from(rPath, CGIO_MODE_READ, CGIO_FILE_NONE);
+        if (!from.IsOpen())
+            cgns_adf_fail(rPath);
+        CgioFile to(mPath, CGIO_MODE_WRITE, CGIO_FILE_HDF5);
+        // A link's target is copied in its place: the copy lies in another directory.
+        if (!to.IsOpen() || cgio_copy_file(from.Id(), to.Id(), 1) != 0 || !to.Close())
+            cgns_adf_fail(rPath);
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove_all(mDirectory, ignored);
+        throw;
+    }
+}
+
+#else
+
+CgnsHdf5Copy::CgnsHdf5Copy(const std::string& rPath) {
+    throw ReadError(format_compat(
+        "CGNS: '{}' is an ADF container, which this build cannot read: it has no cgnslib (rebuild "
+        "with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON and CGNS_ROOT pointing at an install, or convert "
+        "the file with cgnslib's `cgnsconvert -h`)",
+        rPath));
+}
+
+#endif
+
+CgnsHdf5Copy::~CgnsHdf5Copy() {
+    std::error_code ignored;
+    std::filesystem::remove_all(mDirectory, ignored);
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/cgns_adf.cpp =====
 // ===== begin src/cpp/src/detail/chart_pack.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -193880,15 +193963,17 @@ Mesh read_iges(const std::string& rPath, BrepInfo& rInfo, const CadReadOptions& 
 // System includes
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-#include <optional>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -194183,6 +194268,7 @@ bool cgns_is_reserved_name(const std::string& rName) {
 // The two CGNS ElementType_t codes that describe a cell by its FACES rather
 // than by a fixed node count.
 constexpr int kCgnsNgon = 22;   // NGON_n:  a face, given as a node list
+constexpr int kCgnsMixed = 20;  // MIXED: each element's own code precedes its nodes
 constexpr int kCgnsNface = 23;  // NFACE_n: a cell, given as SIGNED face ids
 
 // meshio++ spells a jagged 2D block `polygon`/`polygon2`/`polygon<N>` and a 3D
@@ -194211,10 +194297,8 @@ struct CgnsPolySection {
  * @brief Read one face-based element section.
  *
  * meshio++ writes the CGNS >= 4.0 layout (`ElementStartOffset` beside
- * `ElementConnectivity`) and reads only that. A CGNS 3.x file instead prefixes
- * each row with its own length inline, and normalising the two is exactly what
- * `cg_poly_elements_read` exists for -- so a 3.x file is refused **by name**,
- * pointing at the optional cgnslib backend, rather than misread.
+ * `ElementConnectivity`) and reads that and the CGNS 3.x one, which has no offsets and
+ * prefixes each row with its own length.
  */
 CgnsPolySection cgns_read_poly_section(h5::Hid& rSect, const std::string& rName, int Code) {
     CgnsPolySection out;
@@ -194228,20 +194312,32 @@ CgnsPolySection cgns_read_poly_section(h5::Hid& rSect, const std::string& rName,
     const std::size_t n =
         out.mLast >= out.mFirst ? static_cast<std::size_t>(out.mLast - out.mFirst + 1) : 0;
 
-    bool has_offset = false;
-    for (const std::string& l : h5::group_links(rSect))
-        if (l == "ElementStartOffset")
-            has_offset = true;
-    if (!has_offset)
-        throw ReadError(detail::format_compat(
-            "CGNS: section '{}' is {} but has no ElementStartOffset, so it uses the CGNS 3.x "
-            "inline-length layout; meshio++'s own reader handles only the 4.0 layout, "
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-            "and cgnslib cannot read it either",
-#else
-            "a build with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON the other",
-#endif
-            rName, Code == kCgnsNgon ? "NGON_n" : "NFACE_n"));
+    if (!h5::exists(rSect, "ElementStartOffset")) {
+        h5::Hid cg = h5::open_group(rSect, "ElementConnectivity");
+        const NDArray conn = h5::read_dataset(cg, " data");
+        const detail::Int64View values(conn);
+        if (n > conn.Size())
+            throw ReadError(detail::format_compat(
+                "CGNS: section '{}' declares {} elements but ElementConnectivity has {} entries",
+                rName, n, conn.Size()));
+        out.mOffsets.reserve(n + 1);
+        out.mOffsets.push_back(0);
+        out.mData.reserve(conn.Size() - n);
+        std::size_t at = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::int64_t length = at < conn.Size() ? values[at] : -1;
+            if (length < 0 || static_cast<std::size_t>(length) > conn.Size() - at - 1)
+                throw ReadError(detail::format_compat(
+                    "CGNS: section '{}' has no ElementStartOffset, and its ElementConnectivity "
+                    "does not hold {} rows that begin with their length",
+                    rName, n));
+            for (std::int64_t j = 0; j < length; ++j)
+                out.mData.push_back(values[++at]);
+            ++at;
+            out.mOffsets.push_back(static_cast<std::int64_t>(out.mData.size()));
+        }
+        return out;
+    }
 
     h5::Hid og = h5::open_group(rSect, "ElementStartOffset");
     NDArray off = h5::read_dataset(og, " data");
@@ -194272,6 +194368,165 @@ CgnsPolySection cgns_read_poly_section(h5::Hid& rSect, const std::string& rName,
     for (std::size_t i = 0; i < conn.Size(); ++i)
         out.mData[i] = conn_values[i];
     return out;
+}
+
+/// One section's element numbers and the zone's cells they are: from `mStart` in order, or,
+/// for a section split by cell type or node count, `mCells` (one per element).
+struct CgnsSectionRange {
+    std::int64_t mFirst, mLast, mStart;
+    std::vector<std::int64_t> mCells = {};
+};
+
+/// The zone-local cell of element number @p Element, or -1.
+std::int64_t cgns_zone_cell(const std::vector<CgnsSectionRange>& rSections, std::int64_t Element) {
+    for (const CgnsSectionRange& r : rSections)
+        if (r.mFirst <= Element && Element <= r.mLast)
+            return r.mCells.empty() ? r.mStart + (Element - r.mFirst)
+                                    : r.mCells[static_cast<std::size_t>(Element - r.mFirst)];
+    return -1;
+}
+
+/// The `(zone cell, local facet)` that owns a face of an `NGON_n` face pool (its first one),
+/// by the face's element number.
+using CgnsPoolFaces = std::unordered_map<std::int64_t, std::pair<std::int64_t, std::int64_t>>;
+
+/// The cells of a zone whose faces name them (`ParentElements`, `(2, faces)`) and that has no
+/// `NFACE_n`, as the `NFACE_n` section it leaves out: a face counts for its first parent as it
+/// is and for its second reversed. Empty when no face has a parent.
+std::optional<CgnsPolySection> cgns_cells_from_parents(
+    hid_t Zone, const std::map<std::int64_t, CgnsPolySection>& rPoly) {
+    std::vector<std::pair<std::int64_t, std::int64_t>> uses;  // (cell element, signed face)
+    std::int64_t last_face = 0;
+    for (const auto& [first, section] : rPoly) {
+        last_face = std::max(last_face, section.mLast);
+        h5::Hid sect = h5::open_group(Zone, section.mName);
+        const char* name = h5::exists(sect, "ParentElements") ? "ParentElements" : "ParentData";
+        if (!h5::exists(sect, name))
+            return std::nullopt;
+        h5::Hid node = h5::open_group(sect, name);
+        const NDArray parents = h5::read_dataset(node, " data");
+        const std::size_t n = section.Count();
+        if (parents.Size() < 2 * n)
+            throw ReadError(
+                detail::format_compat("CGNS: section '{}' has {} faces but its {} holds {} values",
+                                      section.mName, n, name, parents.Size()));
+        const detail::Int64View values(parents);
+        for (std::size_t f = 0; f < n; ++f) {
+            const std::int64_t face = first + static_cast<std::int64_t>(f);
+            if (values[f] > 0)
+                uses.emplace_back(values[f], face);
+            if (values[n + f] > 0)
+                uses.emplace_back(values[n + f], -face);
+        }
+    }
+    if (uses.empty())
+        return std::nullopt;
+    std::stable_sort(uses.begin(), uses.end(),
+                     [](const auto& rA, const auto& rB) { return rA.first < rB.first; });
+    CgnsPolySection cells;
+    cells.mName = "ParentElements";
+    cells.mCode = kCgnsNface;
+    cells.mOffsets.push_back(0);
+    for (std::size_t u = 0; u < uses.size(); ++u) {
+        if (u > 0 && uses[u].first != uses[u - 1].first) {
+            if (uses[u].first != uses[u - 1].first + 1)
+                throw ReadError(detail::format_compat(
+                    "CGNS: the faces' ParentElements name no face of element {}",
+                    uses[u - 1].first + 1));
+            cells.mOffsets.push_back(static_cast<std::int64_t>(u));
+        }
+        cells.mData.push_back(uses[u].second);
+    }
+    cells.mOffsets.push_back(static_cast<std::int64_t>(uses.size()));
+    // The cells' own element numbers, unless a file counts them from one beside the faces.
+    cells.mFirst = uses.front().first > last_face ? uses.front().first : last_face + 1;
+    cells.mLast = cells.mFirst + static_cast<std::int64_t>(cells.Count()) - 1;
+    return cells;
+}
+
+/// The elements of one type in a `MIXED` section.
+struct CgnsMixedGroup {
+    std::string mType;
+    std::vector<std::size_t> mMembers;  ///< indices in the section
+    std::vector<std::int64_t> mConn;    ///< 0-based, in meshio++'s node order
+};
+
+/// A `MIXED` section, in which each element's type code precedes its nodes, as one group per
+/// type in the order they first appear. (CGNS 4's `ElementStartOffset` repeats what the codes
+/// say.)
+std::vector<CgnsMixedGroup> cgns_read_mixed_section(hid_t Section, const std::string& rName,
+                                                    std::size_t Count, std::int64_t PointOffset) {
+    h5::Hid node = h5::open_group(Section, "ElementConnectivity");
+    const NDArray conn = h5::read_dataset(node, " data");
+    const detail::Int64View values(conn);
+    if (Count > conn.Size())
+        throw ReadError(detail::format_compat(
+            "CGNS: section '{}' declares {} elements but ElementConnectivity has {} entries", rName,
+            Count, conn.Size()));
+    struct Kind {
+        std::size_t mGroup;
+        std::size_t mNodes;
+        const std::vector<int>* mpPerm;
+    };
+    std::map<std::int64_t, Kind> kinds;
+    std::vector<CgnsMixedGroup> groups;
+    std::size_t at = 0;
+    for (std::size_t e = 0; e < Count; ++e) {
+        const std::int64_t code = at < conn.Size() ? values[at] : -1;
+        auto kind = kinds.find(code);
+        if (kind == kinds.end()) {
+            const auto type = code < 0 || code > INT32_MAX
+                                  ? cgns_code_to_meshio().end()
+                                  : cgns_code_to_meshio().find(static_cast<int>(code));
+            if (type == cgns_code_to_meshio().end())
+                throw ReadError(detail::format_compat(
+                    "CGNS: element {} of the MIXED section '{}' has type code {}, which "
+                    "meshio++ does not read",
+                    e + 1, rName, code));
+            const auto nodes =
+                static_cast<std::size_t>(cell_type_num_nodes(cell_type_from_name(type->second)));
+            kind = kinds.emplace(code, Kind{groups.size(), nodes, cgns_perm(type->second, true)})
+                       .first;
+            groups.push_back({type->second, {}, {}});
+        }
+        const auto& [group, nodes, p_perm] = kind->second;
+        if (nodes > conn.Size() - at - 1)
+            throw ReadError(detail::format_compat(
+                "CGNS: the ElementConnectivity of the MIXED section '{}' ends inside element {}",
+                rName, e + 1));
+        groups[group].mMembers.push_back(e);
+        for (std::size_t j = 0; j < nodes; ++j) {
+            const std::size_t from = p_perm ? static_cast<std::size_t>((*p_perm)[j]) : j;
+            groups[group].mConn.push_back(values[at + 1 + from] - 1 + PointOffset);
+        }
+        at += 1 + nodes;
+    }
+    if (at != conn.Size())
+        throw ReadError(detail::format_compat(
+            "CGNS: the ElementConnectivity of the MIXED section '{}' has {} entries, but its {} "
+            "elements take {}",
+            rName, conn.Size(), Count, at));
+    return groups;
+}
+
+/// The `(cell, facet)` that owns each face a zone's `NFACE_n` cells use, by element number.
+CgnsPoolFaces cgns_pool_faces(const std::map<std::int64_t, CgnsPolySection>& rPoly,
+                              const std::vector<CgnsSectionRange>& rSections) {
+    CgnsPoolFaces owners;
+    for (const auto& [first, section] : rPoly) {
+        if (section.mCode != kCgnsNface)
+            continue;
+        for (std::size_t c = 0; c < section.Count(); ++c) {
+            const std::int64_t cell =
+                cgns_zone_cell(rSections, section.mFirst + static_cast<std::int64_t>(c));
+            for (std::int64_t j = section.mOffsets[c]; cell >= 0 && j < section.mOffsets[c + 1];
+                 ++j) {
+                const std::int64_t face = section.mData[static_cast<std::size_t>(j)];
+                owners.try_emplace(face < 0 ? -face : face, cell, j - section.mOffsets[c]);
+            }
+        }
+    }
+    return owners;
 }
 
 /**
@@ -194600,18 +194855,32 @@ NDArray cgns_strip_rind(const NDArray& rA, const std::vector<std::int64_t>& rRin
     return out;
 }
 
+/// The `(lo, hi)` rind planes per index direction of @p Node (`Rind_t`), or none.
+std::vector<std::int64_t> cgns_read_rind(hid_t Node) {
+    std::vector<std::int64_t> rind;
+    if (!h5::exists(Node, "Rind"))
+        return rind;
+    h5::Hid rn = h5::open_group(Node, "Rind");
+    if (h5::exists(rn, " data")) {
+        const NDArray rv = h5::read_dataset(rn, " data");
+        for (std::size_t i = 0; i < rv.Size(); ++i)
+            rind.push_back(detail::read_int(rv, i));
+    }
+    return rind;
+}
+
 std::vector<std::pair<std::string, NDArray>> cgns_read_solution(
     hid_t sol, const std::string& rSolName, std::size_t expected_rows,
-    std::map<std::string, FieldUnit>* pUnits = nullptr) {
-    std::vector<std::int64_t> rind;
-    if (h5::exists(sol, "Rind")) {
-        h5::Hid rn = h5::open_group(sol, "Rind");
-        if (h5::exists(rn, " data")) {
-            const NDArray rv = h5::read_dataset(rn, " data");
-            for (std::size_t i = 0; i < rv.Size(); ++i)
-                rind.push_back(detail::read_int(rv, i));
-        }
-    }
+    std::map<std::string, FieldUnit>* pUnits = nullptr, bool AllowUniform = false) {
+    const std::vector<std::int64_t> rind = cgns_read_rind(sol);
+    const auto read_values = [&](hid_t Node) {
+        NDArray a = cgns_strip_rind(h5::read_dataset(Node, " data"), rind);
+        if (!AllowUniform || a.Size() != 1 || expected_rows == 1)
+            return a;
+        NDArray filled(DType::Float64, {expected_rows});
+        std::fill_n(filled.As<double>(), expected_rows, detail::read_double(a, 0));
+        return filled;
+    };
     // Collect the raw arrays in name order first; `group_links` is name-sorted,
     // so a `_0.._k-1` run arrives contiguous and in component order for k < 10.
     // For k >= 10 the lexicographic order would interleave, so components are
@@ -194660,7 +194929,7 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(
         if (!contiguous || (k == 1 && parts.begin()->first != 0)) {
             for (const auto& kv : parts) {
                 h5::Hid g = h5::open_group(sol, kv.second);
-                NDArray a = cgns_strip_rind(h5::read_dataset(g, " data"), rind);
+                NDArray a = read_values(g);
                 if (a.Size() != expected_rows)
                     throw ReadError(detail::format_compat(
                         "CGNS: '{}/{}' has {} values but the zone has {} entities at this "
@@ -194678,7 +194947,7 @@ std::vector<std::pair<std::string, NDArray>> cgns_read_solution(
         cols.reserve(k);
         for (const auto& kv : parts) {
             h5::Hid g = h5::open_group(sol, kv.second);
-            NDArray a = cgns_strip_rind(h5::read_dataset(g, " data"), rind);
+            NDArray a = read_values(g);
             if (a.Size() != expected_rows)
                 throw ReadError(detail::format_compat(
                     "CGNS: '{}/{}' has {} values but the zone has {} entities at this "
@@ -194714,6 +194983,12 @@ constexpr const char* kCgnsRegionTag = "RegionTag";
 /// entry; files up to v20.2.0 put them directly under the node, which is still read.
 constexpr const char* kCgnsRegionMeta = "meshio";
 constexpr const char* kCgnsRegionDim = "RegionDim";
+/// The `ZoneSubRegion_t` nodes the writer gives the cell data of a mesh's faces and edges, and
+/// the entry of their `meshio` child that says they are no regions. (SIDS has no place for the
+/// values in a FlowSolution_t: cgnslib opens no file with one at FaceCenter.)
+constexpr const char* kCgnsFaceData = "FaceData";
+constexpr const char* kCgnsEdgeData = "EdgeData";
+constexpr const char* kCgnsDataOnly = "DataOnly";
 
 /// Whether CGNS can name a node `rName` (1 to 32 characters, no `/`).
 bool cgns_valid_node_name(const std::string& rName) {
@@ -194804,12 +195079,12 @@ double cgns_read_dimensional_units(hid_t loc) {
 
 constexpr const char* kCgnsBcTypePrefix = "cgns:bc_type:";
 
-/// The boundary-condition type a point or cell region is written with (its
+/// The boundary-condition type a region is written with (its
 /// `field_data["cgns:bc_type:<name>"]`, as read from a `BC_t`), or empty for a
 /// region written as a `ZoneSubRegion_t`. Twin of `_bc_type`.
 std::string cgns_bc_type(const Mesh& rMesh, const Region& rRegion) {
     const std::string key = kCgnsBcTypePrefix + rRegion.mName;
-    if (rRegion.mKind == RegionKind::Side || !rMesh.HasFieldData(key))
+    if (!rMesh.HasFieldData(key))
         return {};
     const NDArray& a = rMesh.FieldData(key);
     std::string out(a.Size(), '\0');
@@ -194824,7 +195099,7 @@ bool cgns_is_written_bc_type(const Mesh& rMesh, const std::string& rName) {
         return false;
     const std::string region = rName.substr(std::string(kCgnsBcTypePrefix).size());
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k)
-        if (rMesh.Region(k).mName == region && rMesh.Region(k).mKind != RegionKind::Side)
+        if (rMesh.Region(k).mName == region)
             return true;
     return false;
 }
@@ -194912,16 +195187,117 @@ void cgns_write_field_data(hid_t zone, const Mesh& rMesh, const char* pSkip = nu
     }
 }
 
+/// What the elements of a written file are numbered, for its regions and solutions.
+struct CgnsWrittenElements {
+    std::vector<std::int64_t> mStarts{0};       ///< each block's first cell, then their count
+    std::vector<std::int64_t> mFirsts;          ///< each block's first element, -1 when it is empty
+    std::optional<detail::GlobalFaces> mFaces;  ///< the polyhedra's faces, the `NGON_n` pool
+    std::int64_t mFirstFace = 0;                ///< the pool's first element
+    std::vector<std::size_t> mPolyhedra;        ///< the blocks `mFaces` was built from
+    std::vector<std::int64_t> mPolyhedraBefore;  ///< per such block, the polyhedra before it
+
+    /// The block of cell @p Cell, or the block count.
+    std::size_t Block(std::int64_t Cell) const {
+        const auto next = std::upper_bound(mStarts.begin(), mStarts.end(), Cell);
+        return next == mStarts.begin() ? mFirsts.size()
+                                       : static_cast<std::size_t>(next - mStarts.begin()) - 1;
+    }
+    /// The element that is face @p Facet of polyhedron @p Cell, or 0.
+    std::int64_t Face(std::int64_t Cell, std::int64_t Facet) const {
+        const std::size_t block = Block(Cell);
+        const auto poly = std::find(mPolyhedra.begin(), mPolyhedra.end(), block);
+        if (!mFaces || poly == mPolyhedra.end())
+            return 0;
+        const std::int64_t row =
+            mPolyhedraBefore[static_cast<std::size_t>(poly - mPolyhedra.begin())] + Cell -
+            mStarts[block];
+        const auto cell = static_cast<std::size_t>(row);
+        if (Facet < 0 || static_cast<std::size_t>(Facet) >= mFaces->NumCellFaces(cell))
+            return 0;
+        const std::int64_t face = mFaces->CellFaces(cell)[Facet];
+        return mFirstFace + (face > 0 ? face : -face) - 1;
+    }
+};
+
+/// A list of element or point numbers as a `PointList` child of @p Parent.
+void cgns_write_point_list(hid_t Parent, const std::vector<std::int64_t>& rIds, bool Wide) {
+    NDArray list(Wide ? DType::Int64 : DType::Int32, {rIds.size(), std::size_t{1}});
+    detail::dispatch_dtype(list.Dtype(), [&]<class T>() {
+        std::transform(rIds.begin(), rIds.end(), list.As<T>(),
+                       [](std::int64_t Id) { return static_cast<T>(Id); });
+    });
+    h5::Hid pl = cgns_create_group(Parent, "PointList");
+    cgns_write_node_attrs(pl, "PointList", "IndexArray_t", Wide ? "I8" : "I4");
+    h5::write_dataset(pl, " data", list);
+}
+
+/// A `ZoneSubRegion_t` of the points or elements @p rIds at @p rLocation; @p Dim is its
+/// `RegionCellDimension`.
+h5::Hid cgns_create_subregion(hid_t Zone, const std::string& rName, int Dim,
+                              const std::string& rLocation, const std::vector<std::int64_t>& rIds,
+                              bool Wide) {
+    h5::Hid node = cgns_create_group(Zone, rName);
+    cgns_write_node_attrs(node, rName, "ZoneSubRegion_t", "I4");
+    NDArray dim(DType::Int32, {1});
+    dim.As<std::int32_t>()[0] = Dim;
+    h5::write_dataset(node, " data", dim);
+    cgns_write_c1_node(node, "GridLocation", "GridLocation_t", rLocation);
+    cgns_write_point_list(node, rIds, Wide);
+    return node;
+}
+
+/// The `meshio` child of a `ZoneSubRegion_t`, holding the integers @p rValues.
+h5::Hid cgns_write_region_meta(hid_t Node,
+                               const std::vector<std::pair<const char*, int>>& rValues) {
+    h5::Hid meta = cgns_create_group(Node, kCgnsRegionMeta);
+    cgns_write_node_attrs(meta, kCgnsRegionMeta, "UserDefinedData_t", "MT");
+    for (const auto& [name, value] : rValues) {
+        h5::Hid entry = cgns_create_group(meta, name);
+        cgns_write_node_attrs(entry, name, "DataArray_t", "I4");
+        NDArray number(DType::Int32, {1});
+        number.As<std::int32_t>()[0] = value;
+        h5::write_dataset(entry, " data", number);
+    }
+    return meta;
+}
+
+/// The numbers a side region is written with, and whether they are faces of the `NGON_n` pool:
+/// they are when every facet is one of a polyhedron, else they are the facets' points.
+bool cgns_side_numbers(const Mesh& rMesh, const Region& rRegion,
+                       const CgnsWrittenElements& rElements, std::vector<std::int64_t>& rIds) {
+    const std::int64_t* entries = rRegion.Entries();
+    const std::size_t n = rRegion.NumEntries();
+    for (std::size_t q = 0; q < n; ++q) {
+        const std::int64_t face = rElements.Face(entries[2 * q], entries[2 * q + 1]);
+        if (face == 0)
+            break;
+        rIds.push_back(face);
+    }
+    const bool faces = n > 0 && rIds.size() == n;
+    if (!faces) {
+        rIds.clear();
+        CellType type;
+        std::vector<std::int64_t> nodes;
+        for (std::size_t q = 0; q < n; ++q)
+            if (detail::facet_nodes(rMesh, entries[2 * q], entries[2 * q + 1], type, nodes))
+                for (const std::int64_t node : nodes)
+                    rIds.push_back(node + 1);
+    }
+    std::sort(rIds.begin(), rIds.end());
+    rIds.erase(std::unique(rIds.begin(), rIds.end()), rIds.end());
+    return faces;
+}
+
 /// Point and cell regions as `ZoneSubRegion_t` nodes: `GridLocation` plus a 1-based `PointList`
 /// (a cell region lists element ids), a valid `RegionCellDimension` as the node value (the
 /// region's own when it is one, else its cells'), and its tag, own dimension and name in the
-/// `meshio` child (`kCgnsRegionMeta`). `rStarts` holds each block's first cell index (one more than
-/// blocks) and `rFirsts` its first element id (-1 when it has no fixed-size section of its own).
-void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::int64_t>& rStarts,
-                        const std::vector<std::int64_t>& rFirsts, std::size_t NumPoints,
-                        std::vector<std::string>& rFamilies) {
-    std::set<std::string> used;
+/// `meshio` child (`kCgnsRegionMeta`). A region with a `cgns:bc_type:` entry goes back as the
+/// `BC_t` it was; a side region is written only as one (`cgns_side_numbers`).
+void cgns_write_regions(hid_t zone, const Mesh& rMesh, const CgnsWrittenElements& rElements,
+                        std::size_t NumPoints, std::vector<std::string>& rFamilies) {
+    std::set<std::string> used{kCgnsFaceData, kCgnsEdgeData};
     std::size_t sides = 0;
+    std::vector<std::string> as_points;
     int zone_dim = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b)
         zone_dim =
@@ -194932,63 +195308,51 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
     auto region_dimension = [&](const Region& rRegion) {
         int dim = rRegion.mDim;
         if (dim < 0 && rRegion.mKind == RegionKind::Cell && rRegion.NumEntries() > 0) {
-            const std::int64_t e = rRegion.Entries()[0];
-            for (std::size_t b = 0; b + 1 < rStarts.size(); ++b)
-                if (rStarts[b] <= e && e < rStarts[b + 1])
-                    dim = cell_type_dimension(
-                        cell_type_from_name(std::string(rMesh.Cells(b).Type())));
+            const std::size_t b = rElements.Block(rRegion.Entries()[0]);
+            if (b < rMesh.NumCellBlocks())
+                dim = detail::cgns_block_dimension(std::string(rMesh.Cells(b).Type()));
         }
         return dim;
     };
     for (std::size_t k = 0; k < rMesh.NumRegions(); ++k) {
         const Region& region = rMesh.Region(k);
-        if (region.mKind == RegionKind::Side) {
-            ++sides;
-            continue;
-        }
+        const std::string bc_type = cgns_bc_type(rMesh, region);
         std::vector<std::int64_t> ids;
-        std::size_t dropped = 0;
-        for (std::size_t q = 0; q < region.NumEntries(); ++q) {
+        bool side_faces = false;
+        if (region.mKind == RegionKind::Side) {
+            if (bc_type.empty()) {
+                ++sides;
+                continue;
+            }
+            side_faces = cgns_side_numbers(rMesh, region, rElements, ids);
+            if (!side_faces)
+                as_points.push_back(region.mName);
+        }
+        for (std::size_t q = 0; region.mKind != RegionKind::Side && q < region.NumEntries(); ++q) {
             const std::int64_t e = region.Entries()[q];
             if (region.mKind == RegionKind::Point) {
                 ids.push_back(e + 1);
                 continue;
             }
-            std::size_t b = 0;
-            while (b < rFirsts.size() && !(rStarts[b] <= e && e < rStarts[b + 1]))
-                ++b;
-            if (b == rFirsts.size() || rFirsts[b] < 0)
-                ++dropped;
-            else
-                ids.push_back(rFirsts[b] + (e - rStarts[b]));
+            const std::size_t b = rElements.Block(e);
+            if (b < rElements.mFirsts.size())
+                ids.push_back(rElements.mFirsts[b] + (e - rElements.mStarts[b]));
         }
-        if (dropped)
-            log::warn(
-                "CGNS: region '{}' holds cells with no element section of their own "
-                "(face-based blocks); they are not written.",
-                region.mName);
-        const std::string bc_type = cgns_bc_type(rMesh, region);
         // A boundary condition named by a `/` path is a BC of a nested family (roadmap 8.5):
         // the node takes the leaf name and a FamilyName names the family's path. A
         // `FamilySpecified` BC names its family too, which is the region's name.
         const bool family_bc = !bc_type.empty() && region.mName.find('/') != std::string::npos;
-        const bool names_family = family_bc || bc_type == "FamilySpecified";
         const std::string wanted =
             family_bc ? detail::leaf_region_name(region.mName) : region.mName;
-        const std::string node_name = cgns_valid_node_name(wanted) && !used.count(wanted)
-                                          ? wanted
-                                          : "Region" + std::to_string(k);
+        const bool free_name = cgns_valid_node_name(wanted) && !used.count(wanted);
+        const std::string node_name = free_name ? wanted : "Region" + std::to_string(k);
+        // So does the second BC of a name (its points beside its facets, say).
+        const bool names_family = family_bc || bc_type == "FamilySpecified" ||
+                                  (!bc_type.empty() && !free_name && cgns_valid_node_name(wanted));
         used.insert(node_name);
         bool wide = NumPoints > static_cast<std::size_t>(INT32_MAX);
         for (const std::int64_t id : ids)
             wide = wide || id > INT32_MAX;
-        NDArray list(wide ? DType::Int64 : DType::Int32, {ids.size(), std::size_t{1}});
-        for (std::size_t i = 0; i < ids.size(); ++i) {
-            if (wide)
-                list.As<std::int64_t>()[i] = ids[i];
-            else
-                list.As<std::int32_t>()[i] = static_cast<std::int32_t>(ids[i]);
-        }
         if (!bc_type.empty()) {
             // A boundary condition read from a BC_t goes back as one: its type as the
             // node's value, GridLocation from the cells' dimension against the zone's.
@@ -194996,7 +195360,7 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                 zone_bc = cgns_create_group(zone, "ZoneBC");
                 cgns_write_node_attrs(zone_bc, "ZoneBC", "ZoneBC_t", "MT");
             }
-            std::string location = "Vertex";
+            std::string location = side_faces ? "FaceCenter" : "Vertex";
             if (region.mKind == RegionKind::Cell) {
                 const int dim = region_dimension(region);
                 location = dim == zone_dim - 1 ? (zone_dim == 3 ? "FaceCenter" : "EdgeCenter")
@@ -195017,50 +195381,56 @@ void cgns_write_regions(hid_t zone, const Mesh& rMesh, const std::vector<std::in
                 if (std::find(rFamilies.begin(), rFamilies.end(), path) == rFamilies.end())
                     rFamilies.push_back(path);
             }
-            h5::Hid pl = cgns_create_group(bc, "PointList");
-            cgns_write_node_attrs(pl, "PointList", "IndexArray_t", wide ? "I8" : "I4");
-            h5::write_dataset(pl, " data", list);
+            cgns_write_point_list(bc, ids, wide);
             continue;
         }
-        h5::Hid g = cgns_create_group(zone, node_name);
-        cgns_write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4");
         // SIDS: RegionCellDimension lies in 1 .. the zone's cell dimension.
         int cell_dim = region.mKind == RegionKind::Point ? zone_dim : region_dimension(region);
         if (cell_dim < 1 || cell_dim > zone_dim)
             cell_dim = zone_dim;
-        NDArray dim(DType::Int32, {1});
-        dim.As<std::int32_t>()[0] = static_cast<std::int32_t>(std::max(cell_dim, 1));
-        h5::write_dataset(g, " data", dim);
-        const std::string location = region.mKind == RegionKind::Point ? "Vertex" : "CellCenter";
-        cgns_write_c1_node(g, "GridLocation", "GridLocation_t", location);
-        {
-            h5::Hid pl = cgns_create_group(g, "PointList");
-            cgns_write_node_attrs(pl, "PointList", "IndexArray_t", wide ? "I8" : "I4");
-            h5::write_dataset(pl, " data", list);
-        }
-        {
-            h5::Hid meta = cgns_create_group(g, kCgnsRegionMeta);
-            cgns_write_node_attrs(meta, kCgnsRegionMeta, "UserDefinedData_t", "MT");
-            for (const auto& [name, value] :
-                 {std::pair<const char*, int>{kCgnsRegionTag, static_cast<int>(region.mTag)},
-                  std::pair<const char*, int>{kCgnsRegionDim, region.mDim}}) {
-                h5::Hid v = cgns_create_group(meta, name);
-                cgns_write_node_attrs(v, name, "DataArray_t", "I4");
-                NDArray t(DType::Int32, {1});
-                t.As<std::int32_t>()[0] = static_cast<std::int32_t>(value);
-                h5::write_dataset(v, " data", t);
-            }
-            if (node_name != region.mName)
-                cgns_write_c1_node(meta, kCgnsRegionName, "DataArray_t", region.mName);
-        }
+        const h5::Hid g = cgns_create_subregion(
+            zone, node_name, std::max(cell_dim, 1),
+            region.mKind == RegionKind::Point ? "Vertex" : "CellCenter", ids, wide);
+        const h5::Hid meta = cgns_write_region_meta(
+            g, {{kCgnsRegionTag, static_cast<int>(region.mTag)}, {kCgnsRegionDim, region.mDim}});
+        if (node_name != region.mName)
+            cgns_write_c1_node(meta, kCgnsRegionName, "DataArray_t", region.mName);
     }
     if (sides)
-        log::warn("CGNS: {} side region(s) have no ZoneSubRegion equivalent; not written.", sides);
+        log::warn(
+            "CGNS: {} side region(s) without a boundary condition type "
+            "(field_data[\"cgns:bc_type:<name>\"]) not written.",
+            sides);
+    if (!as_points.empty())
+        log::warn(
+            "CGNS: {} boundary condition(s) on facets of cells, such as '{}', are written as the "
+            "facets' points, because the facets are no elements of the mesh.",
+            as_points.size(), as_points.front());
 }
 
-/// One section's element ids and where its cells start in the mesh.
-struct CgnsSectionRange {
-    std::int64_t mFirst, mLast, mStart;
+/// Where a region or boundary condition of a zone may point.
+struct CgnsZoneIndex {
+    std::vector<CgnsSectionRange> mSections;
+    CgnsPoolFaces mPoolFaces;
+    std::size_t mNumPoints = 0;
+    std::int64_t mCellsBefore = 0;  ///< the mesh's cells before the zone's
+    std::int64_t mPointOffset = 0;  ///< the mesh's points before the zone's
+    bool mStructured = false;
+    std::array<std::int64_t, 3> mDims{1, 1, 1};  ///< points per direction, when structured
+    std::int64_t mLastElement = 0;               ///< the largest element number of its sections
+
+    /// The largest number an unstructured zone's point set may hold.
+    std::int64_t LastNumber(bool AtPoints) const {
+        return AtPoints ? static_cast<std::int64_t>(mNumPoints) : mLastElement;
+    }
+};
+
+/// What a point set names: points, cells, and `(cell, facet)` pairs, all in the mesh's
+/// numbering.
+struct CgnsPlaced {
+    std::vector<std::int64_t> mPoints, mCells, mSides;
+    bool mPlanesAsSides = true;  ///< a lattice plane of points as its facets
+    std::size_t mDropped = 0;    ///< elements that are neither a cell nor a face of one
 };
 
 /// A zone's `UserDefinedData_t` "FieldData" arrays into `field_data`.
@@ -195084,35 +195454,278 @@ void cgns_read_field_data(hid_t zone, Mesh& rMesh) {
     }
 }
 
-/// The `ZoneSubRegion_t` children of a zone as regions.
-/// The 1-based point ids of a `PointRange`: a one-dimensional `(first, last)` pair, or, in a
-/// structured zone of @p pDims points, one `(first, last)` pair per index direction (`i` fastest).
-/// Empty (with a warning by the caller) for a range this reader cannot place.
-std::vector<std::int64_t> cgns_expand_range(const NDArray& rRange,
-                                            const std::array<std::int64_t, 3>* pDims) {
-    std::vector<std::int64_t> ids;
-    if (rRange.Size() == 2) {
-        for (std::int64_t v = detail::read_int(rRange, 0); v <= detail::read_int(rRange, 1); ++v)
-            ids.push_back(v);
-        return ids;
-    }
-    if (pDims == nullptr || rRange.Size() % 2 != 0 || rRange.Size() > 6)
-        return ids;
-    std::int64_t lo[3] = {1, 1, 1}, hi[3] = {1, 1, 1};
-    for (std::size_t a = 0; a < rRange.Size() / 2; ++a) {
-        lo[a] = detail::read_int(rRange, 2 * a);
-        hi[a] = detail::read_int(rRange, 2 * a + 1);
-    }
-    for (std::int64_t k = lo[2]; k <= hi[2]; ++k)
-        for (std::int64_t j = lo[1]; j <= hi[1]; ++j)
-            for (std::int64_t i = lo[0]; i <= hi[0]; ++i)
-                ids.push_back(1 + (i - 1) + (*pDims)[0] * ((j - 1) + (*pDims)[1] * (k - 1)));
-    return ids;
+/// Whether a `ZoneSubRegion_t` only holds the data of faces or edges (`kCgnsDataOnly`).
+bool cgns_is_data_only(hid_t Node) {
+    if (!h5::exists(Node, kCgnsRegionMeta))
+        return false;
+    h5::Hid meta = h5::open_group(Node, kCgnsRegionMeta);
+    return h5::exists(meta, kCgnsDataOnly);
 }
 
-void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
-                       const std::vector<CgnsSectionRange>& rSections, std::size_t NumPoints,
-                       std::int64_t CellsBefore, std::int64_t PointOffset) {
+/// @p Node's `GridLocation`, or @p rDefault.
+std::string cgns_grid_location(hid_t Node, const std::string& rDefault) {
+    if (h5::exists(Node, "GridLocation")) {
+        h5::Hid gl = h5::open_group(Node, "GridLocation");
+        if (h5::exists(gl, " data"))
+            return cgns_read_c1(gl);
+    }
+    return rDefault;
+}
+
+/// Whether @p rLocation places a structured zone's face indices along one direction
+/// (`IFaceCenter`, `JFaceCenter`, `KFaceCenter`), and which.
+std::optional<std::size_t> cgns_face_direction(const std::string& rLocation) {
+    if (rLocation == "IFaceCenter")
+        return 0;
+    if (rLocation == "JFaceCenter")
+        return 1;
+    if (rLocation == "KFaceCenter")
+        return 2;
+    return std::nullopt;
+}
+
+/// A structured zone's lattice: which cell sits at an `(i, j, k)`, and the number a facet of
+/// it has. The directions of one point have no cells (`lattice_cells`).
+class CgnsLattice {
+public:
+    explicit CgnsLattice(const std::array<std::int64_t, 3>& rDims) : mDims(rDims) {
+        std::int64_t stride = 1;
+        for (std::size_t a = 0; a < 3; ++a) {
+            if (mDims[a] < 2)
+                continue;
+            mAxes.push_back(a);
+            mStride[a] = stride;
+            stride *= mDims[a] - 1;
+        }
+    }
+
+    const std::vector<std::size_t>& Axes() const { return mAxes; }
+    std::int64_t Points(std::size_t Axis) const { return mDims[Axis]; }
+
+    /// The 0-based point at 1-based @p rIjk.
+    std::int64_t Point(const std::array<std::int64_t, 3>& rIjk) const {
+        return (rIjk[0] - 1) + mDims[0] * ((rIjk[1] - 1) + mDims[1] * (rIjk[2] - 1));
+    }
+    /// The 0-based cell whose lowest corner is the 1-based point @p rIjk.
+    std::int64_t Cell(const std::array<std::int64_t, 3>& rIjk) const {
+        std::int64_t cell = 0;
+        for (const std::size_t a : mAxes)
+            cell += (rIjk[a] - 1) * mStride[a];
+        return cell;
+    }
+    /// The number of a cell's facet across @p Axis (`cell_faces` of a hexahedron, `cell_edges`
+    /// of a quadrilateral).
+    std::int64_t Facet(std::size_t Axis, bool High) const {
+        if (mAxes.size() == 3)
+            return static_cast<std::int64_t>(2 * Axis) + (High ? 1 : 0);
+        if (Axis == mAxes.front())
+            return High ? 1 : 3;
+        return High ? 2 : 0;
+    }
+    /// The facet in the plane @p rIjk[Axis] of the cell at the other two indices: of the cell
+    /// above the plane, or below it on the last one.
+    void AddSide(std::array<std::int64_t, 3> Ijk, std::size_t Axis, std::int64_t CellsBefore,
+                 std::vector<std::int64_t>& rSides) const {
+        const bool high = Ijk[Axis] == mDims[Axis];
+        if (high)
+            --Ijk[Axis];
+        rSides.push_back(CellsBefore + Cell(Ijk));
+        rSides.push_back(Facet(Axis, high));
+    }
+
+private:
+    std::array<std::int64_t, 3> mDims;
+    std::array<std::int64_t, 3> mStride{0, 0, 0};
+    std::vector<std::size_t> mAxes;
+};
+
+/// What a structured zone's index range names: SIDS stores `(first i, j, k, last i, j, k)`. At
+/// `Vertex` a range filling a plane of the lattice is that plane's facets, any other its
+/// points; at a face location it is faces and at `CellCenter` cells.
+void cgns_place_range(const NDArray& rRange, const CgnsZoneIndex& rZone,
+                      const std::string& rLocation, const std::string& rWhat, CgnsPlaced& rOut) {
+    const std::size_t idim = rRange.Size() / 2;
+    std::array<std::int64_t, 3> lo{1, 1, 1}, hi{1, 1, 1};
+    if (idim < 1 || idim > 3 || rRange.Size() % 2 != 0)
+        throw ReadError(detail::format_compat("CGNS: {} has a malformed PointRange", rWhat));
+    const CgnsLattice lattice(rZone.mDims);
+    std::vector<std::size_t> fixed;
+    for (std::size_t a = 0; a < 3; ++a) {
+        if (a < idim) {
+            const std::int64_t first = detail::read_int(rRange, a);
+            const std::int64_t last = detail::read_int(rRange, idim + a);
+            lo[a] = std::min(first, last);
+            hi[a] = std::max(first, last);
+        }
+        if (lo[a] < 1 || hi[a] > rZone.mDims[a])
+            throw ReadError(
+                detail::format_compat("CGNS: {} names a vertex the zone does not have", rWhat));
+        if (lo[a] == hi[a] && rZone.mDims[a] > 1)
+            fixed.push_back(a);
+    }
+    const auto each = [&](const auto& rVisit) {
+        std::array<std::int64_t, 3> ijk{};
+        for (ijk[2] = lo[2]; ijk[2] <= hi[2]; ++ijk[2])
+            for (ijk[1] = lo[1]; ijk[1] <= hi[1]; ++ijk[1])
+                for (ijk[0] = lo[0]; ijk[0] <= hi[0]; ++ijk[0])
+                    rVisit(ijk);
+    };
+    const bool at_points = rLocation == "Vertex";
+    std::optional<std::size_t> axis = cgns_face_direction(rLocation);
+    const bool facets =
+        at_points ? rOut.mPlanesAsSides : rLocation == "FaceCenter" || rLocation == "EdgeCenter";
+    if (!axis && facets && fixed.size() == 1 && lattice.Axes().size() > 1)
+        axis = fixed.front();
+    if (at_points && !axis) {
+        each([&](const auto& rIjk) {
+            rOut.mPoints.push_back(rZone.mPointOffset + lattice.Point(rIjk));
+        });
+        return;
+    }
+    if (axis ? rZone.mDims[*axis] < 2 : rLocation != "CellCenter") {
+        log::warn("CGNS: {} is at {}, and its PointRange does not say on which facets; not read.",
+                  rWhat, rLocation);
+        return;
+    }
+    // The cells the indices count: a range of points covers one fewer per direction.
+    for (const std::size_t a : lattice.Axes()) {
+        if (axis && a == *axis)
+            continue;
+        if (at_points)
+            --hi[a];
+        else if (hi[a] > rZone.mDims[a] - 1)
+            throw ReadError(
+                detail::format_compat("CGNS: {} names a cell the zone does not have", rWhat));
+    }
+    each([&](const auto& rIjk) {
+        if (axis)
+            lattice.AddSide(rIjk, *axis, rZone.mCellsBefore, rOut.mSides);
+        else
+            rOut.mCells.push_back(rZone.mCellsBefore + lattice.Cell(rIjk));
+    });
+}
+
+/// A structured zone's `PointList`: one `(i, j, k)` per entry.
+void cgns_place_ijk_list(const NDArray& rList, const CgnsZoneIndex& rZone,
+                         const std::string& rLocation, const std::string& rWhat, CgnsPlaced& rOut) {
+    const std::size_t idim = rList.Ndim() == 2 ? rList.Shape()[1] : 1;
+    if (idim < 1 || idim > 3 || rList.Size() % idim != 0)
+        throw ReadError(detail::format_compat("CGNS: {} has a malformed PointList", rWhat));
+    const CgnsLattice lattice(rZone.mDims);
+    const bool at_points = rLocation == "Vertex";
+    const std::optional<std::size_t> axis = cgns_face_direction(rLocation);
+    if (axis ? rZone.mDims[*axis] < 2 : !at_points && rLocation != "CellCenter") {
+        rOut.mDropped += rList.Size() / idim;
+        return;
+    }
+    for (std::size_t n = 0; n < rList.Size() / idim; ++n) {
+        std::array<std::int64_t, 3> ijk{1, 1, 1};
+        for (std::size_t a = 0; a < idim; ++a)
+            ijk[a] = detail::read_int(rList, n * idim + a);
+        for (std::size_t a = 0; a < 3; ++a) {
+            const bool counts_points = at_points || (axis && *axis == a) || rZone.mDims[a] < 2;
+            if (ijk[a] < 1 || ijk[a] > rZone.mDims[a] - (counts_points ? 0 : 1))
+                throw ReadError(
+                    detail::format_compat("CGNS: {} names a vertex the zone does not have", rWhat));
+        }
+        if (at_points)
+            rOut.mPoints.push_back(rZone.mPointOffset + lattice.Point(ijk));
+        else if (axis)
+            lattice.AddSide(ijk, *axis, rZone.mCellsBefore, rOut.mSides);
+        else
+            rOut.mCells.push_back(rZone.mCellsBefore + lattice.Cell(ijk));
+    }
+}
+
+/// Place one number of an unstructured zone's point set.
+void cgns_place_number(std::int64_t Number, const CgnsZoneIndex& rZone, bool AtPoints,
+                       const std::string& rWhat, CgnsPlaced& rOut) {
+    if (AtPoints) {
+        if (Number < 1 || static_cast<std::size_t>(Number) > rZone.mNumPoints)
+            throw ReadError(
+                detail::format_compat("CGNS: {} names a vertex the zone does not have", rWhat));
+        rOut.mPoints.push_back(Number - 1 + rZone.mPointOffset);
+        return;
+    }
+    if (const std::int64_t cell = cgns_zone_cell(rZone.mSections, Number); cell >= 0) {
+        rOut.mCells.push_back(rZone.mCellsBefore + cell);
+        return;
+    }
+    const auto face = rZone.mPoolFaces.find(Number);
+    if (face == rZone.mPoolFaces.end()) {
+        ++rOut.mDropped;
+        return;
+    }
+    rOut.mSides.push_back(rZone.mCellsBefore + face->second.first);
+    rOut.mSides.push_back(face->second.second);
+}
+
+/// What @p Node's point set names at @p rLocation; false when it has none. The set is a
+/// `PointList` or `PointRange`, or the `ElementList` or `ElementRange` CGNS had before 3.1,
+/// which count elements at any location.
+bool cgns_place_point_set(hid_t Node, const CgnsZoneIndex& rZone, const std::string& rLocation,
+                          const std::string& rWhat, CgnsPlaced& rOut) {
+    for (const char* name : {"PointList", "ElementList", "PointRange", "ElementRange"}) {
+        if (!h5::exists(Node, name))
+            continue;
+        h5::Hid holder = h5::open_group(Node, name);
+        if (!h5::exists(holder, " data"))
+            continue;
+        const std::string kind = name;
+        const NDArray set = h5::read_dataset(holder, " data");
+        const bool elements = kind.starts_with("Element");
+        const bool range = kind.ends_with("Range");
+        if (rZone.mStructured && !elements) {
+            if (range)
+                cgns_place_range(set, rZone, rLocation, rWhat, rOut);
+            else
+                cgns_place_ijk_list(set, rZone, rLocation, rWhat, rOut);
+            return true;
+        }
+        const bool at_points = rLocation == "Vertex" && !elements;
+        if (!range) {
+            for (std::size_t i = 0; i < set.Size(); ++i)
+                cgns_place_number(detail::read_int(set, i), rZone, at_points, rWhat, rOut);
+            return true;
+        }
+        if (set.Size() != 2)
+            throw ReadError(detail::format_compat("CGNS: {} has a malformed {}", rWhat, kind));
+        // The numbers past the zone's last are counted, not visited: a corrupt range is long.
+        const std::int64_t first = detail::read_int(set, 0);
+        const std::int64_t last = detail::read_int(set, 1);
+        const std::int64_t known = rZone.LastNumber(at_points);
+        if (at_points && (first < 1 || last > known))
+            throw ReadError(
+                detail::format_compat("CGNS: {} names a vertex the zone does not have", rWhat));
+        for (std::int64_t v = std::max<std::int64_t>(first, 1); v <= std::min(last, known); ++v)
+            cgns_place_number(v, rZone, at_points, rWhat, rOut);
+        if (last > known)
+            rOut.mDropped += static_cast<std::size_t>(last - std::max(known, first - 1));
+        return true;
+    }
+    return false;
+}
+
+/// The regions a set of placed entries makes under one name: at most one per kind.
+void cgns_add_placed(const std::string& rName, CgnsPlaced& rPlaced, int Dim, std::int64_t Tag,
+                     std::vector<Region>& rRegions) {
+    const auto add = [&](RegionKind Kind, const std::vector<std::int64_t>& rIds) {
+        NDArray ids = Kind == RegionKind::Side
+                          ? NDArray::Uninit(DType::Int64, {rIds.size() / 2, std::size_t{2}})
+                          : NDArray::Uninit(DType::Int64, {rIds.size()});
+        std::copy(rIds.begin(), rIds.end(), ids.As<std::int64_t>());
+        rRegions.emplace_back(rName, Kind, Dim, Tag, std::move(ids));
+    };
+    if (!rPlaced.mPoints.empty())
+        add(RegionKind::Point, rPlaced.mPoints);
+    if (!rPlaced.mSides.empty())
+        add(RegionKind::Side, rPlaced.mSides);
+    if (!rPlaced.mCells.empty() || (rPlaced.mPoints.empty() && rPlaced.mSides.empty()))
+        add(RegionKind::Cell, rPlaced.mCells);
+}
+
+/// The `ZoneSubRegion_t` children of a zone as regions.
+void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions, const CgnsZoneIndex& rZone) {
     std::size_t dropped = 0;
     for (const std::string& child : h5::group_links(zone)) {
         if (cgns_is_reserved_name(child))
@@ -195121,8 +195734,10 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
         if (!(h5::has_attr(node, "label") &&
               h5::read_attr_string(node, "label") == "ZoneSubRegion_t"))
             continue;
-        if (!h5::exists(node, "PointList")) {
-            log::warn("CGNS: ZoneSubRegion '{}' has no PointList; not read.", child);
+        if (cgns_is_data_only(node))
+            continue;
+        if (!h5::exists(node, "PointList") && !h5::exists(node, "PointRange")) {
+            log::warn("CGNS: ZoneSubRegion '{}' has no PointList or PointRange; not read.", child);
             continue;
         }
         std::string location = "Vertex";
@@ -195131,8 +195746,6 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
             if (h5::exists(gl, " data"))
                 location = cgns_read_c1(gl);
         }
-        h5::Hid pl = h5::open_group(node, "PointList");
-        const NDArray list = h5::read_dataset(pl, " data");
         std::int64_t dim = -1, tag = -1;
         if (h5::exists(node, " data")) {
             const NDArray v = h5::read_dataset(node, " data");
@@ -195163,44 +195776,14 @@ void cgns_read_regions(hid_t zone, std::vector<Region>& rRegions,
             if (h5::exists(n, " data"))
                 name = cgns_read_c1(n);
         }
-        std::vector<std::int64_t> entries;
-        if (location == "Vertex") {
-            for (std::size_t i = 0; i < list.Size(); ++i) {
-                const std::int64_t id = detail::read_int(list, i);
-                if (id < 1 || static_cast<std::size_t>(id) > NumPoints)
-                    throw ReadError(detail::format_compat(
-                        "CGNS: ZoneSubRegion '{}' names a vertex the zone does not have", child));
-                entries.push_back(id - 1 + PointOffset);
-            }
-        } else if (location == "CellCenter") {
-            for (std::size_t i = 0; i < list.Size(); ++i) {
-                const std::int64_t e = detail::read_int(list, i);
-                bool found = false;
-                for (const CgnsSectionRange& r : rSections)
-                    if (r.mFirst <= e && e <= r.mLast) {
-                        entries.push_back(CellsBefore + r.mStart + (e - r.mFirst));
-                        found = true;
-                        break;
-                    }
-                if (!found)
-                    ++dropped;
-            }
-        } else {
-            log::warn(
-                "CGNS: ZoneSubRegion '{}' has GridLocation '{}'; only Vertex and CellCenter are "
-                "supported, so it was not read.",
-                child, location);
-            continue;
-        }
-        NDArray ids = NDArray::Uninit(DType::Int64, {entries.size()});
-        std::copy(entries.begin(), entries.end(), ids.As<std::int64_t>());
-        rRegions.emplace_back(name, location == "Vertex" ? RegionKind::Point : RegionKind::Cell,
-                              static_cast<int>(dim), tag, std::move(ids));
+        CgnsPlaced placed;
+        cgns_place_point_set(node, rZone, location, "ZoneSubRegion '" + child + "'", placed);
+        dropped += placed.mDropped;
+        cgns_add_placed(name, placed, static_cast<int>(dim), tag, rRegions);
     }
     if (dropped)
         log::warn(
-            "CGNS: {} region cell(s) name elements outside the zone's fixed-size sections; "
-            "dropped.",
+            "CGNS: {} region cell(s) name elements that are no cell or face of the mesh; dropped.",
             dropped);
 }
 
@@ -195268,18 +195851,13 @@ std::string cgns_node_family(hid_t node, const CgnsFamilies& rFamilies) {
 
 /// The `ZoneBC_t/BC_t` children of a zone as regions, and the BC types as
 /// `field_data["cgns:bc_type:<region>"]` (the type's characters as `uint8`): the twin of
-/// the Python `_read_bcs`. A BC lists its points (`PointList`) or their range
-/// (`PointRange`) at its `GridLocation`; `Vertex` names points, the other locations name
-/// elements (the boundary elements of the file's own sections), so they become cell
-/// regions. The region is named after the BC's `FamilyName` when it has one (a nested
-/// family by its `/` path, roadmap 8.5), else after the BC, and BCs sharing a name and
-/// kind are merged.
+/// the Python `_read_bcs`. `cgns_place_point_set` says what a BC's entries are: points,
+/// cells (the boundary elements of the file's own sections) or facets of cells (a plane of a
+/// structured zone, faces of an `NGON_n` pool). The region is named after the BC's
+/// `FamilyName` when it has one (a nested family by its `/` path, roadmap 8.5), else after
+/// the BC, and `cgns_add_regions` merges those sharing a name and kind.
 void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
-                   const std::vector<CgnsSectionRange>& rSections, std::size_t NumPoints,
-                   std::int64_t CellsBefore, std::int64_t PointOffset,
-                   const std::array<std::int64_t, 3>* pDims, const CgnsFamilies& rFamilies) {
-    std::vector<std::pair<std::pair<std::string, RegionKind>, std::vector<std::int64_t>>> merged;
-    std::vector<std::pair<std::string, std::string>> types;
+                   const CgnsZoneIndex& rZone, const CgnsFamilies& rFamilies) {
     std::size_t dropped = 0;
     for (const std::string& child : h5::group_links(zone)) {
         if (cgns_is_reserved_name(child))
@@ -195294,107 +195872,37 @@ void cgns_read_bcs(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
             h5::Hid node = h5::open_group(zone_bc, bc_name);
             if (!(h5::has_attr(node, "label") && h5::read_attr_string(node, "label") == "BC_t"))
                 continue;
-            std::vector<std::int64_t> ids;
-            if (h5::exists(node, "PointList")) {
-                h5::Hid pl = h5::open_group(node, "PointList");
-                const NDArray list = h5::read_dataset(pl, " data");
-                for (std::size_t i = 0; i < list.Size(); ++i)
-                    ids.push_back(detail::read_int(list, i));
-            } else if (h5::exists(node, "PointRange")) {
-                h5::Hid pr = h5::open_group(node, "PointRange");
-                const NDArray range = h5::read_dataset(pr, " data");
-                ids = cgns_expand_range(range, pDims);
-                if (ids.empty() && range.Size() != 2) {
-                    log::warn("CGNS: BC '{}' has a PointRange this reader cannot place; not read.",
-                              bc_name);
-                    continue;
-                }
-            } else {
+            CgnsPlaced placed;
+            if (!cgns_place_point_set(node, rZone, cgns_grid_location(node, "Vertex"),
+                                      "BC '" + bc_name + "'", placed)) {
                 log::warn("CGNS: BC '{}' has no PointList or PointRange; not read.", bc_name);
                 continue;
             }
-            std::string location = "Vertex";
-            if (h5::exists(node, "GridLocation")) {
-                h5::Hid gl = h5::open_group(node, "GridLocation");
-                if (h5::exists(gl, " data"))
-                    location = cgns_read_c1(gl);
-            }
+            dropped += placed.mDropped;
             std::string name = cgns_node_family(node, rFamilies);
             if (name.empty())
                 name = bc_name;
-            RegionKind kind = RegionKind::Point;
-            std::vector<std::int64_t> entries;
-            if (location == "Vertex") {
-                for (const std::int64_t id : ids) {
-                    if (id < 1 || static_cast<std::size_t>(id) > NumPoints)
-                        throw ReadError(detail::format_compat(
-                            "CGNS: BC '{}' names a vertex the zone does not have", bc_name));
-                    entries.push_back(id - 1 + PointOffset);
-                }
-            } else {
-                kind = RegionKind::Cell;
-                for (const std::int64_t e : ids) {
-                    bool found = false;
-                    for (const CgnsSectionRange& r : rSections)
-                        if (r.mFirst <= e && e <= r.mLast) {
-                            entries.push_back(CellsBefore + r.mStart + (e - r.mFirst));
-                            found = true;
-                            break;
-                        }
-                    if (!found)
-                        ++dropped;
-                }
-            }
-            auto it = std::find_if(merged.begin(), merged.end(), [&](const auto& rEntry) {
-                return rEntry.first.first == name && rEntry.first.second == kind;
-            });
-            if (it == merged.end())
-                merged.emplace_back(std::make_pair(name, kind), std::move(entries));
-            else
-                it->second.insert(it->second.end(), entries.begin(), entries.end());
-            if (h5::exists(node, " data")) {
-                const std::string bc_type = cgns_read_c1(node);
-                if (!bc_type.empty()) {
-                    auto t = std::find_if(types.begin(), types.end(),
-                                          [&](const auto& rT) { return rT.first == name; });
-                    if (t == types.end())
-                        types.emplace_back(name, bc_type);
-                    else
-                        t->second = bc_type;
-                }
+            cgns_add_placed(name, placed, -1, -1, rRegions);
+            const std::string text = h5::exists(node, " data") ? cgns_read_c1(node) : std::string();
+            if (!text.empty()) {
+                NDArray chars(DType::UInt8, {text.size()});
+                std::memcpy(chars.Data(), text.data(), text.size());
+                rMesh.AddFieldData(kCgnsBcTypePrefix + name, std::move(chars));
             }
         }
     }
     if (dropped)
         log::warn(
-            "CGNS: {} BC element(s) name elements outside the zone's fixed-size sections; "
-            "dropped.",
+            "CGNS: {} BC element(s) name elements that are no cell or face of the mesh; dropped.",
             dropped);
-    for (auto& [key, entries] : merged) {
-        NDArray ids = NDArray::Uninit(DType::Int64, {entries.size()});
-        std::copy(entries.begin(), entries.end(), ids.As<std::int64_t>());
-        rRegions.emplace_back(key.first, key.second, std::move(ids));
-    }
-    for (const auto& [name, text] : types) {
-        NDArray chars(DType::UInt8, {text.size()});
-        std::memcpy(chars.Data(), text.data(), text.size());
-        rMesh.AddFieldData("cgns:bc_type:" + name, std::move(chars));
-    }
 }
 
 // ---- Facet data: FaceCenter/EdgeCenter solutions and BCDataSet_t (roadmap 8.4) ----
 
-/// The zone-local cell of element number @p Element of a fixed-size section, or -1.
-std::int64_t cgns_zone_cell(const std::vector<CgnsSectionRange>& rSections, std::int64_t Element) {
-    for (const CgnsSectionRange& r : rSections)
-        if (r.mFirst <= Element && Element <= r.mLast)
-            return r.mStart + (Element - r.mFirst);
-    return -1;
-}
-
 /// The element (or point) numbers of @p Node's own `PointList` or `PointRange` (an
-/// unstructured zone's one-dimensional pair); false when it has neither.
-bool cgns_point_set(hid_t Node, std::vector<std::int64_t>& rIds) {
+/// unstructured zone's one-dimensional pair), in order; false when it has neither. A range of
+/// more than @p Limit numbers is refused.
+bool cgns_point_set(hid_t Node, std::int64_t Limit, std::vector<std::int64_t>& rIds) {
     rIds.clear();
     if (h5::exists(Node, "PointList")) {
         h5::Hid pl = h5::open_group(Node, "PointList");
@@ -195405,20 +195913,18 @@ bool cgns_point_set(hid_t Node, std::vector<std::int64_t>& rIds) {
     }
     if (h5::exists(Node, "PointRange")) {
         h5::Hid pr = h5::open_group(Node, "PointRange");
-        rIds = cgns_expand_range(h5::read_dataset(pr, " data"), nullptr);
+        const NDArray range = h5::read_dataset(pr, " data");
+        if (range.Size() != 2)
+            throw ReadError("CGNS: a PointRange of an unstructured zone is not a pair");
+        const std::int64_t first = detail::read_int(range, 0);
+        const std::int64_t last = detail::read_int(range, 1);
+        if (first < 1 || last > Limit)
+            throw ReadError("CGNS: a PointRange names entities the zone does not have");
+        for (std::int64_t v = first; v <= last; ++v)
+            rIds.push_back(v);
         return true;
     }
     return false;
-}
-
-/// @p Node's `GridLocation`, or @p rDefault.
-std::string cgns_grid_location(hid_t Node, const std::string& rDefault) {
-    if (h5::exists(Node, "GridLocation")) {
-        h5::Hid gl = h5::open_group(Node, "GridLocation");
-        if (h5::exists(gl, " data"))
-            return cgns_read_c1(gl);
-    }
-    return rDefault;
 }
 
 /// Scatter the rows of @p rValues onto zone-local points @p rPoints (1-based) into
@@ -195439,17 +195945,26 @@ void cgns_scatter_points(const NDArray& rValues, const std::vector<std::int64_t>
     }
 }
 
-/// The zone-local cells of every block of dimension @p Dim, block by block.
+/// The zone-local cells of dimension @p Dim, in element number order.
 std::vector<std::int64_t> cgns_cells_of_dim(const Mesh& rMesh, std::size_t BlocksBefore,
-                                            const std::vector<std::size_t>& rBlockCells, int Dim) {
-    std::vector<std::int64_t> cells;
-    std::int64_t start = 0;
+                                            const std::vector<std::size_t>& rBlockCells,
+                                            const std::vector<CgnsSectionRange>& rSections,
+                                            int Dim) {
+    std::vector<std::uint8_t> wanted;
     for (std::size_t b = 0; b < rBlockCells.size(); ++b) {
-        if (detail::cgns_block_dimension(std::string(rMesh.Cells(BlocksBefore + b).Type())) == Dim)
-            for (std::size_t c = 0; c < rBlockCells[b]; ++c)
-                cells.push_back(start + static_cast<std::int64_t>(c));
-        start += static_cast<std::int64_t>(rBlockCells[b]);
+        const std::string type(rMesh.Cells(BlocksBefore + b).Type());
+        const bool of_dim = detail::cgns_block_dimension(type) == Dim;
+        wanted.insert(wanted.end(), rBlockCells[b], static_cast<std::uint8_t>(of_dim));
     }
+    std::vector<std::int64_t> cells;
+    for (const CgnsSectionRange& r : rSections)
+        for (std::int64_t e = r.mFirst; e <= r.mLast; ++e) {
+            const std::int64_t cell = r.mCells.empty()
+                                          ? r.mStart + (e - r.mFirst)
+                                          : r.mCells[static_cast<std::size_t>(e - r.mFirst)];
+            if (wanted[static_cast<std::size_t>(cell)] != 0)
+                cells.push_back(cell);
+        }
     return cells;
 }
 
@@ -195459,9 +195974,9 @@ std::vector<std::int64_t> cgns_cells_of_dim(const Mesh& rMesh, std::size_t Block
 /// numbers at `FaceCenter`, `EdgeCenter` and `CellCenter`, which become cell data on those
 /// elements (NaN elsewhere), point numbers at `Vertex`, which become point data. Arrays of one
 /// name merge across BCs; a name a FlowSolution of the zone already uses gets `@bc`.
-void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSections,
-                       const std::vector<std::size_t>& rBlockCells, std::size_t NumPoints,
-                       CgnsZoneFields& rFields, std::set<std::size_t>& rTouched) {
+void cgns_read_bc_data(hid_t Zone, const CgnsZoneIndex& rZone,
+                       const std::vector<std::size_t>& rBlockCells, CgnsZoneFields& rFields,
+                       std::set<std::size_t>& rTouched) {
     std::vector<std::string> cell_order, point_order;
     std::map<std::string, std::vector<NDArray>> cells;
     std::map<std::string, NDArray> points;
@@ -195480,8 +195995,8 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
             if (!(h5::has_attr(bc, "label") && h5::read_attr_string(bc, "label") == "BC_t"))
                 continue;
             std::vector<std::int64_t> bc_ids;
-            const bool bc_has_set = cgns_point_set(bc, bc_ids);
             const std::string bc_location = cgns_grid_location(bc, "Vertex");
+            bool bc_set_read = false, bc_has_set = false;  // read when a data set needs it
             for (const std::string& ds_name : h5::group_links(bc)) {
                 if (cgns_is_reserved_name(ds_name))
                     continue;
@@ -195490,17 +196005,21 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
                       h5::read_attr_string(ds, "label") == "BCDataSet_t"))
                     continue;
                 std::vector<std::int64_t> ids;
-                if (!cgns_point_set(ds, ids)) {
+                const std::string location = cgns_grid_location(ds, bc_location);
+                const bool at_points = location == "Vertex";
+                if (!cgns_point_set(ds, rZone.LastNumber(at_points), ids)) {
+                    if (!bc_set_read)
+                        bc_has_set =
+                            cgns_point_set(bc, rZone.LastNumber(bc_location == "Vertex"), bc_ids);
+                    bc_set_read = true;
                     if (!bc_has_set)
                         continue;
                     ids = bc_ids;
                 }
-                const std::string location = cgns_grid_location(ds, bc_location);
-                const bool at_points = location == "Vertex";
                 std::vector<std::int64_t> zone_cells;
                 if (!at_points)
                     for (const std::int64_t e : ids) {
-                        zone_cells.push_back(cgns_zone_cell(rSections, e));
+                        zone_cells.push_back(cgns_zone_cell(rZone.mSections, e));
                         dropped += zone_cells.back() < 0 ? 1U : 0U;
                     }
                 for (const std::string& data_name : h5::group_links(ds)) {
@@ -195510,11 +196029,13 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
                     if (!(h5::has_attr(data, "label") &&
                           h5::read_attr_string(data, "label") == "BCData_t"))
                         continue;
-                    for (auto& [name, arr] : cgns_read_solution(data, data_name, ids.size())) {
+                    // One value stands for the whole boundary (SIDS's DataGlobal).
+                    for (auto& [name, arr] :
+                         cgns_read_solution(data, data_name, ids.size(), nullptr, true)) {
                         if (at_points) {
                             if (!points.count(name))
                                 point_order.push_back(name);
-                            cgns_scatter_points(arr, ids, NumPoints, points[name]);
+                            cgns_scatter_points(arr, ids, rZone.mNumPoints, points[name]);
                         } else {
                             if (!cells.count(name))
                                 cell_order.push_back(name);
@@ -195528,8 +196049,7 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
     }
     if (dropped)
         log::warn(
-            "CGNS: {} BCDataSet value(s) name elements outside the zone's fixed-size "
-            "sections; dropped.",
+            "CGNS: {} BCDataSet value(s) name elements that are no cells of the mesh; dropped.",
             dropped);
     auto free_name = [](std::string Name, const auto& rTaken) {
         if (rTaken.count(Name)) {
@@ -195547,13 +196067,72 @@ void cgns_read_bc_data(hid_t Zone, const std::vector<CgnsSectionRange>& rSection
         rFields.AddCell(free_name(name, rFields.mCell), std::move(cells[name]));
 }
 
+/// The `DataArray_t` children of a zone's `ZoneSubRegion_t` nodes, which list one value per
+/// point or element of the node's own point set: point data or cell data, NaN elsewhere. An
+/// array whose name a solution has already gets `@<subregion>`, unless meshio++ wrote it to go
+/// with that solution. Twin of `_read_subregion_data`.
+void cgns_read_subregion_data(hid_t Zone, const CgnsZoneIndex& rZone,
+                              const std::vector<std::size_t>& rBlockCells, CgnsZoneFields& rFields,
+                              std::map<std::string, FieldUnit>& rUnits,
+                              std::set<std::size_t>& rTouched) {
+    for (const std::string& child : h5::group_links(Zone)) {
+        if (cgns_is_reserved_name(child))
+            continue;
+        h5::Hid node = h5::open_group(Zone, child);
+        // Files up to v20.2.0 have a region's tag among the node's own arrays.
+        if (!(h5::has_attr(node, "label") &&
+              h5::read_attr_string(node, "label") == "ZoneSubRegion_t") ||
+            h5::exists(node, kCgnsRegionTag))
+            continue;
+        std::string array;
+        if (!cgns_find_child_by_label(node, "DataArray_t", array))
+            continue;
+        const std::string location = cgns_grid_location(node, "Vertex");
+        const bool at_points = location == "Vertex";
+        std::vector<std::int64_t> ids;
+        if (!cgns_point_set(node, rZone.LastNumber(at_points), ids))
+            continue;
+        std::vector<std::int64_t> cells;
+        std::size_t dropped = 0;
+        for (std::size_t i = 0; !at_points && i < ids.size(); ++i) {
+            cells.push_back(cgns_zone_cell(rZone.mSections, ids[i]));
+            dropped += cells.back() < 0 ? 1U : 0U;
+        }
+        if (dropped)
+            log::warn(
+                "CGNS: {} of ZoneSubRegion '{}''s values name elements that are no cells of the "
+                "mesh; dropped.",
+                dropped, child);
+        const bool own = cgns_is_data_only(node);
+        std::set<std::size_t> touched;
+        for (auto& [name, arr] : cgns_read_solution(node, child, ids.size(), &rUnits, true)) {
+            const bool taken = !own && (at_points ? rFields.mPoint.count(name) != 0
+                                                  : rFields.mCell.count(name) != 0);
+            const std::string key = taken ? name + "@" + child : name;
+            if (at_points) {
+                NDArray values =
+                    rFields.mPoint.count(key) ? std::move(rFields.mPoint.at(key)) : NDArray();
+                cgns_scatter_points(arr, ids, rZone.mNumPoints, values);
+                rFields.AddPoint(key, std::move(values));
+                continue;
+            }
+            std::vector<NDArray> blocks;
+            if (rFields.mCell.count(key))
+                blocks = std::move(rFields.mCell.at(key));
+            detail::cgns_scatter_cells(arr, cells, rBlockCells, blocks, touched);
+            rFields.AddCell(key, std::move(blocks));
+        }
+        if (location != "CellCenter")
+            rTouched.insert(touched.begin(), touched.end());
+    }
+}
+
 /// The `GridConnectivity1to1_t` children of a zone's `ZoneGridConnectivity_t` as point regions
 /// named `cgns:interface:<name>` over the zone's own points, and the donor zone's name as
 /// `field_data["cgns:interface_donor:<name>"]` (the characters as `uint8`). Abutting and
 /// overset interfaces (`GridConnectivity_t`) are not read.
 void cgns_read_interfaces(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions,
-                          std::size_t NumPoints, std::int64_t PointOffset,
-                          const std::array<std::int64_t, 3>* pDims) {
+                          const CgnsZoneIndex& rZone) {
     for (const std::string& child : h5::group_links(zone)) {
         if (cgns_is_reserved_name(child))
             continue;
@@ -195568,27 +196147,14 @@ void cgns_read_interfaces(hid_t zone, Mesh& rMesh, std::vector<Region>& rRegions
             if (!(h5::has_attr(node, "label") &&
                   h5::read_attr_string(node, "label") == "GridConnectivity1to1_t"))
                 continue;
-            std::vector<std::int64_t> ids;
-            if (h5::exists(node, "PointList")) {
-                h5::Hid pl = h5::open_group(node, "PointList");
-                const NDArray list = h5::read_dataset(pl, " data");
-                for (std::size_t i = 0; i < list.Size(); ++i)
-                    ids.push_back(detail::read_int(list, i));
-            } else if (h5::exists(node, "PointRange")) {
-                h5::Hid pr = h5::open_group(node, "PointRange");
-                ids = cgns_expand_range(h5::read_dataset(pr, " data"), pDims);
-            }
-            if (ids.empty()) {
+            CgnsPlaced placed;
+            placed.mPlanesAsSides = false;
+            cgns_place_point_set(node, rZone, "Vertex", "interface '" + name + "'", placed);
+            const std::vector<std::int64_t>& entries = placed.mPoints;
+            if (entries.empty()) {
                 log::warn("CGNS: interface '{}' lists no points this reader can place; not read.",
                           name);
                 continue;
-            }
-            std::vector<std::int64_t> entries;
-            for (const std::int64_t id : ids) {
-                if (id < 1 || static_cast<std::size_t>(id) > NumPoints)
-                    throw ReadError(detail::format_compat(
-                        "CGNS: interface '{}' names a vertex the zone does not have", name));
-                entries.push_back(id - 1 + PointOffset);
             }
             NDArray arr = NDArray::Uninit(DType::Int64, {entries.size()});
             std::copy(entries.begin(), entries.end(), arr.As<std::int64_t>());
@@ -195814,9 +196380,12 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     // (see build_global_faces' block-filtered overload) -- a hexahedron in the
     // same mesh keeps its own HEXA_8 section, and putting its faces here would
     // leave NGON_n elements no cell ever references.
-    std::vector<std::int64_t> face_element_id;  // GlobalFaces id -> 1-based element id
+    CgnsWrittenElements elements;
+    elements.mFirsts.assign(rMesh.NumCellBlocks(), -1);
     if (!nface_blocks.empty()) {
-        const detail::GlobalFaces gf = detail::build_global_faces(rMesh, nface_blocks);
+        elements.mPolyhedra = nface_blocks;
+        const detail::GlobalFaces& gf =
+            elements.mFaces.emplace(detail::build_global_faces(rMesh, nface_blocks));
         if (gf.mNumNonManifold > 0)
             log::warn(
                 "CGNS: {} face(s) are shared by three or more cells; NFACE_n still "
@@ -195833,9 +196402,7 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
         const std::int64_t first = next;
         const std::int64_t last = next + static_cast<std::int64_t>(gf.NumFaces()) - 1;
         next = last + 1;
-        face_element_id.resize(gf.NumFaces());
-        for (std::size_t inner_f = 0; inner_f < gf.NumFaces(); ++inner_f)
-            face_element_id[inner_f] = first + static_cast<std::int64_t>(inner_f);
+        elements.mFirstFace = first;
         cgns_write_poly_section(zone, "NGON_n_1", kCgnsNgon, first, last, off, data, gzip_level);
 
         // One NFACE_n per polyhedral block, so the reader can rebuild the
@@ -195844,22 +196411,21 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
         int nface_idx = 0;
         for (std::size_t bi : nface_blocks) {
             const std::size_t nc = rMesh.Cells(bi).NumCells();
-            if (nc == 0) {
-                compact += nc;
+            elements.mPolyhedraBefore.push_back(static_cast<std::int64_t>(compact));
+            if (nc == 0)
                 continue;
-            }
             std::vector<std::int64_t> coff{0}, cdata;
             for (std::size_t c = compact; c < compact + nc; ++c) {
                 for (std::size_t j = 0; j < gf.NumCellFaces(c); ++j) {
                     const std::int64_t sid = gf.CellFaces(c)[j];
-                    const std::int64_t fid =
-                        face_element_id[static_cast<std::size_t>((sid > 0 ? sid : -sid) - 1)];
+                    const std::int64_t fid = first + (sid > 0 ? sid : -sid) - 1;
                     cdata.push_back(sid > 0 ? fid : -fid);  // sign = "traverse reversed"
                 }
                 coff.push_back(static_cast<std::int64_t>(cdata.size()));
             }
             compact += nc;
             const std::int64_t cf = next;
+            elements.mFirsts[bi] = cf;
             const std::int64_t cl = next + static_cast<std::int64_t>(nc) - 1;
             next = cl + 1;
             cgns_write_poly_section(zone, detail::format_compat("NFACE_n_{}", ++nface_idx),
@@ -195891,6 +196457,7 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
                 off.push_back(static_cast<std::int64_t>(data.size()));
             }
             const std::int64_t first = next;
+            elements.mFirsts[bi] = first;
             const std::int64_t last = next + static_cast<std::int64_t>(nc) - 1;
             next = last + 1;
             cgns_write_poly_section(zone, detail::format_compat("NGON_n_{}", ++idx), kCgnsNgon,
@@ -195898,12 +196465,9 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
         }
     }
 
-    // Each block's first cell index and first element id, for the regions.
-    std::vector<std::int64_t> region_starts{0};
-    std::vector<std::int64_t> region_firsts(rMesh.NumCellBlocks(), -1);
     for (std::size_t k = 0; k < rMesh.NumCellBlocks(); ++k)
-        region_starts.push_back(region_starts.back() +
-                                static_cast<std::int64_t>(rMesh.Cells(k).NumCells()));
+        elements.mStarts.push_back(elements.mStarts.back() +
+                                   static_cast<std::int64_t>(rMesh.Cells(k).NumCells()));
     for (std::size_t k = 0; k < rMesh.NumCellBlocks(); ++k) {
         const auto cb = rMesh.Cells(k);
         const std::string& ctype(cb.Type());
@@ -195916,7 +196480,7 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
             continue;  // a zero-length ElementRange is not representable
 
         const std::int64_t first = next;
-        region_firsts[k] = first;
+        elements.mFirsts[k] = first;
         const std::int64_t last = next + static_cast<std::int64_t>(nc) - 1;
         next = last + 1;
 
@@ -196025,78 +196589,117 @@ void write_cgns(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
             });
         };
 
+        // Array rName over rBlocks, whose cells are Rows in number, in a solution that
+        // rCreate makes with the first.
+        const auto write_array = [&](const std::string& rName,
+                                     const std::vector<std::size_t>& rBlocks, std::size_t Rows,
+                                     h5::Hid& rSolution, const auto& rCreate) {
+            const std::size_t k = detail::cols(rMesh.CellData(rName, rBlocks.front()));
+            std::size_t rows = 0;
+            bool consistent = true;
+            for (const std::size_t b : rBlocks) {
+                const NDArray& d = rMesh.CellData(rName, b);
+                if (detail::cols(d) != k || detail::rows(d) != rMesh.Cells(b).NumCells())
+                    consistent = false;
+                rows += detail::rows(d);
+            }
+            if (!consistent || rows != Rows) {
+                log::warn(
+                    "CGNS: cell_data '{}' does not line up with the zone's cells; not written.",
+                    rName);
+                return;
+            }
+            if (!rSolution.Valid())
+                rSolution = rCreate();
+            // Concatenate the blocks, in element order, into one interleaved (rows, k)
+            // buffer, then split it per component.
+            NDArray merged(DType::Float64, k > 1 ? std::vector<std::size_t>{rows, k}
+                                                 : std::vector<std::size_t>{rows});
+            double* dst = merged.As<double>();
+            std::size_t row = 0;
+            for (const std::size_t b : rBlocks) {
+                const NDArray& d = rMesh.CellData(rName, b);
+                const std::size_t nb = detail::rows(d);
+                const detail::DoubleView values(d);
+                for (std::size_t j = 0; j < nb * k; ++j)
+                    dst[row * k + j] = values[j];
+                row += nb;
+            }
+            FieldUnit unit;
+            const bool has_unit = get_field_unit(rMesh, rName, unit);
+            for (std::size_t i = 0; i < k; ++i)
+                cgns_write_solution_array(rSolution, cgns_component_name(rName, k, i), merged, rows,
+                                          k, i, gzip_level, has_unit ? &unit : nullptr);
+        };
+
+        std::vector<std::string> names;  // those with an array on every block
+        for (const std::string& name : rMesh.CellDataNames()) {
+            if (rMesh.CellDataNumBlocks(name) == rMesh.NumCellBlocks())
+                names.push_back(name);
+            else
+                log::warn("CGNS: cell_data '{}' covers {} of {} blocks; not written.", name,
+                          rMesh.CellDataNumBlocks(name), rMesh.NumCellBlocks());
+        }
         h5::Hid sol;
-        std::size_t dropped = 0;
-        if (!zone_blocks.empty()) {
-            for (const std::string& name : rMesh.CellDataNames()) {
-                if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks()) {
-                    log::warn("CGNS: cell_data '{}' covers {} of {} blocks; not written.", name,
-                              rMesh.CellDataNumBlocks(name), rMesh.NumCellBlocks());
+        for (const std::string& name : names) {
+            // Data of the facets alone, such as a FaceCenter solution read earlier, has no
+            // values here.
+            if (zone_blocks.empty() || (!facet_blocks.empty() && any_value(name, facet_blocks) &&
+                                        (name == kSideOfName || !any_value(name, zone_blocks))))
+                continue;
+            write_array(name, zone_blocks, n_cells_at_dim, sol, [&] {
+                return cgns_create_solution(zone, kCgnsCellSolution, "CellCenter");
+            });
+        }
+
+        // The values on a volume's faces and on edges go to a ZoneSubRegion_t of those elements.
+        std::set<std::string> left;
+        for (const int dim : {2, 1, 0}) {
+            std::vector<std::size_t> blocks;
+            std::vector<std::int64_t> ids;
+            for (const std::size_t b : facet_blocks)
+                if (detail::cgns_block_dimension(std::string(rMesh.Cells(b).Type())) == dim &&
+                    rMesh.Cells(b).NumCells() > 0)
+                    blocks.push_back(b);
+            std::stable_sort(blocks.begin(), blocks.end(), [&](std::size_t a, std::size_t b) {
+                return elements.mFirsts[a] < elements.mFirsts[b];
+            });
+            for (const std::size_t b : blocks)
+                for (std::size_t c = 0; c < rMesh.Cells(b).NumCells(); ++c)
+                    ids.push_back(elements.mFirsts[b] + static_cast<std::int64_t>(c));
+            h5::Hid facet_sol;
+            for (const std::string& name : names) {
+                if (blocks.empty() || name == kSideOfName || !any_value(name, blocks))
+                    continue;
+                if (dim == 0) {
+                    left.insert(name);
                     continue;
                 }
-                if (!facet_blocks.empty() && any_value(name, facet_blocks)) {
-                    ++dropped;
-                    // Data of the facets alone, such as a FaceCenter solution read earlier.
-                    if (name == kSideOfName || !any_value(name, zone_blocks))
-                        continue;
-                }
-                const std::size_t k = detail::cols(rMesh.CellData(name, zone_blocks.front()));
-                std::size_t rows = 0;
-                bool consistent = true;
-                for (const std::size_t b : zone_blocks) {
-                    const NDArray& d = rMesh.CellData(name, b);
-                    if (detail::cols(d) != k || detail::rows(d) != rMesh.Cells(b).NumCells())
-                        consistent = false;
-                    rows += detail::rows(d);
-                }
-                if (!consistent || rows != n_cells_at_dim) {
-                    log::warn(
-                        "CGNS: cell_data '{}' does not line up with the zone's cells; not "
-                        "written.",
-                        name);
-                    continue;
-                }
-                if (!sol.Valid())
-                    sol = cgns_create_solution(zone, kCgnsCellSolution, "CellCenter");
-                // Concatenate the blocks, in element order, into one interleaved
-                // (n_cells, k) buffer, then split it per component.
-                NDArray merged(DType::Float64, k > 1 ? std::vector<std::size_t>{rows, k}
-                                                     : std::vector<std::size_t>{rows});
-                double* dst = merged.As<double>();
-                std::size_t row = 0;
-                for (const std::size_t b : zone_blocks) {
-                    const NDArray& d = rMesh.CellData(name, b);
-                    const std::size_t nb = detail::rows(d);
-                    const detail::DoubleView values(d);
-                    for (std::size_t r = 0; r < nb; ++r)
-                        for (std::size_t i = 0; i < k; ++i)
-                            dst[(row + r) * k + i] = values[r * k + i];
-                    row += nb;
-                }
-                FieldUnit unit;
-                const bool has_unit = get_field_unit(rMesh, name, unit);
-                for (std::size_t i = 0; i < k; ++i)
-                    cgns_write_solution_array(sol, cgns_component_name(name, k, i), merged, rows, k,
-                                              i, gzip_level, has_unit ? &unit : nullptr);
+                write_array(name, blocks, ids.size(), facet_sol, [&] {
+                    h5::Hid node = cgns_create_subregion(
+                        zone, dim == 2 ? kCgnsFaceData : kCgnsEdgeData, dim,
+                        dim == 2 ? "FaceCenter" : "EdgeCenter", ids, next > INT32_MAX);
+                    cgns_write_region_meta(node, {{kCgnsDataOnly, 1}});
+                    return node;
+                });
             }
         }
+        const std::size_t dropped = left.size();
         if (dropped > 0) {
             log::warn(
-                "CGNS: a CellCenter FlowSolution holds the cells of the zone's own dimension "
-                "only; the values of {} cell_data array(s) on lower-dimensional cells were not "
-                "written.",
+                "CGNS: the values of {} cell_data array(s) on vertex cells were not written: "
+                "there is no GridLocation for them.",
                 dropped);
-            detail::provenance_note(
-                "data-dropped",
-                std::to_string(dropped) +
-                    " cell_data array(s) lost their values on lower-dimensional cells -- CGNS's "
-                    "CellCenter FlowSolution holds the zone's own cells only");
+            detail::provenance_note("data-dropped",
+                                    std::to_string(dropped) +
+                                        " cell_data array(s) lost their values on vertex cells -- "
+                                        "CGNS has no GridLocation for them");
         }
     }
 
     cgns_write_field_data(zone, rMesh, units_written ? detail::kLengthUnitName : nullptr);
     std::vector<std::string> families;
-    cgns_write_regions(zone, rMesh, region_starts, region_firsts, n_points, families);
+    cgns_write_regions(zone, rMesh, elements, n_points, families);
     // The region tree's empty nodes (meshio:tree) are families nothing is in.
     for (const std::string& path : detail::get_region_tree_nodes(rMesh))
         if (std::find(families.begin(), families.end(), path) == families.end())
@@ -196131,7 +196734,32 @@ struct CgnsIterativeData {
     std::vector<double> mTimeValues;                 ///< BaseIterativeData_t/TimeValues.
     std::vector<std::string> mFlowSolutionPointers;  ///< ZoneIterativeData_t/FlowSolutionPointers,
                                                      ///< one FlowSolution_t name per step.
+    std::vector<std::string> mGridPointers;          ///< likewise GridCoordinatesPointers.
 };
+
+/// @p Parent's child @p pName as a list of names: a CGNS `Character` DataArray_t of ADF
+/// dimensions {32, N}, which HDF5 stores as (N, 32), one space-padded name per row.
+std::vector<std::string> cgns_read_name_list(hid_t Parent, const char* pName) {
+    std::vector<std::string> names;
+    if (!h5::exists(Parent, pName))
+        return names;
+    h5::Hid node = h5::open_group(Parent, pName);
+    if (!h5::exists(node, " data"))
+        return names;
+    const NDArray raw = h5::read_dataset(node, " data");
+    constexpr std::size_t kWidth = 32;
+    for (std::size_t i = 0; i < raw.Size() / kWidth; ++i) {
+        std::string name(kWidth, '\0');
+        for (std::size_t c = 0; c < kWidth; ++c)
+            name[c] = static_cast<char>(detail::read_int(raw, i * kWidth + c));
+        // A NUL ends the name whatever follows it: CFL3D leaves its buffer's rest behind.
+        name.resize(std::min(name.find('\0'), name.size()));
+        while (!name.empty() && name.back() == ' ')
+            name.pop_back();
+        names.push_back(std::move(name));
+    }
+    return names;
+}
 
 CgnsIterativeData cgns_read_iterative_data(hid_t base, hid_t zone) {
     CgnsIterativeData out;
@@ -196154,30 +196782,63 @@ CgnsIterativeData cgns_read_iterative_data(hid_t base, hid_t zone) {
     std::string ziter_name;
     if (cgns_find_child_by_label(zone, "ZoneIterativeData_t", ziter_name)) {
         h5::Hid ziter = h5::open_group(zone, ziter_name);
-        if (h5::exists(ziter, "FlowSolutionPointers")) {
-            h5::Hid fp = h5::open_group(ziter, "FlowSolutionPointers");
-            if (h5::exists(fp, " data")) {
-                // A CGNS `Character` DataArray_t of ADF/Fortran dims {32, N}
-                // -- the HDF5 mapping stores it row-major as (N, 32), one
-                // fixed-width, space-padded name per row (see cg_array_write's
-                // own ADFH.c: dims are reversed crossing into HDF5).
-                NDArray raw = h5::read_dataset(fp, " data");
-                constexpr std::size_t kWidth = 32;
-                const std::size_t count = raw.Size() / kWidth;
-                out.mFlowSolutionPointers.reserve(count);
-                for (std::size_t i = 0; i < count; ++i) {
-                    std::string s(kWidth, '\0');
-                    for (std::size_t c = 0; c < kWidth; ++c)
-                        s[c] = static_cast<char>(detail::read_int(raw, i * kWidth + c));
-                    while (!s.empty() && (s.back() == '\0' || s.back() == ' '))
-                        s.pop_back();
-                    out.mFlowSolutionPointers.push_back(std::move(s));
-                }
-            }
-        }
+        out.mFlowSolutionPointers = cgns_read_name_list(ziter, "FlowSolutionPointers");
+        out.mGridPointers = cgns_read_name_list(ziter, "GridCoordinatesPointers");
     }
 
     return out;
+}
+
+/// The zone's `GridCoordinates_t` to read: the one `GridCoordinatesPointers` names for the
+/// time step asked for, else `GridCoordinates`, the name SIDS gives the original grid, else the
+/// first one.
+std::string cgns_grid_coordinates_name(hid_t Zone, const std::string& rZoneName,
+                                       const CgnsIterativeData& rIter,
+                                       const ReadOptions& rOptions) {
+    if (!rIter.mGridPointers.empty()) {
+        const std::string& target =
+            rIter.mGridPointers[rOptions.ResolveTimeStep(rIter.mGridPointers.size())];
+        if (h5::exists(Zone, target))
+            return target;
+    }
+    std::string name = "GridCoordinates";
+    if (!h5::exists(Zone, name) && !cgns_find_child_by_label(Zone, "GridCoordinates_t", name))
+        throw ReadError(detail::format_compat("CGNS: zone '{}' has no GridCoordinates", rZoneName));
+    return name;
+}
+
+/// The base to read: @p rBase by name or by position (0 is the first), else the one
+/// `ReadOptions::mPiece` counts to, else the first, with a warning when there are more and
+/// @p Warn. The bases are told by their label, never by a name.
+std::string cgns_select_base(hid_t File, const ReadOptions& rOptions, const std::string& rBase,
+                             bool Warn) {
+    std::vector<std::string> names;
+    for (const std::string& name : h5::group_links(File)) {
+        if (cgns_is_reserved_name(name))
+            continue;
+        const h5::Hid g = h5::open_group(File, name);
+        if (h5::has_attr(g, "label") && h5::read_attr_string(g, "label") == "CGNSBase_t")
+            names.push_back(name);
+    }
+    if (!rBase.empty()) {
+        if (std::find(names.begin(), names.end(), rBase) != names.end())
+            return rBase;
+        std::size_t at = 0;
+        const auto parsed = std::from_chars(rBase.data(), rBase.data() + rBase.size(), at);
+        if (parsed.ec == std::errc() && parsed.ptr == rBase.data() + rBase.size() &&
+            at < names.size())
+            return names[at];
+        throw ReadError(detail::format_compat("CGNS: the file has no base '{}' ({} base(s) found)",
+                                              rBase, names.size()));
+    }
+    if (rOptions.mPieceSet)
+        return names[rOptions.ResolvePiece(names.size())];
+    if (Warn && names.size() > 1)
+        log::warn(
+            "CGNS: file has {} CGNSBase_t nodes; only the first ('{}') is read; select a "
+            "piece (its position, from 0) to read another.",
+            names.size(), names.front());
+    return names.front();
 }
 
 Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
@@ -196188,40 +196849,13 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     if (!cgns_is_spec_layout(f))
         return cgns_read_legacy(f);
 
-    // Locate the first CGNSBase_t child of the root (structural, not by
-    // name); warn (never silently drop data) if there is more than one.
-    std::string base_name;
-    std::vector<std::string> base_names;
-    for (const std::string& name : h5::group_links(f)) {
-        if (cgns_is_reserved_name(name))
-            continue;
-        h5::Hid g = h5::open_group(f, name);
-        if (h5::has_attr(g, "label") && h5::read_attr_string(g, "label") == "CGNSBase_t")
-            base_names.push_back(name);
-    }
-    const int n_bases = static_cast<int>(base_names.size());
-    if (!base_names.empty())
-        base_name = base_names.front();
-    if (!rBase.empty()) {
-        // A base is chosen by name, else by its position (0 is the first).
-        const auto named = std::find(base_names.begin(), base_names.end(), rBase);
-        if (named != base_names.end()) {
-            base_name = *named;
-        } else if (rBase.find_first_not_of("0123456789") == std::string::npos &&
-                   std::stoul(rBase) < base_names.size()) {
-            base_name = base_names[std::stoul(rBase)];
-        } else {
-            throw ReadError(detail::format_compat(
-                "CGNS: the file has no base '{}' ({} base(s) found)", rBase, n_bases));
-        }
-    } else if (n_bases > 1) {
-        log::warn(
-            "CGNS: file has {} CGNSBase_t nodes; only the first ('{}') is read; pass a base to "
-            "choose.",
-            n_bases, base_name);
-    }
-
+    const std::string base_name = cgns_select_base(f, rOptions, rBase, true);
     h5::Hid base = h5::open_group(f, base_name);
+    std::int64_t cell_dim = 0;
+    if (h5::exists(base, " data")) {
+        const NDArray dims = h5::read_dataset(base, " data");
+        cell_dim = dims.Size() > 0 ? detail::read_int(dims, 0) : 0;
+    }
     CgnsFamilies families;
     families.mBase = base_name;
     cgns_read_family_tree(base, std::string(), families.mPaths, 0);
@@ -196292,7 +196926,10 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
             }
         }
 
-        h5::Hid coords = h5::open_group(zone, "GridCoordinates");
+        const CgnsIterativeData iter = cgns_read_iterative_data(base, zone);
+        h5::Hid coords =
+            h5::open_group(zone, cgns_grid_coordinates_name(zone, zname, iter, rOptions));
+        const std::vector<std::int64_t> coordinate_rind = cgns_read_rind(coords);
         std::vector<std::string> axes;
         for (const char* ax : {"CoordinateX", "CoordinateY", "CoordinateZ"})
             if (h5::exists(coords, ax))
@@ -196305,7 +196942,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         std::size_t n_zone_points = 0;
         for (const std::string& ax : axes) {
             h5::Hid g = h5::open_group(coords, ax);
-            NDArray c = h5::read_dataset(g, " data");
+            NDArray c = cgns_strip_rind(h5::read_dataset(g, " data"), coordinate_rind);
             if (c.Ndim() != 1 && !structured)
                 throw ReadError(
                     detail::format_compat("CGNS: zone '{}' coordinate '{}' must be 1-D, found {}-D",
@@ -196340,10 +196977,15 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         // what a zone-wide CellCenter FlowSolution is split back across.
         std::vector<std::size_t> zone_block_cells;
         detail::CgnsRegroupedCells regrouped;
-        std::vector<CgnsSectionRange> zone_sections;  // fixed-size sections, for the regions
+        CgnsZoneIndex index;  // for the regions and boundary conditions
+        index.mNumPoints = n_zone_points;
+        index.mPointOffset = point_offset;
+        index.mStructured = structured;
+        index.mDims = structured_dims;
         std::int64_t cells_before = 0;
         for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b)
             cells_before += static_cast<std::int64_t>(mesh.Cells(b).NumCells());
+        index.mCellsBefore = cells_before;
 
         if (structured) {
             const std::int64_t expected =
@@ -196385,6 +197027,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 throw ReadError(detail::format_compat(
                     "CGNS: section '{}' has a malformed ElementRange", sname));
             sects.push_back({sname, detail::read_int(range, 0)});
+            index.mLastElement = std::max(index.mLastElement, detail::read_int(range, 1));
         }
         std::sort(sects.begin(), sects.end(),
                   [](const Sect& a, const Sect& b) { return a.mFirst < b.mFirst; });
@@ -196397,16 +197040,31 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         // emitting it as one would double every polyhedron's geometry.
         std::map<std::int64_t, CgnsPolySection> poly;  // keyed by ElementRange start
         bool any_nface = false;
+        std::vector<int> section_codes;
         for (const Sect& sec : sects) {
             h5::Hid s = h5::open_group(zone, sec.mName);
             NDArray sdata = h5::read_dataset(s, " data");
             if (sdata.Size() < 1)
                 continue;
             const int code = static_cast<int>(detail::read_int(sdata, 0));
+            section_codes.push_back(code);
             if (code != kCgnsNgon && code != kCgnsNface)
                 continue;
             poly.emplace(sec.mFirst, cgns_read_poly_section(s, sec.mName, code));
             any_nface = any_nface || code == kCgnsNface;
+        }
+        // Without an NFACE_n, the cells may be those the faces name as their parents.
+        const bool only_faces = !poly.empty() && !any_nface && cell_dim == 3 &&
+                                std::all_of(section_codes.begin(), section_codes.end(), [](int c) {
+                                    return c == kCgnsNgon || (c >= 2 && c <= 9);
+                                });
+        if (only_faces) {
+            if (auto cells = cgns_cells_from_parents(zone, poly)) {
+                any_nface = true;
+                index.mLastElement = std::max(index.mLastElement, cells->mLast);
+                sects.push_back({cells->mName, cells->mFirst});
+                poly.emplace(cells->mFirst, std::move(*cells));
+            }
         }
         // Which NGON element ids are referenced by some NFACE_n cell.
         std::set<std::int64_t> ngon_used;
@@ -196420,27 +197078,34 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         }
 
         for (const Sect& sec : sects) {
-            h5::Hid s = h5::open_group(zone, sec.mName);
-            NDArray sdata = h5::read_dataset(s, " data");
-            if (sdata.Size() < 1)
-                throw ReadError(detail::format_compat(
-                    "CGNS: section '{}' has a malformed Elements_t descriptor", sec.mName));
-            const int code = static_cast<int>(detail::read_int(sdata, 0));
+            const std::size_t section_start =
+                std::accumulate(zone_block_cells.begin(), zone_block_cells.end(), std::size_t{0});
+            std::size_t block_start = section_start;
+            // The section's next block takes these of its `Count` elements, which start at
+            // number `First`.
+            const auto add_group = [&](const std::vector<std::size_t>& rMembers, std::size_t Count,
+                                       std::int64_t First) {
+                if (block_start == section_start)
+                    index.mSections.push_back({First, First + static_cast<std::int64_t>(Count) - 1,
+                                               static_cast<std::int64_t>(section_start)});
+                if (rMembers.size() != Count) {
+                    regrouped.Add(section_start, Count, block_start, rMembers);
+                    std::vector<std::int64_t>& r_cells = index.mSections.back().mCells;
+                    r_cells.resize(Count, -1);
+                    for (std::size_t r = 0; r < rMembers.size(); ++r)
+                        r_cells[rMembers[r]] = static_cast<std::int64_t>(block_start + r);
+                }
+                block_start += rMembers.size();
+                zone_block_cells.push_back(rMembers.size());
+            };
 
-            if (code == kCgnsNgon || code == kCgnsNface) {
-                const CgnsPolySection& ps = poly.at(sec.mFirst);
+            const auto face_based = poly.find(sec.mFirst);
+            if (face_based != poly.end() && face_based->second.mName == sec.mName) {
+                const CgnsPolySection& ps = face_based->second;
+                const int code = ps.mCode;
                 const std::size_t nc = ps.Count();
                 if (nc == 0)
                     continue;
-                const std::size_t section_start = std::accumulate(
-                    zone_block_cells.begin(), zone_block_cells.end(), std::size_t{0});
-                std::size_t block_start = section_start;
-                const auto add_group = [&](const std::vector<std::size_t>& rMembers) {
-                    if (rMembers.size() != nc)
-                        regrouped.Add(section_start, nc, block_start, rMembers);
-                    block_start += rMembers.size();
-                    zone_block_cells.push_back(rMembers.size());
-                };
 
                 if (code == kCgnsNgon) {
                     // A face pool referenced by some NFACE_n is not a set of
@@ -196474,7 +197139,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         });
                         mesh.AddPolygonBlock("polygon" + std::to_string(kv.first), std::move(flat),
                                              std::move(row_offsets));
-                        add_group(members);
+                        add_group(members, nc, ps.mFirst);
                     }
                     continue;
                 }
@@ -196568,17 +197233,33 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     mesh.AddPolyhedronBlock("polyhedron" + std::to_string(kv.first),
                                             std::move(flat), std::move(row_offsets),
                                             std::move(face_offsets));
-                    add_group(members);
+                    add_group(members, nc, ps.mFirst);
                 }
                 continue;
             }
-            if (code == 20) {
-                const auto& names = cgns_code_to_name();
-                auto nit = names.find(code);
+            h5::Hid s = h5::open_group(zone, sec.mName);
+            NDArray sdata = h5::read_dataset(s, " data");
+            if (sdata.Size() < 1)
                 throw ReadError(detail::format_compat(
-                    "CGNS: element section '{}' has ElementType {} ({}); MIXED sections are not "
-                    "supported.",
-                    sec.mName, nit != names.end() ? nit->second : "?", code));
+                    "CGNS: section '{}' has a malformed Elements_t descriptor", sec.mName));
+            const int code = static_cast<int>(detail::read_int(sdata, 0));
+            if (code == kCgnsMixed) {
+                h5::Hid mixed_range = h5::open_group(s, "ElementRange");
+                const NDArray ends = h5::read_dataset(mixed_range, " data");
+                const std::int64_t last = detail::read_int(ends, 1);
+                if (last < sec.mFirst)
+                    continue;
+                const auto nc = static_cast<std::size_t>(last - sec.mFirst + 1);
+                for (CgnsMixedGroup& r_group :
+                     cgns_read_mixed_section(s, sec.mName, nc, point_offset)) {
+                    const std::size_t cells = r_group.mMembers.size();
+                    NDArray block =
+                        NDArray::Uninit(DType::Int64, {cells, r_group.mConn.size() / cells});
+                    std::copy(r_group.mConn.begin(), r_group.mConn.end(), block.As<std::int64_t>());
+                    mesh.AddCellBlock(r_group.mType, std::move(block));
+                    add_group(r_group.mMembers, nc, sec.mFirst);
+                }
+                continue;
             }
             const auto& code_map = cgns_code_to_meshio();
             auto tit = code_map.find(code);
@@ -196626,12 +197307,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         d[i] = static_cast<T>(d[i] + off);
                 });
             }
-            {
-                std::size_t zone_cells = 0;
-                for (const std::size_t c : zone_block_cells)
-                    zone_cells += c;
-                zone_sections.push_back({first, last, static_cast<std::int64_t>(zone_cells)});
-            }
+            index.mSections.push_back({first, last, static_cast<std::int64_t>(section_start)});
             mesh.AddCellBlock(meshio_type, std::move(out));
             zone_block_cells.push_back(nc);
         }
@@ -196650,8 +197326,6 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 regrouped.Rows(mesh, mesh.NumCellBlocks() - zone_block_cells.size(),
                                zone_block_cells, zone_total_cells);
 
-            const CgnsIterativeData iter = cgns_read_iterative_data(base, zone);
-
             // With iterative data, exactly one FlowSolution_t is read -- the
             // one BaseIterativeData_t/ZoneIterativeData_t name for the
             // resolved step, not every FlowSolution_t child. Without it, every
@@ -196663,12 +197337,14 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 const std::size_t step =
                     rOptions.ResolveTimeStep(iter.mFlowSolutionPointers.size());
                 const std::string& target = iter.mFlowSolutionPointers[step];
-                if (!h5::exists(zone, target))
+                const bool none = target == "Null";  // SIDS: no solution at this step
+                if (!none && !h5::exists(zone, target))
                     throw ReadError(detail::format_compat(
                         "CGNS: ZoneIterativeData_t/FlowSolutionPointers names '{}' for step {}, "
                         "which zone '{}' has no child with",
                         target, step, zname));
-                targets.push_back(target);
+                if (!none)
+                    targets.push_back(target);
             } else {
                 for (const std::string& child : h5::group_links(zone)) {
                     if (cgns_is_reserved_name(child))
@@ -196718,7 +197394,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 } else if (location == "CellCenter") {
                     for (auto& [name, arr] :
                          cgns_read_solution(sol, child, zone_total_cells, &solution_units)) {
-                        auto [it, inserted] = cell_array_origin.emplace(name, child);
+                        auto [it, inserted] =
+                            cell_array_origin.emplace(name + '\n' + location, child);
                         if (!inserted && it->second != child)
                             log::warn(
                                 "CGNS: cell array '{}' is written by both FlowSolution '{}' and "
@@ -196764,11 +197441,12 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                         zone_dim = std::max(zone_dim, detail::cgns_block_dimension(
                                                           std::string(mesh.Cells(b).Type())));
                     std::vector<std::int64_t> ids, cells;
-                    if (cgns_point_set(sol, ids)) {
+                    if (cgns_point_set(sol, index.LastNumber(false), ids)) {
                         for (const std::int64_t e : ids)
-                            cells.push_back(cgns_zone_cell(zone_sections, e));
+                            cells.push_back(cgns_zone_cell(index.mSections, e));
                     } else {
                         cells = cgns_cells_of_dim(mesh, blocks_before, zone_block_cells,
+                                                  index.mSections,
                                                   location == "FaceCenter" ? zone_dim - 1 : 1);
                     }
                     // The faces of polyhedra are in the NGON_n pool, not cells of the mesh.
@@ -196783,7 +197461,8 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                     std::set<std::size_t> touched;
                     for (auto& [name, arr] :
                          cgns_read_solution(sol, child, cells.size(), &solution_units)) {
-                        auto [it, inserted] = cell_array_origin.emplace(name, child);
+                        auto [it, inserted] =
+                            cell_array_origin.emplace(name + '\n' + location, child);
                         if (!inserted && it->second != child)
                             log::warn(
                                 "CGNS: cell array '{}' is written by both FlowSolution '{}' and "
@@ -196809,8 +197488,9 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         }
         if (!structured) {
             std::set<std::size_t> touched;
-            cgns_read_bc_data(zone, zone_sections, zone_block_cells, n_zone_points,
-                              zone_fields_here, touched);
+            cgns_read_subregion_data(zone, index, zone_block_cells, zone_fields_here,
+                                     solution_units, touched);
+            cgns_read_bc_data(zone, index, zone_block_cells, zone_fields_here, touched);
             const std::size_t blocks_before = mesh.NumCellBlocks() - zone_block_cells.size();
             for (const std::size_t b : touched)
                 facet_blocks.insert(blocks_before + b);
@@ -196818,11 +197498,12 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
         zone_fields.push_back(std::move(zone_fields_here));
 
         {
-            const std::array<std::int64_t, 3>* dims_ptr = structured ? &structured_dims : nullptr;
-            cgns_read_regions(zone, all_regions, zone_sections, n_zone_points, cells_before,
-                              point_offset);
-            cgns_read_bcs(zone, mesh, all_regions, zone_sections, n_zone_points, cells_before,
-                          point_offset, dims_ptr, families);
+            std::string holder;
+            if (any_nface && (cgns_find_child_by_label(zone, "ZoneBC_t", holder) ||
+                              cgns_find_child_by_label(zone, "ZoneSubRegion_t", holder)))
+                index.mPoolFaces = cgns_pool_faces(poly, index.mSections);
+            cgns_read_regions(zone, all_regions, index);
+            cgns_read_bcs(zone, mesh, all_regions, index, families);
             // A zone in a family is a cell region over the zone's cells (roadmap 8.5).
             const std::string zone_family = cgns_node_family(zone, families);
             if (!zone_family.empty()) {
@@ -196836,7 +197517,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
                 std::copy(ids.begin(), ids.end(), entries.As<std::int64_t>());
                 all_regions.emplace_back(zone_family, RegionKind::Cell, std::move(entries));
             }
-            cgns_read_interfaces(zone, mesh, all_regions, n_zone_points, point_offset, dims_ptr);
+            cgns_read_interfaces(zone, mesh, all_regions, index);
             cgns_read_field_data(zone, mesh);
         }
         point_offset += static_cast<std::int64_t>(n_zone_points);
@@ -196896,7 +197577,7 @@ Mesh cgns_read_impl(const std::string& rPath, const ReadOptions& rOptions,
     return mesh;
 }
 
-MeshMetadata cgns_read_metadata_impl(const std::string& rPath, const ReadOptions& /*rOptions*/) {
+MeshMetadata cgns_read_metadata_impl(const std::string& rPath, const ReadOptions& rOptions) {
     h5::SilenceErrors silence;
     h5::Hid f = h5::open_file_read(rPath);
 
@@ -196904,16 +197585,7 @@ MeshMetadata cgns_read_metadata_impl(const std::string& rPath, const ReadOptions
         throw ReadError(
             detail::format_compat("CGNS: '{}' has no CGNSBase_t node (legacy layout)", rPath));
 
-    std::string base_name;
-    for (const std::string& name : h5::group_links(f)) {
-        if (cgns_is_reserved_name(name))
-            continue;
-        h5::Hid g = h5::open_group(f, name);
-        if (h5::has_attr(g, "label") && h5::read_attr_string(g, "label") == "CGNSBase_t") {
-            base_name = name;
-            break;
-        }
-    }
+    const std::string base_name = cgns_select_base(f, rOptions, std::string(), false);
     h5::Hid base = h5::open_group(f, base_name);
 
     MeshMetadata meta;
@@ -197016,55 +197688,45 @@ MeshMetadata cgns_read_metadata_impl(const std::string& rPath, const ReadOptions
 
 }  // namespace
 
+bool cgns_has_cgnslib() {
+#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
+    return true;
+#else
+    return false;
+#endif
+}
+
+namespace {
+
+/// What @p rRead makes of the HDF5 file at @p rPath, or of an ADF file's HDF5 copy.
+template <class Read>
+auto cgns_read_container(const std::string& rPath, const Read& rRead) {
+    detail::LibraryLock lock;
+    if (!detail::cgns_is_adf(rPath))
+        return rRead(rPath);
+    const detail::CgnsHdf5Copy copy(rPath);
+    return rRead(copy.Path());
+}
+
+}  // namespace
+
 Mesh read_cgns(const std::string& rPath) {
     return read_cgns(rPath, ReadOptions{});
 }
 
 Mesh read_cgns(const std::string& rPath, const ReadOptions& rOptions) {
-    detail::LibraryLock lock;
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    // The raw reader first, so a file reads the same with and without cgnslib:
-    // it alone maps BC_t, Family_t, FieldData, interfaces and facet data. The
-    // MLL is for what it cannot open, above all the ADF container. When neither
-    // reads the file, the raw reader's error is the one reported.
-    try {
-        return cgns_read_impl(rPath, rOptions, std::string());
-    } catch (const ReadError&) {
-        try {
-            return read_cgns_mll(rPath, rOptions);
-        } catch (const ReadError&) {
-            // the outer error says more
-        }
-        throw;
-    }
-#else
-    return cgns_read_impl(rPath, rOptions, std::string());
-#endif
+    return read_cgns_base(rPath, std::string(), rOptions);
 }
 
 Mesh read_cgns_base(const std::string& rPath, const std::string& rBase,
                     const ReadOptions& rOptions) {
-    detail::LibraryLock lock;
-    return cgns_read_impl(rPath, rOptions, rBase);
+    return cgns_read_container(
+        rPath, [&](const std::string& rFile) { return cgns_read_impl(rFile, rOptions, rBase); });
 }
 
 MeshMetadata read_cgns_metadata(const std::string& rPath, const ReadOptions& rOptions) {
-    detail::LibraryLock lock;
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    // As read_cgns: the raw reader first.
-    try {
-        return cgns_read_metadata_impl(rPath, rOptions);
-    } catch (const ReadError&) {
-        try {
-            return read_cgns_mll_metadata(rPath, rOptions);
-        } catch (const ReadError&) {
-            // the outer error says more
-        }
-        throw;
-    }
-#else
-    return cgns_read_metadata_impl(rPath, rOptions);
-#endif
+    return cgns_read_container(
+        rPath, [&](const std::string& rFile) { return cgns_read_metadata_impl(rFile, rOptions); });
 }
 
 namespace {
@@ -197229,1066 +197891,6 @@ void CgnsSeriesWriter::Finalize() {
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5
 // ===== end src/cpp/src/formats/cgns.cpp =====
-// ===== begin src/cpp/src/formats/cgns_mll.cpp =====
-
-#ifdef MESHIOPLUSPLUS_HAS_HDF5
-
-// System includes
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstring>
-#include <map>
-#include <set>
-#include <string>
-#include <unordered_map>
-#include <vector>
-
-// Project includes
-
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-#include <cgnslib.h>
-
-#endif
-
-namespace meshioplusplus {
-
-bool cgns_has_cgnslib() {
-#ifdef MESHIOPLUSPLUS_HAS_CGNSLIB
-    return true;
-#else
-    return false;
-#endif
-}
-
-#ifndef MESHIOPLUSPLUS_HAS_CGNSLIB
-
-Mesh read_cgns_mll(const std::string& rPath) {
-    return read_cgns_mll(rPath, ReadOptions{});
-}
-
-Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& /*rOptions*/) {
-    detail::LibraryLock lock;
-    // Always present and throwing by name -- the partition_kahip_parts
-    // contract. A link error would break the Python-fallback contract, and a
-    // silent downgrade to the raw-HDF5 reader would answer a question the
-    // caller did not ask (that reader cannot open an ADF file at all).
-    throw ReadError(detail::format_compat(
-        "meshio++: cannot read '{}' through cgnslib: this build has no cgnslib support "
-        "(rebuild with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON and CGNS_ROOT pointing at an install)",
-        rPath));
-}
-
-MeshMetadata read_cgns_mll_metadata(const std::string& rPath, const ReadOptions& /*rOptions*/) {
-    detail::LibraryLock lock;
-    throw ReadError(detail::format_compat(
-        "meshio++: cannot read '{}' through cgnslib: this build has no cgnslib support "
-        "(rebuild with -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON and CGNS_ROOT pointing at an install)",
-        rPath));
-}
-
-#else
-
-namespace {
-
-/// Raise with cgnslib's own error text, which is the only useful diagnostic it
-/// gives -- the return code alone says nothing about what was wrong.
-[[noreturn]] void cgns_mll_fail(const std::string& rWhat, const std::string& rPath) {
-    throw ReadError(detail::format_compat("meshio++: CGNS (cgnslib): {} while reading '{}': {}",
-                                          rWhat, rPath, cg_get_error()));
-}
-
-/// RAII for the library's integer file handle: every early return below would
-/// otherwise leak it, and cgnslib keeps global state per open file.
-class CgnsFile {
-public:
-    CgnsFile(const std::string& rPath) : mPath(rPath) {
-        if (cg_open(rPath.c_str(), CG_MODE_READ, &mFn) != CG_OK)
-            cgns_mll_fail("cg_open failed", rPath);
-    }
-    ~CgnsFile() {
-        if (mFn >= 0)
-            cg_close(mFn);
-    }
-    CgnsFile(const CgnsFile&) = delete;
-    CgnsFile& operator=(const CgnsFile&) = delete;
-    int Fn() const { return mFn; }
-
-private:
-    std::string mPath;
-    int mFn = -1;
-};
-
-/// meshio++ name for a fixed-size CGNS ElementType_t, or empty when the type is
-/// one this reader deliberately does not claim (see the header).
-std::string cgns_mll_meshio_name(CGNS_ENUMT(ElementType_t) type) {
-    switch (type) {
-        case CGNS_ENUMV(NODE):
-            return "vertex";
-        case CGNS_ENUMV(BAR_2):
-            return "line";
-        case CGNS_ENUMV(BAR_3):
-            return "line3";
-        case CGNS_ENUMV(TRI_3):
-            return "triangle";
-        case CGNS_ENUMV(TRI_6):
-            return "triangle6";
-        case CGNS_ENUMV(QUAD_4):
-            return "quad";
-        case CGNS_ENUMV(QUAD_8):
-            return "quad8";
-        case CGNS_ENUMV(QUAD_9):
-            return "quad9";
-        case CGNS_ENUMV(TETRA_4):
-            return "tetra";
-        case CGNS_ENUMV(TETRA_10):
-            return "tetra10";
-        case CGNS_ENUMV(PYRA_5):
-            return "pyramid";
-        case CGNS_ENUMV(PYRA_13):
-            return "pyramid13";
-        case CGNS_ENUMV(PYRA_14):
-            return "pyramid14";
-        case CGNS_ENUMV(PENTA_6):
-            return "wedge";
-        case CGNS_ENUMV(PENTA_15):
-            return "wedge15";
-        case CGNS_ENUMV(PENTA_18):
-            return "wedge18";
-        case CGNS_ENUMV(HEXA_8):
-            return "hexahedron";
-        case CGNS_ENUMV(HEXA_20):
-            return "hexahedron20";
-        case CGNS_ENUMV(HEXA_27):
-            return "hexahedron27";
-        default:
-            return std::string();
-    }
-}
-
-/// One section's raw description, gathered before anything is decoded.
-struct MllSection {
-    int mIndex = 0;
-    std::string mName;
-    CGNS_ENUMT(ElementType_t) mType = CGNS_ENUMV(ElementTypeNull);
-    cgsize_t mStart = 0;
-    cgsize_t mEnd = 0;
-};
-
-/// Read one fixed-size section into a rectangular block.
-void cgns_mll_read_fixed(int fn, int B, int Z, const MllSection& rSec, const std::string& rMeshio,
-                         std::int64_t PointOffset, const std::string& rPath, Mesh& rMesh) {
-    const int npc = [&] {
-        int n = 0;
-        cg_npe(rSec.mType, &n);
-        return n;
-    }();
-    if (npc <= 0)
-        cgns_mll_fail("cg_npe returned no node count for section '" + rSec.mName + "'", rPath);
-
-    const std::size_t ncells = static_cast<std::size_t>(rSec.mEnd - rSec.mStart + 1);
-    std::vector<cgsize_t> raw(ncells * static_cast<std::size_t>(npc));
-    if (cg_elements_read(fn, B, Z, rSec.mIndex, raw.data(), nullptr) != CG_OK)
-        cgns_mll_fail("cg_elements_read failed for section '" + rSec.mName + "'", rPath);
-
-    NDArray conn = NDArray::Uninit(DType::Int64, {ncells, static_cast<std::size_t>(npc)});
-    std::int64_t* dst = conn.As<std::int64_t>();
-    // The SIDS order of the types whose ordering differs lives in the
-    // node-ordering registry (detail/node_order.cpp); CGNS node ids are 1-based.
-    const detail::NodeOrder* order = detail::node_order("cgns", rMeshio);
-    const std::vector<int>* perm = order && order->mToMeshio.size() == static_cast<std::size_t>(npc)
-                                       ? &order->mToMeshio
-                                       : nullptr;
-    for (std::size_t c = 0; c < ncells; ++c) {
-        const cgsize_t* src = raw.data() + c * static_cast<std::size_t>(npc);
-        for (int k = 0; k < npc; ++k)
-            dst[c * static_cast<std::size_t>(npc) + k] =
-                static_cast<std::int64_t>(src[perm ? (*perm)[k] : k]) - 1 + PointOffset;
-    }
-    rMesh.AddCellBlock(rMeshio, std::move(conn));
-}
-
-/// A face list decoded from an NGON_n section: CSR over 0-based node ids.
-struct MllFaces {
-    std::vector<std::int64_t> mNodes;
-    std::vector<std::int64_t> mOffsets;  // numFaces + 1
-    cgsize_t mFirstId = 0;               // the section's ElementRange start
-    std::size_t Count() const { return mOffsets.empty() ? 0 : mOffsets.size() - 1; }
-};
-
-/// The poly offsets cg_poly_elements_read filled, checked before they index
-/// `elems`: starting at 0, never decreasing, ending at the section's data size,
-/// each entry at least `MinPerEntry` long. A 4.x-declared file whose section
-/// lost its ElementStartOffset comes back as all zeros, which this refuses
-/// rather than reading an empty section (roadmap 7.1.4, the first cgnslib run).
-void cgns_mll_check_offsets(const std::vector<cgsize_t>& rOffsets, cgsize_t DataSize,
-                            std::size_t MinPerEntry, const std::string& rSection,
-                            const std::string& rPath) {
-    bool ok = !rOffsets.empty() && rOffsets.front() == 0 && rOffsets.back() == DataSize;
-    for (std::size_t i = 0; ok && i + 1 < rOffsets.size(); ++i)
-        ok = rOffsets[i + 1] - rOffsets[i] >= static_cast<cgsize_t>(MinPerEntry);
-    if (!ok)
-        cgns_mll_fail("section '" + rSection +
-                          "' has no valid ElementStartOffset for its connectivity (a CGNS "
-                          "4.x file written in the 3.x layout?)",
-                      rPath);
-}
-
-MllFaces cgns_mll_read_ngon(int fn, int B, int Z, const MllSection& rSec, std::int64_t PointOffset,
-                            const std::string& rPath) {
-    const std::size_t nfaces = static_cast<std::size_t>(rSec.mEnd - rSec.mStart + 1);
-    cgsize_t data_size = 0;
-    if (cg_ElementDataSize(fn, B, Z, rSec.mIndex, &data_size) != CG_OK)
-        cgns_mll_fail("cg_ElementDataSize failed for NGON_n section '" + rSec.mName + "'", rPath);
-
-    std::vector<cgsize_t> elems(static_cast<std::size_t>(data_size));
-    std::vector<cgsize_t> offsets(nfaces + 1, 0);
-    // cg_poly_elements_read is what makes this worth doing at all: it presents
-    // both the CGNS 3.x layout (each face prefixed by its node count) and the
-    // 4.0 one (a separate ElementStartOffset array) through this one shape.
-    if (cg_poly_elements_read(fn, B, Z, rSec.mIndex, elems.data(), offsets.data(), nullptr) !=
-        CG_OK)
-        cgns_mll_fail("cg_poly_elements_read failed for NGON_n section '" + rSec.mName + "'",
-                      rPath);
-    cgns_mll_check_offsets(offsets, data_size, 3, rSec.mName, rPath);
-
-    MllFaces out;
-    out.mFirstId = rSec.mStart;
-    out.mOffsets.reserve(nfaces + 1);
-    out.mNodes.reserve(static_cast<std::size_t>(data_size));
-    out.mOffsets.push_back(0);
-    for (std::size_t f = 0; f < nfaces; ++f) {
-        for (cgsize_t i = offsets[f]; i < offsets[f + 1]; ++i)
-            out.mNodes.push_back(static_cast<std::int64_t>(elems[static_cast<std::size_t>(i)]) - 1 +
-                                 PointOffset);
-        out.mOffsets.push_back(static_cast<std::int64_t>(out.mNodes.size()));
-    }
-    return out;
-}
-
-/// Rejoin `<base>_0.._k-1` siblings into one k-component array, mirroring
-/// cgns.cpp's cgns_read_solution. Names with no such contiguous run stay scalar.
-void cgns_mll_group_components(const std::vector<std::string>& rNames,
-                               std::vector<std::string>& rBases,
-                               std::vector<std::vector<std::size_t> >& rGroups) {
-    std::vector<char> taken(rNames.size(), 0);
-    for (std::size_t i = 0; i < rNames.size(); ++i) {
-        if (taken[i])
-            continue;
-        const std::string& n = rNames[i];
-        const std::size_t us = n.rfind('_');
-        bool grouped = false;
-        if (us != std::string::npos && us + 1 < n.size() &&
-            n.find_first_not_of("0123456789", us + 1) == std::string::npos &&
-            n.substr(us + 1) == "0") {
-            const std::string base = n.substr(0, us);
-            std::vector<std::size_t> run{i};
-            for (std::size_t k = 1;; ++k) {
-                const std::string want = base + "_" + std::to_string(k);
-                std::size_t found = rNames.size();
-                for (std::size_t j = 0; j < rNames.size(); ++j)
-                    if (!taken[j] && j != i && rNames[j] == want)
-                        found = j;
-                if (found == rNames.size())
-                    break;
-                run.push_back(found);
-            }
-            if (run.size() > 1) {
-                for (std::size_t j : run)
-                    taken[j] = 1;
-                rBases.push_back(base);
-                rGroups.push_back(std::move(run));
-                grouped = true;
-            }
-        }
-        if (!grouped) {
-            taken[i] = 1;
-            rBases.push_back(n);
-            rGroups.push_back({i});
-        }
-    }
-}
-
-/// The Base's transient step data: `BaseIterativeData_t/TimeValues` and
-/// `ZoneIterativeData_t/FlowSolutionPointers` (one FlowSolution_t name per
-/// step), both empty when the file carries neither.
-struct CgnsMllIterativeData {
-    std::vector<double> mTimeValues;
-    std::vector<std::string> mFlowSolutionPointers;
-};
-
-/// The metres per unit of the `DimensionalUnits_t` under whatever node
-/// `cg_goto` last selected; -1 when it has none or its length is not named.
-double cgns_mll_length_unit() {
-    CGNS_ENUMT(MassUnits_t) mass;
-    CGNS_ENUMT(LengthUnits_t) length;
-    CGNS_ENUMT(TimeUnits_t) time;
-    CGNS_ENUMT(TemperatureUnits_t) temperature;
-    CGNS_ENUMT(AngleUnits_t) angle;
-    if (cg_units_read(&mass, &length, &time, &temperature, &angle) != CG_OK)
-        return -1.0;
-    switch (length) {
-        case CGNS_ENUMV(Meter):
-            return 1.0;
-        case CGNS_ENUMV(Centimeter):
-            return 0.01;
-        case CGNS_ENUMV(Millimeter):
-            return 0.001;
-        case CGNS_ENUMV(Foot):
-            return 0.3048;
-        case CGNS_ENUMV(Inch):
-            return 0.0254;
-        default:
-            return -1.0;
-    }
-}
-
-/// The SIDS unit (detail/cgns_units.hpp) of the `DataArray_t` `cg_goto` last
-/// selected, when its DimensionalExponents state one (roadmap 9.10.1).
-bool cgns_mll_array_unit(FieldUnit& rOut) {
-    int nexp = 0;
-    CGNS_ENUMT(DataType_t) dt = CGNS_ENUMV(DataTypeNull);
-    if (cg_exponents_info(&dt) != CG_OK || cg_nexponents(&nexp) != CG_OK || nexp < 5)
-        return false;
-    std::array<double, 8> all{};
-    if (dt == CGNS_ENUMV(RealSingle)) {
-        std::array<float, 8> f{};
-        if (cg_exponents_read(f.data()) != CG_OK)
-            return false;
-        for (int i = 0; i < nexp && i < 8; ++i)
-            all[static_cast<std::size_t>(i)] = f[static_cast<std::size_t>(i)];
-    } else if (cg_exponents_read(all.data()) != CG_OK) {
-        return false;
-    }
-    const std::array<double, 5> exps{all[0], all[1], all[2], all[3], all[4]};
-    const std::array<double, 3> extra{nexp >= 8 ? all[5] : 0.0, nexp >= 8 ? all[6] : 0.0,
-                                      nexp >= 8 ? all[7] : 0.0};
-    double conv[2] = {1.0, 0.0};
-    if (cg_conversion_info(&dt) == CG_OK) {
-        if (dt == CGNS_ENUMV(RealSingle)) {
-            float f[2] = {1.0f, 0.0f};
-            if (cg_conversion_read(f) == CG_OK) {
-                conv[0] = f[0];
-                conv[1] = f[1];
-            }
-        } else {
-            cg_conversion_read(conv);
-        }
-    }
-    if (conv[1] != 0.0)
-        return false;
-    std::array<std::string, 5> names;
-    CGNS_ENUMT(MassUnits_t) mass;
-    CGNS_ENUMT(LengthUnits_t) length;
-    CGNS_ENUMT(TimeUnits_t) time;
-    CGNS_ENUMT(TemperatureUnits_t) temperature;
-    CGNS_ENUMT(AngleUnits_t) angle;
-    if (cg_units_read(&mass, &length, &time, &temperature, &angle) == CG_OK) {
-        const auto name = [](const char* pText) {
-            const std::string s = pText ? pText : "";
-            return s == "Null" || s == "UserDefined" ? std::string() : s;
-        };
-        names = {name(cg_MassUnitsName(mass)), name(cg_LengthUnitsName(length)),
-                 name(cg_TimeUnitsName(time)), name(cg_TemperatureUnitsName(temperature)),
-                 name(cg_AngleUnitsName(angle))};
-    }
-    return detail::cgns_unit_from_sids(exps, extra, conv[0], names, rOut);
-}
-
-/// Read one named `DataArray_t` under whatever node `cg_goto` last selected,
-/// as `RealDouble` -- used for `TimeValues`, whose file dtype is always real.
-bool cgns_mll_read_double_array(const std::string& rWantedName, std::vector<double>& rOut) {
-    int narrays = 0;
-    if (cg_narrays(&narrays) != CG_OK)
-        return false;
-    for (int A = 1; A <= narrays; ++A) {
-        char name[33] = {0};
-        CGNS_ENUMT(DataType_t) dt = CGNS_ENUMV(DataTypeNull);
-        int ndim = 0;
-        cgsize_t dims[12] = {0};
-        if (cg_array_info(A, name, &dt, &ndim, dims) != CG_OK)
-            continue;
-        if (rWantedName != name)
-            continue;
-        cgsize_t total = 1;
-        for (int d = 0; d < ndim; ++d)
-            total *= dims[d];
-        rOut.assign(static_cast<std::size_t>(total), 0.0);
-        return cg_array_read_as(A, CGNS_ENUMV(RealDouble), rOut.data()) == CG_OK;
-    }
-    return false;
-}
-
-CgnsMllIterativeData cgns_mll_read_iterative_data(int fn, int B, int Z) {
-    CgnsMllIterativeData out;
-
-    char bitername[33] = {0};
-    int nsteps = 0;
-    if (cg_biter_read(fn, B, bitername, &nsteps) == CG_OK && nsteps > 0 &&
-        cg_goto(fn, B, "BaseIterativeData_t", 1, "end") == CG_OK) {
-        cgns_mll_read_double_array("TimeValues", out.mTimeValues);
-    }
-
-    char zitername[33] = {0};
-    if (cg_ziter_read(fn, B, Z, zitername) == CG_OK &&
-        cg_goto(fn, B, "Zone_t", Z, "ZoneIterativeData_t", 1, "end") == CG_OK) {
-        int narrays = 0;
-        if (cg_narrays(&narrays) == CG_OK) {
-            for (int A = 1; A <= narrays; ++A) {
-                char name[33] = {0};
-                CGNS_ENUMT(DataType_t) dt = CGNS_ENUMV(DataTypeNull);
-                int ndim = 0;
-                cgsize_t dims[12] = {0};
-                if (cg_array_info(A, name, &dt, &ndim, dims) != CG_OK)
-                    continue;
-                if (std::string(name) != "FlowSolutionPointers")
-                    continue;
-                // ADF/Fortran dims {32, N} -- 32-char names, N steps; the MLL
-                // fills the buffer in that same order (name-width fastest),
-                // so N fixed-width, space-padded strings back to back.
-                constexpr std::size_t kWidth = 32;
-                cgsize_t total = 1;
-                for (int d = 0; d < ndim; ++d)
-                    total *= dims[d];
-                std::vector<char> buf(static_cast<std::size_t>(total), ' ');
-                if (cg_array_read_as(A, CGNS_ENUMV(Character), buf.data()) != CG_OK)
-                    continue;
-                const std::size_t count = buf.size() / kWidth;
-                out.mFlowSolutionPointers.reserve(count);
-                for (std::size_t i = 0; i < count; ++i) {
-                    std::string s(buf.data() + i * kWidth, kWidth);
-                    while (!s.empty() && (s.back() == ' ' || s.back() == '\0'))
-                        s.pop_back();
-                    out.mFlowSolutionPointers.push_back(std::move(s));
-                }
-            }
-        }
-    }
-
-    return out;
-}
-
-/// Read FlowSolution_t node(s) into point_data / cell_data. With `pTarget`
-/// non-null, only the ONE solution named by it is read (the transient-step
-/// case); otherwise every FlowSolution_t is read (today's behaviour),
-/// warning when two of them write the same array name instead of silently
-/// letting the later one win.
-void cgns_mll_read_solutions(int fn, int B, int Z, std::size_t NumPoints, Mesh& rMesh,
-                             const detail::CgnsRegroupedCells& rRegrouped, const std::string& rPath,
-                             const std::string* pTarget) {
-    int nsols = 0;
-    if (cg_nsols(fn, B, Z, &nsols) != CG_OK || nsols < 1)
-        return;
-
-    // cell_data is per-BLOCK in meshio++ but per-ZONE in CGNS, so a zone-wide
-    // array is split back across the blocks of the zone's own dimension in
-    // ElementRange order -- the same rule cgns.cpp applies.
-    std::vector<std::size_t> block_cells;
-    for (const auto cb : rMesh.CellRange())
-        block_cells.push_back(cb.NumCells());
-    std::size_t total_cells = 0;
-    const std::vector<std::int64_t> cell_rows = rRegrouped.Rows(rMesh, 0, block_cells, total_cells);
-
-    std::unordered_map<std::string, std::string> point_array_origin, cell_array_origin;
-    bool found_target = pTarget == nullptr;
-    for (int S = 1; S <= nsols; ++S) {
-        char sol_name[33] = {0};
-        CGNS_ENUMT(GridLocation_t) loc = CGNS_ENUMV(GridLocationNull);
-        if (cg_sol_info(fn, B, Z, S, sol_name, &loc) != CG_OK)
-            cgns_mll_fail("cg_sol_info failed", rPath);
-        if (pTarget != nullptr) {
-            if (*pTarget != sol_name)
-                continue;
-            found_target = true;
-        }
-        if (loc != CGNS_ENUMV(Vertex) && loc != CGNS_ENUMV(CellCenter)) {
-            log::warn(
-                "CGNS (cgnslib): FlowSolution '{}' has GridLocation {} (only Vertex and "
-                "CellCenter are mapped); skipping it",
-                sol_name, static_cast<int>(loc));
-            continue;
-        }
-        const bool vertex = loc == CGNS_ENUMV(Vertex);
-        const std::size_t rows = vertex ? NumPoints : total_cells;
-        if (rows == 0)
-            continue;
-
-        int nfields = 0;
-        if (cg_nfields(fn, B, Z, S, &nfields) != CG_OK)
-            cgns_mll_fail("cg_nfields failed", rPath);
-        std::vector<std::string> names;
-        for (int F = 1; F <= nfields; ++F) {
-            CGNS_ENUMT(DataType_t) dt = CGNS_ENUMV(DataTypeNull);
-            char fname[33] = {0};
-            if (cg_field_info(fn, B, Z, S, F, &dt, fname) != CG_OK)
-                cgns_mll_fail("cg_field_info failed", rPath);
-            names.emplace_back(fname);
-        }
-
-        std::vector<std::string> bases;
-        std::vector<std::vector<std::size_t> > groups;
-        cgns_mll_group_components(names, bases, groups);
-
-        const cgsize_t rmin = 1;
-        const cgsize_t rmax = static_cast<cgsize_t>(rows);
-        for (std::size_t g = 0; g < groups.size(); ++g) {
-            const std::size_t ncomp = groups[g].size();
-            std::vector<double> buf(rows);
-            NDArray arr = ncomp == 1 ? NDArray::Uninit(DType::Float64, {rows})
-                                     : NDArray::Uninit(DType::Float64, {rows, ncomp});
-            double* dst = arr.As<double>();
-            for (std::size_t k = 0; k < ncomp; ++k) {
-                if (cg_field_read(fn, B, Z, S, names[groups[g][k]].c_str(), CGNS_ENUMV(RealDouble),
-                                  &rmin, &rmax, buf.data()) != CG_OK)
-                    cgns_mll_fail("cg_field_read failed for '" + names[groups[g][k]] + "'", rPath);
-                for (std::size_t r = 0; r < rows; ++r)
-                    dst[r * ncomp + k] = buf[r];
-            }
-            // The first component's SIDS unit, as the raw reader takes it.
-            FieldUnit unit;
-            const int field_index = static_cast<int>(groups[g][0]) + 1;
-            const bool has_unit = cg_goto(fn, B, "Zone_t", Z, "FlowSolution_t", S, "DataArray_t",
-                                          field_index, "end") == CG_OK &&
-                                  cgns_mll_array_unit(unit);
-            if (vertex) {
-                auto [it, inserted] = point_array_origin.emplace(bases[g], sol_name);
-                if (!inserted && it->second != sol_name)
-                    log::warn(
-                        "CGNS (cgnslib): point array '{}' is written by both FlowSolution '{}' "
-                        "and '{}'; the later one wins.",
-                        bases[g], it->second, sol_name);
-                it->second = sol_name;
-                rMesh.AddPointData(bases[g], std::move(arr));
-                FieldUnit existing;
-                if (has_unit && !get_field_unit(rMesh, bases[g], existing))
-                    set_field_unit(rMesh, bases[g], unit);
-            } else {
-                auto [it, inserted] = cell_array_origin.emplace(bases[g], sol_name);
-                if (!inserted && it->second != sol_name)
-                    log::warn(
-                        "CGNS (cgnslib): cell array '{}' is written by both FlowSolution '{}' "
-                        "and '{}'; the later one wins.",
-                        bases[g], it->second, sol_name);
-                it->second = sol_name;
-                std::vector<NDArray> blocks;
-                std::size_t at = 0;
-                if (!cell_rows.empty()) {
-                    std::set<std::size_t> touched;
-                    detail::cgns_scatter_cells(arr, cell_rows, block_cells, blocks, touched);
-                }
-                for (std::size_t n : cell_rows.empty() ? block_cells : std::vector<std::size_t>{}) {
-                    NDArray b = ncomp == 1 ? NDArray::Uninit(DType::Float64, {n})
-                                           : NDArray::Uninit(DType::Float64, {n, ncomp});
-                    std::memcpy(b.Data(), arr.As<double>() + at * ncomp,
-                                n * ncomp * sizeof(double));
-                    blocks.push_back(std::move(b));
-                    at += n;
-                }
-                rMesh.AddCellData(bases[g], std::move(blocks));
-                FieldUnit existing;
-                if (has_unit && !get_field_unit(rMesh, bases[g], existing))
-                    set_field_unit(rMesh, bases[g], unit);
-            }
-        }
-        if (pTarget != nullptr)
-            break;
-    }
-    if (pTarget != nullptr && !found_target)
-        cgns_mll_fail("ZoneIterativeData_t/FlowSolutionPointers names '" + *pTarget +
-                          "', which no FlowSolution_t in this zone has",
-                      rPath);
-}
-
-/// The solutions of several zones as `point_data` / `cell_data` of `rMesh`: each array stacked
-/// over the zones in block order, a zone without it filled with NaN -- the raw-HDF5 reader's
-/// rule (`cgns_add_zone_fields`). `rZones` are per-zone scratch meshes holding that zone's
-/// blocks and solution arrays; `rZonePoints` their point counts.
-void cgns_mll_add_zone_fields(Mesh& rMesh, const std::vector<Mesh>& rZones,
-                              const std::vector<std::size_t>& rZonePoints) {
-    std::vector<std::string> point_names, cell_names;
-    for (const Mesh& z : rZones) {
-        for (const auto& n : z.PointDataNames())
-            if (std::find(point_names.begin(), point_names.end(), n) == point_names.end())
-                point_names.push_back(n);
-        for (const auto& n : z.CellDataNames())
-            if (std::find(cell_names.begin(), cell_names.end(), n) == cell_names.end())
-                cell_names.push_back(n);
-    }
-    // A zone's SIDS unit of an array, the first zone that states one.
-    for (const Mesh& z : rZones)
-        for (const auto& n : z.FieldDataNames()) {
-            const std::string prefix = kFieldUnitPrefix;
-            if (n.starts_with(prefix) && !rMesh.HasFieldData(n))
-                rMesh.AddFieldData(n, z.FieldData(n));
-        }
-    auto nan_like = [](const NDArray& rTmpl, std::size_t Rows) {
-        std::vector<std::size_t> shape = rTmpl.Shape();
-        shape[0] = Rows;
-        NDArray out = NDArray::Uninit(DType::Float64, shape);
-        std::fill(out.As<double>(), out.As<double>() + out.Size(), std::nan(""));
-        return out;
-    };
-    for (const std::string& name : point_names) {
-        const NDArray* tmpl = nullptr;
-        for (const Mesh& z : rZones)
-            if (z.HasPointData(name)) {
-                tmpl = &z.PointData(name);
-                break;
-            }
-        std::size_t total = 0;
-        for (std::size_t n : rZonePoints)
-            total += n;
-        const std::size_t cols = tmpl->Shape().size() > 1 ? tmpl->Shape()[1] : 1;
-        std::vector<std::size_t> shape = tmpl->Shape();
-        shape[0] = total;
-        NDArray out = NDArray::Uninit(DType::Float64, shape);
-        double* dst = out.As<double>();
-        for (std::size_t zi = 0; zi < rZones.size(); ++zi) {
-            const std::size_t n = rZonePoints[zi] * cols;
-            if (rZones[zi].HasPointData(name))
-                std::memcpy(dst, rZones[zi].PointData(name).As<double>(), n * sizeof(double));
-            else
-                std::fill(dst, dst + n, std::nan(""));
-            dst += n;
-        }
-        rMesh.AddPointData(name, std::move(out));
-    }
-    for (const std::string& name : cell_names) {
-        const NDArray* tmpl = nullptr;
-        for (const Mesh& z : rZones)
-            if (z.HasCellData(name) && z.NumCellBlocks() > 0) {
-                tmpl = &z.CellData(name, 0);
-                break;
-            }
-        std::vector<NDArray> blocks;
-        for (const Mesh& z : rZones) {
-            for (std::size_t b = 0; b < z.NumCellBlocks(); ++b) {
-                if (z.HasCellData(name)) {
-                    const NDArray& src = z.CellData(name, b);
-                    NDArray copy = NDArray::Uninit(DType::Float64, src.Shape());
-                    std::memcpy(copy.Data(), src.Data(), src.Size() * sizeof(double));
-                    blocks.push_back(std::move(copy));
-                } else {
-                    blocks.push_back(nan_like(*tmpl, z.Cells(b).NumCells()));
-                }
-            }
-        }
-        rMesh.AddCellData(name, std::move(blocks));
-    }
-}
-
-/// Read zone `Z`'s element sections into blocks appended to `rMesh`, node ids
-/// shifted by `PointOffset` (the points of the zones read before it), in
-/// ascending ElementRange order -- the raw-HDF5 reader's rule per zone.
-void cgns_mll_read_zone_cells(int fn, int B, int Z, std::int64_t PointOffset,
-                              const std::string& rPath, Mesh& rMesh,
-                              detail::CgnsRegroupedCells& rRegrouped) {
-    // The cells read so far, for the sections split by node count.
-    const std::size_t blocks_before = rMesh.NumCellBlocks();
-    const auto zone_cells = [&] {
-        std::size_t n = 0;
-        for (std::size_t b = blocks_before; b < rMesh.NumCellBlocks(); ++b)
-            n += rMesh.Cells(b).NumCells();
-        return n;
-    };
-    // --- sections ----------------------------------------------------------
-    int nsections = 0;
-    if (cg_nsections(fn, B, Z, &nsections) != CG_OK)
-        cgns_mll_fail("cg_nsections failed", rPath);
-
-    std::vector<MllSection> secs;
-    for (int S = 1; S <= nsections; ++S) {
-        MllSection sec;
-        sec.mIndex = S;
-        char name[33] = {0};
-        int nbndry = 0, parent_flag = 0;
-        if (cg_section_read(fn, B, Z, S, name, &sec.mType, &sec.mStart, &sec.mEnd, &nbndry,
-                            &parent_flag) != CG_OK)
-            cgns_mll_fail("cg_section_read failed", rPath);
-        sec.mName = name;
-        secs.push_back(std::move(sec));
-    }
-    // Ascending ElementRange, which reproduces a writer's own block order.
-    std::sort(secs.begin(), secs.end(),
-              [](const MllSection& a, const MllSection& b) { return a.mStart < b.mStart; });
-
-    // NGON_n/NFACE_n are read together: NFACE_n's cells reference face ids that
-    // only NGON_n can resolve, so the faces are gathered before any block is emitted.
-    std::map<int, MllFaces> ngons;  // by section index
-    bool any_nface = false;
-    for (const MllSection& sec : secs) {
-        if (sec.mType == CGNS_ENUMV(NGON_n))
-            ngons.emplace(sec.mIndex, cgns_mll_read_ngon(fn, B, Z, sec, PointOffset, rPath));
-        any_nface = any_nface || sec.mType == CGNS_ENUMV(NFACE_n);
-    }
-    if (any_nface && ngons.empty())
-        throw ReadError(detail::format_compat(
-            "meshio++: CGNS (cgnslib): '{}' has an NFACE_n section but no NGON_n to resolve "
-            "its face ids against",
-            rPath));
-    // One flat face table across every NGON_n section, indexed by the CGNS
-    // element id the NFACE_n entries carry.
-    std::map<cgsize_t, std::pair<const MllFaces*, std::size_t> > by_id;
-    if (any_nface)
-        for (const auto& [index, faces] : ngons)
-            for (std::size_t f = 0; f < faces.Count(); ++f)
-                by_id.emplace(faces.mFirstId + static_cast<cgsize_t>(f), std::make_pair(&faces, f));
-
-    for (const MllSection& sec : secs) {
-        if (sec.mType == CGNS_ENUMV(NGON_n)) {
-            if (any_nface)
-                continue;
-            // Faces with no cells referencing them: a face mesh, not a volume one.
-            // Grouped by corner count into `polygon<n>` blocks, as the raw-HDF5
-            // reader groups them, so both engines read a face mesh alike.
-            const MllFaces& faces = ngons.at(sec.mIndex);
-            std::map<std::size_t, std::vector<std::size_t> > by_n;
-            for (std::size_t i = 0; i < faces.Count(); ++i)
-                by_n[static_cast<std::size_t>(faces.mOffsets[i + 1] - faces.mOffsets[i])].push_back(
-                    i);
-            const std::size_t section_start = zone_cells();
-            for (const auto& [n, members] : by_n) {
-                if (by_n.size() > 1)
-                    rRegrouped.Add(section_start, faces.Count(), zone_cells(), members);
-                std::vector<std::int64_t> flat;
-                std::vector<std::int64_t> offsets(1, 0);
-                flat.reserve(members.size() * n);
-                for (const std::size_t i : members) {
-                    flat.insert(
-                        flat.end(),
-                        faces.mNodes.begin() + static_cast<std::ptrdiff_t>(faces.mOffsets[i]),
-                        faces.mNodes.begin() + static_cast<std::ptrdiff_t>(faces.mOffsets[i + 1]));
-                    offsets.push_back(static_cast<std::int64_t>(flat.size()));
-                }
-                rMesh.AddPolygonBlock("polygon" + std::to_string(n), std::move(flat),
-                                      std::move(offsets));
-            }
-            continue;
-        }
-        if (sec.mType == CGNS_ENUMV(NFACE_n)) {
-            const std::size_t ncells = static_cast<std::size_t>(sec.mEnd - sec.mStart + 1);
-            cgsize_t data_size = 0;
-            if (cg_ElementDataSize(fn, B, Z, sec.mIndex, &data_size) != CG_OK)
-                cgns_mll_fail("cg_ElementDataSize failed for NFACE_n '" + sec.mName + "'", rPath);
-            std::vector<cgsize_t> elems(static_cast<std::size_t>(data_size));
-            std::vector<cgsize_t> offsets(ncells + 1, 0);
-            if (cg_poly_elements_read(fn, B, Z, sec.mIndex, elems.data(), offsets.data(),
-                                      nullptr) != CG_OK)
-                cgns_mll_fail("cg_poly_elements_read failed for NFACE_n '" + sec.mName + "'",
-                              rPath);
-            cgns_mll_check_offsets(offsets, data_size, 1, sec.mName, rPath);
-
-            // Stage every cell's faces as one CSR triple (rings reversed in
-            // place for a negative id), then group by unique node count into
-            // polyhedron<N>, the convention the OpenFOAM and EnSight readers
-            // already use.
-            std::vector<std::int64_t> flat, rows{0}, cell_faces{0};
-            rows.reserve(static_cast<std::size_t>(data_size) + 1);
-            cell_faces.reserve(ncells + 1);
-            for (std::size_t c = 0; c < ncells; ++c) {
-                for (cgsize_t i = offsets[c]; i < offsets[c + 1]; ++i) {
-                    const cgsize_t signed_id = elems[static_cast<std::size_t>(i)];
-                    const cgsize_t id = signed_id < 0 ? -signed_id : signed_id;
-                    auto it = by_id.find(id);
-                    if (it == by_id.end())
-                        throw ReadError(detail::format_compat(
-                            "meshio++: CGNS (cgnslib): NFACE_n section '{}' references face id "
-                            "{}, which no NGON_n section defines",
-                            sec.mName, static_cast<long long>(id)));
-                    const MllFaces& faces = *it->second.first;
-                    const std::size_t f = it->second.second;
-                    const auto first = flat.size();
-                    flat.insert(flat.end(), faces.mNodes.begin() + faces.mOffsets[f],
-                                faces.mNodes.begin() + faces.mOffsets[f + 1]);
-                    // A negative id means "this face, traversed the other way"
-                    // -- CGNS's way of orienting a shared face outward from
-                    // each of the two cells that use it.
-                    if (signed_id < 0)
-                        std::reverse(flat.begin() + static_cast<std::ptrdiff_t>(first), flat.end());
-                    rows.push_back(static_cast<std::int64_t>(flat.size()));
-                }
-                cell_faces.push_back(static_cast<std::int64_t>(rows.size() - 1));
-            }
-            const std::size_t section_start = zone_cells();
-            for (auto& g : detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows),
-                                                                 std::move(cell_faces))) {
-                if (g.mCells.size() != ncells)
-                    rRegrouped.Add(section_start, ncells, zone_cells(), g.mCells);
-                rMesh.AddPolyhedronBlock("polyhedron" + std::to_string(g.mNodeCount),
-                                         std::move(g.mFlat), std::move(g.mRowOffsets),
-                                         std::move(g.mFaceOffsets));
-            }
-            continue;
-        }
-        if (sec.mType == CGNS_ENUMV(MIXED))
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): element section '{}' has ElementType MIXED (20); "
-                "MIXED sections are not supported.",
-                sec.mName));
-        const std::string meshio = cgns_mll_meshio_name(sec.mType);
-        if (meshio.empty())
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): element section '{}' has ElementType {}, whose node "
-                "ordering meshio++ has not verified (the cubic/quartic Lagrange family); "
-                "refusing to guess.",
-                sec.mName, static_cast<int>(sec.mType)));
-        cgns_mll_read_fixed(fn, B, Z, sec, meshio, PointOffset, rPath, rMesh);
-    }
-}
-
-/// Zone `Z`'s GridCoordinates as a Float64 `(npoints, dim)` array, `dim` the
-/// zone's own coordinate count clamped to [2, 3].
-NDArray cgns_mll_read_coords(int fn, int B, int Z, std::size_t NumPoints,
-                             const std::string& rPath) {
-    int ncoords = 0;
-    if (cg_ncoords(fn, B, Z, &ncoords) != CG_OK)
-        cgns_mll_fail("cg_ncoords failed", rPath);
-    const std::size_t dim = static_cast<std::size_t>(std::max(2, std::min(3, ncoords)));
-    NDArray points = NDArray::Uninit(DType::Float64, {NumPoints, dim});
-    double* dst = points.As<double>();
-    std::vector<double> buf(NumPoints);
-    const cgsize_t rmin = 1;
-    const cgsize_t rmax = static_cast<cgsize_t>(NumPoints);
-    static const char* kNames[3] = {"CoordinateX", "CoordinateY", "CoordinateZ"};
-    for (std::size_t d = 0; d < dim; ++d) {
-        if (cg_coord_read(fn, B, Z, kNames[d], CGNS_ENUMV(RealDouble), &rmin, &rmax, buf.data()) !=
-            CG_OK)
-            cgns_mll_fail(std::string("cg_coord_read failed for ") + kNames[d], rPath);
-        for (std::size_t i = 0; i < NumPoints; ++i)
-            dst[i * dim + d] = buf[i];
-    }
-    return points;
-}
-
-/// The zone indices of base `B`, Unstructured or not, ordered by zone name: the
-/// order the raw-HDF5 reader walks them in (HDF5's name index), so a file reads
-/// to the same block order with and without cgnslib.
-std::vector<std::pair<std::string, int> > cgns_mll_zones_by_name(int fn, int B,
-                                                                 const std::string& rPath) {
-    int nzones = 0;
-    if (cg_nzones(fn, B, &nzones) != CG_OK || nzones < 1)
-        cgns_mll_fail("no Zone_t found", rPath);
-    std::vector<std::pair<std::string, int> > zones;
-    for (int Z = 1; Z <= nzones; ++Z) {
-        char zone_name[33] = {0};
-        cgsize_t zsize[9] = {0};
-        if (cg_zone_read(fn, B, Z, zone_name, zsize) != CG_OK)
-            cgns_mll_fail("cg_zone_read failed", rPath);
-        zones.emplace_back(zone_name, Z);
-    }
-    std::sort(zones.begin(), zones.end());
-    return zones;
-}
-
-/// Whether the base has boundary conditions or families, which this reader does not map.
-bool cgns_mll_has_regions(int fn, int B, const std::vector<std::pair<std::string, int> >& rZones) {
-    int count = 0;
-    if (cg_nfamilies(fn, B, &count) == CG_OK && count > 0)
-        return true;
-    return std::any_of(rZones.begin(), rZones.end(), [&](const auto& rZone) {
-        int nbocos = 0;
-        return cg_nbocos(fn, B, rZone.second, &nbocos) == CG_OK && nbocos > 0;
-    });
-}
-
-}  // namespace
-
-Mesh read_cgns_mll(const std::string& rPath) {
-    return read_cgns_mll(rPath, ReadOptions{});
-}
-
-Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions) {
-    detail::LibraryLock lock;
-    CgnsFile file(rPath);
-    const int fn = file.Fn();
-
-    int nbases = 0;
-    if (cg_nbases(fn, &nbases) != CG_OK || nbases < 1)
-        cgns_mll_fail("no CGNSBase_t found", rPath);
-    if (nbases > 1)
-        log::warn("CGNS (cgnslib): '{}' has {} bases; reading the first only", rPath, nbases);
-    const int B = 1;
-
-    char base_name[33] = {0};
-    int cell_dim = 0, phys_dim = 0;
-    if (cg_base_read(fn, B, base_name, &cell_dim, &phys_dim) != CG_OK)
-        cgns_mll_fail("cg_base_read failed", rPath);
-
-    // Every zone, concatenated as the raw-HDF5 reader does (roadmap 2.3.1.1):
-    // points stacked zone after zone, each zone's node ids shifted by the
-    // points before it, blocks zone-major and ElementRange-ordered within.
-    const std::vector<std::pair<std::string, int> > zones = cgns_mll_zones_by_name(fn, B, rPath);
-    const std::size_t nzones = zones.size();
-    if (cgns_mll_has_regions(fn, B, zones))
-        log::warn(
-            "CGNS (cgnslib): the boundary conditions and families of '{}' are not read "
-            "(rewrite it as HDF5, e.g. with cgnsconvert -h, to have them as regions)",
-            rPath);
-
-    Mesh mesh;
-    std::vector<NDArray> point_chunks;
-    std::vector<Mesh> zone_meshes;
-    std::vector<std::size_t> zone_point_counts;
-    std::int64_t point_offset = 0;
-    std::size_t npoints = 0;
-    detail::CgnsRegroupedCells regrouped;  // the only zone's
-    for (const auto& [zone_name, Z] : zones) {
-        CGNS_ENUMT(ZoneType_t) ztype = CGNS_ENUMV(ZoneTypeNull);
-        if (cg_zone_type(fn, B, Z, &ztype) != CG_OK)
-            cgns_mll_fail("cg_zone_type failed", rPath);
-        if (ztype != CGNS_ENUMV(Unstructured))
-            throw ReadError(detail::format_compat(
-                "meshio++: CGNS (cgnslib): '{}' zone '{}' is Structured; meshio++ reads "
-                "unstructured zones only",
-                rPath, zone_name));
-
-        char name[33] = {0};
-        cgsize_t zsize[9] = {0};
-        if (cg_zone_read(fn, B, Z, name, zsize) != CG_OK)
-            cgns_mll_fail("cg_zone_read failed", rPath);
-        const std::size_t zone_points = static_cast<std::size_t>(zsize[0]);
-
-        point_chunks.push_back(cgns_mll_read_coords(fn, B, Z, zone_points, rPath));
-        regrouped = {};
-        cgns_mll_read_zone_cells(fn, B, Z, point_offset, rPath, mesh, regrouped);
-
-        // Across zones every zone's FlowSolution_t is read into a scratch mesh of just
-        // that zone and the arrays are stacked afterwards (NaN where a zone lacks one).
-        if (nzones > 1) {
-            Mesh scratch;
-            regrouped = {};
-            cgns_mll_read_zone_cells(fn, B, Z, 0, rPath, scratch, regrouped);
-            cgns_mll_read_solutions(fn, B, Z, zone_points, scratch, regrouped, rPath, nullptr);
-            zone_meshes.push_back(std::move(scratch));
-            zone_point_counts.push_back(zone_points);
-        }
-        point_offset += static_cast<std::int64_t>(zone_points);
-        npoints += zone_points;
-    }
-
-    // Zones may differ in coordinate count; the widest wins and the others pad
-    // with zeros.
-    if (point_chunks.size() == 1) {
-        mesh.AssignPoints(std::move(point_chunks.front()));
-    } else {
-        mesh.AssignPoints(detail::stack_padded_rows(point_chunks, 2));
-    }
-
-    // --- FlowSolution_t ----------------------------------------------------
-    //
-    // CGNS has no component concept, so a k-component meshio++ array is stored
-    // as k siblings suffixed `_0.._k-1` and rejoined here from a CONTIGUOUS
-    // run starting at 0 -- exactly the convention cgns.cpp writes and
-    // documents. Anything else (a lone `foo_7`, a gap) stays a scalar under its
-    // literal name; guessing would invent components.
-    //
-    // With BaseIterativeData_t/ZoneIterativeData_t present, only the ONE
-    // FlowSolution_t the resolved step's FlowSolutionPointers names is read;
-    // without it, every FlowSolution_t is read, as before.
-    if (nzones == 1) {
-        const int Z = zones.front().second;
-        const CgnsMllIterativeData iter = cgns_mll_read_iterative_data(fn, B, Z);
-        if (!iter.mFlowSolutionPointers.empty()) {
-            const std::size_t step = rOptions.ResolveTimeStep(iter.mFlowSolutionPointers.size());
-            const std::string target = iter.mFlowSolutionPointers[step];
-            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, regrouped, rPath, &target);
-        } else {
-            cgns_mll_read_solutions(fn, B, Z, npoints, mesh, regrouped, rPath, nullptr);
-        }
-    }
-
-    if (nzones > 1)
-        cgns_mll_add_zone_fields(mesh, zone_meshes, zone_point_counts);
-
-    // DimensionalUnits_t: a zone's overrides the base's, and with several
-    // zones the last one that names a unit wins, as in the raw reader.
-    double length_unit = -1.0;
-    if (cg_goto(fn, B, "end") == CG_OK)
-        length_unit = cgns_mll_length_unit();
-    for (const auto& zone : zones) {
-        if (cg_goto(fn, B, "Zone_t", zone.second, "end") != CG_OK)
-            continue;
-        const double zone_unit = cgns_mll_length_unit();
-        if (zone_unit > 0.0)
-            length_unit = zone_unit;
-    }
-    if (length_unit > 0.0)
-        detail::set_mesh_length_unit(mesh, length_unit);
-
-    return mesh;
-}
-
-MeshMetadata read_cgns_mll_metadata(const std::string& rPath, const ReadOptions& /*rOptions*/) {
-    detail::LibraryLock lock;
-    CgnsFile file(rPath);
-    const int fn = file.Fn();
-
-    int nbases = 0;
-    if (cg_nbases(fn, &nbases) != CG_OK || nbases < 1)
-        cgns_mll_fail("no CGNSBase_t found", rPath);
-    const int B = 1;
-
-    // Every zone, summed as the raw-HDF5 metadata reader sums them.
-    const std::vector<std::pair<std::string, int> > zones = cgns_mll_zones_by_name(fn, B, rPath);
-
-    MeshMetadata meta;
-    meta.mFormat = "cgns";
-    for (const auto& zone : zones) {
-        const int Z = zone.second;
-        char zone_name[33] = {0};
-        cgsize_t zsize[9] = {0};
-        if (cg_zone_read(fn, B, Z, zone_name, zsize) != CG_OK)
-            cgns_mll_fail("cg_zone_read failed", rPath);
-        meta.mNumPoints += static_cast<std::size_t>(zsize[0]);
-
-        int nsections = 0;
-        if (cg_nsections(fn, B, Z, &nsections) == CG_OK) {
-            for (int S = 1; S <= nsections; ++S) {
-                char name[33] = {0};
-                CGNS_ENUMT(ElementType_t) type = CGNS_ENUMV(ElementTypeNull);
-                cgsize_t start = 0, end = 0;
-                int nbndry = 0, parent_flag = 0;
-                if (cg_section_read(fn, B, Z, S, name, &type, &start, &end, &nbndry,
-                                    &parent_flag) != CG_OK)
-                    continue;
-                if (end < start)
-                    continue;
-                CellBlockInfo block;
-                block.mNumCells = static_cast<std::size_t>(end - start + 1);
-                if (type == CGNS_ENUMV(NGON_n)) {
-                    block.mType = "polygon";
-                    block.mRagged = true;
-                } else if (type == CGNS_ENUMV(NFACE_n)) {
-                    block.mType = "polyhedron";
-                    block.mRagged = true;
-                } else if (type == CGNS_ENUMV(MIXED)) {
-                    continue;  // structurally unsupported; the full reader names it
-                } else {
-                    const std::string meshio = cgns_mll_meshio_name(type);
-                    if (meshio.empty())
-                        continue;
-                    block.mType = meshio;
-                    int npc = 0;
-                    cg_npe(type, &npc);
-                    block.mNodesPerCell = npc > 0 ? static_cast<std::size_t>(npc) : 0;
-                }
-                meta.mCellBlocks.push_back(std::move(block));
-            }
-        }
-    }
-
-    const CgnsMllIterativeData iter = cgns_mll_read_iterative_data(fn, B, zones.front().second);
-    meta.mTimeValues = iter.mTimeValues;
-
-    return meta;
-}
-
-#endif  // MESHIOPLUSPLUS_HAS_CGNSLIB
-
-}  // namespace meshioplusplus
-
-#endif  // MESHIOPLUSPLUS_HAS_HDF5
-// ===== end src/cpp/src/formats/cgns_mll.cpp =====
 // ===== begin src/cpp/src/formats/code_aster.cpp =====
 #include <algorithm>
 #include <cstddef>
@@ -272695,64 +272297,188 @@ P3dShape p3d_pick_grid(const P3dStream& rS, const Plot3dReadOptions& rO, const s
     return shapes.front();
 }
 
-/// The `.q` solution: per block four reference values then `dim + 2` variables.
-void p3d_add_solution(Mesh& rMesh, const P3dShape& rGrid, const std::string& rPath) {
-    const P3dStream s = p3d_load(rPath);
-    const std::size_t nvar = static_cast<std::size_t>(rGrid.mDim) + 2;
-    std::vector<bool> bigs = {s.mBig};
-    if (!s.mAscii && !s.mFortran)
-        bigs = {rGrid.mBig, !rGrid.mBig};
-    for (const bool big : bigs) {
-        const auto header = p3d_header(s, rGrid.mMulti, rGrid.mDim, big, 0);
-        if (!header || header->first.size() != rGrid.mDims.size())
-            continue;
-        bool same = true;
-        for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
-            for (int c = 0; c < 3; ++c)
-                same = same && header->first[b][static_cast<std::size_t>(c)] ==
-                                   rGrid.mDims[b][static_cast<std::size_t>(c)];
-        if (!same)
-            continue;
-        for (const int w : s.mAscii ? std::vector<int>{8} : std::vector<int>{4, 8}) {
-            std::size_t total = header->second;
-            for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
-                total += (4 + rGrid.Points(b) * nvar) * s.RealUnit(w);
-            if (total != s.Size())
-                continue;
-            std::size_t np_all = 0;
-            for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
-                np_all += rGrid.Points(b);
-            NDArray rho(DType::Float64, {np_all});
-            NDArray mom(DType::Float64, {np_all, 3});
-            NDArray energy(DType::Float64, {np_all});
-            NDArray ref(DType::Float64, {rGrid.mDims.size(), 4});
-            std::size_t at = header->second, first = 0;
-            for (std::size_t b = 0; b < rGrid.mDims.size(); ++b) {
-                for (std::size_t r = 0; r < 4; ++r, at += s.RealUnit(w))
-                    ref.As<double>()[b * 4 + r] = s.RealAt(at, w, big);
-                const std::size_t np = rGrid.Points(b);
-                for (std::size_t v = 0; v < nvar; ++v)
-                    for (std::size_t p = 0; p < np; ++p, at += s.RealUnit(w)) {
-                        const double x = s.RealAt(at, w, big);
-                        if (v == 0)
-                            rho.As<double>()[first + p] = x;
-                        else if (v == nvar - 1)
-                            energy.As<double>()[first + p] = x;
-                        else
-                            mom.As<double>()[(first + p) * 3 + (v - 1)] = x;
-                    }
-                first += np;
-            }
-            rMesh.AddPointData("density", std::move(rho));
-            rMesh.AddPointData("momentum", std::move(mom));
-            rMesh.AddPointData("energy", std::move(energy));
-            rMesh.AddFieldData("plot3d:q_reference", std::move(ref));
-            return;
+bool p3d_same_dims(const std::vector<std::array<std::int64_t, 4>>& rRows, const P3dShape& rGrid) {
+    if (rRows.size() != rGrid.mDims.size())
+        return false;
+    for (std::size_t b = 0; b < rRows.size(); ++b)
+        for (std::size_t c = 0; c < 3; ++c)
+            if (rRows[b][c] != rGrid.mDims[b][c])
+                return false;
+    return true;
+}
+
+/// How a `.q` file is laid out: each block has its reference values, then
+/// `mVariables` arrays. OVERFLOW writes `nq` and `nqc` after the dimensions, and
+/// `13 + max(2, nqc)` references with the integer `igam` after the seventh.
+struct P3dSolutionShape {
+    std::size_t mHead = 0;  ///< units before the first block
+    std::size_t mVariables = 0;
+    std::size_t mSpecies = 0;
+    std::size_t mReferences = 4;  ///< reals, `igam` apart
+    bool mOverflow = false;
+    bool mBig = false;
+    int mReal = 0;
+};
+
+/// OVERFLOW's layout, when the records are exactly it.
+std::optional<P3dSolutionShape> p3d_overflow_shape(const P3dStream& rStream,
+                                                   const P3dShape& rGrid) {
+    if (!rStream.mFortran || rGrid.mDim != 3)
+        return std::nullopt;
+    const auto header = p3d_header(rStream, rGrid.mMulti, 3, rStream.mBig, 0);
+    if (!header || !p3d_same_dims(header->first, rGrid))
+        return std::nullopt;
+    const auto nq = rStream.IntAt(header->second, rStream.mBig);
+    const auto nqc = rStream.IntAt(header->second + 4, rStream.mBig);
+    if (!nq || !nqc || *nq < 5 || *nqc < 0 || (*nqc > 0 && *nq < 6 + *nqc) ||
+        static_cast<std::size_t>(*nq) > rStream.Size())
+        return std::nullopt;
+    P3dSolutionShape shape;
+    shape.mHead = header->second + 8;
+    shape.mVariables = static_cast<std::size_t>(*nq);
+    shape.mSpecies = static_cast<std::size_t>(*nqc);
+    shape.mReferences = 13 + std::max<std::size_t>(2, shape.mSpecies);
+    shape.mOverflow = true;
+    shape.mBig = rStream.mBig;
+    for (const int w : {4, 8}) {
+        const std::size_t real = static_cast<std::size_t>(w);
+        std::vector<std::size_t> records;
+        if (rGrid.mMulti)
+            records.push_back(4);
+        records.push_back(rGrid.mDims.size() * 12 + 8);
+        for (std::size_t b = 0; b < rGrid.mDims.size(); ++b) {
+            records.push_back(shape.mReferences * real + 4);
+            records.push_back(rGrid.Points(b) * shape.mVariables * real);
+        }
+        if (records == rStream.mRecords) {
+            shape.mReal = w;
+            return shape;
         }
     }
-    throw ReadError("meshio++: plot3d: '" + rPath +
-                    "' is not a PLOT3D solution for this grid (block count, dimensions or "
-                    "size disagree)");
+    return std::nullopt;
+}
+
+/// The layout of the `.q` file: OVERFLOW's, whose record sizes say so (its bytes can
+/// add up to the other's); or PLOT3D's own, exactly or (a raw file) with only zero
+/// bytes after its values, as NASA's blunt fin has.
+std::optional<P3dSolutionShape> p3d_solution_shape(const P3dStream& rStream,
+                                                   const P3dShape& rGrid) {
+    if (auto overflow = p3d_overflow_shape(rStream, rGrid))
+        return overflow;
+    const bool raw = !rStream.mAscii && !rStream.mFortran;
+    P3dSolutionShape shape;
+    shape.mVariables = static_cast<std::size_t>(rGrid.mDim) + 2;
+    for (const bool padded : raw ? std::vector<bool>{false, true} : std::vector<bool>{false})
+        for (const bool big :
+             raw ? std::vector<bool>{rGrid.mBig, !rGrid.mBig} : std::vector<bool>{rStream.mBig}) {
+            const auto header = p3d_header(rStream, rGrid.mMulti, rGrid.mDim, big, 0);
+            if (!header || !p3d_same_dims(header->first, rGrid))
+                continue;
+            for (const int w : rStream.mAscii ? std::vector<int>{8} : std::vector<int>{4, 8}) {
+                std::size_t total = header->second;
+                for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
+                    total += (4 + rGrid.Points(b) * shape.mVariables) * rStream.RealUnit(w);
+                const bool fits =
+                    padded ? total < rStream.Size() &&
+                                 rStream.mBytes.find_first_not_of('\0', total) == std::string::npos
+                           : total == rStream.Size();
+                if (!fits)
+                    continue;
+                shape.mHead = header->second;
+                shape.mBig = big;
+                shape.mReal = w;
+                return shape;
+            }
+        }
+    return std::nullopt;
+}
+
+/// The `.q` solution: per block its reference values, then the conserved variables
+/// (`dim + 2`) and, in an OVERFLOW file, gamma, species densities and turbulence.
+void p3d_add_solution(Mesh& rMesh, const P3dShape& rGrid, const std::string& rPath) {
+    const P3dStream s = p3d_load(rPath);
+    const auto found = p3d_solution_shape(s, rGrid);
+    if (!found)
+        throw ReadError("meshio++: plot3d: '" + rPath +
+                        "' is not a PLOT3D or OVERFLOW solution for this grid (block count, "
+                        "dimensions or size disagree)");
+    const P3dSolutionShape& shape = *found;
+    const std::size_t nblocks = rGrid.mDims.size();
+    const std::size_t real = s.RealUnit(shape.mReal);
+    const std::size_t dim = static_cast<std::size_t>(rGrid.mDim);
+    const std::size_t conserved = dim + 2;
+    const std::size_t extra = shape.mVariables - conserved;
+    const std::size_t gamma_count = extra > 0 ? 1 : 0;
+    const std::size_t turbulence_count = extra - gamma_count - shape.mSpecies;
+    std::size_t np_all = 0;
+    for (std::size_t b = 0; b < nblocks; ++b)
+        np_all += rGrid.Points(b);
+
+    NDArray rho(DType::Float64, {np_all});
+    NDArray mom(DType::Float64, {np_all, 3});
+    NDArray energy(DType::Float64, {np_all});
+    NDArray gamma(DType::Float64, {gamma_count * np_all});
+    const auto columns = [np_all](std::size_t Count) {
+        return Count == 1 ? std::vector<std::size_t>{np_all}
+                          : std::vector<std::size_t>{np_all, Count};
+    };
+    NDArray species(DType::Float64, columns(shape.mSpecies));
+    NDArray turbulence(DType::Float64, columns(turbulence_count));
+    NDArray ref(DType::Float64, {nblocks, 4});
+    const std::size_t noverflow = shape.mOverflow ? shape.mReferences - 3 : 0;
+    NDArray overflow(DType::Float64, {nblocks, noverflow});
+
+    // Where variable v goes: its array, the components of a row, and its column.
+    struct Target {
+        double* mpData;
+        std::size_t mComponents;
+        std::size_t mColumn;
+    };
+    std::vector<Target> targets;
+    targets.push_back({rho.As<double>(), 1, 0});
+    for (std::size_t c = 0; c < dim; ++c)
+        targets.push_back({mom.As<double>(), 3, c});
+    targets.push_back({energy.As<double>(), 1, 0});
+    for (std::size_t c = 0; c < gamma_count; ++c)
+        targets.push_back({gamma.As<double>(), 1, 0});
+    for (std::size_t c = 0; c < shape.mSpecies; ++c)
+        targets.push_back({species.As<double>(), shape.mSpecies, c});
+    for (std::size_t c = 0; c < turbulence_count; ++c)
+        targets.push_back({turbulence.As<double>(), turbulence_count, c});
+
+    std::size_t at = shape.mHead, first = 0;
+    for (std::size_t b = 0; b < nblocks; ++b) {
+        for (std::size_t r = 0; r < shape.mReferences; ++r, at += real) {
+            double* p_overflow = overflow.As<double>() + b * noverflow;
+            if (shape.mOverflow && r == 7) {
+                p_overflow[3] = static_cast<double>(s.IntAt(at, shape.mBig).value_or(0));
+                at += 4;
+            }
+            const double x = s.RealAt(at, shape.mReal, shape.mBig);
+            if (r < 4)
+                ref.As<double>()[b * 4 + r] = x;
+            else
+                p_overflow[r < 7 ? r - 4 : r - 3] = x;
+        }
+        const std::size_t np = rGrid.Points(b);
+        for (const Target& t : targets)
+            for (std::size_t p = 0; p < np; ++p, at += real)
+                t.mpData[(first + p) * t.mComponents + t.mColumn] =
+                    s.RealAt(at, shape.mReal, shape.mBig);
+        first += np;
+    }
+    rMesh.AddPointData("density", std::move(rho));
+    rMesh.AddPointData("momentum", std::move(mom));
+    rMesh.AddPointData("energy", std::move(energy));
+    rMesh.AddFieldData("plot3d:q_reference", std::move(ref));
+    if (gamma_count > 0)
+        rMesh.AddPointData("gamma", std::move(gamma));
+    if (shape.mSpecies > 0)
+        rMesh.AddPointData("plot3d:species", std::move(species));
+    if (turbulence_count > 0)
+        rMesh.AddPointData("plot3d:turbulence", std::move(turbulence));
+    if (shape.mOverflow)
+        rMesh.AddFieldData("plot3d:overflow_reference", std::move(overflow));
 }
 
 /// The `.f` function file: per block its dimensions and `nvar`, then the values.
@@ -272763,16 +272489,12 @@ void p3d_add_function(Mesh& rMesh, const P3dShape& rGrid, const std::string& rPa
         bigs = {rGrid.mBig, !rGrid.mBig};
     for (const bool big : bigs) {
         const auto header = p3d_header(s, rGrid.mMulti, rGrid.mDim, big, 1);
-        if (!header || header->first.size() != rGrid.mDims.size())
+        if (!header)
             continue;
-        bool same = true;
         const std::int64_t nvar = header->first.front()[3];
-        for (std::size_t b = 0; b < rGrid.mDims.size(); ++b) {
-            for (int c = 0; c < 3; ++c)
-                same = same && header->first[b][static_cast<std::size_t>(c)] ==
-                                   rGrid.mDims[b][static_cast<std::size_t>(c)];
-            same = same && header->first[b][3] == nvar;
-        }
+        bool same = p3d_same_dims(header->first, rGrid);
+        for (const auto& r_row : header->first)
+            same = same && r_row[3] == nvar;
         if (!same)
             continue;
         const std::size_t nv = static_cast<std::size_t>(nvar);
@@ -422517,9 +422239,8 @@ const char* registry_compiled_out(const std::string& rFormat) {
 #endif
     // Deliberately NOT an arm for cgns/cgnslib: the format is fully readable
     // and writable without it (the hand-rolled ADF-over-HDF5 path), so
-    // reporting it "compiled out" would be wrong. The cgnslib-only
-    // capabilities -- ADF containers and the CGNS 3.x NGON_n/NFACE_n layout --
-    // report themselves by name from read_cgns_mll instead.
+    // reporting it "compiled out" would be wrong. What needs cgnslib, the ADF
+    // container, reports itself by name from read_cgns instead.
     return nullptr;
 }
 

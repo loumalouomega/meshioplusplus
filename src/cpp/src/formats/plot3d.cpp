@@ -342,64 +342,188 @@ P3dShape p3d_pick_grid(const P3dStream& rS, const Plot3dReadOptions& rO, const s
     return shapes.front();
 }
 
-/// The `.q` solution: per block four reference values then `dim + 2` variables.
-void p3d_add_solution(Mesh& rMesh, const P3dShape& rGrid, const std::string& rPath) {
-    const P3dStream s = p3d_load(rPath);
-    const std::size_t nvar = static_cast<std::size_t>(rGrid.mDim) + 2;
-    std::vector<bool> bigs = {s.mBig};
-    if (!s.mAscii && !s.mFortran)
-        bigs = {rGrid.mBig, !rGrid.mBig};
-    for (const bool big : bigs) {
-        const auto header = p3d_header(s, rGrid.mMulti, rGrid.mDim, big, 0);
-        if (!header || header->first.size() != rGrid.mDims.size())
-            continue;
-        bool same = true;
-        for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
-            for (int c = 0; c < 3; ++c)
-                same = same && header->first[b][static_cast<std::size_t>(c)] ==
-                                   rGrid.mDims[b][static_cast<std::size_t>(c)];
-        if (!same)
-            continue;
-        for (const int w : s.mAscii ? std::vector<int>{8} : std::vector<int>{4, 8}) {
-            std::size_t total = header->second;
-            for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
-                total += (4 + rGrid.Points(b) * nvar) * s.RealUnit(w);
-            if (total != s.Size())
-                continue;
-            std::size_t np_all = 0;
-            for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
-                np_all += rGrid.Points(b);
-            NDArray rho(DType::Float64, {np_all});
-            NDArray mom(DType::Float64, {np_all, 3});
-            NDArray energy(DType::Float64, {np_all});
-            NDArray ref(DType::Float64, {rGrid.mDims.size(), 4});
-            std::size_t at = header->second, first = 0;
-            for (std::size_t b = 0; b < rGrid.mDims.size(); ++b) {
-                for (std::size_t r = 0; r < 4; ++r, at += s.RealUnit(w))
-                    ref.As<double>()[b * 4 + r] = s.RealAt(at, w, big);
-                const std::size_t np = rGrid.Points(b);
-                for (std::size_t v = 0; v < nvar; ++v)
-                    for (std::size_t p = 0; p < np; ++p, at += s.RealUnit(w)) {
-                        const double x = s.RealAt(at, w, big);
-                        if (v == 0)
-                            rho.As<double>()[first + p] = x;
-                        else if (v == nvar - 1)
-                            energy.As<double>()[first + p] = x;
-                        else
-                            mom.As<double>()[(first + p) * 3 + (v - 1)] = x;
-                    }
-                first += np;
-            }
-            rMesh.AddPointData("density", std::move(rho));
-            rMesh.AddPointData("momentum", std::move(mom));
-            rMesh.AddPointData("energy", std::move(energy));
-            rMesh.AddFieldData("plot3d:q_reference", std::move(ref));
-            return;
+bool p3d_same_dims(const std::vector<std::array<std::int64_t, 4>>& rRows, const P3dShape& rGrid) {
+    if (rRows.size() != rGrid.mDims.size())
+        return false;
+    for (std::size_t b = 0; b < rRows.size(); ++b)
+        for (std::size_t c = 0; c < 3; ++c)
+            if (rRows[b][c] != rGrid.mDims[b][c])
+                return false;
+    return true;
+}
+
+/// How a `.q` file is laid out: each block has its reference values, then
+/// `mVariables` arrays. OVERFLOW writes `nq` and `nqc` after the dimensions, and
+/// `13 + max(2, nqc)` references with the integer `igam` after the seventh.
+struct P3dSolutionShape {
+    std::size_t mHead = 0;  ///< units before the first block
+    std::size_t mVariables = 0;
+    std::size_t mSpecies = 0;
+    std::size_t mReferences = 4;  ///< reals, `igam` apart
+    bool mOverflow = false;
+    bool mBig = false;
+    int mReal = 0;
+};
+
+/// OVERFLOW's layout, when the records are exactly it.
+std::optional<P3dSolutionShape> p3d_overflow_shape(const P3dStream& rStream,
+                                                   const P3dShape& rGrid) {
+    if (!rStream.mFortran || rGrid.mDim != 3)
+        return std::nullopt;
+    const auto header = p3d_header(rStream, rGrid.mMulti, 3, rStream.mBig, 0);
+    if (!header || !p3d_same_dims(header->first, rGrid))
+        return std::nullopt;
+    const auto nq = rStream.IntAt(header->second, rStream.mBig);
+    const auto nqc = rStream.IntAt(header->second + 4, rStream.mBig);
+    if (!nq || !nqc || *nq < 5 || *nqc < 0 || (*nqc > 0 && *nq < 6 + *nqc) ||
+        static_cast<std::size_t>(*nq) > rStream.Size())
+        return std::nullopt;
+    P3dSolutionShape shape;
+    shape.mHead = header->second + 8;
+    shape.mVariables = static_cast<std::size_t>(*nq);
+    shape.mSpecies = static_cast<std::size_t>(*nqc);
+    shape.mReferences = 13 + std::max<std::size_t>(2, shape.mSpecies);
+    shape.mOverflow = true;
+    shape.mBig = rStream.mBig;
+    for (const int w : {4, 8}) {
+        const std::size_t real = static_cast<std::size_t>(w);
+        std::vector<std::size_t> records;
+        if (rGrid.mMulti)
+            records.push_back(4);
+        records.push_back(rGrid.mDims.size() * 12 + 8);
+        for (std::size_t b = 0; b < rGrid.mDims.size(); ++b) {
+            records.push_back(shape.mReferences * real + 4);
+            records.push_back(rGrid.Points(b) * shape.mVariables * real);
+        }
+        if (records == rStream.mRecords) {
+            shape.mReal = w;
+            return shape;
         }
     }
-    throw ReadError("meshio++: plot3d: '" + rPath +
-                    "' is not a PLOT3D solution for this grid (block count, dimensions or "
-                    "size disagree)");
+    return std::nullopt;
+}
+
+/// The layout of the `.q` file: OVERFLOW's, whose record sizes say so (its bytes can
+/// add up to the other's); or PLOT3D's own, exactly or (a raw file) with only zero
+/// bytes after its values, as NASA's blunt fin has.
+std::optional<P3dSolutionShape> p3d_solution_shape(const P3dStream& rStream,
+                                                   const P3dShape& rGrid) {
+    if (auto overflow = p3d_overflow_shape(rStream, rGrid))
+        return overflow;
+    const bool raw = !rStream.mAscii && !rStream.mFortran;
+    P3dSolutionShape shape;
+    shape.mVariables = static_cast<std::size_t>(rGrid.mDim) + 2;
+    for (const bool padded : raw ? std::vector<bool>{false, true} : std::vector<bool>{false})
+        for (const bool big :
+             raw ? std::vector<bool>{rGrid.mBig, !rGrid.mBig} : std::vector<bool>{rStream.mBig}) {
+            const auto header = p3d_header(rStream, rGrid.mMulti, rGrid.mDim, big, 0);
+            if (!header || !p3d_same_dims(header->first, rGrid))
+                continue;
+            for (const int w : rStream.mAscii ? std::vector<int>{8} : std::vector<int>{4, 8}) {
+                std::size_t total = header->second;
+                for (std::size_t b = 0; b < rGrid.mDims.size(); ++b)
+                    total += (4 + rGrid.Points(b) * shape.mVariables) * rStream.RealUnit(w);
+                const bool fits =
+                    padded ? total < rStream.Size() &&
+                                 rStream.mBytes.find_first_not_of('\0', total) == std::string::npos
+                           : total == rStream.Size();
+                if (!fits)
+                    continue;
+                shape.mHead = header->second;
+                shape.mBig = big;
+                shape.mReal = w;
+                return shape;
+            }
+        }
+    return std::nullopt;
+}
+
+/// The `.q` solution: per block its reference values, then the conserved variables
+/// (`dim + 2`) and, in an OVERFLOW file, gamma, species densities and turbulence.
+void p3d_add_solution(Mesh& rMesh, const P3dShape& rGrid, const std::string& rPath) {
+    const P3dStream s = p3d_load(rPath);
+    const auto found = p3d_solution_shape(s, rGrid);
+    if (!found)
+        throw ReadError("meshio++: plot3d: '" + rPath +
+                        "' is not a PLOT3D or OVERFLOW solution for this grid (block count, "
+                        "dimensions or size disagree)");
+    const P3dSolutionShape& shape = *found;
+    const std::size_t nblocks = rGrid.mDims.size();
+    const std::size_t real = s.RealUnit(shape.mReal);
+    const std::size_t dim = static_cast<std::size_t>(rGrid.mDim);
+    const std::size_t conserved = dim + 2;
+    const std::size_t extra = shape.mVariables - conserved;
+    const std::size_t gamma_count = extra > 0 ? 1 : 0;
+    const std::size_t turbulence_count = extra - gamma_count - shape.mSpecies;
+    std::size_t np_all = 0;
+    for (std::size_t b = 0; b < nblocks; ++b)
+        np_all += rGrid.Points(b);
+
+    NDArray rho(DType::Float64, {np_all});
+    NDArray mom(DType::Float64, {np_all, 3});
+    NDArray energy(DType::Float64, {np_all});
+    NDArray gamma(DType::Float64, {gamma_count * np_all});
+    const auto columns = [np_all](std::size_t Count) {
+        return Count == 1 ? std::vector<std::size_t>{np_all}
+                          : std::vector<std::size_t>{np_all, Count};
+    };
+    NDArray species(DType::Float64, columns(shape.mSpecies));
+    NDArray turbulence(DType::Float64, columns(turbulence_count));
+    NDArray ref(DType::Float64, {nblocks, 4});
+    const std::size_t noverflow = shape.mOverflow ? shape.mReferences - 3 : 0;
+    NDArray overflow(DType::Float64, {nblocks, noverflow});
+
+    // Where variable v goes: its array, the components of a row, and its column.
+    struct Target {
+        double* mpData;
+        std::size_t mComponents;
+        std::size_t mColumn;
+    };
+    std::vector<Target> targets;
+    targets.push_back({rho.As<double>(), 1, 0});
+    for (std::size_t c = 0; c < dim; ++c)
+        targets.push_back({mom.As<double>(), 3, c});
+    targets.push_back({energy.As<double>(), 1, 0});
+    for (std::size_t c = 0; c < gamma_count; ++c)
+        targets.push_back({gamma.As<double>(), 1, 0});
+    for (std::size_t c = 0; c < shape.mSpecies; ++c)
+        targets.push_back({species.As<double>(), shape.mSpecies, c});
+    for (std::size_t c = 0; c < turbulence_count; ++c)
+        targets.push_back({turbulence.As<double>(), turbulence_count, c});
+
+    std::size_t at = shape.mHead, first = 0;
+    for (std::size_t b = 0; b < nblocks; ++b) {
+        for (std::size_t r = 0; r < shape.mReferences; ++r, at += real) {
+            double* p_overflow = overflow.As<double>() + b * noverflow;
+            if (shape.mOverflow && r == 7) {
+                p_overflow[3] = static_cast<double>(s.IntAt(at, shape.mBig).value_or(0));
+                at += 4;
+            }
+            const double x = s.RealAt(at, shape.mReal, shape.mBig);
+            if (r < 4)
+                ref.As<double>()[b * 4 + r] = x;
+            else
+                p_overflow[r < 7 ? r - 4 : r - 3] = x;
+        }
+        const std::size_t np = rGrid.Points(b);
+        for (const Target& t : targets)
+            for (std::size_t p = 0; p < np; ++p, at += real)
+                t.mpData[(first + p) * t.mComponents + t.mColumn] =
+                    s.RealAt(at, shape.mReal, shape.mBig);
+        first += np;
+    }
+    rMesh.AddPointData("density", std::move(rho));
+    rMesh.AddPointData("momentum", std::move(mom));
+    rMesh.AddPointData("energy", std::move(energy));
+    rMesh.AddFieldData("plot3d:q_reference", std::move(ref));
+    if (gamma_count > 0)
+        rMesh.AddPointData("gamma", std::move(gamma));
+    if (shape.mSpecies > 0)
+        rMesh.AddPointData("plot3d:species", std::move(species));
+    if (turbulence_count > 0)
+        rMesh.AddPointData("plot3d:turbulence", std::move(turbulence));
+    if (shape.mOverflow)
+        rMesh.AddFieldData("plot3d:overflow_reference", std::move(overflow));
 }
 
 /// The `.f` function file: per block its dimensions and `nvar`, then the values.
@@ -410,16 +534,12 @@ void p3d_add_function(Mesh& rMesh, const P3dShape& rGrid, const std::string& rPa
         bigs = {rGrid.mBig, !rGrid.mBig};
     for (const bool big : bigs) {
         const auto header = p3d_header(s, rGrid.mMulti, rGrid.mDim, big, 1);
-        if (!header || header->first.size() != rGrid.mDims.size())
+        if (!header)
             continue;
-        bool same = true;
         const std::int64_t nvar = header->first.front()[3];
-        for (std::size_t b = 0; b < rGrid.mDims.size(); ++b) {
-            for (int c = 0; c < 3; ++c)
-                same = same && header->first[b][static_cast<std::size_t>(c)] ==
-                                   rGrid.mDims[b][static_cast<std::size_t>(c)];
-            same = same && header->first[b][3] == nvar;
-        }
+        bool same = p3d_same_dims(header->first, rGrid);
+        for (const auto& r_row : header->first)
+            same = same && r_row[3] == nvar;
         if (!same)
             continue;
         const std::size_t nv = static_cast<std::size_t>(nvar);

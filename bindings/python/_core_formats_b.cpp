@@ -20,8 +20,10 @@
 // System includes
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -609,13 +611,15 @@ finalizes.
     });
     m.def("cgns_read",
           guard_read("cgns",
-                     [](const std::string& path, int time_step) {
+                     [](const std::string& path, int time_step, std::optional<std::int64_t> piece) {
                          meshioplusplus::ReadOptions opts;
                          opts.mTimeStep = time_step;
+                         opts.mPieceSet = piece.has_value();
+                         opts.mPiece = piece.value_or(0);
                          return meshioplusplus_py::mesh_to_py(
                              core_nogil([&] { return meshioplusplus::read_cgns(path, opts); }));
                      }),
-          py::arg("path"), py::arg("time_step") = 0);
+          py::arg("path"), py::arg("time_step") = 0, py::arg("piece") = py::none());
     m.def("cgns_read_base",
           guard_read("cgns",
                      [](const std::string& path, const std::string& base, int time_step) {

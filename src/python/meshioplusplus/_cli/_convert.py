@@ -107,7 +107,7 @@ def add_args(parser):
         default=None,
         metavar="N",
         help=(
-            "keep only this piece of a partitioned file (VTKHDF partitions or "
+            "keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or "
             "composite blocks): 0 is the first, negative counts from the end "
             "(-1 = last). By default every piece is merged into one mesh with "
             "one cell region per piece. Out of range is an error naming the "

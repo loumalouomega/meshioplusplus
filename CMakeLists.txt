@@ -442,17 +442,14 @@ endif()
 
 # The official CGNS library (cgnslib / the CGNS Mid-Level Library). OFF by
 # default and bring-your-own, exactly like KaHIP: never vendored, never
-# downloaded. It is an ADDITIVE backend -- the hand-rolled ADF-over-HDF5 CGNS
-# reader and writer are unchanged and remain the default -- that buys what the
-# raw-HDF5 path cannot have: files in the ADF container (a raw-HDF5 reader can
-# never open one) and the CGNS 3.x layout of NGON_n/NFACE_n polyhedral sections
-# (inline face lengths, no ElementStartOffset), which the MLL absorbs. The
-# CGNS 4.x polyhedral layout needs no cgnslib: the raw HDF5 path reads and
-# writes it. Point CGNS_ROOT at an install; cgnslib ships its own CMake config
+# downloaded. meshio++ reads and writes CGNS over HDF5 itself; what the library
+# adds is reading files in the older ADF container, which its low-level layer
+# copies into an HDF5 file for that reader (src/cpp/src/detail/cgns_adf.cpp).
+# Point CGNS_ROOT at an install; cgnslib ships its own CMake config
 # (targets CGNS::cgns_shared / CGNS::cgns_static), so no Find module is needed
 # and the exported package stays relocatable.
 option(MESHIOPLUSPLUS_WITH_CGNSLIB
-       "Use the official CGNS library for CGNS (ADF containers + the 3.x NGON_n/NFACE_n layout)" OFF)
+       "Use the official CGNS library to read CGNS files in the ADF container" OFF)
 if(MESHIOPLUSPLUS_WITH_CGNSLIB)
   find_package(CGNS CONFIG QUIET)
   if(NOT TARGET CGNS::cgns_shared AND NOT TARGET CGNS::cgns_static AND CGNS_ROOT)
@@ -1489,7 +1486,7 @@ elseif(MESHIOPLUSPLUS_WITH_CGNSLIB AND CGNS_LIBRARY AND CGNS_INCLUDE_DIR)
   list(APPEND _mio_core_libs ${CGNS_LIBRARY})
 elseif(MESHIOPLUSPLUS_WITH_CGNSLIB)
   message(STATUS "meshio++: cgnslib requested but not found (set CGNS_ROOT) - "
-                 "ADF containers and NGON_n/NFACE_n sections will raise by name")
+                 "CGNS files in the ADF container will raise by name")
 endif()
 
 if(MESHIOPLUSPLUS_WITH_HDF5 AND HDF5_FOUND)

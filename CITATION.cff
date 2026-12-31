@@ -27,6 +27,16 @@ license: MIT
 # Will Schroeder, Bill Lorensen, redistributed under the BSD-3-Clause licence, whose text
 # sits beside them; one is compressed and one renamed, as that directory's README.md says.
 #
+# Third-party test data: tests/python/meshes/cgns_vtk/ holds five small CGNS files from
+# VTK's test data (https://www.vtk.org, VTKData-9.3.0), Copyright (c) 1993-2015 Ken Martin,
+# Will Schroeder, Bill Lorensen, redistributed under the BSD-3-Clause licence, whose text
+# sits beside them.
+#
+# Third-party test data: tests/python/meshes/plot3d_vtk/ holds two PLOT3D grids and their
+# solutions, cut from NASA's blunt-fin flow, from VTK's test data (https://www.vtk.org,
+# VTKData-9.3.0), Copyright (c) 1993-2015 Ken Martin, Will Schroeder, Bill Lorensen,
+# redistributed under the BSD-3-Clause licence, whose text sits beside them.
+#
 # Third-party test data: tests/python/meshes/fluent_vtk/ holds a case Ansys Fluent wrote
 # and its data file, from VTK's test data (https://www.vtk.org, VTKData-9.3.0), Copyright
 # (c) 1993-2015 Ken Martin, Will Schroeder, Bill Lorensen, redistributed under the

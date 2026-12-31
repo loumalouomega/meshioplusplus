@@ -39,7 +39,10 @@
  * a `uint8`). A `.q` solution (`solution=`) adds the conserved variables as point
  * data (`density`, `momentum` as a vector, `energy`) and its four reference values
  * per block to `field_data["plot3d:q_reference"]` (mach, alpha, Reynolds number,
- * time); a `.f` function file (`function=`) adds `plot3d:f` (`(npoints, nvar)`).
+ * time); OVERFLOW's own `.q` layout is read too, with `gamma`, `plot3d:species` and
+ * `plot3d:turbulence` when it holds them and its other reference values in
+ * `field_data["plot3d:overflow_reference"]`. A `.f` function file (`function=`) adds
+ * `plot3d:f` (`(npoints, nvar)`).
  *
  * The writer emits the Fortran unformatted multi-block double-precision form
  * (little-endian, 4-byte markers), 3-D, with `iblank` when the mesh carries

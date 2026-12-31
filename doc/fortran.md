@@ -221,7 +221,7 @@ call mesh%write_snapshot('part.png', set)    ! .png .txt .ansi .html .cast
 ## v9.1.0 additions
 
 - `m%read(..., lenient=.true.)` — see [`doc/selective_read.md`](selective_read.md).
-- `m%read(path, piece=k)` — keep one piece of a partitioned file (VTKHDF partitions or composite blocks): 0 is the first, negative counts from the end, omitted merges every piece into one mesh with one cell region per piece; out of range fails, never clamps. On a `type(mio_read_opts_t)` set `piece` and `piece_set = 1` (`piece_set` is what selects; a zeroed struct merges). See [`doc/selective_read.md`](selective_read.md#picking-a-piece).
+- `m%read(path, piece=k)` — keep one piece of a partitioned file (VTKHDF partitions or composite blocks, or a [CGNS](/formats/cgns) file's bases, of which the default is the first): 0 is the first, negative counts from the end, omitted merges every piece into one mesh with one cell region per piece; out of range fails, never clamps. On a `type(mio_read_opts_t)` set `piece` and `piece_set = 1` (`piece_set` is what selects; a zeroed struct merges). See [`doc/selective_read.md`](selective_read.md#picking-a-piece).
 - `m%read(path, drop_ghosts=.true.)` — remove the ghost cells (halo) of a partitioned `.pvtu`, `.pvtp` or `.pvd` (every cell with a `vtkGhostType` bit set, and the points only they used); omitted keeps them, and every other reader ignores it. On a `type(mio_read_opts_t)` set `drop_ghosts = 1` (it took the fifth former `reserved` slot; size unchanged). See [`doc/selective_read.md`](selective_read.md#dropping-ghost-cells).
 - XDMF series: `s%flush()`, `s%finalized()`, and `s%create(..., mode='append', auto_flush=...)`.
 

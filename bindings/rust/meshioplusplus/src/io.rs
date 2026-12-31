@@ -53,7 +53,7 @@ impl ReadOptions {
         self
     }
 
-    /// Select a single piece index for partitioned files.
+    /// Select a single piece of a partitioned file, or a base of a CGNS one.
     pub fn piece(mut self, piece: i64) -> Self {
         self.raw.piece = piece;
         self.raw.piece_set = 1;

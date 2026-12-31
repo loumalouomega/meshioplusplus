@@ -70,7 +70,7 @@ TEST(StackThread, ABodyMayUseMegabytesOfStack) {
 TEST(StackThread, TheWorkersOfParallelForMayToo) {
 #if !defined(MESHIOPLUSPLUS_PARALLEL_THREADS) || defined(_WIN32) || defined(__EMSCRIPTEN__)
     GTEST_SKIP() << "needs the THREADS backend's own workers";
-#endif
+#else
     mio::detail::threads_set_concurrency(2);
     std::array<std::size_t, 2> depth{};
     std::atomic<int> arrived{0};
@@ -89,6 +89,7 @@ TEST(StackThread, TheWorkersOfParallelForMayToo) {
     mio::detail::threads_set_concurrency(0);
     EXPECT_EQ(depth[0], kSttFrames);
     EXPECT_EQ(depth[1], kSttFrames);
+#endif
 }
 
 TEST(StackThread, MovesAndJoinsLikeAThread) {

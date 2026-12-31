@@ -104,23 +104,24 @@ MESHIOPLUSPLUS_API void write_cgns(const std::string& rPath, const Mesh& rMesh, 
  * The spec path is selected by the presence of a root child node whose
  * `label` attribute is `"CGNSBase_t"` — the discriminator is structural,
  * never the file extension or a version number, and a file with neither
- * shape is a `ReadError` naming both. Every `Unstructured` zone under the
- * first `CGNSBase_t` is concatenated (a `Structured` zone is rejected rather
- * than silently dropped); `Elements_t` sections are found by `label`, never
- * by name, and ordered ascending by `ElementRange[0]` (which reproduces
- * `write_cgns`'s own block order exactly). The point array's column count
+ * shape is a `ReadError` naming both. Every zone under the first
+ * `CGNSBase_t` is concatenated, a `Structured` one expanded to its lattice;
+ * `Elements_t` sections are found by `label`, never by name, and ordered
+ * ascending by `ElementRange[0]` (which reproduces `write_cgns`'s own block
+ * order exactly), and a `MIXED` one gives a block per cell type. Solutions,
+ * boundary conditions, families and interfaces are mapped as
+ * doc/formats/cgns.md says. The point array's column count
  * follows however many of `CoordinateX/Y/Z` the file actually has (at least
  * 2) rather than always `(n,3)`, so a 2-D-authored file round-trips its
  * point shape.
  *
  * @param rPath filesystem path to read
- * @return the read Mesh (points + one cell block per section, in
- *         `ElementRange`-sorted order; no point_data/cell_data/field_data)
+ * @return the read Mesh
  * @throws ReadError if the file has neither a spec `CGNSBase_t` node nor the
- *         legacy `Base/Zone1/GridElements` layout, a zone is `Structured`, a
- *         section has a `MIXED`/`NGON_n`/`NFACE_n`/unknown/unverified-
- *         ordering `ElementType`, or a section's connectivity size doesn't
- *         match its declared element count
+ *         legacy `Base/Zone1/GridElements` layout, is an ADF container and
+ *         the build has no cgnslib (@ref cgns_has_cgnslib), a section has an
+ *         unknown or unverified-ordering `ElementType`, or a section's
+ *         connectivity size doesn't match its declared element count
  */
 MESHIOPLUSPLUS_API Mesh read_cgns(const std::string& rPath);
 
@@ -148,9 +149,7 @@ MESHIOPLUSPLUS_API Mesh read_cgns(const std::string& rPath, const ReadOptions& r
 /**
  * @brief `read_cgns` of one base of a multi-base file, by name or by position (`"0"` is the first).
  *
- * Reads through the raw HDF5 path (the files a cgnslib-only build can read -- ADF containers --
- * have no such choice here). Reading every base into one mesh stays out: bases may differ in
- * dimension.
+ * Reading every base into one mesh stays out: bases may differ in dimension.
  * @throws ReadError when the file has no such base.
  */
 MESHIOPLUSPLUS_API Mesh read_cgns_base(const std::string& rPath, const std::string& rBase,
@@ -175,71 +174,16 @@ MESHIOPLUSPLUS_API MeshMetadata read_cgns_metadata(const std::string& rPath,
                                                    const ReadOptions& rOptions);
 
 /**
- * @brief Whether this build carries the official CGNS library (cgnslib / the
- *        CGNS Mid-Level Library) backend.
+ * @brief Whether this build carries the official CGNS library (cgnslib), and so reads
+ *        CGNS files in the ADF container.
  *
- * The backend is optional and OFF by default
- * (`-DMESHIOPLUSPLUS_WITH_CGNSLIB=ON`, bring-your-own via `CGNS_ROOT`). It is
- * **additive**: the hand-rolled ADF-over-HDF5 reader and writer above are
- * unchanged and remain the default, so nothing regresses without it.
+ * `.cgns` has two on-disk containers with one node tree, HDF5 and ADF, and much of the
+ * real-world corpus (the CGNS project's own example files included) is ADF. The readers here
+ * speak HDF5; with cgnslib (`-DMESHIOPLUSPLUS_WITH_CGNSLIB=ON`, bring-your-own via
+ * `CGNS_ROOT`) an ADF file is first copied into a temporary HDF5 file, so both containers
+ * read the same. Without it an ADF file is a `ReadError` that says so.
  */
 MESHIOPLUSPLUS_API bool cgns_has_cgnslib();
-
-/**
- * @brief Read a CGNS file through cgnslib, which reaches two things the
- *        raw-HDF5 reader fundamentally cannot.
- *
- * 1. **ADF-container files.** `.cgns` has two on-disk containers, HDF5 and ADF.
- *    @ref read_cgns speaks HDF5 directly and so can never open an ADF file, no
- *    matter how much of the spec it implements; much of the real-world corpus
- *    (including the CGNS project's own example meshes) is ADF.
- * 2. **`NGON_n` / `NFACE_n` polyhedral sections.** `NGON_n` lists faces as node
- *    lists, `NFACE_n` each cell as a list of **signed** face ids (the sign
- *    meaning "traverse this face reversed"). The MLL's
- *    `cg_poly_elements_read` also absorbs the CGNS 3.x-vs-4.0
- *    `ElementStartOffset` split, which is the single most error-prone part of
- *    the encoding and would otherwise have to be re-derived for both layouts.
- *
- * `NGON_n` **without** an `NFACE_n` is a face mesh, not a volume one, and maps
- * to `polygon` blocks; with one, the faces are dereferenced (and reversed where
- * the id is negative) into `polyhedron<N>` blocks grouped by unique node count
- * — the same convention the OpenFOAM and EnSight readers use.
- *
- * @param rPath filesystem path to read
- * @return the read Mesh
- * @throws ReadError when the build has no cgnslib (naming the CMake flag), or
- *         when cgnslib cannot open or parse the file
- */
-MESHIOPLUSPLUS_API Mesh read_cgns_mll(const std::string& rPath);
-
-/**
- * @brief `read_cgns_mll` with read options — resolves one step of a
- *        transient file the same way the `read_cgns` overload does, via
- *        cgnslib's own `cg_biter_read`/`cg_ziter_read`/`cg_array_read` rather
- *        than hand-parsed HDF5 groups.
- *
- * @param rPath filesystem path to read
- * @param rOptions read options; only `mTimeStep` is consulted
- * @return the read Mesh, as the plain overload
- * @throws ReadError as the plain overload, plus a `mTimeStep` out of range
- *         naming the step count
- */
-MESHIOPLUSPLUS_API Mesh read_cgns_mll(const std::string& rPath, const ReadOptions& rOptions);
-
-/**
- * @brief `read_cgns_metadata`'s cgnslib-backed path: `cg_biter_read`/
- *        `cg_ziter_read`/`cg_array_read` for time values, `cg_zone_read` for
- *        point/cell counts, `cg_nsections`/`cg_section_read` for cell-block
- *        shapes -- no coordinate or connectivity array is read.
- *
- * @param rPath filesystem path to read
- * @param rOptions unused (metadata carries no timestep of its own to select)
- * @return the file's shape and time values
- * @throws ReadError when the build has no cgnslib, or cgnslib cannot open or
- *         parse the file
- */
-MESHIOPLUSPLUS_API MeshMetadata read_cgns_mll_metadata(const std::string& rPath,
-                                                       const ReadOptions& rOptions);
 
 /**
  * @brief A time series in one CGNS file: the mesh with the first step, then one `FlowSolution_t`

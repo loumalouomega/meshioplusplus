@@ -214,5 +214,7 @@ tests/python/meshes/amrex/** -filter -diff -merge -text
 tests/python/meshes/exodus_vtk/** -filter -diff -merge -text
 tests/python/meshes/fluent_vtk/** -filter -diff -merge -text
 tests/python/meshes/nek5000/** -filter -diff -merge -text
+tests/python/meshes/cgns_vtk/** -filter -diff -merge -text
+tests/python/meshes/plot3d_vtk/** -filter -diff -merge -text
 tests/python/meshes/pyfr/** -filter -diff -merge -text
 tests/fuzz/regressions/exodus/** -filter -diff -merge -text

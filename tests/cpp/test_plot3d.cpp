@@ -113,3 +113,63 @@ TEST(Plot3d, GarbageAndNonLatticesAreRefused) {
     EXPECT_THROW(meshioplusplus::write_plot3d(g, mt::tri_mesh()), meshioplusplus::WriteError);
     std::remove(g.c_str());
 }
+
+// OVERFLOW ends the dimensions with nq and nqc, and gives each block 13 + max(2, nqc)
+// reference values with an integer after the seventh.
+TEST(Plot3d, AnOverflowSolutionIsRead) {
+    using meshioplusplus::DType;
+    const std::string grid = mt::temp_path("_plot3d_of.x");
+    const std::string solution = mt::temp_path("_plot3d_of.q");
+    meshioplusplus::write_plot3d(grid, plot3d_test_block());
+
+    const auto record = [](const std::string& rPayload) {
+        const auto n = static_cast<std::int32_t>(rPayload.size());
+        std::string marker(4, '\0');
+        std::memcpy(marker.data(), &n, 4);
+        return marker + rPayload + marker;
+    };
+    const auto pack = [](const auto& rValues) {
+        std::string out(rValues.size() * sizeof(rValues[0]), '\0');
+        std::memcpy(out.data(), rValues.data(), out.size());
+        return out;
+    };
+    const std::size_t nq = 9, nqc = 2, npoints = 12;
+    std::vector<double> references(15);
+    for (std::size_t i = 0; i < references.size(); ++i)
+        references[i] = static_cast<double>(i);
+    std::string reference = pack(references);
+    reference.insert(7 * sizeof(double), pack(std::vector<std::int32_t>{42}));
+    std::vector<double> values(nq * npoints);
+    for (std::size_t i = 0; i < values.size(); ++i)
+        values[i] = static_cast<double>(i);
+    plot3d_test_write(solution, record(pack(std::vector<std::int32_t>{1})) +
+                                    record(pack(std::vector<std::int32_t>{3, 2, 2, 9, 2})) +
+                                    record(reference) + record(pack(values)));
+
+    meshioplusplus::Plot3dReadOptions options;
+    options.mSolution = solution;
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_plot3d(grid, options);
+    const auto column = [&](const char* pName, std::size_t Components, std::size_t Column,
+                            std::size_t Variable) {
+        const auto& r_array = mesh.PointData(pName);
+        for (std::size_t p = 0; p < npoints; ++p)
+            EXPECT_EQ(r_array.template As<double>()[p * Components + Column],
+                      static_cast<double>(Variable * npoints + p))
+                << pName;
+    };
+    column("density", 1, 0, 0);
+    for (std::size_t c = 0; c < 3; ++c)
+        column("momentum", 3, c, 1 + c);
+    column("energy", 1, 0, 4);
+    column("gamma", 1, 0, 5);
+    column("plot3d:species", nqc, 0, 6);
+    column("plot3d:species", nqc, 1, 7);
+    column("plot3d:turbulence", 1, 0, 8);
+    const auto& r_more = mesh.FieldData("plot3d:overflow_reference");
+    ASSERT_EQ(r_more.Shape(), (std::vector<std::size_t>{1, 12}));
+    const std::vector<double> expected = {4, 5, 6, 42, 7, 8, 9, 10, 11, 12, 13, 14};
+    for (std::size_t i = 0; i < expected.size(); ++i)
+        EXPECT_EQ(r_more.As<double>()[i], expected[i]);
+    std::remove(grid.c_str());
+    std::remove(solution.c_str());
+}

@@ -115,13 +115,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
 ### 2.3 Depth in formats already read {#format-depth}
 
 
-#### 2.3.1 CGNS **L**
-
-- **State today.** Two core readers: the raw HDF5 path `cgns.cpp` (reads every zone, reads and writes `NGON_n`/`NFACE_n` since v9.21.0) and the cgnslib path `cgns_mll.cpp` (every zone too, in zone-name order, since 2.3.1's first step closed), tried first when `MESHIOPLUSPLUS_WITH_CGNSLIB=ON` (`cgns.cpp` lines 2141–2158), needed only for ADF containers and the CGNS 3.x inline-length NGON layout (refused by name at `cgns.cpp` lines 389–393).
-- **Steps.**
-  - **2.3.1.2 What the structured read left open.** `BC_t` nodes are written back (a region with a `cgns:bc_type:` entry, both engines, `cgnscheck`-clean), Families are read and written as `/` region paths ([CGNS](./formats/cgns.md)), and structured-grid dimensions already travel in `field_data["meshio:structured:<block>"]` (`detail/structured_grid.hpp`).
-- **Done when.** `yf17.cgns` and `bump.cgns`-class examples read with their BC regions in both engines, and `meshioplusplus info` lists them. ([Details →](./roadmap_details/02_format_reach.md#231-cgns))
-
 #### 2.3.3 EnSight Gold **M**
 
 - **State today.** `ensight.cpp` / `ensight/_ensight.py`. Written and read in both engines: several parts (`ensight:part`), transient geometry with `change_coords_only`, structured `block` parts on read (annotating `field_data["meshio:structured:<block>"]` via `detail/structured_grid.hpp`; the writer still emits them unstructured), complex variables, and `measured:` / `per measured node` in ASCII, C binary, and Fortran binary.
@@ -153,12 +146,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
 
 ### 2.4 New formats {#new-formats}
 
-
-#### 2.4.2 PLOT3D: verify **XS**
-
-- **State today.** `src/cpp/src/formats/plot3d.cpp` and `src/python/meshioplusplus/plot3d/_plot3d.py` read and write single- and multi-block ASCII, C-binary, and Fortran-unformatted `.xyz`/`.p3d`/`.p3dfmt`…
-- **Steps.** Fetch a public-domain NASA Langley Turbulence Modeling Resource (TMR) multi-block `.p3dfmt` / `.ufmt` grid (e.g. 2-D NACA 0012 or 3-D ONERA M6 wing), commit a small slice under `tests/python/meshes/plot3d/` with a `CITATION.cff` attribution, and verify block dimensions, endianness auto-detection, and byte-equal unformatted round-trip in both engines.
-- **Done when.** `MESHIOPLUSPLUS_STRICT_CORE=1 pytest tests/python/test_plot3d.py` reads the committed TMR slice in both engines to the published block dimensions, and rewrites it byte-equal through the… ([Details →](./roadmap_details/02_format_reach.md#242-plot3d-verify))
 
 #### 2.4.3 Coastal and ocean meshes **XS**
 
@@ -591,7 +578,7 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
-2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, the upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
+2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, the upstream solver fixture checks (2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
@@ -623,7 +610,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
-| Format depth and new domains | 1.1.2, 2.3.1 to 2.3.11, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; STEP AP242 tessellated round-trip in both engines |
+| Format depth and new domains | 1.1.2, 2.3.3 to 2.3.11, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; STEP AP242 tessellated round-trip in both engines |
 | Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |

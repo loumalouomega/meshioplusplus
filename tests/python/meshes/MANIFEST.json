@@ -1271,6 +1271,69 @@
    "source": "tests/python/meshes/cgns/README.md"
   },
   {
+   "path": "tests/python/meshes/cgns_vtk/BCDirichletStructured.cgns",
+   "bytes": 33058,
+   "sha256": "07c9b7f1440169f9dd9fd575b6c0e0c40792abe90583e49445212a4d0f6223fe",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/BCNeumannUnstructured.cgns",
+   "bytes": 29777,
+   "sha256": "094459c3c3c57b94ed73dbff6b06a2ccbf377188af085fe29073d4a7de2b9745",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/Example_mixed.cgns",
+   "bytes": 94208,
+   "sha256": "17a98cbdab5e2ff68a469503ad179ceed922660c4a0bf4e51d752c2ae6819cd2",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/Example_mixed_hdf5.cgns",
+   "bytes": 171598,
+   "sha256": "2e102394e001fc217108385b941c0ed90b949319ed6f6d09b8c4f9ab104e56fd",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/Example_ngon_pe.cgns",
+   "bytes": 68561,
+   "sha256": "70337e2653ef5a3f0a9b5dbb6f960c3ee0fd7dad95c541096951ce6ffa084fa7",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/bc_struct.cgns",
+   "bytes": 32322,
+   "sha256": "f20e8fa92e7933b4c8b4bff42ad32d81109ad00c88bd84535b622a44ee0aabbe",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
    "path": "tests/python/meshes/code_aster/all_elements.mail",
    "bytes": 7390,
    "sha256": "a58f662c1d9e3787702a6b6fa9a1265e2e20f7855661119025a86f3e39476e07",
@@ -6606,6 +6669,51 @@
    "producer": "Point Cloud Library (PCL) test corpus",
    "licence": "BSD-3-Clause",
    "source": "https://github.com/PointCloudLibrary/pcl"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin-2D.q",
+   "bytes": 12052,
+   "sha256": "2cc8a7dba36ac865594cea02cbc562fa42852ebd3c35ed1a377ef10873780908",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin-2D.xyz",
+   "bytes": 6004,
+   "sha256": "79c429b1280e008b237aaf476b961fbd92779cbfff2062ba5cd3f7b40b8cce26",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin-oflow.q",
+   "bytes": 92492,
+   "sha256": "8d9ef7cf8f8df81913a8e3a2ef4107147dffa6da61ae8df8ee4a6ba5f25146c7",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin.xyz",
+   "bytes": 55356,
+   "sha256": "d701d5734dbff6f1e23e8b7b7f7ac38f2ae32574e38aa5201b46e3a1965ac911",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
   },
   {
    "path": "tests/python/meshes/ply/bun_zipper_res4.ply",

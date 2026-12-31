@@ -84,7 +84,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     // --time-step is not a narrowing option: no post-filter can recover a step
     // that was never read, so it goes to the reader or nowhere.
     cli_opt_int(p, "time-step", opts.mTimeStep);
-    // --piece keeps one partition / composite block of a partitioned file (VTKHDF)
+    // --piece keeps one partition / composite block of a partitioned file (VTKHDF, a CGNS base)
     // instead of the merged mesh. Like --time-step it cannot be emulated after the
     // fact, so it goes to the reader or fails there.
     if (has_opt(p, "piece")) {

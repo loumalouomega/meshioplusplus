@@ -139,6 +139,18 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "tests/python/meshes/exodus_vtk/README.md",
         "third_party": True,
     },
+    "tests/python/meshes/cgns_vtk": {
+        "producer": "VTK 9.3.0 test data",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/cgns_vtk/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/plot3d_vtk": {
+        "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/plot3d_vtk/README.md",
+        "third_party": True,
+    },
     "tests/python/meshes/fluent_vtk": {
         "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
         "licence": "BSD-3-Clause",

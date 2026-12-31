@@ -1023,7 +1023,6 @@ def roadmap_map():
             [
                 ("2.1 check marked links", "S"),
                 ("2.2 licensed-tool runs", "S"),
-                ("2.4.2 PLOT3D: verify", "S"),
                 ("2.4.3 coastal: verify", "S"),
                 ("2.4.5 3MF: verify", "S"),
                 ("2.4.7 OpenVDB release", "S"),
@@ -1034,7 +1033,6 @@ def roadmap_map():
         (
             "§2 format depth",
             [
-                ("2.3.1 CGNS", "L"),
                 ("2.3.3 EnSight particles", "M"),
                 ("2.3.7 VTK structured", "S"),
                 ("2.3.9 glTF codecs", "M"),

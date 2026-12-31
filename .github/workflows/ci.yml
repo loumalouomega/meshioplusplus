@@ -1575,10 +1575,10 @@ jobs:
           python -m pytest tests/python/test_tetrahedralize.py tests/python/test_tetgen.py tests/python/test_remesh_quads.py -v
 
   # The optional cgnslib backend of the CGNS format (roadmap 7.1.4): ADF
-  # containers, NGON_n/NFACE_n and the cgnslib round trips of test_cgns.cpp's
-  # CgnsMll suite, which no other leg compiles. Ubuntu 24.04 packages CGNS
-  # 3.4, which lacks the 4.x API the backend uses, so CGNS is built from the
-  # pinned tag (build/deps-pins.sh) against Ubuntu's HDF5 and cached.
+  # containers and the files test_cgns.cpp's CgnsMll suite writes through
+  # cgnslib, which no other leg compiles. Ubuntu 24.04 packages CGNS 3.4,
+  # which lacks the 4.x API the suite uses, so CGNS is built from the pinned
+  # tag (build/deps-pins.sh) against Ubuntu's HDF5 and cached.
   cgnslib:
     name: cgnslib CGNS backend
     needs: [lint]

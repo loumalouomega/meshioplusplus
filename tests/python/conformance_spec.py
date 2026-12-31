@@ -527,7 +527,7 @@ SPEC: dict[str, dict] = {
         "cell_data": {"c_f64": "float64?", "c_i32": "float64?"},
         "field_data": True,
         "regions": ["cell", "point"],
-        "note": "Cell values of the highest dimension only: a `CellCenter` solution holds the cells of its zone's own dimension, so the probe's vertices, lines and surface cells read back as NaN. Side regions are not written, and a region's cells must lie in fixed-size sections.",
+        "note": "Cell values on `vertex` cells read back as NaN; those of faces and edges are written as `ZoneSubRegion_t` nodes. A side region is written as a boundary condition when it has a type (`cgns:bc_type:<region>`), exactly for polyhedra and as its facets' points for other cells.",
     },
     "code_aster": {
         "cells": {
