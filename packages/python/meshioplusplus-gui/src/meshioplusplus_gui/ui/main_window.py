@@ -1825,6 +1825,7 @@ class MainWindow(QMainWindow):
         self.options = read_options(prefs)
         self.setAnimated(not self.options["reduce_motion"])
         self.viewport_grid.reduce_motion = self.options["reduce_motion"]
+        self.assistant_dock.meshy.set_reduce_motion(self.options["reduce_motion"])
         self._apply_text_size(self.options["text_percent"])
         self.time_bar.fps.setValue(self.options["playback_fps"])
         del self.recent_files[self.options["recent_limit"] :]

@@ -428,3 +428,82 @@ def test_closing_ends_a_running_answer(qtbot, make):
         dock.shutdown()
         held.set()
         assert not thread.is_alive()
+
+
+# -- Meshy ----------------------------------------------------------------------------
+def test_every_mood_is_a_valid_picture_of_its_own(qtbot):
+    from meshioplusplus_gui.meshy import MOODS, draw
+    from PySide6.QtSvg import QSvgRenderer
+
+    still = {mood: draw(mood) for mood in MOODS}
+    assert len(set(still.values())) == len(MOODS)
+    for mood in MOODS:
+        for t in (None, 0.0, 0.3, 4.5, 6.7, 1000.0):
+            assert QSvgRenderer(draw(mood, t).encode()).isValid(), (mood, t)
+
+
+def test_meshy_moves_only_when_seen_and_wanted(qtbot):
+    from meshioplusplus_gui.ui.chat_widgets import Meshy
+
+    meshy = Meshy()
+    qtbot.addWidget(meshy)
+    meshy.set_mood("writing")
+    assert not meshy.moving()
+    meshy.show()
+    assert meshy.moving()
+    meshy.set_reduce_motion(True)
+    assert not meshy.moving()
+    meshy.set_mood("asking")
+    assert not meshy.moving() and meshy.mood == "asking"
+    meshy.set_reduce_motion(False)
+    assert meshy.moving()
+    meshy.hide()
+    assert not meshy.moving()
+    meshy._rest.setInterval(10)
+    meshy.set_mood("done")
+    qtbot.waitUntil(lambda: meshy.mood == "idle", timeout=2000)
+
+
+def test_meshy_follows_the_answer(qtbot, make):
+    answers = [
+        fake.openai(calls=[("session_command", SMOOTH)]),
+        fake.openai("Smoothed."),
+        fake.error(401, "bad key"),
+    ]
+    with fake.FakeModels(answers) as server:
+        dock = make(server)
+        moods = [dock.meshy.mood]
+        change = dock.meshy.set_mood
+
+        def record(mood):
+            if mood != moods[-1]:
+                moods.append(mood)
+            change(mood)
+
+        dock.meshy.set_mood = record
+        _say(dock, "smooth it")
+        _asked(qtbot, dock).allow.click()
+        _ended(qtbot, dock)
+        assert moods == [
+            "idle",
+            "thinking",
+            "asking",
+            "working",
+            "thinking",
+            "writing",
+            "done",
+        ]
+        _say(dock, "again")
+        _ended(qtbot, dock)
+        assert dock.meshy.mood == "error"
+    dock.new_chat()
+    assert dock.meshy.mood == "idle"
+
+
+def test_meshy_can_be_turned_off(make):
+    dock = make()
+    assert not dock.meshy.isHidden()
+    dock.apply_settings({"meshy": False})
+    assert dock.meshy.isHidden() and dock.settings()["meshy"] is False
+    dock.apply_settings({"meshy": "yes"})  # malformed: kept as it was
+    assert dock.meshy.isHidden()

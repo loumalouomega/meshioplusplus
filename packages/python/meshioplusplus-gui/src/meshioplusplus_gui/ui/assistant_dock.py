@@ -48,6 +48,7 @@ from ..chat.providers import (
 from ..chat.store import ChatStore
 from ..chat.tools import BACKGROUND, builtin_tools, command_method, system_prompt
 from ..chat.transcript import Conversation
+from ..meshy import mood_after
 from ..session import Session
 from .appearance import themed_icon, token
 from .chat_pages import ExtensionsPage, HistoryPage
@@ -55,6 +56,7 @@ from .chat_widgets import (
     Answer,
     Chip,
     Composer,
+    Meshy,
     Note,
     ToolCard,
     Transcript,
@@ -198,7 +200,13 @@ class AssistantDock(QDockWidget):
         self.store = store or ChatStore()
         self.definitions = load_definitions(folder)
         self.pending: list = []  # attachments of the next message
-        self._settings = {"choice": choice, "effort": "", "url": "", "models": []}
+        self._settings = {
+            "choice": choice,
+            "effort": "",
+            "url": "",
+            "models": [],
+            "meshy": True,
+        }
         self._providers: dict = {}
         self._cards: dict = {}
         self._answer: Optional[Answer] = None
@@ -277,11 +285,16 @@ class AssistantDock(QDockWidget):
         column.setSpacing(0)
         self.transcript = Transcript()
         column.addWidget(self.transcript, 1)
+        strip = QHBoxLayout()
+        strip.setContentsMargins(10, 2, 10, 2)
+        self.meshy = Meshy()
         self.progress = QLabel()
-        self.progress.setObjectName("chatHint")
-        self.progress.setContentsMargins(12, 2, 12, 4)
+        self.progress.setObjectName("chatBubble")
         self.progress.hide()
-        column.addWidget(self.progress)
+        strip.addWidget(self.meshy)
+        strip.addWidget(self.progress, 0, Qt.AlignVCenter)
+        strip.addStretch(1)
+        column.addLayout(strip)
         self.hint = QLabel()
         self.hint.setObjectName("chatError")
         self.hint.setTextFormat(Qt.PlainText)
@@ -410,6 +423,9 @@ class AssistantDock(QDockWidget):
                 self._settings[key] = values[key]
         if isinstance(values.get("models"), list):
             self._settings["models"] = [str(m) for m in values["models"] if m][:50]
+        if isinstance(values.get("meshy"), bool):
+            self._settings["meshy"] = values["meshy"]
+        self.meshy.setVisible(self._settings["meshy"])
         self._providers.clear()  # a key or an address may have changed
         self._fill_models()
 
@@ -560,6 +576,7 @@ class AssistantDock(QDockWidget):
         self.transcript.clear()
         self._cards, self._answer = {}, None
         self._say("")
+        self.meshy.set_mood("idle")
         if not self.chat.entries:
             intro = Note(_INTRO + (_NO_MODEL if self.choice == RULES else ""))
             intro.setObjectName("chatIntro")
@@ -750,16 +767,18 @@ class AssistantDock(QDockWidget):
         """Stop the running answer; what it already did stays."""
         if self._cancel is not None:
             self._cancel.set()
-            self._set_status("Stopping…")
+            self._set_status("Stopping…", "idle")
 
-    def _set_running(self, on: bool) -> None:
+    def _set_running(self, on: bool, mood: str = "thinking") -> None:
         self.send_btn.setVisible(not on)
         self.stop_btn.setVisible(on)
         for widget in (self.new_btn, self.history_btn, self.model_box, self.effort_box):
             widget.setEnabled(not on)
-        self._set_status("Thinking…" if on else "")
+        self._set_status("Thinking…" if on else "", mood)
 
-    def _set_status(self, text: str) -> None:
+    def _set_status(self, text: str, mood: str) -> None:
+        """Say what the assistant is doing, and have Meshy show it."""
+        self.meshy.set_mood(mood)
         self.progress.setText(text)
         self.progress.setVisible(bool(text))
 
@@ -768,11 +787,11 @@ class AssistantDock(QDockWidget):
             return
         if event == "begin":
             self._answer = None
-            self._set_status("Thinking…")
+            self._set_status("Thinking…", "thinking")
         elif event == "text":
             if self._answer is None:
                 self._answer = self.transcript.add(Answer("", self.theme))
-                self._set_status("Writing…")
+                self._set_status("Writing…", "writing")
             self._answer.add(data)
         elif event == "entry":
             self._add_entry(data)
@@ -780,16 +799,17 @@ class AssistantDock(QDockWidget):
             card = self._cards.get(data)
             if card is not None:
                 card.set_state("running")
-                self._set_status(f"Running {card.name}…")
+                self._set_status(f"Running {card.name}…", "working")
         elif event == "usage":
             self._show_usage()
 
     def _on_finished(self) -> None:
+        mood = mood_after(self.chat.entries, bool(self._cancel))
         self._thread = self._cancel = None
         self._answer = None
         if self._closed:
             return
-        self._set_running(False)
+        self._set_running(False, mood)
         self._save()
 
     # -- what the worker asks -------------------------------------------------------
@@ -820,7 +840,7 @@ class AssistantDock(QDockWidget):
         card = self._cards[call["id"]]
         card.answered.connect(request.reply)
         card.ask(question, always)
-        self._set_status("Waiting for your answer")
+        self._set_status("Waiting for your answer", "asking")
 
     def _execute(self, request: _Request) -> None:
         call, tool = request.call, request.tool

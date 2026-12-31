@@ -5,6 +5,8 @@ the composer's text box and the attachment chips. No session and no provider:
 from __future__ import annotations
 
 import json
+import random
+import time
 from typing import Optional
 
 from PySide6.QtCore import QBuffer, QIODevice, QSize, Qt, QTimer, Signal
@@ -13,6 +15,7 @@ from PySide6.QtGui import (
     QDesktopServices,
     QFontDatabase,
     QImage,
+    QPainter,
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
@@ -21,6 +24,7 @@ from PySide6.QtGui import (
     QTextFrameFormat,
     QTextTable,
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -36,9 +40,18 @@ from PySide6.QtWidgets import (
 )
 
 from ..chat.attachments import MAX_IMAGE_BYTES, MAX_IMAGE_SIDE
+from ..meshy import draw
 from .appearance import token
 
-__all__ = ["Answer", "Composer", "Note", "ToolCard", "Transcript", "UserBubble"]
+__all__ = [
+    "Answer",
+    "Composer",
+    "Meshy",
+    "Note",
+    "ToolCard",
+    "Transcript",
+    "UserBubble",
+]
 
 _MARKDOWN = (
     QTextDocument.MarkdownFeature.MarkdownDialectGitHub
@@ -363,6 +376,80 @@ class ToolCard(QFrame):
         self.result.setText(text)
         self.set_state("ok" if ok else "failed")
         self._expand(self.toggle.isChecked())
+
+
+class Meshy(QWidget):
+    """The mascot, showing the mood it is given. It moves only while it is on
+    the screen, and not at all with :attr:`reduce_motion`."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(76, 73)
+        self.setAccessibleName("Meshy, the assistant's mascot")
+        self.mood = "idle"
+        self.reduce_motion = False
+        self._since = time.monotonic()
+        self._look, self._next_look = 0.0, 4.0
+        self._svg = QSvgRenderer(self)
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._rest = QTimer(self)
+        self._rest.setSingleShot(True)
+        self._rest.setInterval(4000)
+        self._rest.timeout.connect(lambda: self.set_mood("idle"))
+        self._draw()
+
+    def set_mood(self, mood: str) -> None:
+        """Show ``mood``; ``done`` goes back to ``idle`` after a while."""
+        if mood == self.mood:
+            return
+        self.mood = mood
+        self._since = time.monotonic()
+        self._look, self._next_look = 0.0, 4.0
+        if mood == "done":
+            self._rest.start()
+        else:
+            self._rest.stop()
+        self._run()
+
+    def set_reduce_motion(self, on: bool) -> None:
+        self.reduce_motion = on
+        self._run()
+
+    def moving(self) -> bool:
+        return self._timer.isActive()
+
+    def _run(self) -> None:
+        if self.isVisible() and not self.reduce_motion:
+            self._timer.start(80 if self.mood == "idle" else 45)
+        else:
+            self._timer.stop()
+        self._draw()
+
+    def _tick(self) -> None:
+        since = time.monotonic() - self._since
+        if self.mood == "idle" and since > self._next_look:
+            self._look = random.choice((-1.0, 0.0, 1.0))
+            self._next_look = since + random.uniform(3, 8)
+        self._draw()
+
+    def _draw(self) -> None:
+        since = None if self.reduce_motion else time.monotonic() - self._since
+        self._svg.load(draw(self.mood, since, self._look).encode())
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._run()
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self._run()
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        self._svg.render(painter)
 
 
 class Transcript(QScrollArea):

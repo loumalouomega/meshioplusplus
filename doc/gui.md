@@ -874,6 +874,10 @@ The **Solve** tab holds the problem definition. *New* starts one (`session.new_p
 
 ![The assistant checks a mesh, answers with a table and asks before it smooths](/images/desktop-gui-assistant.png)
 
+**Meshy**, the bunny above the message box, shows what the assistant is doing: thinking, writing, running a tool, waiting for your answer, done, or stopped by an error. It only mirrors the panel, moves only while the panel is on the screen and holds still with **Reduce motion**. Turn it off under **Settings → Preferences → Assistant**.
+
+![Meshy's seven moods: idle, thinking, writing, working, asking, done and error](/images/meshy-moods.svg)
+
 ### Models
 
 Install the `assistant` extra with `pip install "meshioplusplus-gui[assistant]"`. The picker below the conversation offers:

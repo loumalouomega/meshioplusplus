@@ -379,6 +379,7 @@ def style_window(window, theme: str = "dark"):
         #chatCard #chatRule {{ background:{t["border"]}; }}
         #chatCard QToolButton {{ border:1px solid transparent; border-radius:4px; }}
         #chatCard QToolButton:focus {{ border-color:{t["accent"]}; }}
+        #chatBubble {{ background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:8px; padding:5px 9px; }}
         #chatChip {{ background:{t["dock"]}; border:1px solid {t["border"]}; border-radius:6px; }}
         #chatComposer QPlainTextEdit {{ background:{t["base"]}; border:1px solid {t["border"]}; border-radius:6px; padding:4px; }}
         #chatComposer QPlainTextEdit:focus {{ border-color:{t["accent"]}; }}

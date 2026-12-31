@@ -155,6 +155,8 @@ class Preferences(QDialog):
         form.addRow("&Models", self.models)
         form.addRow("API &key", self.key)
         form.addRow(self.forget_key)
+        self.meshy = QCheckBox("Show &Meshy, who reacts to what the assistant does")
+        form.addRow(self.meshy)
         where = QLabel(
             "The key is kept in the system keychain."
             if keychain()
@@ -181,7 +183,12 @@ class Preferences(QDialog):
 
         url = self.endpoint.text().strip().rstrip("/")
         models = [m.strip() for m in self.models.text().split(",") if m.strip()]
-        settings = dict(self.assistant.settings(), url=url, models=models)
+        settings = dict(
+            self.assistant.settings(),
+            url=url,
+            models=models,
+            meshy=self.meshy.isChecked(),
+        )
         if url and self.key.text().strip():
             keys.set_key(openai_key_name(url), self.key.text().strip())
         elif url and self.forget_key.isChecked() and self.forget_key.isVisibleTo(self):
@@ -200,6 +207,7 @@ class Preferences(QDialog):
         self.endpoint.setText(chat.get("url", ""))
         self.models.setText(", ".join(chat.get("models", [])))
         self._endpoint_before = (chat.get("url", ""), chat.get("models", []))
+        self.meshy.setChecked(chat.get("meshy", True))
         self._show_key()
         options = read_options(values)
         self.motion.setChecked(options["reduce_motion"])
