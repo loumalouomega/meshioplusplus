@@ -321,14 +321,16 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Node 24 ships npm 11, which supports OIDC trusted publishing (the
-          # explicit upgrade below guards against a lagging bundled npm). No
+          # check below stops on a lagging bundled npm). No
           # registry-url here: it would write an _authToken placeholder that
           # shadows the OIDC exchange. The build job stays on Node 20, which
           # exercises the loader's pre-21 navigator fallback.
           node-version: "24"
 
-      - name: Upgrade npm (OIDC trusted publishing needs npm >= 11.5.1)
-        run: npm install -g npm@latest
+      - name: Check npm (OIDC trusted publishing needs npm >= 11.5.1)
+        run: |
+          npm --version
+          printf '%s\n' 11.5.1 "$(npm --version)" | sort -V -C
 
       - name: Publish to npm
         working-directory: src/wasm

@@ -3216,7 +3216,7 @@ bool TetPlc::MoveIn(Vertex S, double Least, double& rBest) {
         std::vector<Vertex> path;
         for (const auto& [a, b] : fan)
             if (std::none_of(fan.begin(), fan.end(),
-                             [&](const auto& rE) { return rE.second == a; }))
+                             [a = a](const auto& rE) { return rE.second == a; }))
                 path.push_back(a);
         if (within != path.empty() || path.size() > 1)
             return false;
@@ -3256,9 +3256,10 @@ bool TetPlc::MoveIn(Vertex S, double Least, double& rBest) {
         std::map<std::int32_t, std::vector<Tri>> whole;
         bool fine = true;
         for (const auto& [t, path] : paths) {
-            const Vertex apex = std::find_if(groups.begin(), groups.end(), [&](const Group& rG) {
-                                    return rG.mApex.count(t) != 0;
-                                })->mApex.at(t);
+            const Vertex apex =
+                std::find_if(groups.begin(), groups.end(), [t = t](const Group& rG) {
+                    return rG.mApex.count(t) != 0;
+                })->mApex.at(t);
             const Tri& r_t = mTriangles[static_cast<std::size_t>(t)];
             const int up = Orient(r_t[0], r_t[1], r_t[2], apex);
             const auto turn = [&](Vertex A, Vertex B, Vertex C) {

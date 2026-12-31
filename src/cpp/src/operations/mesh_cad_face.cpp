@@ -233,6 +233,7 @@ bool McadFaceMesh::EmbeddedPoints(std::size_t U, std::vector<Vec2>& rXs) {
             }
             rXs.push_back(mrPlane.ToX(mrPlane.pDisc->mP[it->second]));
         } else {
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): every use of a face is traced
             rXs.push_back(mrPlane.ToX(mrTraces[U]->Uv(r_u.mParams[j])));
         }
         if (!detail::cdt2d_in_range(rXs.back()[0]) || !detail::cdt2d_in_range(rXs.back()[1])) {
@@ -270,8 +271,10 @@ bool McadFaceMesh::InsertEmbeddedUse(std::size_t U, bool KeepVertices) {
     for (std::size_t j = 0; j < xs.size(); ++j) {
         const std::int64_t v = mCdt.Insert(xs[j]);
         if (KeepVertices)
-            mEmbeddedVertex.emplace(std::make_pair(U, j),
-                                    std::make_pair(v, mrTraces[U]->Uv(r_u.mParams[j])));
+            mEmbeddedVertex.emplace(
+                std::make_pair(U, j),
+                // NOLINTNEXTLINE(bugprone-unchecked-optional-access): every use of a face is traced
+                std::make_pair(v, mrTraces[U]->Uv(r_u.mParams[j])));
         const auto [it, fresh] = mMeshOf.emplace(v, r_u.mIds[j]);
         if (!fresh && it->second != r_u.mIds[j])
             return Fail(MeshCadFaceStatus::Other,

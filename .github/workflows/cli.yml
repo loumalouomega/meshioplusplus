@@ -422,7 +422,8 @@ jobs:
       - name: Build the local core and desktop package
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then export MACOSX_DEPLOYMENT_TARGET=13.3; fi
-          python -m pip install . ./packages/python/meshioplusplus-gui 'pyinstaller>=6.16,<7' pillow
+          python -m pip install --require-hashes -r requirements/gui.txt
+          python -m pip install --no-build-isolation --no-deps . ./packages/python/meshioplusplus-gui
       - name: Prepare platform application icon
         run: |
           python - <<'PY'

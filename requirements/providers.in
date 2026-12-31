@@ -1,0 +1,6 @@
+-r build.in
+DracoPy
+h5py
+meshoptimizer
+netCDF4
+pyproj

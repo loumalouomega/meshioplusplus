@@ -125,6 +125,18 @@ The `lint` job runs `tools/check_api_changes.py` against the merge base: a name 
 
 The `lint` job runs `reuse lint`: every file has a licence and a copyright line, through its own SPDX tag, a `.license` file beside it or `REUSE.toml`, and every licence named has its text in `LICENSES/`. An installed header must carry the tag itself, because it travels without the repository: `python tools/add_spdx_headers.py --check` fails on one that does not, and the script without `--check` adds it.
 
+## Locked CI requirements {#locked-ci-requirements}
+
+Every workflow installs Python packages with `pip install --require-hashes -r requirements/<set>.txt` and npm packages with `npm ci`, so a file that is not the one recorded stops the job. Each `requirements/<set>.in` names what one family of jobs needs (`build` for most of them, `test` for the matrix, `coverage`, `notebooks`, `gui`, `blender`, …), and `requirements/<set>.txt` is its lock: one resolution, with markers, for every platform and Python version the project supports. The project itself is then installed from the checkout with `pip install --no-build-isolation --no-deps .`, which fetches nothing.
+
+```bash
+python tools/lock_requirements.py                 # after editing an .in file or pyproject.toml's dependencies
+python tools/lock_requirements.py --upgrade       # move every pin to the newest release
+python tools/lock_requirements.py --check         # what the lint job runs
+```
+
+The tool needs [uv](https://docs.astral.sh/uv/). A set takes the dependencies of `pyproject.toml` with it, plus the extras its `# extras:` line names, so a new dependency is locked by running the tool. Dependabot does not touch these files: it would rewrite the resolution for one platform. `tests/python/test_ci_requirements.py` fails a workflow that installs by name, pipes a download into a shell or uses `npm install`, and compares the `gui` set with the application's own dependencies. The two validators the glTF and 3D Tiles jobs run are locked in `requirements/gltf-validator` and `requirements/tiles-validator`.
+
 ## Compiler warnings
 
 `MESHIOPLUSPLUS_WARNINGS=ON` (`--warnings` in `build/configure.sh`) compiles the library, the C API, the CLI, the tests, the benchmarks and the Python bindings with `-Wall -Wextra` (`/W4` on MSVC) and, on Clang, `-Wthread-safety`. The flags are PRIVATE to each target, so none reaches the exported `INTERFACE_COMPILE_OPTIONS` (`tests/consumer` fails when one does), and `pugixml.cpp` and the gidpost sources are compiled with `-w`. `MESHIOPLUSPLUS_WARNINGS_AS_ERRORS=ON` (`--warnings-as-errors`) adds `-Werror` (`/WX`); CI sets it in the `cpp-tests` MESHIO/OPENMP leg (GCC) and in `cpp-sanitize` (Clang), and the advisory `warnings` job records the counts of both compilers.

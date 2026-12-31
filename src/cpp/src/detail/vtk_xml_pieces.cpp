@@ -310,7 +310,7 @@ std::vector<std::string> vxp_names(const VxpHeader& rHeader, const char* pSectio
     for (const auto& [name, parts] : names)
         if (parts.size() == rHeader.mPieces.size() &&
             std::all_of(parts.begin(), parts.end(),
-                        [&](const auto& part) { return part == parts[0]; }))
+                        [&all = parts](const auto& part) { return part == all[0]; }))
             out.push_back(name);
     return out;
 }
@@ -501,8 +501,9 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
     auto assemble = [&](VxpData& data, bool point) {
         for (auto& [name, parts] : data) {
             if (parts.size() != h.mPieces.size() ||
-                !std::all_of(parts.begin(), parts.end(),
-                             [&](const auto& arr) { return vxp_same_shape(parts.front(), arr); })) {
+                !std::all_of(parts.begin(), parts.end(), [&all = parts](const auto& arr) {
+                    return vxp_same_shape(all.front(), arr);
+                })) {
                 log::warn("{}: data '{}' is missing from, or differs between, pieces; dropped",
                           pFormat, name);
                 continue;

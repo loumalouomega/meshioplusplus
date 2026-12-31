@@ -1,0 +1,4 @@
+mypy
+numpy
+reuse==6.3.0
+uv

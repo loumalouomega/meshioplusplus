@@ -2748,7 +2748,7 @@ def _register_operations(server: FastMCP) -> None:
         relative: bool = True,
         fill_style: str = "curved",
         refine: bool = True,
-        density: float = 2**0.5,
+        density: float = 1.4142135623730951,
         keep_boundaries: Optional[list[str]] = None,
         fill_value: Optional[float] = None,
         region_for_new_cells: Optional[str] = None,

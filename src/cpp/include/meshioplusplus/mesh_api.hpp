@@ -53,9 +53,10 @@
  *  - `void AssignPoints(NDArray points)` — float dtype, shape `(n, dim)`.
  *  - `void AddCellBlock(std::string type, NDArray conn)` — integer dtype,
  *    shape `(n, nodes_per_cell)`.
- *  - `void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows)`
- *  - `void AddPolyhedronBlock(std::string type, std::vector<std::vector<std::vector<std::int64_t>>>
- * cells)`
+ *  - `void AddPolygonBlock(std::string type,
+ *    const std::vector<std::vector<std::int64_t>>& rRows)`
+ *  - `void AddPolyhedronBlock(std::string type,
+ *    const std::vector<std::vector<std::vector<std::int64_t>>>& rCells)`
  *  - the CSR forms, with no per-cell allocation (v16.16.0; see
  *    `detail/ragged_csr.hpp`): `void AddPolygonBlock(std::string type,
  *    std::vector<std::int64_t> flat, std::vector<std::int64_t> rowOffsets)` and

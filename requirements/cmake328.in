@@ -1,0 +1,2 @@
+# fTetWild does not configure with CMake 4.
+cmake>=3.28,<3.29

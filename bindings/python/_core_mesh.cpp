@@ -168,7 +168,7 @@ void bind_core_mesh(py::module_& m) {
                                    std::pair{"pvts_write", &meshioplusplus::write_pvts}}) {
         m.def(
             name,
-            [fn](const std::string& path, py::object py_mesh, bool binary) {
+            [fn = fn](const std::string& path, py::object py_mesh, bool binary) {
                 meshioplusplus_py::PyMeshRefs refs;
                 const auto mesh = meshioplusplus_py::py_to_mesh(py_mesh, refs);
                 core_nogil([&] { fn(path, mesh, binary); });

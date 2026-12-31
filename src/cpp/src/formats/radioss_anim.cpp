@@ -690,11 +690,12 @@ Mesh read_radioss_anim(const std::string& rPath) {
     }
     for (const auto& [name, by_family] : scalars)
         mesh.AddCellData(
-            name, per_block(0, nan, DType::Float64, [&](std::size_t f, std::size_t e, double* p) {
-                const auto it = by_family.find(f);
-                if (it != by_family.end())
-                    *p = (*it->second)[e];
-            }));
+            name, per_block(0, nan, DType::Float64,
+                            [&by_family = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = by_family.find(f);
+                                if (it != by_family.end())
+                                    *p = (*it->second)[e];
+                            }));
     for (const auto& [name, by_family] : tensors) {
         bool nine = false, other = false;
         for (const auto& [f, wv] : by_family)
@@ -703,21 +704,22 @@ Mesh read_radioss_anim(const std::string& rPath) {
             throw ReadError("Radioss animation: '" + rPath +
                             "' names both a 1-D force set and a tensor '" + name + "'");
         const std::size_t width = nine ? 9 : 6;
-        mesh.AddCellData(name, per_block(width, nan, DType::Float64,
-                                         [&](std::size_t f, std::size_t e, double* p) {
-                                             const auto it = by_family.find(f);
-                                             if (it == by_family.end())
-                                                 return;
-                                             const std::size_t w = it->second.first;
-                                             const double* v = it->second.second->data() + e * w;
-                                             if (w == 3) {  // xx yy xy
-                                                 p[0] = v[0];
-                                                 p[1] = v[1];
-                                                 p[3] = v[2];
-                                             } else {
-                                                 std::copy(v, v + w, p);
-                                             }
-                                         }));
+        mesh.AddCellData(
+            name, per_block(width, nan, DType::Float64,
+                            [&by_family = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = by_family.find(f);
+                                if (it == by_family.end())
+                                    return;
+                                const std::size_t w = it->second.first;
+                                const double* v = it->second.second->data() + e * w;
+                                if (w == 3) {  // xx yy xy
+                                    p[0] = v[0];
+                                    p[1] = v[1];
+                                    p[3] = v[2];
+                                } else {
+                                    std::copy(v, v + w, p);
+                                }
+                            }));
     }
 
     // Parts -> cell regions (a part id can name a 1-D and a 2-D part).

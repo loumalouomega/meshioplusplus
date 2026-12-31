@@ -1,4 +1,4 @@
-"""tools/check_viewer_page.py: the committed viewer page is built from the tree."""
+"""tools/check_viewer_page.py: the committed viewer builds are made from the tree."""
 
 import importlib.util
 import json
@@ -34,7 +34,7 @@ def viewer(tool, tmp_path):
     return copy
 
 
-def test_the_committed_page_is_current(tool, capsys):
+def test_the_committed_builds_are_current(tool, capsys):
     assert tool.main([]) == 0, capsys.readouterr().out
 
 
@@ -50,6 +50,14 @@ def test_a_changed_source_is_found(tool, viewer):
         "src/tokens.css has changed",
         "src/ui/menu.ts is gone",
     ]
+
+
+def test_the_widget_is_held_to_its_sources(tool, viewer):
+    path = viewer / "src" / "widget.ts"
+    path.write_bytes(path.read_bytes() + b"\n")
+    assert tool.problems(tool.WIDGET, viewer) == ["src/widget.ts has changed"]
+    # The page has no part of the widget's code.
+    assert tool.problems(tool.PAGE, viewer) == []
 
 
 def test_windows_line_endings_are_no_change(tool, viewer):

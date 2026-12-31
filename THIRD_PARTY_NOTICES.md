@@ -23,6 +23,7 @@ meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes 
 | [PROJ](https://proj.org/) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_PROJ=ON`) | MIT | no | no |
 | [METIS](https://github.com/KarypisLab/METIS) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_METIS=ON`) | Apache-2.0 | no | no |
 | [Scotch](https://gitlab.inria.fr/scotch/scotch) | system (bring-your-own, `-DMESHIOPLUSPLUS_WITH_SCOTCH=ON`) | CeCILL-C | no | no |
+| [GCC runtime](https://gcc.gnu.org/onlinedocs/libstdc++/manual/license.html) (`libstdc++`, `libgcc_s`) | the build image's | GPL-3.0-or-later WITH GCC-exception-3.1 | musllinux wheels only (shared) | no |
 | [Eigen](https://eigen.tuxfamily.org/) (submodule; header-only) | 3.4-dev | MPL-2.0 | yes (Linux, macOS) | no |
 
 **OpenCASCADE is LGPL-2.1 with the OCCT exception**, so the published binaries are not plain MIT: their licence is `MIT AND (LGPL-2.1-only WITH OCCT-exception-1.0)`, as [`LICENSE-BINARIES.md`](LICENSE-BINARIES.md) states in every artifact. The meshio++ sources, and a build from source that does not link OpenCASCADE (`-DMESHIOPLUSPLUS_WITH_OCCT=OFF`, or no OpenCASCADE found), are MIT.

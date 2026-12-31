@@ -1452,6 +1452,7 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
 
     if (!axes.empty()) {
         std::vector<const NDArray*> cols;
+        cols.reserve(axes.size());
         for (const auto& [axis, values] : axes)
             cols.push_back(&values);
         mesh.AssignPoints(column_stack(cols));
@@ -1635,7 +1636,10 @@ Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions
     }
     // Cell data, one variable per element variable and block. A variable a block does not
     // have (a zero of `elem_var_tab`) is NaN there.
-    for (const auto& [index, of_block] : cd) {
+    for (const auto& r_variable : cd) {
+        // Not a structured binding: Clang cannot capture one under OpenMP.
+        const auto index = r_variable.first;
+        const auto& of_block = r_variable.second;
         if (index < 0 || static_cast<std::size_t>(index) >= cell_data_names.size())
             continue;
         // The component count comes from the variable's own trailing dimensions:
@@ -3084,17 +3088,17 @@ std::vector<ExoSeriesField> exo_series_fields(const Mesh& rMesh) {
 }
 
 /// A mesh's global ids, or 1..n when it has none that number its rows apart.
-std::vector<std::int64_t> exo_family_ids(std::vector<const NDArray*> Arrays, std::size_t Count,
-                                         const char* pName) {
+std::vector<std::int64_t> exo_family_ids(const std::vector<const NDArray*>& rArrays,
+                                         std::size_t Count, const char* pName) {
     std::vector<std::int64_t> ids;
     std::size_t rows = 0;
-    bool integer = !Arrays.empty();
-    for (const NDArray* p_array : Arrays) {
+    bool integer = !rArrays.empty();
+    for (const NDArray* p_array : rArrays) {
         rows += p_array->Size();
         integer = integer && exo_integer(p_array->Dtype());
     }
     if (integer && rows == Count) {
-        for (const NDArray* p_array : Arrays)
+        for (const NDArray* p_array : rArrays)
             for (std::size_t i = 0; i < p_array->Size(); ++i)
                 ids.push_back(detail::read_int(*p_array, i));
         std::vector<std::int64_t> sorted = ids;
@@ -3103,7 +3107,7 @@ std::vector<std::int64_t> exo_family_ids(std::vector<const NDArray*> Arrays, std
             std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end())
             return ids;
     }
-    if (!Arrays.empty())
+    if (!rArrays.empty())
         log::warn(
             "Exodus: '{}' does not number the {} entries of the mesh with positive integers of "
             "their own; the family is numbered 1 to {}",
@@ -3196,7 +3200,7 @@ void exo_write_family(const std::string& rBase, std::size_t Count, const Mesh& r
                            : std::vector<const NDArray*>{},
                        rMesh.NumPoints(), detail::kGlobalNodeId);
     const std::vector<std::int64_t> cell_ids =
-        exo_family_ids(std::move(cell_id_arrays), parts.size(), detail::kGlobalCellId);
+        exo_family_ids(cell_id_arrays, parts.size(), detail::kGlobalCellId);
 
     ExoPiece common;
     const std::vector<ExodusAssembly> assemblies = exo_assemblies_for_write(rMesh, pInfo);
@@ -3250,7 +3254,7 @@ void exo_write_family(const std::string& rBase, std::size_t Count, const Mesh& r
             continue;
         const detail::Int64View conn(cells.Conn());
         const std::size_t width = cells.NodesPerCell();
-        const std::string type(cells.Type());
+        const std::string& type = cells.Type();
         for (int side = 1;; ++side) {
             const std::vector<std::size_t> corners = exo_side_corners(type, side);
             if (corners.empty())

@@ -3608,6 +3608,15 @@ Run the [MCP server](/mcp), which gives AI agents the mesh operations as tools: 
 meshioplusplus mcp --root .
 ```
 
+## meshioplusplus chat
+
+Ask about mesh files in words: a Claude model calls the same tools as the MCP server, on this machine, and answers. Needs the `[chat]` extra and an Anthropic account. Python CLI only. See [Chat](chat.md) for the flags, the sandbox and what is sent.
+
+```bash
+meshioplusplus chat "which of these files has inverted cells?"
+meshioplusplus chat --root cases --read-only        # a conversation; writes nothing
+```
+
 ## meshioplusplus dataset
 
 The second nested group: curate a hand-editable [dataset manifest](datasets.md) — the JSON cataloguing many cases (each possibly a time series) with splits, tags, groups and notes. Python CLI only, like `data export`. Every mutating verb is load → mutate → save against the same file a text editor uses, so hand edits made between two CLI calls survive; sources given on the command line are stored **relative to the manifest's directory** (absolute paths stay absolute), keeping the manifest portable.

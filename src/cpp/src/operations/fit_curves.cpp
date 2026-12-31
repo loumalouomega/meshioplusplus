@@ -571,14 +571,14 @@ FitCurvesResult fit_curves(const Mesh& rSections, const FitCurvesOptions& rOptio
         std::vector<std::int64_t> seg_at(p2.size(), -1);
         for (std::size_t s = 0; s < r_c.mSegStart.size(); ++s)
             seg_at[r_c.mSegStart[s]] = static_cast<std::int64_t>(s);
-        const auto span = [&](const FcFit& rF) {
+        const auto span = [&, wraps = r_c.mClosed](const FcFit& rF) {
             std::vector<std::size_t> out{keep[rF.mI]};
             for (std::size_t k = rF.mI; k < rF.mJ; ++k) {
                 std::size_t a = keep[k], b = keep[k + 1];
-                if (b <= a && r_c.mClosed)
+                if (b <= a && wraps)
                     b += morig;
                 for (std::size_t q = a + 1; q <= b; ++q)
-                    out.push_back(r_c.mClosed ? q % morig : q);
+                    out.push_back(wraps ? q % morig : q);
             }
             return out;
         };

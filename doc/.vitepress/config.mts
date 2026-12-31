@@ -272,6 +272,7 @@ export default defineConfig({
           { text: "Intrinsic Delaunay", link: "/intrinsic_delaunay" },
           { text: "CLI reference", link: "/cli" },
           { text: "MCP server", link: "/mcp" },
+          { text: "Chat", link: "/chat" },
           { text: "Desktop GUI", link: "/gui" },
           { text: "Desktop workflow gallery", link: "/gui-gallery" },
           { text: "Interactive viewer", link: "/viewer" },

@@ -9470,6 +9470,21 @@
     ]
    }
   },
+  "mesh_widget": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "VAR_KEYWORD",
+      "name": "traits"
+     }
+    ]
+   }
+  },
   "meshes_equal": {
    "kind": "function",
    "signature": {

@@ -302,6 +302,10 @@ if wanted kahip; then
         unpack_tag "https://github.com/KaHIP/KaHIP/archive/refs/tags/v$KAHIP_VERSION.tar.gz" \
                    "kahip-$KAHIP_VERSION.tar.gz" "$KAHIP_SHA256" \
                    "https://github.com/KaHIP/KaHIP.git" "v$KAHIP_VERSION" "$KAHIP_COMMIT" KaHIP
+        # Two headers include <execinfo.h> and use nothing of it; musl has none.
+        grep -rl '#include <execinfo.h>' "$WORK/KaHIP/lib" | while read -r f; do
+            sed '/#include <execinfo.h>/d' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+        done
         cmake_build kahip "$WORK/KaHIP" \
             -DPARHIP=OFF -DNOMPI=ON -DNONATIVEOPTIMIZATIONS=ON \
             -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE

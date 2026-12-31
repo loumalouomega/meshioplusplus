@@ -1,0 +1,10 @@
+# Everything the Python layer can use, so its code shows in the report.
+# extras: interop zarr usd
+-r test.in
+anthropic<3
+duckdb
+httpx
+mcp<3
+pytest-cov
+starlette
+uvicorn

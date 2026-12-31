@@ -1227,6 +1227,12 @@ _VERBS = (
         "tui_cmd",
         "Orbit, zoom and pan a mesh inside this terminal, with no display or GPU",
     ),
+    _Verb(
+        "chat",
+        "_chat",
+        "chat_cmd",
+        "Ask about mesh files in words (needs [chat] and an API key)",
+    ),
     _Verb("mcp", "_mcp", "mcp_cmd", "Run the MCP server, for AI agents (needs [mcp])"),
     # Nested groups: `data <verb>` and `dataset <verb>` (the hand-editable
     # DatasetManifest JSON, doc/datasets.md). Their inner parsers each call

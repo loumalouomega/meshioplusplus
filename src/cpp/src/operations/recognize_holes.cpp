@@ -559,7 +559,8 @@ void RhRun::TraceRims(std::size_t W) {
                 }
             }
         }
-    const auto [e1, e2] = rh_frame(wall.mAxis);
+    const auto frame = rh_frame(wall.mAxis);
+    const Vec3 &e1 = frame.first, &e2 = frame.second;
     std::vector<RhRim> rims;
     std::vector<std::vector<std::size_t>> edges;
     std::size_t runs = 0;

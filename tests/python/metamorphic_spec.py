@@ -1675,6 +1675,7 @@ EXEMPT = {
     "snapshot": "render_image or render_text, written to a file",
     "view": "interactive",
     "tui": "interactive",
+    "mesh_widget": "interactive",
     "run_pipeline": "it runs the operations on files",
     "run_sequence_pipeline": "it runs the operations on files",
     "resample_sequence": "blend_steps on files",

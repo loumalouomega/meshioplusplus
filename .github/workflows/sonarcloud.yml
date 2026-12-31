@@ -131,8 +131,7 @@ jobs:
           sudo apt-get install -y libhdf5-dev libnetcdf-dev zlib1g-dev liblzma-dev libtbb-dev pkg-config \
             libocct-foundation-dev libocct-modeling-data-dev \
             libocct-modeling-algorithms-dev libocct-data-exchange-dev
-          python -m pip install --upgrade pip
-          pip install pybind11 ninja
+          python -m pip install --require-hashes -r requirements/build.txt
 
       # Two configure-only trees, mirroring the `coverage` job's two builds:
       # the GoogleTest/C API tree, and the Python extension's, the only one

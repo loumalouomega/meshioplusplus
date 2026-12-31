@@ -2841,6 +2841,7 @@ _NOT_TOOLS = {
     # file-level use (fan-in, fan-out, N->N).
     "read_sequence",
     "view",  # interactive; screenshot is the headless tool
+    "mesh_widget",  # interactive (a Jupyter widget); screenshot is the headless tool
     "tui",  # interactive (it takes over a terminal); render_mesh is the headless tool
     "has_viewer",
     "has_mmg",  # capability probes; the adapt tool reports mmg_available
@@ -3905,6 +3906,30 @@ def test_server_lists_every_registered_tool():
         assert (t.description or "").strip(), f"tool '{t.name}' has no description"
         schema = getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)
         assert schema, f"tool '{t.name}' has no input schema"
+
+
+def _without_titles(schema):
+    if isinstance(schema, dict):
+        # A property may itself be called "title": only a string is a title.
+        return {
+            k: _without_titles(v)
+            for k, v in schema.items()
+            if not (k == "title" and isinstance(v, str))
+        }
+    return [_without_titles(v) for v in schema] if isinstance(schema, list) else schema
+
+
+def test_schemas_read_from_the_source_are_the_sdks():
+    """``mcp/_schemas.py`` (what ``meshioplusplus chat`` offers) needs no SDK and
+    agrees with what the server lists."""
+    from meshioplusplus.mcp._schemas import tool_schemas
+
+    ours = {t["name"]: t for t in tool_schemas()}
+    assert list(ours) == list(TOOL_REGISTRY)
+    for tool in _run(_server().list_tools()):
+        schema = getattr(tool, "input_schema", None) or tool.inputSchema
+        assert ours[tool.name]["input_schema"] == _without_titles(schema), tool.name
+        assert ours[tool.name]["description"] == inspect.cleandoc(tool.description)
 
 
 def test_server_render_mesh_returns_an_image(mesh_file, tmp_path):

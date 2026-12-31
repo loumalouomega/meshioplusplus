@@ -45,6 +45,8 @@
  *   `std::thread::hardware_concurrency()`; `threads_set_concurrency` overrides
  *   it at run time. The pool only grows: lowering the count leaves workers
  *   idle rather than stopping them.
+ * - **Stack**: `StackThread` gives every worker 8 MiB, whatever the platform's
+ *   default for a new thread is (128 KiB on musl).
  */
 
 #if defined(MESHIOPLUSPLUS_PARALLEL_THREADS)
@@ -65,6 +67,7 @@
 #endif
 
 // Project includes
+#include "detail/stack_thread.hpp"
 #include "detail/thread_annotations.hpp"
 #include "meshioplusplus/parallel.hpp"
 
@@ -201,7 +204,7 @@ private:
     unsigned mWanted MIO_GUARDED_BY(mMutex) = 0;   ///< workers the current job may take
     unsigned mJoined MIO_GUARDED_BY(mMutex) = 0;   ///< workers that took it
     unsigned mRunning MIO_GUARDED_BY(mMutex) = 0;  ///< workers inside it now
-    std::vector<std::thread> mThreads;
+    std::vector<StackThread> mThreads;
 };
 
 detail::AnnotatedMutex gPthrCreate;

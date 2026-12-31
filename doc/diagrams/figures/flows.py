@@ -1065,7 +1065,6 @@ def roadmap_map():
             "§3 build and soundness",
             [
                 ("3.15 platform matrix", "S"),
-                ("3.17 build ergonomics", "S"),
                 ("3.22 kahip wheel pin", "S"),
                 ("3.27 macOS, MSVC digests", "S"),
                 ("3.30 Safe C++ spike", "S"),
@@ -1090,12 +1089,10 @@ def roadmap_map():
             "§4 interop and apps",
             [
                 ("4.16 solver adapters (design first)", "L"),
-                ("4.4 CLI chatbot", "M"),
                 ("4.9 native MCP (design first)", "L"),
-                ("4.12 Jupyter widget", "M"),
                 ("4.15 zarr/pmsh (design first)", "M"),
             ],
-            [(0, 1), (2, 3), (4, 5)],
+            [],
         ),
         (
             "§5 performance",

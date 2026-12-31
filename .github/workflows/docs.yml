@@ -82,7 +82,7 @@ jobs:
       - name: Install and build (VitePress)
         run: |
           cd doc
-          npm install
+          npm ci
           npm run docs:build
       - name: Merge Doxygen output into the VitePress site
         run: cp -r doc/doxygen-build/html doc/.vitepress/dist/api

@@ -103,6 +103,7 @@ inline NDArray canonicalize_array(NDArray a) {
         } else {
             std::int64_t* dst = out.As<std::int64_t>();
             for (std::size_t i = 0; i < n; ++i)
+                // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): Int8 is a number
                 dst[i] = static_cast<std::int64_t>(src[i]);
         }
     });
@@ -138,6 +139,7 @@ inline NDArray canonicalize_int64(NDArray a) {
         const T* src = a.As<T>();
         std::int64_t* dst = out.As<std::int64_t>();
         for (std::size_t i = 0; i < n; ++i)
+            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): Int8 is a number
             dst[i] = static_cast<std::int64_t>(src[i]);
     });
     return out;
@@ -200,11 +202,11 @@ public:
         mGlobalCsr.reset();
     }
     /** @brief Appends a 1-level ragged (polygon) block, stored CSR-style. */
-    void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows) {
+    void AddPolygonBlock(std::string type, const std::vector<std::vector<std::int64_t>>& rRows) {
         NativeCellBlock b;
         b.mType = cell_type_from_name(type);
         b.mTypeName = std::move(type);
-        detail::csr_from_rows(rows, b.mFlat, b.mRowOffsets);
+        detail::csr_from_rows(rRows, b.mFlat, b.mRowOffsets);
         mBlocks.push_back(std::move(b));
         mGlobalCsr.reset();
     }
@@ -224,11 +226,11 @@ public:
     }
     /** @brief Appends a 2-level ragged (polyhedron) block, stored CSR-style. */
     void AddPolyhedronBlock(std::string type,
-                            std::vector<std::vector<std::vector<std::int64_t>>> cells) {
+                            const std::vector<std::vector<std::vector<std::int64_t>>>& rCells) {
         NativeCellBlock b;
         b.mType = cell_type_from_name(type);
         b.mTypeName = std::move(type);
-        detail::csr_from_cells(cells, b.mFlat, b.mRowOffsets, b.mFaceOffsets);
+        detail::csr_from_cells(rCells, b.mFlat, b.mRowOffsets, b.mFaceOffsets);
         mBlocks.push_back(std::move(b));
         mGlobalCsr.reset();
     }

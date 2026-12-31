@@ -73,12 +73,11 @@ export class Picker {
      * @param height canvas height in CSS pixels, for the y flip
      */
     pickAt(x: number, y: number, height: number): PickInfo | null {
-        if (this.renderer.tileScene) return this.pickTile(x, height - y);
+        if (this.renderer.tileScene) return this.pickTile(x, y, height);
         const polydata = this.renderer.data;
         if (!polydata || !this.canPick()) return null;
 
-        // Display space is y-up; the browser gives y-down.
-        this.picker.pick([x, height - y, 0], this.renderer.scene);
+        this.castAt(x, y, height);
         if (this.picker.getActors().length === 0 || this.hitIsClipped()) {
             this.clear();
             return null;
@@ -111,10 +110,10 @@ export class Picker {
     }
 
     /** As {@link pickAt}, on whichever tile is drawn there. */
-    private pickTile(x: number, y: number): PickInfo | null {
+    private pickTile(x: number, y: number, height: number): PickInfo | null {
         // The outline of the last pick would otherwise be hit first.
         this.highlightActor.setVisibility(false);
-        this.picker.pick([x, y, 0], this.renderer.scene);
+        this.castAt(x, y, height);
         const actor = this.picker.getActors()[0];
         const local = this.picker.getMapperPosition();
         const found =
@@ -136,10 +135,20 @@ export class Picker {
     cellAt(x: number, y: number, height: number): number | null {
         const polydata = this.renderer.data;
         if (!polydata) return null;
-        this.picker.pick([x, height - y, 0], this.renderer.scene);
+        this.castAt(x, y, height);
         if (this.picker.getActors().length === 0 || this.hitIsClipped()) return null;
         const id = this.renderer.toOriginalCell(this.picker.getCellId());
         return id >= 0 && id < polydata.getNumberOfCells() ? id : null;
+    }
+
+    /**
+     * Run the picker. vtk.js's display space is y-up where the browser's is
+     * y-down, and counts device pixels, of which a HiDPI screen has several to
+     * a CSS pixel.
+     */
+    private castAt(x: number, y: number, height: number): void {
+        const scale = this.renderer.view.getSize()[1] / height;
+        this.picker.pick([x * scale, (height - y) * scale, 0], this.renderer.scene);
     }
 
     /** The picker ignores clipping planes, so a hit on the clipped-away side is refused here. */

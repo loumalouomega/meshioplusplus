@@ -44,8 +44,7 @@
 // Project includes
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /** @brief Insertion-ordered `name -> T` store with O(1) lookup by name. */
 template <class T>
@@ -120,5 +119,4 @@ private:
 using NamedArrays = NamedItems<NDArray>;
 using NamedArrayLists = NamedItems<std::vector<NDArray>>;
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

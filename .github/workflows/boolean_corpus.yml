@@ -46,8 +46,8 @@ jobs:
           sudo apt-get install -y zlib1g-dev libtbb-dev pkg-config ninja-build
       - name: Install meshioplusplus
         run: |
-          python -m pip install --upgrade pip
-          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OCCT=OFF" python -m pip install .
+          python -m pip install --require-hashes -r requirements/build.txt
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OCCT=OFF" python -m pip install --no-build-isolation --no-deps .
       - name: Build Manifold from its pin
         run: sh build/build-manifold.sh "$HOME/manifold-install" --jobs "$(nproc)"
       - name: Build the harness

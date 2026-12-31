@@ -1,0 +1,2 @@
+# What the musllinux wheels are tested beside. netCDF4 has no musllinux wheel.
+h5py; python_version < "3.15"

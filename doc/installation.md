@@ -10,6 +10,8 @@ The base install requires NumPy and Rich (the CLI's output library). Most text-b
 
 ## Supported Python versions
 
+The wheels cover Linux with glibc 2.34 or later (`manylinux_2_34`) and, for the base package, Linux with musl such as Alpine 3.13 or later (`musllinux_1_2`), both on x86-64 and arm64; macOS 13.3 or later; and Windows on x86-64. The musl wheel has the same formats and operations as the glibc one, but the add-ons (`[occt]`, `[netgen]`, `[mmg]`, `[manifold]`) have no musl wheels and must be built from source there.
+
 A Python version is supported until its CPython end of life ([PEP 602](https://peps.python.org/pep-0602/): five years after its first release), and the first release after that date drops it. The minimum is Python 3.11 (`requires-python = ">=3.11"`) since v24.0.0, with wheels built for 3.11 through 3.15. On Python 3.10, `pip install meshioplusplus` gives v23.1.1, the last release that supports it.
 
 Free-threaded CPython wheels (`cp314t`, `cp315t` for the base package; `cp314t` for the add-ons) declare `py::mod_gil_not_used()`, so importing `meshioplusplus` leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process. Every wheel runs `tests/wheel_threads_smoke.py` before it is published: eight threads read, write and operate at once, must agree with a serial run bit for bit, and must leave the GIL off on a free-threaded build.
@@ -27,6 +29,7 @@ This pulls in:
 | `h5py` | CGNS, H5M, HMF, MED, XDMF (HDF data format) |
 | `netCDF4` | Exodus |
 | `polyscope` | the desktop viewer backend of `view()` and `screenshot()` |
+| `anywidget` | the [Jupyter widget](viewer.md#jupyter-widget) (`pip install meshioplusplus[widget]`) |
 
 The Linux and macOS wheels carry native HDF5 and netCDF, and need these two extras only where a file goes to the Python reference reader or writer. The Windows wheels are built without either library, so the two extras are how the HDF5 and netCDF formats work there; features that only the native HDF5 build has, such as polyhedral CGNS sections, need a source build with HDF5 on Windows (see [CGNS](formats/cgns.md)).
 

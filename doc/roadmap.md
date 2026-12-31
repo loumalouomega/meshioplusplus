@@ -237,12 +237,11 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 - **State today.** `SECURITY.md`, `.github/dependabot.yml`, SHA-pinned actions, `.github/workflows/scorecard.yml`, the weekly `deps-pins-check`, build-provenance attestation, `tools/gen_sbom.py` (CycloneDX), `REUSE.toml`, `LICENSES/`, an SPDX line in every installed header and `reuse lint` in the `lint` job are in place.
 - **Steps.**
-  - **3.14.8 Hash-pinned Python and npm installs in CI.** OpenSSF Scorecard's `PinnedDependencies` check raises 78 open code-scanning alerts: 75 `pip install` commands, 2 `npm` commands and 1 download-then-run step in `.github/workflows/{ci,notebooks,weekly_quality,wheels,wasm,tet_corpus,boolean_corpus,sonarcloud,packages,fuzz,docs}.yml` (`ci.yml` holds 55) install packages by name, so a compromised upload would reach a job unchecked.
+  - **3.14.8 Hash-pinned Python and npm installs in CI.** Every `pip install` and `npm` step of the workflows installs from a hash-locked file ([locked CI requirements](./static_analysis.md#locked-ci-requirements)), checked here by resolving each lock for its platforms and Python versions. Left: the first run of the whole matrix with them, and what Scorecard still reports on `master` afterwards (it may flag the installs of the project's own checkout, `pip install --no-deps .`, which have nothing to hash). The wheels themselves build in cibuildwheel's isolated environments, whose build requirements are not locked: `CIBW_BUILD_FRONTEND` with `--no-isolation` and a locked `CIBW_BEFORE_BUILD` would close that.
 - **Done when.** `PinnedDependenciesID` has no open alert. ([Details →](./roadmap_details/03_quality_of_implementation.md#314-supply-chain))
 
 ### 3.15 The platform matrix **S**
 
-- **3.15.2 musllinux.** All five `CIBW_SKIP` entries in `.github/workflows/wheels.yml` (lines 113, 248, 345, 445, 533) currently skip `*-musllinux*`. **S–M**
 - **3.15.3 Big-endian.** The weekly `s390x-big-endian` job in `.github/workflows/weekly_quality.yml` now cross-compiles natively on `x86_64` with `g++-s390x-linux-gnu` and executes `ctest` under `qemu-s390x -L /usr/s390x-linux-gnu` (eliminating the 180-minute QEMU compilation timeout). **S**
 
 Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#315-the-platform-matrix).
@@ -252,13 +251,6 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 - **3.16.1 Links.** `.github/workflows/links.yml` runs `lychee` on docs and is green. **S**
 
 Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#316-documentation-checks).
-
-### 3.17 Build ergonomics **S**
-
-- **3.17.1 CMake presets.** `CMakePresets.json` (including `msan`), `build/configure.sh --preset`, and eight CI jobs (`cpp-tests`, `coverage`, `cpp-sanitize`, `cpp-tsan`, `fuzz-msan`, `notebooks-julia`, `notebooks-r`, `notebooks-octave`) use `--preset`. **S**
-- **3.17.3 Compile time.** Optional precompiled headers (`MESHIOPLUSPLUS_USE_PCH`) are landed for `meshioplusplus_tests` in `CMakeLists.txt`, and `CMAKE_UNITY_BUILD=ON` is verified end-to-end on `meshioplusplus_core_obj`, `meshioplusplus_cli`, and `meshioplusplus_c_obj` (`libmeshioplusplus.so`). **M**
-
-Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#317-build-ergonomics).
 
 ### 3.22 The `kahip` wheels from 3.27 on mostly need AVX-512 **S** {#kahip-327}
 
@@ -323,17 +315,6 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 
 Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#41-registration-and-distribution).
 
-### 4.4 A CLI chatbot **S–M**
-
-- **State today.** `TOOL_REGISTRY` (`src/python/meshioplusplus/mcp/_tools.py` line 7665) maps 203 names to `{"fn", "wraps", "gated"}` with no schemas; `call_tool(name, kwargs)` (8517) dispatches and `guard` (8507) turns exceptions into `{"error", "error_type"}`; the sandbox is `_resolve` (325–349) under `_ROOT` (`set_root`, 269); results pass `_sanitize`/`_json_safe` (352–391).
-- **Steps.**
-  - **4.4.1 Reuse, not reimplementation.** The loop calls `_tools.call_tool` in-process: never a second dispatch, sandbox or sanitizer.
-  - **4.4.2 Tool schemas without the MCP SDK.** The provider needs a JSON schema per tool, and the `chat` extra must not require `mcp`.
-  - **4.4.3 v1 scope.** A stateless-per-turn loop (history and tool schemas out, tool calls executed, results fed back until a plain-text reply) over files under the working…
-  - **4.4.4 Packaging.** A `chat` extra carrying the provider's SDK, kept out of `[all]`; a new `_cli/_chat.py` with `chat_cmd` and one `_Verb("chat", "_chat", "chat_cmd", …)` row in `_cli/_main.py`'s `_VERBS`; `test_one_verb_imports_its_module_alone` (`tests/python/test_cli.py` line 300) guards that nothing else imports it.
-  - **4.4.5 Docs.** `doc/chat.md` on the section layout of [MCP](./mcp.md) (installation with the named error, running, the sandbox, what it can call), the sidebar…
-- **Done when.** `meshioplusplus chat --root examples "what cell types does bracket.vtu hold?"` answers by calling `info`, with a fake provider in CI and a real one by hand. ([Details →](./roadmap_details/04_ecosystem_reach.md#44-a-cli-chatbot))
-
 ### 4.7 Split Python packages: Windows **M**
 
 - **State today.** The provider registry, the add-on wheels and plugin loading work on Linux and macOS ([plan](./python_packages_plan.md)).
@@ -361,12 +342,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.9.3 Surfaces.** C: an opaque `mio_mcp_server` with `mio_mcp_server_create(const mio_mcp_opts*)`, `_handle(server, json, out, out_len)` in the `snprintf` convention, `_serve_stdio`, `_free`, and `mio_mcp_server_add_tool` taking a callback with a user pointer: the header's first callback typedef, so state its threading and re-entrancy rules there.
   - **4.9.4 Tests and docs.** A parity guard beside `test_every_operation_has_a_tool`: every native tool is a Python tool of the same name and schema, every Python tool is native or a…
 - **Done when.** A scripted JSON-RPC session (`initialize`, `tools/list`, `tools/call` of `info` and one pipeline step) against `meshioplusplus mcp` passes in the `mcp` job without Python… ([Details →](./roadmap_details/04_ecosystem_reach.md#49-an-mcp-server-for-programs-that-embed-meshio))
-
-### 4.12 A Jupyter widget **S–M**
-
-- **State today.** `view()` in a notebook embeds a self-contained page per cell: `build_page` (`src/python/meshioplusplus/_viewer_browser.py` line 170) fills three payload slots of `_viewer_assets/viewer.html` (a base64 VTP, stats, the view configuration) and `view_browser` (255) shows it as a `data:` URL iframe (303–310).
-- **Steps.** An anywidget `MeshWidget` (`src/python/meshioplusplus/_widget.py`, a `widget` extra): the front end is an ES module built from `src/viewer` by a third Vite target (`build:widget`, beside `build:web` and `build:embed`) exporting `render({model, el})`; traitlets for `color_by`, `time_step`, `clip`, `camera` (Python to JS) and `picked`, `selection` (JS to Python, wired where `__viewerState` is written); the mesh crosses as a binary buffer (the VTP bytes, not base64 in JSON), re-sent only when it changes.
-- **Done when.** Picking a cell in JupyterLab sets `widget.picked` in the kernel. **S–M** ([Details →](./roadmap_details/04_ecosystem_reach.md#412-a-jupyter-widget))
 
 ### 4.14 A C++20 named module **M, design pass first**
 
@@ -618,11 +593,11 @@ Open work only; what shipped is in `CHANGELOG.md`.
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, the upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
-4. **Quality and tooling ([§3](#quality-of-implementation))** — structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), digests on macOS and Windows (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
+4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings and front ends** — solver adapters (4.16) first, then the Jupyter widget (4.12), and IDE pipeline schema registration (4.25).
-8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
+7. **Bindings and front ends** — solver adapters (4.16) first, then IDE pipeline schema registration (4.25).
+8. **The embeddable MCP server (4.9)** — its design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
 10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 11. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.

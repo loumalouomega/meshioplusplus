@@ -442,6 +442,7 @@ if TYPE_CHECKING:
     from ._viewer import has_viewer, screenshot, view
     from ._vortex_criteria import vortex_criteria
     from ._voxelize import voxelize
+    from ._widget import mesh_widget
     from ._wrap import wrap
 
 
@@ -817,6 +818,7 @@ _LAZY_ATTRS = {
     "has_viewer": "_viewer",
     "screenshot": "_viewer",
     "view": "_viewer",
+    "mesh_widget": "_widget",
     "voxelize": "_voxelize",
     "octree": "_octree",
     "octree_mesh": "_octree_mesh",
@@ -1226,6 +1228,7 @@ __all__ = [
     "points_to_ip",
     "tensor_invariants",
     "view",
+    "mesh_widget",
     "screenshot",
     "has_viewer",
     "render_image",

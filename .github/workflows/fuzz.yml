@@ -71,7 +71,8 @@ jobs:
           done
       - name: Generate seeds
         run: |
-          python -m pip install '.[all]' pytest
+          python -m pip install --require-hashes -r requirements/all.txt
+          python -m pip install --no-build-isolation --no-deps .
           formats=$(grep -v '^#' tools/fuzz/library_formats.txt | paste -sd,)
           python tools/fuzz/seed_corpus.py library-seeds --library-readers --formats "$formats" \
             --replay build-library-fuzz/meshioplusplus_fuzz_replay
@@ -251,7 +252,9 @@ jobs:
           cmake --build build --target meshioplusplus_fuzz_read meshioplusplus_fuzz_replay
       # The generated seeds need the Python package; the fixture seeds do not.
       - name: Install meshio++ for the generated seeds
-        run: python -m pip install .
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m pip install --no-build-isolation --no-deps .
       - name: Build the seed corpora
         run: python tools/fuzz/seed_corpus.py seeds --replay build/meshioplusplus_fuzz_replay
       # Each campaign starts from the corpus of the last one (roadmap 3.1.6). An

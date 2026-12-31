@@ -73,8 +73,7 @@ jobs:
           python-version: "3.12"
       - name: Install Conan
         run: |
-          python -m pip install --upgrade pip
-          pip install "conan>=2.0,<3"
+          python -m pip install --require-hashes -r requirements/conan.txt
           conan profile detect --force
       - name: Use the platform's own cmake on arm64 (ConanCenter's binary is 403ing)
         # ConanCenter's `cmake/binary` recipe fetches prebuilt tarballs straight

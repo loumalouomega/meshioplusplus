@@ -782,13 +782,13 @@ void bind_core_ops_graph(py::module_& m) {
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
-            const auto [o, d] = core_ray_arrays(origins, directions);
+            const auto rays = core_ray_arrays(origins, directions);
             meshioplusplus::CastRaysOptions options;
             options.mMaxDistance = max_distance;
             options.mRegion = region;
             options.mAllHits = all_hits;
-            const meshioplusplus::CastRaysResult r =
-                core_nogil([&] { return meshioplusplus::cast_rays(cpp, o, d, options); });
+            const meshioplusplus::CastRaysResult r = core_nogil(
+                [&] { return meshioplusplus::cast_rays(cpp, rays.first, rays.second, options); });
             return core_cast_rays_dict(r, all_hits);
         },
         py::arg("mesh"), py::arg("origins"), py::arg("directions"), py::arg("max_distance") = 0.0,
@@ -810,12 +810,12 @@ void bind_core_ops_graph(py::module_& m) {
                py::array_t<double, py::array::c_style | py::array::forcecast> origins,
                py::array_t<double, py::array::c_style | py::array::forcecast> directions,
                double max_distance, bool all_hits) {
-                const auto [o, d] = core_ray_arrays(origins, directions);
+                const auto rays = core_ray_arrays(origins, directions);
                 meshioplusplus::CastRaysOptions options;
                 options.mMaxDistance = max_distance;
                 options.mAllHits = all_hits;
                 const meshioplusplus::CastRaysResult r =
-                    core_nogil([&] { return self.CastRays(o, d, options); });
+                    core_nogil([&] { return self.CastRays(rays.first, rays.second, options); });
                 return core_cast_rays_dict(r, all_hits);
             },
             py::arg("origins"), py::arg("directions"), py::arg("max_distance") = 0.0,

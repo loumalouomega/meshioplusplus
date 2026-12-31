@@ -1,0 +1,9 @@
+# Builds the core and runs a plain pytest: most jobs need no more. With this
+# installed, `pip install --no-build-isolation --no-deps .` fetches nothing.
+pip
+build
+cmake
+ninja
+pybind11
+pytest
+scikit-build-core

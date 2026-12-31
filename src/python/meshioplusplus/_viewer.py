@@ -799,7 +799,9 @@ def view(
         with vtk.js, inline in a notebook or in the default browser;
         ``"terminal"`` takes over the terminal (see
         :func:`~meshioplusplus.tui`), where ``kind`` has no effect because the
-        viewer draws a volume's skin, 2-D cells, lines and points as they are.
+        viewer draws a volume's skin, 2-D cells, lines and points as they are;
+        ``"widget"`` returns a Jupyter widget that reports picks and selections
+        back to Python (see :func:`~meshioplusplus.mesh_widget`).
     color_by :
         name of a mapped quantity to enable on load. Note that a vector array
         ``v`` also yields ``v:magnitude``, and a tensor its components — the
@@ -815,19 +817,22 @@ def view(
         ``up_dir="z_up"``). For the browser, ``quality=True`` bakes per-cell
         quality metrics into the page so it can colour by them offline. For
         the terminal, the render options of :func:`~meshioplusplus.tui`
-        (``view="+x"``, ``edges="all"``, ``cmap="magma"``, ...).
+        (``view="+x"``, ``edges="all"``, ``cmap="magma"``, ...). For the
+        widget, the attributes of :func:`~meshioplusplus.mesh_widget`.
 
     Returns
     -------
     The registered polyscope structure, or for the browser backend the path to
     the generated page (``None`` when displayed inline in a notebook), or
-    ``None`` for the terminal backend, which returns when the user quits.
+    ``None`` for the terminal backend, which returns when the user quits, or
+    the widget, which a notebook cell displays when it is its last value.
 
     Raises
     ------
     ImportError
         when ``backend="polyscope"`` and polyscope is not installed. Install it
-        with ``pip install meshioplusplus[viewer]``.
+        with ``pip install meshioplusplus[viewer]``. Likewise ``"widget"``
+        without anywidget (``meshioplusplus[widget]``).
     ValueError
         on an unknown ``backend``/``kind``, or a ``color_by`` naming no array.
     RuntimeError
@@ -836,10 +841,10 @@ def view(
     NotImplementedError
         when ``backend="terminal"`` and the compiled core is unavailable.
     """
-    if backend not in ("auto", "polyscope", "browser", "terminal"):
+    if backend not in ("auto", "polyscope", "browser", "terminal", "widget"):
         raise ValueError(
             f"meshio++: view: unknown backend '{backend}' "
-            "(expected auto, polyscope, browser or terminal)"
+            "(expected auto, polyscope, browser, terminal or widget)"
         )
     if backend == "auto":
         backend = _auto_backend()
@@ -852,6 +857,16 @@ def view(
             options["color_by"] = color_by
         tui(mesh, title=name, **options)
         return None
+
+    if backend == "widget":
+        from ._widget import mesh_widget
+
+        if kind not in ("auto", "surface"):
+            raise ValueError(
+                f"meshio++: view: backend='widget' cannot render kind='{kind}'; "
+                "it draws a surface"
+            )
+        return mesh_widget(mesh, color_by=color_by, **backend_options)
 
     if backend == "browser":
         from ._viewer_browser import view_browser

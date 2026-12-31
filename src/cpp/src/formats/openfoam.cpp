@@ -1096,10 +1096,12 @@ FoamCloudEntries foam_read_cloud_entries(const fs::path& rPath) {
         if (raw.substr(0, foam_body_start(raw)).find("arch") == std::string_view::npos)
             widths = {{true, 4, 8}, {true, 8, 8}, {true, 4, 4}, {true, 8, 4}};
         const bool read =
-            n == 0 || std::any_of(widths.begin(), widths.end(), [&](const FoamFormat& rFormat) {
-                return foam_scan_binary_cloud(raw, start, n, rFormat, 3, 1, out) ||
-                       foam_scan_binary_cloud(raw, start, n, rFormat, 4, 3, out);
-            });
+            n == 0 ||
+            std::any_of(widths.begin(), widths.end(),
+                        [&, start = start](const FoamFormat& rFormat) {
+                            return foam_scan_binary_cloud(raw, start, n, rFormat, 3, 1, out) ||
+                                   foam_scan_binary_cloud(raw, start, n, rFormat, 4, 3, out);
+                        });
         if (!read)
             throw ReadError("OpenFOAM: the binary particle list " + where +
                             " does not hold the entries its count names");

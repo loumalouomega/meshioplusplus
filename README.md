@@ -1281,7 +1281,7 @@ with meshioplusplus.BlockWriter("big.vtkhdf", n_points, [("tetra", n_tets)],
 
 *The browser viewer — reading, rendering and converting entirely client-side.*
 
-One call, two backends:
+One call, several backends:
 
 ```python
 import meshioplusplus
@@ -1290,6 +1290,7 @@ mesh = meshioplusplus.read("part.msh")
 meshioplusplus.view(mesh)                      # pick a backend automatically
 meshioplusplus.view(mesh, backend="polyscope") # a native desktop window
 meshioplusplus.view(mesh, backend="browser")   # vtk.js, in a browser or notebook
+meshioplusplus.view(mesh, backend="widget")    # a Jupyter widget: picks come back to Python
 ```
 
 For a native PySide6 ribbon, a VTK viewport with layer visibility and camera bookmarks, searchable operations, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) section below.
@@ -1548,6 +1549,23 @@ claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
 Then ask the agent to convert, inspect, slice, partition, … and it drives the 273 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+
+</details>
+
+<details>
+<summary><b>Chat</b> — ask about mesh files in words, from the terminal (click to expand)</summary>
+
+### Chat
+
+Without an MCP host, `meshioplusplus chat` lets a Claude model call the same tools and answer in the terminal:
+
+```sh
+pip install "meshioplusplus[chat]"
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+meshioplusplus chat --read-only "which of the .vtu files here has inverted cells?"
+```
+
+The meshes stay on your machine: the model sees your question and the tools' JSON reports. It reaches only the working directory (or `--root DIR`). See [the chat docs](https://loumalouomega.github.io/meshioplusplus/chat.html).
 
 </details>
 
@@ -1930,6 +1948,7 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | Project | Extra | Used for | License |
 | --- | --- | --- | --- |
 | [Polyscope](https://polyscope.run/) | `[viewer]`, `[all]` | the desktop viewer and `screenshot()` | MIT |
+| [anywidget](https://anywidget.dev/) | `[widget]` | the Jupyter widget, `mesh_widget()` | MIT |
 | [PyVista](https://pyvista.org/) | `[pyvista]` / `[interop]` | `to_pyvista()` / `from_pyvista()` | BSD-3-Clause |
 | [trimesh](https://trimesh.org/) | `[trimesh]` / `[interop]` | `to_trimesh()` / `from_trimesh()` | MIT |
 | [Open3D](https://www.open3d.org/) | `[open3d]` | `to_open3d()` / `from_open3d()` | MIT |
@@ -1940,6 +1959,7 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | [zarr](https://zarr.dev/) | `[zarr]` | the `write_dataset(format="zarr")` chunked-dataset backend | MIT |
 | [CuPy](https://cupy.dev/) | — (wheels are CUDA-version-specific, e.g. `cupy-cuda13x` — see the GPU docs) | `to_cupy()` / `from_cupy()` | MIT |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | `[mcp]` | the `meshioplusplus-mcp` server exposing every operation to AI agents | MIT |
+| [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) | `[chat]` | `meshioplusplus chat` | MIT |
 | [h5py](https://www.h5py.org/) | `[all]` | the Python fallback for CGNS, H5M, MED, XDMF | BSD-3-Clause |
 | [netCDF4](https://unidata.github.io/netcdf4-python/) | `[all]` | the Python fallback for Exodus | MIT |
 | [KaHIP](https://kahip.github.io/) | `[kahip]` / CMake | the quality graph-partitioning backend | MIT |

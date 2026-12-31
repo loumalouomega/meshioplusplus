@@ -32,12 +32,12 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 // Project includes
+#include "../detail/stack_thread.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/ndarray.hpp"
@@ -1288,7 +1288,7 @@ public:
             mNextIndex = Index + 1;
             std::promise<Mesh> prom;
             mNext = prom.get_future();
-            mWorker = std::thread([this, Index, p = std::move(prom)]() mutable {
+            mWorker = detail::StackThread([this, Index, p = std::move(prom)]() mutable {
                 try {
                     p.set_value(sequence_read_step(mEntries, Index + 1, mFormat, mOptions));
                 } catch (...) {
@@ -1304,7 +1304,7 @@ private:
     const std::string& mFormat;
     const ReadOptions& mOptions;
     bool mEnabled;
-    std::thread mWorker;
+    detail::StackThread mWorker;
     std::future<Mesh> mNext;
     std::size_t mNextIndex = 0;
 };

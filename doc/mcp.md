@@ -52,6 +52,8 @@ meshio++: mcp server: mcp is not installed; install it with
 
 `meshioplusplus.mcp.has_mcp()` answers the same question without raising.
 
+Without an MCP client, [`meshioplusplus chat`](./chat.md) lets a model call the same tools from the terminal.
+
 ## Running the server
 
 The server speaks stdio (the standard local-agent transport):

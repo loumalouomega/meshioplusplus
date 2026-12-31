@@ -204,6 +204,70 @@ jobs:
           path: ./wheelhouse/*.whl
 
   # ---------------------------------------------------------------------------
+  # The base wheel for musl (Alpine), roadmap 3.15.2. Its own job, because
+  # nothing of the manylinux recipe carries over: the image's own GCC has
+  # <format>, there is no gcc-toolset, and auditwheel puts libstdc++ into the
+  # wheel, as musllinux wheels do (the tag promises only libc). The add-ons have
+  # no musllinux wheels. A failure here leaves a release without these wheels, it
+  # does not stop it.
+  # ---------------------------------------------------------------------------
+  build_musllinux:
+    name: Wheels for musllinux on ${{ matrix.os }}
+    if: inputs.platform != 'macos-only'
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+
+      - name: Cache the static libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/deps
+          key: deps-wheels-musl-${{ matrix.os }}-${{ hashFiles('build/build-permissive-libs.sh', 'build/deps-pins.sh') }}
+
+      - name: Build the static libraries
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project \
+            "quay.io/pypa/musllinux_1_2_$(uname -m)" bash -c \
+            "apk add --no-cache git cmake make curl zlib-dev &&
+             git config --global --add safe.directory '*' &&
+             sh build/build-permissive-libs.sh build/deps --jobs \$(nproc)"
+
+      - name: Build wheels
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+        env:
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+          CIBW_SKIP: "*-manylinux* *_i686"
+          CIBW_MUSLLINUX_X86_64_IMAGE: "quay.io/pypa/musllinux_1_2_x86_64"
+          CIBW_MUSLLINUX_AARCH64_IMAGE: "quay.io/pypa/musllinux_1_2_aarch64"
+          CIBW_ENVIRONMENT_LINUX: >-
+            CMAKE_PREFIX_PATH="/project/build/deps"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+          CIBW_TEST_REQUIRES: "pytest"
+          # h5py only, and only where it has a musllinux wheel (netCDF4 has none):
+          # wheel_base_smoke.py skips the checks of whichever is absent.
+          CIBW_BEFORE_TEST: >-
+            pip install --only-binary :all: --require-hashes -r requirements/wheel-musl.txt
+            || echo "no h5py wheel for this Python"
+          CIBW_TEST_COMMAND: >-
+            python -c "import meshioplusplus; print(meshioplusplus.__version__, meshioplusplus._core.__parallel_backend__)"
+            &&
+            python {project}/tests/wheel_base_smoke.py
+            &&
+            python {project}/tests/wheel_threads_smoke.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-musllinux-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
+  # ---------------------------------------------------------------------------
   # The meshioplusplus-occt add-on (roadmap 4.7): OpenCASCADE as shared objects
   # beside an extension that registers the CAD kernel with the base wheel's
   # shared core. Built on the same runner as the base wheel, from the base wheel
@@ -592,8 +656,13 @@ jobs:
     if: inputs.platform != 'macos-only'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Build sdist
-        run: pipx run build --sdist
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m build --no-isolation --sdist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdist
@@ -648,7 +717,6 @@ jobs:
       - name: Build the extension zip
         if: steps.check.outputs.present == 'true'
         run: |
-          python -m pip install --upgrade pip
           python src/blender/build_extension.py \
             --platform ${{ matrix.platform }} \
             --local-wheel 'wheelhouse/${{ matrix.wheel }}' \
@@ -713,7 +781,6 @@ jobs:
       - name: Build the bundle
         if: steps.check.outputs.present == 'true'
         run: |
-          python -m pip install --upgrade pip
           python src/paraview/build_bundle.py \
             --platform ${{ matrix.platform }} \
             --python-tag ${{ matrix.python }} \
@@ -752,20 +819,22 @@ jobs:
         run: |
           tag="cp$(python -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')"
           whl="$(ls wheelhouse/meshioplusplus-*-${tag}-*manylinux*x86_64.whl | head -n 1)"
-          python -m pip install --upgrade pip
           if python -c 'import sys; raise SystemExit(0 if sys.version_info < (3, 15) else 1)'; then
-            python -m pip install "${whl}[all]"
-            python -m pip install vtk || true
+            python -m pip install --require-hashes -r requirements/all.txt
+            # Everything it asks for is there: this only checks that it does.
+            python -m pip install --no-index "${whl}[all]"
+            python -m pip install --require-hashes -r requirements/frd.txt || true  # vtk
           else
             # h5py and netCDF4 do not ship cp315 wheels yet; still verify the
             # wheel itself and inline-XML XDMF under STRICT_CORE.
-            python -m pip install "${whl}"
+            python -m pip install --require-hashes -r requirements/build.txt
+            python -m pip install --no-index "${whl}"
           fi
           python tests/wheel_ubuntu_smoke.py
 
   publish:
     name: Publish to PyPI
-    needs: [build_wheels, build_sdist, build_occt_addon, build_netgen_addon, build_mmg_addon, build_manifold_addon, verify_linux_ubuntu]
+    needs: [build_wheels, build_musllinux, build_sdist, build_occt_addon, build_netgen_addon, build_mmg_addon, build_manifold_addon, verify_linux_ubuntu]
     runs-on: ubuntu-24.04
     if: >-
       startsWith(github.ref, 'refs/tags/v') && !cancelled() &&

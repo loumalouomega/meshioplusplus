@@ -1877,6 +1877,43 @@ Roadmap 5.8.2 asked whether writers should give the [library lock](#compression-
 
 The small meshes are fully serial, and it is the library that is: in the first row the calls into HDF5 are over 90% of the instructions of both writers (closing the chunked datasets 59% of `write_vtkhdf`, creating them 43% of `write_xdmf`), `vtkhdf_collect` is 3.6% and XDMF's light data under 8%. Preparing outside the lock could save that much and no more, so the item closed as a [non-goal](./roadmap_details/non_goals.md).
 
+## Where the compile time goes {#compile-time}
+
+A Clang build with `-ftime-trace` records what each translation unit spent its time on, and `tools/time_trace_report.py` sums the traces of a tree: the slowest units, and the headers and template families that cost the most over all of them.
+
+```bash
+CC=clang CXX=clang++ CXXFLAGS=-ftime-trace cmake -S . -B /tmp/trace -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build /tmp/trace
+python3 tools/time_trace_report.py /tmp/trace
+```
+
+December 2026, Clang 18, `-O3`, the core and the Python bindings with HDF5, netCDF and zlib: 511 units, 6,758 s of compiler time. The seconds are inflated because the machine was shared with another build, so compare rows, not the totals with another machine's. A header's time includes the headers it pulls in and a template's the ones it instantiates: rows overlap and do not add up.
+
+| Unit | Seconds | | Header | Seconds | Units | | Template family | Seconds | Uses |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `formats/exodus.cpp` | 118 | | `backends/meshio_mesh.hpp` | 419 | 408 | | `std::vformat_to` | 84 | 384 |
+| `detail/step_brep.cpp` | 68 | | `ndarray.hpp` | 218 | 461 | | `std::vector` | 57 | 11,164 |
+| `_core_formats_a.cpp` | 59 | | `<algorithm>` | 173 | 482 | | `pybind11::cpp_function` | 57 | 710 |
+| `_core_formats_b.cpp` | 59 | | `<cmath>` | 151 | 489 | | `std::unordered_map::operator[]` | 54 | 1,506 |
+| `detail/quad_layout.cpp` | 55 | | `<memory>` | 142 | 417 | | `std::vector::_M_realloc_insert` | 50 | 6,475 |
+| `formats/cgns.cpp` | 54 | | `detail/geometry.hpp` | 99 | 272 | | `std::formatter::format` | 45 | 4,307 |
+
+There is no hot spot to remove. The mesh header is 6% of the time over the 408 units that need it, about one second each, and most of that is the standard library; `log.hpp`'s formatting is about 1%. What the trace build did find was elsewhere:
+
+- CMake scanned every source for C++ modules, which none has: 490 of 1,032 build steps. `CMAKE_CXX_SCAN_FOR_MODULES` is now off.
+- Twelve files did not compile with Clang and OpenMP together, because a lambda captured a structured binding.
+
+Splitting the Python bindings (`_core.cpp`, 14,018 lines) into thirteen units of at most 1,700 lines changed this, with GCC 13 at `-O3 -flto` on an idle four-core machine:
+
+| | before | after |
+| --- | --- | --- |
+| recompiling after a change to one binding | 49 s | 7 to 13 s |
+| peak memory of the compiler | 3.3 GB | 1.0 GB |
+| all binding units, four at a time | 49 s | 35 s |
+| all binding units, one at a time | 49 s | 125 s |
+
+The last row is the price: each unit reads pybind11 and the core's headers again, so a machine with one core builds the bindings more slowly than before.
+
 ## Landing a performance change
 
 A performance change starts from a measured or code-verified slowdown in a path a user hits, with the shape of the fix named, and shows its before and after on the harness: `benchmark/bench.py` for I/O, `tools/bench_ops.sh` for operations, `benchmark/viewer_surface.mjs` for the browser viewer's render path. The [Clang-Tidy performance audit](#clang-tidy-performance-audit) finds candidates; its findings are advisory and must pass the same gates. The roadmap's performance section closed in October 2026; what was measured and not taken is recorded with its [non-goals](./roadmap.md#non-goals-and-decisions-taken).
