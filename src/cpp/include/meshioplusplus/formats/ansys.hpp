@@ -58,6 +58,10 @@ namespace meshioplusplus {
  * wall zone of the lower-dimensional block (or `ansys:zone`) whose facet
  * matches it, the rest in a default wall. Zone names (`45` sections) come from
  * the regions. Polygons and polyhedra are written as element type 7.
+ * `field_data["fluent:zone_type:<name>"]` gives a boundary zone another type than wall.
+ *
+ * A name that ends with `.cas` gets the cell data in the `.dat` beside it, for the
+ * variables Fluent has a number for; any other name holds the mesh alone.
  *
  * @param rPath filesystem path to write
  * @param rMesh the mesh to write

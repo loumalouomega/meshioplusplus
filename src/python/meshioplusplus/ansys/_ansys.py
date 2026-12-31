@@ -21,6 +21,7 @@ Fluent itself cannot read; such a file reads as before, cells only.
 import os
 import re
 from collections import defaultdict
+from typing import NamedTuple
 
 import numpy as np
 
@@ -32,7 +33,7 @@ from .._files import open_file
 from .._mesh import CellBlock, Mesh
 from .._regions import Region
 from .._skin import _CELL_FACES
-from ._variables import variable_name
+from ._variables import variable_id, variable_name
 
 # Cell element types (zone header field 4) with a fixed node count.
 _CELL_TYPES = {
@@ -695,13 +696,74 @@ def _name(name):
     return name or "zone"
 
 
-def write(filename, mesh, binary=True):
-    """Write a Fluent mesh (``write_ansys`` in ansys.cpp, byte for byte).
+# The codes of the boundary types that need nothing but their faces: a periodic
+# boundary needs its pairs, and a fan or a porous jump lies between two cells.
+_BOUNDARY_CODES = {
+    "wall": 3,
+    "pressure-inlet": 4,
+    "inlet-vent": 4,
+    "intake-fan": 4,
+    "pressure-outlet": 5,
+    "exhaust-fan": 5,
+    "outlet-vent": 5,
+    "symmetry": 7,
+    "pressure-far-field": 9,
+    "velocity-inlet": 10,
+    "mass-flow-inlet": 20,
+    "interface": 24,
+    "outflow": 36,
+    "axis": 37,
+}
+_ZONE_TYPE = "fluent:zone_type:"
 
-    The cells are the blocks of the mesh's highest dimension (2 or 3), written
-    as faces with ``c0``/``c1``; blocks one dimension lower name boundary zones;
-    anything else is dropped with a warning.
-    """
+
+class _OutZone(NamedTuple):
+    """A zone of a written case: the cell or face ids from ``first`` to ``last``."""
+
+    id: int
+    type: str
+    name: str
+    code: int  # of a face zone's type; 1 for a cell zone
+    first: int
+    last: int
+
+
+class _OutCase:
+    """A mesh as a Fluent case lists it, cells and faces in the order of their ids: the
+    twin of ``FluentOut`` (``detail/fluent_case.hpp``). ``faces`` holds
+    ``(nodes, c0, c1)`` with 0-based nodes and cell ids, 0 for none; ``cells`` the mesh
+    cell of each id and ``face_cells`` the one that lies on each face, -1 for none."""
+
+    def element_type(self, zone):
+        types = self.cell_types[zone.first - 1 : zone.last]
+        return types[0] if all(t == types[0] for t in types) else 0
+
+    def face_type(self, zone):
+        sizes = [len(f[0]) for f in self.faces[zone.first - 1 : zone.last]]
+        if max(sizes) > 4:
+            return 5
+        return sizes[0] if min(sizes) == max(sizes) and sizes[0] >= 2 else 0
+
+    def field(self, mesh, name):
+        """``(width, single, cell values, face values)`` of one cell data array."""
+        blocks = [np.asarray(a) for a in mesh.cell_data[name]]
+        single = all(a.dtype == np.float32 for a in blocks)
+        flat = [a.reshape(len(a), -1).astype(float) for a in blocks if len(a)]
+        width = flat[0].shape[1]
+        flat = np.concatenate([*flat, np.full((1, width), np.nan)])
+        return width, single, flat[self.cells], flat[self.face_cells]
+
+
+def _stated_type(mesh, name):
+    value = mesh.field_data.get(_ZONE_TYPE + name)
+    if value is None:
+        return ""
+    return bytes(np.asarray(value).ravel().astype(np.uint8)).decode("utf-8", "replace")
+
+
+def _case_of(mesh):  # noqa: C901
+    """The case that holds a mesh: the blocks of the highest dimension as cells, their
+    faces, and the blocks one dimension lower as boundary zones."""
     points = np.asarray(mesh.points, dtype=np.float64)
     npoints, pdim = points.shape
     if pdim not in (2, 3):
@@ -848,6 +910,7 @@ def write(filename, mesh, binary=True):
             n += 1
 
     face_zone = [0] * len(faces)
+    face_cell = [-1] * len(faces)
     face_zones = [[fresh(), "interior", [], dim - 1, []]]
     face_zone_pos = {}
     by_key = {}
@@ -870,10 +933,12 @@ def write(filename, mesh, binary=True):
                     block_id = fresh()
                 z = block_id
             face_zone[f] = z
+            face_cell[f] = int(bases[b]) + i
             if z not in face_zone_pos:
                 face_zone_pos[z] = len(face_zones)
                 face_zones.append([z, "wall", [], dim - 1, []])
             face_zones[face_zone_pos[z]][2].append(int(bases[b]) + i)
+            face_zones[face_zone_pos[z]][4].append(f)
     if unmatched:
         warn(
             f"Fluent: {unmatched} facet cell(s) are not on the boundary of the cells "
@@ -884,13 +949,12 @@ def write(filename, mesh, binary=True):
         if face[2] >= 0:
             face_zones[0][4].append(f)
             continue
-        if not face_zone[f]:
-            if not default_wall:
-                default_wall = fresh()
-                face_zone_pos[default_wall] = len(face_zones)
-                face_zones.append([default_wall, "wall", [], dim - 1, []])
-            face_zone[f] = default_wall
-        face_zones[face_zone_pos[face_zone[f]]][4].append(f)
+        if face_zone[f]:
+            continue
+        if not default_wall:
+            default_wall = fresh()
+            face_zones.append([default_wall, "wall", [], dim - 1, []])
+        face_zones[-1][4].append(f)
     node_zone = fresh()
 
     def zone_name(zone):
@@ -906,9 +970,136 @@ def write(filename, mesh, binary=True):
                         return _name(r.name)
         return f"{ztype}_{zid}"
 
-    other_cell_data = [k for k in mesh.cell_data if k != "ansys:zone"]
-    if mesh.point_data or other_cell_data or mesh.field_data:
-        _provenance.note("data-dropped", "a Fluent mesh file holds no data arrays")
+    out = _OutCase()
+    out.dim, out.points, out.node_zone = dim, points, node_zone
+    out.cells, out.cell_types, out.cell_zones = [], [], []
+    for zone in cell_zones:
+        name = zone_name(zone)
+        kind = "solid" if _stated_type(mesh, name) == "solid" else "fluid"
+        first = len(out.cells) + 1
+        out.cells += [cell_to_global[c] for c in zone[4]]
+        out.cell_types += [
+            _element_type(mesh.cells[cell_block[c]].type) for c in zone[4]
+        ]
+        out.cell_zones.append(_OutZone(zone[0], kind, name, 1, first, len(out.cells)))
+    out.faces, out.face_cells, out.face_zones = [], [], []
+    for zone in face_zones:
+        if not zone[4]:
+            continue
+        name, kind, code = zone_name(zone), zone[1], 2
+        if kind == "wall":
+            stated = _stated_type(mesh, name)
+            code = _BOUNDARY_CODES.get(stated, 0)
+            kind, code = (stated, code) if code else ("wall", 3)
+        first = len(out.faces) + 1
+        for f in zone[4]:
+            nodes, c0, c1 = faces[f]
+            out.faces.append((nodes, fluent_cell[c0], 0 if c1 < 0 else fluent_cell[c1]))
+            out.face_cells.append(face_cell[f])
+        out.face_zones.append(
+            _OutZone(zone[0], kind, name, code, first, len(out.faces))
+        )
+    return out
+
+
+def _out_names(mesh):
+    return sorted(k for k in mesh.cell_data if k != "ansys:zone")
+
+
+def _out_report(mesh, data, unknown, why):
+    """Note and warn about the arrays a write leaves out (``fluent_out_report``)."""
+    if (
+        mesh.point_data
+        or unknown
+        or (not data and _out_names(mesh))
+        or any(not k.startswith(_ZONE_TYPE) for k in mesh.field_data)
+    ):
+        _provenance.note(
+            "data-dropped",
+            (
+                "a Fluent data file holds the values of cells"
+                if data
+                else "a Fluent mesh file holds no data arrays"
+            ),
+        )
+    if unknown:
+        warn(f"Fluent: {why}; not written: {', '.join(unknown)}")
+
+
+def _out_stale(data):
+    if data and os.path.isfile(data):
+        warn(
+            f"Fluent: {data} is from an earlier case, and is read with the one written now"
+        )
+
+
+def _data_beside(case, suffix):
+    """The data file beside a case, ``None`` for another name."""
+    cas = ".cas" + suffix
+    if not isinstance(case, (str, os.PathLike)):
+        return None
+    name = os.fspath(case)
+    if len(name) <= len(cas) or not name.endswith(cas):
+        return None
+    return name[: -len(cas)] + ".dat" + suffix
+
+
+def _holds(values, zone):
+    return not np.isnan(values[zone.first - 1 : zone.last]).all()
+
+
+def _write_dat(path, mesh, case, names, binary):
+    """The solution of a case: one section per variable and zone that has values."""
+    with open_file(path, "wb") as fh:
+        line = _provenance.lines(_provenance.SlotTier.SINGLE_LINE)[0]
+        fh.write(
+            f'(0 "{line}")\n\n'
+            '(0 "Machine Config:")\n(4 (60 0 0 1 2 4 4 4 8 4 4))\n\n'
+            f'(0 "Grid size:")\n(33 ({len(case.cells)} {len(case.faces)} '
+            f'{len(case.points)}))\n\n(0 "Data:")\n'.encode()
+        )
+        for name in names:
+            width, single, *sides = case.field(mesh, name)
+            key = ("2300" if single else "3300") if binary else "300"
+            for values, zones, what in (
+                (sides[0], case.cell_zones, "cells"),
+                (sides[1], case.face_zones, "faces"),
+            ):
+                for z in zones:
+                    if not _holds(values, z):
+                        continue
+                    rows = values[z.first - 1 : z.last]
+                    fh.write(
+                        f'\n(0 "{name}, {z.type} zone {z.id}, {len(rows)} {what}:")\n'
+                        f"({key} ({variable_id(name)} {z.id} {width} 0 1 "
+                        f"{z.first} {z.last})\n(".encode()
+                    )
+                    if binary:
+                        fh.write(rows.astype("<f4" if single else "<f8").tobytes())
+                        fh.write(f"\nEnd of Binary Section   {key}))\n".encode())
+                    else:
+                        text = "".join(
+                            " ".join(f"{v:.16e}" for v in r) + "\n" for r in rows
+                        )
+                        fh.write(f"\n{text}))\n".encode())
+
+
+def write(filename, mesh, binary=True):
+    """Write a Fluent mesh (``write_ansys`` in ansys.cpp, byte for byte).
+
+    The cells are the blocks of the mesh's highest dimension (2 or 3), written
+    as faces with ``c0``/``c1``; blocks one dimension lower name boundary zones;
+    anything else is dropped with a warning. A case (``.cas``) gets its cell data in
+    the ``.dat`` beside it.
+    """
+    case = _case_of(mesh)
+    data = _data_beside(filename, "")
+    names = [k for k in _out_names(mesh) if data and variable_id(k)]
+    unknown = [k for k in _out_names(mesh) if data and k not in names]
+    _out_report(mesh, bool(data), unknown, "a Fluent data file numbers its variables")
+    if not names:
+        _out_stale(data)
+    dim, points = case.dim, case.points
 
     def hx(v):
         return f"{v:x}"
@@ -917,11 +1108,11 @@ def write(filename, mesh, binary=True):
         out = []
         out.append(f'(1 "{_provenance.lines(_provenance.SlotTier.SINGLE_LINE)[0]}")\n')
         out.append(f"(2 {dim})\n")
-        out.append(f"(10 (0 1 {hx(npoints)} 0 {dim}))\n")
-        out.append(f"(13 (0 1 {hx(len(faces))} 0))\n")
-        out.append(f"(12 (0 1 {hx(len(cell_to_global))} 0))\n")
+        out.append(f"(10 (0 1 {hx(len(points))} 0 {dim}))\n")
+        out.append(f"(13 (0 1 {hx(len(case.faces))} 0))\n")
+        out.append(f"(12 (0 1 {hx(len(case.cells))} 0))\n")
         out.append(
-            f"({'3010' if binary else '10'} ({hx(node_zone)} 1 {hx(npoints)} 1 {dim})"
+            f"({'3010' if binary else '10'} ({hx(case.node_zone)} 1 {hx(len(points))} 1 {dim})"
         )
         fh.write("".join(out).encode())
         if binary:
@@ -953,46 +1144,29 @@ def write(filename, mesh, binary=True):
             text.append("))\n")
             fh.write("".join(text).encode())
 
-        first = 1
-        for zid, _, _, _, members in cell_zones:
-            types = [_element_type(mesh.cells[cell_block[c]].type) for c in members]
-            mixed = any(t != types[0] for t in types)
-            last = first + len(members) - 1
-            head = f"{hx(zid)} {hx(first)} {hx(last)} 1 {hx(0 if mixed else types[0])}"
-            if mixed:
-                write_ints("12", head, [[t] for t in types])
-            else:
+        for z in case.cell_zones:
+            kind = case.element_type(z)
+            head = f"{hx(z.id)} {hx(z.first)} {hx(z.last)} 1 {hx(kind)}"
+            if kind:
                 fh.write(f"(12 ({head}))\n".encode())
-            first = last + 1
-
-        first = 1
-        for zid, ztype, _, _, members in face_zones:
-            if not members:
-                continue
-            sizes = [len(faces[f][0]) for f in members]
-            uniform = all(s == sizes[0] for s in sizes)
-            if uniform and 2 <= sizes[0] <= 4:
-                ftype = sizes[0]
             else:
-                ftype = 5 if max(sizes) > 4 else 0
-            last = first + len(members) - 1
-            bc = "2" if ztype == "interior" else "3"
-            head = f"{hx(zid)} {hx(first)} {hx(last)} {bc} {hx(ftype)}"
-            rows = []
-            for f in members:
-                nodes, c0, c1 = faces[f]
-                row = [len(nodes)] if ftype in (0, 5) else []
-                row.extend(v + 1 for v in nodes)
-                row.append(fluent_cell[c0])
-                row.append(0 if c1 < 0 else fluent_cell[c1])
-                rows.append(row)
-            write_ints("13", head, rows)
-            first = last + 1
+                types = case.cell_types[z.first - 1 : z.last]
+                write_ints("12", head, [[t] for t in types])
 
-        names = []
-        for zone in cell_zones:
-            names.append(f"(45 ({zone[0]} fluid {zone_name(zone)})())\n")
-        for zone in face_zones:
-            if zone[4]:
-                names.append(f"(45 ({zone[0]} {zone[1]} {zone_name(zone)})())\n")
-        fh.write("".join(names).encode())
+        for z in case.face_zones:
+            kind = case.face_type(z)
+            head = f"{hx(z.id)} {hx(z.first)} {hx(z.last)} {hx(z.code)} {hx(kind)}"
+            rows = []
+            for nodes, c0, c1 in case.faces[z.first - 1 : z.last]:
+                row = [len(nodes)] if kind in (0, 5) else []
+                rows.append([*row, *(v + 1 for v in nodes), c0, c1])
+            write_ints("13", head, rows)
+
+        fh.write(
+            "".join(
+                f"(45 ({z.id} {z.type} {z.name})())\n"
+                for z in case.cell_zones + case.face_zones
+            ).encode()
+        )
+    if names:
+        _write_dat(data, mesh, case, names, binary)

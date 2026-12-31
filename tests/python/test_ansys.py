@@ -362,3 +362,33 @@ def test_the_name_of_every_variable(tmp_path):
         ("fluent:999", 999),
     ):
         assert b[name][0][0] == i
+
+
+@pytest.mark.parametrize("binary", [True, False])
+def test_the_data_of_a_case(tmp_path, binary, capfd):
+    """A `.cas` gets a `.dat`, byte for byte the same from both engines."""
+    points = [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]]
+    mesh = meshioplusplus.Mesh(
+        np.array(points, dtype=float),
+        [("quad", [[0, 1, 4, 3], [1, 2, 5, 4]]), ("line", [[0, 1]])],
+        cell_data={
+            "pressure": [np.array([1.5, 2.5]), np.array([3.5])],
+            "wall_shear": [np.full((2, 2), np.nan), np.array([[4.0, 5.0]])],
+            "temperature": [np.array([7, 8], np.float32), np.array([9], np.float32)],
+            "fluent:4321": [np.array([1, 2]), np.array([3])],
+            "colour": [np.array([1.0, 2.0]), np.array([3.0])],
+        },
+    )
+    for name, fn in (("core", meshioplusplus.ansys.write), ("python", _ansys.write)):
+        (tmp_path / name).mkdir()
+        fn(tmp_path / name / "a.cas", mesh, binary=binary)
+        assert "not written: colour" in capfd.readouterr().err.replace("\n", "")
+    for name in ("a.cas", "a.dat"):
+        one, two = tmp_path / "core" / name, tmp_path / "python" / name
+        assert one.read_bytes() == two.read_bytes()
+    for read in (meshioplusplus.ansys.read, _ansys.read):
+        back = read(tmp_path / "core" / "a.cas")
+        assert set(back.cell_data) == set(mesh.cell_data) - {"colour"} | {"ansys:zone"}
+        for k in ("pressure", "wall_shear", "temperature", "fluent:4321"):
+            for a, b in zip(mesh.cell_data[k], back.cell_data[k]):
+                np.testing.assert_array_equal(np.asarray(a, dtype=float), b)

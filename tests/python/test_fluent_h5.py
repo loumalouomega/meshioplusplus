@@ -8,7 +8,8 @@ import numpy as np
 import pytest
 
 import meshioplusplus
-from meshioplusplus import ReadError, _core
+from meshioplusplus import Mesh, ReadError, WriteError, _core
+from meshioplusplus.ansys import _ansys
 from meshioplusplus.fluent_h5 import _fluent_h5
 
 h5py = pytest.importorskip("h5py")
@@ -403,3 +404,204 @@ def test_not_a_case(tmp_path, read):
     for name in ("a.cas.h5", "missing.cas.h5"):
         with pytest.raises(ReadError):
             read(tmp_path / name)
+
+
+# --- writing: both forms, from both engines ---------------------------------------------
+
+
+@pytest.fixture(params=_ENGINES)
+def write(request, monkeypatch):
+    """Writes a file of either form with one engine."""
+    if request.param == "python":
+        writers = {".h5": _fluent_h5.write, "": _ansys.write}
+    else:
+        writers = {
+            ".h5": lambda path, mesh: _core.fluent_h5_write(str(path), mesh),
+            "": lambda path, mesh: _core.ansys_write(str(path), mesh, True),
+        }
+    return lambda path, mesh: writers[".h5" if str(path).endswith(".h5") else ""](
+        path, mesh
+    )
+
+
+def _zones(mesh):
+    return {(r.name, r.tag, r.dim, len(r.entries)) for r in mesh.regions}
+
+
+@pytest.mark.parametrize("ext", [".cas", ".cas.h5"])
+def test_a_case_written_again(tmp_path, write, ext):
+    a = meshioplusplus.read(ROOM)
+    write(tmp_path / f"a{ext}", a)
+    b = meshioplusplus.read(tmp_path / f"a{ext}")
+    np.testing.assert_array_equal(a.points, b.points)
+    assert _zones(a) == _zones(b)
+    for x, y in zip(a.cells, b.cells):
+        assert (x.type, len(x.data)) == (y.type, len(y.data))
+    lost = set(a.cell_data) - set(b.cell_data)
+    # Variables a legacy data file has no number for.
+    assert lost == (
+        set()
+        if ext == ".cas.h5"
+        else {
+            "artificial_wall_flag",
+            "dpm_partition",
+            "dt_bc_source",
+            "heat_flux_sensible",
+            "wall_vv",
+        }
+    )
+    for name in b.cell_data:
+        for x, y in zip(a.cell_data[name], b.cell_data[name]):
+            np.testing.assert_array_equal(x, y)
+    for name in ("inlet", "outlet", "wall-4", "fluid"):
+        key = f"fluent:zone_type:{name}"
+        assert bytes(a.field_data[key]) == bytes(b.field_data[key])
+
+
+def _every_type():
+    """A cube of each of five shapes apart from each other, two zones."""
+    unit = np.array(
+        [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]
+        + [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]],
+        dtype=float,
+    )
+    points = np.concatenate([unit + [3 * k, 0, 0] for k in range(4)])
+    cells = [
+        ("hexahedron", [list(range(8))]),
+        ("tetra", [[8, 9, 11, 12]]),
+        ("pyramid", [[16, 17, 18, 19, 20]]),
+        ("wedge", [[24, 25, 27, 28, 29, 31]]),
+        ("quad", [[0, 3, 2, 1]]),
+    ]
+    zone = [np.array([k]) for k in (5, 5, 5, 6, 9)]
+    pressure = [np.array([k], dtype=np.float32) for k in (1, 2, 3, 4, 5)]
+    return Mesh(points, cells, cell_data={"ansys:zone": zone, "pressure": pressure})
+
+
+@pytest.mark.parametrize("ext", [".cas", ".cas.h5"])
+def test_mixed_zones(tmp_path, write, ext):
+    write(tmp_path / f"a{ext}", _every_type())
+    mesh = meshioplusplus.read(tmp_path / f"a{ext}")
+    volume = {"hexahedron": 1, "tetra": 2, "pyramid": 3, "wedge": 4}
+    found = dict(zip((c.type for c in mesh.cells), mesh.cell_data["pressure"]))
+    assert {k: float(found[k][0]) for k in volume} == volume
+    marked = [
+        float(p[0])
+        for z, p in zip(mesh.cell_data["ansys:zone"], mesh.cell_data["pressure"])
+        if z[0] == 9
+    ]
+    assert marked == [5]
+
+
+@pytest.mark.skipif(not hasattr(_core, "fluent_h5_write"), reason="no HDF5 core")
+def test_both_engines_write_the_same_datasets(tmp_path):
+    for k, mesh in enumerate((_every_type(), meshioplusplus.read(ROOM))):
+        for d in ("core", "python"):
+            (tmp_path / d).mkdir(exist_ok=True)
+        _core.fluent_h5_write(str(tmp_path / "core" / f"{k}.cas.h5"), mesh)
+        _fluent_h5.write(tmp_path / "python" / f"{k}.cas.h5", mesh)
+        for ext in ("cas", "dat"):
+            with (
+                h5py.File(tmp_path / "core" / f"{k}.{ext}.h5") as a,
+                h5py.File(tmp_path / "python" / f"{k}.{ext}.h5") as b,
+            ):
+                names, other = [], []
+                a.visit(names.append)
+                b.visit(other.append)
+                assert names == other
+                for name in names:
+                    assert {n: (v.dtype, v[0]) for n, v in a[name].attrs.items()} == {
+                        n: (v.dtype, v[0]) for n, v in b[name].attrs.items()
+                    }
+                    if isinstance(a[name], h5py.Dataset):
+                        assert a[name].dtype == b[name].dtype
+                        assert a[name].shape == b[name].shape
+                        assert a[name][()].tobytes() == b[name][()].tobytes()
+
+
+def test_the_name_of_a_dataset(tmp_path, write, capfd):
+    names = {
+        "pressure": "phase-1/cells/SV_P",
+        "tke_m1": "phase-1/cells/SV_K_M1",
+        "udm_i": "phase-1/cells/SV_UDM_I",
+        "phase-2:vof": "phase-2/cells/SV_VOF",
+        "Temp": "phase-1/cells/Temp",  # Fluent has no name for it
+    }
+    mesh = Mesh(np.eye(4, 3), [("tetra", [[0, 1, 2, 3]])])
+    mesh.cell_data = {n: [np.array([float(k)])] for k, n in enumerate(names)}
+    mesh.cell_data["a/b"] = [np.array([1.0])]
+    write(tmp_path / "a.cas.h5", mesh)
+    with h5py.File(tmp_path / "a.dat.h5") as f:
+        for k, path in enumerate(names.values()):
+            assert f[f"results/1/{path}/1"][()] == [k]
+    assert "a/b" in capfd.readouterr().err
+    assert set(meshioplusplus.read(tmp_path / "a.cas.h5").cell_data) == {
+        "ansys:zone",
+        *names,
+    }
+
+
+@pytest.mark.parametrize("ext", ["", ".h5"])
+def test_a_mesh_file_has_no_data_file(tmp_path, write, ext, capfd):
+    write(tmp_path / f"a.msh{ext}", _every_type())
+    assert [p.name for p in tmp_path.iterdir()] == [f"a.msh{ext}"]
+    # A case without data leaves an older data file, and says so.
+    write(tmp_path / f"a.cas{ext}", _every_type())
+    assert (tmp_path / f"a.dat{ext}").exists()
+    capfd.readouterr()
+    mesh = _every_type()
+    del mesh.cell_data["pressure"]
+    write(tmp_path / f"a.cas{ext}", mesh)
+    assert "earlier case" in capfd.readouterr().err
+
+
+@pytest.mark.parametrize("ext", ["", ".h5"])
+def test_the_type_of_a_zone(tmp_path, write, ext):
+    mesh = _every_type()
+    mesh.regions = [
+        meshioplusplus.Region("top", "cell", [4], tag=9, dim=2),
+        meshioplusplus.Region("block", "cell", [0, 1, 2], tag=5, dim=3),
+    ]
+    for given, want in (("outflow", "outflow"), ("periodic", "wall"), ("?", "wall")):
+        for name, kind in (("top", given), ("block", "solid")):
+            mesh.field_data[f"fluent:zone_type:{name}"] = np.frombuffer(
+                kind.encode(), dtype=np.uint8
+            )
+        write(tmp_path / f"a.msh{ext}", mesh)
+        found = meshioplusplus.read(tmp_path / f"a.msh{ext}").field_data
+        assert bytes(found["fluent:zone_type:top"]).decode() == want
+        assert bytes(found["fluent:zone_type:block"]) == b"solid"
+
+
+def test_what_a_case_cannot_hold(tmp_path, write):
+    line = Mesh(np.zeros((2, 3)), [("line", [[0, 1]])])
+    with pytest.raises(WriteError):
+        write(tmp_path / "a.cas.h5", line)
+    with pytest.raises(WriteError):
+        write(tmp_path / "missing" / "a.cas.h5", _every_type())
+
+
+@pytest.mark.parametrize("ext", [".cas", ".cas.h5"])
+def test_vtk_reads_a_written_case(tmp_path, write, ext):
+    pytest.importorskip("vtk")
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    if ext == ".cas":
+        from vtkmodules.vtkIOGeometry import vtkFLUENTReader as Reader
+    else:
+        pytest.importorskip("vtkmodules.vtkIOFLUENTCFF")
+        from vtkmodules.vtkIOFLUENTCFF import vtkFLUENTCFFReader as Reader
+
+    write(tmp_path / f"a{ext}", _every_type())
+    reader = Reader()
+    reader.SetFileName(str(tmp_path / f"a{ext}"))
+    reader.UpdateInformation()
+    reader.EnableAllCellArrays()
+    reader.Update()
+    out = reader.GetOutput()
+    first, second = out.GetBlock(0), out.GetBlock(1)
+    assert [first.GetCellType(k) for k in range(3)] == [12, 10, 14]
+    assert second.GetCellType(0) == 13
+    name = "PRESSURE" if ext == ".cas" else "SV_P"
+    values = vtk_to_numpy(first.GetCellData().GetArray(name))
+    np.testing.assert_array_equal(values, [1, 2, 3])

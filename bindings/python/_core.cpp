@@ -12702,6 +12702,13 @@ finalizes.
                              core_nogil([&] { return meshioplusplus::read_fluent_h5(path, o); }));
                      }),
           py::arg("path"), py::arg("data") = "", py::arg("sibling_data") = true);
+    m.def("fluent_h5_write", [](const std::string& path, py::object pymesh) {
+        meshioplusplus_py::PyMeshRefs refs;
+        // As ansys_write: polyhedra, polygons and the zone types of field_data.
+        meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(
+            pymesh, refs, /*lenient_field_data=*/false, /*allow_ragged=*/true);
+        core_nogil([&] { return meshioplusplus::write_fluent_h5(path, cpp); });
+    });
     core_def_write(m, "pyfr_write", &meshioplusplus::write_pyfr);
     m.def("pyfr_read",
           guard_read("pyfr",

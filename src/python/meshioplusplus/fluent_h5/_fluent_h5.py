@@ -9,9 +9,19 @@ import re
 
 import numpy as np
 
+from .. import _provenance
 from .._common import warn
-from .._exceptions import ReadError
-from ..ansys._ansys import _add_fields, _from_faces
+from .._exceptions import ReadError, WriteError
+from ..ansys._ansys import (
+    _add_fields,
+    _case_of,
+    _data_beside,
+    _from_faces,
+    _holds,
+    _out_names,
+    _out_report,
+    _out_stale,
+)
 
 _THREAD = re.compile(rb"\(\s*(?:39|45)\s*\(\s*(\d+)\s+([^\s()]+)\s+([^\s()]+)")
 
@@ -361,3 +371,219 @@ def read(filename, data=None, sibling_data=True):
         raise ReadError(f"Fluent HDF5: {exc}") from exc
     del mesh._fluent_ids
     return mesh
+
+
+def _dataset_name(array):
+    """``(phase, dataset)`` for an array: ``SV_P`` for ``pressure``, the array's own name
+    when the reader would not find it again in one of Fluent's, ``""`` when a dataset
+    cannot have the name."""
+    m = re.fullmatch(r"(phase-\d{1,5}):(.*)", array, re.DOTALL)
+    phase, name = m.groups() if m and m.group(1) != "phase-1" else ("phase-1", array)
+    base, suffix = name.upper(), ""
+    for s in ("_M1", "_M2", "_MEAN", "_RMS"):
+        if base.endswith(s) and len(base) > len(s):
+            base, suffix = base[: -len(s)], s
+            break
+    base = {v: k for k, v in _FIELDS.items()}.get(base.lower(), base)
+    for r in (f"SV_{base}{suffix}", name):
+        if r not in ("", ".", "fields") and not set("/;") & set(r):
+            if _field_name(r) == name:
+                return phase, r
+    return phase, ""
+
+
+def _put_attr(obj, name, value, dtype="<u8"):
+    obj.attrs.create(name, np.array([value], dtype=dtype))
+
+
+def _put_range(obj, first, last):
+    _put_attr(obj, "minId", first)
+    _put_attr(obj, "maxId", last)
+
+
+def _put_string(group, name, text):
+    raw = text.encode()
+    group.create_dataset(name, data=np.array([raw], dtype=f"S{len(raw) + 1}"))
+
+
+def _put(group, name, values, dtype):
+    """A dataset with its ``chunkDim``, which Fluent stores beside each."""
+    values = np.asarray(values, dtype=dtype)
+    options = {"compression": "gzip", "compression_opts": 4} if values.size else {}
+    out = group.create_dataset(name, data=values, **options)
+    _put_attr(out, "chunkDim", len(values))
+    return out
+
+
+def _put_settings(f):
+    settings = f.create_group("settings")
+    line = _provenance.lines(_provenance.SlotTier.SINGLE_LINE)[0]
+    _put_string(settings, "Origin", line)
+    _put_string(settings, "Solver", "ANSYS_FLUENT")
+    _put_string(settings, "Version", "20.2")  # the layout is that version's
+    return settings
+
+
+def _put_zones(parent, zones, dim, type_name, types):
+    """The rows of a ``zoneTopology``, one dataset per column."""
+    group = parent.create_group("zoneTopology")
+    if max(z.id for z in zones) > np.iinfo(np.int32).max:
+        raise WriteError("Fluent HDF5: a zone id does not fit 32 bits")
+    none = [0] * len(zones)
+    _put(group, "id", [z.id for z in zones], "<i4")
+    _put(group, "dimension", [dim] * len(zones), "<u8")
+    _put(group, "minId", [z.first for z in zones], "<u8")
+    _put(group, "maxId", [z.last for z in zones], "<u8")
+    _put(group, type_name, types, "<i4")
+    _put(group, "zoneType", [z.code for z in zones], "<i4")
+    _put(group, "childZoneId", none, "<i4")
+    listed = "cellType;childZoneId;zoneType;name"
+    if type_name == "faceType":
+        _put(group, "shadowZoneId", none, "<i4")
+        _put(group, "flags", none, "<i4")
+        listed = "childZoneId;faceType;flags;shadowZoneId;zoneType;name"
+    _put_string(group, "fields", listed)
+    _put_string(group, "name", ";".join(z.name for z in zones))
+    _put_attr(group, "nZones", len(zones))
+
+
+def _put_case(f, case):
+    npoints, nfaces = len(case.points), len(case.faces)
+    mesh = f.create_group("meshes/1")
+    _put_attr(mesh, "dimension", case.dim, "<i4")
+    _put_attr(mesh, "version", 2, "<i4")
+    for what, n in (("node", npoints), ("face", nfaces), ("cell", len(case.cells))):
+        _put_attr(mesh, f"{what}Count", n)
+        _put_attr(mesh, f"{what}Offset", 0)
+
+    nodes = mesh.create_group("nodes")
+    _put_range(
+        _put(nodes.create_group("coords"), "1", case.points[:, : case.dim], "<f8"),
+        1,
+        npoints,
+    )
+    zones = nodes.create_group("zoneTopology")
+    _put(zones, "id", [1], "<i4")
+    for name, value in (("dimension", case.dim), ("minId", 1), ("maxId", npoints)):
+        _put(zones, name, [value], "<u8")
+    _put_attr(zones, "nZones", 1)
+
+    faces = mesh.create_group("faces")
+    sizes = [len(row) for row, _, _ in case.faces]
+    if max(sizes) > np.iinfo(np.int16).max:
+        raise WriteError("Fluent HDF5: a face with more than 32,767 nodes")
+    section = faces.create_group("nodes/1")
+    _put(section, "nnodes", sizes, "<i2")
+    _put(section, "nodes", [n + 1 for row, _, _ in case.faces for n in row], "<u4")
+    _put_range(section, 1, nfaces)
+    _put_attr(faces["nodes"], "nSections", 1)
+    c0 = faces.create_group("c0")
+    _put_range(_put(c0, "1", [c for _, c, _ in case.faces], "<u4"), 1, nfaces)
+    _put_attr(c0, "nSections", 1)
+    # Only the interior faces have a cell on their other side.
+    c1 = faces.create_group("c1")
+    interior = [z for z in case.face_zones if z.type == "interior"]
+    for k, z in enumerate(interior, 1):
+        cells = [c for _, _, c in case.faces[z.first - 1 : z.last]]
+        _put_range(_put(c1, str(k), cells, "<u4"), z.first, z.last)
+    _put_attr(c1, "nSections", len(interior))
+    types = [case.face_type(z) for z in case.face_zones]
+    _put_zones(faces, case.face_zones, case.dim, "faceType", types)
+
+    cells = mesh.create_group("cells")
+    ctype = cells.create_group("ctype")
+    types = [case.element_type(z) for z in case.cell_zones]
+    for k, (z, kind) in enumerate(zip(case.cell_zones, types), 1):
+        section = ctype.create_group(str(k))
+        _put_attr(section, "elementType", kind, "<i2")
+        _put_range(section, z.first, z.last)
+        if kind == 0:
+            _put(section, "cell-types", case.cell_types[z.first - 1 : z.last], "<i2")
+    _put_attr(ctype, "nSections", len(types))
+    _put_zones(cells, case.cell_zones, case.dim, "cellType", types)
+
+    settings = _put_settings(f)
+    _put_string(settings, "Cortex Variables", "(38 ())")
+    _put_string(settings, "Domain Variables", "(64 ())")
+    _put_string(settings, "Rampant Variables", "(37 ())")
+    _put_string(settings, "TGrid Variables", "(60 ())")
+    threads = "\n".join(
+        f"(39 ({z.id} {z.type} {z.name} 1)(\n))"
+        for z in case.cell_zones + case.face_zones
+    )
+    _put_string(settings, "Thread Variables", threads)
+
+
+def _put_field(side, name, values, single, zones):
+    """The values of one array on the zones that have any: a section for each run of
+    zones whose ids follow one another."""
+    runs = []
+    for z in zones:
+        if not _holds(values, z):
+            continue
+        if runs and runs[-1][1] + 1 == z.first:
+            runs[-1][1] = z.last
+        else:
+            runs.append([z.first, z.last])
+    if not runs:
+        return
+    group = side.create_group(name)
+    for k, (first, last) in enumerate(runs, 1):
+        rows = values[first - 1 : last]
+        rows = rows[:, 0] if rows.shape[1] == 1 else rows
+        _put_range(_put(group, str(k), rows, "<f4" if single else "<f8"), first, last)
+    _put_attr(group, "nSections", len(runs))
+
+
+def _put_data(f, case_name, mesh, case, names):
+    settings = _put_settings(f)
+    _put_string(settings, "Case File", os.path.basename(case_name))
+    _put_string(settings, "Data Variables", "(37 ())")
+    results = f.create_group("results")
+    _put_attr(results, "version", 1, "<i4")
+    run = results.create_group("1")
+    _put_attr(run, "version", 2, "<i4")
+    for phase in sorted(names):
+        group = run.create_group(phase)
+        _put_attr(group, "phaseId", int(phase[6:]), "<i2")
+        cells, faces = group.create_group("cells"), group.create_group("faces")
+        for name, array in sorted(names[phase].items()):
+            _, single, on_cells, on_faces = case.field(mesh, array)
+            _put_field(cells, name, on_cells, single, case.cell_zones)
+            _put_field(faces, name, on_faces, single, case.face_zones)
+        for side in (cells, faces):
+            _put_string(side, "fields", "".join(f"{k};" for k in side))
+            _put_attr(side, "version", 1, "<i4")
+
+
+def write(filename, mesh):
+    """Write a mesh as a Fluent HDF5 case and its cell data as the ``.dat.h5`` beside it:
+    the twin of ``write_fluent_h5``, with the same datasets."""
+    import h5py
+
+    case = _case_of(mesh)
+    if max(len(case.points), len(case.faces)) >= np.iinfo(np.uint32).max:
+        raise WriteError("Fluent HDF5: an id does not fit 32 bits")
+    path = os.fspath(filename)
+    data = _data_beside(path, ".h5")
+    names, unknown = {}, []
+    for array in _out_names(mesh) if data else ():
+        phase, name = _dataset_name(array)
+        if not name or name in names.setdefault(phase, {}):
+            unknown.append(array)
+        else:
+            names[phase][name] = array
+    names = {phase: found for phase, found in names.items() if found}
+    _out_report(
+        mesh, bool(data), unknown, "a dataset cannot have the name of these arrays"
+    )
+    if not names:
+        _out_stale(data)
+    try:
+        with h5py.File(path, "w") as f:
+            _put_case(f, case)
+        if names:
+            with h5py.File(data, "w") as f:
+                _put_data(f, path, mesh, case, names)
+    except OSError as exc:
+        raise WriteError(f"Fluent HDF5: could not write {path}: {exc}") from None

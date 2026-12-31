@@ -55,7 +55,7 @@ Checks that need the vendor tool itself, or a file it wrote that no public sourc
 
 The [vendor-runtime routes](../vendor_routes.md) of v16.13.0 are tested against stand-ins of the vendor APIs only (`tests/python/test_contrib_routes.py`, run by the `optional-readers` job of `ci.yml`). Each needs one recorded run; what to install for it:
 
-- **Blocker.** All 18 probes (2.2.1–2.2.18) require commercial vendor licences, vendor-only binary files not publicly redistributable, or external post-processor binaries (`abaqus python`, Marc/Mentat PyPost, Ansys DPF Server, Windows Femap, Tecplot 360/`preplot`, ANSA/HyperMesh, OpenRadioss `anim_to_vtk`, LS-PrePost, Patran/Simcenter, `cgx -b`, `febio4`, or ParaView's `ADIOS2VTXReader` / DOLFINx). Locally, all route wrappers are verified with stand-ins (`pytest tests/python/test_contrib_routes.py -v`).
+- **Blocker.** All 19 probes (2.2.1–2.2.19) require commercial vendor licences, vendor-only binary files not publicly redistributable, or external post-processor binaries (`abaqus python`, Marc/Mentat PyPost, Ansys DPF Server, Windows Femap, Tecplot 360/`preplot`, ANSA/HyperMesh, OpenRadioss `anim_to_vtk`, LS-PrePost, Patran/Simcenter, Ansys Fluent, `cgx -b`, `febio4`, or ParaView's `ADIOS2VTXReader` / DOLFINx). Locally, all route wrappers are verified with stand-ins (`pytest tests/python/test_contrib_routes.py -v`).
 
 - **2.2.1 Abaqus `.odb`.** Abaqus 2020 or later (its `abaqus python`, whose bundled numpy the script needs; 2023 and before run Python 2.7, 2024 and later Python 3). Run `contrib/abaqus_odb/odb_to_vtu.py` on a job with shells, C3D20R and an assembly-level set, and compare its nodal `U` and centroidal `S` against the same job's `.fil` read natively ([route](../routes/abaqus_odb.md)).
 - **2.2.2 Marc `.t16`.** Marc/Mentat 2020 or later with PyPost (`py_post`, run with Mentat's Python). Run `contrib/marc_t16/t16_to_vtu.py` on a job that writes both `.t16` and `.t19`, and compare against the `.t19` read natively; confirm that post file position 0 holds the model ([route](../routes/marc_t16.md)).
@@ -78,6 +78,7 @@ The readers:
 - **2.2.16 FEBio `.xplt`.** FEBio Studio or `febio4` opening a file meshio++ wrote: the remeshed series (a mesh section per remeshed step), surfaces with per-surface-node variables, and the compressed states.
 - **2.2.17 Nastran HDF5.** MSC's own post-processors (Patran, Simcenter) reading a file meshio++ wrote: its tables follow the column sets of the six MSC Nastran 2020 files, but the `CBUSH`, `CGAP`, `CMASS` and `CONM1` element tables and the `MAT5`, `MAT8`, `MAT9`, `PBARL`, `PBEAML` and `PCOMPG` tables have no sample, so they are not written; a file with them would add them.
 - **2.2.18 DOLFINx VTX.** ParaView's `ADIOS2VTXReader` (`tools/gen_vtx_reference.py` drives it) and DOLFINx reading a file meshio++ wrote with several cell types or parts (one block per type and part, with `meshio.shared_points`): both read one cell type per file, so this is meshio++'s own extension of the layout; and a `VTXMeshPolicy.reuse` file (ParaView 6.1 aborts on every step after the first of DOLFINx's own).
+- **2.2.19 Fluent.** Fluent opening the `.cas`/`.dat` and `.cas.h5`/`.dat.h5` pairs meshio++ writes (`file/read-case-data`), from a solution of its own and from an OpenFOAM one: whether the settings a written case leaves empty get their defaults, and whether an array of a name Fluent does not know is skipped. VTK's two Fluent readers check the layout today.
 
 Where each run lands (sources are under `src/cpp/src/formats/` with a twin under `src/python/meshioplusplus/<format>/`; tests under `tests/python/` and `tests/cpp/`):
 
@@ -101,6 +102,7 @@ Where each run lands (sources are under `src/cpp/src/formats/` with a twin under
 | 2.2.16 | `xplt.cpp` | [FEBio](../formats/xplt.md) *Notes* | `test_xplt.py` |
 | 2.2.17 | `nastran_h5.cpp` | [Nastran HDF5](../formats/nastran_h5.md) *Verification* | `test_nastran_h5.py` |
 | 2.2.18 | `vtx.cpp`; `tools/gen_vtx_reference.py` | [VTX](../formats/vtx.md) *Validation* | `test_vtx.py`, `test_vtx.cpp` |
+| 2.2.19 | `ansys.cpp`, `fluent_h5.cpp` | [Fluent](../formats/ansys.md) *Notes*, [Fluent HDF5](../formats/fluent_h5.md) *Test data and compatibility* | `test_ansys.py`, `test_fluent_h5.py` |
 
 ### 2.3 Depth in formats already read {#format-depth}
 
@@ -171,17 +173,7 @@ Modern MBE (Model-Based Engineering) CAD workflows export ISO 10303-242 (`AP242`
 
 Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](#landing-checklists).
 
-Items 2.4.1–2.4.9 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; items 2.4.11 and 2.4.12 are new high-value interchange formats for subsurface energy/reservoir simulation, and block-structured AMR solvers.
-
-#### 2.4.1 Fluent case and data
-
-- **State today.** Both engines read the legacy `.msh`/`.cas` with its `.dat` (`ansys.cpp`, `ansys/_ansys.py`) and the HDF5 `.cas.h5` with its `.dat.h5` (`fluent_h5.cpp`, `fluent_h5/_fluent_h5.py`), checked against `vtkFLUENTReader` and `vtkFLUENTCFFReader`; both rebuild the cells with `detail/fluent_case.*`. Only the mesh is written, as a legacy `.msh`.
-- **Why.** Consumer: OpenFOAM, SU2 or a physics-ML prediction → Fluent as an initial solution, and Fluent → ParaView or a training set, which reads already.
-- **Reuse.** `write_ansys` (the faces, their two cells and the zones), `detail/fluent_variables.hpp` (names to sub-section ids), `flh5_names` (names to `SV_*`), `detail/hdf5_util.hpp`.
-- **Blocker.** VTK's readers check the layout; whether Fluent opens a `.cas.h5` of ours needs a licensed run.
-- **Steps.**
-  - **2.4.1.4 Writing.** Emit legacy `.cas`/`.dat` pairs in both engines; emit `.cas.h5`/`.dat.h5` once verified in Fluent (or mark `fluent_h5` in `READ_ONLY` with a 2.2 licensed-run probe until Fluent opens a written file). **M**
-- **Done when.** A written pair of either form reads back to the same mesh, zones and variables in both engines and in VTK's reader of that form, and Fluent opens it or [2.2](#awaiting-a-licensed-run) holds the probe.
+Items 2.4.2–2.4.9 are implemented in the tree and await upstream solver/viewer fixture cross-checks or wheel packaging; items 2.4.11 and 2.4.12 are new high-value interchange formats for subsurface energy/reservoir simulation, and block-structured AMR solvers.
 
 #### 2.4.2 PLOT3D: verify
 

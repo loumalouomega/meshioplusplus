@@ -38,7 +38,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`febio`](./formats/febio.md) | `.feb` | ✓ | ✓ | — | [7/8 cells · data PC · regions CPS](./conformance.md#febio) |
 | [`femap`](./formats/femap.md) | `.neu` | ✓ | ✓ | — | [8/8 cells · data PC · regions CP](./conformance.md#femap) |
 | [`flac3d`](./formats/flac3d.md) | `.f3grid` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#flac3d) |
-| [`fluent_h5`](./formats/fluent_h5.md) | `.cas.h5`, `.msh.h5` | ✓ (an HDF5 Fluent case with its `.dat.h5` data) | — | HDF5 (core), `h5py` (Python) | [read-only](./conformance.md#fluent-h5) |
+| [`fluent_h5`](./formats/fluent_h5.md) | `.cas.h5`, `.msh.h5` | ✓ (an HDF5 Fluent case with its `.dat.h5` data) | ✓ | HDF5 (core), `h5py` (Python) | [4/8 cells · data C · regions C](./conformance.md#fluent-h5) |
 | [`flux`](./formats/flux.md) | `.pf3` | ✓ | ✓ | — | [8/8 cells · no data](./conformance.md#flux) |
 | [`frd`](./formats/frd.md) | `.frd` | ✓ | ✓ | — | [6/8 cells · data P](./conformance.md#frd) |
 | [`freefem`](./formats/freefem.md) | `.msh` | ✓ | ✓ | — | [2/8 cells · no data](./conformance.md#freefem) |

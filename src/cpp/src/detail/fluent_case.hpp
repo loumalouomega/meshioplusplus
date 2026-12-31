@@ -132,5 +132,76 @@ Mesh build_fluent_mesh(FluentCase&& rCase, FluentIds& rIds);
 void add_fluent_fields(Mesh& rMesh, const FluentIds& rIds,
                        const std::map<std::string, FluentField>& rFields);
 
+/// `field_data` of this prefix and a zone's name holds the zone's type.
+inline const std::string kFluentZoneType = "fluent:zone_type:";
+
+/// One face of a written case.
+struct FluentOutFace {
+    std::vector<std::int64_t> mNodes;  ///< 0-based, wound for `mC0`, `mC1`.
+    std::int64_t mC0, mC1;             ///< Cell ids, 0 for none.
+    std::int64_t mCell;                ///< The mesh cell that lies on it, -1 for none.
+};
+
+/// A zone of a written case: the cell or face ids from `mFirst` to `mLast`.
+struct FluentOutZone {
+    std::int64_t mId;
+    std::string mType, mName;
+    std::int64_t mCode;  ///< Of a face zone's type; 1 for a cell zone.
+    std::int64_t mFirst, mLast;
+};
+
+/// A mesh as a Fluent case lists it, cells and faces in the order of their ids.
+struct FluentOut {
+    int mDim = 0;
+    std::int64_t mNodeZone = 0;
+    std::vector<std::int64_t> mCells;  ///< The mesh cell of each cell id.
+    std::vector<int> mCellTypes;       ///< Fluent's element type of each cell id.
+    std::vector<FluentOutFace> mFaces;
+    std::vector<FluentOutZone> mCellZones, mFaceZones;
+
+    /// The one element type of a cell zone, 0 when it has several.
+    int ElementType(const FluentOutZone& rZone) const;
+    /// 2, 3 or 4 for a face zone of that many nodes a face, 5 with larger faces, 0 mixed.
+    int FaceType(const FluentOutZone& rZone) const;
+};
+
+/// One cell data array on the cell ids and face ids of a case, NaN where a face has no
+/// cell of the mesh.
+struct FluentOutField {
+    std::size_t mWidth = 1;
+    bool mSingle = true;  ///< Whether it is float32.
+    std::vector<double> mCells, mFaces;
+
+    /// Whether a zone has a value in `rValues`, one of the two above.
+    bool Holds(const std::vector<double>& rValues, const FluentOutZone& rZone) const;
+};
+
+/**
+ * @brief The case that holds a mesh: the blocks of the highest dimension as cells, their
+ *        faces, and the blocks one dimension lower as boundary zones.
+ *
+ * `cell_data["ansys:zone"]` gives the zone ids, the regions their names and
+ * `field_data["fluent:zone_type:<name>"]` their types.
+ * @throws WriteError if the mesh has no cells Fluent can hold.
+ */
+FluentOut fluent_case_of(const Mesh& rMesh);
+
+/// The cell data arrays a data file can hold.
+std::vector<std::string> fluent_out_names(const Mesh& rMesh);
+FluentOutField fluent_out_field(const Mesh& rMesh, const FluentOut& rOut,
+                                const std::string& rName);
+
+/// Notes and warns about the arrays a write leaves out; `Data` says that it writes a data
+/// file, and `rUnknown` which arrays that cannot hold, because `rWhy`.
+void fluent_out_report(const Mesh& rMesh, bool Data, const std::vector<std::string>& rUnknown,
+                       const std::string& rWhy);
+
+/// The data file beside a case (`run.cas` and `run.dat`, before `rSuffix`), or an empty
+/// string for another name.
+std::string fluent_data_beside(const std::string& rCase, const std::string& rSuffix);
+
+/// Warns when a case is written without data beside the data file of an older one.
+void fluent_out_stale(const std::string& rData);
+
 }  // namespace detail
 }  // namespace meshioplusplus

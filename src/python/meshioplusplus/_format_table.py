@@ -532,6 +532,7 @@ WRITER_NAMES = (
     "febio",
     "femap",
     "flac3d",
+    "fluent_h5",
     "flux",
     "frd",
     "freefem",

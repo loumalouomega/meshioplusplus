@@ -37,6 +37,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="febio">`febio`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64?, `c_i32` float64? | — | cell, point, side |
 | <span id="femap">`femap`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64 | `c_f64` float64, `c_i32` float64 | — | cell, point |
 | <span id="flac3d">`flac3d`</span> |  |  | ✓ | ✓ | ✓ | ✓ | ↻ | ✓ | exact | — | — | — | — |
+| <span id="fluent-h5">`fluent_h5`</span> |  |  | ✗ | ✗ | ↻ | ↻ | ✓ | ✓ | exact | — | `c_f64` float64, `c_i32` float64 | — | cell |
 | <span id="flux">`flux`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | — |
 | <span id="frd">`frd`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | — | — | — |
 | <span id="freefem">`freefem`</span> |  |  | ✓ |  | ✓ |  |  |  | exact | — | — | — | — |
@@ -139,6 +140,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 - **`dex`**: DEX stores one nodal field over a node set: cells are not kept.
 - **`dxf`**: A drawing exchange file: a line mesh is written as one `LINE` per segment, a `fit_curves` sketch as `LINE`, `ARC` and `CIRCLE` entities, and only the drawing comes back (`dxf:entity`, `dxf:type`). Vertex cells are skipped and surface or volume cells are refused by name.
 - **`e57`**: E57 is a terrestrial LiDAR point-cloud format: every node is kept as a vertex, with optional intensity and RGB point data; the pye57 twin stores coordinates in single precision.
+- **`fluent_h5`**: The cells of a legacy `.msh` (see `ansys`), and the values of the data file beside a `.cas.h5`, which are floating point.
 - **`frd`**: Nodal, with no sets: cell data, regions and other field data are dropped with a warning, and values print at six digits (`E12.5`). No vertex or pyramid element exists. Only `frd:group` and `frd:material` come back as cell data.
 - **`freesurfer`**: A FreeSurfer surface holds vertices and triangles; overlays live in their own curv and annot files, which meshio++ reads but does not write.
 - **`gifti`**: A GIFTI surface is one triangle set with per-vertex arrays in float32 or int32; a point region is written only as a LabelTable entry (a non-negative tag).
@@ -201,6 +203,5 @@ Every registered format is meant to read and write, in both engines ([roadmap de
 | Format | Missing | Why, and the item that closes it |
 |---|---|---|
 | <span id="ansys-rst-cyclic">`ansys_rst_cyclic`</span> | writer | Exempt, not a gap: not a file of its own but the full rotor that a static cyclic-symmetry `.rst` expands to, read from `ansys_rst`'s file. Its write side is `ansys_rst`'s cyclic option (roadmap non-goals: every format reads and writes). |
-| <span id="fluent-h5">`fluent_h5`</span> | writer | Tracked gap, roadmap §2.4.1.4: no writer yet. Only Fluent can tell whether a case of ours opens. |
 | <span id="iges">`iges`</span> | writer | Exempt, not a gap: a CAD exchange format read through OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes. |
 | <span id="openscad">`openscad`</span> | writer | Exempt, not a gap: an OpenSCAD script/CSG input CAD format read through OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes. |

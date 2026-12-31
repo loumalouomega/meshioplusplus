@@ -26,7 +26,12 @@ def read(filename, data=None, sibling_data=True):
 
 
 def write(filename, mesh, binary=True):
-    """Write an Ansys/Fluent .msh file (C++ core, Python fallback)."""
+    """Write a Fluent mesh (``.msh``) or case (``.cas``) (C++ core, Python fallback).
+
+    A case gets its cell data in the ``.dat`` beside it, for the names Fluent has a
+    number for; a mesh file holds none. ``field_data["fluent:zone_type:<name>"]`` gives
+    the type of a zone.
+    """
     if not is_buffer(filename, "w"):
         try:
             _core.ansys_write(str(filename), mesh, binary)

@@ -88,6 +88,7 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
 - **2.2.16 FEBio `.xplt`.** FEBio Studio or `febio4` opening a file meshio++ wrote: the remeshed series (a mesh section per remeshed step), surfaces with per-surface-node variables, and the compressed…
 - **2.2.17 Nastran HDF5.** MSC's own post-processors (Patran, Simcenter) reading a file meshio++ wrote: its tables follow the column sets of the six MSC Nastran 2020 files, but the `CBUSH`, `CGAP`…
 - **2.2.18 DOLFINx VTX.** ParaView's `ADIOS2VTXReader` (`tools/gen_vtx_reference.py` drives it) and DOLFINx reading a file meshio++ wrote with several cell types or parts (one block per type and part…
+- **2.2.19 Fluent.** Fluent opening the `.cas`/`.dat` and `.cas.h5`/`.dat.h5` pairs meshio++ writes, with the solution of the data file and an array of a name Fluent does not know; VTK's two Fluent readers check the layout today.
 | Item | Script or reader | Version recorded in | Stand-in or existing test |
 | --- | --- | --- | --- |
 | 2.2.1 | `contrib/abaqus_odb/odb_to_vtu.py` (with `contrib/common/mio_vtu_series.py`) | [route](./routes/abaqus_odb.md) *Checked against* | `test_contrib_routes.py::test_abaqus_odb_route`, `::test_abaqus_element_table`; compare with `test_abaqus_fil.py` |
@@ -108,6 +109,7 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
 | 2.2.16 | `xplt.cpp` | [FEBio](./formats/xplt.md) *Notes* | `test_xplt.py` |
 | 2.2.17 | `nastran_h5.cpp` | [Nastran HDF5](./formats/nastran_h5.md) *Verification* | `test_nastran_h5.py` |
 | 2.2.18 | `vtx.cpp`; `tools/gen_vtx_reference.py` | [VTX](./formats/vtx.md) *Validation* | `test_vtx.py`, `test_vtx.cpp` |
+| 2.2.19 | `ansys.cpp`, `fluent_h5.cpp` | [Fluent](./formats/ansys.md) *Notes*, [Fluent HDF5](./formats/fluent_h5.md) *Test data and compatibility* | `test_ansys.py`, `test_fluent_h5.py` |
 
 Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awaiting-a-licensed-run).
 
@@ -161,13 +163,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
 
 ### 2.4 New formats {#new-formats}
 
-
-#### 2.4.1 Fluent case and data **S**
-
-- **State today.** Both engines read the legacy `.msh`/`.cas` with its `.dat` (`ansys.cpp`, `ansys/_ansys.py`) and the HDF5 `.cas.h5` with its `.dat.h5` (`fluent_h5.cpp`, `fluent_h5/_fluent_h5.py`), checked against `vtkFLUENTReader` and `vtkFLUENTCFFReader`; both rebuild the cells with `detail/fluent_case.*`. Only the mesh is written, as a legacy `.msh`.
-- **Steps.**
-  - **2.4.1.4 Writing.** Emit legacy `.cas`/`.dat` pairs in both engines; emit `.cas.h5`/`.dat.h5` once verified in Fluent (or mark `fluent_h5` in `READ_ONLY` with a 2.2 licensed-run probe until Fluent opens a written file).
-- **Done when.** A written pair of either form reads back to the same mesh, zones and variables in both engines and in VTK's reader of that form ([Details →](./roadmap_details/02_format_reach.md#241-fluent-case-and-data))
 
 #### 2.4.2 PLOT3D: verify **XS**
 
@@ -694,7 +689,7 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
-2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.1, 2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside the two new interchange formats: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
+2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside the two new interchange formats: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.

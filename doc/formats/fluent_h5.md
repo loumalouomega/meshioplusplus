@@ -6,7 +6,7 @@ The files Ansys Fluent has written by default since 2020 R1, which its documenta
 |---|---|
 | **Format name** | `fluent_h5` |
 | **Extensions** | `.cas.h5`, `.msh.h5` |
-| **Read / Write** | ✓ / — ([why](../conformance.md#fluent-h5)) |
+| **Read / Write** | ✓ / ✓ |
 | **Extra dependencies** | HDF5 (`MESHIOPLUSPLUS_WITH_HDF5`) in the core; `h5py` for the Python reference |
 
 ## Reading
@@ -40,11 +40,28 @@ The first phase group is the mixture, or the only phase. The variables of a furt
 - **Interfaces.** The pieces of a non-conformal interface have no nodes of their own. The two zones that meet there are read as boundary zones, each with its own faces.
 - **Overset.** The cells are read with a warning: which of them the overset connectivity cuts away is not.
 
+## Writing
+
+```python
+meshioplusplus.write("run.cas.h5", mesh)   # and run.dat.h5 when the mesh has cell data
+meshioplusplus.write("run.msh.h5", mesh)   # the mesh alone
+```
+
+The cells, faces, zones, names and types are those of a written [legacy case](./ansys.md#writing), in the datasets of Fluent 2020 R2.
+
+- **The data file.** A `.cas.h5` gets its cell data in the `.dat.h5` beside it. An array goes to the dataset the reader finds it in: `pressure` to `SV_P`, `udm_i` to `SV_UDM_I`, `phase-2:vof` to `SV_VOF` of the second phase group. An array Fluent has no such name for, `Temp` say, keeps its own; ParaView shows it, and whether Fluent skips it is not known. A name with a `/` or `;` is not written, with a warning.
+- **Zones.** An array is written on the zones where it has a value, `float32` when it is so in the mesh and `float64` otherwise. A zone with some values keeps NaN for the rest.
+- A case without cell data has no data file. An older one beside it stays, with a warning, because a reader takes the two together.
+- Point data and field data other than the zone types are dropped.
+- **Hanging nodes.** Fluent joins a large face to the small ones across it by a tree, which is not written: those faces become walls, so a refined case read and written again has the same cells and new walls between them.
+
 ## Limitations
 
 - Residual histories, the solver's settings, partitions and user-defined functions are not read.
-- meshio++ does not write this format yet ([why](../conformance.md#fluent-h5)).
+- A case meshio++ wrote has not been opened in Fluent itself: [a licensed run](../roadmap.md#awaiting-a-licensed-run) is waited for (2.2.19).
 
 ## Test data and compatibility
 
 `tests/python/meshes/fluent_vtk/` holds `room.cas.h5` and `room.dat.h5`, a case of Fluent 2020 R2 from VTK's test data (BSD-3-Clause), beside the same case in legacy form. Both engines give the cell counts of every zone and the sum of every variable that `vtkFLUENTCFFReader` gives. The same comparison was made on VTK's `mesh_3ddp.cas.h5`, which is too large to keep here: 102,926 cells (polyhedra, prisms, tetrahedra, and hexahedra with refined faces), two interfaces and three phases. The refined and interface rules are tested on small files the tests write.
+
+Both engines write the same datasets. `vtkFLUENTCFFReader` read a written case of each of the two with the cell counts, volumes and variable sums of the source: 174 sums on the larger one.

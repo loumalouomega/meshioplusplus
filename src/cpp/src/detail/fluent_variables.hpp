@@ -384,4 +384,22 @@ inline std::string fluent_variable_name(std::int64_t Id) {
     return "fluent:" + std::to_string(Id);
 }
 
+/// The id of the variable named @p rName, 0 for one that has none.
+inline std::int64_t fluent_variable_id(const std::string& rName) {
+    for (const auto& [id, name] : kFluentVariables)
+        if (name == rName)
+            return id;
+    for (const auto& [first, prefix] : kFluentFamilies)
+        if (rName.size() == prefix.size() + 3 && rName.compare(0, prefix.size(), prefix) == 0)
+            for (std::int64_t id = first; id < first + 50; ++id)
+                if (fluent_variable_name(id) == rName)
+                    return id;
+    const std::string prefix = "fluent:";
+    const std::string digits = rName.rfind(prefix, 0) == 0 ? rName.substr(prefix.size()) : "";
+    if (digits.empty() || digits.size() > 9 || digits.front() == '0' ||
+        digits.find_first_not_of("0123456789") != std::string::npos)
+        return 0;
+    return std::stoll(digits);
+}
+
 }  // namespace meshioplusplus::detail

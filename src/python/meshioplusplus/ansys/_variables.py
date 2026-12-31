@@ -5,6 +5,8 @@ section carries. The ids and names are Fluent's own (``xfile.h``), as VTK's
 ``detail/fluent_variables.hpp``.
 """
 
+import re
+
 _VARIABLES = {
     1: "pressure",
     2: "momentum",
@@ -354,3 +356,19 @@ def variable_name(number):
         if first <= number < first + 50:
             return f"{prefix}_{number - first:02d}"
     return _VARIABLES.get(number, f"fluent:{number}")
+
+
+def variable_id(name):
+    """The number of the variable called ``name``, 0 for one that has none."""
+    if name in _IDS:
+        return _IDS[name]
+    digits = name[7:] if name.startswith("fluent:") else ""
+    if re.fullmatch("[1-9][0-9]{0,8}", digits):
+        return int(digits)
+    return 0
+
+
+_IDS = {
+    f"{prefix}_{k:02d}": first + k for first, prefix in _FAMILIES for k in range(50)
+}
+_IDS.update((name, number) for number, name in reversed(_VARIABLES.items()))

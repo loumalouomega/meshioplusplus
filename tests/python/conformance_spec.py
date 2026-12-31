@@ -1714,6 +1714,23 @@ SPEC: dict[str, dict] = {
         "note": "Triangle reads and writes 2-D triangulations only, so this row is observed "
         "on the planar part of the canonical mesh.",
     },
+    "fluent_h5": {
+        "cells": {
+            "triangle": "lost",
+            "quad": "lost",
+            "tetra": "reordered",
+            "hexahedron": "reordered",
+            "wedge": "exact",
+            "pyramid": "exact",
+        },
+        "points": "exact",
+        "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
+        "cell_data": {"c_f64": "float64", "c_i32": "float64"},
+        "field_data": False,
+        "regions": ["cell"],
+        "note": "The cells of a legacy `.msh` (see `ansys`), and the values of the data "
+        "file beside a `.cas.h5`, which are floating point.",
+    },
     "pyfr": {
         "cells": {
             "triangle": "exact",
@@ -2074,10 +2091,6 @@ SPEC: dict[str, dict] = {
 _GAP = "Tracked gap, roadmap §{item}: no writer yet. {why}"
 _RESULT = "{tool}'s result file; the writer is the physics-ML loop's missing half."
 READ_ONLY = {
-    "fluent_h5": _GAP.format(
-        item="2.4.1.4",
-        why="Only Fluent can tell whether a case of ours opens.",
-    ),
     "iges": (
         "Exempt, not a gap: a CAD exchange format read through "
         "OpenCASCADE (roadmap non-goals: every format reads and writes); STEP is the CAD format meshio++ writes."

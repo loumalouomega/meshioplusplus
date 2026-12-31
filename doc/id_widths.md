@@ -38,6 +38,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `febio` | double | double |
 | `femap` | double | double |
 | `flac3d` | dropped | dropped |
+| `fluent_h5` | dropped | double |
 | `flux` | dropped | dropped |
 | `frd` | rounded | dropped |
 | `freefem` | dropped | dropped |

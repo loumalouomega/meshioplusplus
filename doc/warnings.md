@@ -7,6 +7,8 @@ Total warnings: **471** (79 matched in `tests/`, 392 in `tools/warnings_baseline
 | Source | Kind | Message prefix | Test |
 | --- | --- | --- | --- |
 | `src/cpp/src/detail/fluent_case.cpp` | `log::warn` | Fluent | `tests/cpp/test_compressed_input.cpp` |
+| `src/cpp/src/detail/fluent_case_write.cpp` | `log::warn` | Fluent | `tests/cpp/test_compressed_input.cpp` |
+| `src/cpp/src/detail/fluent_case_write.cpp` | `log::warn` | Fluent: cells are linear; the mid-side nodes of | *(baseline)* |
 | `src/cpp/src/detail/mesh_carve.cpp` | `log::warn` | meshio++ | `tests/consumer/abi_mismatch.cpp` |
 | `src/cpp/src/detail/refine_hierarchy.cpp` | `log::warn` | refine: ignoring ' | *(baseline)* |
 | `src/cpp/src/detail/sweep_topology.cpp` | `push_warning` | cell data ' | *(baseline)* |
@@ -19,8 +21,6 @@ Total warnings: **471** (79 matched in `tests/`, 392 in `tools/warnings_baseline
 | `src/cpp/src/formats/abaqus_fil.cpp` | `log::warn` | Abaqus .fil: cell blocks with no Abaqus element type are not written | *(baseline)* |
 | `src/cpp/src/formats/abaqus_fil.cpp` | `log::warn` | Abaqus .fil: sets name | *(baseline)* |
 | `src/cpp/src/formats/abaqus_fil.cpp` | `log::warn` | Abaqus .fil: skipping | *(baseline)* |
-| `src/cpp/src/formats/ansys.cpp` | `log::warn` | Fluent | `tests/cpp/test_compressed_input.cpp` |
-| `src/cpp/src/formats/ansys.cpp` | `log::warn` | Fluent: cells are linear; the mid-side nodes of | *(baseline)* |
 | `src/cpp/src/formats/ansys.cpp` | `log::warn` | Fluent: cells with connectivity bodies; the face sections are ignored | *(baseline)* |
 | `src/cpp/src/formats/ansys_rst.cpp` | `log::warn` | Ansys .rst writer: 'ansys:node_angles' is not (points, 3); dropped | *(baseline)* |
 | `src/cpp/src/formats/ansys_rst.cpp` | `log::warn` | Ansys .rst writer: ENF needs its layout over the set's DOFs; dropped | *(baseline)* |

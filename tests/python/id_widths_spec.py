@@ -80,6 +80,7 @@ EXPECTED = {
     "febio": {"cell": "double", "point": "double"},
     "femap": {"cell": "double", "point": "double"},
     "flac3d": {"cell": "dropped", "point": "dropped"},
+    "fluent_h5": {"cell": "double", "point": "dropped"},
     "flux": {"cell": "dropped", "point": "dropped"},
     "frd": {"cell": "dropped", "point": "rounded"},
     "freefem": {"cell": "dropped", "point": "dropped"},

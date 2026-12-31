@@ -1046,7 +1046,6 @@ def roadmap_map():
         (
             "§2 new formats",
             [
-                ("2.4.1 Fluent case and data", "S"),
                 ("2.4.11 Eclipse grids", "M"),
                 ("2.4.12 AMReX plotfiles", "M"),
             ],

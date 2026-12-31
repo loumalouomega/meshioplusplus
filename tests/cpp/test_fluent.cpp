@@ -154,8 +154,6 @@ TEST(Fluent, TheEndOfABinaryDataSection) {
     std::remove((stem + ".dat").c_str());
 }
 
-#ifdef MESHIOPLUSPLUS_HAS_HDF5
-
 template <class T>
 meshioplusplus::NDArray flt_array(meshioplusplus::DType Type, std::vector<std::size_t> Shape,
                                   const std::vector<T>& rValues) {
@@ -163,6 +161,83 @@ meshioplusplus::NDArray flt_array(meshioplusplus::DType Type, std::vector<std::s
     std::copy(rValues.begin(), rValues.end(), a.As<T>());
     return a;
 }
+
+// Two squares, and an edge of each in one zone, out of the faces' order.
+Mesh flt_out_mesh() {
+    using meshioplusplus::DType;
+    Mesh mesh;
+    mesh.AssignPoints(
+        flt_array<double>(DType::Float64, {6, 2}, {0, 0, 1, 0, 2, 0, 0, 1, 1, 1, 2, 1}));
+    mesh.AddCellBlock("quad",
+                      flt_array<std::int64_t>(DType::Int64, {2, 4}, {0, 1, 4, 3, 1, 2, 5, 4}));
+    mesh.AddCellBlock("line", flt_array<std::int64_t>(DType::Int64, {2, 2}, {5, 2, 3, 0}));
+    std::vector<meshioplusplus::NDArray> zone, pressure;
+    zone.push_back(flt_array<std::int64_t>(DType::Int64, {2}, {4, 4}));
+    zone.push_back(flt_array<std::int64_t>(DType::Int64, {2}, {8, 8}));
+    pressure.push_back(flt_array<float>(DType::Float32, {2}, {1, 2}));
+    pressure.push_back(flt_array<float>(DType::Float32, {2}, {3, 4}));
+    mesh.AddCellData("ansys:zone", std::move(zone));
+    mesh.AddCellData("pressure", std::move(pressure));
+    mesh.AddRegion(meshioplusplus::Region("in", meshioplusplus::RegionKind::Cell, 1, 8,
+                                          flt_array<std::int64_t>(DType::Int64, {2}, {2, 3})));
+    const std::string type = "velocity-inlet";
+    mesh.AddFieldData("fluent:zone_type:in",
+                      flt_array<std::uint8_t>(DType::UInt8, {type.size()},
+                                              std::vector<std::uint8_t>(type.begin(), type.end())));
+    return mesh;
+}
+
+TEST(Fluent, TheCaseOfAMesh) {
+    const Mesh mesh = flt_out_mesh();
+    const auto out = meshioplusplus::detail::fluent_case_of(mesh);
+    EXPECT_EQ(out.mCells, (std::vector<std::int64_t>{0, 1}));
+    ASSERT_EQ(out.mFaceZones.size(), 3u);
+    EXPECT_EQ(out.mFaceZones[0].mType, "interior");
+    const auto& in = out.mFaceZones[1];
+    EXPECT_EQ(in.mName, "in");
+    EXPECT_EQ(in.mType, "velocity-inlet");
+    EXPECT_EQ(in.mCode, 10);
+    // The zone's faces are in the order of the mesh's facets.
+    EXPECT_EQ(out.mFaces[static_cast<std::size_t>(in.mFirst - 1)].mCell, 2);
+    EXPECT_EQ(out.mFaces[static_cast<std::size_t>(in.mLast - 1)].mCell, 3);
+    const auto field = meshioplusplus::detail::fluent_out_field(mesh, out, "pressure");
+    EXPECT_TRUE(field.mSingle);
+    EXPECT_EQ(field.mCells, (std::vector<double>{1, 2}));
+    EXPECT_TRUE(field.Holds(field.mFaces, in));
+    EXPECT_FALSE(field.Holds(field.mFaces, out.mFaceZones[2]));
+}
+
+TEST(Fluent, TheNumberOfAVariable) {
+    using meshioplusplus::detail::fluent_variable_id;
+    for (const auto& [id, name] : meshioplusplus::detail::kFluentVariables)
+        EXPECT_EQ(
+            meshioplusplus::detail::fluent_variable_name(fluent_variable_id(std::string(name))),
+            name);
+    EXPECT_EQ(fluent_variable_id("y_03"), 203);
+    EXPECT_EQ(fluent_variable_id("fluent:4321"), 4321);
+    for (const char* name : {"colour", "fluent:", "fluent:01", "fluent:1x", "y_50", ""})
+        EXPECT_EQ(fluent_variable_id(name), 0) << name;
+}
+
+void flt_expect_written(const Mesh& rBack) {
+    EXPECT_EQ(flt_types(rBack), (std::vector<std::string>{"quad:2", "line:2", "line:4"}));
+    EXPECT_EQ(rBack.CellData("pressure", 0).As<double>()[1], 2.0);
+    EXPECT_EQ(rBack.CellData("pressure", 1).As<double>()[0], 3.0);
+    EXPECT_TRUE(std::isnan(rBack.CellData("pressure", 2).As<double>()[0]));
+    EXPECT_TRUE(rBack.HasFieldData("fluent:zone_type:in"));
+}
+
+TEST(Fluent, ACaseWritesItsData) {
+    const std::string stem = mt::temp_path("_fluent_out");
+    for (const bool binary : {true, false}) {
+        meshioplusplus::write_ansys(stem + ".cas", flt_out_mesh(), binary);
+        flt_expect_written(meshioplusplus::read_ansys(stem + ".cas"));
+        std::remove((stem + ".cas").c_str());
+        std::remove((stem + ".dat").c_str());
+    }
+}
+
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
 
 void flt_write_section(hid_t File, const std::string& rGroup,
                        const meshioplusplus::NDArray& rValues) {
@@ -233,6 +308,14 @@ TEST(FluentH5, ACaseAndItsData) {
     EXPECT_FALSE(
         meshioplusplus::read_fluent_h5(stem + ".cas.h5", alone).HasCellData("temperature_m1"));
     EXPECT_THROW(meshioplusplus::read_fluent_h5(stem + ".dat.h5"), meshioplusplus::ReadError);
+    std::remove((stem + ".cas.h5").c_str());
+    std::remove((stem + ".dat.h5").c_str());
+}
+
+TEST(FluentH5, ACaseWritesItsData) {
+    const std::string stem = mt::temp_path("_fluent_h5_out");
+    meshioplusplus::write_fluent_h5(stem + ".cas.h5", flt_out_mesh());
+    flt_expect_written(meshioplusplus::read_fluent_h5(stem + ".cas.h5"));
     std::remove((stem + ".cas.h5").c_str());
     std::remove((stem + ".dat.h5").c_str());
 }

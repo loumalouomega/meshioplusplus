@@ -29,6 +29,8 @@
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
+#include <iterator>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -40,11 +42,13 @@
 // Project includes
 #include "meshioplusplus/formats/fluent_h5.hpp"
 #include "meshioplusplus/detail/hdf5_util.hpp"
+#include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
 #include "../detail/fluent_case.hpp"
 #include "../detail/library_lock.hpp"
+#include "../detail/typed_view.hpp"
 
 namespace meshioplusplus {
 
@@ -568,13 +572,303 @@ Flh5Node flh5_open(const std::string& rPath) {
 
 // The `.dat.h5` beside a `.cas.h5`, or none.
 std::string flh5_sibling(const std::string& rPath) {
-    const std::string ext = ".cas.h5";
-    if (rPath.size() <= ext.size() ||
-        rPath.compare(rPath.size() - ext.size(), ext.size(), ext) != 0)
-        return {};
-    std::string data = rPath.substr(0, rPath.size() - ext.size()) + ".dat.h5";
+    std::string data = detail::fluent_data_beside(rPath, ".h5");
     std::error_code ec;
     return std::filesystem::is_regular_file(data, ec) ? data : std::string();
+}
+
+// ---- writing ---------------------------------------------------------------------
+
+// The dataset, or one of its phases, of an array: `SV_P` for `pressure`, the array's own
+// name when the reader would not find it again in one of Fluent's. Empty when a dataset
+// cannot have the name.
+std::pair<std::string, std::string> flh5_dataset_name(const std::string& rName) {
+    std::string phase = "phase-1", name = rName;
+    const std::size_t colon = name.find(':');
+    if (name.rfind("phase-", 0) == 0 && colon != std::string::npos && colon > 6 && colon < 12 &&
+        name.find_first_not_of("0123456789", 6) == colon && name.compare(0, colon, phase) != 0) {
+        phase = name.substr(0, colon);
+        name = name.substr(colon + 1);
+    }
+    std::string upper = name;
+    std::transform(upper.begin(), upper.end(), upper.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    std::string suffix;
+    std::string base = upper;
+    for (const std::string s : {"_M1", "_M2", "_MEAN", "_RMS"})
+        if (base.size() > s.size() && base.compare(base.size() - s.size(), s.size(), s) == 0) {
+            base.resize(base.size() - s.size());
+            suffix = s;
+            break;
+        }
+    for (const auto& [key, value] : flh5_names())
+        if (value == flh5_lower(base))
+            base = key;
+    for (const std::string& r : {"SV_" + base + suffix, name})
+        if (!r.empty() && r != "fields" && r != "." && r.find_first_of("/;") == std::string::npos &&
+            flh5_field_name(r) == name)
+            return {phase, r};
+    return {phase, ""};
+}
+
+void flh5_check(herr_t Status, const std::string& rWhat) {
+    if (Status < 0)
+        throw WriteError("Fluent HDF5: could not write " + rWhat);
+}
+
+// An attribute of one value, as Fluent stores them: `(1,)`.
+void flh5_put_attr(hid_t Loc, const char* pName, std::int64_t Value, hid_t Type) {
+    const hsize_t one = 1;
+    const h5::Hid space(H5Screate_simple(1, &one, nullptr), H5Sclose);
+    const h5::Hid attr(H5Acreate2(Loc, pName, Type, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
+    flh5_check(attr.Valid() ? H5Awrite(attr, H5T_NATIVE_INT64, &Value) : -1, pName);
+}
+
+void flh5_put_range(hid_t Loc, std::int64_t First, std::int64_t Last) {
+    flh5_put_attr(Loc, "minId", First, H5T_STD_U64LE);
+    flh5_put_attr(Loc, "maxId", Last, H5T_STD_U64LE);
+}
+
+// A dataset of one fixed-length string.
+void flh5_put_string(hid_t Loc, const std::string& rName, const std::string& rText) {
+    const hsize_t one = 1;
+    const h5::Hid type(H5Tcopy(H5T_C_S1), H5Tclose);
+    flh5_check(H5Tset_size(type, rText.size() + 1), rName);
+    const h5::Hid space(H5Screate_simple(1, &one, nullptr), H5Sclose);
+    const h5::Hid set(
+        H5Dcreate2(Loc, rName.c_str(), type, space, H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT),
+        H5Dclose);
+    flh5_check(set.Valid() ? H5Dwrite(set, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, rText.c_str()) : -1,
+               rName);
+}
+
+h5::Hid flh5_put_settings(hid_t File) {
+    h5::Hid settings = h5::create_group(File, "settings");
+    flh5_put_string(settings, "Origin", detail::provenance_lines(detail::SlotTier::SingleLine)[0]);
+    flh5_put_string(settings, "Solver", "ANSYS_FLUENT");
+    flh5_put_string(settings, "Version", "20.2");  // the layout is that version's
+    return settings;
+}
+
+constexpr int kFlh5Gzip = 4;
+
+// A dataset with its `chunkDim`, which Fluent stores beside each.
+void flh5_put(hid_t Loc, const std::string& rName, const NDArray& rValues) {
+    h5::write_dataset(Loc, rName, rValues, rValues.Size() == 0 ? -1 : kFlh5Gzip);
+    const h5::Hid set(H5Dopen2(Loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    flh5_check(set, rName);
+    flh5_put_attr(set, "chunkDim", static_cast<std::int64_t>(rValues.Shape()[0]), H5T_STD_U64LE);
+}
+
+template <class T>
+void flh5_put_values(hid_t Loc, const std::string& rName, const std::vector<T>& rValues,
+                     DType Type) {
+    NDArray a = NDArray::Uninit(Type, {rValues.size()});
+    std::copy(rValues.begin(), rValues.end(), a.As<T>());
+    flh5_put(Loc, rName, a);
+}
+
+// The rows of a `zoneTopology`, one dataset per column.
+void flh5_put_zones(hid_t Parent, const std::vector<detail::FluentOutZone>& rZones, int Dim,
+                    const char* pTypeName, const std::vector<int>& rTypes) {
+    const h5::Hid group = h5::create_group(Parent, "zoneTopology");
+    std::vector<std::int32_t> id, type, element(rTypes.begin(), rTypes.end());
+    const std::vector<std::int32_t> none(rZones.size(), 0);
+    std::vector<std::uint64_t> first, last;
+    std::string names;
+    for (const detail::FluentOutZone& z : rZones) {
+        if (z.mId > std::numeric_limits<std::int32_t>::max())
+            throw WriteError("Fluent HDF5: a zone id does not fit 32 bits");
+        id.push_back(static_cast<std::int32_t>(z.mId));
+        type.push_back(static_cast<std::int32_t>(z.mCode));
+        first.push_back(static_cast<std::uint64_t>(z.mFirst));
+        last.push_back(static_cast<std::uint64_t>(z.mLast));
+        names += (names.empty() ? "" : ";") + z.mName;
+    }
+    const bool faces = std::string_view(pTypeName) == "faceType";
+    flh5_put_values(group, "id", id, DType::Int32);
+    flh5_put_values(group, "dimension",
+                    std::vector<std::uint64_t>(rZones.size(), static_cast<std::uint64_t>(Dim)),
+                    DType::UInt64);
+    flh5_put_values(group, "minId", first, DType::UInt64);
+    flh5_put_values(group, "maxId", last, DType::UInt64);
+    flh5_put_values(group, pTypeName, element, DType::Int32);
+    flh5_put_values(group, "zoneType", type, DType::Int32);
+    flh5_put_values(group, "childZoneId", none, DType::Int32);
+    if (faces) {
+        flh5_put_values(group, "shadowZoneId", none, DType::Int32);
+        flh5_put_values(group, "flags", none, DType::Int32);
+    }
+    flh5_put_string(group, "fields",
+                    faces ? "childZoneId;faceType;flags;shadowZoneId;zoneType;name"
+                          : "cellType;childZoneId;zoneType;name");
+    flh5_put_string(group, "name", names);
+    flh5_put_attr(group, "nZones", static_cast<std::int64_t>(rZones.size()), H5T_STD_U64LE);
+}
+
+void flh5_put_nodes(hid_t MeshGroup, const Mesh& rMesh, int Dim) {
+    const std::size_t n = rMesh.NumPoints(), pdim = rMesh.PointDim();
+    const auto dim = static_cast<std::size_t>(Dim);
+    const h5::Hid nodes = h5::create_group(MeshGroup, "nodes");
+    const h5::Hid coords = h5::create_group(nodes, "coords");
+    const detail::DoubleView from(rMesh.Points());
+    NDArray to = NDArray::Uninit(DType::Float64, {n, dim});
+    double* p = to.As<double>();
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t c = 0; c < dim; ++c)
+            p[i * dim + c] = from[i * pdim + c];
+    flh5_put(coords, "1", to);
+    const h5::Hid set(H5Dopen2(coords, "1", H5P_DEFAULT), H5Dclose);
+    flh5_put_range(set, 1, static_cast<std::int64_t>(n));
+    const h5::Hid zones = h5::create_group(nodes, "zoneTopology");
+    flh5_put_values(zones, "id", std::vector<std::int32_t>{1}, DType::Int32);
+    flh5_put_values(zones, "dimension", std::vector<std::uint64_t>{dim}, DType::UInt64);
+    flh5_put_values(zones, "minId", std::vector<std::uint64_t>{1}, DType::UInt64);
+    flh5_put_values(zones, "maxId", std::vector<std::uint64_t>{n}, DType::UInt64);
+    flh5_put_attr(zones, "nZones", 1, H5T_STD_U64LE);
+}
+
+void flh5_put_cells(hid_t MeshGroup, const detail::FluentOut& rOut) {
+    const h5::Hid cells = h5::create_group(MeshGroup, "cells");
+    const h5::Hid ctype = h5::create_group(cells, "ctype");
+    std::vector<int> types;
+    for (const detail::FluentOutZone& z : rOut.mCellZones) {
+        types.push_back(rOut.ElementType(z));
+        const h5::Hid section = h5::create_group(ctype, std::to_string(types.size()));
+        flh5_put_attr(section, "elementType", types.back(), H5T_STD_I16LE);
+        flh5_put_range(section, z.mFirst, z.mLast);
+        if (types.back() == 0)
+            flh5_put_values(section, "cell-types",
+                            std::vector<std::int16_t>(rOut.mCellTypes.begin() + (z.mFirst - 1),
+                                                      rOut.mCellTypes.begin() + z.mLast),
+                            DType::Int16);
+    }
+    flh5_put_attr(ctype, "nSections", static_cast<std::int64_t>(types.size()), H5T_STD_U64LE);
+    flh5_put_zones(cells, rOut.mCellZones, rOut.mDim, "cellType", types);
+}
+
+void flh5_put_faces(hid_t MeshGroup, const detail::FluentOut& rOut) {
+    const h5::Hid faces = h5::create_group(MeshGroup, "faces");
+    const auto count = static_cast<std::int64_t>(rOut.mFaces.size());
+    std::vector<std::int16_t> nnodes;
+    std::vector<std::uint32_t> nodes, c0;
+    for (const detail::FluentOutFace& f : rOut.mFaces) {
+        if (f.mNodes.size() > static_cast<std::size_t>(std::numeric_limits<std::int16_t>::max()))
+            throw WriteError("Fluent HDF5: a face with more than 32,767 nodes");
+        nnodes.push_back(static_cast<std::int16_t>(f.mNodes.size()));
+        for (std::int64_t n : f.mNodes)
+            nodes.push_back(static_cast<std::uint32_t>(n + 1));
+        c0.push_back(static_cast<std::uint32_t>(f.mC0));
+    }
+    {
+        const h5::Hid group = h5::create_group(faces, "nodes");
+        const h5::Hid section = h5::create_group(group, "1");
+        flh5_put_values(section, "nnodes", nnodes, DType::Int16);
+        flh5_put_values(section, "nodes", nodes, DType::UInt32);
+        flh5_put_range(section, 1, count);
+        flh5_put_attr(group, "nSections", 1, H5T_STD_U64LE);
+    }
+    {
+        const h5::Hid group = h5::create_group(faces, "c0");
+        flh5_put_values(group, "1", c0, DType::UInt32);
+        const h5::Hid set(H5Dopen2(group, "1", H5P_DEFAULT), H5Dclose);
+        flh5_put_range(set, 1, count);
+        flh5_put_attr(group, "nSections", 1, H5T_STD_U64LE);
+    }
+    // Only the interior faces have a cell on their other side.
+    const h5::Hid group = h5::create_group(faces, "c1");
+    std::int64_t sections = 0;
+    for (const detail::FluentOutZone& z : rOut.mFaceZones) {
+        if (z.mCode != detail::kFluentInterior)
+            continue;
+        std::vector<std::uint32_t> c1;
+        for (std::int64_t f = z.mFirst; f <= z.mLast; ++f)
+            c1.push_back(
+                static_cast<std::uint32_t>(rOut.mFaces[static_cast<std::size_t>(f - 1)].mC1));
+        const std::string name = std::to_string(++sections);
+        flh5_put_values(group, name, c1, DType::UInt32);
+        const h5::Hid set(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        flh5_put_range(set, z.mFirst, z.mLast);
+    }
+    flh5_put_attr(group, "nSections", sections, H5T_STD_U64LE);
+    std::vector<int> types;
+    for (const detail::FluentOutZone& z : rOut.mFaceZones)
+        types.push_back(rOut.FaceType(z));
+    flh5_put_zones(faces, rOut.mFaceZones, rOut.mDim, "faceType", types);
+}
+
+// The values of one array on the zones that have any: a section for each run of zones
+// whose ids follow one another.
+void flh5_put_field(hid_t Side, const std::string& rName, const detail::FluentOutField& rField,
+                    bool Cells, const std::vector<detail::FluentOutZone>& rZones) {
+    const std::vector<double>& values = Cells ? rField.mCells : rField.mFaces;
+    std::vector<std::pair<std::int64_t, std::int64_t>> runs;
+    for (const detail::FluentOutZone& z : rZones) {
+        if (!rField.Holds(values, z))
+            continue;
+        if (!runs.empty() && runs.back().second + 1 == z.mFirst)
+            runs.back().second = z.mLast;
+        else
+            runs.emplace_back(z.mFirst, z.mLast);
+    }
+    if (runs.empty())
+        return;
+    const h5::Hid group = h5::create_group(Side, rName);
+    std::int64_t sections = 0;
+    for (const auto& [first, last] : runs) {
+        const auto rows = static_cast<std::size_t>(last - first + 1);
+        const std::size_t from = static_cast<std::size_t>(first - 1) * rField.mWidth;
+        std::vector<std::size_t> shape = {rows};
+        if (rField.mWidth > 1)
+            shape.push_back(rField.mWidth);
+        NDArray a = NDArray::Uninit(rField.mSingle ? DType::Float32 : DType::Float64, shape);
+        for (std::size_t k = 0; k < rows * rField.mWidth; ++k) {
+            if (rField.mSingle)
+                a.As<float>()[k] = static_cast<float>(values[from + k]);
+            else
+                a.As<double>()[k] = values[from + k];
+        }
+        const std::string name = std::to_string(++sections);
+        flh5_put(group, name, a);
+        const h5::Hid set(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        flh5_put_range(set, first, last);
+    }
+    flh5_put_attr(group, "nSections", sections, H5T_STD_U64LE);
+}
+
+// Phase, dataset and array of everything the data file holds.
+using Flh5Names = std::map<std::string, std::map<std::string, std::string>>;
+
+void flh5_put_data(const std::string& rPath, const std::string& rCase, const Mesh& rMesh,
+                   const detail::FluentOut& rOut, const Flh5Names& rNames) {
+    const h5::Hid file = h5::create_file(rPath);
+    {
+        const h5::Hid settings = flh5_put_settings(file);
+        flh5_put_string(settings, "Case File", std::filesystem::path(rCase).filename().string());
+        flh5_put_string(settings, "Data Variables", "(37 ())");
+    }
+    const h5::Hid results = h5::create_group(file, "results");
+    flh5_put_attr(results, "version", 1, H5T_STD_I32LE);
+    const h5::Hid run = h5::create_group(results, "1");
+    flh5_put_attr(run, "version", 2, H5T_STD_I32LE);
+    for (const auto& [phase, names] : rNames) {
+        const h5::Hid group = h5::create_group(run, phase);
+        flh5_put_attr(group, "phaseId", std::stoll(phase.substr(6)), H5T_STD_I16LE);
+        const h5::Hid cells = h5::create_group(group, "cells");
+        const h5::Hid faces = h5::create_group(group, "faces");
+        for (const auto& [name, array] : names) {
+            const detail::FluentOutField field = detail::fluent_out_field(rMesh, rOut, array);
+            flh5_put_field(cells, name, field, true, rOut.mCellZones);
+            flh5_put_field(faces, name, field, false, rOut.mFaceZones);
+        }
+        for (const h5::Hid* side : {&cells, &faces}) {
+            std::string listed;
+            for (const std::string& r : h5::group_links(*side))
+                listed += r + ";";
+            flh5_put_string(*side, "fields", listed);
+            flh5_put_attr(*side, "version", 1, H5T_STD_I32LE);
+        }
+    }
 }
 
 }  // namespace
@@ -590,6 +884,65 @@ Mesh read_fluent_h5(const std::string& rPath, const AnsysReadOptions& rOptions) 
     if (!data.empty())
         detail::add_fluent_fields(mesh, ids, flh5_data(flh5_open(data)));
     return mesh;
+}
+
+void write_fluent_h5(const std::string& rPath, const Mesh& rMesh) {
+    detail::LibraryLock lock;
+    const h5::SilenceErrors quiet;
+    const detail::FluentOut out = detail::fluent_case_of(rMesh);
+    constexpr std::size_t limit = std::numeric_limits<std::uint32_t>::max();
+    if (rMesh.NumPoints() >= limit || out.mCells.size() >= limit || out.mFaces.size() >= limit)
+        throw WriteError("Fluent HDF5: an id does not fit 32 bits");
+
+    // A case has its solution in the `.dat.h5` beside it, a `.msh.h5` none.
+    std::string data = detail::fluent_data_beside(rPath, ".h5");
+    Flh5Names names;
+    std::vector<std::string> unknown;
+    if (!data.empty())
+        for (const std::string& array : detail::fluent_out_names(rMesh)) {
+            const auto [phase, name] = flh5_dataset_name(array);
+            if (name.empty() || !names[phase].emplace(name, array).second)
+                unknown.push_back(array);
+        }
+    for (auto it = names.begin(); it != names.end();)
+        it = it->second.empty() ? names.erase(it) : std::next(it);
+    detail::fluent_out_report(rMesh, !data.empty(), unknown,
+                              "a dataset cannot have the name of these arrays");
+    if (names.empty()) {
+        detail::fluent_out_stale(data);
+        data.clear();
+    }
+
+    {
+        const h5::Hid file = h5::create_file(rPath);
+        const h5::Hid meshes = h5::create_group(file, "meshes");
+        const h5::Hid mesh = h5::create_group(meshes, "1");
+        flh5_put_attr(mesh, "dimension", out.mDim, H5T_STD_I32LE);
+        flh5_put_attr(mesh, "version", 2, H5T_STD_I32LE);
+        const std::pair<const char*, std::size_t> counts[] = {
+            {"node", rMesh.NumPoints()}, {"face", out.mFaces.size()}, {"cell", out.mCells.size()}};
+        for (const auto& [what, count] : counts) {
+            flh5_put_attr(mesh, (std::string(what) + "Count").c_str(),
+                          static_cast<std::int64_t>(count), H5T_STD_U64LE);
+            flh5_put_attr(mesh, (std::string(what) + "Offset").c_str(), 0, H5T_STD_U64LE);
+        }
+        flh5_put_nodes(mesh, rMesh, out.mDim);
+        flh5_put_faces(mesh, out);
+        flh5_put_cells(mesh, out);
+        const h5::Hid settings = flh5_put_settings(file);
+        flh5_put_string(settings, "Cortex Variables", "(38 ())");
+        flh5_put_string(settings, "Domain Variables", "(64 ())");
+        flh5_put_string(settings, "Rampant Variables", "(37 ())");
+        flh5_put_string(settings, "TGrid Variables", "(60 ())");
+        std::string threads;
+        for (const auto* zones : {&out.mCellZones, &out.mFaceZones})
+            for (const detail::FluentOutZone& z : *zones)
+                threads += (threads.empty() ? "(39 (" : "\n(39 (") + std::to_string(z.mId) + " " +
+                           z.mType + " " + z.mName + " 1)(\n))";
+        flh5_put_string(settings, "Thread Variables", threads);
+    }
+    if (!data.empty())
+        flh5_put_data(data, rPath, rMesh, out, names);
 }
 
 }  // namespace meshioplusplus
