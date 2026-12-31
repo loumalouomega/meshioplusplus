@@ -47,10 +47,11 @@ d::Vec3 tfa_at(double Along, double Far, double Deg) {
 }
 
 bool tfa_flat(const d::Vec3& rC, const d::Vec3& rD, double Deg, std::int64_t Work = 200000000) {
+    std::int64_t work = Work;
     const bool flat =
-        d::tet_fan_is_flat(tfa_a, tfa_b, rC, rD, Deg / d::kTetRadToDeg, d::kTetFlatDeg, Work);
+        d::tet_fan_is_flat(tfa_a, tfa_b, rC, rD, Deg / d::kTetRadToDeg, d::kTetFlatDeg, work);
     // The same from the other end, and the other way around.
-    std::int64_t work = 200000000;
+    work = Work;
     EXPECT_EQ(flat, d::tet_fan_is_flat(tfa_b, tfa_a, rD, rC, Deg / d::kTetRadToDeg, d::kTetFlatDeg,
                                        work));
     return flat;
@@ -134,6 +135,22 @@ TEST(TetFan, ForcesTheTetrahedronOnTheEdge) {
     EXPECT_EQ(kinds[0], 1);
     d::tet_flat_forced(points, tets, component, surface, 4, kinds);
     EXPECT_EQ(kinds[0], 2);
+}
+
+// An edge of a needle 1800 times longer than high beside a triangle that is not: 9.9
+// degrees are room for nine tetrahedra, but the cheapest fan takes 10.6. It needs boxes
+// so fine that not the whole plane can have them.
+TEST(TetFan, ANeedleBesideAWideTriangleNeedsFineBoxes) {
+    // The cotangents of the angles at the two ends, of either.
+    const auto beside = [](double AtA, double AtB, double Deg) {
+        return tfa_at(AtA / (AtA + AtB), 1.0 / (AtA + AtB), Deg);
+    };
+    const d::Vec3 wide = beside(4.044, 0.06787, 0.0);
+    EXPECT_TRUE(tfa_flat(wide, beside(121.2, 1703.0, 9.9), 9.9, 1500000000));
+    // Not without the work.
+    std::int64_t work = 1000000;
+    EXPECT_FALSE(d::tet_fan_is_flat(tfa_a, tfa_b, wide, beside(121.2, 1703.0, 9.9),
+                                    9.9 / d::kTetRadToDeg, d::kTetFlatDeg, work));
 }
 
 }  // namespace

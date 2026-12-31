@@ -25,7 +25,9 @@
 #include "polygon_clip.hpp"
 #include "predicates.hpp"
 #include "tet_facets.hpp"
+#include "splitmix.hpp"
 #include "tet_fan.hpp"
+#include "tet_lift.hpp"
 #include "tet_peel.hpp"
 #include "tet_unflatten.hpp"
 #include "tri_pairs.hpp"
@@ -105,26 +107,55 @@ constexpr std::size_t kTetNativePeelCells = 200000;
 constexpr double kTetNativePeelGrowth = 1.25;
 constexpr std::size_t kTetNativePeelMore = 1000;  // and so many beside, for a small one
 
-// How the surroundings of the flat tetrahedra that are left are meshed anew: so many rings
-// around a group of them, and for the first of these also with one cap at so many places.
-// That is quick without the chains, and those that have the fewest flat ones then, so many
-// of them, are cleared thoroughly: the others hardly ever catch up. A piece of more
-// tetrahedra than that is left, and one may become so many times as large and
-// `kTetNativeRenewMore` more. After so many rounds it ends, and with more groups than that
-// it does not begin: each takes a second or two.
-constexpr std::array<int, 2> kTetNativeRenewRings{2, 3};
-constexpr std::size_t kTetNativeRenewCaps = 5;
+// A mesh of no more tetrahedra than that is made once more with flat ones left, with the
+// grading so many times what it is: another lattice inside, about as fine.
+constexpr std::size_t kTetNativeAgainCells = 20000;
+constexpr std::array<double, 2> kTetNativeAgain{1.02, 0.97};
+
+// What is around flat tetrahedra, so many rings, is meshed anew by itself so many times,
+// but only until so many tetrahedra were made in all (those meshes that came to something
+// took half of that at most): each time around other points
+// inside, that many at most, and every other time with one of so many caps on a triangle
+// of the surface there. The inside is graded this coarsely: a fine one leaves the flat
+// tetrahedra where they are. The best so many of these meshes are cleared, and the best of
+// those is put in when it has fewer flat ones.
+//
+// A piece has no more than so many tetrahedra, and a mesh of it no more than
+// `kTetNativeRenewGrowth` times as many and `kTetNativeRenewMore` more. After so many
+// rounds it ends, and with more groups than that it is not tried. Nor is a piece that is
+// flat for the most part: there it is the surface.
+constexpr int kTetNativeRenewRings = 1;
+constexpr std::size_t kTetNativeRenewTries = 40;
+constexpr std::size_t kTetNativeRenewWork = 5000;
+constexpr std::size_t kTetNativeRenewPoints = 3;
+constexpr std::size_t kTetNativeRenewCaps = 10;
+constexpr double kTetNativeRenewGrading = 1.0;
 constexpr std::size_t kTetNativeRenewBest = 2;
-constexpr std::size_t kTetNativeRenewCells = 2000;
+constexpr std::size_t kTetNativeRenewCells = 400;
 constexpr std::size_t kTetNativeRenewGrowth = 3;
 constexpr std::size_t kTetNativeRenewMore = 1000;
 constexpr int kTetNativeRenewRounds = 3;
 constexpr std::size_t kTetNativeRenewGroups = 8;
 
+// How flat tetrahedra are lifted: to that angle, in so many steps at most, moving the
+// points within so many rings of tetrahedra, no more than so many. After a lift the mesh
+// is cleared again, and so on, so many times.
+constexpr double kTetNativeLiftDeg = 1.02 * kTetFlatDeg;
+constexpr int kTetNativeLiftSteps = 300;
+constexpr std::array<int, 3> kTetNativeLiftRings{1, 2, 3};
+constexpr std::int64_t kTetNativeLiftCells = 3000;
+constexpr int kTetNativeLifts = 3;
+// The work of one, which is a second or less, and of all the flat ones of a mesh. Those
+// that came to something took a quarter of the first.
+constexpr std::int64_t kTetNativeLiftWork = 100000000;
+constexpr std::int64_t kTetNativeLiftsWork = 300000000;
+// With more flat ones than that in the whole mesh none is lifted there.
+constexpr std::ptrdiff_t kTetNativeLiftMost = 100;
+
 // The work on narrow edges, in steps from box to box: for one edge, and for all. And how
 // many flat tetrahedra are looked at for triangles that face theirs.
-constexpr std::int64_t kTetNativeFanWork = 150000000;
-constexpr std::int64_t kTetNativeFansWork = 600000000;
+constexpr std::int64_t kTetNativeFanWork = 1500000000;
+constexpr std::int64_t kTetNativeFansWork = 3000000000;
 constexpr std::size_t kTetNativeFacing = 1000;
 
 using TetNativeCell = std::array<std::int64_t, 4>;
@@ -846,12 +877,15 @@ struct TetNativeRun {
 TetNativeRun tet_native_run(const std::vector<Vec3>& rPoints,
                             const std::vector<std::array<std::int64_t, 3>>& rTriangles,
                             const TetNativeOptions& rOptions, std::size_t Most,
-                            bool Thorough = true) {
+                            bool Thorough = true, const std::vector<Vec3>& rInside = {}) {
     tet_native_check(rPoints, rTriangles);
 
     std::vector<Vec3> points;
     std::vector<double> sizes;
     TetNativeLattice(tet_native_sources(rPoints, rTriangles), rOptions).Points(points, sizes);
+    // These go before the lattice's, however close to the surface.
+    points.insert(points.begin(), rInside.begin(), rInside.end());
+    sizes.insert(sizes.begin(), rInside.size(), 0.0);
     // Now and then a point is stuck on the surface. Then again, with one more
     // point on each such edge and the lattice further from the surface. When not
     // even a mesh with split triangles comes of that, by splitting edges alone,
@@ -1132,136 +1166,307 @@ double tet_native_volume(const std::vector<Vec3>& rPoints,
     return sum;
 }
 
+// The tetrahedra `rIn` as a patch to lift `One` in, `rStays` telling the points that do not
+// move. `rWhole` gets the points it is of and `rCells` the tetrahedra.
+TetLiftPatch tet_native_lift_patch(const TetPlc::Result& rCells, std::size_t One,
+                                   const std::vector<std::uint8_t>& rIn,
+                                   const std::vector<std::uint8_t>& rFlat,
+                                   std::vector<std::uint8_t> Stays,
+                                   std::vector<std::int64_t>& rWhole,
+                                   std::vector<std::size_t>& rOnes) {
+    for (std::size_t t = 0; t < rIn.size(); ++t)
+        if (rIn[t] == 0)
+            for (const std::int64_t v : rCells.mTets[t])
+                Stays[static_cast<std::size_t>(v)] = 1;
+    TetLiftPatch patch;
+    std::vector<std::int64_t> local(rCells.mPoints.size(), -1);
+    rWhole.clear();
+    rOnes.clear();
+    for (std::size_t t = 0; t < rIn.size(); ++t) {
+        if (rIn[t] == 0)
+            continue;
+        TetNativeCell cell = rCells.mTets[t];
+        for (std::int64_t& r_v : cell) {
+            const auto v = static_cast<std::size_t>(r_v);
+            if (local[v] < 0) {
+                local[v] = static_cast<std::int64_t>(rWhole.size());
+                rWhole.push_back(r_v);
+                patch.mPoints.push_back(rCells.mPoints[v]);
+                patch.mFree.push_back(Stays[v] == 0 ? 1 : 0);
+            }
+            r_v = local[v];
+        }
+        patch.mTets.push_back(cell);
+        // Another flat one would hold this one down.
+        patch.mCounts.push_back(rFlat[t] == 0 || t == One ? 1 : 0);
+        rOnes.push_back(t);
+    }
+    return patch;
+}
+
+// Lifts the flat tetrahedra, one after another, by moving the points around each together
+// (`tet_lift`), where that leaves fewer of them; with `pForced` not those that are 2 in it.
+// The first `NumKept` points stay, and so do those of the triangles. Returns whether
+// anything moved.
+bool tet_native_lift(TetPlc::Result& rCells, std::size_t NumKept,
+                     const std::vector<std::uint8_t>* pForced = nullptr) {
+    const std::size_t n = rCells.mTets.size();
+    const auto is_flat = [](const std::vector<Vec3>& rX, const TetNativeCell& rT) {
+        return tet_min_dihedral(rX[static_cast<std::size_t>(rT[0])],
+                                rX[static_cast<std::size_t>(rT[1])],
+                                rX[static_cast<std::size_t>(rT[2])],
+                                rX[static_cast<std::size_t>(rT[3])]) < kTetFlatDeg;
+    };
+    std::vector<std::uint8_t> flat(n, 0);
+    parallel_for(
+        n, [&](std::size_t t) { flat[t] = is_flat(rCells.mPoints, rCells.mTets[t]) ? 1 : 0; });
+    if (std::count(flat.begin(), flat.end(), std::uint8_t{1}) == 0)
+        return false;
+    std::vector<std::uint8_t> stays(rCells.mPoints.size(), 0);
+    std::fill(stays.begin(), stays.begin() + static_cast<std::ptrdiff_t>(NumKept), std::uint8_t{1});
+    for (const auto& r_t : rCells.mTriangles)
+        for (const std::int64_t v : r_t)
+            stays[static_cast<std::size_t>(v)] = 1;
+    std::int64_t work = kTetNativeLiftsWork;
+    // Whether one is left flat, better, with this many rings around it.
+    enum class Lift { Done, No, TooLarge };
+    const auto lift = [&](std::size_t One, int Rings) {
+        std::vector<std::uint8_t> in(n, 0);
+        in[One] = 1;
+        tet_grow(rCells.mTets, rCells.mPoints.size(), Rings, in);
+        if (std::count(in.begin(), in.end(), std::uint8_t{1}) > kTetNativeLiftCells)
+            return Lift::TooLarge;
+        std::vector<std::int64_t> whole;
+        std::vector<std::size_t> cells;
+        TetLiftPatch patch = tet_native_lift_patch(rCells, One, in, flat, stays, whole, cells);
+        std::int64_t left = std::min(work, kTetNativeLiftWork);
+        work -= left;
+        tet_lift(patch, kTetNativeLiftDeg, kTetNativeLiftSteps, left);
+        work += left;
+        std::vector<std::uint8_t> now;
+        std::size_t before = 0;
+        for (std::size_t c = 0; c < cells.size(); ++c) {
+            now.push_back(is_flat(patch.mPoints, patch.mTets[c]) ? 1 : 0);
+            before += flat[cells[c]];
+        }
+        if (static_cast<std::size_t>(std::count(now.begin(), now.end(), std::uint8_t{1})) >= before)
+            return Lift::No;
+        for (std::size_t v = 0; v < whole.size(); ++v)
+            rCells.mPoints[static_cast<std::size_t>(whole[v])] = patch.mPoints[v];
+        for (std::size_t c = 0; c < cells.size(); ++c)
+            flat[cells[c]] = now[c];
+        return Lift::Done;
+    };
+    bool any = false;
+    for (std::size_t one = 0; one < n; ++one)
+        for (const int rings : kTetNativeLiftRings) {
+            const TetNativeCell& r_t = rCells.mTets[one];
+            if (flat[one] == 0 || (pForced != nullptr && (*pForced)[one] == 2) ||
+                std::all_of(r_t.begin(), r_t.end(), [&](std::int64_t V) {
+                    return stays[static_cast<std::size_t>(V)] != 0;
+                }))
+                break;
+            const Lift how = lift(one, rings);
+            any = any || how == Lift::Done;
+            if (how != Lift::No)
+                break;
+        }
+    return any;
+}
+
+// A few points in the tetrahedra `rIn`.
+std::vector<Vec3> tet_native_draw(const TetNativePart& rPart, const std::vector<std::size_t>& rIn,
+                                  SplitMix64& rRandom) {
+    const auto below = [&](std::size_t N) {
+        return std::min(N - 1,
+                        static_cast<std::size_t>(rRandom.NextUnit() * static_cast<double>(N)));
+    };
+    std::vector<Vec3> out(1 + below(kTetNativeRenewPoints));
+    for (Vec3& r_x : out) {
+        const TetNativeCell& r_t = rPart.mTets[rIn[below(rIn.size())]];
+        // Even over the tetrahedron.
+        std::array<double, 4> weight{};
+        double sum = 0.0;
+        for (double& r_w : weight) {
+            r_w = -std::log(1.0 - rRandom.NextUnit());
+            sum += r_w;
+        }
+        r_x = {};
+        for (std::size_t k = 0; k < 4 && sum > 0.0; ++k)
+            r_x = vec3_add(
+                r_x, vec3_scale(rPart.mPoints[static_cast<std::size_t>(r_t[k])], weight[k] / sum));
+    }
+    return out;
+}
+
 // A mesh of a piece that is not cleared thoroughly yet.
 struct TetNativeTry {
     TetNativePatch mPiece;  // but for its new points and tetrahedra
     TetPlc::Result mCells;
-    std::vector<TetNativeCell> mCaps;
-    std::size_t mNumGiven = 0;  // the first points: its boundary's, and a cap's top
+    std::size_t mNumGiven = 0;  // the first points: its boundary's
     std::int64_t mMaxCells = 0;
 };
 
-// Meshes what is `Rings` rings around the flat tetrahedra `rGroup`.
-void tet_native_renew_try(const TetNativePart& rPart, const std::vector<std::size_t>& rGroup,
-                          int Rings, const TetNativeOptions& rOptions,
-                          std::vector<TetNativeTry>& rTries) {
+// What is around flat tetrahedra, to be meshed anew.
+struct TetNativePiece {
+    TetNativePatch mPiece;      // but for its new points and tetrahedra
+    std::vector<Vec3> mPoints;  // of what bounds it, wound with the normal away from it
+    std::vector<std::array<std::int64_t, 3>> mTriangles;
+    std::vector<std::size_t> mUnder;  // the triangles of the surface that are flat ones' too
+    double mVolume = 0.0;
+    TetNativeOptions mOptions;
+};
+
+TetNativePiece tet_native_piece(const TetNativePart& rPart, const std::vector<std::size_t>& rGroup,
+                                const TetNativeOptions& rOptions) {
     std::vector<std::uint8_t> in(rPart.mTets.size(), 0);
     for (const std::size_t t : rGroup)
         in[t] = 1;
-    tet_grow(rPart.mTets, rPart.mPoints.size(), Rings, in);
-    TetNativePatch piece;
+    tet_grow(rPart.mTets, rPart.mPoints.size(), kTetNativeRenewRings, in);
+    TetNativePiece out;
+    TetNativePatch& r_piece = out.mPiece;
     std::vector<TetNativeCell> old;
     for (std::size_t t = 0; t < in.size(); ++t) {
         in[t] = in[t] != 0 && rPart.mComponent[t] == rPart.mComponent[rGroup[0]] ? 1 : 0;
         if (in[t] == 0)
             continue;
-        piece.mGone.push_back(t);
+        r_piece.mGone.push_back(t);
         old.push_back(rPart.mTets[t]);
-        piece.mWas += rPart.mFlat[t] != 0 ? 1U : 0U;
+        r_piece.mWas += rPart.mFlat[t] != 0 ? 1U : 0U;
     }
-    if (old.size() > kTetNativeRenewCells)
-        return;
-    // What bounds it, wound with the normal away from it.
     std::vector<std::int64_t> local(rPart.mPoints.size(), -1);
-    std::vector<Vec3> points;
-    std::vector<std::array<std::int64_t, 3>> triangles;
-    std::vector<std::size_t> under;  // the triangles of the surface that are flat ones' too
-    for (const std::size_t t : piece.mGone)
+    for (const std::size_t t : r_piece.mGone)
         for (std::size_t k = 0; k < 4; ++k) {
             const std::int64_t mate = rPart.mMates[4 * t + k];
             if (mate >= 0 && in[static_cast<std::size_t>(mate / 4)] != 0)
                 continue;
             if (mate < 0 && std::find(rGroup.begin(), rGroup.end(), t) != rGroup.end())
-                under.push_back(triangles.size());
+                out.mUnder.push_back(out.mTriangles.size());
             std::array<std::int64_t, 3> f{};
             for (std::size_t c = 0; c < 3; ++c) {
                 const std::int64_t v = rPart.mTets[t][kTetFacetCorners[k][c]];
                 std::int64_t& r_l = local[static_cast<std::size_t>(v)];
                 if (r_l < 0) {
-                    r_l = static_cast<std::int64_t>(points.size());
-                    points.push_back(rPart.mPoints[static_cast<std::size_t>(v)]);
-                    piece.mKept.push_back(v);
+                    r_l = static_cast<std::int64_t>(out.mPoints.size());
+                    out.mPoints.push_back(rPart.mPoints[static_cast<std::size_t>(v)]);
+                    r_piece.mKept.push_back(v);
                 }
                 f[c] = r_l;
             }
-            triangles.push_back(f);
+            out.mTriangles.push_back(f);
         }
-    const double volume = tet_native_volume(rPart.mPoints, old);
-    TetNativeOptions options = rOptions;
-    options.mSplitSurface = false;
-    options.mMaxCells =
+    out.mVolume = tet_native_volume(rPart.mPoints, old);
+    out.mOptions = rOptions;
+    out.mOptions.mSplitSurface = false;
+    out.mOptions.mGrading = kTetNativeRenewGrading;
+    out.mOptions.mMaxCells =
         static_cast<std::int64_t>(kTetNativeRenewGrowth * old.size() + kTetNativeRenewMore);
-    // With a cap on triangle `Of` when there is one.
-    const auto attempt = [&](const Vec3* pTop, std::size_t Of) {
-        TetNativeTry now;
-        std::vector<Vec3> x = points;
-        std::vector<std::array<std::int64_t, 3>> f = triangles;
-        if (pTop != nullptr) {
-            const auto top = static_cast<std::int64_t>(x.size());
-            const std::array<std::int64_t, 3> base = f[Of];
-            x.push_back(*pTop);
-            f[Of] = {base[0], base[1], top};
-            f.push_back({base[1], base[2], top});
-            f.push_back({base[2], base[0], top});
-            now.mCaps.push_back({base[0], base[2], base[1], top});
-        }
-        TetNativeRun run;
-        try {
-            run = tet_native_run(x, f, options, 0, false);
-        } catch (const std::runtime_error&) {
-            return;  // no mesh this way
-        } catch (const std::length_error&) {
-            return;
-        }
-        // A piece that goes around something could be meshed with it.
-        const double filled = tet_native_volume(run.mCells.mPoints, run.mCells.mTets) +
-                              tet_native_volume(x, now.mCaps);
-        if (run.mPlc.GetCounts().mPointsLeft > 0 || !(std::fabs(filled - volume) <= 1e-9 * volume))
-            return;
-        now.mPiece = piece;
-        now.mPiece.mFlat = tet_native_flat(run.mCells.mPoints, run.mCells.mTets);
-        now.mCells = std::move(run.mCells);
-        now.mNumGiven = x.size();
-        now.mMaxCells = options.mMaxCells;
-        rTries.push_back(std::move(now));
-    };
-    attempt(nullptr, 0);
-    if (Rings != kTetNativeRenewRings.front())
-        return;
-    for (const std::size_t t : under)
-        for (const Vec3& r_top : tet_cap_tops(points, triangles, t, kTetNativeRenewCaps))
-            attempt(&r_top, t);
+    return out;
 }
 
-// The mesh with the fewest flat tetrahedra for a group's surroundings; without one that
-// has fewer than there are, `mGone` stays empty.
-TetNativePatch tet_native_renew_group(const TetNativePart& rPart,
-                                      const std::vector<std::size_t>& rGroup,
-                                      const TetNativeOptions& rOptions) {
-    std::vector<TetNativeTry> tries;
-    for (const int rings : kTetNativeRenewRings)
-        tet_native_renew_try(rPart, rGroup, rings, rOptions, tries);
+// Meshes a piece, with a cap on triangle `Of` when there is a top for it, and around the
+// points `rInside`.
+void tet_native_renew_try(const TetNativePiece& rPiece, const Vec3* pTop, std::size_t Of,
+                          const std::vector<Vec3>& rInside, std::vector<TetNativeTry>& rTries) {
+    TetNativeTry now;
+    std::vector<Vec3> x = rPiece.mPoints;
+    std::vector<std::array<std::int64_t, 3>> f = rPiece.mTriangles;
+    std::vector<TetNativeCell> caps;
+    if (pTop != nullptr) {
+        const auto top = static_cast<std::int64_t>(x.size());
+        const std::array<std::int64_t, 3> base = f[Of];
+        x.push_back(*pTop);
+        f[Of] = {base[0], base[1], top};
+        f.push_back({base[1], base[2], top});
+        f.push_back({base[2], base[0], top});
+        caps.push_back({base[0], base[2], base[1], top});
+    }
+    TetNativeRun run;
+    try {
+        run = tet_native_run(x, f, rPiece.mOptions, 0, false, rInside);
+    } catch (const std::runtime_error&) {
+        return;  // no mesh this way
+    } catch (const std::length_error&) {
+        return;
+    }
+    // A piece that goes around something could be meshed with it.
+    const double filled =
+        tet_native_volume(run.mCells.mPoints, run.mCells.mTets) + tet_native_volume(x, caps);
+    if (run.mPlc.GetCounts().mPointsLeft > 0 ||
+        !(std::fabs(filled - rPiece.mVolume) <= 1e-9 * rPiece.mVolume))
+        return;
+    now.mCells = std::move(run.mCells);
+    // From here on the cap is one of them, and its top a point like any other inside.
+    now.mCells.mTets.insert(now.mCells.mTets.end(), caps.begin(), caps.end());
+    now.mCells.mComponent.assign(now.mCells.mTets.size(), 1);
+    now.mCells.mTriangles = rPiece.mTriangles;
+    now.mCells.mParent.clear();
+    now.mNumGiven = rPiece.mPoints.size();
+    now.mMaxCells = rPiece.mOptions.mMaxCells;
+    tet_native_lift(now.mCells, now.mNumGiven);
+    now.mPiece = rPiece.mPiece;
+    now.mPiece.mFlat = tet_native_flat(now.mCells.mPoints, now.mCells.mTets);
+    rTries.push_back(std::move(now));
+}
+
+// The best of these, the most promising ones cleared; without one that has fewer flat
+// tetrahedra than there are, `mGone` stays empty.
+TetNativePatch tet_native_renew_best(std::vector<TetNativeTry>& rTries, std::size_t NumWanted) {
     // By how many more there are than before.
-    std::stable_sort(tries.begin(), tries.end(),
+    std::stable_sort(rTries.begin(), rTries.end(),
                      [](const TetNativeTry& rA, const TetNativeTry& rB) {
                          return rA.mPiece.mFlat + rB.mPiece.mWas < rB.mPiece.mFlat + rA.mPiece.mWas;
                      });
     TetNativePatch best;
-    for (std::size_t i = 0; i < std::min(tries.size(), kTetNativeRenewBest); ++i) {
-        TetNativeTry& r_try = tries[i];
+    for (std::size_t i = 0; i < std::min(rTries.size(), kTetNativeRenewBest); ++i) {
+        TetNativeTry& r_try = rTries[i];
         TetPlc::Result& r_cells = r_try.mCells;
-        tet_native_clear(r_cells, r_try.mNumGiven, r_try.mMaxCells);
+        for (int k = 0; k < kTetNativeLifts; ++k) {
+            tet_native_clear(r_cells, r_try.mNumGiven, r_try.mMaxCells);
+            if (!tet_native_lift(r_cells, r_try.mNumGiven))
+                break;
+        }
         r_try.mPiece.mFlat = tet_native_flat(r_cells.mPoints, r_cells.mTets);
         if (r_try.mPiece.mFlat + best.mWas >= r_try.mPiece.mWas + best.mFlat)
             continue;
         best = std::move(r_try.mPiece);
         best.mPoints = std::move(r_cells.mPoints);
         best.mTets = std::move(r_cells.mTets);
-        best.mTets.insert(best.mTets.end(), r_try.mCaps.begin(), r_try.mCaps.end());
-        if (best.mWas - best.mFlat >= rGroup.size())
+        if (best.mWas - best.mFlat >= NumWanted)
             break;
     }
     return best;
+}
+
+// The mesh with the fewest flat tetrahedra for a group's surroundings; `mGone` is empty
+// when none has fewer than there are.
+TetNativePatch tet_native_renew_group(const TetNativePart& rPart,
+                                      const std::vector<std::size_t>& rGroup,
+                                      const TetNativeOptions& rOptions) {
+    std::vector<TetNativeTry> tries;
+    const TetNativePiece piece = tet_native_piece(rPart, rGroup, rOptions);
+    const std::size_t old = piece.mPiece.mGone.size();
+    if (old > kTetNativeRenewCells || 2 * piece.mPiece.mWas > old)
+        return {};
+    std::vector<std::pair<std::size_t, Vec3>> tops;
+    for (const std::size_t t : piece.mUnder)
+        for (const Vec3& r_top :
+             tet_cap_tops(piece.mPoints, piece.mTriangles, t, kTetNativeRenewCaps))
+            tops.emplace_back(t, r_top);
+    // Always the same draws.
+    SplitMix64 random(1);
+    std::size_t made = 0;
+    for (std::size_t k = 0; k < kTetNativeRenewTries && made < kTetNativeRenewWork; ++k) {
+        const std::vector<Vec3> inside = tet_native_draw(rPart, piece.mPiece.mGone, random);
+        const bool capped = k % 2 == 1 && !tops.empty();
+        const auto& [of, top] = capped ? tops[k / 2 % tops.size()] : std::pair<std::size_t, Vec3>{};
+        const std::size_t had = tries.size();
+        tet_native_renew_try(piece, capped ? &top : nullptr, of, inside, tries);
+        made += tries.size() > had ? tries.back().mCells.mTets.size() : old;
+        if (!tries.empty() && tries.back().mPiece.mFlat + rGroup.size() <= piece.mPiece.mWas)
+            break;
+    }
+    return tet_native_renew_best(tries, rGroup.size());
 }
 
 }  // namespace
@@ -1276,16 +1481,20 @@ bool tet_native_renew(TetPlc::Result& rCells, std::size_t NumKept,
         return out;
     };
     std::vector<std::uint8_t> flat = flat_of();
+    bool any = false;
+    if (const auto left = std::count(flat.begin(), flat.end(), std::uint8_t{1});
+        left > 0 && left <= kTetNativeLiftMost && tet_native_lift(rCells, NumKept, &flat)) {
+        any = true;
+        flat = flat_of();
+    }
     // Of each tetrahedron: the round it was made in. A group is tried again only when
     // something around it is new.
     std::vector<int> born(rCells.mTets.size(), 0);
-    bool any = false;
     for (int round = 0; round < kTetNativeRenewRounds; ++round) {
         if (std::count(flat.begin(), flat.end(), std::uint8_t{1}) == 0)
             break;
         progress_checkpoint(0.97, "tetrahedralize:optimize");
-        const int rings = kTetNativeRenewRings.back();
-        const TetNativePart part = tet_native_part(rCells, flat, rings);
+        const TetNativePart part = tet_native_part(rCells, flat, kTetNativeRenewRings);
         std::vector<std::vector<std::size_t>> groups;
         std::vector<std::uint8_t> seen(part.mTets.size(), 0);
         for (std::size_t t = 0; t < seen.size(); ++t) {
@@ -1305,7 +1514,7 @@ bool tet_native_renew(TetPlc::Result& rCells, std::size_t NumKept,
             std::vector<std::uint8_t> in(part.mTets.size(), 0);
             for (const std::size_t u : group)
                 in[u] = 1;
-            tet_grow(part.mTets, part.mPoints.size(), rings, in);
+            tet_grow(part.mTets, part.mPoints.size(), kTetNativeRenewRings, in);
             bool fresh = round == 0;
             for (std::size_t u = 0; u < in.size() && !fresh; ++u)
                 fresh = in[u] != 0 && born[part.mOld[u]] == round;
@@ -1379,6 +1588,47 @@ void tet_native_keep_edge_points(bool Keep) {
     tet_native_keep = Keep;
 }
 
+namespace {
+
+// Where flat tetrahedra are left in a small mesh that the surface does not force, meshes
+// it all with other gradings, and keeps the one with the fewest. Whether some may be left.
+bool tet_native_again(TetNativeRun& rRun, const std::vector<Vec3>& rPoints,
+                      const std::vector<std::array<std::int64_t, 3>>& rTriangles,
+                      const TetNativeOptions& rOptions, TetPlc::Counts& rCounts) {
+    const auto left_of = [&](const TetPlc::Result& rOf) {
+        std::vector<std::uint8_t> flat =
+            tet_flat_cells(rOf.mPoints, rOf.mTets, rOf.mComponent, rOf.mTriangles);
+        tet_flat_forced(rOf.mPoints, rOf.mTets, rOf.mComponent, rOf.mTriangles, rPoints.size(),
+                        flat);
+        return std::count(flat.begin(), flat.end(), std::uint8_t{1});
+    };
+    if (rRun.mCells.mTets.size() > kTetNativeAgainCells || !(rOptions.mGrading > 0.0))
+        return true;
+    auto fewest = left_of(rRun.mCells);
+    for (std::size_t k = 0; k < kTetNativeAgain.size() && fewest > 0; ++k) {
+        progress_checkpoint(0.96, "tetrahedralize:optimize");
+        TetNativeOptions options = rOptions;
+        options.mGrading *= kTetNativeAgain[k];
+        TetNativeRun run;
+        try {
+            run = tet_native_run(rPoints, rTriangles, options, 0);
+        } catch (const std::runtime_error&) {
+            continue;  // no mesh this way
+        } catch (const std::length_error&) {
+            continue;
+        }
+        const auto left = left_of(run.mCells);
+        if (left >= fewest || run.mPlc.GetCounts().mPointsLeft > rCounts.mPointsLeft)
+            continue;
+        fewest = left;
+        rCounts = run.mPlc.GetCounts();
+        rRun = std::move(run);
+    }
+    return fewest > 0;
+}
+
+}  // namespace
+
 TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
                                 const std::vector<std::array<std::int64_t, 3>>& rTriangles,
                                 const TetNativeOptions& rOptions) {
@@ -1404,13 +1654,18 @@ TetNativeResult tet_native_mesh(const std::vector<Vec3>& rPoints,
     TetNativeResult out;
     out.mCounts = plc.GetCounts();
     if (rOptions.mOptimizeSteps > 0 && !tet_native_keep) {
-        if (tet_native_peel(run, x, triangles, rOptions, out.mCounts))
+        if (tet_native_peel(run, x, triangles, rOptions, out.mCounts) &&
+            tet_native_again(run, x, triangles, rOptions, out.mCounts))
             tet_native_renew(run.mCells, x.size(), rOptions);
     }
     out.mCells = std::move(run.mCells);
     TetPlc::Result& r_cells = out.mCells;
-    if (rOptions.mSplitSurface)
+    if (rOptions.mSplitSurface) {
         out.mCounts.mPointsLeft += tet_split_surface(r_cells, used.size());
+        // Another surface: what it forces no longer may go now.
+        if (rOptions.mOptimizeSteps > 0 && !tet_native_keep)
+            tet_native_renew(r_cells, used.size(), rOptions);
+    }
 
     for (std::size_t t = 0; t < triangles.size(); ++t) {
         out.mSides.push_back(plc.Sides(t));

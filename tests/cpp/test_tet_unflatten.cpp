@@ -382,9 +382,9 @@ TEST(TetUnflatten, RowsOfNeedlesKeepNoFlatCell) {
     EXPECT_NEAR(tuf_volume(tuf_result(tube, o.mOptimizeSteps)), 50.0 * area * (1.0 - 0.36), 1e-9);
 
     // Within `mMaxCells`, with what fits of it.
-    o.mMaxCells = 2500;
+    o.mMaxCells = 1500;
     const auto few = mio::tetrahedralize(tube, o);
-    EXPECT_LE(few.mNumTetrahedra, 2500);
+    EXPECT_LE(few.mNumTetrahedra, 1500);
     EXPECT_GT(few.mNumFlatTetrahedra, 0);
     EXPECT_TRUE(few.mBoundaryPreserved);
 }

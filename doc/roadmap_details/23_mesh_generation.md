@@ -10,4 +10,4 @@ Closed: 23.1 (`remesh` needles and quadric vertices, `remesh_volume` by real stu
 
 The [plan](../tetrahedralize_native_plan.md) holds the method and the numbers. The licence rule above applies here most of all: TetGen and `cdt` are run to compare, not read.
 
-- **Reuse.** `detail/tet_plc.*` (recovery), `detail/tet_native.*` (lattice, attempts, the proof that a flat tetrahedron is forced), `detail/tet_unflatten.*` (clearing flat and turned tetrahedra), `detail/tet_peel.*` (caps on triangles with no room behind them), `detail/tet_fan.*` (the proof for narrow edges), `resolve_self_intersections` and `find_intersections`; the weekly `tet_corpus.yml` job runs the sample.
+- **Reuse.** `detail/tet_plc.*` (recovery), `detail/tet_native.*` (lattice, attempts, the proof that a flat tetrahedron is forced), `detail/tet_unflatten.*` (clearing flat and turned tetrahedra), `detail/tet_peel.*` (caps on triangles with no room behind them), `detail/tet_fan.*` (the proof for narrow edges), `detail/tet_lift.*` (all the points around a flat tetrahedron moved at once), `resolve_self_intersections` and `find_intersections`; the weekly `tet_corpus.yml` job runs the sample.
