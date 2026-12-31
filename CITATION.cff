@@ -32,6 +32,10 @@ license: MIT
 # Will Schroeder, Bill Lorensen, redistributed under the BSD-3-Clause licence, whose text
 # sits beside them.
 #
+# Third-party test data: tests/python/meshes/3mf_consortium/ holds thirteen packages of
+# lib3mf 1.8.1's test files (https://3mf.io), Copyright (c) 2018 3MF Consortium,
+# redistributed under the BSD-2-Clause licence, whose text sits beside them.
+#
 # Third-party test data: tests/python/meshes/plot3d_vtk/ holds two PLOT3D grids and their
 # solutions, cut from NASA's blunt-fin flow, from VTK's test data (https://www.vtk.org,
 # VTKData-9.3.0), Copyright (c) 1993-2015 Ken Martin, Will Schroeder, Bill Lorensen,

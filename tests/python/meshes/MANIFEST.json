@@ -65,6 +65,132 @@
    "source": "meshio++ test suite"
   },
   {
+   "path": "tests/python/meshes/3mf_consortium/2ProductionBoxes_OneSliceFile.3mf",
+   "bytes": 20147,
+   "sha256": "3fea5eda0e3ba1eab9deb5134d53c7bb30abb128171e05343c000681383e2713",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/3mfbase10_box.3mf",
+   "bytes": 4316,
+   "sha256": "813ce09c8e15b8220e0d6dc46ab48c51abfbff33f9e6e25e944427adbdc6e26a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/3mfbase12_holed_cube.3mf",
+   "bytes": 2423,
+   "sha256": "8b7a5e18bdaac2b0a37fdb3caec2a4b2d3c59c789d86d8a6f8ddae1b26e04a5c",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Box_ExtensionCustom.3mf",
+   "bytes": 1776,
+   "sha256": "391e6a10723b9f0757263fc9b18e83899596436791b2153561d75373070bec29",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Box_OverridePositive.3mf",
+   "bytes": 1788,
+   "sha256": "2632f317fc0d18aab9df12fb96dd6da9f4920d2976131baa16931f4d7e86800b",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Box_Simple.3mf",
+   "bytes": 1743,
+   "sha256": "39ca1acefef1e7c82256ec4f69c798783526d362d954a26291c4c55af610d7c8",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/HierarchicalComponent.3mf",
+   "bytes": 1663,
+   "sha256": "edb56dd69d6e7f31a086e592cbde3a8caa0117913a149f1ac771122fd0d49f47",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/LICENSE.BSD-2-Clause",
+   "bytes": 1292,
+   "sha256": "305e9d4e08d674687f9f992d95fddb332f755cfe5d6ad95681239a0391d54e09",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/MultiSliceStack_TwoFiles.3mf",
+   "bytes": 3407,
+   "sha256": "f51a25e17cc1478c0b0a5a6d329ae9545da6a2b1318b28c85ab6ab36977ffe76",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/NotListed.3mf",
+   "bytes": 1650,
+   "sha256": "1b9d04fc7b163fb3c0d7ac691de5c920f656aeee8b0888e5ee104ed86bc7252a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Pass.3mf",
+   "bytes": 1622,
+   "sha256": "0ee4a5197cbc4af8acbaf0744efbaf09f3a4c37ece594abd25feaea6a0db2c09",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Replaces_PP_701_04.3mf",
+   "bytes": 2770,
+   "sha256": "a20c46e8cfb2ad06ff097b6c923e5acfe264e65f0f1440af4b90db5f5e8a955a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Slice_MustFail_TooRefsTooDeep.3mf",
+   "bytes": 3272,
+   "sha256": "412f762bb49cc24ec50199314cd790ee04e221f376a46131bf183d124045f64a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Unsupported.3mf",
+   "bytes": 1648,
+   "sha256": "6228bb2d4c93b5b39766db747074a35d044458ca0ddbf8db9d31f0297132a3a2",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
    "path": "tests/python/meshes/abaqus/UUea.inp",
    "bytes": 7338,
    "sha256": "0263bf32e6bd93bbdaf9fe0ff531aaad9ac9af8722100ef8f92813f8c2ccdb3b",

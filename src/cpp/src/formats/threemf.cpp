@@ -25,6 +25,8 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -37,8 +39,10 @@
 #include "meshioplusplus/detail/length_unit.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 #include "../detail/open_source.hpp"
+#include "../detail/read_limits.hpp"
 #include "../detail/zip_archive.hpp"
 #include "pugixml.hpp"
 
@@ -50,6 +54,7 @@ constexpr const char* kTmfColor = "3mf:color";
 constexpr const char* kTmfModelType =
     "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel";
 
+using TmfColour = std::array<std::uint8_t, 4>;
 using TmfMatrix = std::array<double, 12>;  // m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32
 
 const TmfMatrix kTmfIdentity = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
@@ -114,82 +119,214 @@ TmfMatrix tmf_compose(const TmfMatrix& rA, const TmfMatrix& rB) {
     return out;
 }
 
-std::array<std::uint8_t, 4> tmf_colour(const std::string& rText) {
-    std::array<std::uint8_t, 4> rgba = {0, 0, 0, 255};
-    if (rText.size() != 7 && rText.size() != 9)
-        return rgba;
-    for (std::size_t k = 0; k + 1 < rText.size(); k += 2)
-        rgba[k / 2] = static_cast<std::uint8_t>(std::stoi(rText.substr(1 + k, 2), nullptr, 16));
+/// `#RRGGBB` or `#RRGGBBAA`; anything else is opaque black.
+TmfColour tmf_colour(std::string_view Text) {
+    const TmfColour black = {0, 0, 0, 255};
+    if ((Text.size() != 7 && Text.size() != 9) || Text[0] != '#')
+        return black;
+    TmfColour rgba = black;
+    for (std::size_t k = 1; k < Text.size(); ++k) {
+        const std::size_t digit =
+            std::string_view("0123456789abcdef")
+                .find(static_cast<char>(Text[k] >= 'A' && Text[k] <= 'F' ? Text[k] - 'A' + 'a'
+                                                                         : Text[k]));
+        if (digit == std::string_view::npos)
+            return black;
+        std::uint8_t& channel = rgba[(k - 1) / 2];
+        channel = static_cast<std::uint8_t>((k % 2 == 1 ? 0U : channel * 16U) + digit);
+    }
     return rgba;
 }
 
-struct TmfModel {
+/// One `.model` part of the package: its document and what it declares.
+struct TmfPart {
+    pugi::xml_document mDocument;
     std::map<long long, pugi::xml_node> mObjects;
-    std::map<long long, std::vector<std::array<std::uint8_t, 4>>> mMaterials;
+    std::map<long long, std::vector<TmfColour>> mColours;
+    std::map<long long, std::string> mUnread;  // property groups without a colour
 };
 
 struct TmfOut {
     std::vector<double> mPoints;
     std::vector<std::int64_t> mTriangles;
-    std::vector<std::array<std::uint8_t, 4>> mColours;
+    std::vector<TmfColour> mColours;
     bool mAnyColour = false;
 };
 
-void tmf_instance(const TmfModel& rModel, long long Id, const TmfMatrix& rTransform, TmfOut& rOut,
-                  int Depth) {
+/// The package's model parts, read as the build or a component names them.
+class TmfPackage {
+public:
+    explicit TmfPackage(const detail::ZipReader& rZip) : mrZip(rZip) {}
+
+    /// The part @p pTarget names (a package path), or @p rFrom when it is empty.
+    const TmfPart& Resolve(const TmfPart& rFrom, const char* pTarget) {
+        return *pTarget == '\0' ? rFrom : Part(pTarget);
+    }
+
+    const TmfPart& Part(std::string Name);
+
+    /// Refuses components that multiply a small package into an endless mesh.
+    void CheckSize(const TmfOut& rOut) {
+        ++mInstances;
+        detail::check_expansion(
+            mInstances * 64 + (rOut.mPoints.size() + rOut.mTriangles.size()) * 8, mStored,
+            "a 3MF build");
+    }
+
+    /// One warning for each thing the mesh leaves out.
+    void Skipped(const std::string& rWhat) {
+        if (mSkipped.insert(rWhat).second)
+            log::warn("3mf: {}", rWhat);
+    }
+
+private:
+    const detail::ZipReader& mrZip;
+    std::map<std::string, std::unique_ptr<TmfPart>> mParts;
+    std::set<std::string> mSkipped;
+    std::string mUnit;
+    std::size_t mStored = 0;     // bytes of the parts read
+    std::size_t mInstances = 0;  // objects instantiated
+};
+
+/// The attribute named @p Name, whatever its prefix (`p:path`).
+pugi::xml_attribute tmf_attribute(const pugi::xml_node& Node, std::string_view Name) {
+    for (const auto a : Node.attributes())
+        if (tmf_local(a.name()) == Name)
+            return a;
+    return {};
+}
+
+/// Refuses a model that requires an extension which replaces what the core
+/// specification says: those whose meshes are complete without it are read.
+void tmf_check_extensions(const pugi::xml_node& Model) {
+    static const std::set<std::string_view> additive = {
+        "http://schemas.microsoft.com/3dmanufacturing/material/2015/02",
+        "http://schemas.microsoft.com/3dmanufacturing/production/2015/06",
+        "http://schemas.microsoft.com/3dmanufacturing/slice/2015/07",
+        "http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02",
+        "http://schemas.microsoft.com/3dmanufacturing/beamlattice/balls/2020/07",
+        "http://schemas.microsoft.com/3dmanufacturing/trianglesets/2021/07"};
+    const std::string required = Model.attribute("requiredextensions").value();
+    constexpr const char* blanks = " \t\r\n";
+    for (std::size_t p = required.find_first_not_of(blanks); p != std::string::npos;) {
+        const std::size_t e = required.find_first_of(blanks, p);
+        const std::string prefix = required.substr(p, e == std::string::npos ? e : e - p);
+        const std::string uri = Model.attribute(("xmlns:" + prefix).c_str()).value();
+        if (additive.count(uri) == 0)
+            throw ReadError("meshio++: 3mf: the model requires the extension '" + prefix + "' (" +
+                            (uri.empty() ? "no namespace" : uri) +
+                            "), which meshio++ does not read");
+        p = e == std::string::npos ? e : required.find_first_not_of(blanks, e);
+    }
+}
+
+const TmfPart& TmfPackage::Part(std::string Name) {
+    if (!Name.empty() && Name[0] == '/')
+        Name.erase(0, 1);
+    const auto it = mParts.find(Name);
+    if (it != mParts.end())
+        return *it->second;
+    if (!mrZip.Find(Name))
+        throw ReadError("meshio++: 3mf: the package has no model part '" + Name + "'");
+    const std::string text = mrZip.Read(Name);
+    mStored += text.size();
+    auto part = std::make_unique<TmfPart>();
+    if (!part->mDocument.load_buffer(text.data(), text.size()))
+        throw ReadError("meshio++: 3mf: the model part is not XML");
+    const pugi::xml_node model = part->mDocument.document_element();
+    if (tmf_local(model.name()) != "model")
+        throw ReadError("meshio++: 3mf: the model part has no <model> root");
+    tmf_check_extensions(model);
+    const std::string unit = model.attribute("unit").as_string("millimeter");
+    if (mParts.empty())
+        mUnit = unit;
+    else if (unit != mUnit)
+        Skipped("a part in another unit than the root model's is read in the root model's");
+    for (const auto r : tmf_child(model, "resources").children()) {
+        const std::string_view name = tmf_local(r.name());
+        const long long id = r.attribute("id").as_llong(-1);
+        const bool base = name == "basematerials";
+        if (name == "object")
+            part->mObjects[id] = r;
+        else if (base || name == "colorgroup") {
+            auto& list = part->mColours[id];
+            for (const auto b : r.children())
+                if (tmf_local(b.name()) == (base ? "base" : "color"))
+                    list.push_back(
+                        tmf_colour(b.attribute(base ? "displaycolor" : "color").value()));
+        } else if (name == "texture2dgroup" || name == "compositematerials" ||
+                   name == "multiproperties")
+            part->mUnread[id] = std::string(name);
+    }
+    return *mParts.emplace(std::move(Name), std::move(part)).first->second;
+}
+
+void tmf_mesh(TmfPackage& rPackage, const TmfPart& rPart, const pugi::xml_node& Object,
+              const pugi::xml_node& MeshNode, const TmfMatrix& rTransform, TmfOut& rOut) {
+    const std::size_t base = rOut.mPoints.size() / 3;
+    std::size_t nv = 0;
+    for (const auto v : tmf_child(MeshNode, "vertices").children()) {
+        if (tmf_local(v.name()) != "vertex")
+            continue;
+        const double x = tmf_number(v, "x"), y = tmf_number(v, "y"), z = tmf_number(v, "z");
+        const TmfMatrix& m = rTransform;
+        rOut.mPoints.push_back(x * m[0] + y * m[3] + z * m[6] + m[9]);
+        rOut.mPoints.push_back(x * m[1] + y * m[4] + z * m[7] + m[10]);
+        rOut.mPoints.push_back(x * m[2] + y * m[5] + z * m[8] + m[11]);
+        ++nv;
+    }
+    const long long obj_pid = Object.attribute("pid").as_llong(-1);
+    const long long obj_index = Object.attribute("pindex").as_llong(0);
+    for (const auto t : tmf_child(MeshNode, "triangles").children()) {
+        if (tmf_local(t.name()) != "triangle")
+            continue;
+        for (const char* a : {"v1", "v2", "v3"}) {
+            const long long v = t.attribute(a).as_llong(-1);
+            if (v < 0 || static_cast<std::size_t>(v) >= nv)
+                throw ReadError("meshio++: 3mf: a triangle names vertex " + std::to_string(v) +
+                                " of " + std::to_string(nv));
+            rOut.mTriangles.push_back(static_cast<std::int64_t>(base) + v);
+        }
+        const long long pid = t.attribute("pid").as_llong(obj_pid);
+        const long long index = t.attribute("p1").as_llong(t.attribute("pid") ? 0 : obj_index);
+        TmfColour colour = {0, 0, 0, 0};
+        const auto group = rPart.mColours.find(pid);
+        if (group != rPart.mColours.end() && index >= 0 &&
+            static_cast<std::size_t>(index) < group->second.size()) {
+            colour = group->second[static_cast<std::size_t>(index)];
+            rOut.mAnyColour = true;
+        } else if (const auto unread = rPart.mUnread.find(pid); unread != rPart.mUnread.end())
+            rPackage.Skipped("the properties of <" + unread->second +
+                             "> are not read; their triangles have no colour");
+        rOut.mColours.push_back(colour);
+    }
+    if (tmf_child(MeshNode, "beamlattice"))
+        rPackage.Skipped("the beams of a <beamlattice> are not read, only its mesh");
+    if (std::string_view(tmf_attribute(Object, "meshresolution").value()) == "lowres")
+        rPackage.Skipped("the slices of an object are not read, only its low-resolution mesh");
+}
+
+void tmf_instance(TmfPackage& rPackage, const TmfPart& rPart, long long Id,
+                  const TmfMatrix& rTransform, TmfOut& rOut, int Depth) {
     if (Depth > 64)
         throw ReadError("meshio++: 3mf: components nest deeper than 64 (a cycle?)");
-    const auto it = rModel.mObjects.find(Id);
-    if (it == rModel.mObjects.end())
+    rPackage.CheckSize(rOut);
+    const auto it = rPart.mObjects.find(Id);
+    if (it == rPart.mObjects.end())
         throw ReadError("meshio++: 3mf: the build names object " + std::to_string(Id) +
                         ", which the model does not have");
     const pugi::xml_node object = it->second;
     if (const auto mesh = tmf_child(object, "mesh")) {
-        const std::size_t base = rOut.mPoints.size() / 3;
-        std::size_t nv = 0;
-        for (const auto v : tmf_child(mesh, "vertices").children()) {
-            if (tmf_local(v.name()) != "vertex")
-                continue;
-            const double x = tmf_number(v, "x"), y = tmf_number(v, "y"), z = tmf_number(v, "z");
-            const TmfMatrix& m = rTransform;
-            rOut.mPoints.push_back(x * m[0] + y * m[3] + z * m[6] + m[9]);
-            rOut.mPoints.push_back(x * m[1] + y * m[4] + z * m[7] + m[10]);
-            rOut.mPoints.push_back(x * m[2] + y * m[5] + z * m[8] + m[11]);
-            ++nv;
-        }
-        const long long obj_pid = object.attribute("pid").as_llong(-1);
-        const long long obj_index = object.attribute("pindex").as_llong(0);
-        for (const auto t : tmf_child(mesh, "triangles").children()) {
-            if (tmf_local(t.name()) != "triangle")
-                continue;
-            for (const char* a : {"v1", "v2", "v3"}) {
-                const long long v = t.attribute(a).as_llong(-1);
-                if (v < 0 || static_cast<std::size_t>(v) >= nv)
-                    throw ReadError("meshio++: 3mf: a triangle names vertex " + std::to_string(v) +
-                                    " of " + std::to_string(nv));
-                rOut.mTriangles.push_back(static_cast<std::int64_t>(base) + v);
-            }
-            const long long pid = t.attribute("pid").as_llong(obj_pid);
-            const long long index = t.attribute("p1").as_llong(t.attribute("pid") ? 0 : obj_index);
-            std::array<std::uint8_t, 4> colour = {0, 0, 0, 0};
-            const auto mit = rModel.mMaterials.find(pid);
-            if (mit != rModel.mMaterials.end() && index >= 0 &&
-                static_cast<std::size_t>(index) < mit->second.size()) {
-                colour = mit->second[static_cast<std::size_t>(index)];
-                rOut.mAnyColour = true;
-            }
-            rOut.mColours.push_back(colour);
-        }
+        tmf_mesh(rPackage, rPart, object, mesh, rTransform, rOut);
         return;
     }
-    if (const auto components = tmf_child(object, "components")) {
-        for (const auto c : components.children()) {
-            if (tmf_local(c.name()) != "component")
-                continue;
-            const TmfMatrix local = tmf_transform(c.attribute("transform").value());
-            tmf_instance(rModel, c.attribute("objectid").as_llong(-1),
-                         tmf_compose(local, rTransform), rOut, Depth + 1);
-        }
+    for (const auto c : tmf_child(object, "components").children()) {
+        if (tmf_local(c.name()) != "component")
+            continue;
+        const TmfMatrix local = tmf_transform(c.attribute("transform").value());
+        tmf_instance(rPackage, rPackage.Resolve(rPart, tmf_attribute(c, "path").value()),
+                     c.attribute("objectid").as_llong(-1), tmf_compose(local, rTransform), rOut,
+                     Depth + 1);
     }
 }
 
@@ -207,36 +344,12 @@ Mesh read_3mf(const std::string& rPath) {
             for (const auto r : doc.document_element().children())
                 if (std::string(r.attribute("Type").value()) == kTmfModelType) {
                     model_name = r.attribute("Target").value();
-                    if (!model_name.empty() && model_name[0] == '/')
-                        model_name.erase(0, 1);
                     break;
                 }
     }
-    if (!zip.Find(model_name))
-        throw ReadError("meshio++: 3mf: the package has no model part '" + model_name + "'");
-    const std::string text = zip.Read(model_name);
-    pugi::xml_document doc;
-    if (!doc.load_buffer(text.data(), text.size()))
-        throw ReadError("meshio++: 3mf: the model part is not XML");
-    const pugi::xml_node model = doc.document_element();
-    if (tmf_local(model.name()) != "model")
-        throw ReadError("meshio++: 3mf: the model part has no <model> root");
-    const std::string required = model.attribute("requiredextensions").value();
-    if (required.find_first_not_of(" \t") != std::string::npos)
-        throw ReadError("meshio++: 3mf: the model requires the extensions '" + required +
-                        "', which meshio++ does not read (the core specification only)");
-    TmfModel m;
-    for (const auto r : tmf_child(model, "resources").children()) {
-        const std::string_view name = tmf_local(r.name());
-        if (name == "object")
-            m.mObjects[r.attribute("id").as_llong(-1)] = r;
-        else if (name == "basematerials") {
-            auto& list = m.mMaterials[r.attribute("id").as_llong(-1)];
-            for (const auto b : r.children())
-                if (tmf_local(b.name()) == "base")
-                    list.push_back(tmf_colour(b.attribute("displaycolor").value()));
-        }
-    }
+    TmfPackage package(zip);
+    const TmfPart& root = package.Part(model_name);
+    const pugi::xml_node model = root.mDocument.document_element();
     TmfOut out;
     std::vector<std::pair<std::string, std::pair<std::size_t, std::size_t>>> items;
     std::map<std::string, int> seen;
@@ -245,11 +358,9 @@ Mesh read_3mf(const std::string& rPath) {
             continue;
         const long long id = item.attribute("objectid").as_llong(-1);
         const std::size_t first = out.mTriangles.size() / 3;
-        tmf_instance(m, id, tmf_transform(item.attribute("transform").value()), out, 0);
-        std::string name;
-        const auto it = m.mObjects.find(id);
-        if (it != m.mObjects.end())
-            name = it->second.attribute("name").value();
+        const TmfPart& part = package.Resolve(root, tmf_attribute(item, "path").value());
+        tmf_instance(package, part, id, tmf_transform(item.attribute("transform").value()), out, 0);
+        std::string name = part.mObjects.at(id).attribute("name").value();
         if (name.empty())
             name = "object_" + std::to_string(id);
         if (const int n = seen[name]++; n > 0)
@@ -335,7 +446,8 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
         if (o < 0)
             o = rest;
     // Base materials from the colour cell data, in order of first appearance.
-    std::vector<std::array<std::uint8_t, 4>> colours;
+    std::vector<TmfColour> colours;
+    std::map<TmfColour, int> number_of;
     std::vector<int> colour_of(tris.size(), -1);
     if (rMesh.HasCellData(kTmfColor) &&
         rMesh.CellDataNumBlocks(kTmfColor) == rMesh.NumCellBlocks()) {
@@ -346,15 +458,13 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
             if (a.Size() != n * 4)
                 throw WriteError("meshio++: 3mf: 3mf:color needs four uint8 values per triangle");
             for (std::size_t r = 0; r < n; ++r, ++t) {
-                std::array<std::uint8_t, 4> c{};
+                TmfColour c{};
                 for (std::size_t k = 0; k < 4; ++k)
                     c[k] = static_cast<std::uint8_t>(detail::read_int(a, r * 4 + k));
-                auto it = std::find(colours.begin(), colours.end(), c);
-                if (it == colours.end()) {
+                const auto [it, added] = number_of.emplace(c, static_cast<int>(colours.size()));
+                if (added)
                     colours.push_back(c);
-                    it = colours.end() - 1;
-                }
-                colour_of[t] = static_cast<int>(it - colours.begin());
+                colour_of[t] = it->second;
             }
         }
     }
@@ -381,21 +491,22 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
     }
     const std::size_t np = rMesh.NumPoints(), pd = rMesh.PointDim();
     std::vector<int> ids;
+    std::vector<std::vector<std::size_t>> parts(names.size());
+    for (std::size_t t = 0; t < tris.size(); ++t)
+        parts[static_cast<std::size_t>(owner[t])].push_back(t);
+    std::vector<std::int64_t> local(np, -1);
     for (std::size_t o = 0; o < names.size(); ++o) {
         const int id = next_id++;
         ids.push_back(id);
         x += "<object id=\"" + std::to_string(id) + "\" type=\"model\" name=\"" +
              detail::TextUtils::XmlEscape(names[o]) + "\">\n<mesh>\n<vertices>\n";
-        std::vector<std::int64_t> local(np, -1);
         std::vector<std::size_t> order;
-        for (std::size_t t = 0; t < tris.size(); ++t)
-            if (owner[t] == static_cast<int>(o))
-                for (const std::int64_t v : tris[t])
-                    if (local[static_cast<std::size_t>(v)] < 0) {
-                        local[static_cast<std::size_t>(v)] =
-                            static_cast<std::int64_t>(order.size());
-                        order.push_back(static_cast<std::size_t>(v));
-                    }
+        for (const std::size_t t : parts[o])
+            for (const std::int64_t v : tris[t])
+                if (local[static_cast<std::size_t>(v)] < 0) {
+                    local[static_cast<std::size_t>(v)] = static_cast<std::int64_t>(order.size());
+                    order.push_back(static_cast<std::size_t>(v));
+                }
         for (const std::size_t v : order) {
             x += "<vertex";
             for (std::size_t c = 0; c < 3; ++c)
@@ -404,9 +515,7 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
             x += "/>\n";
         }
         x += "</vertices>\n<triangles>\n";
-        for (std::size_t t = 0; t < tris.size(); ++t) {
-            if (owner[t] != static_cast<int>(o))
-                continue;
+        for (const std::size_t t : parts[o]) {
             x += "<triangle v1=\"" + std::to_string(local[static_cast<std::size_t>(tris[t][0])]) +
                  "\" v2=\"" + std::to_string(local[static_cast<std::size_t>(tris[t][1])]) +
                  "\" v3=\"" + std::to_string(local[static_cast<std::size_t>(tris[t][2])]) + "\"";
@@ -416,6 +525,8 @@ void write_3mf(const std::string& rPath, const Mesh& rMesh) {
             x += "/>\n";
         }
         x += "</triangles>\n</mesh>\n</object>\n";
+        for (const std::size_t v : order)
+            local[v] = -1;
     }
     x += "</resources>\n<build>\n";
     for (const int id : ids)

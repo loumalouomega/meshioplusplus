@@ -3,7 +3,9 @@ that header for what is read and written; both engines write the same bytes."""
 
 from __future__ import annotations
 
+import io
 import math
+import warnings
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -12,7 +14,7 @@ import numpy as np
 
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
-from .._read_limits import drain
+from .._read_limits import check_expansion, drain
 from .._regions import Region
 from .._units import LENGTH_UNIT_KEY, length_unit
 from .._zip import ZipWriter
@@ -27,6 +29,15 @@ UNITS = [
     ("foot", 0.3048),
     ("meter", 1.0),
 ]
+#: The extensions whose meshes are complete without them.
+ADDITIVE = {
+    "http://schemas.microsoft.com/3dmanufacturing/material/2015/02",
+    "http://schemas.microsoft.com/3dmanufacturing/production/2015/06",
+    "http://schemas.microsoft.com/3dmanufacturing/slice/2015/07",
+    "http://schemas.microsoft.com/3dmanufacturing/beamlattice/2017/02",
+    "http://schemas.microsoft.com/3dmanufacturing/beamlattice/balls/2020/07",
+    "http://schemas.microsoft.com/3dmanufacturing/trianglesets/2021/07",
+}
 _IDENTITY = (1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
 
 
@@ -79,11 +90,15 @@ def _compose(a, b):
 
 
 def _colour(text):
-    rgba = [0, 0, 0, 255]
-    if len(text) in (7, 9):
-        for k in range(0, len(text) - 1, 2):
-            rgba[k // 2] = int(text[1 + k : 3 + k], 16)
-    return rgba
+    """``#RRGGBB`` or ``#RRGGBBAA``; anything else is opaque black."""
+    digits = text[1:].lower()
+    if (
+        len(text) not in (7, 9)
+        or text[0] != "#"
+        or not set(digits) <= set("0123456789abcdef")
+    ):
+        return [0, 0, 0, 255]
+    return list(bytes.fromhex(digits.ljust(8, "f")))
 
 
 def _int(node, attr, default):
@@ -93,21 +108,99 @@ def _int(node, attr, default):
         return default
 
 
-def _instance(objects, materials, oid, m, out, depth):
-    if depth > 64:
-        raise ReadError("meshio++: 3mf: components nest deeper than 64 (a cycle?)")
-    if oid not in objects:
-        raise ReadError(
-            f"meshio++: 3mf: the build names object {oid}, which the model does not have"
-        )
-    obj = objects[oid]
-    mesh = _child(obj, "mesh")
-    if mesh is not None:
-        base = len(out["points"])
+def _attribute(node, name):
+    """The attribute called ``name``, whatever its prefix (``p:path``)."""
+    return next((v for k, v in node.attrib.items() if _local(k) == name), "")
+
+
+class _Part:
+    """One ``.model`` part of the package: its root and what it declares."""
+
+    def __init__(self, root):
+        self.root = root
+        self.objects, self.colours, self.unread = {}, {}, {}
+        resources = _child(root, "resources")
+        for r in resources if resources is not None else []:
+            name, id_ = _local(r.tag), _int(r, "id", -1)
+            if name == "object":
+                self.objects[id_] = r
+            elif name == "basematerials":
+                self.colours[id_] = [
+                    _colour(b.get("displaycolor", "")) for b in _children(r, "base")
+                ]
+            elif name == "colorgroup":
+                self.colours[id_] = [
+                    _colour(c.get("color", "")) for c in _children(r, "color")
+                ]
+            elif name in ("texture2dgroup", "compositematerials", "multiproperties"):
+                self.unread[id_] = name
+
+
+class _Package:
+    """The package's model parts, read as the build or a component names them."""
+
+    def __init__(self, archive):
+        self.archive = archive
+        self.names = set(archive.namelist())
+        self.parts = {}
+        self.unit = None
+        self.stored = 0
+        self.instances = 0
+        self.skipped = set()
+        self.points, self.triangles, self.colours = [], [], []
+        self.any = False
+
+    def skip(self, what):
+        """One warning for each thing the mesh leaves out."""
+        if what not in self.skipped:
+            self.skipped.add(what)
+            warnings.warn(f"meshio++: 3mf: {what}", stacklevel=2)
+
+    def resolve(self, part, target):
+        return self.part(target) if target else part
+
+    def part(self, name):
+        name = name[1:] if name.startswith("/") else name
+        if name in self.parts:
+            return self.parts[name]
+        if name not in self.names:
+            raise ReadError(f"meshio++: 3mf: the package has no model part '{name}'")
+        text = _part(self.archive, name)
+        self.stored += len(text)
+        prefixes = {}
+        try:
+            for event, item in ET.iterparse(io.BytesIO(text), ("start-ns", "start")):
+                if event == "start":
+                    break
+                prefixes[item[0]] = item[1]
+            root = ET.fromstring(text)
+        except ET.ParseError:
+            raise ReadError("meshio++: 3mf: the model part is not XML") from None
+        if _local(root.tag) != "model":
+            raise ReadError("meshio++: 3mf: the model part has no <model> root")
+        for prefix in root.get("requiredextensions", "").split():
+            uri = prefixes.get(prefix, "")
+            if uri not in ADDITIVE:
+                raise ReadError(
+                    f"meshio++: 3mf: the model requires the extension '{prefix}' "
+                    f"({uri or 'no namespace'}), which meshio++ does not read"
+                )
+        unit = root.get("unit", "millimeter")
+        if self.unit is None:
+            self.unit = unit
+        elif unit != self.unit:
+            self.skip(
+                "a part in another unit than the root model's is read in the root model's"
+            )
+        self.parts[name] = _Part(root)
+        return self.parts[name]
+
+    def mesh(self, part, obj, mesh, m):
+        base = len(self.points)
         verts = _children(_child(mesh, "vertices"), "vertex")
         for v in verts:
             x, y, z = _number(v, "x"), _number(v, "y"), _number(v, "z")
-            out["points"].append(
+            self.points.append(
                 (
                     x * m[0] + y * m[3] + z * m[6] + m[9],
                     x * m[1] + y * m[4] + z * m[7] + m[10],
@@ -125,26 +218,50 @@ def _instance(objects, materials, oid, m, out, depth):
                         f"meshio++: 3mf: a triangle names vertex {v} of {len(verts)}"
                     )
                 row.append(base + v)
-            out["triangles"].append(row)
+            self.triangles.append(row)
             pid = _int(t, "pid", obj_pid)
             index = _int(t, "p1", 0 if t.get("pid") is not None else obj_index)
-            colours = materials.get(pid)
+            colours = part.colours.get(pid)
             if colours is not None and 0 <= index < len(colours):
-                out["colours"].append(colours[index])
-                out["any"] = True
-            else:
-                out["colours"].append([0, 0, 0, 0])
-        return
-    comps = _child(obj, "components")
-    for c in _children(comps, "component"):
-        _instance(
-            objects,
-            materials,
-            _int(c, "objectid", -1),
-            _compose(_transform(c.get("transform")), m),
-            out,
-            depth + 1,
-        )
+                self.colours.append(colours[index])
+                self.any = True
+                continue
+            if pid in part.unread:
+                self.skip(
+                    f"the properties of <{part.unread[pid]}> are not read; their "
+                    "triangles have no colour"
+                )
+            self.colours.append([0, 0, 0, 0])
+        if _child(mesh, "beamlattice") is not None:
+            self.skip("the beams of a <beamlattice> are not read, only its mesh")
+        if _attribute(obj, "meshresolution") == "lowres":
+            self.skip(
+                "the slices of an object are not read, only its low-resolution mesh"
+            )
+
+    def instance(self, part, oid, m, depth):
+        if depth > 64:
+            raise ReadError("meshio++: 3mf: components nest deeper than 64 (a cycle?)")
+        self.instances += 1
+        numbers = 3 * (len(self.points) + len(self.triangles))
+        check_expansion(self.instances * 64 + numbers * 8, self.stored, "a 3MF build")
+        if oid not in part.objects:
+            raise ReadError(
+                f"meshio++: 3mf: the build names object {oid}, which the model does "
+                "not have"
+            )
+        obj = part.objects[oid]
+        mesh = _child(obj, "mesh")
+        if mesh is not None:
+            self.mesh(part, obj, mesh, m)
+            return
+        for c in _children(_child(obj, "components"), "component"):
+            self.instance(
+                self.resolve(part, _attribute(c, "path")),
+                _int(c, "objectid", -1),
+                _compose(_transform(c.get("transform")), m),
+                depth + 1,
+            )
 
 
 def _part(archive, name):
@@ -164,65 +281,38 @@ def read(filename):
             f"meshio++: 3mf: '{filename}' is not a ZIP package: {exc}"
         ) from None
     with archive:
-        names = set(archive.namelist())
+        package = _Package(archive)
         model_name = "3D/3dmodel.model"
-        if "_rels/.rels" in names:
+        if "_rels/.rels" in package.names:
             try:
                 rels = ET.fromstring(_part(archive, "_rels/.rels"))
                 for r in rels:
                     if r.get("Type") == MODEL_TYPE:
-                        model_name = r.get("Target", "").lstrip("/")
+                        model_name = r.get("Target", "")
                         break
             except ET.ParseError:
                 pass
-        if model_name not in names:
-            raise ReadError(
-                f"meshio++: 3mf: the package has no model part '{model_name}'"
-            )
-        try:
-            model = ET.fromstring(_part(archive, model_name))
-        except ET.ParseError:
-            raise ReadError("meshio++: 3mf: the model part is not XML") from None
-    if _local(model.tag) != "model":
-        raise ReadError("meshio++: 3mf: the model part has no <model> root")
-    required = model.get("requiredextensions", "")
-    if required.strip():
-        raise ReadError(
-            f"meshio++: 3mf: the model requires the extensions '{required}', which "
-            "meshio++ does not read (the core specification only)"
-        )
-    objects, materials = {}, {}
-    resources = _child(model, "resources")
-    for r in resources if resources is not None else []:
-        name = _local(r.tag)
-        if name == "object":
-            objects[_int(r, "id", -1)] = r
-        elif name == "basematerials":
-            materials[_int(r, "id", -1)] = [
-                _colour(b.get("displaycolor", "")) for b in _children(r, "base")
-            ]
-    out = {"points": [], "triangles": [], "colours": [], "any": False}
-    items, seen = [], {}
-    for item in _children(_child(model, "build"), "item"):
-        oid = _int(item, "objectid", -1)
-        first = len(out["triangles"])
-        _instance(objects, materials, oid, _transform(item.get("transform")), out, 0)
-        name = objects[oid].get("name", "") if oid in objects else ""
-        name = name or f"object_{oid}"
-        n = seen.get(name, 0)
-        seen[name] = n + 1
-        if n:
-            name = f"{name}_{n}"
-        items.append((name, first, len(out["triangles"])))
-    points = np.asarray(out["points"], dtype=np.float64).reshape(-1, 3)
-    tris = np.asarray(out["triangles"], dtype=np.int64).reshape(-1, 3)
+        root = package.part(model_name)
+        items, seen = [], {}
+        for item in _children(_child(root.root, "build"), "item"):
+            oid = _int(item, "objectid", -1)
+            first = len(package.triangles)
+            part = package.resolve(root, _attribute(item, "path"))
+            package.instance(part, oid, _transform(item.get("transform")), 0)
+            name = part.objects[oid].get("name", "") or f"object_{oid}"
+            n = seen.get(name, 0)
+            seen[name] = n + 1
+            if n:
+                name = f"{name}_{n}"
+            items.append((name, first, len(package.triangles)))
+    points = np.asarray(package.points, dtype=np.float64).reshape(-1, 3)
+    tris = np.asarray(package.triangles, dtype=np.int64).reshape(-1, 3)
     cells = [("triangle", tris)] if len(tris) else []
     cell_data = {}
-    if len(tris) and out["any"]:
-        cell_data[COLOR] = [np.asarray(out["colours"], dtype=np.uint8)]
-    regions = [Region(n, "cell", np.arange(a, b)) for n, a, b in items]
-    unit = model.get("unit", "")
-    metres = dict(UNITS).get(unit, 1e-3)
+    if len(tris) and package.any:
+        cell_data[COLOR] = [np.asarray(package.colours, dtype=np.uint8)]
+    regions = [Region(n, "cell", np.arange(a, b)) for n, a, b in sorted(items)]
+    metres = dict(UNITS).get(package.unit, 1e-3)
     return Mesh(
         points,
         cells,
@@ -266,7 +356,7 @@ def write(filename, mesh):
     if -1 in owner or not tris:
         names.append("mesh")
     owner = [rest if o < 0 else o for o in owner]
-    colours, colour_of = [], [-1] * len(tris)
+    colours, colour_of = {}, [-1] * len(tris)
     data = mesh.cell_data.get(COLOR)
     if data is not None and len(data) == len(mesh.cells):
         t = 0
@@ -278,9 +368,7 @@ def write(filename, mesh):
                 )
             for row in arr.reshape(-1, 4).astype(np.int64) & 0xFF:
                 c = tuple(int(v) for v in row)
-                if c not in colours:
-                    colours.append(c)
-                colour_of[t] = colours.index(c)
+                colour_of[t] = colours.setdefault(c, len(colours))
                 t += 1
     unit = "millimeter"
     metres = length_unit(mesh)
@@ -307,6 +395,9 @@ def write(filename, mesh):
     pts = np.asarray(mesh.points, dtype=np.float64)
     pd = pts.shape[1]
     ids = []
+    parts = [[] for _ in names]
+    for t, o in enumerate(owner):
+        parts[o].append(t)
     for o, name in enumerate(names):
         oid = next_id
         next_id += 1
@@ -315,12 +406,11 @@ def write(filename, mesh):
             f'<object id="{oid}" type="model" name="{_escape(name)}">\n<mesh>\n<vertices>\n'
         )
         local, order = {}, []
-        for t, tri in enumerate(tris):
-            if owner[t] == o:
-                for v in tri:
-                    if v not in local:
-                        local[v] = len(order)
-                        order.append(v)
+        for t in parts[o]:
+            for v in tris[t]:
+                if v not in local:
+                    local[v] = len(order)
+                    order.append(v)
         for v in order:
             coords = [pts[v, c] if c < pd else 0.0 for c in range(3)]
             x.append(
@@ -329,9 +419,8 @@ def write(filename, mesh):
                 + "/>\n"
             )
         x.append("</vertices>\n<triangles>\n")
-        for t, tri in enumerate(tris):
-            if owner[t] != o:
-                continue
+        for t in parts[o]:
+            tri = tris[t]
             row = f'<triangle v1="{local[tri[0]]}" v2="{local[tri[1]]}" v3="{local[tri[2]]}"'
             if material_id > 0:
                 row += f' pid="{material_id}" p1="{colour_of[t]}"'

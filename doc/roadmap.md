@@ -156,12 +156,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-
   - **2.4.3.4 TELEMAC-3D Selafin: verify.** Read a 3-D file (`NPLAN > 1` prisms) a local TELEMAC-3D run or Blue Kenue wrote. 2-D files agree with `MDAL` in both directions (`tests/python/test_mdal.py`); `MDAL` refuses 3-D ones.
 - **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. ([Details →](./roadmap_details/02_format_reach.md#243-coastal-and-ocean-meshes))
 
-#### 2.4.5 3MF: verify **XS**
-
-- **State today.** Read and written in both engines (`src/cpp/src/formats/threemf.cpp` over `detail/zip_archive.hpp`, twin `threemf/_threemf.py`, [3MF](./formats/3mf.md)), cross-checked against `lib3mf` both…
-- **Steps.** Run the 3MF Consortium's permissive core specification sample suite (`github.com/3MFConsortium/3mf-samples`, `BSD-2-Clause`†) through both engines (verifying multi-object `<build>` transforms and `<components>` hierarchies) and verify a written multi-part colour/material `.3mf` imports cleanly into PrusaSlicer CLI (`prusa-slicer --info`).
-- **Done when.** `pytest tests/python/test_threemf.py` runs the Consortium sample files through both engines with the expected object, component and build-item counts and transforms, and a written… ([Details →](./roadmap_details/02_format_reach.md#245-3mf-verify))
-
 #### 2.4.7 OpenVDB (`.vdb`): first release of the wheels **XS**
 
 - **State today.** `wheels.yml` builds, tests and, on a tag, publishes `meshioplusplus-openvdb` with OpenVDB, oneTBB, Blosc and zlib linked statically from pinned sources; the Linux wheel was tested locally, the job has not run. Written volumes open in Blender 4.2 and 5.3 ([OpenVDB](./formats/openvdb.md#checks)).

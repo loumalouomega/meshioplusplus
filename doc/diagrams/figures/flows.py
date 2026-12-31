@@ -1024,7 +1024,6 @@ def roadmap_map():
                 ("2.1 check marked links", "S"),
                 ("2.2 licensed-tool runs", "S"),
                 ("2.4.3 coastal: verify", "S"),
-                ("2.4.5 3MF: verify", "S"),
                 ("2.4.7 OpenVDB release", "S"),
                 ("2.4.9 Nek5000 #v004", "S"),
             ],

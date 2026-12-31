@@ -33,7 +33,7 @@ Revisit any of them when a consumer asks with a file in hand — a real deck or 
 #### 2.1.1 Every link and call marked † or taken from a reference
 
 - **State today.** The bibliographic entries of the specification index were re-checked by search on 10 December 2026 (see its legend). Still marked †: the vendor and project documentation portals (docs.vtk.org class pages, gmsh.info, cgns.github.io, SEACAS, openfoam.com, MOAB and DAGMC, nek5000, cax-if.org, opm-project.org, AMReX, Khronos, OpenUSD, Conduit/Catalyst/Ascent, ADIOS2/Fides, Zarr, Arrow, W3C, cppreference, ManimCommunity and ManimGL, arXiv and journal policies, CFF, MSC, ACM CCS, Creative Commons), none of which the CI sandbox can reach, and the two vendor calls named below.
-- **Where they are.** Verified earlier: all twelve DOIs in [mesh generation's further reading](../mesh_cad.md#further-reading), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the §2 upstream licence claims (VTK, SEACAS, PyFR and Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB and NanoVDB `Apache-2.0` since v12.0.0). Marked † inside items today: 2.3.6.3, 2.3.7.5, 2.3.11, 2.4.5, 4.15, 4.16, 4.17, 4.20, §13 (ManimCommunity API claims), §14 (arXiv, JOSS and journal policies), 15 (the *Math on Meshes* post), and the specification index.
+- **Where they are.** Verified earlier: all twelve DOIs in [mesh generation's further reading](../mesh_cad.md#further-reading), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the §2 upstream licence claims (VTK, SEACAS, PyFR and Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB and NanoVDB `Apache-2.0` since v12.0.0). Marked † inside items today: 2.3.6.3, 2.3.7.5, 2.3.11, 4.15, 4.16, 4.17, 4.20, §13 (ManimCommunity API claims), §14 (arXiv, JOSS and journal policies), 15 (the *Math on Meshes* post), and the specification index.
 - **Blocker.** The two vendor calls require licensed Femap 2301+ on Windows (2.2.4) and Tecplot 360 2023+ (2.2.5); the §14 arXiv/JOSS items are submission-time checks.
 - **Steps.**
   - **2.1.1.1 Open the portal links in a browser.** For each † row of the [specification index](#specification-index), open the link, remove the † if the page says what the row claims, correct the link if it moved, and keep the † otherwise. Close the row-by-row list in the same commit that edits the table. **S**
@@ -161,12 +161,6 @@ Items 2.4.3–2.4.7 are implemented in the tree and await upstream solver fixtur
   - **2.4.3.3 ADCIRC: verify.** Test `adcirc` on ADCIRC's public quarter-annular tidal harbour benchmark (`fort.14`, `fort.63`, `fort.64`), add weir/barrier pair columns (`IBTYPE = 4, 24` front/back node pairs and crest heights in `field_data`), and verify NetCDF `fort.63.nc` delegates cleanly through `ugrid_nc`. **XS**
   - **2.4.3.4 TELEMAC-3D Selafin: verify.** Read a 3-D file (`NPLAN > 1` prisms) a local TELEMAC-3D run or Blue Kenue wrote. 2-D files agree with `MDAL` in both directions (`tests/python/test_mdal.py`); `MDAL` refuses 3-D ones. **XS**
 - **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. **S**
-
-#### 2.4.5 3MF: verify
-
-- **State today.** Read and written in both engines (`src/cpp/src/formats/threemf.cpp` over `detail/zip_archive.hpp`, twin `threemf/_threemf.py`, [3MF](../formats/3mf.md)), cross-checked against `lib3mf` both ways.
-- **Steps & blocker.** Run the 3MF Consortium's permissive core specification sample suite (`github.com/3MFConsortium/3mf-samples`, `BSD-2-Clause`†) through both engines (verifying multi-object `<build>` transforms and `<components>` hierarchies) and verify a written multi-part colour/material `.3mf` imports cleanly into PrusaSlicer CLI (`prusa-slicer --info`). **XS**
-- **Done when.** `pytest tests/python/test_threemf.py` runs the Consortium sample files through both engines with the expected object, component and build-item counts and transforms, and a written multi-part colour `.3mf` passes `prusa-slicer --info` in an optional job.
 
 #### 2.4.7 OpenVDB (`.vdb`): first release of the wheels
 

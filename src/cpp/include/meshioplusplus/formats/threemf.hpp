@@ -29,10 +29,13 @@
  * specification defines) composed down the tree. All triangles form one block,
  * each build item a cell region named after its object (`object_<id>` without a
  * name). The model's `unit` becomes `meshio:length_unit`. Base materials
- * (`<basematerials>`, the triangle's `pid`/`p1` or its object's `pid`/`pindex`)
- * become the `uint8` RGBA cell data `3mf:color`. A model that requires an extension
- * (`requiredextensions`) is refused by name: the materials, production, slice and
- * beam-lattice extensions are out of scope.
+ * and colour groups (`<basematerials>`, `<colorgroup>`; the triangle's `pid`/`p1` or
+ * its object's `pid`/`pindex`) become the `uint8` RGBA cell data `3mf:color`. A
+ * component or build item may name another model part (the production extension's
+ * `p:path`). Beams, slices, textures, composites and multi-properties are left out
+ * with a warning; a model that requires an extension whose meshes are not complete
+ * without it (secure content, displacement, boolean operations, an unknown one) is
+ * refused by name.
  *
  * The writer emits `[Content_Types].xml`, `_rels/.rels` and `3D/3dmodel.model`: one
  * object per cell region (the triangles in no region form one more object, `mesh`),

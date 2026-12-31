@@ -396,3 +396,4 @@ src/python/meshioplusplus/cgns/_cgns.py	warnings.warn	CGNS: point_data '
 src/python/meshioplusplus/cgns/_cgns.py	warnings.warn	CGNS: the values of
 src/python/meshioplusplus/physicsnemo/__init__.py	warnings.warn	meshio++: physicsnemo: entry '
 src/python/meshioplusplus/physicsnemo/_temporal.py	warnings.warn	meshio++: iter_windows: entry '
+src/python/meshioplusplus/threemf/_threemf.py	warnings.warn	meshio++: 3mf

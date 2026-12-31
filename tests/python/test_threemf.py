@@ -82,7 +82,7 @@ def test_required_extensions_are_refused(tmp_path, engine):
     _package(
         path, MODEL.replace("<model ", '<model requiredextensions="p" '), rels=False
     )
-    with pytest.raises(mio.ReadError, match="requires the extensions"):
+    with pytest.raises(mio.ReadError, match="requires the extension 'p' .no namespace"):
         read(path)
 
 
