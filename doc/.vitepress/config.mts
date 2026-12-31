@@ -385,7 +385,6 @@ export default defineConfig({
               { text: "4. Ecosystem reach", link: "/roadmap_details/04_ecosystem_reach" },
               { text: "5. Performance", link: "/roadmap_details/05_performance" },
               { text: "7. SonarCloud", link: "/roadmap_details/07_sonarcloud" },
-              { text: "12. Provenance & remote", link: "/roadmap_details/12_provenance_remote" },
               { text: "13. Manim", link: "/roadmap_details/13_manim" },
               { text: "14. Paper", link: "/roadmap_details/14_paper" },
               { text: "23. Mesh generation", link: "/roadmap_details/23_mesh_generation" },

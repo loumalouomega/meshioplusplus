@@ -15,6 +15,7 @@ from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
+from .._read_limits import check_count, read_bytes
 
 # Reference dtypes
 ply_to_numpy_dtype = {
@@ -287,7 +288,7 @@ def _read_binary(
         for name, fmt in zip(point_data_names, formats)
     ]
     point_data = np.frombuffer(
-        f.read(num_verts * np.dtype(dtype).itemsize), dtype=dtype
+        read_bytes(f, num_verts * np.dtype(dtype).itemsize), dtype=dtype
     )
     verts = np.column_stack([point_data["x"], point_data["y"], point_data["z"]])
     point_data = {
@@ -357,6 +358,7 @@ def _read_binary_list(buffer, count_dtype, data_dtype, num_cells, endianness):
             yield at
 
     # Row `i` is given by `buffer[byte_starts_ends[i]: byte_starts_ends[i+1]]`.
+    check_count(num_cells, len(buffer), "cells")
     byte_starts_ends = np.fromiter(parse_ragged(0, num_cells), np.intp, num_cells + 1)
 
     # Next, find where the row length changes and list the (start, end) row ids

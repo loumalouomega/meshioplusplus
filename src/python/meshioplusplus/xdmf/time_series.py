@@ -12,6 +12,7 @@ from numpy.typing import ArrayLike
 from .._common import cell_data_from_raw, raw_from_cell_data, write_xml
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
+from .._read_limits import open_hdf5
 from .common import (
     attribute_type,
     dtype_to_format_string,
@@ -224,9 +225,7 @@ class TimeSeriesReader:
         if full_hdf5_path in self.hdf5_files:
             f = self.hdf5_files[full_hdf5_path]
         else:
-            import h5py
-
-            f = h5py.File(full_hdf5_path, "r")
+            f = open_hdf5(full_hdf5_path)
             self.hdf5_files[full_hdf5_path] = f
 
         if h5path[0] != "/":

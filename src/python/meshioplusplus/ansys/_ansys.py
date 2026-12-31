@@ -458,6 +458,12 @@ def _from_faces(  # noqa: C901
         if zone_type == _INACTIVE:
             parents = set(parents) | set(range(first, last + 1))
             continue
+        # A cell zone's range comes from a header; every cell has a face to itself.
+        if last - first >= 2 * len(faces):
+            raise ReadError(
+                f"Fluent: cell zone {zone} declares {last - first + 1} cells, more than "
+                f"{len(faces)} faces can bound"
+            )
         for c in range(first, last + 1):
             if c not in parents:
                 zone_of[c] = zone

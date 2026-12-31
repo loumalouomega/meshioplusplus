@@ -29,6 +29,7 @@ from .. import _provenance
 from .._exceptions import ReadError, WriteError
 from .._files import is_buffer
 from .._mesh import Mesh
+from .._read_limits import open_hdf5
 from . import _vtkhdf as _v
 
 _BOOKKEEPING_ROWS = 256
@@ -375,11 +376,9 @@ class TimeSeriesReader:
     """
 
     def __init__(self, filename):
-        import h5py
-
         self.filename = str(filename)
         try:
-            f = h5py.File(self.filename, "r")
+            f = open_hdf5(self.filename)
         except OSError as exc:
             raise ReadError(
                 f"meshio++: vtkhdf: cannot open '{filename}' as an HDF5 file ({exc})"

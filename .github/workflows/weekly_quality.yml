@@ -200,12 +200,11 @@ jobs:
         run: python3 tools/run_upstream_meshio_tests.py
 
   # --------------------------------------------------------------------------
-  # Mesh-backend digest parity (roadmap 3.28.3)
+  # Mesh-backend digest parity (doc/cpp_backends.md)
   # --------------------------------------------------------------------------
   mesh-backends:
     name: Mesh-backend digest parity (MESHIO, NATIVE, KRATOS)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

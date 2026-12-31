@@ -47,6 +47,11 @@ namespace meshioplusplus::detail::nc {
 /// Throw `ReadError` (`WriteError` when @p Writing) for a failed netCDF call.
 void check(int Status, const char* pWhat, bool Writing = false, const char* pWho = "netCDF");
 
+/// Opens a file to read, after refusing what no reader should follow or allocate: an
+/// external link out of the file's directory, and a dimension or variable whose extent is
+/// far past the file's size (`detail/read_limits.hpp`).
+int open_read(const std::string& rPath, const char* pWho = "netCDF");
+
 /// The netCDF type of a dtype, and the dtype of a netCDF type (`ReadError`
 /// "<pWhoType>: unsupported netCDF variable type" otherwise).
 nc_type nc_type_of(DType Dtype);

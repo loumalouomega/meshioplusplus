@@ -23,6 +23,9 @@ def decompress(data, out_size):
     """Decode an LZF stream into exactly ``out_size`` bytes."""
     src = bytes(data)
     n = len(src)
+    # A back reference of three bytes gives 264 at most.
+    if out_size > 88 * n:
+        raise ReadError("PCD: the declared size is more than the LZF stream can hold")
     out = bytearray(out_size)
     ip = 0
     op = 0

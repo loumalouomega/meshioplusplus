@@ -112,6 +112,15 @@ private:
 MESHIOPLUSPLUS_API Hid open_file_read(const std::string& rPath);
 
 /**
+ * @brief Refuses an HDF5 file one of whose external links leaves its directory.
+ *
+ * For a file another library is about to open (netCDF), whose own traversal asks
+ * nothing; `find_group` states the rule.
+ * @throws ReadError naming the target.
+ */
+MESHIOPLUSPLUS_API void check_external_links(const std::string& rPath);
+
+/**
  * @brief Creates a new HDF5 file, truncating any existing file at `path`.
  * @param rPath Filesystem path of the file to create.
  * @return Owning `Hid` for the new file.
@@ -168,6 +177,21 @@ MESHIOPLUSPLUS_API bool exists(hid_t loc, const std::string& rName);
  * @throws ReadError if the group does not exist.
  */
 MESHIOPLUSPLUS_API Hid open_group(hid_t loc, const std::string& rName);
+
+/**
+ * @brief Opens a group, a dataset or either, or returns an invalid handle when
+ * there is none.
+ *
+ * An external link on the way is followed only to a file in the directory of the
+ * file that holds it, or below; `MESHIOPLUSPLUS_ALLOW_EXTERNAL_LINKS=1` lifts that.
+ * `exists` and `open_group` keep the same rule.
+ * @throws ReadError naming the target, when such a link is refused.
+ */
+MESHIOPLUSPLUS_API Hid find_group(hid_t Loc, const std::string& rName);
+/// See `find_group`.
+MESHIOPLUSPLUS_API Hid open_dataset(hid_t Loc, const std::string& rName);
+/// See `find_group`.
+MESHIOPLUSPLUS_API Hid open_object(hid_t Loc, const std::string& rName);
 
 /**
  * @brief Creates a new HDF5 group.

@@ -6,11 +6,13 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 
 import numpy as np
 
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
+from .._read_limits import drain
 from .._regions import Region
 from .._units import LENGTH_UNIT_KEY, length_unit
 from .._zip import ZipWriter
@@ -145,6 +147,15 @@ def _instance(objects, materials, oid, m, out, depth):
         )
 
 
+def _part(archive, name):
+    info = archive.getinfo(name)
+    try:
+        with archive.open(info) as f:
+            return drain(f, info.compress_size, f"3mf part '{name}'")
+    except (zipfile.BadZipFile, zlib.error, EOFError) as exc:
+        raise ReadError(f"meshio++: 3mf: '{name}' is damaged: {exc}") from None
+
+
 def read(filename):
     try:
         archive = zipfile.ZipFile(str(filename))
@@ -157,7 +168,7 @@ def read(filename):
         model_name = "3D/3dmodel.model"
         if "_rels/.rels" in names:
             try:
-                rels = ET.fromstring(archive.read("_rels/.rels"))
+                rels = ET.fromstring(_part(archive, "_rels/.rels"))
                 for r in rels:
                     if r.get("Type") == MODEL_TYPE:
                         model_name = r.get("Target", "").lstrip("/")
@@ -169,7 +180,7 @@ def read(filename):
                 f"meshio++: 3mf: the package has no model part '{model_name}'"
             )
         try:
-            model = ET.fromstring(archive.read(model_name))
+            model = ET.fromstring(_part(archive, model_name))
         except ET.ParseError:
             raise ReadError("meshio++: 3mf: the model part is not XML") from None
     if _local(model.tag) != "model":

@@ -814,7 +814,7 @@ def _part_user_ids(hdr, geo):
     titles = list(geo.part_titles)
     if len(titles) == hdr.nparts:
         return titles
-    return list(range(1, hdr.nparts + 1))
+    return range(1, hdr.nparts + 1)
 
 
 _FAMILY_DIM = {_SOLID: 3, _TSHELL: 3, _BEAM: 1, _SHELL: 2}

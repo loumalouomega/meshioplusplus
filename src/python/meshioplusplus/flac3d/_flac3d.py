@@ -14,6 +14,7 @@ from .._common import warn
 from .._exceptions import ReadError
 from .._files import open_file
 from .._mesh import Mesh
+from .._read_limits import Numbering
 
 # The slot a group is written into when its name does not name one. Every
 # real FLAC3D file uses "Default"; the reference writer used to emit
@@ -118,17 +119,11 @@ def _resolve_group_ids(sets, cell_ids, offset):
     defined resolves to ``-1`` and stays ``-1`` -- adding the offset to it
     would land it on a real cell of the other category.
     """
-    cell_ids = np.asarray(cell_ids, dtype=np.int64).reshape(-1)
-    inv = np.full(int(cell_ids.max()) + 1 if len(cell_ids) else 0, -1, dtype=np.int64)
-    if len(cell_ids):
-        inv[cell_ids] = np.arange(len(cell_ids), dtype=np.int64)
+    position = Numbering(cell_ids)
 
     out = {}
     for key, value in sets.items():
-        value = np.asarray(value, dtype=np.int64).reshape(-1)
-        idx = np.full(len(value), -1, dtype=np.int64)
-        known = (value >= 0) & (value < len(inv))
-        idx[known] = inv[value[known]]
+        idx = position(np.asarray(value, dtype=np.int64).reshape(-1))
         idx[idx >= 0] += offset
         out[key] = idx
     return out
@@ -312,6 +307,8 @@ def _read_cell_ascii(buf_or_line, point_ids):
 def _read_cell_binary(buf_or_line, point_ids):
     """Read cell connectivity."""
     cid, num_verts = struct.unpack("<2I", buf_or_line.read(8))
+    if num_verts not in numnodes_to_meshio_type["zone"] and num_verts not in (3, 7):
+        raise ReadError(f"FLAC3D: a cell with {num_verts} nodes")
     cell = struct.unpack(f"<{num_verts}I", buf_or_line.read(4 * num_verts))
     is_b7 = num_verts == 7
     cell = [point_ids[int(l)] for l in cell]

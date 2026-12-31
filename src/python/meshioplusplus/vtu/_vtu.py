@@ -17,6 +17,7 @@ from .. import _ghosts, _provenance
 from .._common import raw_from_cell_data, warn
 from .._exceptions import CorruptionError, ReadError, WriteError
 from .._mesh import CellBlock, Mesh
+from .._read_limits import check_expansion, inflate, unxz, unzstd
 from .._region_field_data import (
     FILE_INDEX_KEY,
     file_to_global_from,
@@ -101,10 +102,9 @@ class _ZstdCodec(_OptionalCodec):
 
     def decompress(self, data, uncompressed_size=None, **kwargs):
         try:
-            import zstandard
+            return unzstd(data, "a VTK compressed block")
         except ImportError:
             raise self._missing() from None
-        return zstandard.ZstdDecompressor().decompress(data)
 
 
 _lz4 = _Lz4Codec()
@@ -127,14 +127,15 @@ class _SizeTolerantCodec:
     that difference out of the reader loop.
     """
 
-    def __init__(self, module):
+    def __init__(self, module, decompress):
         self._module = module
+        self._decompress = decompress
 
     def compress(self, data, *args, **kwargs):
         return self._module.compress(data, *args, **kwargs)
 
     def decompress(self, data, uncompressed_size=None, **kwargs):
-        return self._module.decompress(data, **kwargs)
+        return self._decompress(data)
 
 
 def _compressor_for(name: str):
@@ -148,7 +149,9 @@ def _compressor_for(name: str):
     no ZSTD compressor.
     """
     if name == "vtkZLibDataCompressor":
-        return _SizeTolerantCodec(zlib)
+        return _SizeTolerantCodec(
+            zlib, lambda d: inflate(d, what="a VTK compressed block")[0]
+        )
     if name == "vtkLZ4DataCompressor":
         return _lz4
     if name == "vtkZSTDDataCompressor":
@@ -156,7 +159,7 @@ def _compressor_for(name: str):
     if name == "vtkLZMADataCompressor":
         import lzma
 
-        return _SizeTolerantCodec(lzma)
+        return _SizeTolerantCodec(lzma, unxz)
     raise ReadError(f"Unknown VTK XML compressor '{name}'")
 
 
@@ -854,6 +857,11 @@ class VtuReader:
         max_size, last_size = (int(v) for v in header(2))
         sizes = header(num_blocks) if num_blocks else []
         c = _compressor_for(self.compression)
+        check_expansion(
+            max(num_blocks - 1, 0) * max_size + last_size,
+            int(sum(int(size) for size in sizes)),
+            "a VTK compressed array",
+        )
         parts = [
             c.decompress(
                 src.take(int(size)),

@@ -15,6 +15,7 @@ from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
+from .._read_limits import check_count
 
 __all__ = ["read", "write"]
 
@@ -54,6 +55,7 @@ def read(filename):
         el2_type, lnv2 = ("line", 2) if dim == 2 else ("triangle", 3)
 
         def read_block(n, lnv):
+            check_count(n, f, "elements", 2 * (lnv + 1))
             conn = np.empty((n, lnv), dtype=int)
             ref = np.empty(n, dtype=int)
             for k in range(n):

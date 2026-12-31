@@ -10,6 +10,7 @@ Node ordering described in
 
 import numpy as np
 
+from .. import _read_limits as read_limits
 from .._common import _pick_first_int_data, warn
 from .._exceptions import ReadError
 from .._files import open_file
@@ -65,7 +66,7 @@ def _read_section(f, file_type, count, dtype):
                 break
             data.extend(line)
         return np.array(data, dtype=dtype)
-    return np.fromfile(f, count=count, dtype=dtype)
+    return read_limits.fromfile(f, count=count, dtype=dtype)
 
 
 def read_buffer(f, file_type):

@@ -16,6 +16,7 @@ import numpy as np
 from .._common import warn
 from .._exceptions import ReadError
 from .._mesh import Mesh
+from .._read_limits import open_hdf5
 from ..nastran._model import CARDS, CoordCard, add_cells, apply_frames, rotate_to_basic
 
 __all__ = ["read", "time_values"]
@@ -37,10 +38,8 @@ def _fail(message):
 
 
 def _open(filename):
-    import h5py
-
     try:
-        return h5py.File(str(filename), "r")
+        return open_hdf5(str(filename))
     except OSError:
         _fail(f"'{filename}' is not an HDF5 file that can be opened")
 

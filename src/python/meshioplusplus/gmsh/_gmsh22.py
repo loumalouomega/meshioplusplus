@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .. import _read_limits as read_limits
 from .._common import cell_data_from_raw, num_nodes_per_cell, raw_from_cell_data, warn
 from .._exceptions import ReadError
 from .._mesh import CellBlock, Mesh
@@ -124,14 +125,16 @@ def _read_nodes(f, is_ascii):
     line = f.readline().decode()
     num_nodes = int(line)
     if is_ascii:
-        points = np.fromfile(f, count=num_nodes * 4, sep=" ").reshape((num_nodes, 4))
+        points = read_limits.fromfile(f, count=num_nodes * 4, sep=" ").reshape(
+            (num_nodes, 4)
+        )
         # The first number is the index
         point_tags = points[:, 0]
         points = points[:, 1:]
     else:
         # binary
         dtype = [("index", c_int), ("x", c_double, (3,))]
-        data = np.fromfile(f, count=num_nodes, dtype=dtype)
+        data = read_limits.fromfile(f, count=num_nodes, dtype=dtype)
         points = np.ascontiguousarray(data["x"])
         point_tags = data["index"]
 
@@ -154,11 +157,10 @@ def _read_cells(f, cells, point_tags, is_ascii):
     cells[:] = [(key, _gmsh_to_meshio_order(key, values)) for key, values in cells]
 
     point_tags = np.asarray(point_tags, dtype=np.int32) - 1
-    remap = -np.ones((np.max(point_tags) + 1,), dtype=np.int32)
-    remap[point_tags] = np.arange(point_tags.shape[0])
+    remap = read_limits.Numbering(point_tags)
 
     for ic, (ct, cd) in enumerate(cells):
-        cells[ic] = (ct, remap[cd])
+        cells[ic] = (ct, remap(cd).astype(np.int32))
 
     _fast_forward_to_end_block(f, "Elements")
 
@@ -255,14 +257,14 @@ def _read_cells_binary(f, cells, cell_tags, total_num_cells):
     num_elems = 0
     while num_elems < total_num_cells:
         # read element header
-        elem_type, num_elems0, num_tags = np.fromfile(f, count=3, dtype=c_int)
+        elem_type, num_elems0, num_tags = read_limits.fromfile(f, count=3, dtype=c_int)
         t = _gmsh_to_meshio_type[elem_type]
         num_nodes_per_elem = num_nodes_per_cell[t]
 
         # read element data
         shape = (num_elems0, 1 + num_tags + num_nodes_per_elem)
         count = shape[0] * shape[1]
-        data = np.fromfile(f, count=count, dtype=c_int).reshape(shape)
+        data = read_limits.fromfile(f, count=count, dtype=c_int).reshape(shape)
 
         if len(cells) == 0 or t != cells[-1][0]:
             cells.append((t, []))

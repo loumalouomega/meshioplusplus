@@ -9,6 +9,7 @@ from functools import partial
 
 import numpy as np
 
+from .. import _read_limits as read_limits
 from .._common import num_nodes_per_cell, raw_from_cell_data
 from .._exceptions import ReadError
 from .._mesh import CellBlock, Mesh
@@ -117,7 +118,7 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
 
 def _read_entities(f, is_ascii: bool):
     physical_tags = tuple({} for _ in range(4))  # dims 0, 1, 2, 3
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     number = fromfile(f, c_ulong, 4)  # dims 0, 1, 2, 3
 
     for d, n in enumerate(number):
@@ -139,6 +140,7 @@ def _read_nodes(f, is_ascii):
         line = f.readline().decode()
         num_entity_blocks, total_num_nodes = (int(k) for k in line.split())
 
+        read_limits.check_count(total_num_nodes, f, "nodes", 8)
         points = np.empty((total_num_nodes, 3), dtype=float)
         tags = np.empty(total_num_nodes, dtype=int)
 
@@ -157,16 +159,16 @@ def _read_nodes(f, is_ascii):
                 idx += 1
     else:
         # numEntityBlocks(unsigned long) numNodes(unsigned long)
-        num_entity_blocks, _ = np.fromfile(f, count=2, dtype=c_ulong)
+        num_entity_blocks, _ = read_limits.fromfile(f, count=2, dtype=c_ulong)
 
         points = []
         tags = []
         for _ in range(num_entity_blocks):
             # tagEntity(int) dimEntity(int) typeNode(int) numNodes(unsigned long)
-            np.fromfile(f, count=3, dtype=c_int)
-            num_nodes = np.fromfile(f, count=1, dtype=c_ulong)[0]
+            read_limits.fromfile(f, count=3, dtype=c_int)
+            num_nodes = read_limits.fromfile(f, count=1, dtype=c_ulong)[0]
             dtype = [("tag", c_int), ("x", c_double, (3,))]
-            data = np.fromfile(f, count=num_nodes, dtype=dtype)
+            data = read_limits.fromfile(f, count=num_nodes, dtype=dtype)
             tags.append(data["tag"])
             points.append(data["x"])
 
@@ -182,7 +184,7 @@ def _read_nodes(f, is_ascii):
 
 
 def _read_elements(f, point_tags, physical_tags, is_ascii):
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
 
     # numEntityBlocks(unsigned long) numElements(unsigned long)
     num_entity_blocks, _ = fromfile(f, c_ulong, 2)
@@ -208,14 +210,12 @@ def _read_elements(f, point_tags, physical_tags, is_ascii):
     # The msh4 elements array refers to the nodes by their tag, not the index. All other
     # mesh formats use the index, which is far more efficient, too. Hence,
     # unfortunately, we have to do a fairly expensive conversion here.
-    m = np.max(point_tags + 1)
-    itags = -np.ones(m, dtype=int)
-    itags[point_tags] = np.arange(len(point_tags))
+    itags = read_limits.Numbering(point_tags)
 
     # Note that the first column in the data array is the element tag; discard it.
     element_tags = [d[:, 0] for _, _, _, d in data]
     data = [
-        (physical_tag, geom_tag, tpe, itags[d[:, 1:]])
+        (physical_tag, geom_tag, tpe, itags(d[:, 1:]))
         for physical_tag, geom_tag, tpe, d in data
     ]
 
@@ -238,7 +238,7 @@ def _read_elements(f, point_tags, physical_tags, is_ascii):
 
 
 def _read_periodic(f, is_ascii):
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     periodic = []
     num_periodic = _periodic_count(f, fromfile(f, c_int, 1)[0])
     for _ in range(num_periodic):

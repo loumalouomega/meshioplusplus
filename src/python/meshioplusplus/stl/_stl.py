@@ -11,6 +11,7 @@ from typing import Union
 import numpy as np
 
 from .. import _provenance
+from .. import _read_limits as read_limits
 from .._common import warn
 from .._exceptions import ReadError
 from .._files import open_file
@@ -35,7 +36,7 @@ def read(filename):
             return _read_ascii(f)
 
         f.read(80)
-        num_triangles = np.fromfile(f, count=1, dtype="<u4")[0]
+        num_triangles = read_limits.fromfile(f, count=1, dtype="<u4")[0]
         # for each triangle, one has 3 float32 (facet normal), 9 float32 (facet),
         # and 1 int16 (attribute count), 50 bytes in total
         if 84 + num_triangles * 50 == filesize_bytes:
@@ -194,7 +195,7 @@ def data_from_facets(facets):
 def _read_binary(f, num_triangles: int):
     # for each triangle, one has 3 float32 (facet normal), 9 float32 (facet), and 1
     # int16 (attribute count)
-    out = np.fromfile(
+    out = read_limits.fromfile(
         f,
         count=num_triangles,
         dtype=np.dtype(

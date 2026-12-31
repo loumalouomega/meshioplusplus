@@ -116,7 +116,7 @@ bool flh5_has(hid_t Loc, const std::string& rName, H5O_type_t Kind) {
             return false;
     if (!h5::exists(Loc, rName))
         return false;
-    const h5::Hid object(H5Oopen(Loc, rName.c_str(), H5P_DEFAULT), H5Oclose);
+    const h5::Hid object = h5::open_object(Loc, rName);
     if (!object.Valid())
         return false;
     const H5I_type_t type = H5Iget_type(object);
@@ -160,7 +160,7 @@ std::vector<Flh5Node> flh5_sections(const Flh5Node& rGroup) {
     std::sort(names.begin(), names.end());
     std::vector<Flh5Node> out;
     for (const auto& [number, name] : names) {
-        h5::Hid object(H5Oopen(rGroup.mId, name.c_str(), H5P_DEFAULT), H5Oclose);
+        h5::Hid object = h5::open_object(rGroup.mId, name);
         if (!object.Valid())
             flh5_fail("could not open " + rGroup.mPath + "/" + name);
         out.push_back({std::move(object), rGroup.mPath + "/" + name});
@@ -206,7 +206,7 @@ NDArray flh5_values(const Flh5Node& rNode) {
 std::string flh5_string(const Flh5Node& rParent, const std::string& rName) {
     if (!flh5_has(rParent.mId, rName, H5O_TYPE_DATASET))
         return {};
-    const h5::Hid dset(H5Dopen2(rParent.mId, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    const h5::Hid dset = h5::open_dataset(rParent.mId, rName);
     const h5::Hid type(H5Dget_type(dset), H5Tclose);
     const h5::Hid space(H5Dget_space(dset), H5Sclose);
     if (H5Tget_class(type) != H5T_STRING || H5Tis_variable_str(type) > 0 ||
@@ -655,7 +655,7 @@ constexpr int kFlh5Gzip = 4;
 // A dataset with its `chunkDim`, which Fluent stores beside each.
 void flh5_put(hid_t Loc, const std::string& rName, const NDArray& rValues) {
     h5::write_dataset(Loc, rName, rValues, rValues.Size() == 0 ? -1 : kFlh5Gzip);
-    const h5::Hid set(H5Dopen2(Loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    const h5::Hid set = h5::open_dataset(Loc, rName);
     flh5_check(set, rName);
     flh5_put_attr(set, "chunkDim", static_cast<std::int64_t>(rValues.Shape()[0]), H5T_STD_U64LE);
 }
@@ -718,7 +718,7 @@ void flh5_put_nodes(hid_t MeshGroup, const Mesh& rMesh, int Dim) {
         for (std::size_t c = 0; c < dim; ++c)
             p[i * dim + c] = from[i * pdim + c];
     flh5_put(coords, "1", to);
-    const h5::Hid set(H5Dopen2(coords, "1", H5P_DEFAULT), H5Dclose);
+    const h5::Hid set = h5::open_dataset(coords, "1");
     flh5_put_range(set, 1, static_cast<std::int64_t>(n));
     const h5::Hid zones = h5::create_group(nodes, "zoneTopology");
     flh5_put_values(zones, "id", std::vector<std::int32_t>{1}, DType::Int32);
@@ -771,7 +771,7 @@ void flh5_put_faces(hid_t MeshGroup, const detail::FluentOut& rOut) {
     {
         const h5::Hid group = h5::create_group(faces, "c0");
         flh5_put_values(group, "1", c0, DType::UInt32);
-        const h5::Hid set(H5Dopen2(group, "1", H5P_DEFAULT), H5Dclose);
+        const h5::Hid set = h5::open_dataset(group, "1");
         flh5_put_range(set, 1, count);
         flh5_put_attr(group, "nSections", 1, H5T_STD_U64LE);
     }
@@ -787,7 +787,7 @@ void flh5_put_faces(hid_t MeshGroup, const detail::FluentOut& rOut) {
                 static_cast<std::uint32_t>(rOut.mFaces[static_cast<std::size_t>(f - 1)].mC1));
         const std::string name = std::to_string(++sections);
         flh5_put_values(group, name, c1, DType::UInt32);
-        const h5::Hid set(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        const h5::Hid set = h5::open_dataset(group, name);
         flh5_put_range(set, z.mFirst, z.mLast);
     }
     flh5_put_attr(group, "nSections", sections, H5T_STD_U64LE);
@@ -830,7 +830,7 @@ void flh5_put_field(hid_t Side, const std::string& rName, const detail::FluentOu
         }
         const std::string name = std::to_string(++sections);
         flh5_put(group, name, a);
-        const h5::Hid set(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        const h5::Hid set = h5::open_dataset(group, name);
         flh5_put_range(set, first, last);
     }
     flh5_put_attr(group, "nSections", sections, H5T_STD_U64LE);

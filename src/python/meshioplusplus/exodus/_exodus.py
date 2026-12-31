@@ -14,6 +14,7 @@ from .. import _ghosts, _node_order, _provenance
 from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh, topological_dimension
+from .._read_limits import open_netcdf
 
 exodus_to_meshio_type = {
     "SPHERE": "vertex",
@@ -255,9 +256,7 @@ def read(filename, time_step=0, piece=None):
 
 
 def _read_one(filename, time_step=0):  # noqa: C901
-    import netCDF4
-
-    with netCDF4.Dataset(filename) as nc:
+    with open_netcdf(filename) as nc:
         # assert nc.version == np.float32(5.1)
         # assert nc.api_version == np.float32(5.1)
         # assert nc.floating_point_word_size == 8

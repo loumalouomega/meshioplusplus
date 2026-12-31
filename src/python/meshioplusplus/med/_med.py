@@ -14,6 +14,7 @@ from .._exceptions import ReadError, WriteError
 from .._ip_rules import fit_reference_affine, reference_corners, set_ip_rule
 from .._mesh import Mesh
 from .._node_order import from_meshio, node_order, node_order_keys, to_meshio
+from .._read_limits import open_hdf5
 from .._units import (
     FIELD_UNIT_PREFIX,
     field_unit,
@@ -454,9 +455,7 @@ def _read_cell_block(med_cell_type, med_cell_type_group):
 
 
 def read(filename):
-    import h5py
-
-    with h5py.File(filename, "r") as f:
+    with open_hdf5(filename) as f:
         _check_med_version(f, filename)
 
         # Mesh ensemble

@@ -12,6 +12,7 @@ import numpy as np
 from .. import _provenance
 from .._common import warn
 from .._exceptions import ReadError, WriteError
+from .._read_limits import open_hdf5
 from ..ansys._ansys import (
     _add_fields,
     _case_of,
@@ -61,10 +62,8 @@ def _field_name(name):
 
 
 def _open(path):
-    import h5py
-
     try:
-        return h5py.File(path, "r")
+        return open_hdf5(path)
     except OSError as exc:
         raise ReadError(f"Fluent HDF5: could not open {path}: {exc}") from None
 

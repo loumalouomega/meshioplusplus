@@ -24,6 +24,7 @@ Under `src/cpp/include/meshioplusplus/detail/`. Installed, so an inline body or 
 | `read_guard.hpp` | Makes every reader entry point fail with `ReadError`, whatever the parser threw. |
 | `binary_stream.hpp`, `byteswap.hpp` | A bounds-checked cursor over a byte buffer in a chosen byte order; the swap primitives. |
 | `file_source.hpp`, `compressed_input.hpp`, `zlib_inflate.hpp` | Whole-file read access (memory-mapped where it helps); compressed input (`.gz`, `.bz2`, `.xz`, `.zst`, `.zip`) read as if it were not; one deflate stream of unknown size. |
+| `read_limits.hpp`, `hdf5_util.hpp` | What a file may make a reader allocate or open: `check_expansion` for data that is compressed or was never written, `external_file_allowed`; `h5::open_dataset`, `h5::open_object`, `h5::find_group` and `nc::open_read`, which every HDF5 and netCDF reader opens things with ([resource limits](./fuzzing.md#resource-limits)). |
 | `fortran_records.hpp`, `keyword_card.hpp` | Fortran sequential records split and framed; the fixed-width card tokenizer of keyword decks. |
 | `format_compat.hpp`, `source_location_compat.hpp` | Stand-ins for `std::format` and `std::source_location` where the toolchain lacks them. |
 
@@ -231,6 +232,7 @@ Under `src/python/meshioplusplus/`.
 | `_units.py` | `field_unit`/`set_field_unit`, `field_unit_from_text`/`field_unit_name` (the Python twins of `units.hpp`'s `field_unit_from_text` and `field_unit_name`, over `_UNIT_TABLE`, which `test_units_table.py` holds to the core's), the length-unit tables and `mesh_crs`/`set_mesh_crs`; the Selafin, MED and CGNS twins read and write units through them. |
 | `_helpers.py` | Format dispatch and registration (`register_format`, `read`, `write`, extension lookup), and `_warn_integer_precision`, the Python twin of `integer_precision.hpp`. |
 | `_ip_rules.py` | `reference_corners`, `fit_reference_affine`, `set_ip_rule`, `ip_coords_key`, `ip_weights_key`: the Python twins of `integration_points.hpp`'s reference-frame helpers, for a reader that maps its format's Gauss points into meshio++'s `[0, 1]` frame. |
+| `_read_limits.py` | The twin of `read_limits.hpp`: `check_count`, `fromfile` and `read_bytes` for counts out of a header, `Numbering` (the position of each id, dense or sparse), the bounded decompressors, `open_hdf5` and `open_netcdf`. |
 | `_fallback.py` | Whether a declined C++ fast path may fall back to its Python twin: `core_declined`, `core_op_declined`; `MESHIOPLUSPLUS_STRICT_CORE=1` makes every fallback an error. |
 | `_drawing.py` | The `svg` and `tikz` twins' marker, reader builder and writer surface: `surface` (projected skin or flat faces, as `(nodes, is_line, source_cell)`, with their resolved colours) and `warn_skipped`; the twin of `detail/drawing.hpp`. |
 | `_shims.py` | `plain_shims`, `write_shim`, `time_values_shim` (guarded by `is_buffer`), `series_read_shim`, `series_writer_class`, `series_shims`, `dispatch_write`, `drawing_read_shim` and `vtk_xml_shims`, the read, time-values, write and series-writer shims shared by format packages. |

@@ -13,6 +13,7 @@ import numpy as np
 from .._common import cell_data_from_raw, raw_from_cell_data, warn, write_xml
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh, topological_dimension
+from .._read_limits import open_hdf5
 from .._regions import Region, block_bases
 from .common import (
     attribute_type,
@@ -148,8 +149,6 @@ class XdmfReader:
         return self.read_xdmf3(root)
 
     def _read_data_item(self, data_item, root=None):
-        import h5py
-
         root = root if root is not None else getattr(self, "_root", None)
         visited = set()
         while data_item is not None and "Reference" in data_item.attrib:
@@ -223,7 +222,7 @@ class XdmfReader:
         dirname = pathlib.Path(self.filename).resolve().parent
         full_hdf5_path = dirname / filename
 
-        f = h5py.File(full_hdf5_path, "r")
+        f = open_hdf5(full_hdf5_path)
 
         # Some files don't contain the leading slash /.
         if h5path[0] == "/":

@@ -16,7 +16,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [4. Ecosystem reach](#ecosystem-reach) | Packaging, interop, MCP, Arrow, ML graphs | [04_ecosystem_reach.md](./roadmap_details/04_ecosystem_reach.md) |
 | [5. Performance](#performance) | Parallel runtimes, streaming I/O, XL memory & speed | [05_performance.md](./roadmap_details/05_performance.md) |
 | [7. SonarCloud findings](#sonarcloud-findings) | Duplication and complexity tracking | [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md) |
-| [12. Provenance & datasets](#provenance-remote) | Remote datasets and provenance | [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md) |
 | [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
 | [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
 | [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
@@ -302,13 +301,6 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
   - **3.27.2 Cross-runner digest comparison (`x86_64` vs `aarch64` vs `wasm32`).** Run `meshioplusplus_bench_ops --hash --tier S` on `ubuntu-24.04` (`x86_64`), `ubuntu-24.04-arm` (`aarch64`), `macos-14` (`arm64`), `windows-latest`, and…
 - **Done when.** No unintended FMA contraction difference exists across Linux/macOS/Windows/WASM builds for pure-algebraic operations, and an `aarch64` determinism check runs in… ([Details →](./roadmap_details/03_quality_of_implementation.md#cross-isa-determinism))
 
-### 3.28 Mesh-backend digest parity (`MESHIO`, `NATIVE`, `KRATOS`) **M** {#mesh-backend-parity}
-
-- **State today.** The matrix legs `{ mesh: NATIVE, parallel: OPENMP }` and `{ mesh: KRATOS, parallel: OPENMP }` of the `cpp-tests` job in `.github/workflows/ci.yml` run `ctest` per backend; `tests/cpp/test_native_backend.cpp`, `test_kratos_backend.cpp` and `test_kratos_bridge.cpp` test the backends themselves.
-- **Steps.**
-  - **3.28.2 Classify the differences.** Run tier S once and sort each differing row into a defect (fix it in the operation), an input-ordering difference of the backend (document it in [mesh…
-- **Done when.** `tools/bench_ops.sh … --hash` with the three mesh backends exits 0 on tier S, or every remaining difference is a documented row of [mesh backends](./cpp_backends.md) with its cause. ([Details →](./roadmap_details/03_quality_of_implementation.md#mesh-backend-parity))
-
 ### 3.30 Compile-time memory-safety spike with Safe C++ (`safec++ -fsyntax-only`) **S** {#safe-cxx-spike}
 
 - **State today.** No `safec++` or `safecc` invocation exists in `tools/` or `.github/workflows/`.
@@ -493,20 +485,6 @@ Full context, code anchors, and probes: [07_sonarcloud.md](./roadmap_details/07_
 
 ---
 
-## 12. Provenance, remote data and dataset interop {#provenance-remote}
-
-Full context, code anchors, and probes: [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md).
-
-### 12.4 A resource-limit audit of every reader **M** {#resource-limits}
-
-  - **12.4.1 Shared guard primitives (`detail/parse_guard.hpp` & `_common.py`).** Add `guard_single_alloc_bytes(bytes, limit = 2 GiB)` (overridable via environment `MESHIOPLUSPLUS_MAX_READ_ALLOC_MB` for HPC runs without changing `ReadOptions` ABI layout)…
-  - **12.4.2 XML and HDF5 external-reference lockdown.** Audit every `pugi::xml_document::load_*` call to confirm `pugi::parse_minimal` / `parse_default` never expands external DTD entities or deep recursive entity chains, and…
-  - **12.4.3 Per-reader matrix and regression corpus.** Publish a complete 84-row audit table in [fuzzing](./fuzzing.md) (…
-
-Full context and probes: [Details →](./roadmap_details/12_provenance_remote.md#resource-limits).
-
----
-
 ## 13. Educational animation with manim {#manim}
 
 Full context, code anchors, and probes: [13_manim.md](./roadmap_details/13_manim.md).
@@ -674,12 +652,12 @@ Open work only; what shipped is in `CHANGELOG.md`.
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.9) run alongside a new interchange format: Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11).
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
-4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; the last oversized units in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
+4. **Quality and tooling ([§3](#quality-of-implementation))** — the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; the last oversized units in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), hash-pinned installs in CI (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
 7. **Bindings, physics-ML, and front ends** — the native multi-scale physics-ML graph builder (4.21) first, whose arrays the [Arrow C Data Interface](./interop.md#arrow-c-data) can hand over; then solver adapters (4.16), the Jupyter widget (4.12), and IDE pipeline schema registration (4.25).
 8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
-9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes on a `master` scan (7.1), make the quality and duplication gates required (7.4), and complete the per-reader resource-limit table and decompression-ratio guards (12.4).
+9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
 10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
 11. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
@@ -706,10 +684,10 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
 | Format depth and new domains | 1.1.2, 2.3.1 to 2.3.11, 2.4.9, 2.4.11 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.grdecl`/`.egrid` and STEP AP242 tessellated round-trip in both engines |
-| Quality and soundness gates | 3.5, 3.27, 3.28, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; full release smoke matrix green |
+| Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
-| Large data and physics-ML | 2.3.7.5, 4.21, 12.4 | `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
+| Large data and physics-ML | 2.3.7.5, 4.21 | `multiscale_graph` feeds PyG/DLPack zero-copy |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.16, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 

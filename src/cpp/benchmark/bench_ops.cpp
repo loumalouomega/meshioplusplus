@@ -36,10 +36,11 @@
  * result's index maps and counters -- so `tools/bench_ops.sh --check` can
  * prove a row's output is byte-identical across parallel backends and thread
  * counts (roadmap §3, "The determinism check the section assumes"). The warmup
- * run is the one hashed, so hashing never enters a timing.
+ * run is the one hashed, so hashing never enters a timing. `--canonical` hashes the
+ * values without their width, to compare mesh backends (`mesh_digest.hpp`).
  *
  * Usage: `meshioplusplus_bench_ops [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash]
- * [--instructions] [--list]`.
+ * [--canonical] [--instructions] [--list]`.
  *
  * `--instructions` replaces the timed runs by one run between Cachegrind's
  * start and stop requests, after the untimed warmup that builds the row's
@@ -770,6 +771,7 @@ int main(int argc, char** argv) {
     std::vector<std::string> ops;
     int runs = 3;
     bool hash = false;
+    bool canonical = false;
     bool instructions = false;
     bool allocs = false;
     bool list = false;
@@ -789,6 +791,8 @@ int main(int argc, char** argv) {
             runs = std::max(1, std::atoi(argv[++i]));
         } else if (a == "--hash") {
             hash = true;
+        } else if (a == "--canonical") {
+            canonical = true;
         } else if (a == "--instructions") {
             instructions = true;
         } else if (a == "--allocs") {
@@ -796,10 +800,11 @@ int main(int argc, char** argv) {
         } else if (a == "--list") {
             list = true;
         } else {
-            std::fprintf(stderr,
-                         "usage: %s [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash] "
-                         "[--instructions] [--allocs] [--list]\n",
-                         argv[0]);
+            std::fprintf(
+                stderr,
+                "usage: %s [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash] [--canonical] "
+                "[--instructions] [--allocs] [--list]\n",
+                argv[0]);
             return 2;
         }
     }
@@ -928,7 +933,7 @@ int main(int argc, char** argv) {
         const auto row = [&](const char* pOp, const Hashed& rFn) {
             if (!wanted(pOp))
                 return;
-            MeshDigest digest;
+            MeshDigest digest(canonical);
             rFn(hash ? &digest : nullptr);  // warmup, hashed with --hash
             char dig[24] = "";
             if (hash)

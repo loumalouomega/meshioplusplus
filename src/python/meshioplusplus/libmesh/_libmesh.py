@@ -27,11 +27,13 @@ import numpy as np
 
 from .. import _provenance
 from .._common import warn
+from .._compressed import decompress
 from .._exceptions import ReadError, WriteError
 from .._facets import FacetIndex, facet_nodes
 from .._files import open_file
 from .._mesh import Mesh, topological_dimension
 from .._node_order import node_order
+from .._read_limits import check_count
 from .._regions import Region
 
 __all__ = ["read", "write"]
@@ -228,6 +230,7 @@ class _Stream:
     def stream_reals(self, count):
         if self.xdr:
             return np.frombuffer(self._take(8 * count), dtype=">f8").astype(np.float64)
+        check_count(count, len(self.data), "values")
         out = np.empty(count, dtype=np.float64)
         for k in range(count):
             tok = self._token()
@@ -435,9 +438,9 @@ def read(filename):
         data = data.encode("latin-1")
     # libMesh writes `.xda.gz`/`.xdr.gz` through gzip and `.bz2` through bzip2.
     if data[:2] == b"\x1f\x8b":
-        data = gzip.decompress(data)
+        data = decompress(".gz", data)
     elif data[:3] == b"BZh":
-        data = bz2.decompress(data)
+        data = decompress(".bz2", data)
     # XDR starts with the version string's 4-byte big-endian length.
     xdr = False
     if len(data) >= 8 and not data.startswith(b"libMesh"):

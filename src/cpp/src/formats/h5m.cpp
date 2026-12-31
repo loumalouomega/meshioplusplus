@@ -192,7 +192,7 @@ std::vector<std::int64_t> h5m_ints(hid_t Loc, const std::string& rName) {
 std::vector<std::string> h5m_tag_values(hid_t Loc, const std::string& rName, std::size_t Rows,
                                         std::vector<std::int64_t>* pInts) {
     std::vector<std::string> out;
-    h5::Hid d(H5Dopen2(Loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    h5::Hid d = h5::open_dataset(Loc, rName);
     h5::Hid type(H5Dget_type(d), H5Tclose);
     const H5T_class_t cls = H5Tget_class(type);
     if (cls == H5T_OPAQUE || cls == H5T_STRING) {
@@ -201,6 +201,7 @@ std::vector<std::string> h5m_tag_values(hid_t Loc, const std::string& rName, std
         const auto n = static_cast<std::size_t>(H5Sget_simple_extent_npoints(space));
         if (width == 0 || n != Rows || H5Tis_variable_str(type) > 0)
             return out;
+        h5::verify_chunks(d, rName);
         std::vector<char> buf(n * width);
         if (H5Dread(d, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) < 0)
             throw ReadError("H5M: cannot read the values of tag " + rName);
@@ -275,7 +276,7 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
         return regions;
     std::int64_t set_start = 0;
     {
-        h5::Hid list(H5Dopen2(sets, "list", H5P_DEFAULT), H5Dclose);
+        h5::Hid list = h5::open_dataset(sets, "list");
         if (h5::has_attr(list, "start_id"))
             set_start = h5::read_attr_int(list, "start_id");
     }
@@ -927,7 +928,7 @@ void h5m_write_sets(hid_t Tstt, hid_t TsttTags, const Mesh& rMesh, const std::ve
     }
     h5::write_dataset(group, "list", list, GzipLevel);
     {
-        h5::Hid d(H5Dopen2(group, "list", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(group, "list");
         h5::write_attr_int(d, "start_id", SetStart);
     }
     if (!contents.empty())
@@ -1034,7 +1035,7 @@ Mesh read_h5m(const std::string& rPath) {
             std::int64_t start = std::numeric_limits<std::int64_t>::max();
             h5::Hid g = h5::open_group(elements, group);
             if (h5::exists(g, "connectivity")) {
-                h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
+                h5::Hid d = h5::open_dataset(g, "connectivity");
                 if (h5::has_attr(d, "start_id"))
                     start = h5::read_attr_int(d, "start_id");
             }
@@ -1097,7 +1098,7 @@ Mesh read_h5m(const std::string& rPath) {
         }
     }
     {
-        h5::Hid coords(H5Dopen2(nodes, "coordinates", H5P_DEFAULT), H5Dclose);
+        h5::Hid coords = h5::open_dataset(nodes, "coordinates");
         const std::int64_t node_start =
             h5::has_attr(coords, "start_id") ? h5::read_attr_int(coords, "start_id") : 1;
         for (Region& region : h5m_set_regions(
@@ -1120,7 +1121,7 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
     h5::Hid nodes = h5::create_group(tstt, "nodes");
     h5::write_dataset(nodes, "coordinates", rMesh.Points(), gzip_level);
     {
-        h5::Hid d(H5Dopen2(nodes, "coordinates", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(nodes, "coordinates");
         h5::write_attr_int(d, "start_id", global_id);
     }
     global_id += static_cast<std::int64_t>(rMesh.NumPoints());
@@ -1180,7 +1181,7 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
             g, "connectivity",
             h5m_shift_conn(cb.Conn(), 1, order ? &order->mFromMeshio : nullptr, false), gzip_level);
         {
-            h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "connectivity");
             h5::write_attr_int(d, "start_id", global_id);
         }
         block_start[b] = global_id;

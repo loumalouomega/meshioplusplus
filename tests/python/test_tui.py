@@ -932,9 +932,9 @@ def test_the_music_player_runs_while_the_viewer_does_and_dies_with_it(
     p.send(b"m")
     assert p.wait_for(b"music: muted")
     assert _gone(pid)  # muting stops the player
+    (tmp_path / "player.pid").unlink()  # before the next one can write its own
     p.send(b"m")
     assert p.wait_for(b"music: 30%")
-    (tmp_path / "player.pid").unlink()
     pid = _wait_for_pid(tmp_path)
     assert pid is not None
     p.send(b"q")

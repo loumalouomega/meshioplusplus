@@ -34,6 +34,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/mesh_api.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 
 namespace meshioplusplus::bench {
 
@@ -50,6 +51,14 @@ namespace meshioplusplus::bench {
  */
 class MeshDigest {
 public:
+    /**
+     * @param Canonical Hash every number as `double` or `int64_t`, whatever width
+     * holds it. The `NATIVE` and `KRATOS` mesh backends store no other, so results
+     * are compared across mesh backends this way; a change of width goes unseen, so
+     * everything else hashes the array as it is.
+     */
+    explicit MeshDigest(bool Canonical = false) : mCanonical(Canonical) {}
+
     void Bytes(const void* pData, std::size_t n) {
         const auto* b = static_cast<const unsigned char*>(pData);
         for (std::size_t i = 0; i < n; ++i) {
@@ -63,6 +72,10 @@ public:
         Bytes(rS.data(), rS.size());
     }
     void Array(const meshioplusplus::NDArray& rA) {
+        if (mCanonical) {
+            Widened(rA);
+            return;
+        }
         U64(static_cast<std::uint64_t>(rA.Dtype()));
         U64(rA.Shape().size());
         for (std::size_t d : rA.Shape())
@@ -125,6 +138,25 @@ public:
     std::uint64_t Value() const { return mH; }
 
 private:
+    void Widened(const meshioplusplus::NDArray& rA) {
+        const bool floating = rA.Dtype() == meshioplusplus::DType::Float32 ||
+                              rA.Dtype() == meshioplusplus::DType::Float64;
+        U64(floating ? 1 : 0);
+        U64(rA.Shape().size());
+        for (std::size_t d : rA.Shape())
+            U64(d);
+        for (std::size_t i = 0; i < rA.Size(); ++i) {
+            if (floating) {
+                const double v = meshioplusplus::detail::read_double(rA, i);
+                Bytes(&v, sizeof v);
+            } else {
+                const std::int64_t v = meshioplusplus::detail::read_int(rA, i);
+                Bytes(&v, sizeof v);
+            }
+        }
+    }
+
+    bool mCanonical;
     std::uint64_t mH = 14695981039346656037ull;
 };
 

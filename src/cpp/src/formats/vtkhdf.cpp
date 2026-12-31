@@ -130,7 +130,7 @@ I64Vec vtkhdf_starts(const I64Vec& rCounts) {
 }
 
 bool vtkhdf_is_dataset(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = h5::open_dataset(loc, rName);
     return d.Valid();
 }
 
@@ -600,7 +600,7 @@ Mesh vtkhdf_read_table(hid_t G, const ReadOptions& rOpts) {
         for (const auto& name : vtkhdf_dataset_names(G, "RowData")) {
             if (!rOpts.WantsArray(name))
                 continue;
-            const Hid d(H5Dopen2(G, ("RowData/" + name).c_str(), H5P_DEFAULT), H5Dclose);
+            const Hid d = h5::open_dataset(G, ("RowData/" + name).c_str());
             const Hid type(H5Dget_type(d), H5Tclose);
             const H5T_class_t cls = H5Tget_class(type);
             if (cls != H5T_INTEGER && cls != H5T_FLOAT) {
@@ -1003,13 +1003,13 @@ bool vtkhdf_walk_assembly(hid_t Node, bool Pdc, const std::string& rPrefix,
     bool found_any = false;
     for (const auto& name : h5::group_links_crt(Node)) {
         if (h5::is_soft_link(Node, name)) {
-            if (H5Oexists_by_name(Node, name.c_str(), H5P_DEFAULT) <= 0)
+            if (!h5::open_object(Node, name).Valid())
                 throw ReadError("meshio++: vtkhdf: Assembly link '" + rPrefix + name +
                                 "' points at '" + h5::soft_link_target(Node, name) +
                                 "', which does not exist");
             VtkhdfBlock b;
             b.mPath = rPrefix + name;
-            b.mGroup = Hid(H5Gopen2(Node, name.c_str(), H5P_DEFAULT), H5Gclose);
+            b.mGroup = h5::find_group(Node, name);
             const std::string own = b.mGroup.Valid() ? vtkhdf_name_attr(b.mGroup) : std::string();
             // The group a PartitionedDataSetCollection puts around each block (`X/X`)
             // carries the block's own name; any other nesting is kept as a path.
@@ -1022,7 +1022,7 @@ bool vtkhdf_walk_assembly(hid_t Node, bool Pdc, const std::string& rPrefix,
             rOut.push_back(std::move(b));
             found_any = true;
         } else {
-            Hid child(H5Gopen2(Node, name.c_str(), H5P_DEFAULT), H5Gclose);
+            Hid child = h5::find_group(Node, name);
             if (child.Valid()) {
                 const std::string own = vtkhdf_name_attr(child);
                 const std::string shown = rShown + (own.empty() ? name : own);
@@ -1049,7 +1049,7 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
         for (const auto& name : h5::group_links_crt(G)) {
             if (name == "Assembly" || name == "Steps" || name == "FieldData")
                 continue;
-            Hid child(H5Gopen2(G, name.c_str(), H5P_DEFAULT), H5Gclose);
+            Hid child = h5::find_group(G, name);
             if (child.Valid() && h5::has_attr(child, "Type")) {
                 VtkhdfBlock b;
                 const std::string own = vtkhdf_name_attr(child);
@@ -2730,8 +2730,7 @@ struct VtkhdfTimeSeriesWriter::Impl {
             const auto adopt = [&](const char* pGroup,
                                    std::map<std::string, VtkhdfSeriesInfo>& rInfo) {
                 for (const auto& name : vtkhdf_dataset_names(root, pGroup)) {
-                    Hid d(H5Dopen2(root, (std::string(pGroup) + "/" + name).c_str(), H5P_DEFAULT),
-                          H5Dclose);
+                    Hid d = h5::open_dataset(root, (std::string(pGroup) + "/" + name).c_str());
                     Hid dt(H5Dget_type(d), H5Tclose);
                     auto shape = h5::dataset_shape(root, std::string(pGroup) + "/" + name);
                     shape.erase(shape.begin());

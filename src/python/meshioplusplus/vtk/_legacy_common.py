@@ -11,6 +11,7 @@ from functools import reduce
 import numpy as np
 
 from .. import _provenance
+from .. import _read_limits as read_limits
 from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
@@ -244,12 +245,12 @@ def _generate_points(axis):
 def _read_coords(f, data_type, is_ascii, num_points, dtype_names):
     dtype = np.dtype(dtype_names[data_type])
     if is_ascii:
-        coords = np.fromfile(f, count=num_points, sep=" ", dtype=dtype)
+        coords = read_limits.fromfile(f, count=num_points, sep=" ", dtype=dtype)
     else:
         # Binary data is big endian, see
         # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
         dtype = dtype.newbyteorder(">")
-        coords = np.fromfile(f, count=num_points, dtype=dtype)
+        coords = read_limits.fromfile(f, count=num_points, dtype=dtype)
         line = f.readline().decode()
         if line != "\n":
             raise ReadError()
@@ -259,12 +260,12 @@ def _read_coords(f, data_type, is_ascii, num_points, dtype_names):
 def _read_points(f, data_type, is_ascii, num_points, dtype_names):
     dtype = np.dtype(dtype_names[data_type])
     if is_ascii:
-        points = np.fromfile(f, count=num_points * 3, sep=" ", dtype=dtype)
+        points = read_limits.fromfile(f, count=num_points * 3, sep=" ", dtype=dtype)
     else:
         # Binary data is big endian, see
         # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
         dtype = dtype.newbyteorder(">")
-        points = np.fromfile(f, count=num_points * 3, dtype=dtype)
+        points = read_limits.fromfile(f, count=num_points * 3, dtype=dtype)
         line = f.readline().decode()
         if line != "\n":
             raise ReadError()
@@ -273,10 +274,10 @@ def _read_points(f, data_type, is_ascii, num_points, dtype_names):
 
 def _read_cell_types(f, is_ascii, num_items):
     if is_ascii:
-        ct = np.fromfile(f, count=int(num_items), sep=" ", dtype=int)
+        ct = read_limits.fromfile(f, count=int(num_items), sep=" ", dtype=int)
     else:
         # binary
-        ct = np.fromfile(f, count=int(num_items), dtype=">i4")
+        ct = read_limits.fromfile(f, count=int(num_items), dtype=">i4")
         line = f.readline().decode()
         # Sometimes, there's no newline at the end
         if line.strip() != "":
@@ -303,12 +304,12 @@ def _read_scalar_field(f, num_data, split, is_ascii, dtype_names):
         raise ReadError()
 
     if is_ascii:
-        data = np.fromfile(f, count=num_data * num_comp, sep=" ", dtype=dtype)
+        data = read_limits.fromfile(f, count=num_data * num_comp, sep=" ", dtype=dtype)
     else:
         # Binary data is big endian, see
         # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
         dtype = dtype.newbyteorder(">")
-        data = np.fromfile(f, count=num_data * num_comp, dtype=dtype)
+        data = read_limits.fromfile(f, count=num_data * num_comp, dtype=dtype)
         line = f.readline().decode()
         if line != "\n":
             raise ReadError()
@@ -327,12 +328,12 @@ def _read_field(f, num_data, split, shape, is_ascii, dtype_names):
     k = reduce((lambda x, y: x * y), shape)
 
     if is_ascii:
-        data = np.fromfile(f, count=k * num_data, sep=" ", dtype=dtype)
+        data = read_limits.fromfile(f, count=k * num_data, sep=" ", dtype=dtype)
     else:
         # Binary data is big endian, see
         # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
         dtype = dtype.newbyteorder(">")
-        data = np.fromfile(f, count=k * num_data, dtype=dtype)
+        data = read_limits.fromfile(f, count=k * num_data, dtype=dtype)
         line = f.readline().decode()
         if line != "\n":
             raise ReadError()
@@ -356,12 +357,12 @@ def _read_fields(f, num_fields, is_ascii, dtype_names):
         dtype = np.dtype(dtype_names[data_type.lower()])
 
         if is_ascii:
-            dat = np.fromfile(f, count=shape0 * shape1, sep=" ", dtype=dtype)
+            dat = read_limits.fromfile(f, count=shape0 * shape1, sep=" ", dtype=dtype)
         else:
             # Binary data is big endian, see
             # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
             dtype = dtype.newbyteorder(">")
-            dat = np.fromfile(f, count=shape0 * shape1, dtype=dtype)
+            dat = read_limits.fromfile(f, count=shape0 * shape1, dtype=dtype)
             line = f.readline().decode()
             if line != "\n":
                 raise ReadError()
@@ -428,7 +429,7 @@ def read_common_section(f, info, read_points, dataset_sep):
 
     elif info.section == "LOOKUP_TABLE":
         info.num_items = int(info.split[2])
-        np.fromfile(f, count=info.num_items * 4, sep=" ", dtype=float)
+        read_limits.fromfile(f, count=info.num_items * 4, sep=" ", dtype=float)
         # rgba = data.reshape((info.num_items, 4))
 
     elif info.section == "COLOR_SCALARS":
@@ -438,7 +439,7 @@ def read_common_section(f, info, read_points, dataset_sep):
         dtype = np.ubyte
         if info.is_ascii:
             dtype = float
-        np.fromfile(f, count=num_items * nValues, dtype=dtype)
+        read_limits.fromfile(f, count=num_items * nValues, dtype=dtype)
 
     else:
         return False
@@ -489,10 +490,10 @@ def read_int_data(f, is_ascii, num_items, dtype=np.dtype("int32"), message=None)
     (a bare ``ReadError()`` when ``message`` is ``None``).
     """
     if is_ascii:
-        c = np.fromfile(f, count=num_items, sep=" ", dtype=dtype)
+        c = read_limits.fromfile(f, count=num_items, sep=" ", dtype=dtype)
     else:
         dtype = dtype.newbyteorder(">")
-        c = np.fromfile(f, count=num_items, dtype=dtype)
+        c = read_limits.fromfile(f, count=num_items, dtype=dtype)
         line = f.readline().decode()
         if line != "\n":
             raise ReadError() if message is None else ReadError(message)

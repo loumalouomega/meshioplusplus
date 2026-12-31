@@ -12722,6 +12722,15 @@ private:
 MESHIOPLUSPLUS_API Hid open_file_read(const std::string& rPath);
 
 /**
+ * @brief Refuses an HDF5 file one of whose external links leaves its directory.
+ *
+ * For a file another library is about to open (netCDF), whose own traversal asks
+ * nothing; `find_group` states the rule.
+ * @throws ReadError naming the target.
+ */
+MESHIOPLUSPLUS_API void check_external_links(const std::string& rPath);
+
+/**
  * @brief Creates a new HDF5 file, truncating any existing file at `path`.
  * @param rPath Filesystem path of the file to create.
  * @return Owning `Hid` for the new file.
@@ -12778,6 +12787,21 @@ MESHIOPLUSPLUS_API bool exists(hid_t loc, const std::string& rName);
  * @throws ReadError if the group does not exist.
  */
 MESHIOPLUSPLUS_API Hid open_group(hid_t loc, const std::string& rName);
+
+/**
+ * @brief Opens a group, a dataset or either, or returns an invalid handle when
+ * there is none.
+ *
+ * An external link on the way is followed only to a file in the directory of the
+ * file that holds it, or below; `MESHIOPLUSPLUS_ALLOW_EXTERNAL_LINKS=1` lifts that.
+ * `exists` and `open_group` keep the same rule.
+ * @throws ReadError naming the target, when such a link is refused.
+ */
+MESHIOPLUSPLUS_API Hid find_group(hid_t Loc, const std::string& rName);
+/// See `find_group`.
+MESHIOPLUSPLUS_API Hid open_dataset(hid_t Loc, const std::string& rName);
+/// See `find_group`.
+MESHIOPLUSPLUS_API Hid open_object(hid_t Loc, const std::string& rName);
 
 /**
  * @brief Creates a new HDF5 group.
@@ -73274,6 +73298,11 @@ namespace meshioplusplus::detail::nc {
 /// Throw `ReadError` (`WriteError` when @p Writing) for a failed netCDF call.
 void check(int Status, const char* pWhat, bool Writing = false, const char* pWho = "netCDF");
 
+/// Opens a file to read, after refusing what no reader should follow or allocate: an
+/// external link out of the file's directory, and a dimension or variable whose extent is
+/// far past the file's size (`detail/read_limits.hpp`).
+int open_read(const std::string& rPath, const char* pWho = "netCDF");
+
 /// The netCDF type of a dtype, and the dtype of a netCDF type (`ReadError`
 /// "<pWhoType>: unsupported netCDF variable type" otherwise).
 nc_type nc_type_of(DType Dtype);
@@ -75375,6 +75404,63 @@ void render_view_angles(const RenderOptions& rOpt, double& rAzimuth, double& rEl
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/raster.hpp =====
+// ===== begin src/cpp/src/detail/read_limits.hpp =====
+/**
+ * @file detail/read_limits.hpp
+ * @brief What a reader may allocate for data the file does not hold byte for byte.
+ *
+ * A count in a header is checked against the file's size (`detail/parse_guard.hpp`).
+ * Compressed data, unwritten HDF5 chunks and virtual datasets have no such bound: a
+ * file of a few kilobytes can stand for terabytes. This is their bound, and where
+ * another file an HDF5 file names may lie. Python twin: `_read_limits.py`.
+ *
+ * Core-private (not installed).
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+
+namespace meshioplusplus::detail {
+
+/// Any stream may expand to this many bytes.
+inline constexpr std::uint64_t kReadLimitFloor = std::uint64_t{256} << 20;
+/// Past the floor, to this many times its stored size: just over what deflate can
+/// reach (1032), so no gzip, zip or zlib data is refused for its ratio.
+inline constexpr std::uint64_t kReadLimitRatio = 1100;
+
+/**
+ * @brief The most bytes that @p Stored bytes of a file may expand to.
+ *
+ * `max(kReadLimitFloor, kReadLimitRatio * Stored)`, or what the environment
+ * variable `MESHIOPLUSPLUS_MAX_READ_ALLOC_MB` says when it is set to a number of
+ * MiB (0 for no limit).
+ */
+std::uint64_t expansion_limit(std::uint64_t Stored);
+
+/**
+ * @brief Throws ReadError when @p Expanded is past `expansion_limit(Stored)`.
+ * @param pWhat What expands, for the message.
+ */
+void check_expansion(std::uint64_t Expanded, std::uint64_t Stored, const std::string& rWhat);
+
+/// The same with the limit at hand, for a loop that grows its output.
+void check_expansion_limit(std::uint64_t Expanded, std::uint64_t Limit, const std::string& rWhat);
+
+/**
+ * @brief Whether @p rTarget, a file named inside @p rFile, may be opened.
+ *
+ * True when it lies in the directory of @p rFile or below it, or when
+ * `MESHIOPLUSPLUS_ALLOW_EXTERNAL_LINKS=1`. An absolute name that does not exist is
+ * allowed too: HDF5 then looks for its last component beside @p rFile.
+ */
+bool external_file_allowed(const std::string& rFile, const std::string& rTarget);
+
+/// The message of the `ReadError` for a target `external_file_allowed` refuses.
+std::string external_file_refusal(const std::string& rFile, const std::string& rTarget);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/read_limits.hpp =====
 // ===== begin src/cpp/src/detail/region_field_data.hpp =====
 /**
  * @file detail/region_field_data.hpp
@@ -113459,6 +113545,7 @@ std::vector<std::uint8_t> odd_nesting(const TriangleSoup& rSoup,
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -113494,10 +113581,12 @@ std::string cmpin_lower(std::string Text) {
 
 std::string cmpin_gunzip(std::string_view In) {
     // Every member, one after the other, as `gzip -d` reads them.
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     while (!In.empty()) {
         std::size_t used = 0;
         out += zlib_inflate(In, 31, &used, "gzip");
+        check_expansion_limit(out.size(), limit, "gzip data");
         if (used == 0)
             throw ReadError("meshio++: gzip: no progress decompressing the stream");
         In.remove_prefix(used);
@@ -113510,6 +113599,7 @@ std::string cmpin_gunzip(std::string_view In) {
 
 std::string cmpin_bunzip2(std::string_view In) {
 #ifdef MESHIOPLUSPLUS_HAS_BZIP2
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     std::size_t pos = 0;
     std::vector<char> buf(1 << 16);
@@ -113520,7 +113610,7 @@ std::string cmpin_bunzip2(std::string_view In) {
         z.next_in = const_cast<char*>(In.data() + pos);
         z.avail_in = static_cast<unsigned int>(In.size() - pos);
         int rc = BZ_OK;
-        while (rc == BZ_OK) {
+        while (rc == BZ_OK && out.size() <= limit) {
             z.next_out = buf.data();
             z.avail_out = static_cast<unsigned int>(buf.size());
             rc = BZ2_bzDecompress(&z);
@@ -113530,6 +113620,7 @@ std::string cmpin_bunzip2(std::string_view In) {
         }
         pos = In.size() - z.avail_in;
         BZ2_bzDecompressEnd(&z);
+        check_expansion_limit(out.size(), limit, "bzip2 data");
         if (rc != BZ_STREAM_END)
             throw ReadError("meshio++: bzip2: corrupt or truncated stream");
     }
@@ -113547,16 +113638,18 @@ std::string cmpin_unxz(std::string_view In) {
         throw ReadError("meshio++: xz: initialisation failed");
     z.next_in = reinterpret_cast<const std::uint8_t*>(In.data());
     z.avail_in = In.size();
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     std::vector<std::uint8_t> buf(1 << 16);
     lzma_ret rc = LZMA_OK;
-    while (rc == LZMA_OK) {
+    while (rc == LZMA_OK && out.size() <= limit) {
         z.next_out = buf.data();
         z.avail_out = buf.size();
         rc = lzma_code(&z, z.avail_in == 0 ? LZMA_FINISH : LZMA_RUN);
         out.append(reinterpret_cast<const char*>(buf.data()), buf.size() - z.avail_out);
     }
     lzma_end(&z);
+    check_expansion_limit(out.size(), limit, "xz data");
     if (rc != LZMA_STREAM_END)
         throw ReadError("meshio++: xz: corrupt or truncated stream");
     return out;
@@ -113568,10 +113661,13 @@ std::string cmpin_unxz(std::string_view In) {
 
 std::string cmpin_unzstd(std::string_view In) {
 #ifdef MESHIOPLUSPLUS_HAS_ZSTD
-    ZSTD_DStream* z = ZSTD_createDStream();
+    const std::unique_ptr<ZSTD_DStream, decltype(&ZSTD_freeDStream)> stream(ZSTD_createDStream(),
+                                                                            &ZSTD_freeDStream);
+    ZSTD_DStream* const z = stream.get();
     if (!z)
         throw ReadError("meshio++: zstd: initialisation failed");
     ZSTD_initDStream(z);
+    const std::uint64_t limit = expansion_limit(In.size());
     ZSTD_inBuffer in{In.data(), In.size(), 0};
     std::string out;
     std::vector<char> buf(ZSTD_DStreamOutSize());
@@ -113579,23 +113675,20 @@ std::string cmpin_unzstd(std::string_view In) {
     while (in.pos < in.size) {
         ZSTD_outBuffer o{buf.data(), buf.size(), 0};
         rc = ZSTD_decompressStream(z, &o, &in);
-        if (ZSTD_isError(rc)) {
-            ZSTD_freeDStream(z);
+        if (ZSTD_isError(rc))
             throw ReadError(std::string("meshio++: zstd: ") + ZSTD_getErrorName(rc));
-        }
         out.append(buf.data(), o.pos);
+        check_expansion_limit(out.size(), limit, "zstd data");
     }
     // Flush what the last frame still holds.
     while (rc != 0) {
         ZSTD_outBuffer o{buf.data(), buf.size(), 0};
         rc = ZSTD_decompressStream(z, &o, &in);
-        if (ZSTD_isError(rc) || o.pos == 0) {
-            ZSTD_freeDStream(z);
+        if (ZSTD_isError(rc) || o.pos == 0)
             throw ReadError("meshio++: zstd: corrupt or truncated frame");
-        }
         out.append(buf.data(), o.pos);
+        check_expansion_limit(out.size(), limit, "zstd data");
     }
-    ZSTD_freeDStream(z);
     return out;
 #else
     (void)In;
@@ -113793,7 +113886,8 @@ DecompressedFile::DecompressedFile(const std::string& rPath, Compression Kind) {
         const std::string suffix = compression_suffix(Kind);
         const std::string data = cmpin_companion(rPath.substr(0, rPath.size() - suffix.size()));
         std::error_code ec;
-        if (!data.empty() && !cmpin_companion(mPath).empty() && std::filesystem::is_regular_file(data + suffix, ec))
+        if (!data.empty() && !cmpin_companion(mPath).empty() &&
+            std::filesystem::is_regular_file(data + suffix, ec))
             cmpin_write_copy(cmpin_companion(mPath),
                              decompress_bytes(Kind, cmpin_slurp(data + suffix)), data + suffix);
     } catch (...) {
@@ -127065,8 +127159,10 @@ std::string gzip_compress(std::string_view In, const char* pWhat) {
 // System includes
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
+#include <system_error>
 #include <vector>
 
 // External includes
@@ -127079,12 +127175,83 @@ std::string gzip_compress(std::string_view In, const char* pWhat) {
 namespace meshioplusplus {
 namespace h5 {
 
+namespace {
+
+/// The refusal of an external link that the last traversal on this thread met.
+std::string& h5u_refused_link() {
+    thread_local std::string refused;
+    return refused;
+}
+
+/// HDF5 asks before it opens the file of an external link; a negative answer
+/// fails the traversal.
+herr_t h5u_external_link(const char* pParentFile, const char*, const char* pFile, const char*,
+                         unsigned*, hid_t, void*) {
+    const std::string parent = pParentFile ? pParentFile : "";
+    const std::string target = pFile ? pFile : "";
+    if (detail::external_file_allowed(parent, target))
+        return 0;
+    h5u_refused_link() = detail::external_file_refusal(parent, target);
+    return -1;
+}
+
+/// An access property list of class @p Class whose links are checked, or the
+/// default one when HDF5 cannot make it.
+hid_t h5u_make_access(hid_t Class) {
+    const hid_t list = H5Pcreate(Class);
+    if (list < 0 || H5Pset_elink_cb(list, h5u_external_link, nullptr) < 0)
+        return H5P_DEFAULT;
+    return list;
+}
+
+/// @p Id as it is, or the ReadError of the external link that stopped it.
+hid_t h5u_followed(hid_t Id) {
+    std::string& r_refused = h5u_refused_link();
+    if (Id < 0 && !r_refused.empty()) {
+        const std::string message = std::move(r_refused);
+        r_refused.clear();
+        throw ReadError(message);
+    }
+    r_refused.clear();
+    return Id;
+}
+
+/// `H5Lvisit`'s callback: refuses an external link by what it stores.
+herr_t h5u_visit_link(hid_t Group, const char* pName, const H5L_info_t* pInfo, void* pData) {
+    if (pInfo->type != H5L_TYPE_EXTERNAL)
+        return 0;
+    std::vector<char> value(pInfo->u.val_size + 1, '\0');
+    const char* p_file = nullptr;
+    if (H5Lget_val(Group, pName, value.data(), value.size(), H5P_DEFAULT) < 0 ||
+        H5Lunpack_elink_val(value.data(), pInfo->u.val_size, nullptr, &p_file, nullptr) < 0)
+        return -1;
+    const std::string& r_path = *static_cast<const std::string*>(pData);
+    if (detail::external_file_allowed(r_path, p_file))
+        return 0;
+    h5u_refused_link() = detail::external_file_refusal(r_path, p_file);
+    return -1;
+}
+
+hid_t h5u_link_access() {
+    static const hid_t list = h5u_make_access(H5P_LINK_ACCESS);
+    return list;
+}
+
+}  // namespace
+
 Hid open_file_read(const std::string& rPath) {
     detail::library_preflight_hdf5(rPath, "HDF5");
     Hid f(H5Fopen(rPath.c_str(), H5F_ACC_RDONLY, H5P_DEFAULT), H5Fclose);
     if (!f.Valid())
         throw ReadError("HDF5: could not open file " + rPath);
     return f;
+}
+
+void check_external_links(const std::string& rPath) {
+    const Hid file = open_file_read(rPath);
+    std::string path = rPath;
+    if (H5Lvisit(file, H5_INDEX_NAME, H5_ITER_NATIVE, h5u_visit_link, &path) < 0)
+        h5u_followed(-1);
 }
 
 Hid create_file(const std::string& rPath) {
@@ -127133,11 +127300,25 @@ std::vector<std::string> link_names(hid_t loc) {
 }
 
 bool exists(hid_t loc, const std::string& rName) {
-    return H5Lexists(loc, rName.c_str(), H5P_DEFAULT) > 0;
+    return h5u_followed(H5Lexists(loc, rName.c_str(), h5u_link_access())) > 0;
+}
+
+Hid open_dataset(hid_t Loc, const std::string& rName) {
+    static const hid_t list = h5u_make_access(H5P_DATASET_ACCESS);
+    return {h5u_followed(H5Dopen2(Loc, rName.c_str(), list)), H5Dclose};
+}
+
+Hid open_object(hid_t Loc, const std::string& rName) {
+    return {h5u_followed(H5Oopen(Loc, rName.c_str(), h5u_link_access())), H5Oclose};
+}
+
+Hid find_group(hid_t Loc, const std::string& rName) {
+    static const hid_t list = h5u_make_access(H5P_GROUP_ACCESS);
+    return {h5u_followed(H5Gopen2(Loc, rName.c_str(), list)), H5Gclose};
 }
 
 Hid open_group(hid_t loc, const std::string& rName) {
-    Hid g(H5Gopen2(loc, rName.c_str(), H5P_DEFAULT), H5Gclose);
+    Hid g = find_group(loc, rName);
     if (!g.Valid())
         throw ReadError("HDF5: missing group '" + rName + "'");
     return g;
@@ -127401,6 +127582,88 @@ bool h5u_read_deflate_chunks(hid_t d, hid_t FileType, NDArray& rOut,
 }
 #endif
 
+/// The name of the file that holds an object, or "" when HDF5 cannot say.
+std::string h5u_file_name(hid_t Id) {
+    const ssize_t n = H5Fget_name(Id, nullptr, 0);
+    if (n <= 0)
+        return "";
+    std::string name(static_cast<std::size_t>(n) + 1, '\0');
+    H5Fget_name(Id, name.data(), name.size());
+    name.resize(static_cast<std::size_t>(n));
+    return name;
+}
+
+/// The size of @p rTarget, a file a dataset of @p rFile takes values from (0 when it
+/// is absent: HDF5 reads fill values), or a ReadError when it may not be opened.
+hsize_t h5u_source_bytes(const std::string& rFile, const std::string& rTarget) {
+    if (!detail::external_file_allowed(rFile, rTarget))
+        throw ReadError(detail::external_file_refusal(rFile, rTarget));
+    const std::filesystem::path target(rTarget);
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(
+        target.is_absolute() ? target : std::filesystem::path(rFile).parent_path() / target, ec);
+    return ec ? 0 : static_cast<hsize_t>(n);
+}
+
+/// The bytes that stand behind a dataset: its own storage, or the files that a
+/// virtual dataset or one with external storage takes its values from.
+hsize_t h5u_stored_bytes(hid_t Dset, hid_t Dcpl, H5D_layout_t Layout) {
+    hsize_t stored = H5Dget_storage_size(Dset);
+    const int external = Layout == H5D_CONTIGUOUS ? H5Pget_external_count(Dcpl) : 0;
+    const std::string file = Layout == H5D_VIRTUAL || external > 0 ? h5u_file_name(Dset) : "";
+    std::string last;
+    const auto add = [&](const std::string& rTarget) {
+        if (rTarget != last)
+            stored += h5u_source_bytes(file, rTarget);
+        last = rTarget;
+    };
+    for (int k = 0; k < external; ++k) {
+        std::vector<char> name(4097, '\0');
+        off_t offset = 0;
+        hsize_t size = 0;
+        if (H5Pget_external(Dcpl, static_cast<unsigned>(k), name.size() - 1, name.data(), &offset,
+                            &size) < 0)
+            throw ReadError("HDF5: could not read the external files of a dataset");
+        add(name.data());
+    }
+    if (Layout == H5D_VIRTUAL) {
+        std::size_t count = 0;
+        if (H5Pget_virtual_count(Dcpl, &count) < 0)
+            throw ReadError("HDF5: could not read the sources of a virtual dataset");
+        for (std::size_t k = 0; k < count; ++k) {
+            const ssize_t n = H5Pget_virtual_filename(Dcpl, k, nullptr, 0);
+            if (n <= 0)
+                throw ReadError("HDF5: could not read a source of a virtual dataset");
+            std::vector<char> name(static_cast<std::size_t>(n) + 1, '\0');
+            H5Pget_virtual_filename(Dcpl, k, name.data(), name.size());
+            const std::string target(name.data());
+            add(target == "." ? std::filesystem::path(file).filename().string() : target);
+        }
+    }
+    return stored;
+}
+
+/// Refuses rows [Row0, Row1) of a dataset when they are far larger than what is
+/// stored of it: chunks never written, a chunk that expands without bound, or a
+/// virtual dataset over nothing.
+void h5u_check_extent(hid_t Dset, hid_t Dcpl, const std::string& rName, H5D_layout_t Layout,
+                      hsize_t Row0, hsize_t Row1) {
+    const hsize_t stored = h5u_stored_bytes(Dset, Dcpl, Layout);
+    Hid space(H5Dget_space(Dset), H5Sclose);
+    Hid type(H5Dget_type(Dset), H5Tclose);
+    const int rank = H5Sget_simple_extent_ndims(space);
+    std::vector<hsize_t> dims(rank > 0 ? static_cast<std::size_t>(rank) : 0);
+    if (rank > 0)
+        H5Sget_simple_extent_dims(space, dims.data(), nullptr);
+    if (!dims.empty())
+        dims[0] = std::min(dims[0], Row1) - std::min(dims[0], Row0);
+    const hsize_t most = std::numeric_limits<hsize_t>::max();
+    hsize_t need = H5Tget_size(type);
+    for (const hsize_t d : dims)
+        need = d != 0 && need > most / d ? most : need * d;
+    detail::check_expansion(need, stored, "HDF5 dataset '" + rName + "'");
+}
+
 /// A compact dataset must store exactly its extent's bytes, and an allocated
 /// contiguous one must lie inside the file; anything else is refused before libhdf5
 /// reads it. Variable-length elements are stored elsewhere, so their datasets are not
@@ -127460,6 +127723,7 @@ void h5_check_storage(hid_t dset, const std::string& rName, H5D_layout_t Layout)
 void h5_check_chunks(hid_t dset, const std::string& rName, hsize_t Row0, hsize_t Row1) {
     Hid dcpl(H5Dget_create_plist(dset), H5Pclose);
     const H5D_layout_t layout = H5Pget_layout(dcpl);
+    h5u_check_extent(dset, dcpl, rName, layout, Row0, Row1);
     if (layout == H5D_COMPACT || layout == H5D_CONTIGUOUS) {
         h5_check_storage(dset, rName, layout);
         return;
@@ -127612,7 +127876,7 @@ void verify_chunk_rows(hid_t dset, const std::string& rName, std::size_t Row0, s
 }
 
 NDArray read_dataset(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     verify_chunks(d, rName);
@@ -127941,7 +128205,7 @@ std::vector<std::int64_t> read_attr_int_array(hid_t loc, const std::string& rNam
 }
 
 std::vector<std::size_t> dataset_shape(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -127957,7 +128221,7 @@ std::vector<std::size_t> dataset_shape(hid_t loc, const std::string& rName) {
 
 NDArray read_dataset_rows(hid_t loc, const std::string& rName, std::size_t Row0,
                           std::size_t Count) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -127975,13 +128239,13 @@ NDArray read_dataset_rows(hid_t loc, const std::string& rName, std::size_t Row0,
     const DType mdt = dtype_from_h5(dt);
     std::vector<std::size_t> shape(dims.begin(), dims.end());
     shape[0] = Count;
+    verify_chunk_rows(d, rName, Row0, Count);
     NDArray out = NDArray::Uninit(mdt, shape);  // H5Dread fills it, or throws
     if (Count == 0 || out.Size() == 0)
         return out;
 
     std::vector<hsize_t> start(static_cast<std::size_t>(ndim), 0);
     std::vector<hsize_t> count(dims);
-    verify_chunk_rows(d, rName, Row0, Count);
     start[0] = Row0;
     count[0] = Count;
     if (H5Sselect_hyperslab(space, H5S_SELECT_SET, start.data(), nullptr, count.data(), nullptr) <
@@ -128038,7 +128302,7 @@ void create_appendable_dataset(hid_t loc, const std::string& rName, DType dt,
 }
 
 void append_rows(hid_t loc, const std::string& rName, const NDArray& rRows) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw WriteError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -128100,7 +128364,7 @@ void append_rows(hid_t loc, const std::string& rName, const NDArray& rRows) {
 }
 
 std::size_t dataset_num_rows(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -128113,7 +128377,7 @@ std::size_t dataset_num_rows(hid_t loc, const std::string& rName) {
 }
 
 void rewrite_dataset(hid_t loc, const std::string& rName, const NDArray& rArr) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw WriteError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -128150,7 +128414,7 @@ void create_soft_link(hid_t loc, const std::string& rName, const std::string& rT
 }
 
 bool is_soft_link(hid_t loc, const std::string& rName) {
-    if (H5Lexists(loc, rName.c_str(), H5P_DEFAULT) <= 0)
+    if (!exists(loc, rName))
         return false;
     H5L_info_t info;
     if (H5Lget_info(loc, rName.c_str(), &info, H5P_DEFAULT) < 0)
@@ -128218,7 +128482,7 @@ std::vector<std::string> group_links_crt(hid_t loc) {
 }
 
 std::vector<CompoundMember> compound_members(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid dt(H5Dget_type(d), H5Tclose);
@@ -128266,7 +128530,7 @@ NDArray read_compound_member(hid_t loc, const std::string& rName, const std::str
     if (found == nullptr || !found->mNumeric)
         throw ReadError("HDF5: compound table '" + rName + "' has no numeric member '" + rMember +
                         "'");
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     Hid space(H5Dget_space(d), H5Sclose);
     if (H5Sget_simple_extent_ndims(space) != 1)
         throw ReadError("HDF5: compound table '" + rName + "' is not one-dimensional");
@@ -140785,7 +141049,10 @@ std::vector<std::vector<NastranWriteRow>> nastran_rows_by_card(
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
 
 // System includes
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -140800,6 +141067,57 @@ void check(int Status, const char* pWhat, bool Writing, const char* pWho) {
             throw WriteError(msg);
         throw ReadError(msg);
     }
+}
+
+namespace {
+
+/// Every dimension and variable against the file's size. A dimension counts eight bytes
+/// an entry: the readers size their tables by dimensions before they read a variable.
+void ncu_check_extents(int Ncid, std::uint64_t FileBytes, const char* pWho) {
+    constexpr std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+    int ndims = 0;
+    int nvars = 0;
+    check(nc_inq(Ncid, &ndims, &nvars, nullptr, nullptr), "inq", false, pWho);
+    std::vector<int> dims(static_cast<std::size_t>(std::max(ndims, 0)));
+    check(nc_inq_dimids(Ncid, &ndims, dims.data(), 0), "inq_dimids", false, pWho);
+    char name[NC_MAX_NAME + 1] = {0};
+    for (const int d : dims) {
+        std::size_t length = 0;
+        check(nc_inq_dim(Ncid, d, name, &length), "inq_dim", false, pWho);
+        check_expansion(length > most / 8 ? most : length * 8, FileBytes,
+                        std::string(pWho) + " dimension '" + name + "'");
+    }
+    for (int v = 0; v < nvars; ++v) {
+        nc_type type = NC_NAT;
+        check(nc_inq_varname(Ncid, v, name), "inq_varname", false, pWho);
+        check(nc_inq_vartype(Ncid, v, &type), "inq_vartype", false, pWho);
+        std::size_t size = 1;
+        if (nc_inq_type(Ncid, type, nullptr, &size) != NC_NOERR)
+            size = 1;
+        std::uint64_t bytes = size;
+        for (const std::size_t d : var_dims(Ncid, v, pWho))
+            bytes = d != 0 && bytes > most / d ? most : bytes * d;
+        check_expansion(bytes, FileBytes, std::string(pWho) + " variable '" + name + "'");
+    }
+}
+
+}  // namespace
+
+int open_read(const std::string& rPath, const char* pWho) {
+    library_preflight_netcdf(rPath);
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+    if (H5Fis_hdf5(rPath.c_str()) > 0)
+        h5::check_external_links(rPath);
+#endif
+    int ncid = -1;
+    check(nc_open(rPath.c_str(), NC_NOWRITE, &ncid), "open", false, pWho);
+    try {
+        ncu_check_extents(ncid, file_bytes(rPath), pWho);
+    } catch (...) {
+        nc_close(ncid);
+        throw;
+    }
+    return ncid;
 }
 
 void require_named_dims(int Ncid, int Varid, const char* pWho) {
@@ -152704,6 +153022,76 @@ void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std:
 }  // namespace detail
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/detail/raster.cpp =====
+// ===== begin src/cpp/src/detail/read_limits.cpp =====
+#include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <filesystem>
+#include <limits>
+#include <string>
+#include <system_error>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+constexpr const char* kRlimAllocVariable = "MESHIOPLUSPLUS_MAX_READ_ALLOC_MB";
+constexpr const char* kRlimLinksVariable = "MESHIOPLUSPLUS_ALLOW_EXTERNAL_LINKS";
+
+}  // namespace
+
+std::uint64_t expansion_limit(std::uint64_t Stored) {
+    constexpr std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+    // Read each time: a test or a host sets it while the library is loaded.
+    if (const char* p_value = std::getenv(kRlimAllocVariable)) {
+        char* p_end = nullptr;
+        const unsigned long long mb = std::strtoull(p_value, &p_end, 10);
+        if (p_end != p_value && *p_end == '\0')
+            return mb == 0 || mb > (most >> 20) ? most : static_cast<std::uint64_t>(mb) << 20;
+    }
+    const std::uint64_t scaled = Stored > most / kReadLimitRatio ? most : Stored * kReadLimitRatio;
+    return std::max(kReadLimitFloor, scaled);
+}
+
+void check_expansion_limit(std::uint64_t Expanded, std::uint64_t Limit, const std::string& rWhat) {
+    if (Expanded > Limit)
+        throw ReadError("meshio++: " + rWhat + " expands past the " + std::to_string(Limit >> 20) +
+                        " MiB allowed for its stored size; set " + kRlimAllocVariable +
+                        " to a larger number of MiB to read it anyway");
+}
+
+void check_expansion(std::uint64_t Expanded, std::uint64_t Stored, const std::string& rWhat) {
+    check_expansion_limit(Expanded, expansion_limit(Stored), rWhat);
+}
+
+bool external_file_allowed(const std::string& rFile, const std::string& rTarget) {
+    namespace fs = std::filesystem;
+    if (const char* p_value = std::getenv(kRlimLinksVariable);
+        p_value && std::string(p_value) == "1")
+        return true;
+    std::error_code ec;
+    const fs::path target(rTarget);
+    if (target.is_absolute() && !fs::exists(target, ec))
+        return true;
+    const fs::path base = fs::weakly_canonical(fs::path(rFile), ec).parent_path();
+    if (ec)
+        return false;
+    const fs::path full = fs::weakly_canonical(target.is_absolute() ? target : base / target, ec);
+    if (ec)
+        return false;
+    const fs::path relative = full.lexically_relative(base);
+    return !relative.empty() && *relative.begin() != "..";
+}
+
+std::string external_file_refusal(const std::string& rFile, const std::string& rTarget) {
+    return "meshio++: '" + rFile + "' refers to '" + rTarget +
+           "', outside its own directory; set " + kRlimLinksVariable + "=1 to follow it";
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/read_limits.cpp =====
 // ===== begin src/cpp/src/detail/refine_hierarchy.cpp =====
 #include <algorithm>
 #include <cstddef>
@@ -178251,6 +178639,7 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
                                          : 0;
     if (total > ceiling)
         throw ReadError("VTU compressed-block header declares an implausible size");
+    check_expansion(total, blockdata.size(), "a VTK compressed array");
     std::vector<unsigned char> out(total);
     parallel_for(
         static_cast<std::size_t>(num_blocks),
@@ -178705,6 +179094,7 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
                                          : 0;
     if (total > ceiling)
         throw ReadError("VTU compressed-block header declares an implausible size");
+    check_expansion(total, blockdata.size(), "a VTK compressed array");
     const std::size_t isz = dtype_size(dt);
     const std::size_t n = isz ? total / isz : 0;
     // A payload that is not a whole number of elements (a malformed file) keeps
@@ -180711,6 +181101,8 @@ std::string ZipWriter::Finish() {
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/zip_archive.cpp =====
 // ===== begin src/cpp/src/detail/zlib_inflate.cpp =====
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -180741,6 +181133,7 @@ std::string zlib_inflate(std::string_view In, int WindowBits, std::size_t* pCons
     strm.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(In.data()));
     strm.avail_in = static_cast<uInt>(In.size());
 
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     std::vector<char> chunk(1 << 16);
     int rc = Z_OK;
@@ -180752,7 +181145,12 @@ std::string zlib_inflate(std::string_view In, int WindowBits, std::size_t* pCons
             inflateEnd(&strm);
             throw ReadError(std::string(pWhat) + ": decompression failed (corrupt or truncated)");
         }
-        out.append(chunk.data(), chunk.size() - strm.avail_out);
+        const std::size_t got = chunk.size() - strm.avail_out;
+        if (out.size() + got > limit) {
+            inflateEnd(&strm);
+            check_expansion_limit(out.size() + got, limit, pWhat);
+        }
+        out.append(chunk.data(), got);
     } while (rc != Z_STREAM_END);
     if (pConsumed)
         *pConsumed = In.size() - strm.avail_in;
@@ -203878,9 +204276,7 @@ namespace {
 
 Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
-    detail::library_preflight_netcdf(rPath);
-    int ncid;
-    check(nc_open(rPath.c_str(), NC_NOWRITE, &ncid), "open");
+    const int ncid = detail::nc::open_read(rPath, "Exodus/netCDF");
     struct Closer {
         int mId;
         ~Closer() { nc_close(mId); }
@@ -204462,8 +204858,7 @@ MeshMetadata read_exodus_metadata(const std::string& rPath, const ReadOptions& r
     MeshMetadata meta = metadata_from_mesh(read_exodus(rPath, info, rOptions));
     meta.mFellBackToFullRead = true;
 
-    int ncid;
-    check(nc_open(rPath.c_str(), NC_NOWRITE, &ncid), "open");
+    const int ncid = detail::nc::open_read(rPath, "Exodus/netCDF");
     struct Closer {
         int mId;
         ~Closer() { nc_close(mId); }
@@ -209122,7 +209517,7 @@ bool flh5_has(hid_t Loc, const std::string& rName, H5O_type_t Kind) {
             return false;
     if (!h5::exists(Loc, rName))
         return false;
-    const h5::Hid object(H5Oopen(Loc, rName.c_str(), H5P_DEFAULT), H5Oclose);
+    const h5::Hid object = h5::open_object(Loc, rName);
     if (!object.Valid())
         return false;
     const H5I_type_t type = H5Iget_type(object);
@@ -209166,7 +209561,7 @@ std::vector<Flh5Node> flh5_sections(const Flh5Node& rGroup) {
     std::sort(names.begin(), names.end());
     std::vector<Flh5Node> out;
     for (const auto& [number, name] : names) {
-        h5::Hid object(H5Oopen(rGroup.mId, name.c_str(), H5P_DEFAULT), H5Oclose);
+        h5::Hid object = h5::open_object(rGroup.mId, name);
         if (!object.Valid())
             flh5_fail("could not open " + rGroup.mPath + "/" + name);
         out.push_back({std::move(object), rGroup.mPath + "/" + name});
@@ -209212,7 +209607,7 @@ NDArray flh5_values(const Flh5Node& rNode) {
 std::string flh5_string(const Flh5Node& rParent, const std::string& rName) {
     if (!flh5_has(rParent.mId, rName, H5O_TYPE_DATASET))
         return {};
-    const h5::Hid dset(H5Dopen2(rParent.mId, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    const h5::Hid dset = h5::open_dataset(rParent.mId, rName);
     const h5::Hid type(H5Dget_type(dset), H5Tclose);
     const h5::Hid space(H5Dget_space(dset), H5Sclose);
     if (H5Tget_class(type) != H5T_STRING || H5Tis_variable_str(type) > 0 ||
@@ -209661,7 +210056,7 @@ constexpr int kFlh5Gzip = 4;
 // A dataset with its `chunkDim`, which Fluent stores beside each.
 void flh5_put(hid_t Loc, const std::string& rName, const NDArray& rValues) {
     h5::write_dataset(Loc, rName, rValues, rValues.Size() == 0 ? -1 : kFlh5Gzip);
-    const h5::Hid set(H5Dopen2(Loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    const h5::Hid set = h5::open_dataset(Loc, rName);
     flh5_check(set, rName);
     flh5_put_attr(set, "chunkDim", static_cast<std::int64_t>(rValues.Shape()[0]), H5T_STD_U64LE);
 }
@@ -209724,7 +210119,7 @@ void flh5_put_nodes(hid_t MeshGroup, const Mesh& rMesh, int Dim) {
         for (std::size_t c = 0; c < dim; ++c)
             p[i * dim + c] = from[i * pdim + c];
     flh5_put(coords, "1", to);
-    const h5::Hid set(H5Dopen2(coords, "1", H5P_DEFAULT), H5Dclose);
+    const h5::Hid set = h5::open_dataset(coords, "1");
     flh5_put_range(set, 1, static_cast<std::int64_t>(n));
     const h5::Hid zones = h5::create_group(nodes, "zoneTopology");
     flh5_put_values(zones, "id", std::vector<std::int32_t>{1}, DType::Int32);
@@ -209777,7 +210172,7 @@ void flh5_put_faces(hid_t MeshGroup, const detail::FluentOut& rOut) {
     {
         const h5::Hid group = h5::create_group(faces, "c0");
         flh5_put_values(group, "1", c0, DType::UInt32);
-        const h5::Hid set(H5Dopen2(group, "1", H5P_DEFAULT), H5Dclose);
+        const h5::Hid set = h5::open_dataset(group, "1");
         flh5_put_range(set, 1, count);
         flh5_put_attr(group, "nSections", 1, H5T_STD_U64LE);
     }
@@ -209793,7 +210188,7 @@ void flh5_put_faces(hid_t MeshGroup, const detail::FluentOut& rOut) {
                 static_cast<std::uint32_t>(rOut.mFaces[static_cast<std::size_t>(f - 1)].mC1));
         const std::string name = std::to_string(++sections);
         flh5_put_values(group, name, c1, DType::UInt32);
-        const h5::Hid set(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        const h5::Hid set = h5::open_dataset(group, name);
         flh5_put_range(set, z.mFirst, z.mLast);
     }
     flh5_put_attr(group, "nSections", sections, H5T_STD_U64LE);
@@ -209836,7 +210231,7 @@ void flh5_put_field(hid_t Side, const std::string& rName, const detail::FluentOu
         }
         const std::string name = std::to_string(++sections);
         flh5_put(group, name, a);
-        const h5::Hid set(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        const h5::Hid set = h5::open_dataset(group, name);
         flh5_put_range(set, first, last);
     }
     flh5_put_attr(group, "nSections", sections, H5T_STD_U64LE);
@@ -215192,7 +215587,8 @@ std::string gii_meta(const pugi::xml_node& Node, const std::string& rKey) {
 }
 
 std::string gii_trim(std::string Text) {
-    return meshioplusplus::detail::TextUtils::Trim(Text, meshioplusplus::detail::TextUtils::kBlanks);
+    return meshioplusplus::detail::TextUtils::Trim(Text,
+                                                   meshioplusplus::detail::TextUtils::kBlanks);
 }
 
 /// One `DataArray`'s values, row-major, of its own dtype.
@@ -215212,6 +215608,13 @@ NDArray gii_decode(const pugi::xml_node& Array) {
     }
     const std::string encoding = Array.attribute("Encoding").value();
     const std::string text = Array.child("Data").text().get();
+    // An ASCII value takes at least a digit, and inflating has its own limit
+    // (`detail/read_limits.hpp`), so the dimensions are checked before they are used.
+    if (count > text.size() && encoding != "GZipBase64Binary")
+        throw ReadError("meshio++: gifti: a DataArray of " + std::to_string(text.size()) +
+                        " characters cannot hold the values its dimensions need");
+    if (encoding == "GZipBase64Binary")
+        detail::check_expansion(count * dtype_size(dt), text.size(), "a gifti DataArray");
     NDArray out(dt, shape);
     const std::size_t itemsize = out.Nbytes() / std::max<std::size_t>(count, 1);
     if (encoding == "ASCII") {
@@ -223158,7 +223561,7 @@ std::vector<std::int64_t> h5m_ints(hid_t Loc, const std::string& rName) {
 std::vector<std::string> h5m_tag_values(hid_t Loc, const std::string& rName, std::size_t Rows,
                                         std::vector<std::int64_t>* pInts) {
     std::vector<std::string> out;
-    h5::Hid d(H5Dopen2(Loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    h5::Hid d = h5::open_dataset(Loc, rName);
     h5::Hid type(H5Dget_type(d), H5Tclose);
     const H5T_class_t cls = H5Tget_class(type);
     if (cls == H5T_OPAQUE || cls == H5T_STRING) {
@@ -223167,6 +223570,7 @@ std::vector<std::string> h5m_tag_values(hid_t Loc, const std::string& rName, std
         const auto n = static_cast<std::size_t>(H5Sget_simple_extent_npoints(space));
         if (width == 0 || n != Rows || H5Tis_variable_str(type) > 0)
             return out;
+        h5::verify_chunks(d, rName);
         std::vector<char> buf(n * width);
         if (H5Dread(d, type, H5S_ALL, H5S_ALL, H5P_DEFAULT, buf.data()) < 0)
             throw ReadError("H5M: cannot read the values of tag " + rName);
@@ -223241,7 +223645,7 @@ std::vector<Region> h5m_set_regions(hid_t Tstt, std::int64_t NodeStart, std::int
         return regions;
     std::int64_t set_start = 0;
     {
-        h5::Hid list(H5Dopen2(sets, "list", H5P_DEFAULT), H5Dclose);
+        h5::Hid list = h5::open_dataset(sets, "list");
         if (h5::has_attr(list, "start_id"))
             set_start = h5::read_attr_int(list, "start_id");
     }
@@ -223893,7 +224297,7 @@ void h5m_write_sets(hid_t Tstt, hid_t TsttTags, const Mesh& rMesh, const std::ve
     }
     h5::write_dataset(group, "list", list, GzipLevel);
     {
-        h5::Hid d(H5Dopen2(group, "list", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(group, "list");
         h5::write_attr_int(d, "start_id", SetStart);
     }
     if (!contents.empty())
@@ -224000,7 +224404,7 @@ Mesh read_h5m(const std::string& rPath) {
             std::int64_t start = std::numeric_limits<std::int64_t>::max();
             h5::Hid g = h5::open_group(elements, group);
             if (h5::exists(g, "connectivity")) {
-                h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
+                h5::Hid d = h5::open_dataset(g, "connectivity");
                 if (h5::has_attr(d, "start_id"))
                     start = h5::read_attr_int(d, "start_id");
             }
@@ -224063,7 +224467,7 @@ Mesh read_h5m(const std::string& rPath) {
         }
     }
     {
-        h5::Hid coords(H5Dopen2(nodes, "coordinates", H5P_DEFAULT), H5Dclose);
+        h5::Hid coords = h5::open_dataset(nodes, "coordinates");
         const std::int64_t node_start =
             h5::has_attr(coords, "start_id") ? h5::read_attr_int(coords, "start_id") : 1;
         for (Region& region : h5m_set_regions(
@@ -224086,7 +224490,7 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
     h5::Hid nodes = h5::create_group(tstt, "nodes");
     h5::write_dataset(nodes, "coordinates", rMesh.Points(), gzip_level);
     {
-        h5::Hid d(H5Dopen2(nodes, "coordinates", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(nodes, "coordinates");
         h5::write_attr_int(d, "start_id", global_id);
     }
     global_id += static_cast<std::int64_t>(rMesh.NumPoints());
@@ -224146,7 +224550,7 @@ void write_h5m(const std::string& rPath, const Mesh& rMesh, bool add_global_ids,
             g, "connectivity",
             h5m_shift_conn(cb.Conn(), 1, order ? &order->mFromMeshio : nullptr, false), gzip_level);
         {
-            h5::Hid d(H5Dopen2(g, "connectivity", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "connectivity");
             h5::write_attr_int(d, "start_id", global_id);
         }
         block_start[b] = global_id;
@@ -224212,7 +224616,7 @@ Mesh read_hmf(const std::string& rPath) {
 
     for (const std::string& key : h5::group_links(grid)) {
         if (key.rfind("Topology", 0) == 0) {
-            h5::Hid d(H5Dopen2(grid, key.c_str(), H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(grid, key);
             if (!d.Valid())
                 throw ReadError("HMF: could not open " + key);
             std::string xt = h5::read_attr_string(d, "TopologyType");
@@ -224228,7 +224632,7 @@ Mesh read_hmf(const std::string& rPath) {
             if (!replaced)
                 cells.emplace_back(mt, std::move(data));
         } else if (key == "Geometry") {
-            h5::Hid d(H5Dopen2(grid, key.c_str(), H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(grid, key);
             std::string gt = h5::read_attr_string(d, "GeometryType");
             if (gt != "X" && gt != "XY" && gt != "XYZ")
                 throw ReadError("HMF: unexpected GeometryType " + gt);
@@ -224272,7 +224676,7 @@ void write_hmf(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     // Geometry
     {
         h5::write_dataset(grid, "Geometry", rMesh.Points(), gzip_level);
-        h5::Hid d(H5Dopen2(grid, "Geometry", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(grid, "Geometry");
         const std::size_t dim = rMesh.PointDim();
         h5::write_attr_string(d, "GeometryType", std::string("XYZ").substr(0, dim));
     }
@@ -224282,7 +224686,7 @@ void write_hmf(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
         const auto cb = rMesh.Cells(k);
         std::string name = "Topology" + std::to_string(k);
         h5::write_dataset(grid, name, cb.Conn(), gzip_level);
-        h5::Hid d(H5Dopen2(grid, name.c_str(), H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(grid, name);
         h5::write_attr_string(d, "TopologyType", xdmfcommon::meshio_to_xdmf(cb.Type()));
     }
 
@@ -239371,7 +239775,7 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
     // Points
     h5::Hid noe = h5::open_group(data_grp, "NOE");
     {
-        h5::Hid coo_ds(H5Dopen2(noe, "COO", H5P_DEFAULT), H5Dclose);
+        h5::Hid coo_ds = h5::open_dataset(noe, "COO");
         if (!coo_ds.Valid())
             throw ReadError("MED: missing NOE/COO");
         std::int64_t n_points = h5::read_attr_int(coo_ds, "NBR");
@@ -239523,7 +239927,7 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
             mesh.AddPolygonBlock(it->second, std::move(flat), std::move(row_offsets));
             cell_types.push_back(it->second);
         } else {
-            h5::Hid nod_ds(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid nod_ds = h5::open_dataset(g, "NOD");
             if (!nod_ds.Valid())
                 throw ReadError(detail::format_compat("MED: missing NOD for {}", med_type));
             std::int64_t n_cells = h5::read_attr_int(nod_ds, "NBR");
@@ -239683,7 +240087,7 @@ MeshMetadata read_med_metadata(const std::string& rPath, const ReadOptions& /*rO
     // Points: only the declared count, never the coordinate dataset itself.
     {
         h5::Hid noe = h5::open_group(data_grp, "NOE");
-        h5::Hid coo_ds(H5Dopen2(noe, "COO", H5P_DEFAULT), H5Dclose);
+        h5::Hid coo_ds = h5::open_dataset(noe, "COO");
         if (!coo_ds.Valid())
             throw ReadError("MED: missing NOE/COO");
         meta.mNumPoints = static_cast<std::size_t>(h5::read_attr_int(coo_ds, "NBR"));
@@ -239713,7 +240117,7 @@ MeshMetadata read_med_metadata(const std::string& rPath, const ReadOptions& /*rO
                 block.mNumCells = inn.Size() > 0 ? inn.Size() - 1 : 0;
                 block.mRagged = true;
             } else {
-                h5::Hid nod_ds(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+                h5::Hid nod_ds = h5::open_dataset(g, "NOD");
                 if (!nod_ds.Valid())
                     throw ReadError(detail::format_compat("MED: missing NOD for {}", med_type));
                 block.mType = it->second;
@@ -239908,7 +240312,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
     {
         NDArray coo = flatten_f(rMesh.Points(), 0);
         h5::write_dataset(noe, "COO", coo);
-        h5::Hid d(H5Dopen2(noe, "COO", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(noe, "COO");
         h5::write_attr_int(d, "CGT", 1);
         h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(rMesh.NumPoints()));
     }
@@ -239916,13 +240320,13 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         const NDArray& point_fam =
             rMesh.HasPointData("point_tags") ? rMesh.PointData("point_tags") : synth_point_fam;
         h5::write_dataset(noe, "FAM", point_fam);
-        h5::Hid d(H5Dopen2(noe, "FAM", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(noe, "FAM");
         h5::write_attr_int(d, "CGT", 1);
         h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(rMesh.NumPoints()));
     }
     if (rMesh.HasPointData("med:num")) {
         h5::write_dataset(noe, "NUM", rMesh.PointData("med:num"));
-        h5::Hid d(H5Dopen2(noe, "NUM", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(noe, "NUM");
         h5::write_attr_int(d, "CGT", 1);
         h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(rMesh.NumPoints()));
     }
@@ -240017,7 +240421,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             h5::write_dataset(g, "NOD", to_arr(nod));
             h5::write_dataset(g, "INN", to_arr(inn));
             h5::write_dataset(g, "IND", to_arr(ind));
-            h5::Hid d(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NOD");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else if (is_ragged_type) {
@@ -240043,7 +240447,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
                 inn_a.As<std::int64_t>()[i] = inn[i];
             h5::write_dataset(g, "NOD", nod_a);
             h5::write_dataset(g, "INN", inn_a);
-            h5::Hid d(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NOD");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else {
@@ -240059,7 +240463,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             NDArray conn = med_concat_conn_rows(rMesh, idxs, npc);
             NDArray nod = flatten_f(conn, +1, perm);
             h5::write_dataset(g, "NOD", nod);
-            h5::Hid d(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NOD");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         }
@@ -240077,7 +240481,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         if (native_covers_all) {
             NDArray fam = med_concat_cell_data_rows(rMesh, "cell_tags", idxs);
             h5::write_dataset(g, "FAM", fam);
-            h5::Hid d(H5Dopen2(g, "FAM", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "FAM");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else if (has_native_cell_tags) {
@@ -240091,7 +240495,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         } else if (synthesized_cell) {
             NDArray fam = med_concat_ndarray_rows(synth_cell_fam_blocks, idxs);
             h5::write_dataset(g, "FAM", fam);
-            h5::Hid d(H5Dopen2(g, "FAM", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "FAM");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         }
@@ -240106,7 +240510,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         if (num_covers_all) {
             NDArray num = med_concat_cell_data_rows(rMesh, "med:num", idxs);
             h5::write_dataset(g, "NUM", num);
-            h5::Hid d(H5Dopen2(g, "NUM", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NUM");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else if (has_cell_num) {
@@ -244781,7 +245185,7 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11, bool N
                 rLex.Fail("bad coordinates header", vt.mLine);
             n.mNumTopoVertices = static_cast<std::size_t>(nv);
             n.mNcSpaceDim = static_cast<int>(sd);
-            n.mNcCoords.reserve(static_cast<std::size_t>(nv * sd));
+            n.mNcCoords.reserve(std::min(static_cast<std::size_t>(nv * sd), rLex.Remaining()));
             for (std::int64_t k = 0; k < nv * sd; ++k)
                 n.mNcCoords.push_back(rLex.Real("a coordinate"));
         } else if (vt.mText == "vertices") {
@@ -244862,7 +245266,7 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11, bool N
             for (const MfKnotVector& kv : pd.mKvs)
                 count *= kv.mNumCp;
             const auto w = static_cast<std::size_t>(sd) + 1;
-            pd.mCps.reserve(count * w);
+            pd.mCps.reserve(std::min(count * w, rLex.Remaining()));
             for (std::size_t k = 0; k < count * w; ++k)
                 pd.mCps.push_back(rLex.Real("a coordinate"));
             if (cartesian)
@@ -244972,7 +245376,8 @@ MfFile mf_parse(const std::string& rPath) {
                 if (sd < 1 || sd > 3)
                     lex.Fail("space dimension " + std::to_string(sd) + " (1, 2 or 3)", t.mLine);
                 f.mSpaceDim = static_cast<int>(sd);
-                f.mCoords.reserve(f.mNumVertices * static_cast<std::size_t>(sd));
+                f.mCoords.reserve(
+                    std::min(f.mNumVertices * static_cast<std::size_t>(sd), lex.Remaining()));
                 for (std::size_t k = 0; k < f.mNumVertices * static_cast<std::size_t>(sd); ++k)
                     f.mCoords.push_back(lex.Real("a coordinate"));
             }
@@ -249915,13 +250320,13 @@ bool nh5_has_member(const std::vector<h5::CompoundMember>& rMembers, const std::
 
 bool nh5_is_dataset(hid_t loc, const std::string& rName) {
     h5::SilenceErrors quiet;
-    h5::Hid obj(H5Oopen(loc, rName.c_str(), H5P_DEFAULT), H5Oclose);
+    h5::Hid obj = h5::open_object(loc, rName);
     return obj.Valid() && H5Iget_type(obj) == H5I_DATASET;
 }
 
 bool nh5_is_group(hid_t loc, const std::string& rName) {
     h5::SilenceErrors quiet;
-    h5::Hid obj(H5Oopen(loc, rName.c_str(), H5P_DEFAULT), H5Oclose);
+    h5::Hid obj = h5::open_object(loc, rName);
     return obj.Valid() && H5Iget_type(obj) == H5I_GROUP;
 }
 
@@ -250635,7 +251040,7 @@ namespace {
 std::vector<std::string> nh5_string_member(hid_t file, const std::string& rPath,
                                            const std::string& rMember, std::size_t Row0,
                                            std::size_t Count) {
-    h5::Hid d(H5Dopen2(file, rPath.c_str(), H5P_DEFAULT), H5Dclose);
+    h5::Hid d = h5::open_dataset(file, rPath);
     // This read is a raw H5Dread, so the chunks it reaches are verified here, as hdf5_util does.
     h5::verify_chunk_rows(d, rPath, Row0, Count);
     h5::Hid ftype(H5Dget_type(d), H5Tclose);
@@ -267786,6 +268191,9 @@ constexpr double kPcdIdentityViewpoint[7] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0};
 // LZF: the liblzf stream format (the Python twin is pcd/_lzf.py)
 
 std::string pcd_lzf_decompress(const unsigned char* pSrc, std::size_t n, std::size_t out_size) {
+    // A back reference of three bytes gives 264 at most.
+    if (out_size / 88 > n)
+        throw ReadError("PCD: the declared size is more than the LZF stream can hold");
     std::string out(out_size, '\0');
     std::size_t ip = 0, op = 0;
     while (ip < n) {
@@ -271798,7 +272206,7 @@ std::string pyfr_name(std::string_view Text) {
 std::string pyfr_text(hid_t File, const std::string& rName) {
     if (!h5::exists(File, rName))
         return {};
-    h5::Hid dset(H5Dopen2(File, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    h5::Hid dset = h5::open_dataset(File, rName);
     if (!dset.Valid())
         return {};
     h5::Hid dtype(H5Dget_type(dset), H5Tclose);
@@ -271831,7 +272239,7 @@ std::vector<std::string> pyfr_text_list(hid_t File, const std::string& rName) {
     std::vector<std::string> out;
     if (!h5::exists(File, rName))
         return out;
-    h5::Hid dset(H5Dopen2(File, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    h5::Hid dset = h5::open_dataset(File, rName);
     if (!dset.Valid())
         return out;
     h5::Hid dtype(H5Dget_type(dset), H5Tclose);
@@ -271899,8 +272307,7 @@ struct PyfrDataset {
     h5::Hid mType;
     std::vector<hsize_t> mDims;
 
-    PyfrDataset(hid_t Loc, const std::string& rName)
-        : mSet(H5Dopen2(Loc, rName.c_str(), H5P_DEFAULT), H5Dclose) {
+    PyfrDataset(hid_t Loc, const std::string& rName) : mSet(h5::open_dataset(Loc, rName)) {
         if (!mSet.Valid())
             pyfr_fail("cannot open '" + rName + "': it is damaged, or of a newer HDF5 than " +
                       std::to_string(H5_VERS_MAJOR) + "." + std::to_string(H5_VERS_MINOR));
@@ -272176,7 +272583,7 @@ PyfrMesh pyfr_read_v1(hid_t File, const std::string& rPath) {
         } else if (pyfr_part_name(link, "bcon_", name, part)) {
             bcons.emplace_back(name, part, link);
         } else if (link.starts_with("con_p")) {
-            const h5::Hid dset(H5Dopen2(File, link.c_str(), H5P_DEFAULT), H5Dclose);
+            const h5::Hid dset = h5::open_dataset(File, link);
             H5O_info_t info;
 #if H5_VERSION_GE(1, 12, 0)
             periodic |= dset.Valid() && H5Oget_info3(dset, &info, H5O_INFO_NUM_ATTRS) >= 0 &&
@@ -272338,7 +272745,7 @@ PyfrValues pyfr_read_v3_values(hid_t File, const std::string& rPrefix, const Pyf
         out.mNumVars = raw.Shape()[1];
         out.mNumPoints = n;
         out.mOrder = p;
-        const h5::Hid dset(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        const h5::Hid dset = h5::open_dataset(group, name);
         out.mPoints = pyfr_read_solution_points(dset, n, static_cast<std::size_t>(element.mDim));
         if (out.mPoints.empty())
             pyfr_fail(path + "' has no solution points");
@@ -272868,7 +273275,7 @@ void pyfr_write_raw(hid_t Loc, const std::string& rName, hid_t Type,
 
 void pyfr_write_attribute(hid_t Loc, const std::string& rDataset, const char* pName, hid_t Type,
                           const std::array<hsize_t, 2>& rDims, const void* pData) {
-    const h5::Hid dset(H5Dopen2(Loc, rDataset.c_str(), H5P_DEFAULT), H5Dclose);
+    const h5::Hid dset = h5::open_dataset(Loc, rDataset);
     const h5::Hid space(H5Screate_simple(2, rDims.data(), nullptr), H5Sclose);
     const h5::Hid attr(H5Acreate2(dset, pName, Type, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
     if (!attr.Valid() || H5Awrite(attr, Type, pData) < 0)
@@ -286924,9 +287331,7 @@ UgFile ug_scan(int Ncid) {
 
 struct UgOpen {
     int mId = -1;
-    explicit UgOpen(const std::string& rPath) {
-        ug_check(nc_open(rPath.c_str(), NC_NOWRITE, &mId), "open");
-    }
+    explicit UgOpen(const std::string& rPath) : mId(detail::nc::open_read(rPath, kUgWho)) {}
     ~UgOpen() {
         if (mId >= 0)
             nc_close(mId);
@@ -286989,7 +287394,6 @@ std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeC
 
 Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
-    detail::library_preflight_netcdf(rPath);
     const UgOpen file(rPath);
     const int ncid = file.mId;
     const UgFile f = ug_scan(ncid);
@@ -291114,7 +291518,7 @@ I64Vec vtkhdf_starts(const I64Vec& rCounts) {
 }
 
 bool vtkhdf_is_dataset(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = h5::open_dataset(loc, rName);
     return d.Valid();
 }
 
@@ -291584,7 +291988,7 @@ Mesh vtkhdf_read_table(hid_t G, const ReadOptions& rOpts) {
         for (const auto& name : vtkhdf_dataset_names(G, "RowData")) {
             if (!rOpts.WantsArray(name))
                 continue;
-            const Hid d(H5Dopen2(G, ("RowData/" + name).c_str(), H5P_DEFAULT), H5Dclose);
+            const Hid d = h5::open_dataset(G, ("RowData/" + name).c_str());
             const Hid type(H5Dget_type(d), H5Tclose);
             const H5T_class_t cls = H5Tget_class(type);
             if (cls != H5T_INTEGER && cls != H5T_FLOAT) {
@@ -291987,13 +292391,13 @@ bool vtkhdf_walk_assembly(hid_t Node, bool Pdc, const std::string& rPrefix,
     bool found_any = false;
     for (const auto& name : h5::group_links_crt(Node)) {
         if (h5::is_soft_link(Node, name)) {
-            if (H5Oexists_by_name(Node, name.c_str(), H5P_DEFAULT) <= 0)
+            if (!h5::open_object(Node, name).Valid())
                 throw ReadError("meshio++: vtkhdf: Assembly link '" + rPrefix + name +
                                 "' points at '" + h5::soft_link_target(Node, name) +
                                 "', which does not exist");
             VtkhdfBlock b;
             b.mPath = rPrefix + name;
-            b.mGroup = Hid(H5Gopen2(Node, name.c_str(), H5P_DEFAULT), H5Gclose);
+            b.mGroup = h5::find_group(Node, name);
             const std::string own = b.mGroup.Valid() ? vtkhdf_name_attr(b.mGroup) : std::string();
             // The group a PartitionedDataSetCollection puts around each block (`X/X`)
             // carries the block's own name; any other nesting is kept as a path.
@@ -292006,7 +292410,7 @@ bool vtkhdf_walk_assembly(hid_t Node, bool Pdc, const std::string& rPrefix,
             rOut.push_back(std::move(b));
             found_any = true;
         } else {
-            Hid child(H5Gopen2(Node, name.c_str(), H5P_DEFAULT), H5Gclose);
+            Hid child = h5::find_group(Node, name);
             if (child.Valid()) {
                 const std::string own = vtkhdf_name_attr(child);
                 const std::string shown = rShown + (own.empty() ? name : own);
@@ -292033,7 +292437,7 @@ std::vector<VtkhdfBlock> vtkhdf_composite_blocks(hid_t G, const std::string& rKi
         for (const auto& name : h5::group_links_crt(G)) {
             if (name == "Assembly" || name == "Steps" || name == "FieldData")
                 continue;
-            Hid child(H5Gopen2(G, name.c_str(), H5P_DEFAULT), H5Gclose);
+            Hid child = h5::find_group(G, name);
             if (child.Valid() && h5::has_attr(child, "Type")) {
                 VtkhdfBlock b;
                 const std::string own = vtkhdf_name_attr(child);
@@ -293714,8 +294118,7 @@ struct VtkhdfTimeSeriesWriter::Impl {
             const auto adopt = [&](const char* pGroup,
                                    std::map<std::string, VtkhdfSeriesInfo>& rInfo) {
                 for (const auto& name : vtkhdf_dataset_names(root, pGroup)) {
-                    Hid d(H5Dopen2(root, (std::string(pGroup) + "/" + name).c_str(), H5P_DEFAULT),
-                          H5Dclose);
+                    Hid d = h5::open_dataset(root, (std::string(pGroup) + "/" + name).c_str());
                     Hid dt(H5Dget_type(d), H5Tclose);
                     auto shape = h5::dataset_shape(root, std::string(pGroup) + "/" + name);
                     shape.erase(shape.begin());

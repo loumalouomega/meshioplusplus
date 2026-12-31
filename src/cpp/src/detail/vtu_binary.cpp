@@ -44,6 +44,7 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "read_limits.hpp"
 #include "vtu_decode.hpp"
 
 namespace meshioplusplus {
@@ -660,6 +661,7 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
                                          : 0;
     if (total > ceiling)
         throw ReadError("VTU compressed-block header declares an implausible size");
+    check_expansion(total, blockdata.size(), "a VTK compressed array");
     std::vector<unsigned char> out(total);
     parallel_for(
         static_cast<std::size_t>(num_blocks),
@@ -1114,6 +1116,7 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
                                          : 0;
     if (total > ceiling)
         throw ReadError("VTU compressed-block header declares an implausible size");
+    check_expansion(total, blockdata.size(), "a VTK compressed array");
     const std::size_t isz = dtype_size(dt);
     const std::size_t n = isz ? total / isz : 0;
     // A payload that is not a whole number of elements (a malformed file) keeps

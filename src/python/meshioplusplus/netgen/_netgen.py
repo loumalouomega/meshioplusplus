@@ -3,13 +3,17 @@ I/O for Netgen mesh files
 <https://github.com/NGSolve/netgen/blob/master/libsrc/meshing/meshclass.cpp>.
 """
 
+import io
+
 import numpy as np
 
 from .. import _provenance
 from .._common import warn
+from .._compressed import decompress
 from .._exceptions import WriteError
 from .._files import open_file
 from .._mesh import Mesh
+from .._read_limits import check_count
 
 
 def _fast_forward_over_blank_lines(f):
@@ -109,10 +113,9 @@ for t, pmap in netgen_to_meshio_pmap.items():
 
 def read(filename):
     if str(filename).endswith(".vol.gz"):
-        import gzip
-
-        with gzip.open(filename, "rt") as f:
-            return read_buffer(f)
+        with open_file(filename, "rb") as f:
+            data = decompress(".gz", f.read())
+        return read_buffer(io.StringIO(data.decode("utf-8")))
 
     with open_file(filename, "r") as f:
         return read_buffer(f)
@@ -267,6 +270,7 @@ def read_buffer(f):
 
         elif line == "points":
             num_points = int(f.readline())
+            check_count(num_points, f, "points", 2)
             if num_points > 0:
                 points = np.loadtxt(f, max_rows=num_points)
                 if dimension != 3:

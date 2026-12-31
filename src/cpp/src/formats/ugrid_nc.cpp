@@ -47,7 +47,6 @@
 #include "../detail/netcdf_util.hpp"
 #include "../detail/side_of_tagging.hpp"
 #include "../detail/typed_view.hpp"
-#include "library_preflight.hpp"
 
 namespace meshioplusplus {
 
@@ -331,9 +330,7 @@ UgFile ug_scan(int Ncid) {
 
 struct UgOpen {
     int mId = -1;
-    explicit UgOpen(const std::string& rPath) {
-        ug_check(nc_open(rPath.c_str(), NC_NOWRITE, &mId), "open");
-    }
+    explicit UgOpen(const std::string& rPath) : mId(detail::nc::open_read(rPath, kUgWho)) {}
     ~UgOpen() {
         if (mId >= 0)
             nc_close(mId);
@@ -396,7 +393,6 @@ std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeC
 
 Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
-    detail::library_preflight_netcdf(rPath);
     const UgOpen file(rPath);
     const int ncid = file.mId;
     const UgFile f = ug_scan(ncid);

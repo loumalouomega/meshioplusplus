@@ -15,6 +15,7 @@ version-3 file.
 import numpy as np
 
 from .._common import fortran_exponent
+from .._exceptions import ReadError
 from .._files import open_file
 from .._mesh import Mesh
 
@@ -50,6 +51,12 @@ def read(filename):
     rest = fortran_exponent(rest)
     flat = [float(t) for t in rest.split()]
 
+    if not 1 <= dim <= 3:
+        raise ReadError("IP: dimension must be 1, 2 or 3")
+    if len(names) != ncomp:
+        raise ReadError("IP: fewer component names than components")
+    if not 0 <= npoint <= len(flat) // dim:
+        raise ReadError(f"IP: point count {npoint} is more than the file holds")
     nsec = dim + ncomp
     need = nsec * npoint
     flat = flat[:need]

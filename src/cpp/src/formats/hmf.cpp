@@ -52,7 +52,7 @@ Mesh read_hmf(const std::string& rPath) {
 
     for (const std::string& key : h5::group_links(grid)) {
         if (key.rfind("Topology", 0) == 0) {
-            h5::Hid d(H5Dopen2(grid, key.c_str(), H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(grid, key);
             if (!d.Valid())
                 throw ReadError("HMF: could not open " + key);
             std::string xt = h5::read_attr_string(d, "TopologyType");
@@ -68,7 +68,7 @@ Mesh read_hmf(const std::string& rPath) {
             if (!replaced)
                 cells.emplace_back(mt, std::move(data));
         } else if (key == "Geometry") {
-            h5::Hid d(H5Dopen2(grid, key.c_str(), H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(grid, key);
             std::string gt = h5::read_attr_string(d, "GeometryType");
             if (gt != "X" && gt != "XY" && gt != "XYZ")
                 throw ReadError("HMF: unexpected GeometryType " + gt);
@@ -112,7 +112,7 @@ void write_hmf(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
     // Geometry
     {
         h5::write_dataset(grid, "Geometry", rMesh.Points(), gzip_level);
-        h5::Hid d(H5Dopen2(grid, "Geometry", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(grid, "Geometry");
         const std::size_t dim = rMesh.PointDim();
         h5::write_attr_string(d, "GeometryType", std::string("XYZ").substr(0, dim));
     }
@@ -122,7 +122,7 @@ void write_hmf(const std::string& rPath, const Mesh& rMesh, int gzip_level) {
         const auto cb = rMesh.Cells(k);
         std::string name = "Topology" + std::to_string(k);
         h5::write_dataset(grid, name, cb.Conn(), gzip_level);
-        h5::Hid d(H5Dopen2(grid, name.c_str(), H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(grid, name);
         h5::write_attr_string(d, "TopologyType", xdmfcommon::meshio_to_xdmf(cb.Type()));
     }
 

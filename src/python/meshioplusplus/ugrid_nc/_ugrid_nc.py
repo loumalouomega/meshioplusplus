@@ -16,6 +16,7 @@ from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._facets import attach_side_of
 from .._mesh import CellBlock, Mesh
+from .._read_limits import open_netcdf
 from .._units import CRS_KEY, mesh_crs
 
 NAME_ATT = "meshioplusplus_name"
@@ -240,15 +241,15 @@ def _pad(like, rows):
 
 
 def time_values(filename):
-    nc4 = _netcdf4()
-    with nc4.Dataset(str(filename), "r") as nc:
+    _netcdf4()
+    with open_netcdf(filename) as nc:
         return _scan(nc)[7]
 
 
 def read(filename, time_step=0):
-    nc4 = _netcdf4()
+    _netcdf4()
     try:
-        nc = nc4.Dataset(str(filename), "r")
+        nc = open_netcdf(filename)
     except OSError as exc:
         raise ReadError(
             f"meshio++: ugrid_nc: cannot open '{filename}': {exc}"

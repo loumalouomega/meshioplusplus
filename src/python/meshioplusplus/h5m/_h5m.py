@@ -13,6 +13,7 @@ from .. import __about__, _node_order
 from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
+from .._read_limits import open_hdf5
 from .._regions import Region
 
 # Element group (MOAB names it after its entity type and node count, WriteHDF5's
@@ -78,9 +79,7 @@ def _write_tag(tags, tstt_tags, key, data, compression, compression_opts):
 
 
 def read(filename):
-    import h5py
-
-    f = h5py.File(filename, "r")
+    f = open_hdf5(filename)
     dset = f["tstt"]
 
     points = dset["nodes"]["coordinates"][()]

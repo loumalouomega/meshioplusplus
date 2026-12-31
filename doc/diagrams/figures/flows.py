@@ -1072,7 +1072,6 @@ def roadmap_map():
                 ("3.22 kahip wheel pin", "S"),
                 ("3.24 oversized units", "S"),
                 ("3.27 cross-ISA floats", "S"),
-                ("3.28 backend parity", "M"),
                 ("3.30 Safe C++ spike", "S"),
             ],
             [],
@@ -1117,13 +1116,6 @@ def roadmap_map():
                 ("7.4 required gates", "S"),
             ],
             [(0, 1)],
-        ),
-        (
-            "§12 provenance · limits",
-            [
-                ("12.4 reader resource limits", "M"),
-            ],
-            [],
         ),
         (
             "§23 mesh generation",

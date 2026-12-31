@@ -25,6 +25,7 @@ from .._exceptions import ReadError, WriteError
 from .._facets import attach_side_of
 from .._grid import lattice_cells
 from .._mesh import Mesh, topological_dimension
+from .._read_limits import open_hdf5
 from .._regions import Region, canonical_regions
 from .._units import (
     CGNS_LENGTH_UNITS,
@@ -1423,9 +1424,7 @@ def write(filename, mesh, compression="gzip", compression_opts=4):
 
 
 def read(filename, base=None):
-    import h5py
-
-    f = h5py.File(filename, "r")
+    f = open_hdf5(filename)
 
     if _is_spec_layout(f):
         return _read_spec(f, base)

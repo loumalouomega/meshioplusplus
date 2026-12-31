@@ -8,6 +8,7 @@ import pathlib
 import numpy as np
 
 from .. import _provenance
+from .. import _read_limits as read_limits
 from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
@@ -158,7 +159,7 @@ def read(filename):
         if dim != 3:
             raise ReadError("Need 3D points.")
 
-        points = np.fromfile(
+        points = read_limits.fromfile(
             f, dtype=float, count=(4 + num_attrs + num_bmarkers) * num_points, sep=" "
         ).reshape(num_points, 4 + num_attrs + num_bmarkers)
 
@@ -188,7 +189,7 @@ def read(filename):
         )
         if num_points_per_tet != 4:
             raise ReadError()
-        cells = np.fromfile(
+        cells = read_limits.fromfile(
             f, dtype=int, count=(5 + num_attrs) * num_tets, sep=" "
         ).reshape(num_tets, 5 + num_attrs)
         # read cell (region) attributes, the first is "ref", the others are "ref2",

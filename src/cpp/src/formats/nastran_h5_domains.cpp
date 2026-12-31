@@ -155,13 +155,13 @@ bool nh5_has_member(const std::vector<h5::CompoundMember>& rMembers, const std::
 
 bool nh5_is_dataset(hid_t loc, const std::string& rName) {
     h5::SilenceErrors quiet;
-    h5::Hid obj(H5Oopen(loc, rName.c_str(), H5P_DEFAULT), H5Oclose);
+    h5::Hid obj = h5::open_object(loc, rName);
     return obj.Valid() && H5Iget_type(obj) == H5I_DATASET;
 }
 
 bool nh5_is_group(hid_t loc, const std::string& rName) {
     h5::SilenceErrors quiet;
-    h5::Hid obj(H5Oopen(loc, rName.c_str(), H5P_DEFAULT), H5Oclose);
+    h5::Hid obj = h5::open_object(loc, rName);
     return obj.Valid() && H5Iget_type(obj) == H5I_GROUP;
 }
 

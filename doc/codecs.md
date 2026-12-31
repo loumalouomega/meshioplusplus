@@ -17,6 +17,8 @@ VTK ships `vtkZLibDataCompressor`, `vtkLZ4DataCompressor` and `vtkLZMADataCompre
 
 lz4 uses LZ4's raw **block** format (not the frame format), matching `vtkLZ4DataCompressor`. Its blocks carry no size field, so the decompressed size is taken from VTU's own block header — which is exactly what makes the raw format usable here.
 
+Every codec, here and for a [compressed file](./formats.md), stops at a limit on what a small file may expand to: see [resource limits](./fuzzing.md#resource-limits).
+
 ## Building with them
 
 ```bash

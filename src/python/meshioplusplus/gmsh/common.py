@@ -6,6 +6,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .. import _ghosts, _node_order
+from .. import _read_limits as read_limits
 from .._common import cell_data_from_raw, warn
 from .._exceptions import ReadError, WriteError
 
@@ -324,10 +325,12 @@ def _read_element_node_data(f, out, is_ascii):
             rows.append(values)
     else:
         for _ in range(num_items):
-            head = np.fromfile(f, dtype=c_int, count=2)
+            head = read_limits.fromfile(f, dtype=c_int, count=2)
             if len(head) != 2:
                 raise ReadError(f"Gmsh ${tag}: truncated element row")
-            values = np.fromfile(f, dtype=c_double, count=int(head[1]) * num_components)
+            values = read_limits.fromfile(
+                f, dtype=c_double, count=int(head[1]) * num_components
+            )
             rows.append(values)
     _fast_forward_to_end_block(f, tag)
     out[name] = (num_components, rows)
@@ -444,7 +447,7 @@ def _read_data(f, tag, data_dict, data_size, is_ascii):
     else:
         # binary
         dtype = [("index", c_int), ("values", c_double, (num_components,))]
-        data = np.fromfile(f, count=num_items, dtype=dtype)
+        data = read_limits.fromfile(f, count=num_items, dtype=dtype)
         if not (data["index"] == range(1, num_items + 1)).all():
             raise ReadError()
         data = np.ascontiguousarray(data["values"])

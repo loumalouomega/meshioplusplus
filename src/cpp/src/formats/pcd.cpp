@@ -64,6 +64,9 @@ constexpr double kPcdIdentityViewpoint[7] = {0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0};
 // LZF: the liblzf stream format (the Python twin is pcd/_lzf.py)
 
 std::string pcd_lzf_decompress(const unsigned char* pSrc, std::size_t n, std::size_t out_size) {
+    // A back reference of three bytes gives 264 at most.
+    if (out_size / 88 > n)
+        throw ReadError("PCD: the declared size is more than the LZF stream can hold");
     std::string out(out_size, '\0');
     std::size_t ip = 0, op = 0;
     while (ip < n) {

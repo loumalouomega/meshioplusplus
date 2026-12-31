@@ -1528,6 +1528,8 @@ BASELINE=before.csv CMAKE_BUILD_PARALLEL_LEVEL=4 tools/bench_ops.sh after.csv "S
 
 The `determinism` job in `ci.yml` runs the first form on the small tier at 1 and 4 threads on every pull request. The digest is also available to the C++ tests (`src/cpp/benchmark/mesh_digest.hpp`), where golden digests pin an operation's output across a rewrite.
 
+`MESH_BACKENDS="MESHIO NATIVE KRATOS"` compares the [mesh backends](./cpp_backends.md) too, with `--canonical`: numbers are then hashed as `double` or `int64`, since NATIVE and KRATOS store nothing else. A change of an output's width shows only without it.
+
 ### Instruction-count gate
 
 Roadmap 5.1.1. Timings never fail a build ([benchmark trends](./benchmark_trends.md): a hosted runner is noisy), but an instruction count is stable where a wall time is not, so the `instructions` job in `ci.yml` gates every pull request on one. `meshioplusplus_bench_ops --instructions` runs a row's untimed warmup, which builds its inputs, then one run between Cachegrind's start and stop client requests (`<valgrind/cachegrind.h>`, valgrind 3.22 or later); `tools/bench_instructions.py` runs each tier S row in its own process under `valgrind --tool=cachegrind --instr-at-start=no` on a SEQ build at one thread, so each count is that one run of the operation and nothing else, and compares the counts with the committed `benchmark/instructions_S.csv`:

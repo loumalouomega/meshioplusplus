@@ -7,6 +7,7 @@ I/O for the OFF surface format, cf.
 import numpy as np
 
 from .. import _provenance
+from .. import _read_limits as read_limits
 from .._common import warn
 from .._exceptions import ReadError
 from .._files import open_file
@@ -41,7 +42,7 @@ def read_buffer(f):
     num_verts = int(num_verts)
     num_faces = int(num_faces)
 
-    verts = np.fromfile(f, dtype=float, count=3 * num_verts, sep=" ").reshape(
+    verts = read_limits.fromfile(f, dtype=float, count=3 * num_verts, sep=" ").reshape(
         num_verts, 3
     )
 
@@ -59,10 +60,10 @@ def read_buffer(f):
         cells.append(CellBlock(name, np.array(run_rows, dtype=int)))
 
     for _ in range(num_faces):
-        n = int(np.fromfile(f, dtype=int, count=1, sep=" ")[0])
+        n = int(read_limits.fromfile(f, dtype=int, count=1, sep=" ")[0])
         if n < 3:
             raise ReadError("OFF: faces must have at least 3 vertices")
-        row = np.fromfile(f, dtype=int, count=n, sep=" ")
+        row = read_limits.fromfile(f, dtype=int, count=n, sep=" ")
         if n != run_n:
             flush()
             run_n = n

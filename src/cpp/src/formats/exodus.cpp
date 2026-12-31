@@ -63,7 +63,6 @@
 #include "../detail/polyhedron_groups.hpp"
 #include "../detail/region_tree.hpp"
 #include "../detail/typed_view.hpp"
-#include "library_preflight.hpp"
 #include "../detail/dtype_table.hpp"
 #include "../detail/ghost_names.hpp"
 #include "../detail/string_field.hpp"
@@ -1040,9 +1039,7 @@ namespace {
 
 Mesh exo_read_one(const std::string& rPath, ExodusInfo& rInfo, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
-    detail::library_preflight_netcdf(rPath);
-    int ncid;
-    check(nc_open(rPath.c_str(), NC_NOWRITE, &ncid), "open");
+    const int ncid = detail::nc::open_read(rPath, "Exodus/netCDF");
     struct Closer {
         int mId;
         ~Closer() { nc_close(mId); }
@@ -1624,8 +1621,7 @@ MeshMetadata read_exodus_metadata(const std::string& rPath, const ReadOptions& r
     MeshMetadata meta = metadata_from_mesh(read_exodus(rPath, info, rOptions));
     meta.mFellBackToFullRead = true;
 
-    int ncid;
-    check(nc_open(rPath.c_str(), NC_NOWRITE, &ncid), "open");
+    const int ncid = detail::nc::open_read(rPath, "Exodus/netCDF");
     struct Closer {
         int mId;
         ~Closer() { nc_close(mId); }

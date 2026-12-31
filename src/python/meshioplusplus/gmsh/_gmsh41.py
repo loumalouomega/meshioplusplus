@@ -7,6 +7,7 @@ from functools import partial
 
 import numpy as np
 
+from .. import _read_limits as read_limits
 from .._common import num_nodes_per_cell, raw_from_cell_data, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
@@ -154,7 +155,7 @@ def _read_entities(f, is_ascii: bool, data_size):
     # is not difficult, but for the moment, the entropy of adding more data
     # does not seem warranted.
 
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     c_size_t = _size_type(data_size)
     physical_tags = ({}, {}, {}, {})
     bounding_entities = ({}, {}, {}, {})
@@ -181,12 +182,13 @@ def _read_nodes(f, is_ascii: bool, data_size):
     # Note that entity tags are 1-offset within each dimension, thus it is
     # necessary to keep track of both tag and dimension of the entity
 
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     c_size_t = _size_type(data_size)
 
     # numEntityBlocks numNodes minNodeTag maxNodeTag (all size_t)
     num_entity_blocks, total_num_nodes, _, _ = fromfile(f, c_size_t, 4)
 
+    total_num_nodes = read_limits.check_count(total_num_nodes, f, "nodes", 4)
     points = np.empty((total_num_nodes, 3), dtype=float)
     tags = np.empty(total_num_nodes, dtype=int)
     dim_tags = np.empty((total_num_nodes, 2), dtype=int)
@@ -241,11 +243,12 @@ def _read_nodes(f, is_ascii: bool, data_size):
 def _read_elements(
     f, point_tags, physical_tags, bounding_entities, is_ascii, data_size, field_data
 ):
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     c_size_t = _size_type(data_size)
 
     # numEntityBlocks numElements minElementTag maxElementTag (all size_t)
     num_entity_blocks, _, _, _ = fromfile(f, c_size_t, 4)
+    read_limits.check_count(num_entity_blocks, f, "element blocks", 8)
 
     data = []
     cell_data = {}
@@ -255,6 +258,7 @@ def _read_elements(
         # entityDim(int) entityTag(int) elementType(int) numElements(size_t)
         dim, tag, type_ele = fromfile(f, c_int, 3)
         (num_ele,) = fromfile(f, c_size_t, 1)
+        read_limits.check_count(num_ele, f, "elements", 2)
         for physical_name, cell_set in cell_sets.items():
             cell_set[k] = np.arange(
                 (
@@ -287,13 +291,18 @@ def _read_elements(
     _fast_forward_to_end_block(f, "Elements")
 
     # Inverse point tags
-    inv_tags = np.full(np.max(point_tags) + 1, -1, dtype=int)
-    inv_tags[point_tags] = np.arange(len(point_tags))
+    inv_tags = read_limits.Numbering(point_tags)
 
     # Note that the first column in the data array is the element tag; discard it.
     element_tags = [d[:, 0] for _, _, _, _, d in data]
     data = [
-        (physical_tag, bound_entity, geom_tag, tpe, inv_tags[d[:, 1:] - 1])
+        (
+            physical_tag,
+            bound_entity,
+            geom_tag,
+            tpe,
+            inv_tags(d[:, 1:].astype(np.int64) - 1),
+        )
         for physical_tag, bound_entity, geom_tag, tpe, d in data
     ]
 
@@ -321,7 +330,7 @@ def _read_elements(
 
 
 def _read_periodic(f, is_ascii, data_size):
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     c_size_t = _size_type(data_size)
     periodic = []
     # numPeriodicLinks(size_t)

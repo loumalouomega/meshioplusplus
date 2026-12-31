@@ -366,7 +366,7 @@ std::string pyfr_name(std::string_view Text) {
 std::string pyfr_text(hid_t File, const std::string& rName) {
     if (!h5::exists(File, rName))
         return {};
-    h5::Hid dset(H5Dopen2(File, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    h5::Hid dset = h5::open_dataset(File, rName);
     if (!dset.Valid())
         return {};
     h5::Hid dtype(H5Dget_type(dset), H5Tclose);
@@ -399,7 +399,7 @@ std::vector<std::string> pyfr_text_list(hid_t File, const std::string& rName) {
     std::vector<std::string> out;
     if (!h5::exists(File, rName))
         return out;
-    h5::Hid dset(H5Dopen2(File, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    h5::Hid dset = h5::open_dataset(File, rName);
     if (!dset.Valid())
         return out;
     h5::Hid dtype(H5Dget_type(dset), H5Tclose);
@@ -467,8 +467,7 @@ struct PyfrDataset {
     h5::Hid mType;
     std::vector<hsize_t> mDims;
 
-    PyfrDataset(hid_t Loc, const std::string& rName)
-        : mSet(H5Dopen2(Loc, rName.c_str(), H5P_DEFAULT), H5Dclose) {
+    PyfrDataset(hid_t Loc, const std::string& rName) : mSet(h5::open_dataset(Loc, rName)) {
         if (!mSet.Valid())
             pyfr_fail("cannot open '" + rName + "': it is damaged, or of a newer HDF5 than " +
                       std::to_string(H5_VERS_MAJOR) + "." + std::to_string(H5_VERS_MINOR));
@@ -744,7 +743,7 @@ PyfrMesh pyfr_read_v1(hid_t File, const std::string& rPath) {
         } else if (pyfr_part_name(link, "bcon_", name, part)) {
             bcons.emplace_back(name, part, link);
         } else if (link.starts_with("con_p")) {
-            const h5::Hid dset(H5Dopen2(File, link.c_str(), H5P_DEFAULT), H5Dclose);
+            const h5::Hid dset = h5::open_dataset(File, link);
             H5O_info_t info;
 #if H5_VERSION_GE(1, 12, 0)
             periodic |= dset.Valid() && H5Oget_info3(dset, &info, H5O_INFO_NUM_ATTRS) >= 0 &&
@@ -906,7 +905,7 @@ PyfrValues pyfr_read_v3_values(hid_t File, const std::string& rPrefix, const Pyf
         out.mNumVars = raw.Shape()[1];
         out.mNumPoints = n;
         out.mOrder = p;
-        const h5::Hid dset(H5Dopen2(group, name.c_str(), H5P_DEFAULT), H5Dclose);
+        const h5::Hid dset = h5::open_dataset(group, name);
         out.mPoints = pyfr_read_solution_points(dset, n, static_cast<std::size_t>(element.mDim));
         if (out.mPoints.empty())
             pyfr_fail(path + "' has no solution points");
@@ -1436,7 +1435,7 @@ void pyfr_write_raw(hid_t Loc, const std::string& rName, hid_t Type,
 
 void pyfr_write_attribute(hid_t Loc, const std::string& rDataset, const char* pName, hid_t Type,
                           const std::array<hsize_t, 2>& rDims, const void* pData) {
-    const h5::Hid dset(H5Dopen2(Loc, rDataset.c_str(), H5P_DEFAULT), H5Dclose);
+    const h5::Hid dset = h5::open_dataset(Loc, rDataset);
     const h5::Hid space(H5Screate_simple(2, rDims.data(), nullptr), H5Sclose);
     const h5::Hid attr(H5Acreate2(dset, pName, Type, space, H5P_DEFAULT, H5P_DEFAULT), H5Aclose);
     if (!attr.Valid() || H5Awrite(attr, Type, pData) < 0)

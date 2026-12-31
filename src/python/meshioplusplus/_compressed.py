@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from ._exceptions import ReadError
+from ._read_limits import bunzip2, drain, gunzip, unxz, unzstd
 
 SUFFIXES = (".gz", ".bz2", ".xz", ".zst", ".zip")
 
@@ -66,15 +67,11 @@ def _unzstd(data: bytes) -> bytes:
     try:
         from compression import zstd  # Python 3.14
 
-        return zstd.decompress(data)
+        return drain(zstd.ZstdFile(io.BytesIO(data)), len(data), "zstd data")
     except ImportError:
         pass
     try:
-        import zstandard
-
-        out = io.BytesIO()
-        zstandard.ZstdDecompressor().copy_stream(io.BytesIO(data), out)
-        return out.getvalue()
+        return unzstd(data)
     except ImportError:
         pass
     try:
@@ -92,24 +89,31 @@ def _unzstd(data: bytes) -> bytes:
 
 def decompress(suffix: str, data: bytes) -> bytes:
     """The bytes ``data`` decompress to under ``suffix``; a zip's one member."""
-    import bz2
-    import gzip
     import lzma
+    import zipfile
     import zlib
 
     try:
         if suffix == ".gz":
-            return gzip.decompress(data)
+            return gunzip(data)
         if suffix == ".bz2":
-            return bz2.decompress(data)
+            return bunzip2(data)
         if suffix == ".xz":
-            return lzma.decompress(data)
+            return unxz(data)
         if suffix == ".zst":
             return _unzstd(data)
         if suffix == ".zip":
             archive, member = _zip_member(data)
-            return archive.read(member)
-    except (OSError, EOFError, ValueError, lzma.LZMAError, zlib.error) as exc:
+            with archive.open(member) as f:
+                return drain(f, member.compress_size, "zip data")
+    except (
+        OSError,
+        EOFError,
+        ValueError,
+        lzma.LZMAError,
+        zlib.error,
+        zipfile.BadZipFile,
+    ) as exc:
         raise ReadError(
             f"meshio++: {suffix}: corrupt or truncated data ({exc})"
         ) from exc

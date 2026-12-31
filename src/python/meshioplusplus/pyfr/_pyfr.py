@@ -10,6 +10,7 @@ from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._facets import FacetIndex, facet_nodes
 from .._mesh import CellBlock, Mesh
+from .._read_limits import open_hdf5
 from .._regions import Region
 
 _FORMAT = "pyfr"
@@ -74,7 +75,7 @@ def _h5py():
 
 def _open(path, what):
     try:
-        return _h5py().File(str(path), "r")
+        return open_hdf5(str(path))
     except OSError as exc:
         raise ReadError(f"meshio++: pyfr: cannot open {what}'{path}': {exc}") from None
 

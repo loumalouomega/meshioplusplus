@@ -37,6 +37,7 @@ from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._files import is_buffer
 from .._mesh import CellBlock, Mesh
+from .._read_limits import open_hdf5
 from .._regions import Region
 from .._vtk_common import (
     FaceTable,
@@ -1156,10 +1157,8 @@ def read(
     :param lenient: skip cells with no meshio++ type (poly-vertex, poly-line,
         triangle strips, ...) with a warning instead of raising.
     """
-    import h5py
-
     try:
-        f = h5py.File(filename if is_buffer(filename, "r") else str(filename), "r")
+        f = open_hdf5(filename if is_buffer(filename, "r") else str(filename))
     except OSError as exc:
         raise ReadError(
             f"meshio++: vtkhdf: cannot open '{filename}' as an HDF5 file ({exc})"

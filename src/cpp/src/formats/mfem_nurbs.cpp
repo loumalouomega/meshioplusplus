@@ -969,7 +969,7 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11, bool N
                 rLex.Fail("bad coordinates header", vt.mLine);
             n.mNumTopoVertices = static_cast<std::size_t>(nv);
             n.mNcSpaceDim = static_cast<int>(sd);
-            n.mNcCoords.reserve(static_cast<std::size_t>(nv * sd));
+            n.mNcCoords.reserve(std::min(static_cast<std::size_t>(nv * sd), rLex.Remaining()));
             for (std::int64_t k = 0; k < nv * sd; ++k)
                 n.mNcCoords.push_back(rLex.Real("a coordinate"));
         } else if (vt.mText == "vertices") {
@@ -1050,7 +1050,7 @@ MfNurbs mf_parse_nurbs(MfLexer& rLex, const std::string& rPath, bool V11, bool N
             for (const MfKnotVector& kv : pd.mKvs)
                 count *= kv.mNumCp;
             const auto w = static_cast<std::size_t>(sd) + 1;
-            pd.mCps.reserve(count * w);
+            pd.mCps.reserve(std::min(count * w, rLex.Remaining()));
             for (std::size_t k = 0; k < count * w; ++k)
                 pd.mCps.push_back(rLex.Real("a coordinate"));
             if (cartesian)
@@ -1160,7 +1160,8 @@ MfFile mf_parse(const std::string& rPath) {
                 if (sd < 1 || sd > 3)
                     lex.Fail("space dimension " + std::to_string(sd) + " (1, 2 or 3)", t.mLine);
                 f.mSpaceDim = static_cast<int>(sd);
-                f.mCoords.reserve(f.mNumVertices * static_cast<std::size_t>(sd));
+                f.mCoords.reserve(
+                    std::min(f.mNumVertices * static_cast<std::size_t>(sd), lex.Remaining()));
                 for (std::size_t k = 0; k < f.mNumVertices * static_cast<std::size_t>(sd); ++k)
                     f.mCoords.push_back(lex.Real("a coordinate"));
             }
