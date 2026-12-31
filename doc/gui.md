@@ -31,7 +31,7 @@ The status bar shows the current picking mode. Use its menu to switch from rotat
 
 ### Desktop preferences
 
-Choose **Settings → Preferences** or press **Ctrl+,**. Use **OK** to apply changes or **Cancel** to discard them. **Restore Defaults** resets all three tabs for review before you apply. The desktop saves these choices with the workspace on close. Launching with `--fresh` leaves the saved preferences alone.
+Choose **Settings → Preferences** or press **Ctrl+,**. Use **OK** to apply changes or **Cancel** to discard them. **Restore Defaults** resets all tabs for review before you apply. The desktop saves these choices with the workspace on close. Launching with `--fresh` leaves the saved preferences alone.
 
 ![Interaction preferences for selection radius, X-ray opacity and playback speed](/images/desktop-preferences.png)
 
@@ -92,13 +92,30 @@ Look for a circled **i** beside an input. Hover for a hint, click for a longer l
 
 ![Results panels and a temperature event on the mesh](./public/images/desktop/task-panels.png)
 
+
+#### Navigation cube
+
+The cube at the top right of the viewport turns with the model and takes you to a view. Views are Z-up: Front looks along +Y, Right along -X and Top along -Z, and **Reset** (`R`) shows the front, right and top. A mesh that is flat in XY opens from the top.
+
+| Part | Action |
+| --- | --- |
+| A face, edge or corner of the cube | Look at the model from there |
+| The cube itself, dragged | Turn the model freely |
+| The four triangles | Turn by 45° |
+| The two curved arrows | Roll by 45° |
+| The house | Go to the home view |
+| The double arrow | Look from the opposite side |
+| The icon at the bottom right | Fit the view, switch between orthographic and perspective, or hide the cube |
+
+Turns are animated unless **Reduce motion** is on. Every pane of a split view has its own cube, and *Link cameras* moves the others along. A click on the cube never selects cells, and snapshots leave it out. **Nav cube** on the **Home** tab shows or hides it; the separate axes in the corner start hidden behind **Axes**.
+
 ### Open a model
 
 Open one or more files with **Ctrl+O** or drop them into the window. The application reads them in order. Click a document name to make it active. Its checkbox controls visibility independently. The panel lists the most common cell types, with the full breakdown in the tooltip. The status bar counts points, cells and fields in the active document.
 
 | Ribbon tab | Tasks |
 | --- | --- |
-| **Home** | Fit an isometric view with **Reset** (`R`), align to Front, Right or Top, switch projection with **Ortho**, toggle axes and edges, isolate the active document, show all layers or save a PNG. **Scenes** opens the [Model Tree and saved views](#saved-scenes-and-layers). **Store** remembers one camera for the window and **Recall** restores it, including projection. |
+| **Home** | Fit an isometric view with **Reset** (`R`), align to a side with **Views** or the [navigation cube](#navigation-cube), switch projection with **Ortho**, toggle axes and edges, isolate the active document, show all layers or save a PNG. **Scenes** opens the [Model Tree and saved views](#saved-scenes-and-layers). **Store** remembers one camera for the window and **Recall** restores it, including projection. |
 | **CAD** | Build a new part or edit a STEP or BREP solid. Draw profiles, combine solids, edit the feature history and detach the surface for meshing. Requires the [CAD extra](#cad-modeling). |
 | **Mesh** | Clean, extract a surface or skin, flip normals, mesh CAD selections or open **All tools** for parameter forms. Use Undo to restore the previous mesh. |
 | **Solve** | Define materials, sections and conditions, check the problem, exchange solver cases and monitor runs. |
@@ -829,7 +846,7 @@ Use the ribbon, **Window** menu or **Find command** (`Ctrl+Shift+P`) to access t
 - **Solver Runs monitor (`ui/run_monitor_dock.py`):** **Results → Runs** connects to `LocalRunManager` to track job status, cancel running jobs, inspect stdout/stderr logs and segmented convergence tables, and load completed VTU result frames into the session.
 - **Presentation & Flow dock (`ui/presentation_dock.py`, `animation.py`):** **Results → Style** edits the scalar bar (custom title, units, log scale, discrete contour bands, out-of-range clamp colours, tick format, orientation), renders 3D arrow glyphs, symmetric tensor principal-stress crosses, and RK4 streamline/pathline polylines or tubes, exports harmonic modal phase (`cos(ωt)`), camera-keyframe flythrough, and 360° turntable animations to PNG sequences, GIF, or MP4/WebM, and controls rendering polish (shading presets, optional `vtkSSAOPass` ambient occlusion, and high-order Lagrange nonlinear subdivision).
 - **Pipeline Graph editor (`ui/pipeline_graph_dock.py`):** **Tools → Graph** builds a visual operation DAG over `pipeline_steps.json` with non-mutating intermediate node previews, undoable full-graph execution through `session.apply`, and export to JSON pipelines or Python macros.
-- **Assistant (`assistant.py`, `ui/assistant_dock.py`):** **Tools → Assistant** answers a request in words with an explanation and `session.*` lines to preview, edit and apply. Its *Engine* box picks Claude, or the offline rules, a keyword matcher with no AI that recognises quality checks, clean or repair, smoothing, surface or skin extraction and normal flipping; each answer is tagged with the engine that gave it. See [the assistant](#the-assistant).
+- **Assistant (`chat/`, `ui/assistant_dock.py`):** **Tools → Assistant** (`Ctrl+Shift+L`) is a chat about the open meshes. The model computes quality figures and field ranges, looks up operations and proposes `session.*` lines, each of which you allow or deny. It runs on Claude, on any OpenAI-compatible endpoint, or on offline rules, a keyword matcher with no AI. See [the assistant](#the-assistant).
 - **Studies & Reports studio (`ui/study_report_dock.py`):** **Tools → Studies** displays `ParameterStudy` sweep matrices with failed-row retry and monotonic Richardson/GCI convergence readouts, and composes `EngineeringReport` HTML documents with live preview and export.
 - **Local Mesh Edit dock (`local_edit.py`, `ui/mesh_edit_dock.py`):** **Mesh → Local edit** performs undoable vertex dragging (with optional surface snap and locked-node protection), triangle edge swap/split, bad-cell removal with fan hole-capping, and 3D spherical brush painting of sizing fields or region tags.
 
@@ -853,11 +870,49 @@ The **Solve** tab holds the problem definition. *New* starts one (`session.new_p
 
 ## The assistant
 
-The Claude engine needs the `assistant` extra (`pip install "meshioplusplus-gui[assistant]"`, which installs the `anthropic` SDK) and credentials: run `ant auth login`, or set `ANTHROPIC_API_KEY`. Without the SDK the dock offers only the offline rules, and it starts on them unless credentials look set up. Each question goes with a summary of the session: document names, point and cell counts, cell types, field, region and selection-set names, and the problem's items; never coordinates or field values. Claude is asked on a worker thread and keeps the conversation (*New chat* forgets it). Requests use `claude-opus-5-5` (`MESHIOPLUSPLUS_GUI_ASSISTANT_MODEL` overrides it), structured JSON output, and the API's refusal fallback: a request the model declines is retried on the fallback model the API picks, inside the same call.
+**Tools → Assistant** or `Ctrl+Shift+L` opens a chat about the open meshes. Ask whether a mesh is good enough, or say what to do with it. The answer streams in, and every tool the model uses shows as a card with its arguments and result. Enter sends, Shift+Enter starts a new line, and **Stop** ends an answer.
 
-Nothing runs until *Apply*, and then only lines that pass `assistant.check_command`: one call of an allowed session method (operations through `session.apply` or `session.preview_operation`, views, selections, the problem, undo and redo; not files, projects, macros or the CLI) with literal arguments, naming an operation the forms offer that takes no file path. A proposed line that fails the check is shown as refused; an edited preview with any failing line runs nothing. Applied lines go through the window's command path, so they are logged, undoable and replay from a macro like any other action.
+![The assistant checks a mesh, answers with a table and asks before it smooths](/images/desktop-gui-assistant.png)
 
-![The Assistant dock proposing a clean-up with the offline rules engine](/images/desktop-gui-assistant.png)
+### Models
+
+Install the `assistant` extra with `pip install "meshioplusplus-gui[assistant]"`. The picker below the conversation offers:
+
+- **Claude.** Run `ant auth login`, or set `ANTHROPIC_API_KEY`. The default is `claude-opus-5-5`; `MESHIOPLUSPLUS_GUI_ASSISTANT_MODEL` overrides it. A request the model declines is tried again on the fallback model the API picks.
+- **An OpenAI-compatible endpoint,** such as OpenAI, Ollama, LM Studio or vLLM. Enter its address, model names and key in **Settings → Preferences → Assistant**.
+- **Offline rules.** A keyword matcher with no AI that knows quality checks, clean or repair, smoothing, surface or skin extraction and normal flipping. It needs no extra and sends nothing.
+
+Keys are kept in the system keychain. Without one they are forgotten when the program closes; they are never written to a file.
+
+### What it may do
+
+| Tool | Asks first |
+| --- | --- |
+| Session summary, quality check, field statistics, operation list and help, problem check | No, they only read |
+| A `session.*` line | Yes |
+| A picture of the 3D view | Yes, it leaves your computer |
+| A tool of an [MCP server](#assistant-extensions) | Yes, until you mark it as only reading |
+
+**Allow** runs one call and **Deny** tells the model no. **Always in this chat** stops the question until the chat is closed; for `session.*` lines it holds for one method, so allowing `set_view` does not allow `apply`.
+
+A line runs only if `assistant.check_command` admits it: one call of an allowed session method (operations through `session.apply` or `session.preview_operation`, views, selections, the problem, undo and redo; not files, projects, macros or the CLI) with literal arguments, naming an operation the forms offer that takes no file path. It goes through the window's command path, so it is logged, undoable and replays from a macro like any other action. An error goes back to the model.
+
+### What is sent
+
+Each question goes with a summary of the session: document names, point and cell counts, cell types, field, region and selection-set names, and the problem's items. When the model calls a reading tool, the numbers it computes go too, such as the least, mean and greatest value of a field or a quality metric. Coordinates and whole arrays are never sent. A line under each answer says where the question went and what went with it.
+
+The last 50 chats are kept in `$XDG_CONFIG_HOME/meshioplusplus-gui`, with their attachments. The clock button opens, renames and deletes them.
+
+### Attachments
+
+Attach PNG, JPEG, WebP, GIF and PDF files with the paper clip, or paste or drop them. A message takes 4 pictures and 3 PDFs of up to 5 MB each; larger pictures are scaled down.
+
+### Extensions {#assistant-extensions}
+
+The extensions button in the panel's header opens two lists:
+
+- **MCP servers** add tools. *Add server…* takes a program on this computer or an HTTP address. A server runs with your rights or receives what the assistant sends it, so add only ones you trust. Its *Tools* menu marks tools that only read.
+- **Instructions, skills and templates** are Markdown files in the `assistant` folder of the settings; *Open folder…* creates and opens it. `instructions.md` goes with every chat, `skills/<name>/SKILL.md` is read when the model needs it, and `prompts/<name>.md` is a template that `/name` sends. None of them changes what a tool may do.
 
 ## Everyday workflow
 
