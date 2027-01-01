@@ -86,7 +86,7 @@ An entry is one line: its key, the authors, the title, the venue with volume, is
 - <a id="george-et-al-2003"></a>**George et al. 2003**: P. L. George, H. Borouchaki and E. Saltel, *'Ultimate' robustness in meshing an arbitrary polyhedron*, International Journal for Numerical Methods in Engineering 58(7), 1061–1089, 2003. [doi:10.1002/nme.808](https://doi.org/10.1002/nme.808).
 - <a id="geuzaine-and-remacle-2009"></a>**Geuzaine and Remacle 2009**: C. Geuzaine and J.-F. Remacle, *Gmsh: a 3-D finite element mesh generator with built-in pre- and post-processing facilities*, International Journal for Numerical Methods in Engineering 79(11), 1309–1331, 2009. [doi:10.1002/nme.2579](https://doi.org/10.1002/nme.2579).
 - <a id="giannelli-et-al-2012"></a>**Giannelli et al. 2012**: C. Giannelli, B. Jüttler and H. Speleers, *THB-splines: the truncated basis for hierarchical splines*, Computer Aided Geometric Design 29(7), 485–498, 2012. [doi:10.1016/j.cagd.2012.03.025](https://doi.org/10.1016/j.cagd.2012.03.025).
-- <a id="guigue-and-devillers-2003"></a>**Guigue and Devillers 2003**: P. Guigue and O. Devillers, *Fast and robust triangle-triangle overlap test using orientation predicates*, Journal of Graphics Tools 8(1), 25–32, 2003. [doi:10.1080/10867651.2003.10487580](https://doi.org/10.1080/10867651.2003.10487580).
+- <a id="guigue-and-devillers-2003"></a>**Guigue and Devillers 2003**: P. Guigue and O. Devillers, *Fast and robust triangle-triangle overlap test using orientation predicates*, Journal of Graphics Tools 8(1), 25–32, 2003.
 
 ## H
 
