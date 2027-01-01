@@ -41,6 +41,7 @@ from meshioplusplus._colormap import COLORMAP_SIZE, NAMES, colormap_table
 from . import cad
 from . import results_display as rd
 from .session import Document, Session
+from .views import HOME, VIEWS, is_flat
 from .vtk_adapter import mesh_to_vtk
 
 #: The GUI's own colour map: the classic blue, cyan, green, yellow, red
@@ -621,13 +622,22 @@ class Scene:
         self.renderer.ResetCameraClippingRange()
 
     def reset_camera(self) -> None:
-        """Fit everything in view from an isometric direction."""
+        """Fit everything in view from the home direction: the front, right and
+        above with Z up, or from the top for a model flat in the XY plane."""
+        direction, up = VIEWS["top"] if self.is_flat() else HOME
+        self.look_from(direction, up)
+
+    def is_flat(self) -> bool:
+        """Whether everything drawn is a sheet in the XY plane."""
+        bounds = self.renderer.ComputeVisiblePropBounds()
+        return bounds[0] <= bounds[1] and is_flat(bounds)
+
+    def look_from(self, direction, up) -> None:
+        """Fit everything in view, seen from ``direction`` with ``up`` upwards."""
         camera = self.renderer.GetActiveCamera()
-        camera.SetPosition(0.0, 0.0, 1.0)
         camera.SetFocalPoint(0.0, 0.0, 0.0)
-        camera.SetViewUp(0.0, 1.0, 0.0)
-        camera.Azimuth(35.0)
-        camera.Elevation(25.0)
+        camera.SetPosition(*(float(x) for x in direction))
+        camera.SetViewUp(*(float(x) for x in up))
         camera.OrthogonalizeViewUp()
         self.fit_camera()
 
@@ -2757,6 +2767,15 @@ def capture_png(
         raise ValueError("scale must be between 1 and 8")
     saved = (renderer.GetGradientBackground(), renderer.GetBackgroundAlpha())
     alpha_planes = window.GetAlphaBitPlanes()
+    # On-screen controls (the navigation cube) are not part of the picture.
+    controls = [
+        r
+        for r in window.GetRenderers()
+        if getattr(r, "overlay_control", False) and r.GetDraw()
+    ]
+    for control in controls:
+        control.overlay_captured = True
+        control.DrawOff()
     if transparent:
         window.SetAlphaBitPlanes(1)
         renderer.GradientBackgroundOff()
@@ -2778,6 +2797,9 @@ def capture_png(
         renderer.SetGradientBackground(saved[0])
         renderer.SetBackgroundAlpha(saved[1])
         window.SetAlphaBitPlanes(alpha_planes)
+        for control in controls:
+            control.overlay_captured = False
+            control.DrawOn()
         window.Render()
 
 

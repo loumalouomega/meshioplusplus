@@ -1365,7 +1365,8 @@ meshioplusplus-gui part.vtu result.vtu
 - **Split view:** 1, 2 or 4 linked VTK panes, each limited to one document or showing every visible one.
 - **Problem set-up and solver cases:** materials, sections and conditions on regions; a preflight *Check*; and export to Kratos, CalculiX, Abaqus, OpenFOAM, Elmer, SU2 or FEBio.
 - **Selection sets:** queries by box, field range, material, region or feature angle. Sets combine with boolean algebra, highlight in the viewport and promote to regions.
-- **Assistant:** it proposes `session.*` lines to preview, edit and apply. It runs on an offline rules engine or, with the `assistant` extra, on Claude.
+- **Navigation cube:** click a face, edge or corner to look from there, drag it to orbit, or use its arrows to turn and roll. Views are Z-up.
+- **[Assistant](doc/gui.md#the-assistant):** a chat about the open meshes that checks quality, reads field ranges and proposes `session.*` lines to allow or deny. It runs on Claude or any OpenAI-compatible endpoint with the `assistant` extra, or on offline rules, and takes pictures, PDFs and your own MCP servers.
 - **Workflow:** a start page and recent files, portable `.zip` projects, autosave and an unsaved-changes guard, a persisted layout, a command queue, an IPython console and replayable macros.
 
 | | |
