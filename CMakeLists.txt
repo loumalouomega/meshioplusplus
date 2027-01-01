@@ -652,7 +652,8 @@ if(HDF5_FOUND AND NOT EMSCRIPTEN)
   # a theoretical concern. NOTFOUND (find_library's own default when nothing
   # is set yet) is what makes the plain `if(... AND MESHIOPLUSPLUS_HDF5_HL_LIBRARY)`
   # checks below work correctly with no separate not-found variable needed.
-  find_library(MESHIOPLUSPLUS_HDF5_HL_LIBRARY NAMES hdf5_hl HINTS ${_mio_hdf5_hl_hints})
+  # libhdf5_hl: how HDF5 names its static library under MSVC.
+  find_library(MESHIOPLUSPLUS_HDF5_HL_LIBRARY NAMES hdf5_hl libhdf5_hl HINTS ${_mio_hdf5_hl_hints})
 endif()
 if(MESHIOPLUSPLUS_WITH_NETCDF)
   # Also look in ~/.local for a user-built netcdf-c (no-sudo installs).
@@ -2087,6 +2088,18 @@ foreach(_pair "zstd_FOUND:_mio_zstd_config" "lz4_FOUND:_mio_lz4_config"
   endif()
 endforeach()
 
+# The directories of both .pc files: relative to the file, so that the prefix can
+# move, unless the packager gives absolute ones (Nix, whose headers and libraries
+# are in different prefixes).
+set(MIO_PC_LIBDIR "\${pcfiledir}/..")
+set(MIO_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+  set(MIO_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+  set(MIO_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+
 # Libs.private for both .pc files: whatever optional deps this configure linked
 # (a static-link aid -- `pkg-config --static --libs`).
 set(MIO_PC_LIBS_PRIVATE "")
@@ -2468,9 +2481,9 @@ if(MESHIOPLUSPLUS_INSTALL_CPP AND _mio_default_backend_lc)
   endif()
   # The .pc file's prefix is two directories above it: in a wheel that is the
   # package directory, which CMAKE_INSTALL_INCLUDEDIR names once more.
-  set(MIO_CXX_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+  set(MIO_CXX_PC_INCLUDEDIR "${MIO_PC_INCLUDEDIR}")
   if(MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
-    set(MIO_CXX_PC_INCLUDEDIR include)
+    set(MIO_CXX_PC_INCLUDEDIR "\${prefix}/include")
   endif()
   configure_file(cmake/meshioplusplus-cxx.pc.in
                  ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplus-cxx.pc @ONLY)

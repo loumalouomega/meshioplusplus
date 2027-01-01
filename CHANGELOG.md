@@ -199,6 +199,16 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - The architecture and regions diagrams no longer overflow their boxes or state outdated counts.
 - **OpenFOAM patches are regions.** The named surfaces of a mesh from another format (Gmsh's physical surfaces, MED and Exodus groups, Abaqus surfaces) are written as patches instead of one `defaultFaces`, and a patch is read as a `cell` region of its boundary faces, so a conversion out of OpenFOAM keeps its name too. A mesh read from a case therefore has more regions than before.
 - **A hosted MCP server.** `meshioplusplus-mcp --http --hosted` serves people who have no files on its machine: each opens a workspace of their own (`workspace_open`, `workspace_files`, `workspace_close`, `upload`, `fetch_url`, `download`), which is deleted at a set time, and passes it to the tools. A workspace's tools run in a process the kernel keeps to its files (Landlock, Linux 6.2 or later), with limits on time, memory, disk and requests. See [serving strangers](doc/mcp.md#serving-strangers-hosted) and the [design](doc/mcp_hosting_plan.md).
+- `meshioplusplus ascii`, `binary`, `compress` and `decompress` write a file back in the format that read it. A Gmsh `.msh` was written back as a Fluent one, or refused, because the extension alone chose the writer.
+- `convert --float-format` warns when the output format has no such setting, where it raised a `TypeError`.
+- The native command line answers `<verb> --help` and `-h`, and `ascii` and `binary` take Gmsh 2.2 files. [Coming from meshio](doc/cli.md#coming-from-meshio) says what differs from upstream's command line.
+- The Selafin writer reports a failed close as a `WriteError`, and its destructor no longer throws; the EnSight reader refuses a part without its coordinates with a `ReadError`. Both came from the SonarCloud findings on `master`, of which nine are left.
+- The C API compiles again without netCDF.
+- A Nix flake builds the command line with its libraries and the Python package ([Packaging](doc/packaging.md#nix)).
+- `tools/gen_registry_manifests.py` writes what ConanCenter, vcpkg, conda-forge, Homebrew, Scoop, winget and the Octave Packages index want for a release, and the `registry-manifests` workflow attaches it to the release ([Packaging](doc/packaging.md)).
+- Documentation links to the repository's `main` branch, which does not exist, point to `master`.
+- The pkg-config files name the right directories when the package is installed with absolute library and include directories.
+- `build/build-permissive-libs.sh` has a Windows (MSVC) branch and a weekly job builds a Windows wheel with native HDF5, netCDF and codecs from it. Released Windows wheels are unchanged until that job has passed.
 
 ## v23.1.1 (2026-12-27)
 

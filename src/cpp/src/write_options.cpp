@@ -57,9 +57,10 @@ bool wopt_is_text_only(const std::string& rFormat);
 /// Formats with both an ASCII and a binary variant reachable from here.
 bool wopt_has_encoding_variants(const std::string& rFormat) {
     return rFormat == "abaqus_fil" || rFormat == "ansys" || rFormat == "flac3d" ||
-           rFormat == "frd" || rFormat == "gmsh" || rFormat == "openfoam" || rFormat == "pcd" ||
-           rFormat == "ply" || rFormat == "stl" || rFormat == "vtk" || rFormat == "vti" ||
-           rFormat == "vtu" || rFormat == "vtp" || rFormat == "xdmf" || wopt_is_text_only(rFormat);
+           rFormat == "frd" || rFormat == "gmsh" || rFormat == "gmsh22" || rFormat == "openfoam" ||
+           rFormat == "pcd" || rFormat == "ply" || rFormat == "stl" || rFormat == "vtk" ||
+           rFormat == "vti" || rFormat == "vtu" || rFormat == "vtp" || rFormat == "xdmf" ||
+           wopt_is_text_only(rFormat);
 }
 
 /// Text-only formats that still accept an explicit ASCII request.
@@ -183,6 +184,8 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
         write_frd(rPath, rMesh, wopts);
     } else if (fmt == "gmsh") {
         write_gmsh41(rPath, rMesh, binary);
+    } else if (fmt == "gmsh22") {
+        write_gmsh22(rPath, rMesh, binary);
     } else if (fmt == "openfoam") {
         // Label/scalar width is Python/C++-only (OpenFoamWriteOptions), not
         // reachable from the generic ASCII/binary switch every other format

@@ -129,7 +129,7 @@ Unpack this folder anywhere and name it in \`MESHIOPLUSPLUS_PLUGIN_PATH\`:
 
     MESHIOPLUSPLUS_PLUGIN_PATH=/path/to/this/folder meshioplusplus --version
 
-The \`providers:\` line then says \`Netgen yes, MMG yes\`; \`tetrahedralize\` has the \`netgen\` backend, and \`adapt\`, \`discretize-levelset\` and \`mesh-domain\` work, and \`view\` opens a window with Polyscope. The same folder serves the C API library and Python. See https://github.com/loumalouomega/meshioplusplus/blob/main/doc/cli.md#provider-plugins.
+The \`providers:\` line then says \`Netgen yes, MMG yes\`; \`tetrahedralize\` has the \`netgen\` backend, and \`adapt\`, \`discretize-levelset\` and \`mesh-domain\` work, and \`view\` opens a window with Polyscope. The same folder serves the C API library and Python. See https://github.com/loumalouomega/meshioplusplus/blob/master/doc/cli.md#provider-plugins.
 
 The Polyscope plugin needs the X11 library on Linux. Delete \`meshioplusplus_plugin_polyscope.so\` on a machine without it, or every command warns that it cannot be loaded.
 

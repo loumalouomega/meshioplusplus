@@ -56,7 +56,7 @@ HDF5/netCDF/zlib are detected at configure time exactly as for the Python build;
 
 ## Package managers (Conan, vcpkg & Spack)
 
-The C API also ships as a **Conan** recipe (root [`conanfile.py`](https://github.com/loumalouomega/meshioplusplus/blob/main/conanfile.py)) and a **vcpkg** overlay port ([`packages/vcpkg/meshioplusplus/`](https://github.com/loumalouomega/meshioplusplus/tree/main/packages/vcpkg/meshioplusplus)). Both are self-hosted in the repo and drive the same `-DMESHIOPLUSPLUS_BUILD_C_API=ON -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF` install path, so consumers get the identical `meshioplusplus::meshioplusplus` target:
+The C API also ships as a **Conan** recipe (root [`conanfile.py`](https://github.com/loumalouomega/meshioplusplus/blob/master/conanfile.py)) and a **vcpkg** overlay port ([`packages/vcpkg/meshioplusplus/`](https://github.com/loumalouomega/meshioplusplus/tree/master/packages/vcpkg/meshioplusplus)). Both are self-hosted in the repo and drive the same `-DMESHIOPLUSPLUS_BUILD_C_API=ON -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF` install path, so consumers get the identical `meshioplusplus::meshioplusplus` target:
 
 ```sh
 # Conan (options: with_hdf5 / with_netcdf / with_zlib / with_eigen / fortran)
@@ -94,7 +94,7 @@ Variants mirror the Conan options / vcpkg features above (`+hdf5`/`+netcdf`/`+zl
 
 ## Example
 
-The complete, CI-tested example lives at [`doc/examples/c_api_example.c`](https://github.com/loumalouomega/meshioplusplus/blob/main/doc/examples/c_api_example.c):
+The complete, CI-tested example lives at [`doc/examples/c_api_example.c`](https://github.com/loumalouomega/meshioplusplus/blob/master/doc/examples/c_api_example.c):
 
 ```c
 #include <meshioplusplus/meshioplusplus.h>
@@ -150,7 +150,7 @@ mio_convert("in.msh", NULL, "out.vtk", NULL);
 
 > **Two Python-only formats are absent here.** `cae` and `usd` (v10.35.0, the physics-ML data path — see [formats](formats.md)) are registered in the Python layer only, not in the shared `registry.cpp` dispatch tables, so this ABI does not see them.
 
-Every function is documented in the installed header, [`bindings/c/include/meshioplusplus/meshioplusplus.h`](https://github.com/loumalouomega/meshioplusplus/blob/main/bindings/c/include/meshioplusplus/meshioplusplus.h).
+Every function is documented in the installed header, [`bindings/c/include/meshioplusplus/meshioplusplus.h`](https://github.com/loumalouomega/meshioplusplus/blob/master/bindings/c/include/meshioplusplus/meshioplusplus.h).
 
 The interface/contact API adds `mio_region_adjacency`, `mio_find_interface`, `mio_contact_pairs`, and `mio_split_interface`. Opaque result handles own their output; result-array accessors borrow until the matching `*_result_free`, while `mio_find_interface_result_take_mesh` transfers its mesh to the caller. All ABI ids are 0-based, including global cells and local facets; see [interfaces and contact](/region_adjacency).
 

@@ -83,7 +83,7 @@ The double gyre at rest, `curl(sin πx · sin πy)` on `[0, 2] × [0, 1]`, has t
 
 ![Critical points and separatrices of a double gyre](/images/math_topology.png)
 
-The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

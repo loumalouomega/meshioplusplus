@@ -2,7 +2,7 @@
 
 A provider plugin is a shared library that gives meshio++ a backend it was not built with: a tetrahedral mesher, a quad remesher, a remesher, a graph partitioner, a surface boolean, a coordinate transformation or the OpenVDB format. The native CLI, the C API library and Python load it at run time, on Linux, macOS and Windows.
 
-The contract is one C99 header, [`meshioplusplus/plugin_api.h`](https://github.com/loumalouomega/meshioplusplus/blob/main/src/cpp/include/meshioplusplus/plugin_api.h), which the C API and the C++ API install. Only C types cross the boundary, so a plugin can be written in C, C++, Rust, Fortran or anything else that makes a shared library, with any compiler and C++ runtime; it does not link meshio++, and one built for this contract keeps working with later releases.
+The contract is one C99 header, [`meshioplusplus/plugin_api.h`](https://github.com/loumalouomega/meshioplusplus/blob/master/src/cpp/include/meshioplusplus/plugin_api.h), which the C API and the C++ API install. Only C types cross the boundary, so a plugin can be written in C, C++, Rust, Fortran or anything else that makes a shared library, with any compiler and C++ runtime; it does not link meshio++, and one built for this contract keeps working with later releases.
 
 This page is for authors of plugins. [Using plugins](./cli.md#provider-plugins) is in the CLI's page, a new *format* written in Python is [another mechanism](./extending.md), and the reasons behind the design are in [its plan](./c_abi_plugins_plan.md).
 

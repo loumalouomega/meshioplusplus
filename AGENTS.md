@@ -48,6 +48,7 @@ Run from the repository root unless specified otherwise.
 | Rust | With the C API installed into `<prefix>`: `MESHIOPLUSPLUS_DIR=<prefix> LD_LIBRARY_PATH=<prefix>/lib cargo test --manifest-path bindings/rust/Cargo.toml` (and `--features ndarray`); see [doc/rust.md](doc/rust.md) |
 | WASM | `build/configure-wasm.sh --build`; requires Emscripten; see [doc/wasm.md](doc/wasm.md) |
 | C++20 module | `python tools/gen_cpp_module.py` after adding, removing or renaming a public C++ name or header (writes `meshioplusplus_all.hpp` and `src/cpp/modules/meshioplusplus.cppm`; then amalgamate); `--check` in CI; see [C++ API](doc/cpp_api.md#import-meshioplusplus) |
+| Package managers | `python tools/gen_registry_manifests.py --out <dir> --assets <release files>` writes the registries' files from `conanfile.py`, `packages/` and `pyproject.toml`; `nix flake check` builds the flake; see [packaging](doc/packaging.md) |
 | Single header | `tools/amalgamate.sh` to regenerate; `--check` to check freshness; `--smoke` to regenerate and compile |
 | C++ includes | `tools/include-cleanup.sh --check` with HDF5/netCDF installed; unused includes fail, missing-include suggestions are advisory |
 | C++ clang-tidy | `tools/tidy-diff.sh --base origin/master`: every check of `.clang-tidy` on the changed lines (CI's `tidy-diff` job); fix or `// NOLINT(<check>): <reason>`; baselines for the existing debt live in `tools/tidy/` (`tools/tidy_baseline.py`); see [static analysis](doc/static_analysis.md#clang-tidy) |

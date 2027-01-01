@@ -2,8 +2,8 @@
 # (<prefix>/<libdir>/pkgconfig), so `cmake --install --prefix <anywhere>`
 # needs no re-configure.
 prefix=${pcfiledir}/../..
-libdir=${pcfiledir}/..
-includedir=${prefix}/@CMAKE_INSTALL_INCLUDEDIR@
+libdir=@MIO_PC_LIBDIR@
+includedir=@MIO_PC_INCLUDEDIR@
 
 Name: meshioplusplus
 Description: meshio++ mesh I/O library (C API)

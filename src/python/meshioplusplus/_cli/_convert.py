@@ -1,9 +1,12 @@
+import inspect
 import pathlib
 
 import numpy as np
 
 from .._colormap import NAMES as CMAP_NAMES
-from .._helpers import _filetypes_from_path, read, write
+from .._common import warn
+from .._exceptions import ReadError
+from .._helpers import _filetypes_from_path, _get_writer, read, write
 from ._common import add_io_args
 from ._json import emit_json
 
@@ -513,6 +516,25 @@ def _convert_sequence(args, arrays, write_kwargs):
     return 0
 
 
+def _float_kwargs(args):
+    """``--float-format`` as a writer's keyword, or a note where it has none."""
+    if args.float_format is None:
+        return {}
+    try:
+        fmt = args.output_format or _filetypes_from_path(pathlib.Path(args.outfile))[0]
+    except ReadError:
+        return {}  # the write reports the extension
+    writer = _get_writer(fmt)
+    if writer is not None:
+        names = inspect.signature(writer).parameters
+        if "float_fmt" not in names and not any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in names.values()
+        ):
+            warn(f"--float-format does not apply to '{fmt}' and is ignored.")
+            return {}
+    return {"float_fmt": args.float_format}
+
+
 def convert(args):
     if args.points_only and args.arrays is not None:
         raise ValueError("--points-only and --arrays are mutually exclusive")
@@ -545,6 +567,7 @@ def convert(args):
 
     if args.share_faces:
         _check_share_faces(args)
+    float_kwargs = _float_kwargs(args)
 
     # read mesh data
     if getattr(args, "cloud", None) is not None:
@@ -618,9 +641,7 @@ def convert(args):
             mesh.cell_data_to_sets(key)
 
     # write it out
-    kwargs = {"file_format": args.output_format}
-    if args.float_format is not None:
-        kwargs["float_fmt"] = args.float_format
+    kwargs = {"file_format": args.output_format, **float_kwargs}
     kwargs.update(_encoding_kwargs(args, args.outfile))
     if args.share_faces:
         kwargs["share_faces"] = True

@@ -506,7 +506,7 @@ MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64
     if (sum_a > 0)
         for (int c = 0; c < 3; ++c)
             pOut[c] = static_cast<std::uint8_t>((sum_c[c] + sum_a / 2) / sum_a);
-    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);
+    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);  // NOSONAR(cpp:S3518): F >= 1
     rId = pIds[(F / 2) * InW + F / 2];
 }
 

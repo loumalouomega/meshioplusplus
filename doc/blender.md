@@ -13,7 +13,7 @@ It is a **Blender 4.2+ extension**: the meshio++ wheel travels inside the zip, s
 
 Download the zip for your platform from the [latest release](https://github.com/loumalouomega/meshioplusplus/releases) — `meshioplusplus-<version>-linux-x64.zip`, `-windows-x64`, `-macos-x64` or `-macos-arm64` — then either drag it into a Blender window, or use `Edit > Preferences > Add-ons > Install from Disk`, or run `blender --command extension install-file <zip>`.
 
-To build one yourself, see [`src/blender/README.md`](https://github.com/loumalouomega/meshioplusplus/blob/main/src/blender/README.md).
+To build one yourself, see [`src/blender/README.md`](https://github.com/loumalouomega/meshioplusplus/blob/master/src/blender/README.md).
 
 ## Using the bridge from a script
 

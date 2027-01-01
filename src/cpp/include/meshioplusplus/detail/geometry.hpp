@@ -56,7 +56,7 @@ using Vec3 = std::array<double, 3>;
 
 /** @brief Component-wise difference `a - b`. */
 inline Vec3 vec3_sub(const Vec3& a, const Vec3& b) {
-    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};  // NOSONAR(cpp:S836): the caller's values
 }
 
 /** @brief Component-wise sum `a + b`. */

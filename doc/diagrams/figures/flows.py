@@ -1092,7 +1092,7 @@ def roadmap_map():
         (
             "§7 SonarCloud",
             [
-                ("7.1 confirm fixes", "S"),
+                ("7.1 last findings", "S"),
                 ("7.4 required gates", "S"),
             ],
             [(0, 1)],

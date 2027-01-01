@@ -34,8 +34,6 @@
  * `netCDF4` fallback handles this format. See doc/formats/exodus.md.
  */
 
-#ifdef MESHIOPLUSPLUS_HAS_NETCDF
-
 // System includes
 #include <array>
 #include <cstdint>
@@ -51,22 +49,6 @@
 
 namespace meshioplusplus {
 
-/**
- * @brief Exodus provenance strings, which the conversion layer cannot carry.
- *
- * `qa_records` (who wrote the file, with what version, when) and `info_records`
- * (free-form notes) are text, and `NDArray` has no string dtype -- so unlike
- * every other thing a reader produces, these cannot ride on the `Mesh`. They
- * travel in this side-channel struct instead, the same shape `MedInfo` and
- * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
- * Python `Mesh` as `info`, and the flat bindings keep it in their format-info
- * handle (`mio_read_with_info`); a plain read drops it.
- *
- * This is why reading no longer throws on these variables. Every file SEACAS,
- * Cubit or Sierra writes carries `qa_records`, so treating them as an
- * unsupported construct made the format unreadable wherever there is no Python
- * fallback to defer to -- which is to say, all of WASM.
- */
 /**
  * @brief One Exodus assembly (`assembly_entity<id>`): a named group of element
  *        blocks, node sets, side sets or other assemblies.
@@ -84,6 +66,22 @@ struct ExodusAssembly {
     std::vector<std::string> mMembers;
 };
 
+/**
+ * @brief Exodus provenance strings, which the conversion layer cannot carry.
+ *
+ * `qa_records` (who wrote the file, with what version, when) and `info_records`
+ * (free-form notes) are text, and `NDArray` has no string dtype -- so unlike
+ * every other thing a reader produces, these cannot ride on the `Mesh`. They
+ * travel in this side-channel struct instead, the same shape `MedInfo` and
+ * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
+ * Python `Mesh` as `info`, and the flat bindings keep it in their format-info
+ * handle (`mio_read_with_info`); a plain read drops it.
+ *
+ * This is why reading no longer throws on these variables. Every file SEACAS,
+ * Cubit or Sierra writes carries `qa_records`, so treating them as an
+ * unsupported construct made the format unreadable wherever there is no Python
+ * fallback to defer to -- which is to say, all of WASM.
+ */
 struct ExodusInfo {
     /**
      * @brief `info_records`: one free-form line each (80 characters in a file).
@@ -106,6 +104,9 @@ struct ExodusInfo {
      */
     std::vector<ExodusAssembly> mAssemblies;
 };
+
+// The side channel above is plain data, which the C API's handle holds in every build.
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
 
 /**
  * @brief `cell_data` name prefix that marks an Exodus per-element attribute.
@@ -273,6 +274,6 @@ MESHIOPLUSPLUS_API MeshMetadata read_exodus_metadata(const std::string& rPath,
  */
 MESHIOPLUSPLUS_API int exo_face_index(const std::string& rCellType, int ExodusSide);
 
-}  // namespace meshioplusplus
-
 #endif  // MESHIOPLUSPLUS_HAS_NETCDF
+
+}  // namespace meshioplusplus

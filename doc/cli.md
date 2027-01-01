@@ -12,6 +12,17 @@ The same verbs are also available as a **standalone native C++ binary** that nee
 
 ---
 
+## Coming from meshio {#coming-from-meshio}
+
+Every call of upstream meshio 5.3.5's command line runs unchanged with `meshioplusplus` in place of `meshio`, in both CLIs: the verbs `convert` (`c`), `info` (`i`), `ascii` (`a`), `binary` (`b`), `compress` and `decompress` with their options and short options, `--version` and `--help`. Checked in January 2027 by running 108 calls through upstream, the Python CLI and the native one and comparing exit status and the mesh written. What differs:
+
+- `ascii`, `binary` and `compress` keep a Gmsh `.msh` file a Gmsh file. Upstream takes the first format of the extension and rewrites it as Ansys Fluent, without its data.
+- `--float-format` on a writer that takes none is a note, where upstream ends with a `TypeError`.
+- Upstream's `compress` and `decompress` fail on some CGNS and H5M files that these verbs rewrite.
+- The sizes and some encodings of the files differ: XDMF and VTU headers, for instance.
+
+meshio has no `increase-order` or `decrease-order` verb; here they are `meshioplusplus convert-cells`.
+
 ## meshioplusplus convert
 
 Convert a mesh file from one format to another.

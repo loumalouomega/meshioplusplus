@@ -337,7 +337,7 @@ int pred_fmul(const double* pE, int nE, const double* pF, int nF, double* pH, do
     }
     if (p_cur != pH)
         for (int c = 0; c < nacc; ++c)
-            pH[c] = p_cur[c];
+            pH[c] = p_cur[c];  // NOSONAR(cpp:S836): pred_fsum wrote the first nacc
     return nacc;
 }
 

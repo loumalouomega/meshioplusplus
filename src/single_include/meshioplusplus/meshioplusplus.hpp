@@ -11095,7 +11095,7 @@ using Vec3 = std::array<double, 3>;
 
 /** @brief Component-wise difference `a - b`. */
 inline Vec3 vec3_sub(const Vec3& a, const Vec3& b) {
-    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};  // NOSONAR(cpp:S836): the caller's values
 }
 
 /** @brief Component-wise sum `a + b`. */
@@ -18986,8 +18986,6 @@ private:
  * `netCDF4` fallback handles this format. See doc/formats/exodus.md.
  */
 
-#ifdef MESHIOPLUSPLUS_HAS_NETCDF
-
 // System includes
 #include <array>
 #include <cstdint>
@@ -18999,22 +18997,6 @@ private:
 
 namespace meshioplusplus {
 
-/**
- * @brief Exodus provenance strings, which the conversion layer cannot carry.
- *
- * `qa_records` (who wrote the file, with what version, when) and `info_records`
- * (free-form notes) are text, and `NDArray` has no string dtype -- so unlike
- * every other thing a reader produces, these cannot ride on the `Mesh`. They
- * travel in this side-channel struct instead, the same shape `MedInfo` and
- * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
- * Python `Mesh` as `info`, and the flat bindings keep it in their format-info
- * handle (`mio_read_with_info`); a plain read drops it.
- *
- * This is why reading no longer throws on these variables. Every file SEACAS,
- * Cubit or Sierra writes carries `qa_records`, so treating them as an
- * unsupported construct made the format unreadable wherever there is no Python
- * fallback to defer to -- which is to say, all of WASM.
- */
 /**
  * @brief One Exodus assembly (`assembly_entity<id>`): a named group of element
  *        blocks, node sets, side sets or other assemblies.
@@ -19032,6 +19014,22 @@ struct ExodusAssembly {
     std::vector<std::string> mMembers;
 };
 
+/**
+ * @brief Exodus provenance strings, which the conversion layer cannot carry.
+ *
+ * `qa_records` (who wrote the file, with what version, when) and `info_records`
+ * (free-form notes) are text, and `NDArray` has no string dtype -- so unlike
+ * every other thing a reader produces, these cannot ride on the `Mesh`. They
+ * travel in this side-channel struct instead, the same shape `MedInfo` and
+ * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
+ * Python `Mesh` as `info`, and the flat bindings keep it in their format-info
+ * handle (`mio_read_with_info`); a plain read drops it.
+ *
+ * This is why reading no longer throws on these variables. Every file SEACAS,
+ * Cubit or Sierra writes carries `qa_records`, so treating them as an
+ * unsupported construct made the format unreadable wherever there is no Python
+ * fallback to defer to -- which is to say, all of WASM.
+ */
 struct ExodusInfo {
     /**
      * @brief `info_records`: one free-form line each (80 characters in a file).
@@ -19054,6 +19052,9 @@ struct ExodusInfo {
      */
     std::vector<ExodusAssembly> mAssemblies;
 };
+
+// The side channel above is plain data, which the C API's handle holds in every build.
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
 
 /**
  * @brief `cell_data` name prefix that marks an Exodus per-element attribute.
@@ -19221,9 +19222,9 @@ MESHIOPLUSPLUS_API MeshMetadata read_exodus_metadata(const std::string& rPath,
  */
 MESHIOPLUSPLUS_API int exo_face_index(const std::string& rCellType, int ExodusSide);
 
-}  // namespace meshioplusplus
-
 #endif  // MESHIOPLUSPLUS_HAS_NETCDF
+
+}  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/exodus.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/febio.hpp =====
 /**
@@ -54783,6 +54784,7 @@ public:
         mEntries.emplace_back(Key, Val);
     }
 
+    /// Sort, as the first lookup does. Call it before threads share a map.
     void Finalize() const {
         if (mSorted)
             return;
@@ -54820,8 +54822,8 @@ public:
     bool Contains(std::int64_t Key) const { return Find(Key) != nullptr; }
 
 private:
-    mutable std::vector<Entry> mEntries;
-    mutable bool mSorted = true;
+    mutable std::vector<Entry> mEntries;  // NOSONAR(cpp:S8379): no thread shares an unsorted map
+    mutable bool mSorted = true;          // NOSONAR(cpp:S8379): no thread shares an unsorted map
     bool mContiguous = true;
     std::int64_t mBaseId = 0;
 };
@@ -126891,13 +126893,8 @@ std::vector<std::array<std::int64_t, 4>> Dt3d::CanonicalTets() const {
             static_cast<std::size_t>(std::min_element(t.begin(), t.end()) - t.begin());
         if (least != 0) {
             // Two swaps keep the orientation.
-            std::size_t other[2] = {0, 0};
-            std::size_t n = 0;
-            for (std::size_t k = 1; k < 4; ++k)
-                if (k != least)
-                    other[n++] = k;
             std::swap(t[0], t[least]);
-            std::swap(t[other[0]], t[other[1]]);
+            std::swap(t[least == 1 ? 2 : 1], t[least == 3 ? 2 : 3]);
         }
         while (t[1] > t[2] || t[1] > t[3]) {
             const std::int64_t first = t[1];
@@ -130167,15 +130164,16 @@ public:
             const int corners = cell_corner_count(ct);
             if (faces.empty() || corners <= 0)
                 return false;
-            Block b{mNumCells,
-                    cb.NumCells(),
-                    mNumSlots,
-                    cb.NodesPerCell(),
-                    static_cast<std::size_t>(bases[k]),
-                    corners,
-                    &faces,
-                    std::make_unique<Int64View>(cb.Conn()),
-                    {}};
+            Block b{
+                mNumCells,
+                cb.NumCells(),
+                mNumSlots,
+                cb.NodesPerCell(),
+                static_cast<std::size_t>(bases[k]),
+                corners,
+                &faces,
+                std::make_unique<Int64View>(cb.Conn()),  // NOSONAR(cpp:S3584): the block owns it
+                {}};
             b.mReference.mNodes.resize(static_cast<std::size_t>(corners));
             for (int c = 0; c < corners; ++c)
                 b.mReference.mNodes[static_cast<std::size_t>(c)] = c;
@@ -139964,7 +139962,7 @@ public:
                     at.push_back(rPoints[i]);
                 }
             }
-            if (!at.empty()) {
+            if (mpGrown != nullptr && !at.empty()) {
                 const auto below = query_closest_points(mpGrown->mQuery, at);
                 for (std::size_t i = 0; i < at.size(); ++i)
                     if (below[i].mFound && below[i].mDistance >= mDepth)
@@ -155731,7 +155729,7 @@ int pred_fmul(const double* pE, int nE, const double* pF, int nF, double* pH, do
     }
     if (p_cur != pH)
         for (int c = 0; c < nacc; ++c)
-            pH[c] = p_cur[c];
+            pH[c] = p_cur[c];  // NOSONAR(cpp:S836): pred_fsum wrote the first nacc
     return nacc;
 }
 
@@ -161258,7 +161256,7 @@ MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64
     if (sum_a > 0)
         for (int c = 0; c < 3; ++c)
             pOut[c] = static_cast<std::uint8_t>((sum_c[c] + sum_a / 2) / sum_a);
-    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);
+    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);  // NOSONAR(cpp:S3518): F >= 1
     rId = pIds[(F / 2) * InW + F / 2];
 }
 
@@ -202035,7 +202033,8 @@ struct BlockWriter::Impl {
         if (n > mSlots[mSlot].mNumRows - mRow)
             bw_fail(std::to_string(n) + " rows of " + name + " after " + std::to_string(mRow) +
                     " are more than the " + std::to_string(mSlots[mSlot].mNumRows) + " declared");
-        const std::size_t row_bytes = rRows.Nbytes() / n;
+        // Rows of no components take no bytes.
+        const std::size_t row_bytes = std::max<std::size_t>(1, rRows.Nbytes() / n);
         const std::size_t window = std::max<std::size_t>(1, detail::kBlockWindowBytes / row_bytes);
         Step([&] {
             for (std::size_t r = 0; r < n; r += window) {
@@ -212921,6 +212920,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
         if (ensight_is_fortran_geometry(data)) {
             rEncoding = EnsightEncoding::Fortran;
             const auto unframed = ensight_unframe_fortran(data, "geometry file");
+            if (!unframed)
+                throw ReadError("EnSight: geometry file is not Fortran-framed");
             EnsightBinaryCursor cur(unframed->mBytes, 80, unframed->mSwap);
             return ensight_parse_geo(cur, pLayout);
         }
@@ -229682,8 +229683,9 @@ std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
 
 struct GltfrBuffers {
     std::vector<std::string> mData;
-    std::vector<char> mFallback;                            // a meshopt fallback: no bytes
-    mutable std::map<std::uint64_t, std::string> mDecoded;  // meshopt views, decoded once
+    std::vector<char> mFallback;  // a meshopt fallback: no bytes
+    // meshopt views, decoded once, by the one thread that reads a file
+    mutable std::map<std::uint64_t, std::string> mDecoded;  // NOSONAR(cpp:S8379): see above
 };
 
 // The meshopt member of an `extensions` object: the ratified KHR extension, whose
@@ -276272,13 +276274,10 @@ std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
             int depth = 0;
             pos = lb;
             while (pos < rBuf.size()) {
-                if (rBuf[pos] == '{')
-                    ++depth;
-                else if (rBuf[pos] == '}' && --depth == 0) {
-                    ++pos;
+                const char c = rBuf[pos++];
+                depth += c == '{' ? 1 : c == '}' ? -1 : 0;
+                if (depth == 0)
                     break;
-                }
-                ++pos;
             }
         }
     }
@@ -276341,7 +276340,7 @@ CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     for (int attempt = 0; attempt < 64; ++attempt) {
         const std::uint64_t id = ++s_seq;
         const fs::path candidate =
-            fs::temp_directory_path() /
+            fs::temp_directory_path() /  // NOSONAR(cpp:S5443): only ever a new directory, above
             ("meshioplusplus_foam_collated_" + std::to_string(id) + "_" + std::to_string(rd()));
         if (fs::create_directory(candidate, ec) && !ec) {
             mRoot = candidate;
@@ -291096,6 +291095,7 @@ void RadiossThSeriesWriter::Finalize() {
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -291482,8 +291482,12 @@ SelafinSeriesWriter::SelafinSeriesWriter(const std::string& rPath)
 }
 
 SelafinSeriesWriter::~SelafinSeriesWriter() {
-    if (mImpl && !mImpl->mClosed)
+    try {
         Close();
+    } catch (const std::exception& e) {
+        // A destructor must not throw; an explicit Close() is how a caller learns of it.
+        log::error("{}", e.what());
+    }
 }
 
 SelafinSeriesWriter::SelafinSeriesWriter(SelafinSeriesWriter&&) noexcept = default;
@@ -291509,11 +291513,12 @@ void SelafinSeriesWriter::Write(double Time, const Mesh& rMesh) {
 void SelafinSeriesWriter::Close() {
     if (!mImpl || mImpl->mClosed)
         return;
-    if (mImpl->mStream.is_open()) {
-        mImpl->mStream.flush();
-        mImpl->mStream.close();
-    }
     mImpl->mClosed = true;
+    if (mImpl->mStream.is_open()) {
+        mImpl->mStream.close();
+        if (!mImpl->mStream)
+            throw WriteError("meshio++: selafin: failed writing " + mImpl->mPath);
+    }
 }
 
 std::size_t SelafinSeriesWriter::NumSteps() const {
@@ -309763,7 +309768,8 @@ public:
             return [&end, k] { return end += k; };
         });
         PutPerCell([&](std::size_t Block) {
-            const std::int64_t type = *detail::vtk_type_for_write(mrShell.Cells(Block).Type());
+            const std::int64_t type =
+                detail::vtk_type_for_write(mrShell.Cells(Block).Type()).value();
             return [type] { return type; };
         });
     }
@@ -323982,7 +323988,7 @@ AdvReject AdvRemesher::LinkCondition(std::int64_t A, std::int64_t B, AdvScratch&
     rS.mLinkV.clear();
     rS.mLinkE.clear();
     for (const std::int64_t t : shared) {
-        std::int64_t o[2];
+        std::int64_t o[2] = {A, B};
         int k = 0;
         for (const std::int64_t c : mStore.mTets[static_cast<std::size_t>(t)])
             if (c != A && c != B)
@@ -359952,7 +359958,7 @@ std::vector<std::pair<std::int64_t, double>> iso_dual_weights(const IsoDualInput
         for (std::size_t i = 0; i < n; ++i)
             add(v[i], best[1] / static_cast<double>(n));
         add(v[edge], best[2]);
-        add(v[(edge + 1) % n], best[3]);
+        add(v[(edge + 1) % n], best[3]);  // NOSONAR(cpp:S3518): the face found has an edge
     }
     return out;
 }
@@ -423989,13 +423995,6 @@ double tp_signed_volume(const double* pXyz, const std::int64_t* pN) {
 /// Find-with-path-halving over a small local forest.
 /// Build every dual cell (and destined boundary polygon) around vertex @p v.
 void tp_build_vertex(const TpContext& rCtx, std::int64_t v, TpScratch& rS, TpArena& rOut) {
-    struct Finish {
-        TpArena& mOut;
-        ~Finish() {
-            mOut.mVertCellEnd.push_back(static_cast<std::int64_t>(mOut.mCellBlock.size()));
-            mOut.mVertPolyEnd.push_back(static_cast<std::int64_t>(mOut.mPolyTag.size()));
-        }
-    } finish{rOut};
     const auto uv = static_cast<std::size_t>(v);
     const std::int64_t* tets = rCtx.mVertTets.data() + rCtx.mVertTetStart[uv];
     const std::size_t ntets =
@@ -424703,8 +424702,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
         arena.mTets.reserve(chunk_tets);
         arena.mFaceNodeEnd.reserve(chunk_tets);
         arena.mNodes.reserve(4 * chunk_tets);
-        for (std::size_t p = lo; p < hi; ++p)
+        for (std::size_t p = lo; p < hi; ++p) {
             tp_build_vertex(ctx, static_cast<std::int64_t>(p), scratch, arena);
+            arena.mVertCellEnd.push_back(static_cast<std::int64_t>(arena.mCellBlock.size()));
+            arena.mVertPolyEnd.push_back(static_cast<std::int64_t>(arena.mPolyTag.size()));
+        }
     });
     // Cell and polygon index ranges of vertex @p p inside its chunk's arena.
     auto vertex_range = [&](const std::vector<std::int64_t>& rEnd, std::size_t p) {
@@ -427738,7 +427740,7 @@ void tile_cell_columns(const Mesh& rMesh, const GltfSurface& rSurface, const Til
                 continue;
             const NDArray& arr = rMesh.CellData(name, b);
             const std::size_t nc = rMesh.Cells(b).NumCells();
-            const std::size_t ncomp = arr.Size() / nc;
+            const std::size_t ncomp = nc > 0 ? arr.Size() / nc : 0;
             consistent = ncomp > 0 && arr.Size() == nc * ncomp &&
                          (col.mNumComp == 0 || col.mNumComp == ncomp);
             col.mNumComp = ncomp;
@@ -435739,9 +435741,10 @@ bool wopt_is_text_only(const std::string& rFormat);
 /// Formats with both an ASCII and a binary variant reachable from here.
 bool wopt_has_encoding_variants(const std::string& rFormat) {
     return rFormat == "abaqus_fil" || rFormat == "ansys" || rFormat == "flac3d" ||
-           rFormat == "frd" || rFormat == "gmsh" || rFormat == "openfoam" || rFormat == "pcd" ||
-           rFormat == "ply" || rFormat == "stl" || rFormat == "vtk" || rFormat == "vti" ||
-           rFormat == "vtu" || rFormat == "vtp" || rFormat == "xdmf" || wopt_is_text_only(rFormat);
+           rFormat == "frd" || rFormat == "gmsh" || rFormat == "gmsh22" || rFormat == "openfoam" ||
+           rFormat == "pcd" || rFormat == "ply" || rFormat == "stl" || rFormat == "vtk" ||
+           rFormat == "vti" || rFormat == "vtu" || rFormat == "vtp" || rFormat == "xdmf" ||
+           wopt_is_text_only(rFormat);
 }
 
 /// Text-only formats that still accept an explicit ASCII request.
@@ -435865,6 +435868,8 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
         write_frd(rPath, rMesh, wopts);
     } else if (fmt == "gmsh") {
         write_gmsh41(rPath, rMesh, binary);
+    } else if (fmt == "gmsh22") {
+        write_gmsh22(rPath, rMesh, binary);
     } else if (fmt == "openfoam") {
         // Label/scalar width is Python/C++-only (OpenFoamWriteOptions), not
         // reachable from the generic ASCII/binary switch every other format

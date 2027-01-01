@@ -770,8 +770,18 @@ void print_usage(std::ostream& os) {
 
 int cli_run_verb(const std::string& cmd, const std::vector<std::string>& rest) {
     for (const CliVerb& r_verb : kCliVerbs)
-        if (cmd == r_verb.mName || (r_verb.mAlias && cmd == r_verb.mAlias))
+        if (cmd == r_verb.mName || (r_verb.mAlias && cmd == r_verb.mAlias)) {
+            if (std::any_of(rest.begin(), rest.end(), [](const std::string& rArg) {
+                    return rArg == "-h" || rArg == "--help";
+                })) {
+                if (r_verb.mRun == &cmd_data)
+                    return cmd_data({"--help"});
+                std::cout << "usage: meshioplusplus " << r_verb.mName << " ...\n\n"
+                          << r_verb.mUsage;
+                return 0;
+            }
             return r_verb.mRun(rest);
+        }
     return kUnknownVerb;
 }
 

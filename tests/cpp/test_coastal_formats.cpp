@@ -18,6 +18,7 @@
 // ADCIRC fort.14 and TELEMAC Selafin (roadmap 2.4.3.3, 2.4.3.4): written and read back.
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -64,4 +65,19 @@ TEST(Selafin, AWrittenFileReadsBack) {
     EXPECT_EQ(meshioplusplus::read_selafin_metadata(p, {}).mTimeValues.size(), 1u);
     EXPECT_THROW(meshioplusplus::write_selafin(p, mt::tet_mesh()), meshioplusplus::WriteError);
     std::remove(p.c_str());
+}
+
+// A disk that fills up is reported by Close, and only logged by the destructor.
+TEST(Selafin, AFailedCloseIsReportedAndTheDestructorDoesNotThrow) {
+    if (!std::filesystem::exists("/dev/full"))
+        GTEST_SKIP() << "no /dev/full here";
+    const auto mesh = mt::tri_mesh();
+    {
+        meshioplusplus::SelafinSeriesWriter writer("/dev/full");
+        writer.Write(0.0, mesh);
+        EXPECT_THROW(writer.Close(), meshioplusplus::WriteError);
+        EXPECT_NO_THROW(writer.Close());
+    }
+    meshioplusplus::SelafinSeriesWriter writer("/dev/full");
+    writer.Write(0.0, mesh);
 }

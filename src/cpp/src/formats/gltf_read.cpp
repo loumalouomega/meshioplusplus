@@ -257,8 +257,9 @@ std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
 
 struct GltfrBuffers {
     std::vector<std::string> mData;
-    std::vector<char> mFallback;                            // a meshopt fallback: no bytes
-    mutable std::map<std::uint64_t, std::string> mDecoded;  // meshopt views, decoded once
+    std::vector<char> mFallback;  // a meshopt fallback: no bytes
+    // meshopt views, decoded once, by the one thread that reads a file
+    mutable std::map<std::uint64_t, std::string> mDecoded;  // NOSONAR(cpp:S8379): see above
 };
 
 // The meshopt member of an `extensions` object: the ratified KHR extension, whose

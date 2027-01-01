@@ -131,7 +131,7 @@ public:
                     at.push_back(rPoints[i]);
                 }
             }
-            if (!at.empty()) {
+            if (mpGrown != nullptr && !at.empty()) {
                 const auto below = query_closest_points(mpGrown->mQuery, at);
                 for (std::size_t i = 0; i < at.size(); ++i)
                     if (below[i].mFound && below[i].mDistance >= mDepth)

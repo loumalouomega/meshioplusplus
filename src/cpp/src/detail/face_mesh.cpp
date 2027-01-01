@@ -370,15 +370,16 @@ public:
             const int corners = cell_corner_count(ct);
             if (faces.empty() || corners <= 0)
                 return false;
-            Block b{mNumCells,
-                    cb.NumCells(),
-                    mNumSlots,
-                    cb.NodesPerCell(),
-                    static_cast<std::size_t>(bases[k]),
-                    corners,
-                    &faces,
-                    std::make_unique<Int64View>(cb.Conn()),
-                    {}};
+            Block b{
+                mNumCells,
+                cb.NumCells(),
+                mNumSlots,
+                cb.NodesPerCell(),
+                static_cast<std::size_t>(bases[k]),
+                corners,
+                &faces,
+                std::make_unique<Int64View>(cb.Conn()),  // NOSONAR(cpp:S3584): the block owns it
+                {}};
             b.mReference.mNodes.resize(static_cast<std::size_t>(corners));
             for (int c = 0; c < corners; ++c)
                 b.mReference.mNodes[static_cast<std::size_t>(c)] = c;

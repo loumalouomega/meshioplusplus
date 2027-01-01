@@ -2,7 +2,7 @@
 
 Status at time of writing: **v24.0.0** (unreleased), ABI 52. What ships is listed where it is documented rather than counted here, where counts went stale: the formats in [supported formats](./formats.md) and the [conformance matrix](./conformance.md), the operations in [architecture](./architecture.md#the-operations-layer), the language surfaces in the [C API](./c_api.md), [Fortran](./fortran.md), [Julia](./julia.md), [R](./r.md), [Octave / MATLAB](./octave.md), [Rust](./rust.md) and [WebAssembly](./wasm.md) pages.
 
-This document lists what is *not* built. Nothing here duplicates shipped functionality; where a feature partially exists, the shipped half is named and the gap is stated explicitly. Release history lives in [`CHANGELOG.md`](https://github.com/loumalouomega/meshioplusplus/blob/main/CHANGELOG.md), not here.
+This document lists what is *not* built. Nothing here duplicates shipped functionality; where a feature partially exists, the shipped half is named and the gap is stated explicitly. Release history lives in [`CHANGELOG.md`](https://github.com/loumalouomega/meshioplusplus/blob/master/CHANGELOG.md), not here.
 
 Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a month or more, **XL** = a project in its own right. An item names a **probe** — the failing test that proves the gap — wherever one is cheap.
 
@@ -259,25 +259,23 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 
 | Item | Target | Status today |
 | --- | --- | --- |
-| 4.1.1 | conda-forge | No recipe exists. |
+| 4.1.1 | conda-forge | The recipe is in the tree and built by CI; not submitted. |
 | 4.1.2 | CRAN | Not submittable as it stands: the package needs a C library CRAN's builders do not have. **M** |
 | 4.1.3 | Julia General, with a JLL | Not registered; no binary package, so `Pkg.add` would give a package that cannot load its library. **M** |
 | 4.1.4 | Blender Extensions Platform | Zips built and attached to every release; only the listing remains. |
-| 4.1.5 | ConanCenter, the vcpkg registry | Recipes are CI-validated but in self-hosted shape, not upstream shape. |
+| 4.1.5 | ConanCenter, the vcpkg registry | The files for both are written for each release; not submitted. |
 | 4.1.6 | A ParaView plugin index | Bundles ship on every release and load in Kitware's binaries; only a listing remains. |
-| 4.1.7 | Homebrew, Nix, winget, Scoop | Not started. |
-| 4.1.8 | A container image | In the tree; published by the next release tag, checked with 4.18.1. |
-| 4.1.9 | Octave Packages index, MATLAB File Exchange | Releases carry the package file; not listed yet. |
+| 4.1.7 | Homebrew, nixpkgs, winget, Scoop | A flake is in the tree and the other three's files are written for each release; no tap or bucket exists and nothing is submitted. |
+| 4.1.9 | Octave Packages index, MATLAB File Exchange | Releases carry the package file and the index's entry; not listed yet. |
 | 4.1.10 | MCP registries and hosted directories (Glama, the official MCP Registry, Smithery, Docker) | Prepared; [4.18](#hosted-mcp). |
-- **4.1.1 conda-forge.** A `staged-recipes` pull request with one recipe, two outputs (`libmeshioplusplus`: the C and C++ libraries and the native CLI; `meshioplusplus`: the Python package).
+- **4.1.1 conda-forge.** `packages/conda/recipe.yaml` (outputs `libmeshioplusplus` and `meshioplusplus`, MIT, without OpenCASCADE), filled in with the version and the checksum in [the release's manifests](./packaging.md#registry-manifests). Left: the `staged-recipes` pull request, in which every person named under `recipe-maintainers` has to agree, and its macOS and Windows builds, which have never run; then decide whether the add-ons follow as outputs of the feedstock (`meshioplusplus-occt` and the others, as on PyPI).
 - **4.1.2 CRAN.** `bindings/r/meshioplusplus/DESCRIPTION` says `SystemRequirements: meshio++ C library (libmeshioplusplus), C99`, and `configure` finds an installed library (`MESHIOPLUSPLUS_CFLAGS`/`LIBS`, `MESHIOPLUSPLUS_HOME`, then `pkg-config`) or exits; `R CMD check --as-cran` passes in CI only because the `r` job builds the C API first (`ci.yml` lines 2640–2663).
 - **4.1.3 Julia.** `bindings/julia/MeshioPlusPlus/Project.toml` has `[compat] julia = "1.9"` only, and `src/libmio.jl` loads `ENV["MESHIOPLUSPLUS_LIB"]` or whatever `Libdl.find_library` finds (lines 35–53); [Julia](./julia.md) says "deliberately no JLL".
 - **4.1.4 Blender.** `src/blender/blender_manifest.toml.in` (`id meshioplusplus`, `license ["SPDX:MIT"]`, `blender_version_min 4.2.0`), built per platform by `wheels.yml`'s `blender_extension` job with `cp311` wheels.
-- **4.1.5 ConanCenter and vcpkg.** Conan: the real recipe is the root `conanfile.py`, which uses `exports_sources` with local paths; `packages/conan/` is the test package.
+- **4.1.5 ConanCenter and vcpkg.** Both are in [the release's manifests](./packaging.md#registry-manifests), derived from `conanfile.py` and `packages/vcpkg/meshioplusplus/` without the options whose library the registry lacks. Left: the two pull requests; the vcpkg port built once with the registry's own `libaec` (this repository's overlay replaces it) and its `versions/` entry (`vcpkg x-add-version`); ConanCenter's review may ask for a static library, which the C API does not build today.
 - **4.1.6 ParaView.** `tools/paraview-meshioplusplus-plugin.py` with the bundles of `src/paraview/build_bundle.py`.
-- **4.1.7 Homebrew, Nix.** A formula in a tap first (`loumalouomega/homebrew-meshioplusplus`: the native CLI and the C and C++ libraries, `depends_on "hdf5"`, `"netcdf"`, `"cmake" => :build`), homebrew-core once it has users; a `flake.nix` at the repository root exposing the CLI and the Python package, then nixpkgs.
-- **4.1.8 A container image.** Landed as the `tools` target of the root `Dockerfile` ([installation](./installation.md#container-images)); its first publication is checked with 4.18.1.
-- **4.1.9 Octave and MATLAB.** Each release carries `meshioplusplus-octave-<version>.tar.gz` for `pkg install` (`cli.yml`, from the first tag after v23.1.1). Left: a pull request to `gnu-octave/packages` with the package's YAML once that file exists, and MATLAB itself, which has never been run in CI: add a `matlab-actions/setup-matlab` leg to the `octave` job running the same test directory before listing on File Exchange.
+- **4.1.7 Homebrew, nixpkgs, winget, Scoop.** The formula, the Scoop and the winget manifests are in [the release's manifests](./packaging.md#registry-manifests); none has been tried with its own tool (`brew audit --new` and `brew install`, `winget validate`, `scoop install`). Left: create the tap (`loumalouomega/homebrew-meshioplusplus`) and the Scoop bucket, a `winget-pkgs` pull request, homebrew-core once it has users, and nixpkgs from `packages/nix/`.
+- **4.1.9 Octave and MATLAB.** Each release carries `meshioplusplus-octave-<version>.tar.gz` for `pkg install` (`cli.yml`, from the first tag after v23.1.1). Left: a pull request to `gnu-octave/packages` with the YAML of [the release's manifests](./packaging.md#registry-manifests), and MATLAB itself, which has never been run in CI: add a `matlab-actions/setup-matlab` leg to the `octave` job running the same test directory before listing on File Exchange.
 
 Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#41-registration-and-distribution).
 
@@ -285,14 +283,14 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 
 - **State today.** The provider registry, the add-on wheels and the [provider plugins](./c_plugins.md) exist on every platform ([plan](./python_packages_plan.md)); the Windows wheel has no native HDF5, netCDF or compression codecs.
 - **Steps.**
-  - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` refuses MSYS and Cygwin (lines 30–36) and builds with `-fPIC -fvisibility=hidden` and `make`, so the Windows wheel sets `WITH_HDF5=OFF WITH_NETCDF=OFF` (`wheels.yml` lines 166–167) and Python falls back to h5py and netCDF4 (the `__has_hdf5__`-style flags, set in `bindings/python/_core.cpp`).
+  - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` has an MSVC branch (run from Git Bash; zlib and bzip2 included, KaHIP left out because it is POSIX code), and the weekly `windows-native-libs` job builds a wheel with it, runs `tests/wheel_base_smoke.py` with the native libraries required and the HDF5 and netCDF tests under `MESHIOPLUSPLUS_STRICT_CORE=1`. Neither has run yet: it was written without a Windows machine. Left: make that job green; then give `CIBW_ENVIRONMENT_WINDOWS` in `wheels.yml` the job's options, cache the prefix in the Windows leg as the other two do, and drop the `MIO_WHEEL_NATIVE_LIBS` condition from the smoke test.
 - **Done when.** The Windows wheel imports `meshioplusplus` with `__has_hdf5__` true and reads and writes `.h5` and `.nc` through the core (the existing HDF5 and netCDF round-trip tests under… ([Details →](./roadmap_details/04_ecosystem_reach.md#47-split-python-packages-windows))
 
 ### 4.18 Hosted MCP: registries, a container and a public endpoint **S** {#hosted-mcp}
 
 - **State today.** The server's container (`Dockerfile`, target `mcp`), the registry entry (`server.json`), the desktop extension (`packages/mcp/bundle/`), `glama.json` and the `uvx` command are in the tree; `ci.yml`'s `mcp` job probes the image and `uvx` over stdio (`tests/mcp_stdio_probe.py`), and `wheels.yml` publishes them on a release tag, which has not happened yet ([MCP](./mcp.md#in-a-container)).
 - **Steps.**
-  - **4.18.1 The first published image.** On the first tag after v23.1.1, check that `container_images` and `container_manifest` of `wheels.yml` pushed `ghcr.io/loumalouomega/meshioplusplus-mcp` and `ghcr.io/loumalouomega/meshioplusplus` (4.1.8), and make both packages public once in GitHub's package settings: a new one is private, and the registry (4.18.3) reads it anonymously. **Done when** `docker run -i ghcr.io/loumalouomega/meshioplusplus-mcp:<version>` answers a scripted session from a machine with no login. **S**
+  - **4.18.1 The first published image.** On the first tag after v23.1.1, check that `container_images` and `container_manifest` of `wheels.yml` pushed `ghcr.io/loumalouomega/meshioplusplus-mcp` and `ghcr.io/loumalouomega/meshioplusplus`, and make both packages public once in GitHub's package settings: a new one is private, and the registry (4.18.3) reads it anonymously. **Done when** `docker run -i ghcr.io/loumalouomega/meshioplusplus-mcp:<version>` answers a scripted session from a machine with no login. **S**
   - **4.18.2 Glama.** [glama.ai/mcp/servers](https://glama.ai/mcp/servers) indexes GitHub repositories, builds the repository's `Dockerfile` (whose default target is the server) and introspects it. `glama.json` names the maintainer; claim the listing, check that the build passes and put the badge in `README.md` and [MCP](./mcp.md). **Done when** the Glama page lists the tools and shows a successful build. **S**
   - **4.18.3 The first registry entry.** The `mcp_registry` job of `wheels.yml` publishes `server.json` after the image; it fails until 4.18.1's image is public, and can be run again then. A `remotes` entry joins `server.json` with 4.18.7. **Done when** `registry.modelcontextprotocol.io` returns the entry for the released version. **S**
   - **4.18.4 Directories fed by the above or by a form.** One row each, status "not started":
@@ -325,8 +323,8 @@ Full context, code anchors, and probes: [05_performance.md](./roadmap_details/05
 
 Full context, code anchors, and probes: [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md).
 
-- **7.1 Confirm the 45 fixes on the next `master` SonarCloud scan.** Query `https://sonarcloud.io/api/issues/search?componentKeys=loumalouomega_meshioplusplus&resolved=false&ps=500` and `api/qualitygates/project_status?projectKey=loumalouomega_meshioplusplus` after the next `master` scan and verify that `new_reliability_rating` and `new_security_rating` read A and 0 unrecorded issues remain (unblocking 7.4). **S**
-- **7.4 Make the gates required.** *Verify first* in the repository settings (not readable from the tree): the quality gate of `sonarcloud.yml` and the `tools/dup_report.py` ratchet are advisory until named as required status checks on `master`; 3.5 and 3.10 already say "required" for their own gates. List the gates that are required today in [static analysis](./static_analysis.md) and make the Sonar gate and the duplication ratchet required once 7.1 confirms the two failing ratings are green (the other conditions already pass). **S**
+- **7.1 Close the last findings in the tetrahedral mesher, then confirm on a `master` scan.** The scan of 31 December 2026 (`master` at `fae96f1`) listed 44 open findings, with reliability E and security D on new code; every other condition passed. All but nine are fixed, or closed with a reason, in the tree: destructors that could throw (`selafin.cpp`, `tet_poly.cpp`), a division by zero for rows without components (`block_writer.cpp`), unchecked optionals (`ensight.cpp`, `vtu.cpp`), and false positives. Left, in the files that the work on 23.15 is changing: cpp:S836 in `detail/tet_flips.cpp` (`ev` of `kEdges`), cpp:S912 in `detail/tet_plc.cpp` (`++made > limit`) and `detail/tet_unflatten.cpp` (`patch.mAlive[at++]`), cpp:S8379 on the mutable scratch of `TetPlc` and `TufPatch`, and whatever that work adds. Then query `https://sonarcloud.io/api/issues/search?componentKeys=loumalouomega_meshioplusplus&resolved=false&ps=500` and `api/qualitygates/project_status?projectKey=loumalouomega_meshioplusplus` after the next `master` scan: both ratings read A and no unrecorded issue remains. **S**
+- **7.4 Make the gates required.** *(Repo admin)* The checks that `master` requires are listed in [static analysis](./static_analysis.md#required-checks), read from the repository settings. Two changes are due there. The two Python 3.10 test jobs of that list no longer exist once the change that drops Python 3.10 is merged, and a pull request waits for ever on a required check that never reports. And once 7.1 shows both ratings green, add `SonarCloud Code Analysis`. The duplication ratchet needs no entry of its own: the same gate holds new code to 3% duplicated lines, and `tools/dup_report.py` is a local report with no CI job. **S**
 
 ---
 
@@ -387,12 +385,12 @@ Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Of 2.4, the upstream solver fixture checks (2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
-3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits for a platform and someone to pay for it.
+3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1) and Blender (4.1.4) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits for a platform and someone to pay for it.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach))** — the MSVC library recipe (4.7.1) needs a Windows machine.
 7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
-8. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
+8. **SonarCloud findings ([§7](#sonarcloud-findings))** — close the findings left in the tetrahedral mesher and confirm on a `master` scan (7.1), then make the quality gate required (7.4).
 9. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the draft, its checks and its build exist. The final runs (14.4.5) are made once, at the release 14.1.7 fixes, and then the review and submission (14.7).
 
 ### Dependency overview
@@ -402,7 +400,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 ```
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
 7.1 clean reliability and security ratings ──► 7.4 required gates
-4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.18.7 public endpoint ──► a Cloudflare Worker, with the embedded server in WASM
+4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.18.1 ──► 4.18.7 public endpoint     4.18.7 public endpoint ──► a Cloudflare Worker, with the embedded server in WASM
 14.1 decisions ──► 14.4.5 final runs ──► 14.7 review and submission
 4.1 registries ──► the paper's availability section (optional)
 ```

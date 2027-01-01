@@ -34,6 +34,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
+#include "meshioplusplus/write_options.hpp"
 #include "meshioplusplus/operations/ip_ops.hpp"
 #include "meshioplusplus/registry.hpp"
 #include "meshioplusplus/region.hpp"
@@ -381,6 +382,21 @@ TEST(Gmsh, V22Ascii) {
     rt22(mt::tri_mesh(), false);
     rt22(mt::tet_mesh(), false);
     rt22(mt::hex_mesh(), false);
+}
+TEST(Gmsh, V22HasBothEncodingsInTheRegistry) {
+    const auto path = mt::temp_path(".msh");
+    for (const bool binary : {false, true}) {
+        meshioplusplus::WriteOptions opts;
+        opts.mEncoding =
+            binary ? meshioplusplus::WriteEncoding::Binary : meshioplusplus::WriteEncoding::Ascii;
+        meshioplusplus::registry_write_ex(path, mt::tri_mesh(), "gmsh22", opts);
+        std::ifstream in(path);
+        std::string line;
+        std::getline(in, line);
+        std::getline(in, line);
+        EXPECT_EQ(line, binary ? "2.2 1 8" : "2.2 0 8");
+    }
+    std::remove(path.c_str());
 }
 TEST(Gmsh, V22Binary) {
     rt22(mt::tri_mesh(), true);

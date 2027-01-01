@@ -354,9 +354,11 @@ def series_shims(
     )
     write = write_shim(module, fmt, write_doc, write_mode=write_mode)
     tv = time_values_shim(module, fmt, time_doc, read_mode=read_mode)
+    shims = [read, write, tv]
     if core_writer is not None:
-        sw = series_writer_class(
-            module, fmt, core_writer, writer_doc, write_mode=write_mode
+        shims.append(
+            series_writer_class(
+                module, fmt, core_writer, writer_doc, write_mode=write_mode
+            )
         )
-        return (read, write, tv, sw)
-    return (read, write, tv)
+    return tuple(shims)

@@ -249,6 +249,66 @@ jobs:
         run: tools/bench_ops.sh /tmp/mesh_backends_S.csv "SEQ" "1" -- --hash --tier S --runs 1
 
   # --------------------------------------------------------------------------
+  # A Windows wheel with the native HDF5, netCDF and codecs the other wheels have
+  # (roadmap 4.7.1): build-permissive-libs.sh's MSVC branch, then the wheel and
+  # the same smoke test. Advisory until it is green, which is when wheels.yml's
+  # CIBW_ENVIRONMENT_WINDOWS takes these options.
+  # --------------------------------------------------------------------------
+  windows-native-libs:
+    name: Windows wheel with native HDF5 and netCDF
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Cache the static libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/deps
+          key: permissive-windows-${{ hashFiles('build/build-permissive-libs.sh', 'build/build-cutcells.sh', 'build/deps-pins.sh', 'build/patches/cutcells-*.patch') }}
+      # netCDF's sources are generated with m4, which Git Bash lacks and the
+      # runner's MSYS2 has a package of; its directory goes last on PATH.
+      - name: Build the static libraries
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm m4
+          PATH="$PATH:/c/msys64/usr/bin" sh build/build-permissive-libs.sh build/deps
+          rm -rf build/deps/_work
+      - name: Build the wheel
+        shell: bash
+        run: |
+          deps="$(cygpath -m "$PWD/build/deps")"
+          export CMAKE_PREFIX_PATH="$deps"
+          export CMAKE_ARGS="-DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=$deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+          python -m pip install --require-hashes -r requirements/all.txt
+          python -m pip install --require-hashes -r requirements/test.txt
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m pip wheel --no-build-isolation --no-deps -w dist .
+          ls -l dist
+          python -m pip install --no-deps dist/*.whl
+      - name: The wheel's smoke test, native libraries included
+        shell: bash
+        env:
+          MIO_WHEEL_NATIVE_LIBS: "1"
+        run: cd tests && python wheel_base_smoke.py
+      # Strict: a format that falls back to h5py or netCDF4 fails its test.
+      - name: The HDF5 and netCDF formats, through the core
+        shell: bash
+        env:
+          MESHIOPLUSPLUS_STRICT_CORE: "1"
+        run: python -m pytest tests/python/test_cgns.py tests/python/test_exodus.py tests/python/test_hmf.py tests/python/test_ugrid_nc.py tests/python/test_xdmf.py
+      # These two also read files the core leaves to the Python reader.
+      - name: MED and VTKHDF
+        run: python -m pytest tests/python/test_med.py tests/python/test_vtkhdf.py
+
+  # --------------------------------------------------------------------------
   # Tier S digests on x86-64 and aarch64 (roadmap 3.27; doc/benchmarks.md,
   # "Across architectures"): every row must be bit-identical but those of
   # benchmark/arch_rows.txt, which reach hypot, cbrt or a complex division.

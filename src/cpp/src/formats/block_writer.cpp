@@ -356,7 +356,8 @@ struct BlockWriter::Impl {
         if (n > mSlots[mSlot].mNumRows - mRow)
             bw_fail(std::to_string(n) + " rows of " + name + " after " + std::to_string(mRow) +
                     " are more than the " + std::to_string(mSlots[mSlot].mNumRows) + " declared");
-        const std::size_t row_bytes = rRows.Nbytes() / n;
+        // Rows of no components take no bytes.
+        const std::size_t row_bytes = std::max<std::size_t>(1, rRows.Nbytes() / n);
         const std::size_t window = std::max<std::size_t>(1, detail::kBlockWindowBytes / row_bytes);
         Step([&] {
             for (std::size_t r = 0; r < n; r += window) {

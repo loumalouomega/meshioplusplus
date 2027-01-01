@@ -4,7 +4,7 @@
 
 *Admission: the written, citable account of what exists, in the form a journal and arXiv take. Nothing here adds a feature; an item that finds the library cannot support a sentence removes the sentence or names the item elsewhere in this file that would make it true. Added in November 2026. Every policy, limit and address of a third party below is quoted from memory and marked †, as in the [specification index](#specification-index): open it before relying on it, since submission rules change more often than file formats.*
 
-**State today, for the whole section.** `paper/` holds a complete draft that builds (`make -C paper`), its generated numbers, tables and figures, the claims table, the measured share inherited from meshio and meshlane, the protocol and results of the experiments, and the checks of the text; [`paper/README.md`](https://github.com/loumalouomega/meshioplusplus/blob/main/paper/README.md) is the map. What is left needs the authors: the decisions, the runs on their machine at the version they choose, and the review and submission.
+**State today, for the whole section.** `paper/` holds a complete draft that builds (`make -C paper`), its generated numbers, tables and figures, the claims table, the measured share inherited from meshio and meshlane, the protocol and results of the experiments, and the checks of the text; [`paper/README.md`](https://github.com/loumalouomega/meshioplusplus/blob/master/paper/README.md) is the map. What is left needs the authors: the decisions, the runs on their machine at the version they choose, and the review and submission.
 
 ### 14.1 Decisions to take first {#paper-decisions}
 

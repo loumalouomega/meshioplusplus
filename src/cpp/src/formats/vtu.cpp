@@ -704,7 +704,8 @@ public:
             return [&end, k] { return end += k; };
         });
         PutPerCell([&](std::size_t Block) {
-            const std::int64_t type = *detail::vtk_type_for_write(mrShell.Cells(Block).Type());
+            const std::int64_t type =
+                detail::vtk_type_for_write(mrShell.Cells(Block).Type()).value();
             return [type] { return type; };
         });
     }

@@ -70,6 +70,7 @@ export default defineConfig({
           { text: "Overview", link: "/" },
           { text: "Download", link: "/download" },
           { text: "Installation", link: "/installation" },
+          { text: "Packaging", link: "/packaging" },
           { text: "Quickstart", link: "/quickstart" },
           { text: "Architecture", link: "/architecture" },
           { text: "Example notebooks", link: "/notebooks" },

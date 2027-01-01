@@ -17,7 +17,7 @@ vcpkg_from_github(
     REPO loumalouomega/meshioplusplus
     REF "v${VERSION}"
     SHA512 0
-    HEAD_REF main
+    HEAD_REF master
 )
 
 vcpkg_check_features(

@@ -1,0 +1,3 @@
+# Kept in meshio++'s repository: std::to_chars of a floating-point number.
+MACOSX_DEPLOYMENT_TARGET:  # [osx]
+  - "13.3"                 # [osx]

@@ -40,4 +40,4 @@ The cell-type figures do not transcribe node orderings. `diaglib/tables.py` read
 
 Write a function returning `Canvas(...).render()` in the right `figures/*.py`, add it to that module's `FIGURES` dict, embed it in a page as `![one-sentence alt text](/diagrams/<name>.svg)`, regenerate, and commit the SVG and PNG. The check fails on an unreferenced or stale figure, so a figure cannot be added and forgotten.
 
-A figure for the [paper](https://github.com/loumalouomega/meshioplusplus/tree/main/paper) goes into `figures/paper.py` and its `PAPER` dict instead: drawn 520 units wide, so that its labels are readable on a page, and written as PDF by `--pdf` with `rsvg-convert`.
+A figure for the [paper](https://github.com/loumalouomega/meshioplusplus/tree/master/paper) goes into `figures/paper.py` and its `PAPER` dict instead: drawn 520 units wide, so that its labels are readable on a page, and written as PDF by `--pdf` with `rsvg-convert`.

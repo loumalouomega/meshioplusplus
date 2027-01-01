@@ -87,7 +87,7 @@ The nodes are coloured so that no two of a colour share a cell, and each colour 
 
 `tetra10`, `hexahedron20`, `hexahedron27` and `wedge18` boxes with their inner nodes thrown about come out with every cell proved valid and the skin untouched, to the same bits for any number of threads (`tests/cpp/test_untangle_curved.cpp`, `tests/python/test_untangle_curved.py`). A bar of 324 quadratic tetrahedra with 266 folded is mended in 8 sweeps.
 
-The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/107_curved_swept_meshes.ipynb) draws it.
+The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/107_curved_swept_meshes.ipynb) draws it.
 
 ## Bindings
 

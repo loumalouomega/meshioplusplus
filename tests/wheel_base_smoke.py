@@ -73,8 +73,9 @@ _header = os.path.join(_lib_dir, "..", _include.strip(), "meshioplusplus", "mesh
 assert os.path.isfile(_header), f"{_pc} names a missing include directory"
 
 # --- the permissive libraries (roadmap 4.7.2): Linux and macOS wheels ------------
-# Windows keeps HDF5, netCDF and the codecs on h5py, netCDF4 and the stdlib.
-if sys.platform != "win32":
+# The released Windows wheel keeps HDF5, netCDF and the codecs on h5py, netCDF4 and
+# the stdlib; the weekly job that builds them with MSVC sets the variable.
+if sys.platform != "win32" or os.environ.get("MIO_WHEEL_NATIVE_LIBS"):
     for flag in (
         "__has_hdf5__",
         "__has_netcdf__",
@@ -84,7 +85,7 @@ if sys.platform != "win32":
         "__has_meshopt__",
         "__has_draco__",
         "__has_bzip2__",
-        "__has_kahip__",
+        *(() if sys.platform == "win32" else ("__has_kahip__",)),
     ):
         assert getattr(_core, flag, False), f"the wheel was built without {flag}"
 

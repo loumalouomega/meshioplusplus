@@ -26,6 +26,6 @@ The worry was the release CLI on Linux, which has `libstdc++` linked in: would a
 ## What it showed
 
 - The Netgen, MMG (with ELAS), METIS, Scotch, PROJ and OpenVDB providers, built as plugins, load into a statically linked CLI, and the existing C++ and Python suites of those backends pass with them: 16 C++ and 27 Python tests that skip without a backend run.
-- A pure C99 plugin and a Rust `cdylib` load into it too, and their errors come out as the CLI's ([the tests](https://github.com/loumalouomega/meshioplusplus/blob/main/tests/python/test_c_plugins.py) compile the two of the [author's page](./c_plugins.md)).
+- A pure C99 plugin and a Rust `cdylib` load into it too, and their errors come out as the CLI's ([the tests](https://github.com/loumalouomega/meshioplusplus/blob/master/tests/python/test_c_plugins.py) compile the two of the [author's page](./c_plugins.md)).
 - Two builds of one library in a process are a hazard that no contract removes: with MMG linked to a 64-bit Scotch, a Scotch plugin built for the 32-bit one got the other library, because the system's loader goes by name, and crashed. The Scotch provider now compares the integer widths and refuses.
 - A partitioner chosen by name whose plugin refused a request made Python return the Hilbert curve's partition instead, without a word. It is an error now.

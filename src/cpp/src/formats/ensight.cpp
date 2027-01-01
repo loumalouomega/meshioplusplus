@@ -1447,6 +1447,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
         if (ensight_is_fortran_geometry(data)) {
             rEncoding = EnsightEncoding::Fortran;
             const auto unframed = ensight_unframe_fortran(data, "geometry file");
+            if (!unframed)
+                throw ReadError("EnSight: geometry file is not Fortran-framed");
             EnsightBinaryCursor cur(unframed->mBytes, 80, unframed->mSwap);
             return ensight_parse_geo(cur, pLayout);
         }

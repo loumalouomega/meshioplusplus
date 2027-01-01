@@ -1708,6 +1708,14 @@ meshio++ is also on [Spack](https://spack.io), upstream in [`spack/spack-package
 spack install py-meshioplusplus +hdf5 +netcdf +zlib
 ```
 
+With [Nix](https://nixos.org), the flake of this repository builds the command line with its libraries, and the Python package:
+
+```
+nix run github:loumalouomega/meshioplusplus -- info mesh.vtu
+```
+
+[Packaging](https://loumalouomega.github.io/meshioplusplus/packaging) lists every package manager and what each release provides for it.
+
 See [Installation → Spack](https://loumalouomega.github.io/meshioplusplus/installation#spack) for the standalone C API package and the full variant list.
 
 </details>

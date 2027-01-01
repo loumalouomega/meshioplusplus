@@ -543,9 +543,7 @@ def _parse_geo(cur, layout=None):
         rec = cur.next_record()
         if rec.startswith("block"):
             point_offset = sum(p.shape[0] for p in all_points)
-            xyz, cell_type, conn, iblank, dims = _read_block(
-                cur, rec, node_ids_in_file, return_dims=True
-            )
+            xyz, cell_type, conn, iblank, dims = _read_block(cur, rec, node_ids_in_file)
             parts.append((part_id, point_offset, xyz.shape[0]))
             all_points.append(xyz)
             structured_dims[len(blocks)] = dims
@@ -680,8 +678,8 @@ def _parse_geo(cur, layout=None):
     )
 
 
-def _read_block(cur, record, node_ids_in_file, return_dims=False):
-    """A structured ``block`` part: ``(points, cell type, connectivity, iblank)``.
+def _read_block(cur, record, node_ids_in_file):
+    """A structured ``block`` part: ``(points, cell type, connectivity, iblank, dims)``.
 
     ``block`` is curvilinear (every coordinate given), ``block uniform`` is an
     origin and a spacing, ``block rectilinear`` one coordinate line per axis;
@@ -725,9 +723,7 @@ def _read_block(cur, record, node_ids_in_file, return_dims=False):
     if iblanked:
         iblank = np.asarray(cur.read_ints(n), dtype=np.uint8)
     cell_type, conn = lattice_cells(ni, nj, nk)
-    if return_dims:
-        return xyz, cell_type, conn.astype(np.int64), iblank, (ni, nj, nk)
-    return xyz, cell_type, conn.astype(np.int64), iblank
+    return xyz, cell_type, conn.astype(np.int64), iblank, (ni, nj, nk)
 
 
 def _unframe_fortran(data):

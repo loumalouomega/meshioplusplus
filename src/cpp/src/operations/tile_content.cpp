@@ -236,7 +236,7 @@ void tile_cell_columns(const Mesh& rMesh, const GltfSurface& rSurface, const Til
                 continue;
             const NDArray& arr = rMesh.CellData(name, b);
             const std::size_t nc = rMesh.Cells(b).NumCells();
-            const std::size_t ncomp = arr.Size() / nc;
+            const std::size_t ncomp = nc > 0 ? arr.Size() / nc : 0;
             consistent = ncomp > 0 && arr.Size() == nc * ncomp &&
                          (col.mNumComp == 0 || col.mNumComp == ncomp);
             col.mNumComp = ncomp;

@@ -71,6 +71,7 @@ public:
         mEntries.emplace_back(Key, Val);
     }
 
+    /// Sort, as the first lookup does. Call it before threads share a map.
     void Finalize() const {
         if (mSorted)
             return;
@@ -108,8 +109,8 @@ public:
     bool Contains(std::int64_t Key) const { return Find(Key) != nullptr; }
 
 private:
-    mutable std::vector<Entry> mEntries;
-    mutable bool mSorted = true;
+    mutable std::vector<Entry> mEntries;  // NOSONAR(cpp:S8379): no thread shares an unsorted map
+    mutable bool mSorted = true;          // NOSONAR(cpp:S8379): no thread shares an unsorted map
     bool mContiguous = true;
     std::int64_t mBaseId = 0;
 };

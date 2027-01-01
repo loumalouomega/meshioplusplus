@@ -679,6 +679,32 @@ def _read_buffer(
     )
 
 
+def _by_content(path: Path, candidates: list[str]) -> list[str]:
+    """``candidates`` with the format the file's content shows first.
+
+    An ambiguous extension (.msh, .dat, .inp, .mesh, .ele/.node) tries first
+    the candidate the content sniff recognises -- 512 bytes -- so a Gmsh
+    file is not read whole by the ansys reader before gmsh gets it. Every
+    candidate is still tried; the order only decides who goes first.
+    """
+    attempts = list(candidates)
+    if len(attempts) > 1:
+        from ._sniff import is_netcdf, sniff_format
+
+        try:
+            sniffed = sniff_format(path)
+        except (ReadError, OSError):
+            sniffed = ""  # advisory only: keep the extension's order
+        if sniffed in attempts:
+            attempts.remove(sniffed)
+            attempts.insert(0, sniffed)
+        # ``.g``: PLOT3D's, and an Exodus file's when it is netCDF.
+        if "exodus" in attempts and not is_netcdf(path):
+            attempts.remove("exodus")
+            attempts.append("exodus")
+    return attempts
+
+
 def _read_file(
     path: Path,
     file_format: Union[str, None],
@@ -714,26 +740,7 @@ def _read_file(
                 raise
             possible_file_formats = [sniffed]
 
-    # An ambiguous extension (.msh, .dat, .inp, .mesh, .ele/.node) tries first
-    # the candidate the content sniff recognises -- 512 bytes -- so a Gmsh
-    # file is not read whole by the ansys reader before gmsh gets it. Every
-    # candidate is still tried; the order only decides who goes first.
-    attempts = list(possible_file_formats)
-    if len(attempts) > 1:
-        from ._sniff import is_netcdf, sniff_format
-
-        try:
-            sniffed = sniff_format(path)
-        except (ReadError, OSError):
-            sniffed = ""  # advisory only: keep the extension's order
-        if sniffed in attempts:
-            attempts.remove(sniffed)
-            attempts.insert(0, sniffed)
-        # ``.g``: PLOT3D's, and an Exodus file's when it is netCDF.
-        if "exodus" in attempts and not is_netcdf(path):
-            attempts.remove("exodus")
-            attempts.append("exodus")
-
+    attempts = _by_content(path, possible_file_formats)
     failures: list[tuple[str, ReadError]] = []
     for file_format in attempts:
         reader = _get_reader(file_format)

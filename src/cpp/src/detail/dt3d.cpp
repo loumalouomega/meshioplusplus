@@ -512,13 +512,8 @@ std::vector<std::array<std::int64_t, 4>> Dt3d::CanonicalTets() const {
             static_cast<std::size_t>(std::min_element(t.begin(), t.end()) - t.begin());
         if (least != 0) {
             // Two swaps keep the orientation.
-            std::size_t other[2] = {0, 0};
-            std::size_t n = 0;
-            for (std::size_t k = 1; k < 4; ++k)
-                if (k != least)
-                    other[n++] = k;
             std::swap(t[0], t[least]);
-            std::swap(t[other[0]], t[other[1]]);
+            std::swap(t[least == 1 ? 2 : 1], t[least == 3 ? 2 : 3]);
         }
         while (t[1] > t[2] || t[1] > t[3]) {
             const std::int64_t first = t[1];

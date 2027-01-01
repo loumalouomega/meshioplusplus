@@ -56,7 +56,7 @@ The old cells keep their numbers and blocks and the skin points theirs. The new 
 
 On `octree_mesh`'s castellated inside of a cylinder, its outer points drawn onto the wall, every hexahedron with two or more faces on the wall is gone, and the least scaled Jacobian goes from under 0.02 to above 0.45. The outer points stay where they were, the ends stay flat and the cells conform (`tests/cpp/test_pillow_hex.cpp`).
 
-The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/107_curved_swept_meshes.ipynb) draws it.
+The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/107_curved_swept_meshes.ipynb) draws it.
 
 ## Bindings
 

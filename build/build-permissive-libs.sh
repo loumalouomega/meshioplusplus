@@ -25,16 +25,16 @@
 # Like build-occt.sh, a shell script and not CMake: meshio++'s CMake never
 # downloads anything, it only finds an already-built dependency. The prefix is
 # not relocatable (netCDF's installed config records the HDF5 path).
+#
 
 set -eu
 
-case "$(uname -s)" in
-    MINGW*|MSYS*|CYGWIN*)
-        # The flags below are GCC/Clang's, and bzip2 builds with make; the Windows
-        # wheels keep h5py and netCDF4 for these formats until an MSVC recipe exists.
-        echo "build-permissive-libs: Windows (MSVC) is not supported yet" >&2
-        exit 2 ;;
-esac
+# Windows: MSVC, from Git Bash. CMake's Visual Studio generator finds the
+# compiler, zlib is built too (the platform has none to probe) and KaHIP, which
+# is POSIX code, is left out. netCDF's sources are generated with m4, which Git
+# Bash does not have: put MSYS2's on PATH.
+WINDOWS="no"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS="yes" ;; esac
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/deps-pins.sh"
@@ -53,6 +53,7 @@ usage() {
 Usage: build/build-permissive-libs.sh PREFIX [options]
   --universal      macOS: build x86_64 and arm64 (deployment target 13.3)
   --only LIB       build one of: bzip2 zstd lz4 meshopt draco hdf5 netcdf cgns kahip cutcells
+                   (and zlib on Windows, where kahip is not built)
   --work DIR       download and build directory (default: PREFIX/_work)
   --jobs N         parallel build jobs (default: all cores)
   --force          rebuild even when PREFIX already holds the library
@@ -84,7 +85,16 @@ mkdir -p "$WORK" "$DL"
                           (sysctl -n hw.ncpu 2>/dev/null) || echo 2 )
 
 wanted() { [ -z "$ONLY" ] || [ "$ONLY" = "$1" ]; }
-have() { [ "$FORCE" = "no" ] && [ -f "$PREFIX/lib/$1" ]; }
+# have NAME ARCHIVE: installed already. MSVC names its archives differently from
+# library to library, so there a mark of this script's own says it.
+have() {
+    [ "$FORCE" = "no" ] || return 1
+    if [ "$WINDOWS" = "yes" ]; then [ -f "$PREFIX/.built-$1" ]; else [ -f "$PREFIX/lib/$2" ]; fi
+}
+# native PATH: as CMake writes it into its files (C:/... on Windows).
+native() { if [ "$WINDOWS" = "yes" ]; then cygpath -m "$1"; else echo "$1"; fi; }
+# archive NAME: the static library NAME in the prefix, such as hdf5_hl.
+archive() { native "$(find "$PREFIX" \( -name "lib$1.a" -o -name "lib$1.lib" -o -name "$1.lib" \) -print | head -n 1)"; }
 
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -127,10 +137,19 @@ unpack_tag() {
 # flavour builds both architectures.
 CFLAGS_ALL="-fPIC -fvisibility=hidden -O2"
 CXXFLAGS_ALL="-fPIC -fvisibility=hidden -O2"
-CMAKE_COMMON="-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX -DCMAKE_PREFIX_PATH=$PREFIX
+PREFIX_NATIVE=$(native "$PREFIX")
+CMAKE_COMMON="-DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$PREFIX_NATIVE -DCMAKE_PREFIX_PATH=$PREFIX_NATIVE
  -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_VISIBILITY_PRESET=hidden
  -DCMAKE_CXX_VISIBILITY_PRESET=hidden -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_TESTING=OFF"
+# The zlib that HDF5's installed targets name: the platform's, except on Windows.
+ZLIB_LINK="z"
 case "$(uname -s)" in
+    MINGW*|MSYS*|CYGWIN*)
+        # Nothing to export from a static library here, and no -fPIC.
+        CFLAGS_ALL="-O2"; CXXFLAGS_ALL="-O2 -EHsc"
+        ZLIB_LINK="$PREFIX_NATIVE/lib/zlibstatic.lib"
+        CMAKE_COMMON="$CMAKE_COMMON -DZLIB_INCLUDE_DIR=$PREFIX_NATIVE/include -DZLIB_LIBRARY=$ZLIB_LINK"
+        ;;
     Darwin)
         CMAKE_COMMON="$CMAKE_COMMON -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-13.3}"
         [ "$UNIVERSAL" = "no" ] || CMAKE_COMMON="$CMAKE_COMMON -DCMAKE_OSX_ARCHITECTURES=x86_64;arm64"
@@ -144,16 +163,43 @@ cmake_build() {  # cmake_build NAME SRC [extra args]: configure, build, install
     cmake --build "$WORK/build-$name" --config Release -j "$JOBS"
     cmake --install "$WORK/build-$name" --config Release
     rm -rf "$WORK/build-$name"
+    [ "$WINDOWS" = "no" ] || : > "$PREFIX/.built-$name"
 }
+
+# -- zlib (Windows only: elsewhere the platform's headers serve the build, and the
+# main CMake vendors the same release for the wheel) ----------------------------
+if [ "$WINDOWS" = "yes" ] && { wanted zlib || wanted hdf5; }; then
+    if have zlib ""; then echo "== zlib already installed =="; else
+        echo "== zlib $ZLIB_VERSION =="
+        fetch "https://github.com/madler/zlib/releases/download/v$ZLIB_VERSION/zlib-$ZLIB_VERSION.tar.gz" \
+              "zlib-$ZLIB_VERSION.tar.gz" "$ZLIB_SHA256"
+        rm -rf "$WORK/zlib"; mkdir -p "$WORK/zlib"
+        tar -xzf "$DL/zlib-$ZLIB_VERSION.tar.gz" -C "$WORK/zlib" --strip-components=1
+        cmake_build zlib "$WORK/zlib" -DZLIB_BUILD_EXAMPLES=OFF
+        # The shared library it always builds too must not be found first.
+        rm -f "$PREFIX/lib/zlib.lib" "$PREFIX/bin/zlib.dll"
+    fi
+fi
 
 # -- bzip2 (no CMake in 1.0.8: its Makefile builds the archive) ---------------
 if wanted bzip2; then
-    if have libbz2.a; then echo "== bzip2 already installed =="; else
+    if have bzip2 libbz2.a; then echo "== bzip2 already installed =="; else
         echo "== bzip2 $BZIP2_VERSION =="
         fetch "https://sourceware.org/pub/bzip2/bzip2-$BZIP2_VERSION.tar.gz" \
               "bzip2-$BZIP2_VERSION.tar.gz" "$BZIP2_SHA256"
         rm -rf "$WORK/bzip2"; mkdir -p "$WORK/bzip2"
         tar -xzf "$DL/bzip2-$BZIP2_VERSION.tar.gz" -C "$WORK/bzip2" --strip-components=1
+        if [ "$WINDOWS" = "yes" ]; then
+            # No make and no nmake outside a Visual Studio prompt: seven files.
+            cat > "$WORK/bzip2/CMakeLists.txt" <<'EOF'
+cmake_minimum_required(VERSION 3.15)
+project(bzip2 C)
+add_library(bz2 STATIC blocksort.c huffman.c crctable.c randtable.c compress.c decompress.c bzlib.c)
+install(TARGETS bz2 ARCHIVE DESTINATION lib)
+install(FILES bzlib.h DESTINATION include)
+EOF
+            cmake_build bzip2 "$WORK/bzip2"
+        else
         # The Makefile knows nothing of CMAKE_OSX_ARCHITECTURES: the universal macOS
         # archive is one build per architecture joined with lipo.
         bz_archs=""
@@ -171,12 +217,13 @@ if wanted bzip2; then
          fi &&
          mkdir -p "$PREFIX/lib" "$PREFIX/include" &&
          cp libbz2.a "$PREFIX/lib/" && cp bzlib.h "$PREFIX/include/")
+        fi
     fi
 fi
 
 # -- zstd ----------------------------------------------------------------------
 if wanted zstd; then
-    if have libzstd.a; then echo "== zstd already installed =="; else
+    if have zstd libzstd.a; then echo "== zstd already installed =="; else
         echo "== zstd $ZSTD_VERSION =="
         fetch "https://github.com/facebook/zstd/releases/download/v$ZSTD_VERSION/zstd-$ZSTD_VERSION.tar.gz" \
               "zstd-$ZSTD_VERSION.tar.gz" "$ZSTD_SHA256"
@@ -190,7 +237,7 @@ fi
 
 # -- lz4 -----------------------------------------------------------------------
 if wanted lz4; then
-    if have liblz4.a; then echo "== lz4 already installed =="; else
+    if have lz4 liblz4.a; then echo "== lz4 already installed =="; else
         echo "== lz4 $LZ4_VERSION =="
         fetch "https://github.com/lz4/lz4/releases/download/v$LZ4_VERSION/lz4-$LZ4_VERSION.tar.gz" \
               "lz4-$LZ4_VERSION.tar.gz" "$LZ4_SHA256"
@@ -204,7 +251,7 @@ fi
 
 # -- meshoptimizer (compressed glTF, read and written) ---------------------------
 if wanted meshopt; then
-    if have libmeshoptimizer.a; then echo "== meshoptimizer already installed =="; else
+    if have meshopt libmeshoptimizer.a; then echo "== meshoptimizer already installed =="; else
         echo "== meshoptimizer $MESHOPT_VERSION =="
         fetch "https://github.com/zeux/meshoptimizer/archive/refs/tags/v$MESHOPT_VERSION.tar.gz" \
               "meshoptimizer-$MESHOPT_VERSION.tar.gz" "$MESHOPT_SHA256"
@@ -217,7 +264,7 @@ fi
 
 # -- Draco (compressed glTF, read) -----------------------------------------------
 if wanted draco; then
-    if have libdraco.a; then echo "== Draco already installed =="; else
+    if have draco libdraco.a; then echo "== Draco already installed =="; else
         echo "== Draco $DRACO_VERSION =="
         fetch "https://github.com/google/draco/archive/$DRACO_VERSION.tar.gz" \
               "draco-$DRACO_VERSION.tar.gz" "$DRACO_SHA256"
@@ -231,7 +278,7 @@ fi
 # Serial, no tools, with its own zlib found on the system (the wheel's static
 # zlib is vendored by the main CMake and linked there). h5py ships its own copy.
 if wanted hdf5; then
-    if have libhdf5.a; then echo "== HDF5 already installed =="; else
+    if have hdf5 libhdf5.a; then echo "== HDF5 already installed =="; else
         echo "== HDF5 $HDF5_VERSION =="
         fetch "https://github.com/HDFGroup/hdf5/releases/download/hdf5_$HDF5_VERSION/hdf5-$HDF5_VERSION.tar.gz" \
               "hdf5-$HDF5_VERSION.tar.gz" "$HDF5_SHA256"
@@ -257,9 +304,9 @@ if wanted hdf5; then
         # The installed targets name ZLIB::ZLIB, which a consumer's try_compile
         # probes (netCDF's check_symbol_exists) cannot resolve: CMake does not
         # carry that imported target into the scratch project. Link plain `z`
-        # (the platform's zlib) instead.
+        # (the platform's zlib; on Windows the archive above) instead.
         find "$PREFIX" -path '*/cmake/*' -name 'hdf5*targets*.cmake' -print |
-        while read -r f; do sed 's/ZLIB::ZLIB/z/g' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done
+        while read -r f; do sed "s#ZLIB::ZLIB#$ZLIB_LINK#g" "$f" > "$f.tmp" && mv "$f.tmp" "$f"; done
     fi
 fi
 
@@ -268,7 +315,7 @@ fi
 # needs. Every option under both spellings, as in build-wasm-deps.sh (4.9.3
 # renamed them, and an unknown -D is only a warning).
 if wanted netcdf; then
-    if have libnetcdf.a; then echo "== netCDF already installed =="; else
+    if have netcdf libnetcdf.a; then echo "== netCDF already installed =="; else
         echo "== netCDF $NETCDF_VERSION =="
         unpack_tag "https://github.com/Unidata/netcdf-c/archive/refs/tags/v$NETCDF_VERSION.tar.gz" \
                    "netcdf-c-$NETCDF_VERSION.tar.gz" "$NETCDF_SHA256" \
@@ -292,8 +339,8 @@ if wanted netcdf; then
         # netCDF's installed targets name HDF5's own CMake targets (hdf5::hdf5_hl,
         # hdf5::hdf5), which a consumer that finds HDF5 through FindHDF5 (as
         # meshio++'s CMake does) does not have: point them at the static archives.
-        hdf5_a=$(find "$PREFIX" -name libhdf5.a -print | head -n 1)
-        hl_a=$(find "$PREFIX" -name libhdf5_hl.a -print | head -n 1)
+        hdf5_a=$(archive hdf5)
+        hl_a=$(archive hdf5_hl)
         find "$PREFIX" -path '*/cmake/*' -name 'netCDFTargets*.cmake' -print |
         while read -r f; do
             sed -e "s#hdf5::hdf5_hl-static#$hl_a#g" -e "s#hdf5::hdf5_hl#$hl_a#g" \
@@ -307,7 +354,7 @@ fi
 # The top-level source directory, not src/: the root CMakeLists runs the
 # CHECK_TYPE_SIZE calls that src/CMakeLists.txt reads to pick cgsize_t.
 if wanted cgns; then
-    if have libcgns.a; then echo "== cgnslib already installed =="; else
+    if have cgns libcgns.a; then echo "== cgnslib already installed =="; else
         echo "== cgnslib $CGNS_VERSION =="
         unpack_tag "https://github.com/CGNS/CGNS/archive/refs/tags/v$CGNS_VERSION.tar.gz" \
                    "cgns-$CGNS_VERSION.tar.gz" "$CGNS_SHA256" \
@@ -317,13 +364,13 @@ if wanted cgns; then
             -DCGNS_ENABLE_HDF5=ON -DCGNS_ENABLE_FORTRAN=OFF -DCGNS_ENABLE_PARALLEL=OFF \
             -DCGNS_ENABLE_TESTS=OFF -DCGNS_BUILD_TESTING=OFF -DCGNS_BUILD_CGNSTOOLS=OFF \
             -DCGNS_ENABLE_64BIT=ON -DHDF5_NEED_ZLIB=ON \
-            -DHDF5_INCLUDE_PATH="$PREFIX/include" -DHDF5_LIBRARY="$PREFIX/lib/libhdf5.a"
+            -DHDF5_INCLUDE_PATH="$PREFIX_NATIVE/include" -DHDF5_LIBRARY="$(archive hdf5)"
     fi
 fi
 
 # -- KaHIP (the serial kaffpa interface: no ParHIP, no MPI, no OpenMP) ----------
-if wanted kahip; then
-    if have libkahip_static.a || have libkahip.a; then echo "== KaHIP already installed =="; else
+if wanted kahip && [ "$WINDOWS" = "no" ]; then
+    if have kahip libkahip_static.a || have kahip libkahip.a; then echo "== KaHIP already installed =="; else
         echo "== KaHIP $KAHIP_VERSION =="
         unpack_tag "https://github.com/KaHIP/KaHIP/archive/refs/tags/v$KAHIP_VERSION.tar.gz" \
                    "kahip-$KAHIP_VERSION.tar.gz" "$KAHIP_SHA256" \
@@ -341,8 +388,13 @@ fi
 # -- CutCells (cut_level_set, cut_quadrature; no release tags: a clone of the pin,
 # without OpenMP, as build/build-cutcells.sh builds it) --------------------------
 if wanted cutcells; then
-    if have libcutcells.a; then echo "== CutCells already installed =="; else
+    if have cutcells libcutcells.a; then echo "== CutCells already installed =="; else
         echo "== CutCells $CUTCELLS_VERSION =="
+        if [ "$WINDOWS" = "yes" ]; then
+            # MSVC needs the patch build-cutcells.sh applies.
+            sh "$SCRIPT_DIR/build-cutcells.sh" "$PREFIX" --work "$WORK/cutcells-msvc" --jobs "$JOBS"
+            : > "$PREFIX/.built-cutcells"
+        else
         rm -rf "$WORK/CutCells"
         git -c advice.detachedHead=false clone --quiet https://github.com/sclaus2/CutCells.git "$WORK/CutCells"
         git -C "$WORK/CutCells" -c advice.detachedHead=false checkout --quiet "$CUTCELLS_COMMIT"
@@ -353,7 +405,8 @@ if wanted cutcells; then
         fi
         cmake_build cutcells "$WORK/CutCells/cpp" \
             -DBUILD_SHARED_LIBS=OFF -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_DISABLE_FIND_PACKAGE_OpenMP=TRUE
+        fi
     fi
 fi
 
-echo "== done: -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DCMAKE_PREFIX_PATH=$PREFIX -DKAHIP_ROOT=$PREFIX -DCUTCELLS_ROOT=$PREFIX =="
+echo "== done: -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DCMAKE_PREFIX_PATH=$PREFIX_NATIVE -DKAHIP_ROOT=$PREFIX_NATIVE -DCUTCELLS_ROOT=$PREFIX_NATIVE =="

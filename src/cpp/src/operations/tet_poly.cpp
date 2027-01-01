@@ -217,13 +217,6 @@ double tp_signed_volume(const double* pXyz, const std::int64_t* pN) {
 /// Find-with-path-halving over a small local forest.
 /// Build every dual cell (and destined boundary polygon) around vertex @p v.
 void tp_build_vertex(const TpContext& rCtx, std::int64_t v, TpScratch& rS, TpArena& rOut) {
-    struct Finish {
-        TpArena& mOut;
-        ~Finish() {
-            mOut.mVertCellEnd.push_back(static_cast<std::int64_t>(mOut.mCellBlock.size()));
-            mOut.mVertPolyEnd.push_back(static_cast<std::int64_t>(mOut.mPolyTag.size()));
-        }
-    } finish{rOut};
     const auto uv = static_cast<std::size_t>(v);
     const std::int64_t* tets = rCtx.mVertTets.data() + rCtx.mVertTetStart[uv];
     const std::size_t ntets =
@@ -931,8 +924,11 @@ TetToPolyResult tet_to_poly(const Mesh& rMesh, const TetToPolyOptions& rOptions)
         arena.mTets.reserve(chunk_tets);
         arena.mFaceNodeEnd.reserve(chunk_tets);
         arena.mNodes.reserve(4 * chunk_tets);
-        for (std::size_t p = lo; p < hi; ++p)
+        for (std::size_t p = lo; p < hi; ++p) {
             tp_build_vertex(ctx, static_cast<std::int64_t>(p), scratch, arena);
+            arena.mVertCellEnd.push_back(static_cast<std::int64_t>(arena.mCellBlock.size()));
+            arena.mVertPolyEnd.push_back(static_cast<std::int64_t>(arena.mPolyTag.size()));
+        }
     });
     // Cell and polygon index ranges of vertex @p p inside its chunk's arena.
     auto vertex_range = [&](const std::vector<std::int64_t>& rEnd, std::size_t p) {

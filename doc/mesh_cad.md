@@ -143,7 +143,7 @@ The planar triangulator underneath is public too: `triangulate_polygon_2d(outer,
 
 ![The sphere's area error with quads="all" at h = 0.4 and 0.2: flat quads at order 2, quad9 at order 4 and quad16 below quad9 at both sizes](/images/mesh_cad_quad16.png)
 
-Notebook [42](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/42_mesh_cad_surface.ipynb) renders these meshes and the Scordelis–Lo roof, checks their convergence, and measures refinement, smoothing, curved elements and quads, the interpolation error, and projection back onto the model ([project to CAD](./project_to_cad.md)) and boundary layers ([boundary layers](./boundary_layer.md)).
+Notebook [42](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/42_mesh_cad_surface.ipynb) renders these meshes and the Scordelis–Lo roof, checks their convergence, and measures refinement, smoothing, curved elements and quads, the interpolation error, and projection back onto the model ([project to CAD](./project_to_cad.md)) and boundary layers ([boundary layers](./boundary_layer.md)).
 
 ## Options
 
@@ -364,4 +364,4 @@ Collected for the roadmap's mesh-generation section in October 2026 and kept her
 - K. D. D. Willis, Y. Pu, J. Luo, H. Chu, T. Du, J. G. Lambourne, A. Solar-Lezama and W. Matusik, *Fusion 360 Gallery: a dataset and environment for programmatic CAD construction from human design sequences*, ACM Transactions on Graphics 40(4), 54 (2021).
 - Q. Zhou and A. Jacobson, *Thingi10K: a dataset of 10,000 3D-printing models*, arXiv:1605.04797 (2016).
 
-No code from Triangle, TetGen, Gmsh, CGAL or the CDT library is read or vendored; see [`THIRD_PARTY_NOTICES.md`](https://github.com/loumalouomega/meshioplusplus/blob/main/THIRD_PARTY_NOTICES.md).
+No code from Triangle, TetGen, Gmsh, CGAL or the CDT library is read or vendored; see [`THIRD_PARTY_NOTICES.md`](https://github.com/loumalouomega/meshioplusplus/blob/master/THIRD_PARTY_NOTICES.md).

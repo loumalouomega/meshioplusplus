@@ -210,6 +210,8 @@ using meshioplusplus::EvaluateCellsOptions;
 using meshioplusplus::EvaluateCellsResult;
 using meshioplusplus::ExaggerateOptions;
 using meshioplusplus::ExaggerateResult;
+using meshioplusplus::ExodusAssembly;
+using meshioplusplus::ExodusInfo;
 using meshioplusplus::ExtrudeOptions;
 using meshioplusplus::FaceSupportOptions;
 using meshioplusplus::FaceSupportResult;

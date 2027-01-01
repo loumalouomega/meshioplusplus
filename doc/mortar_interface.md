@@ -74,7 +74,7 @@ Between two flat rings cut differently, `p` reproduces a linear field to 1e-15 a
 
 ![A field carried between two cylinders that do not match](/images/math_mortar.png)
 
-The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

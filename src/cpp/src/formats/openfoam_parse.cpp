@@ -1283,13 +1283,10 @@ std::vector<std::string_view> foam_parse_collated_blocks(std::string_view rBuf,
             int depth = 0;
             pos = lb;
             while (pos < rBuf.size()) {
-                if (rBuf[pos] == '{')
-                    ++depth;
-                else if (rBuf[pos] == '}' && --depth == 0) {
-                    ++pos;
+                const char c = rBuf[pos++];
+                depth += c == '{' ? 1 : c == '}' ? -1 : 0;
+                if (depth == 0)
                     break;
-                }
-                ++pos;
             }
         }
     }
@@ -1352,7 +1349,7 @@ CollatedCase::CollatedCase(const fs::path& rCollatedDir, std::size_t NProcs) {
     for (int attempt = 0; attempt < 64; ++attempt) {
         const std::uint64_t id = ++s_seq;
         const fs::path candidate =
-            fs::temp_directory_path() /
+            fs::temp_directory_path() /  // NOSONAR(cpp:S5443): only ever a new directory, above
             ("meshioplusplus_foam_collated_" + std::to_string(id) + "_" + std::to_string(rd()));
         if (fs::create_directory(candidate, ec) && !ec) {
             mRoot = candidate;

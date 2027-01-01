@@ -63,7 +63,7 @@ Quads keep the block, the data and the regions of the quad they come from, and a
 
 On four CAD models meshed by `mesh_cad_surface` and recombined into quads (linkrods, screw, as1-oc-214 and 11752 of the [CAD corpus](./benchmarks.md#cad-corpus)), no doublet and no inner point with two quads is left, the least quality does not fall, and the sum the last three moves lower drops from 4,734 to 2,777 on linkrods and from 16,439 to 14,398 on 11752. The recombination makes no doublets itself; a grid with 14 quads split into doublets gets its regular connectivity back (`tests/cpp/test_clean_quads.cpp`).
 
-The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/107_curved_swept_meshes.ipynb) draws it.
+The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/107_curved_swept_meshes.ipynb) draws it.
 
 ## Bindings
 

@@ -1973,11 +1973,10 @@ def has_xarray() -> bool:
 
 
 def _xarray_dims_for(base_dim: str, arr) -> tuple[str, ...]:
-    if arr.ndim == 1:
-        return (base_dim,)
+    rest = [f"component_{i}" for i in range(arr.ndim - 1)]
     if arr.ndim == 2:
-        return (base_dim, "component")
-    return (base_dim, *(f"component_{i}" for i in range(arr.ndim - 1)))
+        rest = ["component"]
+    return (base_dim, *rest)
 
 
 def _to_xarray_payload(mesh, location: str = "point") -> dict:

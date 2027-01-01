@@ -22,6 +22,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,7 @@
 #include "meshioplusplus/detail/parse_guard.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/operations/units.hpp"
 #include "../detail/open_source.hpp"
 #include "../detail/typed_view.hpp"
@@ -418,8 +420,12 @@ SelafinSeriesWriter::SelafinSeriesWriter(const std::string& rPath)
 }
 
 SelafinSeriesWriter::~SelafinSeriesWriter() {
-    if (mImpl && !mImpl->mClosed)
+    try {
         Close();
+    } catch (const std::exception& e) {
+        // A destructor must not throw; an explicit Close() is how a caller learns of it.
+        log::error("{}", e.what());
+    }
 }
 
 SelafinSeriesWriter::SelafinSeriesWriter(SelafinSeriesWriter&&) noexcept = default;
@@ -445,11 +451,12 @@ void SelafinSeriesWriter::Write(double Time, const Mesh& rMesh) {
 void SelafinSeriesWriter::Close() {
     if (!mImpl || mImpl->mClosed)
         return;
-    if (mImpl->mStream.is_open()) {
-        mImpl->mStream.flush();
-        mImpl->mStream.close();
-    }
     mImpl->mClosed = true;
+    if (mImpl->mStream.is_open()) {
+        mImpl->mStream.close();
+        if (!mImpl->mStream)
+            throw WriteError("meshio++: selafin: failed writing " + mImpl->mPath);
+    }
 }
 
 std::size_t SelafinSeriesWriter::NumSteps() const {

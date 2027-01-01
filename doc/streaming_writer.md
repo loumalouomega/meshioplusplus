@@ -61,7 +61,7 @@ A `vtkhdf`, `vtu` or `xdmf` file is byte for byte the one the native whole-mesh 
 
 ## Memory
 
-The notebook [`105_block_writer.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/105_block_writer.ipynb) streams a mesh and plots the memory against `write`.
+The notebook [`105_block_writer.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/105_block_writer.ipynb) streams a mesh and plots the memory against `write`.
 
 A writer holds the slice it is given, conversion windows of 8 MiB, the compressed blocks of the slice, and the regions and field data. One hundred million tetrahedra (17 million points, a point and a cell array, slices of a million rows) peak at 71 to 86 MB of resident memory, of which about 32 MB is the slice of connectivity itself, whatever the format; see [benchmarks](./benchmarks.md#one-mesh-written-in-slices).
 

@@ -114,7 +114,7 @@ A synthetic wake of 200 steps, a mean flow and two modes that decay at different
 
 ![Two POD modes of a transient and their coefficients](/images/math_pod.png)
 
-The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

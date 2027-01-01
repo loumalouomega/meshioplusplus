@@ -52,6 +52,12 @@ The quality gate's *Coverage on New Code* condition is judged on the second scan
 tools/lcov_to_sonar.py cpp-coverage.info cpp-coverage-sonar.xml --root "$PWD"
 ```
 
+### Required checks on `master` {#required-checks}
+
+Read from the branch protection (`gh api repos/loumalouomega/meshioplusplus/branches/master/protection`) on 1 January 2027. A pull request must be up to date with `master`, and these must pass: `lint`; `C++ tests` for `KRATOS mesh / OPENMP`, `MESHIO mesh / OPENMP`, `MESHIO mesh / STL` and `NATIVE mesh / OPENMP`; `Coverage (Python + C++)`; and `test` on `macos-latest` and `windows-latest` for Python 3.10, 3.11 and 3.12. Administrators can merge past them. Everything else is advisory: the SonarCloud quality gate, CodeQL, the sanitizers, the instruction and allocation gates, the link check and the Linux `test` jobs.
+
+A required check is matched by its job's name, and one that never reports blocks every pull request. So a change that renames or removes a job of this list, such as dropping a Python version from the `test` matrix, needs the same change in the repository settings (*Settings → Branches*), which only an administrator can make.
+
 ### False positives
 
 A finding shown to be wrong is closed so the next scan does not report it again ([roadmap §6](./roadmap.md#sonarcloud-findings)), one of two ways:

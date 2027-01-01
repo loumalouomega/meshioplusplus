@@ -739,7 +739,7 @@ AdvReject AdvRemesher::LinkCondition(std::int64_t A, std::int64_t B, AdvScratch&
     rS.mLinkV.clear();
     rS.mLinkE.clear();
     for (const std::int64_t t : shared) {
-        std::int64_t o[2];
+        std::int64_t o[2] = {A, B};
         int k = 0;
         for (const std::int64_t c : mStore.mTets[static_cast<std::size_t>(t)])
             if (c != A && c != B)

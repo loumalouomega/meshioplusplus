@@ -1,0 +1,65 @@
+# What the package registries want for a release (roadmap 4.1), written by
+# tools/gen_registry_manifests.py from the files of the tag and the archives of its
+# release, and attached to that release as one zip. It sends nothing to a registry: each
+# wants a pull request from a person (doc/packaging.md).
+#
+# It runs when `cli` and when `wheels` have finished a tag, because the Windows command
+# line comes from one and the source distribution on PyPI from the other: whichever
+# finishes last has every archive, and the zip of the first is replaced.
+name: registry-manifests
+
+on:
+  workflow_run:
+    workflows: [cli, wheels]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v24.0.0
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  manifests:
+    name: Write the registries' manifests
+    runs-on: ubuntu-24.04
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    concurrency:
+      group: registry-manifests-${{ inputs.tag || github.event.workflow_run.head_branch }}
+    permissions:
+      contents: write # to attach the zip to the release
+    env:
+      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag || github.event.workflow_run.head_branch }}
+          lfs: false
+          persist-credentials: false
+      - name: Fetch the release's archives
+        run: |
+          version="${TAG#v}"
+          mkdir assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets \
+            --pattern "meshioplusplus-cli-${version}-windows-x86_64.zip" \
+            --pattern "meshioplusplus-octave-${version}.tar.gz" || true
+          curl -fsSL --retry 5 -o "assets/${TAG}.tar.gz" \
+            "https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          sdist="meshioplusplus-${version}.tar.gz"
+          curl -fsSL --retry 5 -o "assets/${sdist}" \
+            "https://files.pythonhosted.org/packages/source/m/meshioplusplus/${sdist}" ||
+            rm -f "assets/${sdist}"
+      - name: Write the manifests
+        run: python3 tools/gen_registry_manifests.py --version "$TAG" --assets assets --out registry
+      - name: Attach them to the release
+        run: |
+          name="meshioplusplus-registry-manifests-${TAG#v}.zip"
+          (cd registry && zip -qr "../$name" .)
+          gh release upload "$TAG" "$name" --repo "$GITHUB_REPOSITORY" --clobber
