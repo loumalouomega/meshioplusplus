@@ -275,6 +275,13 @@ def _generate_points(axis):
     return points
 
 
+def _dtype_of(data_type, dtype_names):
+    try:
+        return dtype_names[data_type.lower()]
+    except KeyError:
+        raise ReadError(f"VTK data type '{data_type}' is not read") from None
+
+
 def _read_array(f, dtype, count, is_ascii):
     """``count`` values, big-endian when binary, and the end of their line.
 
@@ -311,11 +318,11 @@ def unread_tokens(f, line, split, num_tokens):
 
 
 def _read_coords(f, data_type, is_ascii, num_points, dtype_names):
-    return _read_array(f, dtype_names[data_type], num_points, is_ascii)
+    return _read_array(f, _dtype_of(data_type, dtype_names), num_points, is_ascii)
 
 
 def _read_points(f, data_type, is_ascii, num_points, dtype_names):
-    points = _read_array(f, dtype_names[data_type], num_points * 3, is_ascii)
+    points = _read_array(f, _dtype_of(data_type, dtype_names), num_points * 3, is_ascii)
     return points.reshape((num_points, 3))
 
 
@@ -340,7 +347,9 @@ def _read_scalar_field(f, num_data, split, is_ascii, dtype_names):
     if not lookup or lookup[0].upper() != "LOOKUP_TABLE":
         raise ReadError("VTK: SCALARS requires LOOKUP_TABLE")
 
-    data = _read_array(f, dtype_names[data_type], num_data * num_comp, is_ascii)
+    data = _read_array(
+        f, _dtype_of(data_type, dtype_names), num_data * num_comp, is_ascii
+    )
     data = data.reshape(-1, num_comp)
     return {data_name: data}
 
@@ -350,7 +359,7 @@ def _read_field(f, num_data, split, shape, is_ascii, dtype_names):
     data_type = split[2].lower()
 
     count = int(np.prod(shape)) * num_data
-    data = _read_array(f, dtype_names[data_type], count, is_ascii)
+    data = _read_array(f, _dtype_of(data_type, dtype_names), count, is_ascii)
     data = data.reshape(-1, *shape)
     return {data_name: data}
 
@@ -372,7 +381,9 @@ def _read_fields(f, num_fields, is_ascii, dtype_names):
 
         shape0 = int(shape0)
         shape1 = int(shape1)
-        dat = _read_array(f, dtype_names[data_type.lower()], shape0 * shape1, is_ascii)
+        dat = _read_array(
+            f, _dtype_of(data_type, dtype_names), shape0 * shape1, is_ascii
+        )
         if shape0 != 1:
             dat = dat.reshape((shape1, shape0))
 

@@ -209,6 +209,8 @@ src/cpp/src/formats/patran.cpp	log::warn	Patran results
 src/cpp/src/formats/pcd.cpp	log::warn	PCD holds points only. Skipping
 src/cpp/src/formats/pcd.cpp	log::warn	PCD requires 3D points; padding with zeros
 src/cpp/src/formats/pcd.cpp	log::warn	PCD: WIDTH*HEIGHT (
+src/cpp/src/formats/ply.cpp	log::warn	PLY: skipping the
+src/cpp/src/formats/ply.cpp	log::warn	PLY: the list '
 src/cpp/src/formats/ply.cpp	log::warn	PLY: writing the extracted skin of the volume cells;
 src/cpp/src/formats/pyfr.cpp	log::warn	pyfr: '
 src/cpp/src/formats/pyfr.cpp	log::warn	pyfr: pyramids of order

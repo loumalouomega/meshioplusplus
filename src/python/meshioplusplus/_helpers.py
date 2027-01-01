@@ -757,7 +757,9 @@ def _read_file(
                 piece,
                 ghosts,
             )
-        except ReadError as e:
+        except (ReadError, UnicodeDecodeError) as e:
+            if isinstance(e, UnicodeDecodeError):
+                e = ReadError(f"not a text file ({e.reason} at byte {e.start})")
             _LOG.debug("meshio++: %s: '%s' declined: %s", path, file_format, e)
             failures.append((file_format, e))
 

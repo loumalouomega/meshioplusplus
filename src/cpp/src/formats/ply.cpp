@@ -108,12 +108,20 @@ struct VProp {
     DType mDtype;
 };
 
-// One property of the face element, in header order: the vertex-index list
-// or a scalar that becomes per-face cell data.
+// One property of an element, in header order: a scalar, or a list with the
+// dtype of its count.
 struct FProp {
     std::string mName;
     DType mDtype;
     bool mIsList;
+    DType mCountDtype = DType::UInt8;
+};
+
+// An element neither "vertex" nor "face", whose rows are skipped.
+struct PlyOther {
+    std::string mName;
+    std::size_t mCount;
+    std::vector<FProp> mProps;
 };
 
 // Read one scalar of `dt` from the buffer at pos into NDArray element idx,
@@ -182,9 +190,29 @@ Mesh read_ply(const std::string& rPath) {
 
     std::size_t num_verts = 0, num_faces = 0;
     std::vector<VProp> vprops;
-    DType face_count_dt = DType::UInt8, face_index_dt = DType::Int32;
-    bool have_face = false;
+    bool have_vertex = false, have_face = false;
     std::vector<FProp> fprops;
+    std::size_t index_list = SIZE_MAX;  // the property of `fprops` that is the connectivity
+    std::vector<PlyOther> before_vertex, before_face;
+
+    const auto read_props = [&](std::string& rLine, std::vector<FProp>& rProps) {
+        rLine = next_sig();
+        while (rLine.starts_with("property")) {
+            detail::TextStream ps(rLine);
+            std::string p, kind, count, type, name;
+            ps >> p >> kind;
+            if (kind == "list") {
+                ps >> count >> type >> name;
+                rProps.push_back({name, ply_to_dtype(type), true, ply_to_dtype(count)});
+                if (detail::is_float_dtype(rProps.back().mCountDtype))
+                    throw ReadError("PLY: a list with a fractional count");
+            } else {
+                ps >> name;
+                rProps.push_back({name, ply_to_dtype(kind), false});
+            }
+            rLine = next_sig();
+        }
+    };
 
     std::string line = next_sig();
     while (line != "end_header") {
@@ -201,6 +229,7 @@ Mesh read_ply(const std::string& rPath) {
             detail::checked_count(count, buf.size(), "PLY", "element");
             if (ename == "vertex") {
                 num_verts = count;
+                have_vertex = true;
                 line = next_sig();
                 while (line.starts_with("property")) {
                     detail::TextStream ps(line);
@@ -214,38 +243,55 @@ Mesh read_ply(const std::string& rPath) {
             } else if (ename == "face") {
                 num_faces = count;
                 have_face = true;
-                line = next_sig();
-                bool got_list = false;
-                while (line.starts_with("property")) {
-                    detail::TextStream ps(line);
-                    std::string p, kind;
-                    ps >> p >> kind;
-                    if (kind == "list") {
-                        std::string ct, it, nm;
-                        ps >> ct >> it >> nm;
-                        if (got_list)
-                            throw ReadError("PLY: more than one list property on the faces");
-                        face_count_dt = ply_to_dtype(ct);
-                        face_index_dt = ply_to_dtype(it);
-                        got_list = true;
-                        fprops.push_back({nm, face_index_dt, true});
-                    } else {
-                        // A scalar face property: per-face cell data.
-                        std::string nm;
-                        ps >> nm;
-                        fprops.push_back({nm, ply_to_dtype(kind), false});
-                    }
-                    line = next_sig();
+                if (!have_vertex)
+                    throw ReadError("PLY: the faces come before the vertices");
+                read_props(line, fprops);
+                // The connectivity: the list of the usual name, or the first.
+                for (std::size_t k = 0; k < fprops.size(); ++k) {
+                    if (!fprops[k].mIsList)
+                        continue;
+                    const bool usual =
+                        fprops[k].mName == "vertex_indices" || fprops[k].mName == "vertex_index";
+                    if (index_list == SIZE_MAX || usual)
+                        index_list = k;
+                    if (usual)
+                        break;
                 }
-                if (!got_list && num_faces > 0)
+                if (index_list == SIZE_MAX && num_faces > 0)
                     throw ReadError("PLY: face element without vertex index list");
             } else {
-                throw ReadError("PLY: unsupported element '" + ename + "'");
+                PlyOther other{ename, count, {}};
+                read_props(line, other.mProps);
+                if (count > 0)
+                    log::warn("PLY: skipping the {} row(s) of the element '{}'", count, ename);
+                // Nothing is read after the faces.
+                if (!have_face)
+                    (have_vertex ? before_face : before_vertex).push_back(std::move(other));
             }
         } else {
             throw ReadError("PLY: unexpected header line '" + line + "'");
         }
     }
+
+    const auto skip = [&](const std::vector<PlyOther>& rOthers) {
+        for (const PlyOther& r_other : rOthers)
+            for (std::size_t i = 0; i < r_other.mCount && pos < buf.size(); ++i) {
+                if (!is_binary) {
+                    read_line();
+                    continue;
+                }
+                for (const FProp& r_prop : r_other.mProps) {
+                    std::size_t n = 1;
+                    if (r_prop.mIsList)
+                        n = detail::checked_count(rd_int_val(buf, pos, r_prop.mCountDtype, big),
+                                                  buf.size() - std::min(pos, buf.size()), "PLY",
+                                                  "list");
+                    pos += n * dtype_size(r_prop.mDtype);
+                }
+            }
+        pos = std::min(pos, buf.size());
+    };
+    skip(before_vertex);
 
     // Vertex properties -> per-property arrays.
     std::vector<NDArray> vcols;
@@ -324,23 +370,25 @@ Mesh read_ply(const std::string& rPath) {
         mesh.AddPointData(nm, std::move(vcols[c]));
     }
 
-    // Faces -> cell blocks grouped by consecutive vertex count; the scalar
-    // face properties become one cell-data array per block.
+    skip(before_face);
+
+    // Faces -> cell blocks grouped by consecutive vertex count; the other
+    // face properties become one cell-data array per block, a list as long as
+    // every face's one row per face.
     if (have_face) {
         std::size_t cur_n = SIZE_MAX;
         std::vector<std::int64_t> cur_conn;
         std::size_t cur_count = 0;
-        // Raw bytes of each scalar property for the block being collected,
+        // Raw bytes of each other property for the block being collected,
         // and everything flushed so far (one array per block).
-        std::vector<std::size_t> scalar_of(fprops.size(), SIZE_MAX);
-        std::vector<std::size_t> scalar_props;
+        std::vector<std::size_t> data_props;
         for (std::size_t k = 0; k < fprops.size(); ++k)
-            if (!fprops[k].mIsList) {
-                scalar_of[k] = scalar_props.size();
-                scalar_props.push_back(k);
-            }
-        std::vector<std::vector<unsigned char>> cur_bytes(scalar_props.size());
-        std::vector<std::vector<NDArray>> face_data(scalar_props.size());
+            if (k != index_list)
+                data_props.push_back(k);
+        // A list's length: of the first face, and 0 once a face differs.
+        std::vector<std::size_t> widths(data_props.size(), SIZE_MAX);
+        std::vector<std::vector<unsigned char>> cur_bytes(data_props.size());
+        std::vector<std::vector<NDArray>> face_data(data_props.size());
         auto flush = [&]() {
             if (cur_count == 0)
                 return;
@@ -348,8 +396,13 @@ Mesh read_ply(const std::string& rPath) {
             if (!cur_conn.empty())  // zero-vertex faces: nothing to copy, and no buffer
                 std::memcpy(data.Data(), cur_conn.data(), cur_conn.size() * sizeof(std::int64_t));
             mesh.AddCellBlock(cell_type_from_count(cur_n), std::move(data));
-            for (std::size_t s = 0; s < scalar_props.size(); ++s) {
-                NDArray col(fprops[scalar_props[s]].mDtype, {cur_count});
+            for (std::size_t s = 0; s < data_props.size(); ++s) {
+                const FProp& r_prop = fprops[data_props[s]];
+                if (r_prop.mIsList && widths[s] == 0)
+                    continue;
+                NDArray col(r_prop.mDtype, r_prop.mIsList
+                                               ? std::vector<std::size_t>{cur_count, widths[s]}
+                                               : std::vector<std::size_t>{cur_count});
                 std::memcpy(col.Data(), cur_bytes[s].data(), cur_bytes[s].size());
                 face_data[s].push_back(std::move(col));
                 cur_bytes[s].clear();
@@ -360,49 +413,66 @@ Mesh read_ply(const std::string& rPath) {
         for (std::size_t f = 0; f < num_faces; ++f) {
             std::size_t n = 0;
             std::vector<std::int64_t> idx;
-            // The scalars of this face, held until its vertex count is known.
+            // The other values of this face, held until its vertex count is known.
             std::vector<NDArray> vals;
-            vals.reserve(scalar_props.size());
+            vals.reserve(data_props.size());
             std::optional<detail::TextStream> rs;
             std::string row;
             if (!is_binary) {
                 row = read_line();
                 rs.emplace(row);
             }
-            for (const FProp& fp : fprops) {
-                if (fp.mIsList) {
-                    if (is_binary) {
-                        n = detail::checked_count(rd_int_val(buf, pos, face_count_dt, big),
-                                                  buf.size() - std::min(pos, buf.size()), "PLY",
-                                                  "face vertex");
-                        idx.resize(n);
-                        for (std::size_t j = 0; j < n; ++j)
-                            idx[j] = rd_int_val(buf, pos, face_index_dt, big);
-                    } else {
-                        long long cnt = 0;
-                        if (!(*rs >> cnt))
-                            throw ReadError("PLY: a face row without a vertex count");
-                        n = detail::checked_count(cnt, buf.size(), "PLY", "face vertex");
-                        idx.resize(n);
-                        for (std::size_t j = 0; j < n; ++j)
-                            *rs >> idx[j];
-                    }
-                } else {
-                    NDArray v(fp.mDtype, {1});
-                    if (is_binary) {
-                        rd_into(v, 0, buf, pos, big);
-                    } else {
-                        std::string t;
-                        if (!(*rs >> t))
-                            throw ReadError("PLY: a face row is missing the property '" +
-                                            fp.mName + "'");
-                        if (detail::is_float_dtype(fp.mDtype))
-                            detail::vtu_store(v, 0, detail::parse_double(t), 0);
-                        else
-                            detail::vtu_store(v, 0, 0.0, std::strtoll(t.c_str(), nullptr, 10));
-                    }
-                    vals.push_back(std::move(v));
+            const auto read_value = [&](NDArray& rTo, std::size_t At, const FProp& rProp) {
+                if (is_binary) {
+                    rd_into(rTo, At, buf, pos, big);
+                    return;
                 }
+                std::string t;
+                if (!(*rs >> t))
+                    throw ReadError("PLY: a face row is missing the property '" + rProp.mName +
+                                    "'");
+                if (detail::is_float_dtype(rProp.mDtype))
+                    detail::vtu_store(rTo, At, detail::parse_double(t), 0);
+                else
+                    detail::vtu_store(rTo, At, 0.0, std::strtoll(t.c_str(), nullptr, 10));
+            };
+            for (std::size_t k = 0; k < fprops.size(); ++k) {
+                const FProp& fp = fprops[k];
+                std::size_t count = 1;
+                if (fp.mIsList) {
+                    long long cnt = 0;
+                    if (is_binary)
+                        cnt = rd_int_val(buf, pos, fp.mCountDtype, big);
+                    else if (!(*rs >> cnt))
+                        throw ReadError("PLY: a face row without the count of '" + fp.mName + "'");
+                    count = detail::checked_count(
+                        cnt, buf.size() - std::min(pos, buf.size()) + row.size(), "PLY",
+                        "face vertex");
+                }
+                if (k == index_list) {
+                    n = count;
+                    idx.resize(n);
+                    for (std::size_t j = 0; j < n; ++j)
+                        if (is_binary)
+                            idx[j] = rd_int_val(buf, pos, fp.mDtype, big);
+                        else
+                            *rs >> idx[j];
+                    continue;
+                }
+                NDArray v(fp.mDtype, {count});
+                for (std::size_t j = 0; j < count; ++j)
+                    read_value(v, j, fp);
+                if (fp.mIsList) {
+                    std::size_t& r_width = widths[vals.size()];
+                    if (r_width == SIZE_MAX) {
+                        r_width = count;
+                    } else if (r_width != 0 && r_width != count) {
+                        log::warn("PLY: the list '{}' is not of one length on every face; not read",
+                                  fp.mName);
+                        r_width = 0;
+                    }
+                }
+                vals.push_back(std::move(v));
             }
             if (n != cur_n) {
                 flush();
@@ -411,14 +481,16 @@ Mesh read_ply(const std::string& rPath) {
             cur_conn.insert(cur_conn.end(), idx.begin(), idx.end());
             for (std::size_t s = 0; s < vals.size(); ++s) {
                 const unsigned char* b = reinterpret_cast<const unsigned char*>(vals[s].Data());
-                cur_bytes[s].insert(cur_bytes[s].end(), b, b + dtype_size(vals[s].Dtype()));
+                if (widths[s] != 0)
+                    cur_bytes[s].insert(cur_bytes[s].end(), b,
+                                        b + vals[s].Size() * dtype_size(vals[s].Dtype()));
             }
             ++cur_count;
         }
         flush();
-        for (std::size_t s = 0; s < scalar_props.size(); ++s)
-            if (!face_data[s].empty())
-                mesh.AddCellData(fprops[scalar_props[s]].mName, std::move(face_data[s]));
+        for (std::size_t s = 0; s < data_props.size(); ++s)
+            if (!face_data[s].empty() && widths[s] != 0)
+                mesh.AddCellData(fprops[data_props[s]].mName, std::move(face_data[s]));
     }
 
     return mesh;

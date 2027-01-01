@@ -31,7 +31,9 @@ Blank/`#`-comment lines are skipped.
 - `s 1` / `s off` — smooth-shading toggle, ignored.
 - `f i1[/t1[/n1]] i2/... ...` — a face; only the part before the first `/` of each token is used as the vertex index (1-based). All faces in a "run" must have the same vertex count; the run breaks (opening a new cell block) as soon as the count changes, or a new `g` line appears.
 - `g <name>` — starts a new group and increments a running group-id counter (starting at -1, so faces before any `g` get group id -1). Only the group's running **id** is kept — the name string itself is not stored.
-- Any other keyword is silently ignored.
+- Any other keyword is silently ignored; a file with no keyword of the format at all is refused.
+- A negative index counts back from the last row read so far (`-1` is the last `v`, `vt` or `vn` above the face).
+- A line that ends in a backslash goes on in the next one; a comment does not.
 
 Empty trailing groups (e.g. a `g` line with no faces after it) are dropped after the full file is scanned.
 

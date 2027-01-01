@@ -8,7 +8,7 @@ import os
 import numpy as np
 
 from .. import _provenance
-from .._exceptions import WriteError
+from .._exceptions import ReadError, WriteError
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
 from .._regions import Region
@@ -60,6 +60,13 @@ def _read_materials(mesh, directory, libraries):
                 have_texture = True
 
 
+#: The keywords of an OBJ file, most of them not read.
+_KEYWORDS = frozenset(
+    "v vn vt vp f l p g o s mg usemtl mtllib deg cstype curv curv2 surf parm trim hole "
+    "scrv sp end usemap maplib bevel lod con call csh".split()
+)
+
+
 def read_buffer(f, directory=None):
     points = []
     vertex_normals = []
@@ -72,6 +79,7 @@ def read_buffer(f, directory=None):
     face_mats = []
     material = -1
     materials, mtllibs = [], []
+    known = unknown = False
     while True:
         line = f.readline()
 
@@ -84,7 +92,12 @@ def read_buffer(f, directory=None):
         if len(strip) == 0 or strip[0] == "#":
             continue
 
+        while strip.endswith("\\"):  # the line goes on in the next one
+            strip = strip[:-1] + " " + f.readline().strip()
+
         split = strip.split()
+        known = known or split[0] in _KEYWORDS
+        unknown = unknown or split[0] not in _KEYWORDS
 
         if split[0] == "v":
             points.append([float(item) for item in split[1:]])
@@ -97,8 +110,10 @@ def read_buffer(f, directory=None):
             pass
         elif split[0] == "f":
             dat = [int(item.split("/")[0]) for item in split[1:]]
-            vts = [_corner_index(item, 1) for item in split[1:]]
-            vns = [_corner_index(item, 2) for item in split[1:]]
+            # A negative index counts back from the last row read so far.
+            dat = [k if k >= 0 else max(len(points) + k + 1, 0) for k in dat]
+            vts = [_corner_index(item, 1, len(texture_coords)) for item in split[1:]]
+            vns = [_corner_index(item, 2, len(vertex_normals)) for item in split[1:]]
             if len(face_groups) == 0 or (
                 len(face_groups[-1]) > 0 and len(face_groups[-1][-1]) != len(dat)
             ):
@@ -132,6 +147,9 @@ def read_buffer(f, directory=None):
         else:
             # who knows
             pass
+
+    if unknown and not known:
+        raise ReadError("OBJ: no line of the file is one of an OBJ file")
 
     # There may be empty groups, too. <https://github.com/nschloe/meshio/issues/770>
     # Remove them.
@@ -204,14 +222,16 @@ def read_buffer(f, directory=None):
     return mesh
 
 
-def _corner_index(token, slot):
+def _corner_index(token, slot, rows):
     """The 0-based ``vt`` (slot 1) or ``vn`` (slot 2) index of a face corner
-    (``v/vt``, ``v/vt/vn``, ``v//vn``), or -1 when it names none."""
+    (``v/vt``, ``v/vt/vn``, ``v//vn``) after ``rows`` of them, or -1 when it
+    names none."""
     parts = token.split("/")
     if len(parts) <= slot or not parts[slot]:
         return -1
     try:
-        return int(parts[slot]) - 1
+        index = int(parts[slot])
+        return index - 1 if index >= 0 else max(rows + index, -1)
     except ValueError:
         return -1
 

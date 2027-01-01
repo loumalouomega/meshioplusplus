@@ -32,6 +32,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -222,7 +223,63 @@ struct ObjChunk {
     AttributeRows mVn, mVt;
     std::vector<std::int64_t> mIdx, mCornerVt, mCornerVn;  // per corner
     std::vector<ObjEvent> mEvents;
+    bool mKnown = false, mUnknown = false;  // whether it has lines of OBJ, and others
 };
+
+/// A negative index counts back from the last row read so far, which a chunk of the file
+/// does not know: it holds `kObjRelative` plus the row's place counted from the chunk's start.
+constexpr std::int64_t kObjRelative = -(std::int64_t{1} << 60);
+
+/// The 0-based row an index of the file names, @p Rows of its chunk read before it.
+std::int64_t obj_row(std::int64_t Index, std::size_t Rows) {
+    return Index < 0 && Index > kObjRelative / 2
+               ? kObjRelative + static_cast<std::int64_t>(Rows) + Index
+               : Index - 1;
+}
+
+/// Turn the rows counted from a chunk's start into rows of the file.
+void obj_resolve_rows(std::vector<std::int64_t>& rRows, std::size_t Before) {
+    for (std::int64_t& r_row : rRows)
+        if (r_row < kObjRelative / 2)
+            r_row = std::max<std::int64_t>(r_row - kObjRelative + static_cast<std::int64_t>(Before),
+                                           -1);
+}
+
+/// @p Text with each line that ends in a backslash joined to the next, in @p rOut; false,
+/// with nothing written, when there is none. A comment is never continued.
+bool obj_join_lines(std::string_view Text, std::string& rOut) {
+    const auto last_mark = [](std::string_view Line) {
+        std::size_t e = Line.size();
+        while (e > 0 && detail::text_is_blank(Line[e - 1]))
+            --e;
+        return e;
+    };
+    bool any = false;
+    for (std::size_t at = Text.find('\\'); at != std::string_view::npos && !any;
+         at = Text.find('\\', at + 1)) {
+        std::size_t k = at + 1;
+        while (k < Text.size() && Text[k] != '\n' && detail::text_is_blank(Text[k]))
+            ++k;
+        any = k >= Text.size() || Text[k] == '\n';
+    }
+    if (!any)
+        return false;
+    rOut.reserve(Text.size() + 1);
+    detail::TextCursor cursor(Text);
+    while (!cursor.AtEnd()) {
+        const std::string_view line = cursor.Line();
+        const std::size_t end = last_mark(line);
+        const std::size_t first = line.find_first_not_of(" \t");
+        if (end > 0 && line[end - 1] == '\\' && line[first] != '#') {
+            rOut.append(line.substr(0, end - 1));
+            rOut.push_back(' ');
+        } else {
+            rOut.append(line);
+            rOut.push_back('\n');
+        }
+    }
+    return true;
+}
 
 void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
     detail::TextCursor cursor(Text);
@@ -271,17 +328,18 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
                     ++i;
                 }
                 const std::size_t last = slash == std::string_view::npos ? i : slash;
-                rOut.mIdx.push_back(obj_stoll(rest.substr(first, last - first)) - 1);
+                rOut.mIdx.push_back(
+                    obj_row(obj_stoll(rest.substr(first, last - first)), rOut.mPoints.size() / 3));
                 // `v/vt`, `v/vt/vn`: the texture index; `v` and `v//vn` have none.
                 // `v/vt/vn` and `v//vn`: the normal index.
-                const auto corner_index = [&](std::size_t From) {
+                const auto corner_index = [&](std::size_t From, std::size_t Rows) {
                     if (From >= i || rest[From] == '/')
                         return std::int64_t(-1);
                     std::size_t end = From;
                     while (end < i && rest[end] != '/')
                         ++end;
                     try {
-                        return obj_stoll(rest.substr(From, end - From)) - 1;
+                        return obj_row(obj_stoll(rest.substr(From, end - From)), Rows);
                     } catch (const std::exception&) {
                         return std::int64_t(-1);
                     }
@@ -289,12 +347,12 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
                 std::int64_t vt_index = -1;
                 std::int64_t vn_index = -1;
                 if (slash != std::string_view::npos) {
-                    vt_index = corner_index(slash + 1);
+                    vt_index = corner_index(slash + 1, rOut.mVt.mRows);
                     std::size_t slash2 = slash + 1;
                     while (slash2 < i && rest[slash2] != '/')
                         ++slash2;
                     if (slash2 < i)
-                        vn_index = corner_index(slash2 + 1);
+                        vn_index = corner_index(slash2 + 1, rOut.mVn.mRows);
                 }
                 rOut.mCornerVt.push_back(vt_index);
                 rOut.mCornerVn.push_back(vn_index);
@@ -315,6 +373,12 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
             rOut.mEvents.push_back({ObjEvent::Kind::Group, 0, 0, {}});
         }
         // 's' and others: ignored.
+        static const std::unordered_set<std::string_view> keywords = {
+            "v",      "vn",     "vt",    "vp",     "f",      "l",    "p",      "g",
+            "o",      "s",      "mg",    "usemtl", "mtllib", "deg",  "cstype", "curv",
+            "curv2",  "surf",   "parm",  "trim",   "hole",   "scrv", "sp",     "end",
+            "usemap", "maplib", "bevel", "lod",    "con",    "call", "csh"};
+        (rOut.mKnown || keywords.contains(tag) ? rOut.mKnown : rOut.mUnknown) = true;
     }
 }
 
@@ -322,7 +386,8 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
 
 Mesh read_obj(const std::string& rPath) {
     const detail::FileSource source = detail::open_source(rPath, "Could not open file: " + rPath);
-    const std::string_view text = source.View();
+    std::string joined;
+    const std::string_view text = obj_join_lines(source.View(), joined) ? joined : source.View();
     std::vector<std::size_t> cuts{0, text.size()};
     if (text.size() >= detail::chunked_lines_min_bytes && detail::parallel_workers() > 1)
         cuts = detail::chunk_lines(text, 0, text.size());
@@ -342,6 +407,10 @@ Mesh read_obj(const std::string& rPath) {
         if (r_error)
             std::rethrow_exception(r_error);  // the first in the file
 
+    if (std::any_of(chunks.begin(), chunks.end(), [](const auto& c) { return c.mUnknown; }) &&
+        std::none_of(chunks.begin(), chunks.end(), [](const auto& c) { return c.mKnown; }))
+        throw ReadError("OBJ: no line of the file is one of an OBJ file");
+
     std::vector<double> points;  // flat x, y, z
     AttributeRows vn, vt;
     std::vector<FaceBlock> blocks;
@@ -352,6 +421,9 @@ Mesh read_obj(const std::string& rPath) {
     for (const ObjChunk& r_chunk : chunks)
         num_values += r_chunk.mPoints.size();
     for (ObjChunk& r_chunk : chunks) {
+        obj_resolve_rows(r_chunk.mIdx, points.size() / 3);
+        obj_resolve_rows(r_chunk.mCornerVt, vt.mRows);
+        obj_resolve_rows(r_chunk.mCornerVn, vn.mRows);
         if (points.empty() && chunks.size() == 1) {
             points = std::move(r_chunk.mPoints);
         } else {

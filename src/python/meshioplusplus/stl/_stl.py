@@ -80,7 +80,10 @@ def iter_loadtxt(
             items = line.split()[-3:]
             usecols_ = range(len(items)) if usecols is None else usecols
             for idx in usecols_:
-                yield dtype(items[idx])
+                try:
+                    yield dtype(items[idx])
+                except ValueError:
+                    raise ReadError(f"STL: '{line[:60]}' is no facet line") from None
 
         if items is None:
             iter_loadtxt.rowlength = 3
@@ -135,7 +138,11 @@ def _read_ascii(f, header=None):
     )
 
     if data.shape[0] % 4 != 0:
-        raise ReadError()
+        raise ReadError("STL: a facet is not a normal and three vertices")
+    if data.shape[0] == 0 and not solids:
+        raise ReadError(
+            "STL: neither a binary file of the size it declares nor an ASCII one"
+        )
 
     # split off the facet normals
     facet_rows = np.zeros(len(data), dtype=bool)

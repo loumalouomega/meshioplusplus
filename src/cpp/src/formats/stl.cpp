@@ -279,6 +279,16 @@ Mesh read_binary(const char* pTriangles, std::uint32_t num_tri) {
     return build_mesh(verts, DType::Float32, nullptr, &attributes);
 }
 
+/// An ASCII file that gave no facet must at least be one: it starts with "solid".
+Mesh stl_checked_ascii(std::string_view Body, std::string_view Text) {
+    Mesh mesh = read_ascii(Body, Text);
+    const std::size_t first = Text.find_first_not_of(" \t\r\n");
+    if (mesh.NumCellBlocks() == 0 && first != std::string_view::npos &&
+        !Text.substr(first).starts_with("solid"))
+        throw ReadError("STL: neither a binary file of the size it declares nor an ASCII one");
+    return mesh;
+}
+
 }  // namespace
 
 Mesh read_stl(const std::string& rPath) {
@@ -287,7 +297,7 @@ Mesh read_stl(const std::string& rPath) {
     const std::string_view text = source.View();
 
     if (text.size() < 80)
-        return read_ascii(text, text);
+        return stl_checked_ascii(text, text);
 
     // A file of 80..83 bytes has no complete triangle count: it is ASCII.
     if (text.size() >= 84) {
@@ -299,8 +309,8 @@ Mesh read_stl(const std::string& rPath) {
 
     // Fall back to ascii: skip the first line.
     const std::size_t eol = text.find('\n');
-    return read_ascii(eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1),
-                      text);
+    return stl_checked_ascii(
+        eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1), text);
 }
 
 namespace {

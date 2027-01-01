@@ -256,8 +256,17 @@ def read(filename, time_step=0, piece=None):
     return mesh
 
 
+def _open(filename):
+    try:
+        return open_netcdf(filename)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ReadError(f"Exodus: cannot open '{filename}': {exc}") from None
+
+
 def _read_one(filename, time_step=0):  # noqa: C901
-    with open_netcdf(filename) as nc:
+    with _open(filename) as nc:
         # assert nc.version == np.float32(5.1)
         # assert nc.api_version == np.float32(5.1)
         # assert nc.floating_point_word_size == 8

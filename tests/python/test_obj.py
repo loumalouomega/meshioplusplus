@@ -123,3 +123,34 @@ def test_materials_and_a_texture_round_trip(tmp_path, engine, monkeypatch):
         assert regions == {"red": [0], "material0": [1]}
         assert bytes(back.field_data["texture:png"]) == _png.encode(image)
         assert np.allclose(back.field_data["obj:material:red:Kd"], [1, 0, 0])
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_continued_lines_and_relative_indices(tmp_path, engine):
+    path = tmp_path / "a.obj"
+    path.write_text(
+        "# a comment is not continued \\\n"
+        "v 0 0 0\nv 1 0 0\nv 1 1 \\\n  0\nvt 0 0\nvt 1 0\nvt 1 1\n"
+        "f -3/-3 \\  \n -2/-2 \\\n-1/-1\n"
+        "v 0 1 0\nvt 0 1\nf 1/1 -2/-2 -1/-1\n"
+    )
+    if engine == "core":
+        mesh = meshioplusplus._core.obj_read(str(path))
+    else:
+        mesh = meshioplusplus.obj._obj.read(path)
+    assert mesh.points.tolist() == [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]
+    assert [c.data.tolist() for c in mesh.cells] == [[[0, 1, 2], [0, 2, 3]]]
+    assert mesh.point_data["uv"].tolist() == [[0, 0], [1, 0], [1, 1], [0, 1]]
+
+
+def test_relative_indices_of_a_file_read_in_chunks(tmp_path):
+    # Above the size the core splits between its threads.
+    n = 60000
+    path = tmp_path / "a.obj"
+    with open(path, "w") as f:
+        for i in range(n):
+            f.write(f"v {i} 0 0\nv {i} 1 0\nv {i} 0 1\nf -3 -2 -1\n")
+    mesh = meshioplusplus._core.obj_read(str(path))
+    assert np.array_equal(
+        np.concatenate([c.data for c in mesh.cells]), np.arange(3 * n).reshape(-1, 3)
+    )
