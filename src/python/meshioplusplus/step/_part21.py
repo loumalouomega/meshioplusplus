@@ -14,9 +14,14 @@ from .._exceptions import ReadError
 
 PREFIX = "meshio++: step: "
 
-_END = re.compile(r"'[^']*'|\"[^\"]*\"|/\*.*?\*/|;", re.S)
+# A comment ends at its first "*/". Written so that it cannot run past one: with a
+# lazy ".*?" under a repetition, a run of comments matches in exponentially many ways.
+_COMMENT = r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/"
+_SKIP = rf"(?:\s|{_COMMENT})*"  # space and comments between two tokens
+
+_END = re.compile(rf"'[^']*'|\"[^\"]*\"|{_COMMENT}|;")
 _TOKEN = re.compile(
-    r"(?:\s|/\*.*?\*/)*(?:"
+    _SKIP + r"(?:"
     r"(?P<string>'(?:[^']|'')*')"
     r"|\#(?P<ref>\d+)"
     r"|(?P<real>[+-]?\d*\.\d*(?:[eE][+-]?\d+)?(?![A-Za-z_]))"
@@ -127,11 +132,11 @@ class StepFile:
         with open(filename, "rb") as f:
             text = f.read().decode("latin-1")
         self.size = len(text)
-        start = re.match(r"(?:\s|/\*.*?\*/|\xef\xbb\xbf)*", text, re.S).end()
+        start = re.match(rf"(?:\s|{_COMMENT}|\xef\xbb\xbf)*", text).end()
         if not text.startswith("ISO-10303-21", start):
             raise ReadError(f"{PREFIX}the file does not start with ISO-10303-21")
         self._text: dict = {}
-        head = re.compile(r"(?:\s|/\*.*?\*/)*#(\d+)\s*=(.*)", re.S)
+        head = re.compile(_SKIP + r"#(\d+)\s*=(.*)", re.S)
         for match in _END.finditer(text, start):
             if match.group() != ";":
                 continue
@@ -167,7 +172,7 @@ class StepFile:
 
     def simple(self, ident) -> str:
         """The keyword of an instance that is not a complex one, else ``""``."""
-        match = re.match(r"(?:\s|/\*.*?\*/)*(\w*)", self._text.get(ident, ""), re.S)
+        match = re.match(_SKIP + r"(\w*)", self._text.get(ident, ""))
         return match.group(1)
 
 

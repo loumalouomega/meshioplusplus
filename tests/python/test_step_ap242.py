@@ -15,7 +15,7 @@ import meshioplusplus as mio
 from meshioplusplus import _fallback, _provenance, step
 from meshioplusplus._exceptions import ReadError, WriteError
 from meshioplusplus._fit_cad import has_occt
-from meshioplusplus.step import _tessellated
+from meshioplusplus.step import _part21, _tessellated
 
 from .analytic_surfaces import box_skin, cylinder
 
@@ -251,3 +251,10 @@ def test_the_cli_takes_the_geometry(tmp_path):
     source = str(HERE / "plate_pmi.step")
     main(["convert", "--cad-geometry", "tessellated", source, str(out)])
     assert _volume(mio.read(out)) == PLATE
+
+
+def test_a_run_of_comments_is_skipped_without_backtracking():
+    # took exponential time while a comment could match past its own "*/"
+    bad = "/*" + "*//*" * 40
+    assert _part21._TOKEN.match(bad) is None
+    assert _part21._TOKEN.match("/* a ** b */ /**/ #7")["ref"] == "7"
