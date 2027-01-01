@@ -1548,7 +1548,7 @@ The arithmetic itself (`+`, `-`, `*`, `/`, `sqrt`) gives the same bits on the th
 
 The comparison found one difference that was a defect: `wrap(local=True)` numbered new points in the order a call evaluated its arguments, which GCC and Clang choose differently per target. `mesh_boolean` had the same construct. Both now fix the order.
 
-The `architecture-digests` and `architecture-parity` jobs of `weekly_quality.yml` repeat the x86-64 and aarch64 comparison on native runners. macOS and Windows have not been measured.
+The `architecture-digests` and `architecture-parity` jobs of `weekly_quality.yml` repeat the x86-64 and aarch64 comparison on native runners, and `platform-digests` and `platform-differences` report the same for macOS and Windows, which have not been measured yet.
 
 ### Instruction-count gate
 

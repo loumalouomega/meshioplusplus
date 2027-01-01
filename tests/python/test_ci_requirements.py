@@ -30,7 +30,7 @@ def _commands(path):
 def _allowed(command):
     """A locked set, or what this repository or an earlier step built."""
     return (
-        "--require-hashes -r requirements/" in command
+        re.search(r"--require-hashes -r (\{project\}/)?requirements/", command)
         or "--no-index" in command
         or re.search(r"--no-build-isolation --no-deps (-e )?\.", command)
         or re.search(r"--no-deps \S*dist/\S*\.whl", command)

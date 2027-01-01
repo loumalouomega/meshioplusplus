@@ -137,7 +137,7 @@ The `lint` job runs `reuse lint`: every file has a licence and a copyright line,
 
 ## Locked CI requirements {#locked-ci-requirements}
 
-Every workflow installs Python packages with `pip install --require-hashes -r requirements/<set>.txt` and npm packages with `npm ci`, so a file that is not the one recorded stops the job. Each `requirements/<set>.in` names what one family of jobs needs (`build` for most of them, `test` for the matrix, `coverage`, `notebooks`, `gui`, `blender`, …), and `requirements/<set>.txt` is its lock: one resolution, with markers, for every platform and Python version the project supports. The project itself is then installed from the checkout with `pip install --no-build-isolation --no-deps .`, which fetches nothing.
+Every workflow installs Python packages with `pip install --require-hashes -r requirements/<set>.txt` and npm packages with `npm ci`, so a file that is not the one recorded stops the job. Each `requirements/<set>.in` names what one family of jobs needs (`build` for most of them, `test` for the matrix, `coverage`, `notebooks`, `gui`, `blender`, …), and `requirements/<set>.txt` is its lock: one resolution, with markers, for every platform and Python version the project supports. The project itself is then installed from the checkout with `pip install --no-build-isolation --no-deps .`, which fetches nothing. cibuildwheel builds each wheel without isolation too, after `CIBW_BEFORE_BUILD` installed `requirements/wheel-build.txt`.
 
 ```bash
 python tools/lock_requirements.py                 # after editing an .in file or pyproject.toml's dependencies

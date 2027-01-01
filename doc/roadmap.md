@@ -203,7 +203,7 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 - **State today.** `SECURITY.md`, `.github/dependabot.yml`, SHA-pinned actions, `.github/workflows/scorecard.yml`, the weekly `deps-pins-check`, build-provenance attestation, `tools/gen_sbom.py` (CycloneDX), `REUSE.toml`, `LICENSES/`, an SPDX line in every installed header and `reuse lint` in the `lint` job are in place.
 - **Steps.**
-  - **3.14.8 Hash-pinned Python and npm installs in CI.** Every `pip install` and `npm` step of the workflows installs from a hash-locked file ([locked CI requirements](./static_analysis.md#locked-ci-requirements)), checked here by resolving each lock for its platforms and Python versions. Left: the first run of the whole matrix with them, and what Scorecard still reports on `master` afterwards (it may flag the installs of the project's own checkout, `pip install --no-deps .`, which have nothing to hash). The wheels themselves build in cibuildwheel's isolated environments, whose build requirements are not locked: `CIBW_BUILD_FRONTEND` with `--no-isolation` and a locked `CIBW_BEFORE_BUILD` would close that.
+  - **3.14.8 Hash-pinned Python and npm installs in CI.** Every `pip install` and `npm` step of the workflows installs from a hash-locked file, the wheels' build requirements included ([locked CI requirements](./static_analysis.md#locked-ci-requirements)), checked here by resolving each lock for its platforms and Python versions. Left: the first run of the whole matrix with them, and what Scorecard still reports on `master` afterwards (it may flag the installs of the project's own checkout, `pip install --no-deps .`, which have nothing to hash).
 - **Done when.** `PinnedDependenciesID` has no open alert. ([Details →](./roadmap_details/03_quality_of_implementation.md#314-supply-chain))
 
 ### 3.15 The platform matrix **S**
@@ -230,7 +230,7 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 - **State today.** `tools/compare_digests.py` compares two runs of `meshioplusplus_bench_ops --hash --canonical --dump`, and `weekly_quality.yml` compares x86-64 with aarch64 on Linux. MSVC builds rely on `/fp:precise`, and no digest from macOS or Windows exists.
 - **Steps.**
-  - **3.27.2 Digests of Apple Clang and MSVC.** Add `macos-15` and `windows-2025` legs to the `architecture-digests` job and compare each with the Linux run of its architecture. Expect the rows that call the maths library to differ, and look for any row that does not call it.
+  - **3.27.2 Digests of Apple Clang and MSVC.** The advisory `platform-digests` and `platform-differences` jobs of `weekly_quality.yml` hash tier S on `macos-15` and `windows-2025` and compare each with the Linux run of its architecture, in the run's summary; they have not run yet. Left: read the first comparison, explain every differing row that does not call the maths library, record the counts in [Benchmarks](./benchmarks.md#across-architectures), and then require the rows that should be equal (a list per platform, as `benchmark/arch_rows.txt` is).
 - **Done when.** Every tier S row that differs on macOS or Windows is explained by a maths function, and the result is in the benchmarks page. ([Details →](./roadmap_details/03_quality_of_implementation.md#cross-isa-determinism))
 
 ### 3.30 Compile-time memory-safety spike with Safe C++ (`safec++ -fsyntax-only`) **S** {#safe-cxx-spike}

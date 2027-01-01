@@ -59,7 +59,7 @@ Every check of `.clang-tidy` is clean on the MESHIO, NATIVE and KRATOS trees, wi
 `SECURITY.md`, Dependabot (`.github/dependabot.yml`), SHA-pinned GitHub Actions, `.github/workflows/scorecard.yml`, weekly `deps-pins-check`, build provenance attestation (`actions/attest-build-provenance`), CycloneDX SBOM generation (`tools/gen_sbom.py`), `REUSE.toml`, and `LICENSES/` are landed. **S**
 
 - **State today.** `SECURITY.md`, `.github/dependabot.yml`, SHA-pinned actions, `.github/workflows/scorecard.yml`, the weekly `deps-pins-check`, build-provenance attestation, `tools/gen_sbom.py` (CycloneDX), `REUSE.toml` and `LICENSES/` are in place. Every installed header carries its SPDX line (`tools/add_spdx_headers.py --check`) and `reuse lint` passes; the `lint` job runs both.
-- **3.14.8 Hash-pinned Python and npm installs in CI.** Every `pip install` and `npm` step of the workflows installs from a hash-locked file ([locked CI requirements](../static_analysis.md#locked-ci-requirements)), checked here by resolving each lock for its platforms and Python versions. Left: the first run of the whole matrix with them, and what Scorecard still reports on `master` afterwards (it may flag the installs of the project's own checkout, `pip install --no-deps .`, which have nothing to hash). The wheels themselves build in cibuildwheel's isolated environments, whose build requirements are not locked: `CIBW_BUILD_FRONTEND` with `--no-isolation` and a locked `CIBW_BEFORE_BUILD` would close that.
+- **3.14.8 Hash-pinned Python and npm installs in CI.** Every `pip install` and `npm` step of the workflows installs from a hash-locked file, the wheels' build requirements included ([locked CI requirements](../static_analysis.md#locked-ci-requirements)), checked here by resolving each lock for its platforms and Python versions. Left: the first run of the whole matrix with them, and what Scorecard still reports on `master` afterwards (it may flag the installs of the project's own checkout, `pip install --no-deps .`, which have nothing to hash).
 
 ### 3.15 The platform matrix
 
@@ -86,7 +86,7 @@ The digests of the tier S operations agree between x86-64, aarch64 and wasm32 wh
 
 - **State today.** `tools/compare_digests.py` compares two runs of `meshioplusplus_bench_ops --hash --canonical --dump`, and `weekly_quality.yml` compares x86-64 with aarch64 on Linux. MSVC builds rely on `/fp:precise`, and no digest from macOS or Windows exists.
 - **Steps.**
-  - **3.27.2 Digests of Apple Clang and MSVC.** Add `macos-15` and `windows-2025` legs to the `architecture-digests` job and compare each with the Linux run of its architecture. Expect the rows that call the maths library to differ, and look for any row that does not call it.
+  - **3.27.2 Digests of Apple Clang and MSVC.** The advisory `platform-digests` and `platform-differences` jobs of `weekly_quality.yml` hash tier S on `macos-15` and `windows-2025` and compare each with the Linux run of its architecture, in the run's summary; they have not run yet. Left: read the first comparison, explain every differing row that does not call the maths library, record the counts in [Benchmarks](../benchmarks.md#across-architectures), and then require the rows that should be equal (a list per platform, as `benchmark/arch_rows.txt` is).
 - **Done when.** Every tier S row that differs on macOS or Windows is explained by a maths function, and the result is in the benchmarks page.
 
 ### 3.30 Compile-time memory-safety spike with Safe C++ (`safec++ -fsyntax-only`) {#safe-cxx-spike}

@@ -209,6 +209,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - Documentation links to the repository's `main` branch, which does not exist, point to `master`.
 - The pkg-config files name the right directories when the package is installed with absolute library and include directories.
 - `build/build-permissive-libs.sh` has a Windows (MSVC) branch and a weekly job builds a Windows wheel with native HDF5, netCDF and codecs from it. Released Windows wheels are unchanged until that job has passed.
+- The release wheels build without build isolation, from the hash-locked `requirements/wheel-build.txt`; a weekly job compares the operation digests of Apple Clang and MSVC with Linux's ([benchmarks](doc/benchmarks.md#across-architectures)).
 
 ## v23.1.1 (2026-12-27)
 

@@ -151,6 +151,9 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
+          # The build step fetches nothing: its requirements are locked.
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+          CIBW_BEFORE_BUILD: "pip install --require-hashes -r {project}/requirements/wheel-build.txt"
           # AUTO's OpenMP preference is replaced by THREADS here: gcc-toolset-13's libgomp
           # has no static-link option GCC recognizes ("-static-libgomp" isn't a real GCC
           # flag, unlike -static-libgcc/-static-libstdc++), so it would stay a dynamic
@@ -246,6 +249,9 @@ jobs:
           CIBW_SKIP: "*-manylinux* *_i686"
           CIBW_MUSLLINUX_X86_64_IMAGE: "quay.io/pypa/musllinux_1_2_x86_64"
           CIBW_MUSLLINUX_AARCH64_IMAGE: "quay.io/pypa/musllinux_1_2_aarch64"
+          # The build step fetches nothing: its requirements are locked.
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+          CIBW_BEFORE_BUILD: "pip install --require-hashes -r {project}/requirements/wheel-build.txt"
           CIBW_ENVIRONMENT_LINUX: >-
             CMAKE_PREFIX_PATH="/project/build/deps"
             CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
@@ -340,7 +346,13 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -439,7 +451,13 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -542,7 +560,13 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -632,7 +656,13 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -723,7 +753,13 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"

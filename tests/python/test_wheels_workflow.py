@@ -42,3 +42,21 @@ def test_one_zlib_pin():
     cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
     assert re.search(r'^ZLIB_SHA256="(\w+)"', pins, re.M)[1] in cmake
     assert "/zlib-" + re.search(r'^ZLIB_VERSION="(.+)"', pins, re.M)[1] in cmake
+
+
+@pytest.mark.skipif(not WHEELS.exists(), reason="needs a source checkout")
+def test_every_wheel_builds_from_the_locked_requirements():
+    """Build isolation would fetch whatever version is newest, with no hash."""
+    text = WHEELS.read_text(encoding="utf-8")
+    steps = re.split(r"uses: pypa/cibuildwheel@", text)[1:]
+    assert len(steps) == 7
+    for step in steps:
+        assert re.search(
+            r'CIBW_BUILD_FRONTEND: "\w+; args: --no-(build-)?isolation"', step
+        )
+        assert "--require-hashes -r {project}/requirements/wheel-build.txt" in step
+    lock = (WHEELS.parents[2] / "requirements" / "wheel-build.in").read_text("utf-8")
+    project = (WHEELS.parents[2] / "pyproject.toml").read_text(encoding="utf-8")
+    required = re.search(r"^requires = \[(.*)\]", project, re.M)[1]
+    for name in re.findall(r'"([\w-]+)', required):
+        assert re.search(rf"^{name}$", lock, re.M), name
