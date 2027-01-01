@@ -268,8 +268,9 @@ d::TetPlc::Result tuf_result(const mio::Mesh& rSurface, int Steps = 0) {
     return tuf_cells(mio::tetrahedralize(rSurface, o).mMesh);
 }
 
-// The cells with points put in where they are flat.
-d::TetPlc::Result tuf_finer(const d::TetPlc::Result& rM) {
+// The cells with points put in where they are flat. Only a test of the OpenMP
+// build calls it.
+[[maybe_unused]] d::TetPlc::Result tuf_finer(const d::TetPlc::Result& rM) {
     mio::OptimizeVolumeOptions o;
     o.mObjective = mio::OptimizeVolumeObjective::Worst;
     o.mInsertVertices = true;
