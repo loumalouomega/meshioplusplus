@@ -84,7 +84,7 @@ Numeric Mixed-topology type indices (a subset shared with the per-type names): `
 
 ## Data mapping
 
-`Attribute Name="..."` maps generically to `point_data`/`cell_data`; `field_data` travels in an `Information` element holding `[num_tag, dim]` per key, read from XDMF2 and XDMF3 files and, since the parity work (roadmap 3.3.7), written by both engines: the payload is the XML `<main><map key=".." dim="..">tag</map></main>`, escaped as text (not CDATA, which ElementTree cannot emit; every XML parser hands the two back identically). Only integer `[tag, dim]` pairs have this form; any other `field_data` array is skipped with a warning.
+`Attribute Name="..."` maps generically to `point_data`/`cell_data`; an integer `[num_tag, dim]` pair of `field_data` travels in an `Information` element, read from XDMF2 and XDMF3 files and, since the parity work (roadmap 3.3.7), written by both engines: the payload is the XML `<main><map key=".." dim="..">tag</map></main>`, escaped as text (not CDATA, which ElementTree cannot emit; every XML parser hands the two back identically). Any other numeric `field_data` array is an `Attribute` with `Center="Grid"` (since v24; it was dropped with a warning).
 
 `<Set>` elements ↔ [named regions](../regions.md#xdmf-sets) (v16.27.0): `SetType` `Node` → `point`, `Cell` → `cell`, `Face`/`Edge` → `side`. A side region spanning 3-D and 2-D cells is written as one `Face` and one `Edge` set and read back as one region; `dim` and `tag` ride in `<Information>` children. Read by both engines.
 

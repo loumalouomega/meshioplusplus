@@ -110,14 +110,14 @@ Constructs a registered format's reader refuses, skips or flattens. Each was loc
 
 #### 2.3.3 EnSight Gold
 
-Transient geometry, structured parts on write, multiple time sets, and measured binary particles. Consumers: EnSight and ParaView reading what Fluent, STAR-CCM+, CONVERGE and OpenFOAM's `foamToEnsight` export. **M**
+The layout of measured binary particles. Consumers: EnSight and ParaView reading what Fluent, STAR-CCM+, CONVERGE and OpenFOAM's `foamToEnsight` export. **XS**
 
-- **State today.** `ensight.cpp` / `ensight/_ensight.py`. Written and read in both engines: several parts (`ensight:part`), transient geometry with `change_coords_only`, structured `block` parts on read (annotating `field_data["meshio:structured:<block>"]` via `detail/structured_grid.hpp`; the writer still emits them unstructured), complex variables, and `measured:` / `per measured node` in ASCII, C binary, and Fortran binary. Still open: structured `block` emission on write (unblocked now that `detail/structured_grid.hpp` and `_grid.py` have landed), honouring multiple `TIME` sets in `.case` files (lines 516–528 currently bind every variable to the first time set), and verifying measured binary framing against an EnSight-authored particle file.
+- **State today.** `ensight.cpp` / `ensight/_ensight.py`. Read and written in both engines: several parts, transient geometry, structured `block` parts, complex variables, a time set per variable, and `measured:` particles in ASCII, C binary and Fortran binary. The readers were checked against VTK's on its sample files, and the binary measured layout against its documentation only.
 - **Steps.**
   - **2.3.3.5 Measured binary verification.** Verify the C-binary (`80`-char header + `int32` count + `[id, x, y, z]` vs planar `[x..][y..][z..]`) and Fortran-record particle file layout against a binary `measured:` file written by Ansys EnSight itself. **XS**
-- **Blocker.** 2.3.3.5 requires a binary particle file written by Ansys EnSight (no public sample exists); multi-time-set pairing should be cross-checked against a ParaView/EnSight case with distinct geometry and particle time sets.
+- **Blocker.** 2.3.3.5 requires a binary particle file written by Ansys EnSight (no public sample exists).
 - **Tests and fixtures.** `tests/python/test_ensight.py`, `test_ensight.cpp`; fixtures in `tests/python/meshes/ensight/`.
-- **Done when.** A structured `block` part round-trips as `block` in `.geo`, multi-time-set `.case` files resolve each variable's own step table, and an EnSight-written binary particle case reads identically to its ASCII export.
+- **Done when.** An EnSight-written binary particle case reads identically to its ASCII export.
 
 #### 2.3.7 The structured VTK family
 

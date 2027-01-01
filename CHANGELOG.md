@@ -229,6 +229,10 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Fixed:** the native MFEM writer could crash on `pyramid13` and `pyramid14` cells, which it writes by their corners.
 - **Improved:** writing a cell type that the format cannot hold is a `WriteError` that names both, where 14 Python writers raised a bare `KeyError`.
 - **Added:** `python -m meshioplusplus` runs the command line.
+- **Improved:** the [XDMF](doc/formats/xdmf.md) writers keep every numeric `field_data` array, as an attribute of the grid. Only `[tag, dim]` pairs were written before.
+- **Added:** [the release's manifests](doc/packaging.md#registry-manifests) hold the BinaryBuilder recipe of `meshioplusplus_jll`, the binary package the Julia binding needs to be registered (roadmap 4.1.3).
+- **Improved:** reading ASCII [EnSight](doc/formats/ensight.md) files takes 15% fewer instructions than in v23, and polyhedral ones 2% fewer. Reading and writing [OBJ](doc/formats/obj.md) files takes 2 to 3% more, for negative indices, continued lines and the refusal of foreign files.
+- **Fixed:** writing a structured grid to EnSight no longer warns that its dimensions are not written, which the geometry file's `block` part holds.
 
 ## v23.1.1 (2026-12-27)
 

@@ -279,7 +279,8 @@ public:
             }))
             return;
         for (std::size_t i = 0; i < n; ++i)
-            pDst[i] = NextInt();
+            if (!PlainInt(pDst[i]))
+                pDst[i] = NextInt();
     }
 
     void ReadFloats(std::size_t n, double* pDst) override {
@@ -289,6 +290,13 @@ public:
             return;
         std::size_t i = 0;
         while (i < n) {
+            const std::size_t start = mPos;
+            if (DoublePrefix(pDst[i]) &&
+                (mPos >= mBuf.size() || detail::text_is_blank(mBuf[mPos]))) {
+                ++i;
+                continue;
+            }
+            mPos = start;
             const std::string_view token = NextToken();
             if (detail::parse_double_token(token, pDst[i])) {
                 ++i;
@@ -350,6 +358,24 @@ public:
     }
 
 private:
+    // The next token when it is a few digits, which connectivity nearly always
+    // is. False, with the position unchanged, for anything else.
+    bool PlainInt(std::int64_t& rValue) {
+        const char* p = mBuf.data() + mPos;
+        const char* const p_end = mBuf.data() + mBuf.size();
+        while (p != p_end && (*p == ' ' || *p == '\n'))
+            ++p;
+        const char* const p_first = p;
+        std::int64_t value = 0;
+        while (p != p_end && *p >= '0' && *p <= '9' && p - p_first < 18)
+            value = 10 * value + (*p++ - '0');
+        if (p == p_first || (p != p_end && !detail::text_is_blank(*p)))
+            return false;
+        rValue = value;
+        mPos = static_cast<std::size_t>(p - mBuf.data());
+        return true;
+    }
+
     // The next blank-separated token.
     std::string_view NextToken() {
         while (mPos < mBuf.size() && detail::text_is_blank(mBuf[mPos]))
@@ -1233,13 +1259,12 @@ void ensight_read_block(EnsightCursor& rCur, const std::string& rRecord, std::in
 /// Turns 1-based positions in a part's nodes into global point indices.
 void ensight_resolve_nodes(std::int64_t* pIds, std::size_t Count, std::size_t NumNodes,
                            std::size_t Offset) {
-    const auto nn = static_cast<std::int64_t>(NumNodes);
     const std::size_t bad = parallel_reduce(
         Count, std::size_t{1} << 16, std::size_t{0},
         [&](std::size_t b, std::size_t e) {
             std::size_t out = 0;
             for (std::size_t k = b; k < e; ++k)
-                out += pIds[k] < 1 || pIds[k] > nn ? 1 : 0;
+                out += static_cast<std::uint64_t>(pIds[k]) - 1 >= NumNodes ? 1 : 0;
             return out;
         },
         [](std::size_t a, std::size_t p) { return a + p; });
@@ -1254,12 +1279,13 @@ std::vector<std::int64_t> ensight_read_offsets(EnsightCursor& rCur, std::size_t 
                                                const char* pWhat) {
     std::vector<std::int64_t> sizes(n);
     rCur.ReadInts(n, sizes.data());
+    const auto most = static_cast<std::int64_t>(rCur.MostNumbers());
     std::vector<std::int64_t> offsets(n + 1, 0);
     for (std::size_t i = 0; i < n; ++i) {
         if (sizes[i] < 0)
             throw ReadError(std::string("EnSight: negative ") + pWhat + " count");
         offsets[i + 1] = offsets[i] + sizes[i];
-        if (static_cast<std::size_t>(offsets[i + 1]) > rCur.MostNumbers())
+        if (offsets[i + 1] > most)
             throw ReadError(std::string("EnSight: the file is too short for its ") + pWhat +
                             " counts");
     }
@@ -2837,6 +2863,8 @@ void ensight_collect_variables(const Mesh& rMesh, std::vector<EnsightVariableToW
         rVars.push_back({name, kind, written, false});
     }
     for (const std::string& name : rMesh.FieldDataNames()) {
+        if (name.starts_with("meshio:structured:"))
+            continue;  // a `block` part, which the geometry file says
         const NDArray& arr = rMesh.FieldData(name);
         if (arr.Size() != 1) {
             log::warn(

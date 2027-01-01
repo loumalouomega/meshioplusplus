@@ -1033,7 +1033,7 @@ def roadmap_map():
         (
             "§2 format depth",
             [
-                ("2.3.3 EnSight particles", "M"),
+                ("2.3.3 EnSight particles", "S"),
                 ("2.3.7 VTK structured", "S"),
             ],
             [],

@@ -114,12 +114,12 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
 ### 2.3 Depth in formats already read {#format-depth}
 
 
-#### 2.3.3 EnSight Gold **M**
+#### 2.3.3 EnSight Gold **XS**
 
-- **State today.** `ensight.cpp` / `ensight/_ensight.py`. Written and read in both engines: several parts (`ensight:part`), transient geometry with `change_coords_only`, structured `block` parts on read (annotating `field_data["meshio:structured:<block>"]` via `detail/structured_grid.hpp`; the writer still emits them unstructured), complex variables, and `measured:` / `per measured node` in ASCII, C binary, and Fortran binary.
+- **State today.** `ensight.cpp` / `ensight/_ensight.py`. Read and written in both engines: several parts, transient geometry, structured `block` parts, complex variables, a time set per variable, and `measured:` particles in ASCII, C binary and Fortran binary. The readers were checked against VTK's on its sample files, and the binary measured layout against its documentation only.
 - **Steps.**
   - **2.3.3.5 Measured binary verification.** Verify the C-binary (`80`-char header + `int32` count + `[id, x, y, z]` vs planar `[x..][y..][z..]`) and Fortran-record particle file layout against a binary `measured:` file written by Ansys EnSight itself.
-- **Done when.** A structured `block` part round-trips as `block` in `.geo`, multi-time-set `.case` files resolve each variable's own step table, and an EnSight-written binary particle case reads… ([Details →](./roadmap_details/02_format_reach.md#233-ensight-gold))
+- **Done when.** An EnSight-written binary particle case reads identically to its ASCII export. ([Details →](./roadmap_details/02_format_reach.md#233-ensight-gold))
 
 #### 2.3.7 The structured VTK family **S**
 
@@ -261,7 +261,7 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 | --- | --- | --- |
 | 4.1.1 | conda-forge | The recipe is in the tree and built by CI; not submitted. |
 | 4.1.2 | CRAN | Not submittable as it stands: the package needs a C library CRAN's builders do not have. **M** |
-| 4.1.3 | Julia General, with a JLL | Not registered; no binary package, so `Pkg.add` would give a package that cannot load its library. **M** |
+| 4.1.3 | Julia General, with a JLL | Not registered; the recipe of its binary package is written for each release, and no BinaryBuilder has run it. **M** |
 | 4.1.4 | Blender Extensions Platform | Zips built and attached to every release; only the listing remains. |
 | 4.1.5 | ConanCenter, the vcpkg registry | The files for both are written for each release; not submitted. |
 | 4.1.6 | A ParaView plugin index | Bundles ship on every release and load in Kitware's binaries; only a listing remains. |
@@ -269,8 +269,8 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 | 4.1.9 | Octave Packages index, MATLAB File Exchange | Releases carry the package file and the index's entry; not listed yet. |
 | 4.1.10 | MCP registries and hosted directories (Glama, the official MCP Registry, Smithery, Docker) | Prepared; [4.18](#hosted-mcp). |
 - **4.1.1 conda-forge.** `packages/conda/recipe.yaml` (outputs `libmeshioplusplus` and `meshioplusplus`, MIT, without OpenCASCADE), filled in with the version and the checksum in [the release's manifests](./packaging.md#registry-manifests). Left: the `staged-recipes` pull request, in which every person named under `recipe-maintainers` has to agree, and its macOS and Windows builds, which have never run; then decide whether the add-ons follow as outputs of the feedstock (`meshioplusplus-occt` and the others, as on PyPI).
-- **4.1.2 CRAN.** `bindings/r/meshioplusplus/DESCRIPTION` says `SystemRequirements: meshio++ C library (libmeshioplusplus), C99`, and `configure` finds an installed library (`MESHIOPLUSPLUS_CFLAGS`/`LIBS`, `MESHIOPLUSPLUS_HOME`, then `pkg-config`) or exits; `R CMD check --as-cran` passes in CI only because the `r` job builds the C API first (`ci.yml` lines 2640–2663).
-- **4.1.3 Julia.** `bindings/julia/MeshioPlusPlus/Project.toml` has `[compat] julia = "1.9"` only, and `src/libmio.jl` loads `ENV["MESHIOPLUSPLUS_LIB"]` or whatever `Libdl.find_library` finds (lines 35–53); [Julia](./julia.md) says "deliberately no JLL".
+- **4.1.2 CRAN.** `configure` of `bindings/r/meshioplusplus/` finds an installed `libmeshioplusplus` (`MESHIOPLUSPLUS_CFLAGS`/`LIBS`, `MESHIOPLUSPLUS_HOME`, then `pkg-config`) or exits, and the `r` job of `ci.yml` passes `R CMD check --as-cran` because it builds the library first. CRAN's machines have none. Compiling the core inside the package is out: its sources fit the size limit (3.6 MB as `.tar.xz`), but 513 files take 32 CPU minutes, and a CRAN check has about 10.
+- **4.1.3 Julia.** `packages/julia/build_tarballs.jl` builds the C library for 64-bit Linux, macOS and Windows with HDF5, netCDF and the codecs from their JLLs; [the release's manifests](./packaging.md#registry-manifests) hold it filled in. It was run against a stand-in for BinaryBuilder, not BinaryBuilder itself.
 - **4.1.4 Blender.** `src/blender/blender_manifest.toml.in` (`id meshioplusplus`, `license ["SPDX:MIT"]`, `blender_version_min 4.2.0`), built per platform by `wheels.yml`'s `blender_extension` job with `cp311` wheels.
 - **4.1.5 ConanCenter and vcpkg.** Both are in [the release's manifests](./packaging.md#registry-manifests), derived from `conanfile.py` and `packages/vcpkg/meshioplusplus/` without the options whose library the registry lacks. Left: the two pull requests; the vcpkg port built once with the registry's own `libaec` (this repository's overlay replaces it) and its `versions/` entry (`vcpkg x-add-version`); ConanCenter's review may ask for a static library, which the C API does not build today.
 - **4.1.6 ParaView.** `tools/paraview-meshioplusplus-plugin.py` with the bundles of `src/paraview/build_bundle.py`.
@@ -385,7 +385,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 
 1. **Correctness debts ([§1](#correctness-debts))** — decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
 2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Of 2.4, the upstream solver fixture checks (2.4.3, 2.4.5, 2.4.7, 2.4.9) are what is left.
-3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1) and Blender (4.1.4) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits for a platform and someone to pay for it.
+3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1) and Blender (4.1.4) need no decision; CRAN (4.1.2) needs the C library in each release first, and Julia (4.1.3) a run of its recipe in BinaryBuilder. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits for a platform and someone to pay for it.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach))** — the MSVC library recipe (4.7.1) needs a Windows machine.

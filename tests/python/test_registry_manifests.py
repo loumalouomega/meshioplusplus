@@ -91,6 +91,7 @@ def test_vcpkg(manifests):
     [
         "conda-forge/recipes/meshioplusplus/recipe.yaml",
         "homebrew/Formula/meshioplusplus.rb",
+        "yggdrasil/M/meshioplusplus/build_tarballs.jl",
     ],
 )
 def test_recipes_that_build_the_sdist(manifests, path):
@@ -128,7 +129,7 @@ def test_a_missing_archive_is_left_out_and_said(tmp_path):
     out, printed = _run(tmp_path, ["octave"])
     assert [p.name for p in out.iterdir()] == ["octave"]
     assert f"left out vcpkg: no {FILES['archive']}" in printed
-    assert "left out conan, conda, homebrew" in printed
+    assert "left out conan, conda, homebrew, julia" in printed
 
 
 def test_the_nix_package_takes_its_version_from_pyproject():

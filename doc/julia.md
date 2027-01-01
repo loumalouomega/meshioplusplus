@@ -69,7 +69,7 @@ If the C API was built with `-DMESHIOPLUSPLUS_WITH_HDF5=ON`, loading it from a J
 ::: tip No registration yet, and no JLL
 GPL-3.0 **is** OSI-approved, so the package is eligible for Julia's General registry — but registering it is a separate follow-up step, not done yet, so `Pkg.add("MeshioPlusPlus")` will not work until then; install by path or by URL in the meantime.
 
-There is also deliberately no [JLL](https://docs.binarybuilder.org/stable/jll/): shipping a binary artifact through BinaryBuilder/Yggdrasil is a real distribution step and belongs in a follow-up rather than being faked here.
+There is no [JLL](https://docs.binarybuilder.org/stable/jll/) yet either: the recipe that builds one is in [the release's manifests](./packaging.md#registry-manifests), and has not been submitted to Yggdrasil.
 :::
 
 ## Array layout and 1-based indexing

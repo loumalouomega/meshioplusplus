@@ -29,6 +29,7 @@ on:
       - "packages/vcpkg/**"
       - "packages/conda/**"
       - "packages/homebrew/**"
+      - "packages/julia/**"
       - "packages/nix/**"
       - "flake.*"
       - "tools/gen_registry_manifests.py"

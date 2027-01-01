@@ -224,6 +224,7 @@ struct ObjChunk {
     std::vector<std::int64_t> mIdx, mCornerVt, mCornerVn;  // per corner
     std::vector<ObjEvent> mEvents;
     bool mKnown = false, mUnknown = false;  // whether it has lines of OBJ, and others
+    bool mRelative = false;                 // whether an index is negative
 };
 
 /// A negative index counts back from the last row read so far, which a chunk of the file
@@ -231,10 +232,12 @@ struct ObjChunk {
 constexpr std::int64_t kObjRelative = -(std::int64_t{1} << 60);
 
 /// The 0-based row an index of the file names, @p Rows of its chunk read before it.
-std::int64_t obj_row(std::int64_t Index, std::size_t Rows) {
-    return Index < 0 && Index > kObjRelative / 2
-               ? kObjRelative + static_cast<std::int64_t>(Rows) + Index
-               : Index - 1;
+/// Sets @p rRelative when that depends on the chunks before.
+std::int64_t obj_row(std::int64_t Index, std::size_t Rows, bool& rRelative) {
+    if (Index >= 0 || Index <= kObjRelative / 2)
+        return Index - 1;
+    rRelative = true;
+    return kObjRelative + static_cast<std::int64_t>(Rows) + Index;
 }
 
 /// Turn the rows counted from a chunk's start into rows of the file.
@@ -328,8 +331,8 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
                     ++i;
                 }
                 const std::size_t last = slash == std::string_view::npos ? i : slash;
-                rOut.mIdx.push_back(
-                    obj_row(obj_stoll(rest.substr(first, last - first)), rOut.mPoints.size() / 3));
+                rOut.mIdx.push_back(obj_row(obj_stoll(rest.substr(first, last - first)),
+                                            rOut.mPoints.size() / 3, rOut.mRelative));
                 // `v/vt`, `v/vt/vn`: the texture index; `v` and `v//vn` have none.
                 // `v/vt/vn` and `v//vn`: the normal index.
                 const auto corner_index = [&](std::size_t From, std::size_t Rows) {
@@ -339,7 +342,8 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
                     while (end < i && rest[end] != '/')
                         ++end;
                     try {
-                        return obj_row(obj_stoll(rest.substr(From, end - From)), Rows);
+                        return obj_row(obj_stoll(rest.substr(From, end - From)), Rows,
+                                       rOut.mRelative);
                     } catch (const std::exception&) {
                         return std::int64_t(-1);
                     }
@@ -421,9 +425,11 @@ Mesh read_obj(const std::string& rPath) {
     for (const ObjChunk& r_chunk : chunks)
         num_values += r_chunk.mPoints.size();
     for (ObjChunk& r_chunk : chunks) {
-        obj_resolve_rows(r_chunk.mIdx, points.size() / 3);
-        obj_resolve_rows(r_chunk.mCornerVt, vt.mRows);
-        obj_resolve_rows(r_chunk.mCornerVn, vn.mRows);
+        if (r_chunk.mRelative) {
+            obj_resolve_rows(r_chunk.mIdx, points.size() / 3);
+            obj_resolve_rows(r_chunk.mCornerVt, vt.mRows);
+            obj_resolve_rows(r_chunk.mCornerVn, vn.mRows);
+        }
         if (points.empty() && chunks.size() == 1) {
             points = std::move(r_chunk.mPoints);
         } else {

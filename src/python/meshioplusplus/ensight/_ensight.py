@@ -1820,6 +1820,8 @@ def _collect_variables(mesh):
             continue
         variables.append((name, kind[0], kind[1], False))
     for name in sorted(mesh.field_data):
+        if name.startswith("meshio:structured:"):
+            continue  # a `block` part, which the geometry file says
         arr = np.asarray(mesh.field_data[name])
         if arr.size != 1:
             warn(

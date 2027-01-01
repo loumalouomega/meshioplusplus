@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -672,6 +673,12 @@ NDArray xdmf_cell_rows(const detail::BlockShell& rShell, const std::string& rNam
     return detail::declared_array(rShell.CellData(rName, 0).Dtype(), std::move(shape));
 }
 
+/// Whether a field array is the integer pair of a gmsh-style group.
+bool xdmf_is_tag_dim(const NDArray& rData) {
+    return rData.Dtype() != DType::Float32 && rData.Dtype() != DType::Float64 &&
+           rData.Shape() == std::vector<std::size_t>{2};
+}
+
 /// The light data of a mesh, or of the shell of one (`detail/block_sink.hpp`),
 /// its arrays handed to `rStore` in document order.
 template <class M, class Store>
@@ -684,21 +691,15 @@ void xdmf_fill_document(pugi::xml_document& rDoc, const M& rMesh, Store& rStore)
 
     // field_data: the [tag, dim] pairs of gmsh-style groups, as one Information
     // element holding `<main><map key=".." dim="..">tag</map></main>` (what the
-    // readers take back). Any other field array has no XDMF form.
+    // readers take back). Any other array is an attribute of the grid, below.
     {
         pugi::xml_document info;
         pugi::xml_node main_node = info.append_child("main");
         std::size_t entries = 0;
         for (const std::string& name : rMesh.FieldDataNames()) {
             const NDArray& data = rMesh.FieldData(name);
-            const bool integer = data.Dtype() != DType::Float32 && data.Dtype() != DType::Float64;
-            if (!integer || data.Size() != 2) {
-                log::warn(
-                    "XDMF: field_data '{}' is not a (tag, dim) integer pair, the only form "
-                    "an Information element holds; not written",
-                    name);
+            if (!xdmf_is_tag_dim(data))
                 continue;
-            }
             pugi::xml_node entry = main_node.append_child("map");
             entry.append_attribute("key") = name.c_str();
             entry.append_attribute("dim") = std::to_string(detail::read_int(data, 1)).c_str();
@@ -764,6 +765,26 @@ void xdmf_fill_document(pugi::xml_document& rDoc, const M& rMesh, Store& rStore)
         att.append_attribute("AttributeType") = attribute_type(raw.Shape()).c_str();
         att.append_attribute("Center") = "Cell";
         xdmf_add_data_item(att, rStore, raw);
+    }
+
+    for (const std::string& name : rMesh.FieldDataNames()) {
+        const NDArray& d = rMesh.FieldData(name);
+        if (xdmf_is_tag_dim(d))
+            continue;
+        if (d.Size() == 0) {
+            log::warn("XDMF: field_data '{}' is empty; not written", name);
+            continue;
+        }
+        NDArray row = d;
+        if (d.Shape().empty()) {
+            row = NDArray(d.Dtype(), {1});
+            std::memcpy(row.Data(), d.Data(), d.Nbytes());
+        }
+        pugi::xml_node att = grid.append_child("Attribute");
+        att.append_attribute("Name") = name.c_str();
+        att.append_attribute("AttributeType") = attribute_type(row.Shape()).c_str();
+        att.append_attribute("Center") = "Grid";
+        xdmf_add_data_item(att, rStore, row);
     }
 
     // Regions as <Set>s (see "<Set> <-> regions" above).

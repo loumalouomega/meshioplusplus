@@ -225,6 +225,34 @@ def test_grid_attributes_are_field_data(write, read):
 
 
 @ENGINES
+@pytest.mark.parametrize("data_format", ["XML", "Binary", "HDF"])
+@pytest.mark.parametrize("writer", ["core", "python"])
+def test_field_data_of_any_shape_is_written(tmp_path, read, writer, data_format):
+    if data_format == "HDF":
+        pytest.importorskip("h5py")
+    fields = {
+        "left": np.array([3, 2]),
+        "meshio:structured:0": np.array([2, 2, 1]),
+        "scalar": np.array(1.5),
+        "table": np.arange(6.0).reshape(3, 2),
+    }
+    mesh = mio.Mesh(
+        np.zeros((4, 3)), [("quad", [[0, 1, 2, 3]])], field_data=dict(fields)
+    )
+    path = tmp_path / "a.xdmf"
+    if writer == "core":
+        if data_format == "HDF" and not _core.__has_hdf5__:
+            pytest.skip("a core without HDF5")
+        _core.xdmf_write(str(path), mesh, data_format, -1)
+    else:
+        xdmf_main.write(path, mesh, data_format=data_format)
+    back = read(path).field_data
+    assert sorted(back) == sorted(fields)
+    for name, value in fields.items():
+        np.testing.assert_array_equal(back[name], np.atleast_1d(value), err_msg=name)
+
+
+@ENGINES
 @pytest.mark.parametrize(
     "body",
     [

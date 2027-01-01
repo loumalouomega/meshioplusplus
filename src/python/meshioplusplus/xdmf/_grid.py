@@ -768,7 +768,9 @@ def read_mesh(filename, time_step=0):
     doc = Document(filename)
     try:
         grids = doc.grids
-        collection = next(filter(None.__ne__, map(find_collection, grids)), None)
+        collection = next(
+            (c for c in map(find_collection, grids) if c is not None), None
+        )
         step = 0
         if collection is not None:
             steps = len(collection.findall("Grid"))

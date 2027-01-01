@@ -47,6 +47,11 @@ def _block_dim(block):
     return topological_dimension.get(block.type, 3)
 
 
+def _is_tag_dim(data):
+    """Whether a field array is the integer pair of a gmsh-style group."""
+    return data.dtype.kind in "iu" and data.shape == (2,)
+
+
 class XdmfWriter:
     def __init__(
         self, filename, mesh, data_format="HDF", compression="gzip", compression_opts=4
@@ -78,6 +83,7 @@ class XdmfWriter:
         self.write_cells(mesh.cells, grid)
         self.write_point_data(mesh.point_data, grid)
         self.write_cell_data(mesh.cell_data, grid)
+        self.write_grid_data(mesh.field_data, grid)
         self.write_sets(mesh, grid)
 
         ET.register_namespace("xi", "https://www.w3.org/2001/XInclude/")
@@ -262,35 +268,33 @@ class XdmfWriter:
             data_item.text = self.numpy_to_xml_string(cd)
 
     def write_point_data(self, point_data, grid):
-        for name, data in point_data.items():
-            att = ET.SubElement(
-                grid,
-                "Attribute",
-                Name=name,
-                AttributeType=attribute_type(data),
-                Center="Node",
-            )
-            dt, prec = numpy_to_xdmf_dtype[data.dtype.name]
-            dim = " ".join([str(s) for s in data.shape])
-            data_item = ET.SubElement(
-                att,
-                "DataItem",
-                DataType=dt,
-                Dimensions=dim,
-                Format=self.data_format,
-                Precision=prec,
-            )
-            data_item.text = self.numpy_to_xml_string(data)
+        self._write_attributes(point_data, "Node", grid)
 
     def write_cell_data(self, cell_data, grid):
-        raw = raw_from_cell_data(cell_data)
-        for name, data in raw.items():
+        self._write_attributes(raw_from_cell_data(cell_data), "Cell", grid)
+
+    def write_grid_data(self, field_data, grid):
+        """The ``field_data`` that are no ``[tag, dim]`` pairs, as attributes of the
+        grid."""
+        arrays = {}
+        for name in sorted(field_data):
+            data = np.asarray(field_data[name])
+            if _is_tag_dim(data):
+                continue
+            if data.size == 0 or data.dtype.name not in numpy_to_xdmf_dtype:
+                warn(f"XDMF: field_data '{name}' is empty or no numbers; not written")
+                continue
+            arrays[name] = np.atleast_1d(data)
+        self._write_attributes(arrays, "Grid", grid)
+
+    def _write_attributes(self, arrays, center, grid):
+        for name, data in arrays.items():
             att = ET.SubElement(
                 grid,
                 "Attribute",
                 Name=name,
                 AttributeType=attribute_type(data),
-                Center="Cell",
+                Center=center,
             )
             dt, prec = numpy_to_xdmf_dtype[data.dtype.name]
             dim = " ".join([str(s) for s in data.shape])
@@ -309,15 +313,11 @@ class XdmfWriter:
         ``<main><map key=".." dim="..">tag</map></main>``, which the readers take
         back. The payload is escaped text rather than CDATA (ElementTree has no
         CDATA); an XML parser hands both back identically. Only ``[tag, dim]``
-        integer pairs have this form; anything else is skipped with a warning."""
+        integer pairs have this form; :meth:`write_grid_data` writes the rest."""
         main = ET.Element("main")
         for name in sorted(field_data):
             data = np.asarray(field_data[name])
-            if data.dtype.kind not in "iu" or data.size != 2:
-                warn(
-                    f"XDMF: field_data '{name}' is not a (tag, dim) integer pair, the "
-                    "only form an Information element holds; not written"
-                )
+            if not _is_tag_dim(data):
                 continue
             entry = ET.SubElement(main, "map", key=name, dim=str(int(data.flat[1])))
             entry.text = str(int(data.flat[0]))

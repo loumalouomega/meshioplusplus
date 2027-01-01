@@ -9,6 +9,7 @@ this tree and the release's archives, so that they cannot drift from what is tes
     vcpkg/               ports/meshioplusplus/ of vcpkg, from packages/vcpkg/
     conda-forge/         recipes/meshioplusplus/ of staged-recipes, from packages/conda/
     homebrew/            Formula/meshioplusplus.rb of a tap, from packages/homebrew/
+    yggdrasil/           M/meshioplusplus/ of Yggdrasil, from packages/julia/
     scoop/               bucket/meshioplusplus.json, for the Windows command line
     winget/              manifests/l/loumalouomega/meshioplusplus/<version>/
     octave/              packages/meshioplusplus.yaml of gnu-octave/packages
@@ -16,9 +17,9 @@ this tree and the release's archives, so that they cannot drift from what is tes
     python tools/gen_registry_manifests.py --out registry --assets release-files
 
 `--assets` is a directory with the release's files: the source distribution on PyPI
-(ConanCenter, conda-forge, Homebrew: 17 MB, where GitHub's archive of the tag has the
-documentation too and is ten times that), that archive as `v<version>.tar.gz` (vcpkg,
-whose helper fetches it), the Windows command line (Scoop, winget) and the Octave
+(ConanCenter, conda-forge, Homebrew, Yggdrasil: 17 MB, where GitHub's archive of the tag
+has the documentation too and is ten times that), that archive as `v<version>.tar.gz`
+(vcpkg, whose helper fetches it), the Windows command line (Scoop, winget) and the Octave
 package. What an archive is missing for is left out, and said. Nothing is sent
 anywhere: a pull request per registry is the maintainers' (doc/packaging.md).
 """
@@ -245,6 +246,12 @@ def write_homebrew(out, version, archive):
     write_template(out, source, target, version, archive)
 
 
+def write_julia(out, version, archive):
+    source = "packages/julia/build_tarballs.jl"
+    target = "yggdrasil/M/meshioplusplus/build_tarballs.jl"
+    write_template(out, source, target, version, archive)
+
+
 # -- the command line of the release ---------------------------------------------------
 
 
@@ -389,7 +396,7 @@ def main(argv=None):
         for writer in writers:
             writer(args.out, version, path)
 
-    sdist = (write_conan, write_conda, write_homebrew)
+    sdist = (write_conan, write_conda, write_homebrew, write_julia)
     asset(f"meshioplusplus-{version}.tar.gz", *sdist)
     asset(f"v{version}.tar.gz", write_vcpkg)
     asset(f"meshioplusplus-cli-{version}-windows-x86_64.zip", write_scoop, write_winget)

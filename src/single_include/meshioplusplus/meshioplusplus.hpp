@@ -212010,7 +212010,8 @@ public:
             }))
             return;
         for (std::size_t i = 0; i < n; ++i)
-            pDst[i] = NextInt();
+            if (!PlainInt(pDst[i]))
+                pDst[i] = NextInt();
     }
 
     void ReadFloats(std::size_t n, double* pDst) override {
@@ -212020,6 +212021,13 @@ public:
             return;
         std::size_t i = 0;
         while (i < n) {
+            const std::size_t start = mPos;
+            if (DoublePrefix(pDst[i]) &&
+                (mPos >= mBuf.size() || detail::text_is_blank(mBuf[mPos]))) {
+                ++i;
+                continue;
+            }
+            mPos = start;
             const std::string_view token = NextToken();
             if (detail::parse_double_token(token, pDst[i])) {
                 ++i;
@@ -212081,6 +212089,24 @@ public:
     }
 
 private:
+    // The next token when it is a few digits, which connectivity nearly always
+    // is. False, with the position unchanged, for anything else.
+    bool PlainInt(std::int64_t& rValue) {
+        const char* p = mBuf.data() + mPos;
+        const char* const p_end = mBuf.data() + mBuf.size();
+        while (p != p_end && (*p == ' ' || *p == '\n'))
+            ++p;
+        const char* const p_first = p;
+        std::int64_t value = 0;
+        while (p != p_end && *p >= '0' && *p <= '9' && p - p_first < 18)
+            value = 10 * value + (*p++ - '0');
+        if (p == p_first || (p != p_end && !detail::text_is_blank(*p)))
+            return false;
+        rValue = value;
+        mPos = static_cast<std::size_t>(p - mBuf.data());
+        return true;
+    }
+
     // The next blank-separated token.
     std::string_view NextToken() {
         while (mPos < mBuf.size() && detail::text_is_blank(mBuf[mPos]))
@@ -212964,13 +212990,12 @@ void ensight_read_block(EnsightCursor& rCur, const std::string& rRecord, std::in
 /// Turns 1-based positions in a part's nodes into global point indices.
 void ensight_resolve_nodes(std::int64_t* pIds, std::size_t Count, std::size_t NumNodes,
                            std::size_t Offset) {
-    const auto nn = static_cast<std::int64_t>(NumNodes);
     const std::size_t bad = parallel_reduce(
         Count, std::size_t{1} << 16, std::size_t{0},
         [&](std::size_t b, std::size_t e) {
             std::size_t out = 0;
             for (std::size_t k = b; k < e; ++k)
-                out += pIds[k] < 1 || pIds[k] > nn ? 1 : 0;
+                out += static_cast<std::uint64_t>(pIds[k]) - 1 >= NumNodes ? 1 : 0;
             return out;
         },
         [](std::size_t a, std::size_t p) { return a + p; });
@@ -212985,12 +213010,13 @@ std::vector<std::int64_t> ensight_read_offsets(EnsightCursor& rCur, std::size_t 
                                                const char* pWhat) {
     std::vector<std::int64_t> sizes(n);
     rCur.ReadInts(n, sizes.data());
+    const auto most = static_cast<std::int64_t>(rCur.MostNumbers());
     std::vector<std::int64_t> offsets(n + 1, 0);
     for (std::size_t i = 0; i < n; ++i) {
         if (sizes[i] < 0)
             throw ReadError(std::string("EnSight: negative ") + pWhat + " count");
         offsets[i + 1] = offsets[i] + sizes[i];
-        if (static_cast<std::size_t>(offsets[i + 1]) > rCur.MostNumbers())
+        if (offsets[i + 1] > most)
             throw ReadError(std::string("EnSight: the file is too short for its ") + pWhat +
                             " counts");
     }
@@ -214568,6 +214594,8 @@ void ensight_collect_variables(const Mesh& rMesh, std::vector<EnsightVariableToW
         rVars.push_back({name, kind, written, false});
     }
     for (const std::string& name : rMesh.FieldDataNames()) {
+        if (name.starts_with("meshio:structured:"))
+            continue;  // a `block` part, which the geometry file says
         const NDArray& arr = rMesh.FieldData(name);
         if (arr.Size() != 1) {
             log::warn(
@@ -273766,6 +273794,7 @@ struct ObjChunk {
     std::vector<std::int64_t> mIdx, mCornerVt, mCornerVn;  // per corner
     std::vector<ObjEvent> mEvents;
     bool mKnown = false, mUnknown = false;  // whether it has lines of OBJ, and others
+    bool mRelative = false;                 // whether an index is negative
 };
 
 /// A negative index counts back from the last row read so far, which a chunk of the file
@@ -273773,10 +273802,12 @@ struct ObjChunk {
 constexpr std::int64_t kObjRelative = -(std::int64_t{1} << 60);
 
 /// The 0-based row an index of the file names, @p Rows of its chunk read before it.
-std::int64_t obj_row(std::int64_t Index, std::size_t Rows) {
-    return Index < 0 && Index > kObjRelative / 2
-               ? kObjRelative + static_cast<std::int64_t>(Rows) + Index
-               : Index - 1;
+/// Sets @p rRelative when that depends on the chunks before.
+std::int64_t obj_row(std::int64_t Index, std::size_t Rows, bool& rRelative) {
+    if (Index >= 0 || Index <= kObjRelative / 2)
+        return Index - 1;
+    rRelative = true;
+    return kObjRelative + static_cast<std::int64_t>(Rows) + Index;
 }
 
 /// Turn the rows counted from a chunk's start into rows of the file.
@@ -273870,8 +273901,8 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
                     ++i;
                 }
                 const std::size_t last = slash == std::string_view::npos ? i : slash;
-                rOut.mIdx.push_back(
-                    obj_row(obj_stoll(rest.substr(first, last - first)), rOut.mPoints.size() / 3));
+                rOut.mIdx.push_back(obj_row(obj_stoll(rest.substr(first, last - first)),
+                                            rOut.mPoints.size() / 3, rOut.mRelative));
                 // `v/vt`, `v/vt/vn`: the texture index; `v` and `v//vn` have none.
                 // `v/vt/vn` and `v//vn`: the normal index.
                 const auto corner_index = [&](std::size_t From, std::size_t Rows) {
@@ -273881,7 +273912,8 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
                     while (end < i && rest[end] != '/')
                         ++end;
                     try {
-                        return obj_row(obj_stoll(rest.substr(From, end - From)), Rows);
+                        return obj_row(obj_stoll(rest.substr(From, end - From)), Rows,
+                                       rOut.mRelative);
                     } catch (const std::exception&) {
                         return std::int64_t(-1);
                     }
@@ -273963,9 +273995,11 @@ Mesh read_obj(const std::string& rPath) {
     for (const ObjChunk& r_chunk : chunks)
         num_values += r_chunk.mPoints.size();
     for (ObjChunk& r_chunk : chunks) {
-        obj_resolve_rows(r_chunk.mIdx, points.size() / 3);
-        obj_resolve_rows(r_chunk.mCornerVt, vt.mRows);
-        obj_resolve_rows(r_chunk.mCornerVn, vn.mRows);
+        if (r_chunk.mRelative) {
+            obj_resolve_rows(r_chunk.mIdx, points.size() / 3);
+            obj_resolve_rows(r_chunk.mCornerVt, vt.mRows);
+            obj_resolve_rows(r_chunk.mCornerVn, vn.mRows);
+        }
         if (points.empty() && chunks.size() == 1) {
             points = std::move(r_chunk.mPoints);
         } else {
@@ -314140,6 +314174,7 @@ void write_wkt(const std::string& rPath, const Mesh& rMesh) {
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -314769,6 +314804,12 @@ NDArray xdmf_cell_rows(const detail::BlockShell& rShell, const std::string& rNam
     return detail::declared_array(rShell.CellData(rName, 0).Dtype(), std::move(shape));
 }
 
+/// Whether a field array is the integer pair of a gmsh-style group.
+bool xdmf_is_tag_dim(const NDArray& rData) {
+    return rData.Dtype() != DType::Float32 && rData.Dtype() != DType::Float64 &&
+           rData.Shape() == std::vector<std::size_t>{2};
+}
+
 /// The light data of a mesh, or of the shell of one (`detail/block_sink.hpp`),
 /// its arrays handed to `rStore` in document order.
 template <class M, class Store>
@@ -314781,21 +314822,15 @@ void xdmf_fill_document(pugi::xml_document& rDoc, const M& rMesh, Store& rStore)
 
     // field_data: the [tag, dim] pairs of gmsh-style groups, as one Information
     // element holding `<main><map key=".." dim="..">tag</map></main>` (what the
-    // readers take back). Any other field array has no XDMF form.
+    // readers take back). Any other array is an attribute of the grid, below.
     {
         pugi::xml_document info;
         pugi::xml_node main_node = info.append_child("main");
         std::size_t entries = 0;
         for (const std::string& name : rMesh.FieldDataNames()) {
             const NDArray& data = rMesh.FieldData(name);
-            const bool integer = data.Dtype() != DType::Float32 && data.Dtype() != DType::Float64;
-            if (!integer || data.Size() != 2) {
-                log::warn(
-                    "XDMF: field_data '{}' is not a (tag, dim) integer pair, the only form "
-                    "an Information element holds; not written",
-                    name);
+            if (!xdmf_is_tag_dim(data))
                 continue;
-            }
             pugi::xml_node entry = main_node.append_child("map");
             entry.append_attribute("key") = name.c_str();
             entry.append_attribute("dim") = std::to_string(detail::read_int(data, 1)).c_str();
@@ -314861,6 +314896,26 @@ void xdmf_fill_document(pugi::xml_document& rDoc, const M& rMesh, Store& rStore)
         att.append_attribute("AttributeType") = attribute_type(raw.Shape()).c_str();
         att.append_attribute("Center") = "Cell";
         xdmf_add_data_item(att, rStore, raw);
+    }
+
+    for (const std::string& name : rMesh.FieldDataNames()) {
+        const NDArray& d = rMesh.FieldData(name);
+        if (xdmf_is_tag_dim(d))
+            continue;
+        if (d.Size() == 0) {
+            log::warn("XDMF: field_data '{}' is empty; not written", name);
+            continue;
+        }
+        NDArray row = d;
+        if (d.Shape().empty()) {
+            row = NDArray(d.Dtype(), {1});
+            std::memcpy(row.Data(), d.Data(), d.Nbytes());
+        }
+        pugi::xml_node att = grid.append_child("Attribute");
+        att.append_attribute("Name") = name.c_str();
+        att.append_attribute("AttributeType") = attribute_type(row.Shape()).c_str();
+        att.append_attribute("Center") = "Grid";
+        xdmf_add_data_item(att, rStore, row);
     }
 
     // Regions as <Set>s (see "<Set> <-> regions" above).
