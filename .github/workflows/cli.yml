@@ -420,7 +420,7 @@ jobs:
       - name: Build the local core and desktop package
         run: |
           if [[ "$RUNNER_OS" == macOS ]]; then export MACOSX_DEPLOYMENT_TARGET=13.3; fi
-          python -m pip install . ./packages/python/meshioplusplus-gui 'pyinstaller>=6.16,<7' pillow
+          python -m pip install . './packages/python/meshioplusplus-gui[assistant]' 'pyinstaller>=6.16,<7' pillow
       - name: Prepare platform application icon
         run: |
           python - <<'PY'
@@ -472,6 +472,10 @@ jobs:
             --collect-all meshioplusplus_gui
             --collect-data qtconsole
             --copy-metadata meshioplusplus
+            # The assistant: keychain backends are found by their entry points.
+            --collect-submodules keyring.backends
+            --copy-metadata keyring
+            --copy-metadata mcp
           )
           if [[ "$RUNNER_OS" == macOS ]]; then
             # On macOS, a windowed .app bundle (onedir) avoids PyInstaller's
@@ -503,6 +507,7 @@ jobs:
           cat > smoke.py <<'PY'
           import meshioplusplus._core
           from PySide6.QtWidgets import QApplication
+          import anthropic, keyring, mcp.client.stdio, openai
           from zipfile import ZipFile
           from meshioplusplus_gui.help_site import ARCHIVE
           from meshioplusplus_gui.ui.main_window import MainWindow

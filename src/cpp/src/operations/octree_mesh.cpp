@@ -855,8 +855,10 @@ void octm_post_adapt(const detail::OctreeMeshSetup& rSetup, const OctreeMeshOpti
             ++rResult.mNumNonManifoldBoundaryEdges;
         i = j;
     }
-    if (!skin.empty())
-        rResult.mHausdorffToSkin = detail::octree_mesh_hausdorff_to_skin(rSetup, pts, skin);
+    const std::vector<std::array<std::int64_t, 3>> none;
+    detail::octree_mesh_measure_skin(
+        rSetup, pts, skin, rO.mConformity == OctreeMeshConformity::Cleaving ? nullptr : &none,
+        rResult);
 }
 
 }  // namespace

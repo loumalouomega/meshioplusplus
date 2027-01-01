@@ -97,6 +97,44 @@ std::vector<std::uint8_t> tet_flat_cells(const std::vector<Vec3>& rPoints,
                                          const std::vector<TComponent>& rComponent,
                                          const std::vector<std::array<std::int64_t, 3>>& rSurface);
 
+/**
+ * @brief A longer look at what `tet_flat_cells` gave 1: makes that 2 where one of these
+ * proves that every mesh has a flat tetrahedron there.
+ *
+ *  - An edge of the surface where no fan of tetrahedra from one of its triangles to the
+ *    other can do without one (`tet_fan_is_flat`). That is said of one of the flat
+ *    tetrahedra on the edge.
+ *  - Two triangles of the surface, without an edge in common, whose low pyramids share
+ *    room. The tetrahedra on both cannot be free of angles under `kTetFlatDeg`: each
+ *    would hold its triangle's pyramid. That is said of one flat tetrahedron for the two,
+ *    and of no triangle twice.
+ *
+ * @param NumGiven the points of the surface that were given. The others were put on it, on
+ * edges that another mesh need not have.
+ */
+template <class TComponent>
+void tet_flat_forced(const std::vector<Vec3>& rPoints,
+                     const std::vector<std::array<std::int64_t, 4>>& rTets,
+                     const std::vector<TComponent>& rComponent,
+                     const std::vector<std::array<std::int64_t, 3>>& rSurface, std::size_t NumGiven,
+                     std::vector<std::uint8_t>& rFlat);
+
+/**
+ * @brief Meshes the surroundings of the flat tetrahedra anew that nothing proves forced,
+ * each group's by itself: the tetrahedra a few rings around it are cut out, what bounds
+ * them is meshed as any surface is, as it is or with a cap (`tet_cap_tops`) on one of the
+ * flat ones' triangles, and the piece goes back in only with fewer flat ones than before.
+ *
+ * Each piece is meshed from what it is alone, so several are at the same time, and those
+ * that do not touch one another are put in, in the order of their tetrahedra. With more
+ * than a few groups nothing is done, and the mesh never gets more than `mMaxCells`.
+ *
+ * @param NumKept the first points, which stay.
+ * @return whether anything changed.
+ */
+bool tet_native_renew(TetPlc::Result& rCells, std::size_t NumKept,
+                      const TetNativeOptions& rOptions);
+
 /// Tests only: leave the points put on the surface's edges where they are, so
 /// that a result with split triangles can be had. Not thread-safe.
 void tet_native_keep_edge_points(bool Keep);

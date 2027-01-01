@@ -70,6 +70,10 @@ inline constexpr bool kTetFlipSerialBackend =
     true;
 #endif
 
+// Of entries that are only set to a number: under it a thread takes longer to start than
+// to set them all.
+inline constexpr std::size_t kTetFlipFillGrain = 1 << 15;
+
 // --- tiny geometry over a flat xyz buffer ------------------------------------
 
 inline Vec3 tet_flip_point(const std::vector<double>& rXyz, std::int64_t v) {
@@ -286,7 +290,9 @@ std::int64_t tet_flip_pass_23(std::vector<double>& rXyz, std::vector<TetFlipTet>
     // boundary, non-manifold or untabulated face. The count of a face's slots
     // is kept modulo 256, as the former `std::uint8_t` counter kept it.
     std::vector<std::uint32_t> across(nt * 4);
-    parallel_for(across.size(), [&](std::size_t s) { across[s] = static_cast<std::uint32_t>(s); });
+    parallel_for(
+        across.size(), [&](std::size_t s) { across[s] = static_cast<std::uint32_t>(s); },
+        kTetFlipFillGrain);
     for (std::size_t i = 0; i < recs.size();) {
         std::size_t j = i + 1;
         while (j < recs.size() && recs[j].mKey == recs[i].mKey)

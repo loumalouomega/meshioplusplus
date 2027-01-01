@@ -20,6 +20,12 @@ Paste this HTML into your GitHub README. For the animated version, change `.svg`
 
 The badge adapts the bunny credited above and adds tessellated flames. These standalone assets are separate from the main logo build.
 
+## Meshy
+
+<img src="./meshy.svg" alt="Meshy, the meshio++ mascot" width="160">
+
+Meshy is the mascot of meshio++: the bunny of the logo with a large head, in the same blue→teal gradient and white mesh edges, drawn for small sizes. The drawing is original and lives as data in `packages/python/meshioplusplus-gui/src/meshioplusplus_gui/meshy.py`, where the desktop GUI's [assistant](../gui.md#the-assistant) animates it. `python gen_meshy.py` writes `meshy.svg` and the sheet of its moods, `../public/images/meshy-moods.svg`; it needs the GUI package only.
+
 ## Regenerate
 
 ```sh
@@ -38,6 +44,7 @@ This runs `gen_logo_tikz.py` (generates the projected bunny mesh into `_mesh_ico
 | `logo-icon-square.png` | icon padded into a square canvas (transparent), 512x512 — README badge, favicon source |
 | `logo.png`, `logo-icon.png` | raster fallbacks of the two SVGs above |
 | `logo.pdf`, `logo-icon.pdf` | print / vector source output |
+| `meshy.svg` | the mascot, written by `gen_meshy.py` |
 | `social-preview.png` | 1280x640 banner-on-white, for GitHub's repo social-preview image |
 | `../public/favicon.ico` | 16/32/48/64px multi-resolution favicon, derived from `logo-icon-square.png` |
 | `repository-open-graph-template.png` | GitHub's own blank social-preview template (icon+wordmark / headline / subtext on a 1280x640 canvas with a red safe-area guide ~80px from each edge, "leave a 40pt border"); reference only, not consumed by any script — `make_icon_assets.py`'s `SOCIAL_PREVIEW_SAFE_MARGIN` was measured directly off its guide lines so `social-preview.png` fills that safe area instead of an arbitrary fraction of the canvas |

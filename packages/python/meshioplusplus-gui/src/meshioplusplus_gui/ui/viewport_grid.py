@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from ..render import BACKGROUND, Scene
 from ..session import Session
 from ..viewports import ViewportLayout
+from .nav_cube import NavCube
 
 #: The pane's document box entry that draws every visible document.
 ALL_DOCUMENTS = "(all visible)"
@@ -77,6 +78,7 @@ class ViewportPaneWidget(QWidget):
         self.scene = scene if scene is not None else Scene(session)
         self.canvas = canvas
         self._camera_tag = None
+        self.nav_cube = NavCube(self.scene, canvas) if canvas is not None else None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -137,6 +139,9 @@ class ViewportPaneWidget(QWidget):
         if self._camera_tag is not None:
             camera.RemoveObserver(self._camera_tag)
             self._camera_tag = None
+        if self.nav_cube is not None:
+            self.nav_cube.shutdown()
+            self.nav_cube = None
         if self.owns_canvas and self.canvas is not None:
             self.canvas.Finalize()
 
@@ -151,6 +156,9 @@ class ViewportGrid(QWidget):
     """
 
     layout_changed = Signal(str)
+    #: The orthographic/perspective choice, or *Hide*, in a cube's menu.
+    projection_changed = Signal(bool)
+    nav_cube_hidden = Signal()
 
     def __init__(
         self,
@@ -166,6 +174,9 @@ class ViewportGrid(QWidget):
         self.layout_model = ViewportLayout("1_pane")
         self.panes: dict[str, ViewportPaneWidget] = {}
         self.background = _PANE_BACKGROUND
+        self.nav_cube_enabled = True
+        #: Whether a navigation cube jumps to a view instead of turning to it.
+        self.reduce_motion = False
         self._syncing = False
 
         root = QVBoxLayout(self)
@@ -270,6 +281,13 @@ class ViewportGrid(QWidget):
                 "ModifiedEvent",
                 lambda _obj, _evt, p=pid: self._on_camera_modified(p),
             )
+            cube = pane.nav_cube
+            if cube is not None:
+                cube.enabled = self.nav_cube_enabled
+                cube.reduce_motion = lambda: self.reduce_motion
+                cube.set_background(self.background)
+                cube.projection_changed.connect(self.projection_changed)
+                cube.hide_requested.connect(self.nav_cube_hidden)
             # One pane needs no header: the Documents panel says what it shows.
             pane.header.setVisible(mode != "1_pane")
             self.panes[pid] = pane
@@ -336,9 +354,18 @@ class ViewportGrid(QWidget):
         """Use ``rgb`` behind the panes the split view adds (the theme's colour)."""
         self.background = tuple(rgb)
         for pid, pane in self.panes.items():
+            if pane.nav_cube is not None:
+                pane.nav_cube.set_background(self.background)
             if pid != "pane_1":
                 pane.scene.set_background(self.background)
                 pane.render()
+
+    def show_nav_cube(self, on: bool) -> None:
+        """Show or hide the navigation cube of every pane."""
+        self.nav_cube_enabled = bool(on)
+        for pane in self.panes.values():
+            if pane.nav_cube is not None:
+                pane.nav_cube.set_enabled(on)
 
     def set_link_camera(self, enabled: bool) -> None:
         self.layout_model.link_camera = bool(enabled)

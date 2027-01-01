@@ -745,7 +745,7 @@ def test_ribbon_and_view_sync(qtbot):
     actions["restore"].trigger()
     camera = window.scene.renderer.GetActiveCamera()
     assert not camera.GetParallelProjection()
-    assert camera.GetDirectionOfProjection() == pytest.approx((0, 0, -1))
+    assert camera.GetDirectionOfProjection() == pytest.approx((0, 1, 0))
     actions["faces"].trigger()
     assert window.pick_mode == "faces"
     window.close()

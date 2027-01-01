@@ -382,6 +382,14 @@ def raster_figures(dry_run: bool) -> list[pathlib.Path]:
 
 # The figures of each notebook in order; None for one the docs do not show.
 NOTEBOOK_FIGURES = {
+    "72_tetrahedralize_backends.ipynb": (
+        "tetrahedralize_backends_counts.png",
+        "tetrahedralize_backends_quality.png",
+        "tetrahedralize_backends_cutaway.png",
+        None,  # the plate whose skin is split
+        "tetrahedralize_backends_hard.png",
+        "tetrahedralize_backends_hard_angles.png",
+    ),
     "101_diagnose.ipynb": ("repair_diagnose.png", "repair_diagnose_inside.png"),
     "102_repair_operations.ipynb": (
         "repair_fill_holes.png",
@@ -404,6 +412,9 @@ NOTEBOOK_FIGURES = {
         "generators_strategies_jacobian.png",
         "generators_strategies_dihedral.png",
         "generators_strategies_seconds.png",
+        "generators_hard_shapes.png",
+        "generators_hard_distance.png",
+        None,  # the least angles of the harder shapes
         None,  # the Voronoi cells
     ),
     "106_math_on_meshes.ipynb": (

@@ -85,7 +85,9 @@ def test_19_4_1_pipeline_graph_dock_preview_apply_and_export(
     assert "session.apply('clean', weld=True)" in macro_text
 
 
-def test_19_4_2_ai_mcp_assistant_dock_preview_and_apply(qtbot):
+def test_19_4_2_ai_mcp_assistant_dock_preview_and_apply(qtbot, tmp_path):
+    from meshioplusplus_gui.chat.mcp_servers import ServerManager
+    from meshioplusplus_gui.chat.store import ChatStore
     from meshioplusplus_gui.session import Session
     from meshioplusplus_gui.ui.assistant_dock import AssistantDock
 
@@ -93,18 +95,29 @@ def test_19_4_2_ai_mcp_assistant_dock_preview_and_apply(qtbot):
     box = mio.box(dims=(2, 2, 2), size=(1.0, 1.0, 1.0), cell_type="tetra")
     session.add(box, "box")
 
-    dock = AssistantDock(session, backend="rules")
+    dock = AssistantDock(
+        session,
+        choice="rules",
+        store=ChatStore(tmp_path / "chats"),
+        servers=ServerManager(tmp_path / "servers.json"),
+        folder=tmp_path / "assistant",
+    )
     qtbot.addWidget(dock)
 
-    prop = dock.ask("check quality, clean slivers, and extract surface")
-    assert prop.diagnostics["document"] == "box"
-    assert len(prop.commands) >= 2
-    assert dock.apply_btn.isEnabled()
-
-    n_exec = dock.apply_proposed()
-    assert n_exec >= 2
+    dock.input.setPlainText("check quality, clean slivers, and extract surface")
+    dock.send()
+    while dock.running:  # nothing runs before its card is allowed
+        qtbot.waitUntil(
+            lambda: not dock.running
+            or any(c.state == "waiting" for c in dock._cards.values()),
+            timeout=15000,
+        )
+        for card in dock._cards.values():
+            if card.state == "waiting":
+                card.allow.click()
     assert "box_extract_surface" in session.documents
     assert len(session.log) >= 2
+    dock.shutdown()
 
 
 def test_19_4_3_study_report_studio_dock(qtbot, tmp_path):

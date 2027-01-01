@@ -43,6 +43,7 @@
 #include "../detail/buried_shells.hpp"
 #include "../detail/feature_snap.hpp"
 #include "../detail/isosurface_stuffing.hpp"
+#include "../detail/lost_detail.hpp"
 #include "../detail/mesh_from_soup.hpp"
 #include "../detail/surface_distance_internal.hpp"
 #include "../detail/tet_checks.hpp"
@@ -1285,11 +1286,27 @@ void octree_mesh_fix_volumes(OctreeMeshSetup& /*rS*/, const OctreeMeshOptions& r
                                  " overlapping tetrahedra pairs");
 }
 
-double octree_mesh_hausdorff_to_skin(const OctreeMeshSetup& rS, const std::vector<Vec3>& rPoints,
-                                     const std::vector<std::array<std::int64_t, 3>>& rFaces) {
-    const Mesh out_skin = mesh_from_soup(rPoints, rFaces, "triangle");
-    const Mesh in_skin = mesh_from_soup(rS.mSkin.mPoints, rS.mSkin.mTris, "triangle");
-    return hausdorff_max_distance(out_skin, in_skin, /*FaceSamples=*/2);
+void octree_mesh_measure_skin(const OctreeMeshSetup& rS, const std::vector<Vec3>& rPoints,
+                              const std::vector<std::array<std::int64_t, 3>>& rFaces,
+                              const std::vector<std::array<std::int64_t, 3>>* pBetween,
+                              OctreeMeshResult& rR) {
+    if (!rFaces.empty())
+        rR.mHausdorffToSkin = hausdorff_max_distance(
+            mesh_from_soup(rPoints, rFaces, "triangle"),
+            mesh_from_soup(rS.mSkin.mPoints, rS.mSkin.mTris, "triangle"), /*FaceSamples=*/2);
+    if (pBetween == nullptr)
+        return;
+    std::vector<std::array<std::int64_t, 3>> faces = rFaces;
+    faces.insert(faces.end(), pBetween->begin(), pBetween->end());
+    // The largest cell that the skin cuts.
+    std::int64_t span = 1;
+    for (std::size_t i = 0; i < rS.mOctree.mCut.size(); ++i)
+        if (rS.mOctree.mCut[i] != 0)
+            span = std::max(span, rS.mOctree.mTree.Span(i));
+    const double cell = static_cast<double>(span) * rS.mFrame.Fine();
+    const LostDetail lost = lost_detail({rS.mSkin.mPoints, rS.mSkin.mTris}, {rPoints, faces}, cell);
+    for (const std::string& r_w : lost_detail_warnings(lost, cell))
+        octree_mesh_warn(rR, kOctreeMeshPrefix + r_w);
 }
 
 void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMeshResult& rR,
@@ -1402,23 +1419,28 @@ void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
     // shares. Its edges must each lie on two of its faces, and its distance
     // to the input skin is the report's Hausdorff distance.
     {
-        std::vector<std::array<std::int64_t, 3>> skin_faces;
+        std::vector<std::array<std::int64_t, 3>> skin_faces, between;
         for (std::size_t i = 0; i < faces.size();) {
             std::size_t j = i;
             std::int64_t inside_uses = 0, last = -1;
+            bool changes = false;  // the material, from one side to the other
             while (j < faces.size() && faces[j].first == faces[i].first) {
                 const auto n = static_cast<std::size_t>(faces[j].second / 4);
                 if (rIn.mMaterial[kept[n]] > 0) {
                     ++inside_uses;
+                    changes =
+                        last >= 0 && rIn.mMaterial[kept[static_cast<std::size_t>(last / 4)]] !=
+                                         rIn.mMaterial[kept[n]];
                     last = faces[j].second;
                 }
                 ++j;
             }
-            if (inside_uses == 1) {
+            if (inside_uses == 1 || changes) {
                 const auto n = static_cast<std::size_t>(last / 4);
                 const auto f = static_cast<std::size_t>(last % 4);
                 const auto& fn = tet_faces[f].mNodes;
-                skin_faces.push_back({cp[n * 4 + fn[0]], cp[n * 4 + fn[1]], cp[n * 4 + fn[2]]});
+                (changes ? between : skin_faces)
+                    .push_back({cp[n * 4 + fn[0]], cp[n * 4 + fn[1]], cp[n * 4 + fn[2]]});
             }
             i = j;
         }
@@ -1440,8 +1462,8 @@ void octree_mesh_emit_tets(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
                 ++rR.mNumNonManifoldBoundaryEdges;
             i = j;
         }
-        if (!skin_faces.empty())
-            rR.mHausdorffToSkin = octree_mesh_hausdorff_to_skin(rS, pts, skin_faces);
+        if (!rO.mPostAdapt)  // which moves the boundary first
+            octree_mesh_measure_skin(rS, pts, skin_faces, &between, rR);
     }
     if (std::any_of(rIn.mFeature.begin(), rIn.mFeature.end(),
                     [](std::uint8_t f) { return f != 0; })) {
