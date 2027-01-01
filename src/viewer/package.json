@@ -16,7 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@kitware/vtk.js": "38.3.3",
+    "@kitware/vtk.js": "38.3.8",
     "@meshioplusplus/wasm": "file:../wasm"
   },
   "devDependencies": {
@@ -24,7 +24,7 @@
     "esbuild": "0.28.2",
     "events": "3.3.0",
     "typescript": "^7.1.2",
-    "vite": "8.4.5",
+    "vite": "8.4.6",
     "vite-plugin-singlefile": "2.3.4"
   },
   "overrides": {
