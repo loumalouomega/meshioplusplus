@@ -18,10 +18,7 @@ def read(filename, points_only=False, arrays=None, time_step=0):
     """Read an XDMF file (C++ core; HDF DataItems need an HDF5-enabled build).
 
     ``time_step`` selects one step of a temporal collection (0 = the first,
-    negative counts from the end). Unlike ``points_only``/``arrays`` it is
-    *not* a narrowing option that a post-filter could emulate, so a non-default
-    step must not silently fall back to the pure-Python reader, which always
-    returns step 0 -- see the guard below.
+    negative counts from the end).
     """
     # points_only/arrays reach the C++ reader, which skips the unwanted
     # <DataArray>/section bodies outright. The Python fallback below has no
@@ -36,13 +33,9 @@ def read(filename, points_only=False, arrays=None, time_step=0):
                 time_step=time_step,
             )
         except Exception as exc:
-            if time_step:
-                # Falling back here would quietly hand back step 0 under the
-                # name of step N -- a wrong answer, not a slower one.
-                raise
             if not core_declined(exc, "xdmf", "read", filename):
                 raise
-    return _py_read(filename)
+    return _py_read(filename, time_step)
 
 
 def write(filename, mesh, data_format="HDF", **kwargs):

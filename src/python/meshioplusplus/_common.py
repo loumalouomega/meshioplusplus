@@ -98,6 +98,17 @@ def cell_data_from_raw(cells, cell_data_raw):
     return {name: np.split(d, cs) for name, d in cell_data_raw.items()}
 
 
+def flat_rows(data):
+    """``data`` as an array with one dimension (a scalar per row) or two: the rows of a
+    tensor array ``(n, 3, 3)`` become flat ones, ``(n, 9)``."""
+    data = np.asarray(data)
+    return (
+        data
+        if data.ndim <= 2
+        else data.reshape(len(data), int(np.prod(data.shape[1:])))
+    )
+
+
 def raw_from_cell_data(cell_data):
     return {name: np.concatenate(value) for name, value in cell_data.items()}
 

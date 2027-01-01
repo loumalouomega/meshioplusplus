@@ -1401,7 +1401,7 @@ NDArray slice_rows(const NDArray& rA, std::size_t r0, std::size_t r1) {
     const std::size_t nrows = rA.Shape().empty() ? 0 : rA.Shape()[0];
     if (r0 > r1 || r1 > nrows)
         throw ReadError("Gmsh: cell data has fewer values than the elements it annotates");
-    std::size_t nc = rA.Shape().size() >= 2 ? rA.Shape()[1] : 1;
+    std::size_t nc = detail::cols(rA);
     std::size_t isz = dtype_size(rA.Dtype());
     std::vector<std::size_t> shape = rA.Shape();
     shape[0] = r1 - r0;
@@ -2640,7 +2640,7 @@ void gmsh_write_node_data(std::ostream& os, const Mesh& rMesh, bool binary) {
         if (name == "gmsh:dim_tags")
             continue;
         const NDArray& d = rMesh.PointData(name);
-        std::size_t ncomp = d.Shape().size() >= 2 ? d.Shape()[1] : 1;
+        std::size_t ncomp = detail::cols(d);
         std::size_t rows = d.Shape().empty() ? 0 : d.Shape()[0];
         os << "$NodeData\n1\n\"" << name << "\"\n"
            << gmsh_data_time_lines() << ncomp << "\n"
@@ -2699,7 +2699,7 @@ void gmsh_write_element_node_data(std::ostream& rOs, const Mesh& rMesh, bool bin
         for (std::size_t k = 0; k < nblocks; ++k) {
             const NDArray& b = rMesh.CellData(key, k);
             const std::size_t rows = b.Shape().empty() ? 0 : b.Shape()[0];
-            const std::size_t width = b.Shape().size() >= 2 ? b.Shape()[1] : 1;
+            const std::size_t width = detail::cols(b);
             const std::size_t nodes = width / ncomp;
             const detail::DoubleView values(b);
             for (std::size_t r = 0; r < rows; ++r, ++tag) {
@@ -2735,7 +2735,7 @@ void write_data(std::ostream& rOs, const char* pTag, const std::string& rName, c
     for (std::size_t k = 0; k < nblocks; ++k) {
         const NDArray& b = rMesh.CellData(rName, k);
         total += b.Shape().empty() ? 0 : b.Shape()[0];
-        ncomp = b.Shape().size() >= 2 ? b.Shape()[1] : 1;
+        ncomp = detail::cols(b);
     }
     rOs << "$" << pTag << "\n1\n\"" << rName << "\"\n"
         << gmsh_data_time_lines() << ncomp << "\n"
@@ -3207,7 +3207,7 @@ void write_gmsh22(const std::string& rPath, const Mesh& rMesh, bool binary, cons
         const auto cb = rMesh.Cells(k);
         const int gtype = gmsh_block_type(m2g, cb.Type());
         const NDArray& conn = cb.Conn();
-        std::size_t n = conn.Shape().size() >= 2 ? conn.Shape()[1] : 1;
+        std::size_t n = detail::cols(conn);
         const std::vector<int>& perm = meshio_to_gmsh_perm(cb.Type());
         std::size_t count = cb.NumCells();
         const NDArray& ph = has_physical ? rMesh.CellData("gmsh:physical", k) : zeros_phys[k];
@@ -3562,7 +3562,7 @@ void write_gmsh41(const std::string& rPath, const Mesh& rMeshIn, bool binary,
                 ? static_cast<int>(detail::read_int(r_mesh.CellData("gmsh:geometrical", ci), 0))
                 : 0;
         const NDArray& conn = cb.Conn();
-        std::size_t n = conn.Shape().size() >= 2 ? conn.Shape()[1] : 1;
+        std::size_t n = detail::cols(conn);
         const std::vector<int>& perm = meshio_to_gmsh_perm(cb.Type());
         std::size_t count = cb.NumCells();
         if (binary) {

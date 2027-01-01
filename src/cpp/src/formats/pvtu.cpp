@@ -45,6 +45,7 @@
 #include "pindex_common.hpp"
 #include "../detail/text_utils.hpp"
 #include "meshioplusplus/formats/pvtu.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
@@ -103,7 +104,7 @@ PvtuDecl pvtu_decl_of(const std::string& rName, const NDArray& rArray) {
     // What the piece files write: `vtkGhostType` is always UInt8 on disk (see
     // `detail::vtu_disk_array`), whatever dtype the mesh backend holds it as.
     d.mType = detail::vtu_type_str(detail::vtu_disk_dtype(rName, rArray.Dtype()));
-    d.mComp = rArray.Shape().size() == 2 ? rArray.Shape()[1] : 1;
+    d.mComp = detail::cols(rArray);
     return d;
 }
 

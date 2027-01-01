@@ -510,7 +510,7 @@ void gid_write_result_array(GiD_FILE fd, const Mesh& rMesh, const NDArray& rArr,
     // count -- what a GiD result type's legal widths are checked against, and
     // what goes in the Values row -- is cols/G, not cols. Passing cols here
     // would misdeclare every G>1 array's type and width.
-    const std::size_t cols = rArr.Shape().size() >= 2 ? rArr.Shape()[1] : 1;
+    const std::size_t cols = detail::cols(rArr);
     const std::size_t k = cols / g;
     const char* gauss = rGaussName.empty() ? nullptr : rGaussName.c_str();
     const gid_detail::GidResultTypeEntry* declared = gid_declared_result_type(rMesh, rName, k);
@@ -622,7 +622,7 @@ void gid_write_cell_data(GiD_FILE fd, const Mesh& rMesh,
             continue;  // reported below, where the array is written
         for (std::size_t bi = 0; bi < nb; ++bi) {
             const NDArray& arr = rMesh.CellData(name, bi);
-            const std::size_t cols = arr.Shape().size() >= 2 ? arr.Shape()[1] : 1;
+            const std::size_t cols = detail::cols(arr);
             block_counts[bi].insert(gid_declared_gauss_points(rMesh, name, cols));
         }
     }
@@ -649,7 +649,7 @@ void gid_write_cell_data(GiD_FILE fd, const Mesh& rMesh,
             for (std::size_t r = 0; r < ne; ++r)
                 ids[r] = static_cast<int>(rElemBase[bi] + static_cast<std::int64_t>(r));
             const NDArray& arr = rMesh.CellData(name, bi);
-            const std::size_t cols = arr.Shape().size() >= 2 ? arr.Shape()[1] : 1;
+            const std::size_t cols = detail::cols(arr);
             const std::size_t g = gid_declared_gauss_points(rMesh, name, cols);
             gid_write_result_array(fd, rMesh, arr, ne, ids, name, rAnalysis, step,
                                    GiD_OnGaussPoints, gid_gauss_set_name(rMeshNames[bi], g), g);

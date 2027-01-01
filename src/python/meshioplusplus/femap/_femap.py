@@ -22,7 +22,7 @@ length:
 import numpy as np
 
 from .. import _provenance
-from .._common import warn
+from .._common import flat_rows, warn
 from .._exceptions import ReadError, WriteError
 from .._files import is_buffer, open_file
 from .._mesh import Mesh, topological_dimension
@@ -675,7 +675,7 @@ def _vectors(mesh, plan):
     vectors = []
     unwritable = []
     for name in sorted(mesh.point_data):
-        a = np.asarray(mesh.point_data[name])
+        a = flat_rows(mesh.point_data[name])
         if a.ndim not in (1, 2) or len(a) != npts or a.dtype.kind not in "biuf":
             unwritable.append(name)
             continue
@@ -689,7 +689,7 @@ def _vectors(mesh, plan):
     for name in sorted(mesh.cell_data):
         if name.startswith("femap:"):
             continue
-        arrays = [np.asarray(x) for x in mesh.cell_data[name]]
+        arrays = [flat_rows(x) for x in mesh.cell_data[name]]
         widths = {x.shape[1] if x.ndim == 2 else 1 for x in arrays}
         ok = (
             len(arrays) == len(mesh.cells)

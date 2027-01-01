@@ -7,7 +7,7 @@ I/O for Tecplot ASCII data format (and reading binary ``.plt``), cf.
 import numpy as np
 
 from .. import _provenance
-from .._common import warn
+from .._common import flat_rows, warn
 from .._exceptions import ReadError, WriteError
 from .._files import is_buffer, open_file
 from .._regions import block_bases, canonical_regions
@@ -167,6 +167,7 @@ def write_plan(mesh):
         if k in {"X", "Y", "Z", "x", "y", "z"}:
             warn(f"Skipping point data '{k}'.")
             continue
+        v = flat_rows(v)
         if v.ndim == 1:
             variables.append(k)
             shared_data.append(v)
@@ -182,7 +183,7 @@ def write_plan(mesh):
         if k in {"X", "Y", "Z", "x", "y", "z"}:
             warn(f"Skipping cell data '{k}'.")
             continue
-        first = next((np.asarray(v[ic]) for ic in cell_blocks if ic < len(v)), None)
+        first = next((flat_rows(v[ic]) for ic in cell_blocks if ic < len(v)), None)
         if first is None:
             continue
         ncomp = first.shape[1] if first.ndim == 2 else 1
@@ -192,7 +193,7 @@ def write_plan(mesh):
             for ic in cell_blocks:
                 if ic >= len(v):
                     continue
-                arr = np.asarray(v[ic])
+                arr = flat_rows(v[ic])
                 per_block[ic] = arr[:, c] if arr.ndim == 2 else arr
             cell_var_blocks.append(per_block)
 

@@ -231,3 +231,17 @@ TEST(Merge, PointCellMaps) {
         }
     }
 }
+
+TEST(Merge, KeepsTheShapeOfTensorData) {
+    Mesh mesh = mt::tri_mesh();
+    const std::size_t n = mesh.NumPoints();
+    NDArray tensor(meshioplusplus::DType::Float64, {n, 3, 3});
+    for (std::size_t i = 0; i < 9 * n; ++i)
+        tensor.As<double>()[i] = static_cast<double>(i);
+    mesh.AddPointData("t", std::move(tensor));
+    const auto out = meshioplusplus::merge({&mesh, &mesh}, {});
+    const auto& merged = out.mMesh.PointData("t");
+    ASSERT_EQ(merged.Shape(), (std::vector<std::size_t>{2 * n, 3, 3}));
+    for (std::size_t i = 0; i < 18 * n; ++i)
+        ASSERT_EQ(merged.As<double>()[i], static_cast<double>(i % (9 * n)));
+}

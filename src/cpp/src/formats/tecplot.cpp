@@ -2692,7 +2692,7 @@ TecplotWritePlan tecplot_write_plan(const Mesh& rMesh) {
         if (ku == "X" || ku == "Y" || ku == "Z")
             continue;
         const NDArray& v = rMesh.PointData(k);
-        std::size_t ncomp = v.Shape().size() >= 2 ? v.Shape()[1] : 1;
+        std::size_t ncomp = detail::cols(v);
         const detail::DoubleView v_values(v);
         for (std::size_t c = 0; c < ncomp; ++c) {
             variables.push_back(ncomp == 1 ? k : k + "_" + std::to_string(c));
@@ -2721,7 +2721,7 @@ TecplotWritePlan tecplot_write_plan(const Mesh& rMesh) {
             if (b < rMesh.CellDataNumBlocks(k)) {
                 const NDArray& vv = rMesh.CellData(k, b);
                 if (first)
-                    ncomp = vv.Shape().size() >= 2 ? vv.Shape()[1] : 1;
+                    ncomp = detail::cols(vv);
                 const std::int32_t t = tecplot_szl_type(vv.Dtype());
                 type = first || type == t ? t : 2;
                 first = false;
@@ -2948,7 +2948,7 @@ void write_tecplot(const std::string& rPath, const Mesh& rMesh) {
             }
             const std::vector<int>& order = tecplot_order(cb.Type());
             const NDArray& conn_array = cb.Conn();
-            const std::size_t k = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+            const std::size_t k = detail::cols(conn_array);
             const detail::Int64View conn(conn_array);
             for (std::size_t r = 0; r < cb.NumCells(); ++r)
                 for (const int at : order) {
@@ -3073,7 +3073,7 @@ void write_tecplot(const std::string& rPath, const Mesh& rMesh) {
             continue;
         }
         const NDArray& conn_array = cb.Conn();
-        const std::size_t k = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+        const std::size_t k = detail::cols(conn_array);
         const detail::Int64View conn(conn_array);
         for (std::size_t r = 0; r < num_cells; ++r) {
             for (std::size_t j = 0; j < order.size(); ++j) {

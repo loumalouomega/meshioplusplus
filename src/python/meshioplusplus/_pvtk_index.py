@@ -181,8 +181,7 @@ def _vtu_type(name, arr):
 
 
 def _ncomp(arr):
-    arr = np.asarray(arr)
-    return int(arr.shape[1]) if arr.ndim == 2 else 1
+    return int(np.prod(np.shape(arr)[1:]))
 
 
 def declarations(mesh):

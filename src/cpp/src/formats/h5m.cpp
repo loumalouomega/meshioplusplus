@@ -142,7 +142,7 @@ void h5m_register_tag(hid_t TsttTags, const std::string& rName, const NDArray& r
     h5::Hid g = h5::create_group(TsttTags, rName);
     h5::Hid t = [&]() -> h5::Hid {
         if (rArr.Ndim() >= 2) {
-            hsize_t k = rArr.Shape()[1];
+            hsize_t k = detail::cols(rArr);
             return {H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose};
         }
         return {H5Tcopy(h5::file_type(rArr.Dtype())), H5Tclose};
@@ -515,7 +515,7 @@ void write_tag_dataset(hid_t loc, const std::string& rName, const NDArray& rArr,
         return;
     }
     hsize_t n = rArr.Shape()[0];
-    hsize_t k = rArr.Shape()[1];
+    hsize_t k = detail::cols(rArr);
     h5::Hid ft(H5Tarray_create2(h5::file_type(rArr.Dtype()), 1, &k), H5Tclose);
     h5::Hid mt(H5Tarray_create2(h5::native_type(rArr.Dtype()), 1, &k), H5Tclose);
     h5::Hid space(H5Screate_simple(1, &n, nullptr), H5Sclose);

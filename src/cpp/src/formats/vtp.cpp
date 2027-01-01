@@ -219,7 +219,7 @@ void write_vtp_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
         for (const auto& name : rMesh.PointDataNames()) {
             NDArray scratch;
             const NDArray& d = detail::vtu_disk_array(name, rMesh.PointData(name), scratch);
-            int ncomp = (d.Shape().size() == 2) ? static_cast<int>(cols(d)) : 0;
+            int ncomp = (d.Shape().size() >= 2) ? static_cast<int>(cols(d)) : 0;
             emit.Header(vtu_type_str(d.Dtype()), name, ncomp);
             if (binary)
                 emit.Bin(reinterpret_cast<const unsigned char*>(d.Data()), d.Nbytes());
@@ -239,7 +239,7 @@ void write_vtp_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
                 continue;
             NDArray scratch;
             const NDArray& first = rMesh.CellData(name, 0);
-            int ncomp = (first.Shape().size() == 2) ? static_cast<int>(cols(first)) : 0;
+            int ncomp = (first.Shape().size() >= 2) ? static_cast<int>(cols(first)) : 0;
             emit.Header(vtu_type_str(detail::vtu_disk_dtype(name, first.Dtype())), name, ncomp);
             if (binary) {
                 std::vector<unsigned char> buf;

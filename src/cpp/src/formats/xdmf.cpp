@@ -38,7 +38,9 @@
 #include "pugixml.hpp"
 
 // Project includes (private, not installed)
+#include "pindex_common.hpp"
 #include "xdmf_doc.hpp"
+#include "xdmf_grid.hpp"
 #include "xdmf_sets.hpp"
 
 // Project includes
@@ -56,6 +58,7 @@
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 
+#include "../detail/structured_grid.hpp"
 #include "../detail/text_cursor.hpp"
 #include "../detail/xdmf_mixed.hpp"
 #include "../detail/typed_view.hpp"
@@ -69,16 +72,22 @@ namespace fs = std::filesystem;
 
 namespace meshioplusplus {
 
-// The document-structure helpers live in the private `formats/xdmf_doc.hpp` so
-// the transient writer's append path resolves a document exactly the way this
-// reader does. They were local to this file through v9.1.0, which is how the
-// writer came to carry a weaker transcription. Pulled in by name rather than
-// qualified at each of the five call sites, so those stay byte-identical.
+// The document's structure is resolved in the private `formats/xdmf_doc.hpp`, so the
+// transient writer's append path resolves it exactly the way this reader does, and a
+// grid is read in `formats/xdmf_grid.cpp`.
+using xdmfdetail::xdmf_cell_type;
+using xdmfdetail::xdmf_follow_reference;
+using xdmfdetail::xdmf_item_dims;
+using xdmfdetail::xdmf_items;
+using xdmfdetail::xdmf_leaf_is_plain;
+using xdmfdetail::xdmf_load;
+using xdmfdetail::xdmf_read_item;
+using xdmfdetail::xdmf_read_leaf;
 using xdmfdetail::xdmf_resolve;
+using xdmfdetail::xdmf_type_of;
 using xdmfdetail::XdmfDoc;
-// The reader has always spelled this one `parse_dims`; keep that at the call
-// sites rather than churn them.
-constexpr auto& parse_dims = xdmfdetail::xdmf_parse_dims;
+using xdmfdetail::XdmfLeaf;
+using xdmfdetail::XdmfSource;
 
 namespace {
 
@@ -90,318 +99,9 @@ using xdmfcommon::dims_string;
 using xdmfcommon::meshio_to_xdmf;
 using xdmfcommon::numpy_to_xdmf_dtype;
 using xdmfcommon::pack_mixed_topology;
-using xdmfcommon::split_raw_cell_data;
-using xdmfcommon::xdmf_to_meshio;
 
-std::string xdmf_idx_to_meshio(int idx) {
-    static const std::unordered_map<int, std::string> m = {
-        {0x1, "vertex"},        {0x2, "line"},          {0x4, "triangle"},     {0x5, "quad"},
-        {0x6, "tetra"},         {0x7, "pyramid"},       {0x8, "wedge"},        {0x9, "hexahedron"},
-        {0x22, "line3"},        {0x23, "quad9"},        {0x24, "triangle6"},   {0x25, "quad8"},
-        {0x26, "tetra10"},      {0x27, "pyramid13"},    {0x28, "wedge15"},     {0x29, "wedge18"},
-        {0x30, "hexahedron20"}, {0x31, "hexahedron24"}, {0x32, "hexahedron27"},
-        {0x33, "hexahedron64"},
-        {0x34, "hexahedron125"},
-        {0x35, "hexahedron216"},
-        {0x36, "hexahedron343"},
-        {0x37, "hexahedron512"},
-        {0x38, "hexahedron729"},
-        {0x39, "hexahedron1000"},
-        {0x40, "hexahedron1331"}};
-    auto it = m.find(idx);
-    if (it == m.end())
-        throw ReadError("XDMF: unknown mixed topology index");
-    return it->second;
-}
-
-int xdmf_idx_num_nodes(int idx) {
-    static const std::unordered_map<int, int> m = {
-        {1, 1},     {2, 2},     {4, 3},     {5, 4},     {6, 4},     {7, 5},    {8, 6},
-        {9, 8},     {11, 6},    {0x22, 3},  {0x23, 9},  {0x24, 6},  {0x25, 8}, {0x26, 10},
-        {0x27, 13}, {0x28, 15}, {0x29, 18}, {0x30, 20}, {0x31, 24}, {0x32, 27},
-        {0x33, 64},
-        {0x34, 125},
-        {0x35, 216},
-        {0x36, 343},
-        {0x37, 512},
-        {0x38, 729},
-        {0x39, 1000},
-        {0x40, 1331}};
-    auto it = m.find(idx);
-    if (it == m.end())
-        throw ReadError("XDMF: unknown mixed topology index");
-    return it->second;
-}
-
-DType xdmf_to_dtype(const std::string& rDataType, const std::string& rPrecision) {
-    int p = static_cast<int>(detail::strtoll_token(rPrecision));
-    if (rDataType == "Int")
-        return p == 1 ? DType::Int8 : p == 2 ? DType::Int16 : p == 4 ? DType::Int32 : DType::Int64;
-    if (rDataType == "UInt")
-        return p == 1   ? DType::UInt8
-               : p == 2 ? DType::UInt16
-               : p == 4 ? DType::UInt32
-                        : DType::UInt64;
-    return p == 4 ? DType::Float32 : DType::Float64;
-}
-
-// References are document-local. Resolve iteratively so cycles never recurse
-// into the parser, and share this with metadata reads (which need the target's
-// Dimensions rather than the reference node's usually absent attributes).
-pugi::xml_node xdmf_resolve_data_item(pugi::xml_node node) {
-    std::unordered_set<const void*> visited;
-    while (node.attribute("Reference")) {
-        if (!visited.insert(node.internal_object()).second)
-            throw ReadError("XDMF: cyclic DataItem reference");
-        const std::string ref = node.attribute("Reference").value();
-        std::string xpath = ref == "XML" ? node.text().get() : ref;
-        const std::size_t first = xpath.find_first_not_of(" \t\r\n");
-        const std::size_t last = xpath.find_last_not_of(" \t\r\n");
-        xpath = first == std::string::npos ? "" : xpath.substr(first, last - first + 1);
-        if (xpath.empty() || xpath[0] != '/')
-            throw ReadError("XDMF: DataItem reference must be an absolute XPath");
-        try {
-            const auto targets = node.root().select_nodes(xpath.c_str());
-            if (targets.size() != 1 || std::string(targets[0].node().name()) != "DataItem")
-                throw ReadError("XDMF: reference must select exactly one DataItem: " + xpath);
-            node = targets[0].node();
-        } catch (const pugi::xpath_exception& exc) {
-            throw ReadError("XDMF: invalid reference XPath '" + xpath + "': " + exc.what());
-        }
-    }
-    if (!node || std::string(node.name()) != "DataItem")
-        throw ReadError("XDMF: missing DataItem");
-    return node;
-}
-
-NDArray read_data_item(const pugi::xml_node& rItem, const fs::path& rBaseDir) {
-    const pugi::xml_node r_di = xdmf_resolve_data_item(rItem);
-    std::vector<std::size_t> dims = parse_dims(r_di.attribute("Dimensions").value());
-
-    std::string data_type = "Float";
-    if (r_di.attribute("DataType") && r_di.attribute("NumberType"))
-        throw ReadError("XDMF: DataItem has both DataType and NumberType");
-    if (r_di.attribute("DataType"))
-        data_type = r_di.attribute("DataType").value();
-    else if (r_di.attribute("NumberType"))
-        data_type = r_di.attribute("NumberType").value();
-    std::string precision = r_di.attribute("Precision") ? r_di.attribute("Precision").value() : "4";
-    std::string fmt = r_di.attribute("Format").value();
-    DType dt = xdmf_to_dtype(data_type, precision);
-
-    // The declared element count, overflow-checked: a product that wraps would
-    // size the buffers from a number the file does not describe.
-    std::size_t total = 0;
-    if (!dims.empty()) {
-        total = 1;
-        for (std::size_t d : dims) {
-            if (d != 0 && total > std::numeric_limits<std::size_t>::max() / d)
-                throw ReadError("XDMF: DataItem Dimensions overflow");
-            total *= d;
-        }
-    }
-
-    if (fmt == "XML") {
-        // The element's text read in place, token by token, and parsed straight
-        // into the typed buffer with the dtype switch taken once (roadmap §3):
-        // the lenient parse_double / strtoll / strtoull store_token used. A
-        // short item leaves the rest zero, as the zero-filled array did. An item
-        // cannot hold more values than characters of text, so a larger count is
-        // refused before the buffer is sized from it.
-        const std::string_view text = r_di.text().get();
-        if (total > text.size())
-            throw ReadError("XDMF: DataItem declares more values than its text holds");
-        NDArray a = NDArray::Uninit(dt, dims);
-        detail::dispatch_dtype(dt, [&]<class T>() {
-            T* out = a.As<T>();
-            std::size_t i = 0, pos = 0;
-            while (i < total) {
-                while (pos < text.size() && detail::text_is_blank(text[pos]))
-                    ++pos;
-                if (pos >= text.size())
-                    break;
-                const std::size_t b = pos;
-                while (pos < text.size() && !detail::text_is_blank(text[pos]))
-                    ++pos;
-                const std::string_view tok = text.substr(b, pos - b);
-                if constexpr (std::is_floating_point_v<T>)
-                    out[i++] = static_cast<T>(detail::parse_double_prefix(tok));
-                else if constexpr (std::is_signed_v<T>)
-                    out[i++] = static_cast<T>(detail::strtoll_token(tok));
-                else
-                    out[i++] = static_cast<T>(detail::strtoull_token(tok));
-            }
-            // The rest of a short item stays zero; Size() keeps a rank-0 item's one element.
-            const std::size_t n = a.Size();
-            if (i < n)
-                std::fill(out + i, out + n, T{});  // NOSONAR(cpp:S3519): i < n, the size
-        });
-        return a;
-    }
-    if (fmt == "Binary") {
-        std::string rel = r_di.text().get();
-        // trim whitespace
-        std::size_t a0 = rel.find_first_not_of(" \t\r\n");
-        std::size_t a1 = rel.find_last_not_of(" \t\r\n");
-        std::string path = (a0 == std::string::npos) ? "" : rel.substr(a0, a1 - a0 + 1);
-        auto bin = detail::make_classic_ifstream(path, std::ios::binary);
-        if (!bin) {  // try relative to the xdmf file
-            bin.open((rBaseDir / path).string(), std::ios::binary);
-            if (!bin)
-                throw ReadError("XDMF: could not open binary file " + path);
-        }
-        // The file must hold the declared values: a count beyond its bytes is a
-        // header the payload cannot back, refused before the buffer is sized.
-        bin.seekg(0, std::ios::end);
-        const std::streamoff file_bytes = bin.tellg();
-        bin.seekg(0, std::ios::beg);
-        if (file_bytes < 0 || total > static_cast<std::size_t>(file_bytes) / dtype_size(dt))
-            throw ReadError("XDMF: binary file " + path +
-                            " holds fewer values than its DataItem declares");
-        NDArray a(dt, dims);
-        bin.read(reinterpret_cast<char*>(a.Data()), static_cast<std::streamsize>(a.Nbytes()));
-        return a;
-    }
-    if (fmt != "HDF")
-        throw ReadError("XDMF: unknown data format " + fmt);
-
-#ifdef MESHIOPLUSPLUS_HAS_HDF5
-    // "<file>.h5:/path/to/dataset", file path relative to the xdmf file.
-    std::string info = r_di.text().get();
-    std::size_t a0 = info.find_first_not_of(" \t\r\n");
-    std::size_t a1 = info.find_last_not_of(" \t\r\n");
-    info = (a0 == std::string::npos) ? "" : info.substr(a0, a1 - a0 + 1);
-    std::size_t colon = info.find(':');
-    if (colon == std::string::npos)
-        throw ReadError("XDMF: malformed HDF reference '" + info + "'");
-    std::string h5file = info.substr(0, colon);
-    std::string h5path = info.substr(colon + 1);
-
-    detail::LibraryLock lock;
-    h5::SilenceErrors silence;
-    fs::path full = rBaseDir / h5file;
-    h5::Hid f = h5::open_file_read(full.string());
-    if (!dims.empty()) {
-        // read_dataset allocates and reads the file's own extent, which the
-        // XML does not bound: a corrupt dataset declaring millions of unwritten
-        // chunks makes H5Dread crawl (HDF5 1.10 walks every chunk). A dataset
-        // larger than its DataItem says is refused before it is read; a smaller
-        // one is read as before.
-        std::size_t stored = 1;
-        bool too_big = false;
-        for (std::size_t d : h5::dataset_shape(f, h5path)) {
-            if (d != 0 && stored > std::numeric_limits<std::size_t>::max() / d) {
-                too_big = true;
-                break;
-            }
-            stored *= d;
-        }
-        if (too_big || stored > total)
-            throw ReadError("XDMF: HDF dataset '" + h5path +
-                            "' is larger than the Dimensions its DataItem declares");
-    }
-    NDArray a = h5::read_dataset(f, h5path);
-    a.Reshape(dims);  // stored shape is authoritative in the XML
-    return a;
-#else
-    throw ReadError("XDMF: HDF data format handled by Python fallback");
-#endif
-}
-
-// Mixed-topology translation (ported from common.translate_mixed_cells).
-// Appends one cell block per run of consecutive equal types onto `rMesh`.
-void translate_mixed(const NDArray& rFlat, Mesh& rMesh) {
-    std::size_t n = rFlat.Size();
-    std::vector<int> types;
-    std::vector<std::size_t> offsets;
-    std::size_t r = 0;
-    const detail::Int64View flat_values(rFlat);
-    while (r < n) {
-        int xt = static_cast<int>(flat_values[r]);
-        types.push_back(xt);
-        offsets.push_back(r);
-        const auto nn = static_cast<std::size_t>(xdmf_idx_num_nodes(xt));
-        // Polyvertex (1) and Polyline (2) carry their node count after the
-        // type -- the writers emit it for both; reading it only for lines
-        // misparsed every mixed topology holding a vertex.
-        const std::size_t head = (xt == 1 || xt == 2) ? 2 : 1;
-        if (r + head + nn > n)
-            throw ReadError("XDMF: mixed topology ends inside a cell");
-        if (head == 2 && static_cast<std::size_t>(flat_values[r + 1]) != nn)
-            throw ReadError(xt == 1 ? "XDMF: only 1-point polyvertices supported"
-                                    : "XDMF: only 2-point lines supported");
-        r += head + nn;
-    }
-    // group consecutive equal types
-    std::size_t start = 0;
-    while (start < types.size()) {
-        std::size_t end = start + 1;
-        while (end < types.size() && types[end] == types[start])
-            ++end;
-        int xt = types[start];
-        int nn = xdmf_idx_num_nodes(xt);
-        std::size_t nrows = end - start;
-        NDArray data = NDArray::Uninit(DType::Int64, {nrows, static_cast<std::size_t>(nn)});
-        std::int64_t* dp = data.As<std::int64_t>();
-        const std::size_t head = (xt == 1 || xt == 2) ? 2 : 1;
-        // Rows are independent: copy them in parallel, one dtype switch per run.
-        detail::dispatch_dtype(rFlat.Dtype(), [&]<class T>() {
-            const T* src = rFlat.As<T>();
-            parallel_for_bw(nrows, [&](std::size_t b) {
-                const std::size_t base = offsets[start + b] + head;
-                for (int j = 0; j < nn; ++j) {
-                    if constexpr (std::is_floating_point_v<T>)
-                        dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] =
-                            detail::typed_view_int<T>(src[base + static_cast<std::size_t>(j)]);
-                    else
-                        dp[b * static_cast<std::size_t>(nn) + static_cast<std::size_t>(j)] =
-                            // a small signed code, never a character
-                            // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c)
-                            static_cast<std::int64_t>(src[base + static_cast<std::size_t>(j)]);
-                }
-            });
-        });
-        rMesh.AddCellBlock(xdmf_idx_to_meshio(xt), std::move(data));
-        start = end;
-    }
-}
-
-/** @brief Read a grid's `<Topology>`/`<Geometry>` into @p rMesh, ignoring the rest. */
-void xdmf_read_geometry(const pugi::xml_node& rGrid, const fs::path& rBaseDir, Mesh& rMesh) {
-    for (pugi::xml_node c : rGrid.children()) {
-        const std::string tag = c.name();
-        if (tag == "Topology") {
-            std::string ctype = c.attribute("Type") ? c.attribute("Type").value()
-                                                    : c.attribute("TopologyType").value();
-            NDArray data = read_data_item(c.child("DataItem"), rBaseDir);
-            if (ctype == "Mixed")
-                translate_mixed(data, rMesh);
-            else
-                rMesh.AddCellBlock(xdmf_to_meshio(ctype), std::move(data));
-        } else if (tag == "Geometry") {
-            rMesh.AssignPoints(read_data_item(c.child("DataItem"), rBaseDir));
-        }
-    }
-}
-
-/** @brief Attach staged point data and split staged raw cell data onto @p rMesh. */
-void xdmf_attach_data(Mesh& rMesh, std::vector<std::pair<std::string, NDArray>>& rPointData,
-                      std::vector<std::pair<std::string, NDArray>>& rCellDataRaw) {
-    for (auto& kv : rPointData)
-        rMesh.AddPointData(kv.first, std::move(kv.second));
-
-    std::vector<std::size_t> sizes;
-    for (const auto cb : rMesh.CellRange())
-        sizes.push_back(cb.NumCells());
-    for (auto& kv : rCellDataRaw)
-        rMesh.AddCellData(kv.first, split_raw_cell_data(kv.second, sizes));
-}
-
-/** @brief The `<Time Value=...>` of a step grid, or 0 when it carries none. */
-double xdmf_step_time(const pugi::xml_node& rStep) {
-    pugi::xml_node t = rStep.child("Time");
-    return t ? t.attribute("Value").as_double(0.0) : 0.0;
-}
+/// How deep grids may nest before the reader refuses them.
+constexpr int kXdmfMaxDepth = 64;
 
 // ---------------------------------------------------------------------------
 // <Set> <-> regions (v16.27.0)
@@ -454,7 +154,7 @@ bool xdmf_empty_item(const pugi::xml_node& rDi) {
 
 /// Read one `<Set>` into @p rRegions, merging a name already met (a Side
 /// region written as a Face and an Edge set is one region).
-void xdmf_read_set(const pugi::xml_node& rSet, const fs::path& rBaseDir,
+void xdmf_read_set(const pugi::xml_node& rSet, const XdmfSource& rSource,
                    std::vector<Region>& rRegions) {
     const std::string name = rSet.attribute("Name").value();
     const std::string set_type = rSet.attribute("SetType").value();
@@ -466,9 +166,7 @@ void xdmf_read_set(const pugi::xml_node& rSet, const fs::path& rBaseDir,
     int dim = -1;
     std::int64_t tag = -1;
     xdmf_set_dim_tag(rSet, dim, tag);
-    std::vector<pugi::xml_node> items;
-    for (pugi::xml_node di : rSet.children("DataItem"))
-        items.push_back(di);
+    const std::vector<pugi::xml_node> items = xdmf_items(rSet);
     if (rSet.child("Attribute"))
         log::warn("xdmf: set '{}' carries attributes, which are not read", name);
     const std::size_t need = kind == RegionKind::Side ? 2 : 1;
@@ -477,12 +175,12 @@ void xdmf_read_set(const pugi::xml_node& rSet, const fs::path& rBaseDir,
                         std::to_string(need) + " DataItem(s)");
     std::vector<std::int64_t> flat;
     if (!xdmf_empty_item(items[0])) {
-        const std::vector<std::int64_t> ids = xdmf_int_values(read_data_item(items[0], rBaseDir));
+        const std::vector<std::int64_t> ids = xdmf_int_values(xdmf_read_item(items[0], rSource));
         if (kind != RegionKind::Side) {
             flat = ids;
         } else {
             const std::vector<std::int64_t> local =
-                xdmf_int_values(read_data_item(items[1], rBaseDir));
+                xdmf_int_values(xdmf_read_item(items[1], rSource));
             if (local.size() != ids.size())
                 throw ReadError("XDMF: set '" + name + "' has " + std::to_string(ids.size()) +
                                 " cells but " + std::to_string(local.size()) +
@@ -518,7 +216,13 @@ void xdmf_attach_regions(Mesh& rMesh, std::vector<Region>& rRegions) {
         rMesh.AddRegion(std::move(r_region));
 }
 
+/// `<Information>` with the `<map key dim>` entries of this library's writers; what
+/// other producers put there is theirs, and left alone.
 void xdmf_read_information(const pugi::xml_node& rNode, Mesh& rMesh, const ReadOptions& rOpts) {
+    const std::string_view payload = rNode.text().get();
+    const std::size_t first = payload.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos || payload[first] != '<')
+        return;
     pugi::xml_document info;
     if (!info.load_string(rNode.text().get()))
         throw ReadError("XDMF: malformed Information payload");
@@ -541,194 +245,295 @@ void xdmf_read_information(const pugi::xml_node& rNode, Mesh& rMesh, const ReadO
         rMesh.AddFieldData(entry.attribute("key").value(), std::move(data));
     }
 }
+/// The first temporal collection at or below @p rGrid, in document order.
+pugi::xml_node xdmf_find_collection(const pugi::xml_node& rGrid, int Depth) {
+    if (std::string_view(rGrid.attribute("GridType").value()) == "Collection" &&
+        std::string_view(rGrid.attribute("CollectionType").value()) == "Temporal")
+        return rGrid;
+    if (Depth > kXdmfMaxDepth)
+        throw ReadError("XDMF: grids are nested too deep");
+    for (const pugi::xml_node& r_child : rGrid.children("Grid"))
+        if (const pugi::xml_node found = xdmf_find_collection(r_child, Depth + 1))
+            return found;
+    return {};
+}
+
+/// The times of a temporal collection: its own list of them, or each step's.
+std::vector<double> xdmf_step_times(const pugi::xml_node& rCollection, const XdmfSource& rSource) {
+    std::size_t steps = 0;
+    for ([[maybe_unused]] const pugi::xml_node& r_step : rCollection.children("Grid"))
+        ++steps;
+    const pugi::xml_node own = rCollection.child("Time");
+    const std::string type = own.attribute("TimeType").value();
+    const std::vector<pugi::xml_node> items = xdmf_items(own);
+    if (items.size() == 1 && (type == "HyperSlab" || type == "List")) {
+        const NDArray values = xdmf_read_item(items[0], rSource);
+        std::vector<double> times;
+        if (type == "List" && values.Size() == steps) {
+            for (std::size_t i = 0; i < steps; ++i)
+                times.push_back(detail::read_double(values, i));
+            return times;
+        }
+        if (type == "HyperSlab" && values.Size() == 3) {
+            for (std::size_t i = 0; i < steps; ++i)
+                times.push_back(detail::read_double(values, 0) +
+                                static_cast<double>(i) * detail::read_double(values, 1));
+            return times;
+        }
+    }
+    std::vector<double> times;
+    for (const pugi::xml_node& r_step : rCollection.children("Grid"))
+        times.push_back(r_step.child("Time").attribute("Value").as_double(0.0));
+    return times;
+}
+
+/// Adds the grids without grids of their own at or below @p rGrid, named by their
+/// path; a temporal collection stands for its step @p Step, or its last one.
+void xdmf_collect_leaves(const pugi::xml_node& rGrid, const pugi::xml_node& rFallback,
+                         const std::string& rPrefix, std::size_t Step, int Depth,
+                         std::vector<XdmfLeaf>& rOut) {
+    if (Depth > kXdmfMaxDepth)
+        throw ReadError("XDMF: grids are nested too deep");
+    const std::string type = rGrid.attribute("GridType").value();
+    std::vector<pugi::xml_node> children;
+    for (const pugi::xml_node& r_child : rGrid.children("Grid"))
+        children.push_back(r_child);
+    if (type == "Collection" &&
+        std::string_view(rGrid.attribute("CollectionType").value()) == "Temporal") {
+        if (!children.empty())
+            xdmf_collect_leaves(children[std::min(Step, children.size() - 1)], rFallback, rPrefix,
+                                Step, Depth + 1, rOut);
+        return;
+    }
+    const std::string name = rGrid.attribute("Name").value();
+    if (children.empty()) {
+        if (type == "Collection" || type == "Tree")
+            return;
+        if (!type.empty() && type != "Uniform")
+            throw ReadError("XDMF: a grid of GridType " + type + " is not supported");
+        rOut.push_back({{rGrid}, rFallback, rPrefix + name});
+        return;
+    }
+    const std::string prefix = name.empty() || Depth == 0 ? rPrefix : rPrefix + name + "/";
+    for (const pugi::xml_node& r_child : children)
+        xdmf_collect_leaves(r_child, rFallback, prefix, Step, Depth + 1, rOut);
+}
+
+/// Every grid to read at a step, each with a name of its own.
+std::vector<XdmfLeaf> xdmf_leaves(const XdmfDoc& rDoc, std::size_t Step) {
+    std::vector<XdmfLeaf> leaves;
+    if (!rDoc.mCollection) {
+        const int depth = rDoc.mGrids.size() == 1 ? 0 : 1;
+        for (const pugi::xml_node& r_grid : rDoc.mGrids)
+            xdmf_collect_leaves(r_grid, {}, "", Step, depth, leaves);
+    }
+    for (const pugi::xml_node& r_grid : rDoc.mGrids) {
+        if (!rDoc.mCollection || xdmf_find_collection(r_grid, 0) != r_grid)
+            continue;
+        std::vector<XdmfLeaf> more;
+        xdmf_collect_leaves(r_grid, rDoc.mMeshGrid, "", Step, 0, more);
+        const bool only_data = more.size() == 1 && !more[0].mGrids[0].child("Topology") &&
+                               !more[0].mGrids[0].child("Geometry");
+        if (only_data && leaves.size() == 1)
+            // Another field of the same mesh: some writers give each its own series.
+            leaves[0].mGrids.push_back(more[0].mGrids[0]);
+        else
+            leaves.insert(leaves.end(), more.begin(), more.end());
+    }
+    std::unordered_map<std::string, std::size_t> seen;
+    for (std::size_t i = 0; i < leaves.size(); ++i) {
+        const auto has = [&](const char* pTag) {
+            return leaves[i].mGrids[0].child(pTag) || leaves[i].mFallback.child(pTag);
+        };
+        if (!has("Topology") && !has("Geometry"))
+            throw ReadError("XDMF: grid '" + leaves[i].mName +
+                            "' has neither a Topology nor a Geometry");
+        std::string& r_name = leaves[i].mName;
+        if (r_name.empty() || r_name.back() == '/')
+            r_name += "grid_" + std::to_string(i);
+        if (const std::size_t n = seen[r_name]++; n > 0)
+            r_name += "_" + std::to_string(n);
+    }
+    if (leaves.empty())
+        throw ReadError("XDMF: the document has no grid with a mesh");
+    return leaves;
+}
+
+/// Refuses a child of a lone grid that this reader has no meaning for.
+void xdmf_check_sections(const pugi::xml_node& rGrid) {
+    for (const pugi::xml_node& r_child : rGrid.children()) {
+        const std::string tag = r_child.name();
+        if (r_child.type() == pugi::node_element && tag.find(':') == std::string::npos &&
+            tag != "Topology" && tag != "Geometry" && tag != "Attribute" && tag != "Set" &&
+            tag != "Information" && tag != "Time")
+            throw ReadError("XDMF: unknown section " + tag);
+    }
+}
+
+/// A leaf with its sets and, outside a time series, its `<Information>`.
+Mesh xdmf_read_grid(const XdmfLeaf& rLeaf, const XdmfSource& rSource, const ReadOptions& rOpts) {
+    Mesh mesh = xdmf_read_leaf(rLeaf, rSource, rOpts);
+    pugi::xml_node owner = rLeaf.mGrids.front();
+    if (!owner.child("Set"))
+        owner = rLeaf.mFallback ? rLeaf.mFallback : owner;
+    std::vector<Region> regions;
+    for (const pugi::xml_node& r_set : owner.children("Set"))
+        xdmf_read_set(r_set, rSource, regions);
+    xdmf_attach_regions(mesh, regions);
+    if (rOpts.WantsAnyData() && !rLeaf.mFallback)
+        for (const pugi::xml_node& r_info : rLeaf.mGrids.front().children("Information"))
+            xdmf_read_information(r_info, mesh, rOpts);
+    return mesh;
+}
 }  // namespace
 
 Mesh read_xdmf(const std::string& rPath, const ReadOptions& rOpts) {
     pugi::xml_document doc;
-    if (!doc.load_file(rPath.c_str()))
-        throw ReadError("XDMF: could not parse " + rPath);
-    XdmfDoc parsed = xdmf_resolve(doc);
-    const bool want_data = rOpts.WantsAnyData();
+    const XdmfSource source = xdmf_load(rPath, doc);
+    const XdmfDoc parsed = xdmf_resolve(doc);
 
-    fs::path base_dir =
-        fs::path(rPath).has_parent_path() ? fs::path(rPath).parent_path() : fs::path(".");
-
-    Mesh mesh;
-    std::vector<std::pair<std::string, NDArray>> point_data;  // preserve order
-    std::vector<std::pair<std::string, NDArray>> cell_data_raw;
-
-    if (!parsed.mSteps.empty()) {
-        // Temporal collection: the geometry lives once in the mesh grid and the
-        // requested step's <Grid> carries that step's attributes.
-        xdmf_read_geometry(parsed.mMeshGrid, base_dir, mesh);
-        std::vector<Region> regions;
-        for (pugi::xml_node set : parsed.mMeshGrid.children("Set"))
-            xdmf_read_set(set, base_dir, regions);
-        xdmf_attach_regions(mesh, regions);
-        const std::size_t k = rOpts.ResolveTimeStep(parsed.mSteps.size());
-        for (pugi::xml_node c : parsed.mSteps[k].children()) {
-            if (std::string(c.name()) != "Attribute")
-                continue;  // <Time>, the xi:include placeholder, ...
-            const std::string name = c.attribute("Name").value();
-            const std::string center = c.attribute("Center").value();
-            if (!want_data || !rOpts.WantsArray(name))
-                continue;
-            NDArray data = read_data_item(c.child("DataItem"), base_dir);
-            if (center == "Node")
-                point_data.emplace_back(name, std::move(data));
-            else if (center == "Cell")
-                cell_data_raw.emplace_back(name, std::move(data));
-            else
-                throw ReadError("XDMF: unknown attribute center " + center);
-        }
-        xdmf_attach_data(mesh, point_data, cell_data_raw);
-        return mesh;
+    // A temporal collection stands for the step asked for. Its steps may carry
+    // their own mesh, or leave it to a grid beside the collection.
+    std::size_t step = 0;
+    for (const pugi::xml_node& r_grid : parsed.mGrids) {
+        const pugi::xml_node collection = xdmf_find_collection(r_grid, 0);
+        if (!collection)
+            continue;
+        std::size_t steps = 0;
+        for ([[maybe_unused]] const pugi::xml_node& r_step : collection.children("Grid"))
+            ++steps;
+        step = rOpts.ResolveTimeStep(steps);
+        break;
+    }
+    const std::vector<XdmfLeaf> leaves = xdmf_leaves(parsed, step);
+    if (leaves.size() == 1) {
+        if (!parsed.mCollection)
+            xdmf_check_sections(leaves[0].mGrids.front());
+        return xdmf_read_grid(leaves[0], source, rOpts);
     }
 
-    pugi::xml_node grid = parsed.mMeshGrid;
-    std::vector<Region> regions;
-    for (pugi::xml_node c : grid.children()) {
-        std::string tag = c.name();
-        if (tag == "Topology") {
-            std::string ctype = c.attribute("Type") ? c.attribute("Type").value()
-                                                    : c.attribute("TopologyType").value();
-            pugi::xml_node di = c.child("DataItem");
-            NDArray data = read_data_item(di, base_dir);
-            if (ctype == "Mixed") {
-                translate_mixed(data, mesh);
-            } else {
-                mesh.AddCellBlock(xdmf_to_meshio(ctype), std::move(data));
-            }
-        } else if (tag == "Geometry") {
-            pugi::xml_node di = c.child("DataItem");
-            mesh.AssignPoints(read_data_item(di, base_dir));
-        } else if (tag == "Attribute") {
-            std::string name = c.attribute("Name").value();
-            std::string center = c.attribute("Center").value();
-            // Name/Center are attributes, so an unwanted attribute is skipped
-            // before its DataItem is touched -- for the HDF path that means the
-            // dataset is never opened at all.
-            if (!want_data || !rOpts.WantsArray(name))
-                continue;
-            pugi::xml_node di = c.child("DataItem");
-            NDArray data = read_data_item(di, base_dir);
-            if (center == "Node")
-                point_data.emplace_back(name, std::move(data));
-            else if (center == "Cell")
-                cell_data_raw.emplace_back(name, std::move(data));
-            else
-                throw ReadError("XDMF: unknown attribute center " + center);
-        } else if (tag == "Set") {
-            xdmf_read_set(c, base_dir, regions);
-        } else if (tag == "Information") {
-            if (want_data)
-                xdmf_read_information(c, mesh, rOpts);
-        } else {
-            throw ReadError("XDMF: unknown section " + tag);
-        }
+    // Several grids: one mesh of them all, with a cell region per grid, as the
+    // blocks of a `.vtm` are read.
+    std::vector<Mesh> pieces;
+    pieces.reserve(leaves.size());
+    std::size_t dim = 0;
+    for (const XdmfLeaf& r_leaf : leaves) {
+        pieces.push_back(xdmf_read_grid(r_leaf, source, rOpts));
+        dim = std::max(dim, pieces.back().PointDim());
     }
-
-    // Split raw cell data into per-block arrays (cell_data_from_raw).
-    xdmf_attach_data(mesh, point_data, cell_data_raw);
-    xdmf_attach_regions(mesh, regions);
-
-    return mesh;
+    for (Mesh& r_piece : pieces) {
+        detail::strip_structured_annotations(r_piece);
+        if (r_piece.PointDim() == dim)
+            continue;
+        const std::size_t own = r_piece.PointDim();
+        const std::size_t n = r_piece.NumPoints();
+        NDArray points(DType::Float64, {n, dim});
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t c = 0; c < own; ++c)
+                points.As<double>()[i * dim + c] =
+                    detail::read_double(r_piece.Points(), i * own + c);
+        r_piece.AssignPoints(std::move(points));
+    }
+    std::vector<std::string> names;
+    for (const XdmfLeaf& r_leaf : leaves)
+        names.push_back(r_leaf.mName);
+    return pidx::merge_pieces(std::move(pieces), names);
 }
 
-MeshMetadata read_xdmf_metadata(const std::string& rPath, const ReadOptions&) {
+MeshMetadata read_xdmf_metadata(const std::string& rPath, const ReadOptions& rOpts) {
     pugi::xml_document doc;
-    if (!doc.load_file(rPath.c_str()))
-        throw ReadError("XDMF: could not parse " + rPath);
-    XdmfDoc parsed = xdmf_resolve(doc);
+    const XdmfSource source = xdmf_load(rPath, doc);
+    const XdmfDoc parsed = xdmf_resolve(doc);
 
-    MeshMetadata meta;
     // XDMF is the best case for a summary: every <DataItem> declares its shape
     // in a `Dimensions` attribute, so counts are exact without reading any
     // payload -- and for the HDF path, without opening the .h5 file at all.
-    if (!parsed.mSteps.empty()) {
-        // A temporal collection's step count and time values are the whole point
-        // of summarizing one, and both are XML attributes -- no payload at all.
-        for (const pugi::xml_node& step : parsed.mSteps)
-            meta.mTimeValues.push_back(xdmf_step_time(step));
-        // Array names come from the first step: every step of a series carries
-        // the same attributes, and reporting names that only exist at some other
-        // step would be a worse answer than reporting the file's own shape.
-        for (pugi::xml_node c : parsed.mSteps.front().children()) {
-            if (std::string(c.name()) != "Attribute")
-                continue;
-            const std::string name = c.attribute("Name").value();
-            const std::string center = c.attribute("Center").value();
-            if (center == "Node")
-                meta.mPointDataNames.push_back(name);
-            else if (center == "Cell")
-                meta.mCellDataNames.push_back(name);
-            else
-                throw ReadError("XDMF: unknown attribute center " + center);
+    MeshMetadata meta;
+    std::vector<double> times;
+    for (const pugi::xml_node& r_grid : parsed.mGrids)
+        if (const pugi::xml_node collection = xdmf_find_collection(r_grid, 0)) {
+            times = xdmf_step_times(collection, source);
+            break;
         }
+    // Array names come from the first step: every step of a series carries
+    // the same attributes, and reporting names that only exist at some other
+    // step would be a worse answer than reporting the file's own shape.
+    const std::vector<XdmfLeaf> leaves = xdmf_leaves(parsed, 0);
+    if (leaves.size() != 1 || !xdmf_leaf_is_plain(leaves[0])) {
+        // Several grids, a lattice, or a topology whose cells only its values tell.
+        ReadOptions all = rOpts;
+        all.mTimeStep = 0;
+        meta = metadata_from_mesh(read_xdmf(rPath, all));
+        meta.mTimeValues = std::move(times);
+        meta.mFellBackToFullRead = true;
+        return meta;
     }
+    meta.mTimeValues = std::move(times);
+    const XdmfLeaf& r_leaf = leaves[0];
+    if (!parsed.mCollection)
+        xdmf_check_sections(r_leaf.mGrids.front());
 
-    for (pugi::xml_node c : parsed.mMeshGrid.children()) {
-        const std::string tag = c.name();
-        if (tag == "Topology") {
-            const std::string ctype = c.attribute("Type") ? c.attribute("Type").value()
-                                                          : c.attribute("TopologyType").value();
-            if (ctype == "Mixed")
-                throw ReadError("XDMF: Mixed topology needs the full reader to be summarized");
-            const std::vector<std::size_t> dims = parse_dims(
-                xdmf_resolve_data_item(c.child("DataItem")).attribute("Dimensions").value());
-            CellBlockInfo info;
-            info.mType = xdmf_to_meshio(ctype);
-            info.mNumCells = dims.empty() ? 0 : dims[0];
-            info.mNodesPerCell = dims.size() >= 2 ? dims[1] : 0;
-            meta.mCellBlocks.push_back(std::move(info));
-        } else if (tag == "Geometry") {
-            const std::vector<std::size_t> dims = parse_dims(
-                xdmf_resolve_data_item(c.child("DataItem")).attribute("Dimensions").value());
-            meta.mNumPoints = dims.empty() ? 0 : dims[0];
-            meta.mPointDim = dims.size() >= 2 ? dims[1] : 3;
-        } else if (!parsed.mSteps.empty() && tag != "Set") {
-            // In a temporal file the mesh grid contributes geometry only; its
-            // attributes (if it doubles as step 0) were already taken above, and
-            // <Time>/xi:include are not sections this reader has to understand.
-            continue;
-        } else if (tag == "Attribute") {
-            const std::string name = c.attribute("Name").value();
-            const std::string center = c.attribute("Center").value();
-            if (center == "Node")
-                meta.mPointDataNames.push_back(name);
+    const pugi::xml_node topology = r_leaf.Child("Topology");
+    const std::vector<std::size_t> cells = xdmf_item_dims(xdmf_items(topology)[0]);
+    CellBlockInfo info;
+    info.mType = xdmf_cell_type(xdmf_type_of(topology, "TopologyType"));
+    info.mNumCells = cells[0];
+    info.mNodesPerCell = cells[1];
+    meta.mCellBlocks.push_back(std::move(info));
+    const std::vector<std::size_t> points = xdmf_item_dims(xdmf_items(r_leaf.Child("Geometry"))[0]);
+    meta.mNumPoints = points[0];
+    meta.mPointDim = points[1];
+
+    for (const pugi::xml_node& r_grid : r_leaf.mGrids)
+        for (const pugi::xml_node& r_child : r_grid.children("Attribute")) {
+            const pugi::xml_node node = xdmf_follow_reference(r_child);
+            const std::string name = node.attribute("Name").value();
+            const std::string center = node.attribute("Center").value();
+            std::vector<std::string>* p_names = nullptr;
+            if (center.empty() || center == "Node")
+                p_names = &meta.mPointDataNames;
             else if (center == "Cell")
-                meta.mCellDataNames.push_back(name);
-            else
+                p_names = &meta.mCellDataNames;
+            else if (center == "Grid")
+                p_names = &meta.mFieldDataNames;
+            else if (center != "Face" && center != "Edge")
                 throw ReadError("XDMF: unknown attribute center " + center);
-        } else if (tag == "Set") {
-            // Counted from the first DataItem's declared Dimensions; a Side
-            // region written as a Face and an Edge set is one region.
-            RegionKind kind{};
-            if (!xdmf_set_kind(c.attribute("SetType").value(), kind))
-                continue;
-            RegionSummary rs;
-            rs.mName = c.attribute("Name").value();
-            rs.mKind = kind;
-            xdmf_set_dim_tag(c, rs.mDim, rs.mTag);
-            const std::vector<std::size_t> dims = parse_dims(
-                xdmf_resolve_data_item(c.child("DataItem")).attribute("Dimensions").value());
-            rs.mNumEntries = dims.empty() ? 0 : dims[0];
-            bool merged = false;
-            for (RegionSummary& r_prev : meta.mRegions)
-                if (r_prev.mName == rs.mName && r_prev.mKind == rs.mKind) {
-                    r_prev.mNumEntries += rs.mNumEntries;
-                    merged = true;
-                }
-            if (!merged)
-                meta.mRegions.push_back(std::move(rs));
-        } else if (tag == "Information") {
-            Mesh fields;
-            xdmf_read_information(c, fields, {});
-            meta.mFieldDataNames = fields.FieldDataNames();
-        } else {
-            throw ReadError("XDMF: unknown section " + tag);
+            if (p_names && std::find(p_names->begin(), p_names->end(), name) == p_names->end())
+                p_names->push_back(name);
         }
+
+    pugi::xml_node owner = r_leaf.mGrids.front();
+    if (!owner.child("Set") && r_leaf.mFallback)
+        owner = r_leaf.mFallback;
+    for (const pugi::xml_node& r_set : owner.children("Set")) {
+        // Counted from the first DataItem's declared Dimensions; a Side
+        // region written as a Face and an Edge set is one region.
+        RegionKind kind{};
+        const std::vector<pugi::xml_node> items = xdmf_items(r_set);
+        if (items.empty() || !xdmf_set_kind(r_set.attribute("SetType").value(), kind))
+            continue;
+        RegionSummary rs;
+        rs.mName = r_set.attribute("Name").value();
+        rs.mKind = kind;
+        xdmf_set_dim_tag(r_set, rs.mDim, rs.mTag);
+        const std::vector<std::size_t> dims = xdmf_item_dims(items[0]);
+        rs.mNumEntries = dims.empty() ? 0 : dims[0];
+        bool merged = false;
+        for (RegionSummary& r_prev : meta.mRegions)
+            if (r_prev.mName == rs.mName && r_prev.mKind == rs.mKind) {
+                r_prev.mNumEntries += rs.mNumEntries;
+                merged = true;
+            }
+        if (!merged)
+            meta.mRegions.push_back(std::move(rs));
     }
+    if (!r_leaf.mFallback)
+        for (const pugi::xml_node& r_info : r_leaf.mGrids.front().children("Information")) {
+            Mesh fields;
+            xdmf_read_information(r_info, fields, {});
+            for (const std::string& name : fields.FieldDataNames())
+                meta.mFieldDataNames.push_back(name);
+        }
     // Match the uniform API's sorted-name guarantee.
     std::sort(meta.mPointDataNames.begin(), meta.mPointDataNames.end());
     std::sort(meta.mCellDataNames.begin(), meta.mCellDataNames.end());

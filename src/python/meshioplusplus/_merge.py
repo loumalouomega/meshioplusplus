@@ -402,6 +402,18 @@ def _resolve_dtype(present, any_missing):
     return present[0].dtype if len(dts) == 1 else np.float64
 
 
+def _row_width(a):
+    """Values per row: the product of the trailing dimensions."""
+    return int(np.prod(a.shape[1:], dtype=np.int64))
+
+
+def _row_shape(present, cols):
+    """The shape of a merged row: that of the arrays' own rows (a tensor stays one),
+    or flat where they differ."""
+    shapes = {a.shape[1:] for a in present}
+    return next(iter(shapes)) if len(shapes) == 1 else (cols,)
+
+
 def _merge_point_data(meshes, nps, poff, total, rep_global, do_weld, data_policy):
     point_data = {}
     names = set()
@@ -419,7 +431,7 @@ def _merge_point_data(meshes, nps, poff, total, rep_global, do_weld, data_policy
                 a = np.asarray(a)
                 arrays.append(a)
                 present.append(a)
-                c = a.shape[1] if a.ndim == 2 else 1
+                c = _row_width(a)
                 if cols is None:
                     cols = c
                 elif c != cols:
@@ -434,15 +446,15 @@ def _merge_point_data(meshes, nps, poff, total, rep_global, do_weld, data_policy
         if any_missing and data_policy == "intersection":
             continue
         dt = _resolve_dtype(present, any_missing)
-        col_is_1d = all(a.ndim == 1 for a in present)
-        shape = (total,) if col_is_1d else (total, cols)
+        row = _row_shape(present, cols)
+        shape = (total, *row)
         concat = np.full(shape, np.nan if any_missing else 0, dtype=dt)
         for i, a in enumerate(arrays):
             sl = slice(poff[i], poff[i + 1])
             if a is None:
                 concat[sl] = np.nan
             else:
-                concat[sl] = a if col_is_1d else a.reshape(nps[i], cols)
+                concat[sl] = a.reshape(nps[i], *row)
         point_data[name] = concat[rep_global] if do_weld else concat
     return point_data
 
@@ -470,7 +482,7 @@ def _merge_cell_data(
                 ):
                     a = np.asarray(cd[b])
                     present.append(a)
-                    c = a.shape[1] if a.ndim == 2 else 1
+                    c = _row_width(a)
                     if cols is None:
                         cols = c
                     elif c != cols:
@@ -482,11 +494,11 @@ def _merge_cell_data(
         if any_missing and data_policy == "intersection":
             continue
         dt = _resolve_dtype(present, any_missing)
-        col_is_1d = all(a.ndim == 1 for a in present)
+        row = _row_shape(present, cols)
         blocks = []
         for oi in range(len(out_types)):
             pre = built_conn[oi].shape[0]
-            shape = (pre,) if col_is_1d else (pre, cols)
+            shape = (pre, *row)
             arr = np.full(shape, np.nan if any_missing else 0, dtype=dt)
             for i, b, ncells, start in contribs[oi]:
                 cd = meshes[i].cell_data.get(name)
@@ -497,9 +509,7 @@ def _merge_cell_data(
                     and len(cd[b]) == ncells
                 ):
                     a = np.asarray(cd[b])
-                    arr[start : start + ncells] = (
-                        a if col_is_1d else a.reshape(ncells, cols)
-                    )
+                    arr[start : start + ncells] = a.reshape(ncells, *row)
                 else:
                     arr[start : start + ncells] = np.nan
             blocks.append(arr[final_to_pre[oi]])

@@ -900,7 +900,7 @@ void exo_add_attributes(Mesh& rMesh, const std::vector<int>& rBlockKeys,
             continue;
         const NDArray& att = ait->second;
         const std::size_t rows = att.Shape().empty() ? 0 : att.Shape()[0];
-        const std::size_t cols = att.Shape().size() >= 2 ? att.Shape()[1] : 1;
+        const std::size_t cols = detail::cols(att);
         auto nit = rNames.find(rBlockKeys[b]);
         const detail::DoubleView att_v(att);
         for (std::size_t c = 0; c < cols; ++c) {

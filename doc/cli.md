@@ -8,6 +8,8 @@ meshioplusplus --help
 meshioplusplus <subcommand> --help
 ```
 
+`python -m meshioplusplus` runs the same command line, for an environment whose scripts are not on `PATH`.
+
 The same verbs are also available as a **standalone native C++ binary** that needs no Python interpreter and no pybind11 extension — see [Native CLI (C API)](./c_api.md#native-command-line-binary) for how to build it (`build/configure.sh --cli --build`), or download a ready-to-run, statically-linked build for Linux/macOS/Windows from the [GitHub Releases](https://github.com/loumalouomega/meshioplusplus/releases) page. It has no Python fallback for formats whose C++ reader raises. Named sets are [regions](./regions.md) in the core: `info` prints them, `diff` compares them, and single-mesh `convert -s/-d` converts point/cell sets↔scalar integer data. Neither conversion flag combines with selective reads or sequences; use the pipeline `SetsToData` / `DataToSets` steps instead. Everything below otherwise applies identically to both, except for the verbs each section marks **Python only**: the `grid-*` family, `subsample`, `proximity-graph`, `predict`, `guard-fit`/`guard-check` and `dataset` have no native binary counterpart (the native binary does have a `surface` alias for `extract-surface`, not documented as its own section since it behaves identically).
 
 ---

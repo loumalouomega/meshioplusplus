@@ -75,7 +75,7 @@ Identical to [`.vti`'s](./vti.md#quirks-limitations): both readers accept raw/ba
 
 Coordinate arrays need not be named `x_coordinates`/`y_coordinates`/`z_coordinates`: readers retain the historical lookup by those names when present, otherwise use the three arrays' x/y/z order, as VTK's own writer does.
 
-**Degenerate (2-D/1-D) extents are not expanded to quad/line/vertex cells**, the same remainder `.vts` has — this reader, like `.vti`'s and `.vts`'s, only ever emits `hexahedron` connectivity.
+**Flat extents** (one point along an axis) hold the cells VTK gives them: `quad` with two axes left, `line` with one, `vertex` with none, so their `CellData` is read too (since v24; they used to give points alone).
 
 **The writer's uniform-lattice restriction is the format's main current limitation** — see the warning above.
 

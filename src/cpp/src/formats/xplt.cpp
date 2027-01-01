@@ -41,6 +41,7 @@
 
 // Project includes
 #include "meshioplusplus/formats/xplt.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/byteswap.hpp"
@@ -1410,16 +1411,8 @@ std::vector<double> xw_values(const NDArray& rArray) {
 /// Values per entry of an array of `Rows` entries, or 0 when it cannot be written.
 std::size_t xw_width(const NDArray& rArray, std::size_t Rows, const std::string& rWhat,
                      bool Loud = true) {
-    if (rArray.Shape().size() > 2) {
-        if (Loud)
-            log::warn("FEBio .xplt: {} is not written", rWhat);
-        return 0;
-    }
-    if (Rows == 0) {
-        if (rArray.Shape().size() == 2)
-            return rArray.Shape()[1];
-        return 1;
-    }
+    if (Rows == 0)
+        return detail::cols(rArray);
     if (rArray.Size() % Rows != 0) {
         if (Loud)
             log::warn("FEBio .xplt: {} is not written", rWhat);
@@ -1889,7 +1882,7 @@ private:
                 for (const std::size_t b : blocks) {
                     const NDArray& a = rMesh.CellData(name, b);
                     const std::size_t count = rMesh.Cells(b).NumCells();
-                    if (a.Shape().size() > 2 || count == 0 || a.Size() % count != 0) {
+                    if (count == 0 || a.Size() % count != 0) {
                         ok = false;
                         break;
                     }

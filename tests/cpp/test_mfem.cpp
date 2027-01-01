@@ -34,6 +34,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <string>
@@ -701,5 +702,23 @@ TEST(Mfem, ASetHoldsItsOwnCells) {
     }
     EXPECT_EQ(found["a"], (std::vector<std::int64_t>{0, 1}));
     EXPECT_EQ(found["b"], (std::vector<std::int64_t>{1}));
+    std::filesystem::remove(path);
+}
+
+TEST(Mfem, AQuadraticPyramidIsWrittenByItsCorners) {
+    Mesh mesh;
+    NDArray points(DType::Float64, {13, 3});
+    std::fill_n(points.As<double>(), 39, 0.0);
+    for (std::size_t i = 0; i < 13; ++i)
+        points.As<double>()[3 * i + i % 3] = static_cast<double>(i);
+    NDArray cells(DType::Int64, {1, 13});
+    std::iota(cells.As<std::int64_t>(), cells.As<std::int64_t>() + 13, std::int64_t{0});
+    mesh.AssignPoints(std::move(points));
+    mesh.AddCellBlock("pyramid13", std::move(cells));
+    const std::string path = mt::temp_path(".mesh");
+    meshioplusplus::write_mfem(path, mesh);
+    const Mesh back = meshioplusplus::read_mfem(path);
+    ASSERT_EQ(back.NumCellBlocks(), 1u);
+    EXPECT_EQ(back.Cells(0).Type(), "pyramid");
     std::filesystem::remove(path);
 }

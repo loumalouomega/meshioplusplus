@@ -219,6 +219,16 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **EnSight**: EnSight 6 cases (`type: ensight`) are read, in ASCII and C binary, and `.encas` names a case file as `.case` does. Also read now: several steps in one file (`BEGIN TIME STEP`), variables of structured `block` parts, `undef` and `partial` variable sections, variables that leave out a part or an element type (NaN there), `filename numbers:`, the `C binary` spelling of the header, and numbers whose exponent has no letter. With several time sets, the requested step counts in the longest one, and the others give their last step that is not after its time.
 - **EnSight**: a variable on an `nfaced` section that mixes node counts put its values on the wrong cells, the ids of a curvilinear `block` were looked for before its coordinates, and measured binary files in the other byte order were misread; fixed in both engines.
 - An error that quotes bytes of a damaged file is a `ReadError` from every native reader; it was a `UnicodeDecodeError` when those bytes were not UTF-8.
+- **Fixed:** data with more than two axes, such as `(n, 3, 3)` tensors, was cut to the first 3 of 9 components by `merge` and by about ten writers (AVS-UCD, Abaqus, EnSight, FRD, Gmsh, Tecplot and others), and VTU, VTP and PVTU files with it could not be read back. Every writer now stores whole rows, as it does for `(n, 9)`, and `merge` keeps the shape.
+- **Added:** [XDMF](doc/formats/xdmf.md#what-other-programs-write) files of other programs are read by both engines: structured grids, geometries by component, axis or origin and spacing, `HyperSlab` items, `BaseOffset` and `Order`, polylines and polygons of any size, polyhedra, several grids, spatial collections and trees (one cell region per grid), and time steps with their own mesh. Checked against VTK's XDMF2 and XDMF3 readers on its sample files.
+- **Breaking:** the XDMF readers raise `ReadError` for an item with fewer values than its `Dimensions`, an unknown number type and an attribute that fits neither the points nor the cells. A file with several grids is their merge instead of an error.
+- **Breaking:** [`.vti`](doc/formats/vti.md), [`.vtr`](doc/formats/vtr.md) and [`.vts`](doc/formats/vts.md) files with a flat extent have `quad`, `line` or `vertex` cells with their cell data, as in VTK. They gave points without cells, with a warning about the cell data.
+- **Added:** [`.vtm`](doc/formats/vtm.md) reads `.vti`, `.vtr` and `.vts` pieces.
+- **Fixed:** the core refused compressed VTK XML files with an array that fills its last 32 KiB block exactly, for which VTK writes the size 0. The Python reader gives one-component arrays as `(n,)`, as the core does.
+- **Fixed:** installing from the source distribution failed: it lacked the ParaView plugin file that the build installs.
+- **Fixed:** the native MFEM writer could crash on `pyramid13` and `pyramid14` cells, which it writes by their corners.
+- **Improved:** writing a cell type that the format cannot hold is a `WriteError` that names both, where 14 Python writers raised a bare `KeyError`.
+- **Added:** `python -m meshioplusplus` runs the command line.
 
 ## v23.1.1 (2026-12-27)
 

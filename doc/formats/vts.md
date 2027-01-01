@@ -49,7 +49,7 @@ back = meshioplusplus.vts.read("field.vts")
 
 The two directions are not symmetric, and not for the same reason `.vti`'s aren't:
 
-- **`read` never requires a lattice.** It reads `<Points>` verbatim and builds `hexahedron` connectivity from `WholeExtent` alone via the index formula — a genuinely curved structured mesh (VTK allows one) reads correctly, since nothing here checks that the points tile a regular grid.
+- **`read` never requires a lattice.** It reads `<Points>` verbatim and builds the cells' connectivity from `WholeExtent` alone via the index formula — a genuinely curved structured mesh (VTK allows one) reads correctly, since nothing here checks that the points tile a regular grid.
 - **`write` does require one**, exactly as `.vti`'s writer does (`detail::lattice_from_mesh`/`meshioplusplus._grid.lattice_from_mesh`): the writer has no way to recover which `(nx, ny, nz)` a mesh's points were meant to tile without one. Once confirmed, the mesh's own points are written **unchanged** — there is nothing to recompute, unlike `.vti`'s `Origin`/`Spacing` attributes.
 
 ::: warning A *partial* grid cannot be written either
@@ -71,11 +71,11 @@ Same as `.vti`: `voxelize`'s `surface`/`inside` fills and `compute_sdf`'s octree
 
 Identical to [`.vti`'s](./vti.md#quirks-limitations): both readers accept raw/base64 `<AppendedData>`, UInt32/UInt64 headers and either byte order, with optional zlib/LZ4/ZSTD codecs; writers remain inline. Multiple pieces concatenate in document order without welding; each piece's `Extent` sizes its own geometry and arrays and must lie inside `WholeExtent`. Single partial pieces are also supported. Missing or incompatible data arrays are dropped with a warning. Numeric field data and piece-local named regions use the [VTP convention](./vtp.md#quirks-limitations). lzma is rejected by both readers (a deliberate parity choice, not a capability gap — Python has the module).
 
-**Degenerate (2-D/1-D) extents are not expanded to quad/line/vertex cells.** VTK itself allows a `WholeExtent` with one or more axes at zero cells; this reader, like `.vti`'s, only ever emits `hexahedron` connectivity, so a degenerate extent reads back as a points-only mesh. Documented, not silent — a genuinely 2-D/1-D structured file is a follow-up, not implemented here.
+**Flat extents** (one point along an axis) hold the cells VTK gives them: `quad` with two axes left, `line` with one, `vertex` with none, so their `CellData` is read too (since v24; they used to give points alone).
 
 ## Notes
 
-Reuses the same `detail/vtk_xml.hpp`/`detail/vtu_binary.hpp` `<DataArray>` codec machinery `.vti`/`.vtu` do — `--codec zlib|lz4|zstd` works here exactly as it does there. The pure-Python fallback (`meshioplusplus.vts._vts`) reuses `meshioplusplus._grid._lattice_py` for the hexahedron index formula and `VtuReader`'s bound decode methods, the same reuse pattern `.vti`'s Python twin uses.
+Reuses the same `detail/vtk_xml.hpp`/`detail/vtu_binary.hpp` `<DataArray>` codec machinery `.vti`/`.vtu` do — `--codec zlib|lz4|zstd` works here exactly as it does there. The pure-Python fallback (`meshioplusplus.vts._vts`) reuses `meshioplusplus._grid.lattice_cells` for the cells' index formula and `VtuReader`'s bound decode methods, the same reuse pattern `.vti`'s Python twin uses.
 
 Testing does not rely on the round trip through this library's own writer alone: `tests/cpp/test_vts.cpp`/`tests/python/test_vts.py` also read a hand-written file whose points are deliberately *not* on a regular grid — the identity this format exists for over `.vti` — and assert the C++ and Python engines produce cross-readable bytes.
 

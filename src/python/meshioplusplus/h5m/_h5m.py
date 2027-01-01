@@ -10,7 +10,7 @@ from datetime import datetime
 import numpy as np
 
 from .. import __about__, _node_order
-from .._common import num_nodes_per_cell, warn
+from .._common import flat_rows, num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
 from .._read_limits import open_hdf5
@@ -45,6 +45,7 @@ def _write_tag(tags, tstt_tags, key, data, compression, compression_opts):
     """A dense tag dataset under ``tags`` and, once per name, its registry entry
     ``tstt/tags/<key>``: the committed datatype and ``class = 2``
     (mhdf_DENSE_TYPE)."""
+    data = flat_rows(data)
     if data.ndim == 1:
         dtype = data.dtype
         tags.create_dataset(

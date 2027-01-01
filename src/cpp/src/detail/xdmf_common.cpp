@@ -153,7 +153,9 @@ NDArray concat_cell_data(const Mesh& rMesh, const std::string& rName) {
 
 std::vector<NDArray> split_raw_cell_data(const NDArray& rRaw,
                                          const std::vector<std::size_t>& rSizes) {
-    std::size_t ncols = rRaw.Ndim() >= 2 ? rRaw.Shape()[1] : 1;
+    std::size_t ncols = 1;
+    for (std::size_t d = 1; d < rRaw.Ndim(); ++d)
+        ncols *= rRaw.Shape()[d];
     std::size_t total = 0;
     for (std::size_t bs : rSizes) {
         if (bs > rRaw.Size() || total > rRaw.Size() - bs)

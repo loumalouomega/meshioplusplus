@@ -2712,7 +2712,7 @@ std::vector<double> ensight_variable_column(const Mesh& rMesh, const EnsightVari
         (rVar.mKind == "tensor symm" && (Comp == 4 || Comp == 5)) ? (Comp == 4 ? 5 : 4) : Comp;
     const NDArray& arr =
         rVar.mPerNode ? rMesh.PointData(rVar.mName) : rMesh.CellData(rVar.mName, BlockIndex);
-    const std::size_t stored_ncomp = arr.Shape().size() >= 2 ? arr.Shape()[1] : 1;
+    const std::size_t stored_ncomp = detail::cols(arr);
     const std::size_t n = rVar.mPerNode
                               ? (pPart ? pPart->NumNodes(rMesh.NumPoints()) : rMesh.NumPoints())
                               : rMesh.Cells(BlockIndex).NumCells();
@@ -2806,7 +2806,7 @@ void ensight_collect_variables(const Mesh& rMesh, std::vector<EnsightVariableToW
                                std::vector<std::pair<std::string, double>>& rConstants) {
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray& arr = rMesh.PointData(name);
-        const std::size_t ncomp = arr.Shape().size() >= 2 ? arr.Shape()[1] : 1;
+        const std::size_t ncomp = detail::cols(arr);
         std::string kind;
         std::size_t written = 0;
         if (!ensight_kind_for_ncomp(ncomp, kind, written)) {
@@ -2824,7 +2824,7 @@ void ensight_collect_variables(const Mesh& rMesh, std::vector<EnsightVariableToW
             continue;
         }
         const NDArray& first = rMesh.CellData(name, 0);
-        const std::size_t ncomp = first.Shape().size() >= 2 ? first.Shape()[1] : 1;
+        const std::size_t ncomp = detail::cols(first);
         std::string kind;
         std::size_t written = 0;
         if (!ensight_kind_for_ncomp(ncomp, kind, written)) {

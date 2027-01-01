@@ -631,9 +631,12 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
             g = fixed[b].mVtkType - 67;
         else if (!cb.IsRagged())
             g = mf_geom_of_type(type);
+        // A pyramid has no quadratic type here.
+        const char* const quadratic_type =
+            g >= 0 ? geoms[static_cast<std::size_t>(g)].mQuadratic : nullptr;
         const bool known =
             g >= 0 && (is_fixed || type == geoms[static_cast<std::size_t>(g)].mLinear ||
-                       type == geoms[static_cast<std::size_t>(g)].mQuadratic || type == "quad8" ||
+                       (quadratic_type && type == quadratic_type) || type == "quad8" ||
                        type == "hexahedron20" || type == "wedge15" || type == "pyramid13" ||
                        type == "pyramid14" || type.starts_with("VTK_LAGRANGE_"));
         block_geom[b] = known ? g : -1;

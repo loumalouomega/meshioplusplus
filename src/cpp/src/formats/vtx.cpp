@@ -2009,9 +2009,7 @@ private:
         return true;
     }
 
-    static std::size_t Columns(const NDArray& rArray) {
-        return rArray.Shape().size() == 2 ? rArray.Shape()[1] : 1;
-    }
+    static std::size_t Columns(const NDArray& rArray) { return detail::cols(rArray); }
 
     static bool Usable(const std::string& rName, const NDArray& rArray, std::size_t Rows,
                        const char* pWhat) {

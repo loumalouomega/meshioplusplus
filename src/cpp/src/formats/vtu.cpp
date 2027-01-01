@@ -500,7 +500,7 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
         for (const auto& name : rMesh.PointDataNames()) {
             NDArray scratch;
             const NDArray& d = vtu_doc_array(name, rMesh.PointData(name), scratch);
-            int ncomp = (d.Shape().size() == 2) ? static_cast<int>(cols(d)) : 0;
+            int ncomp = (d.Shape().size() >= 2) ? static_cast<int>(cols(d)) : 0;
             da_header(vtu_type_str(d.Dtype()), name, ncomp);
             if (binary)
                 emit_bin(reinterpret_cast<const unsigned char*>(d.Data()), d.Nbytes());
@@ -521,7 +521,7 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                 continue;
             NDArray scratch;
             const NDArray& first = rMesh.CellData(name, 0);
-            int ncomp = (first.Shape().size() == 2) ? static_cast<int>(cols(first)) : 0;
+            int ncomp = (first.Shape().size() >= 2) ? static_cast<int>(cols(first)) : 0;
             da_header(vtu_type_str(detail::vtu_disk_dtype(name, first.Dtype())), name, ncomp);
             if (binary && nblocks == 1) {
                 // One block: its bytes go out as they are, with no copy.

@@ -1041,7 +1041,7 @@ void write_abaqus(const std::string& rPath, const Mesh& rMesh) {
         if (it == m2a.end())
             throw WriteError("Abaqus writer: unsupported cell type " + cb.Type());
         const NDArray& conn = cb.Conn();
-        std::size_t k = conn.Shape().size() >= 2 ? conn.Shape()[1] : 1;
+        std::size_t k = detail::cols(conn);
         os << "*ELEMENT, TYPE=" << it->second << "\n";
         const detail::Int64View cv(conn);
         const std::size_t first_eid = eid;

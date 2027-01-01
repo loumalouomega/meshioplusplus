@@ -196,6 +196,9 @@ XdmfTimeSeriesWriter::XdmfTimeSeriesWriter(const std::string& rPath, const std::
             if (!parsed.mCollection)
                 throw WriteError("XDMF time series: '" + rPath +
                                  "' carries no temporal collection to append to");
+            if (!parsed.mMeshGrid)
+                throw WriteError("XDMF time series: cannot append to '" + rPath +
+                                 "': its temporal collection carries no mesh grid");
             mImpl->mCollection = parsed.mCollection;
             mImpl->mNumSteps = parsed.mSteps.size();
             mImpl->mHasMesh = static_cast<bool>(parsed.mMeshGrid);

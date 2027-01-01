@@ -47,7 +47,21 @@ meshioplusplus.xdmf.write("out.xdmf", mesh,
 
 `Format="HDF"` DataItem text is `"<file.h5>:/path/to/dataset"` (the HDF5 file path is resolved relative to the `.xdmf` file, not the CWD). `Format="Binary"` text is a raw-binary sibling file path. `Format="XML"` is whitespace- separated inline numbers.
 
-`Mixed` topology encodes a flat array of `(xdmf_type_index, node0, node1, ...)` tuples concatenated across all cells; the numeric type-index table is shared with the per-type `TopologyType` names (below). A `line` (`Polyline`) entry in a Mixed array carries an extra "number of points in this polyline" field immediately after its type index, which meshio++ requires to equal exactly `2`.
+`Mixed` topology encodes a flat array of `(xdmf_type_index, node0, node1, ...)` tuples concatenated across all cells; the numeric type-index table is shared with the per-type `TopologyType` names (below). A `Polyvertex`, `Polyline` or `Polygon` entry carries its number of points right after the type index, and a polyhedron (`16`) its number of faces, then each face as its number of points and the points.
+
+### What other programs write
+
+Both readers also take (since v24):
+
+- **Structured topologies**: `2DSMesh`/`3DSMesh`, `2DRectMesh`/`3DRectMesh` and `2DCoRectMesh`/`3DCoRectMesh`. `Dimensions` are in points, slowest axis first. They become `hexahedron` or `quad` blocks (`line` and `vertex` when more axes are flat) and keep the lattice in `meshio:structured:0`, like [`.vti`](./vti.md).
+- **Geometries** by component (`X_Y_Z`, `X_Y`, as one array per component or one after the other), by axis (`VXVYVZ`, `VXVY`) and by origin and spacing (`ORIGIN_DXDYDZ`, `ORIGIN_DXDY`).
+- **`BaseOffset`** and **`Order`** on a topology, a `Polyvertex` without a list of points, polylines and polyvertices of any length (taken apart into `line` and `vertex` cells, each with its element's values) and polygons of any size.
+- **`HyperSlab`** items: `start`, `stride` and `count` per axis, over any other item.
+- **Attribute arrays** declared flat or with the structured grid's own dimensions, and `Center="Grid"` attributes, which become `field_data`.
+- **Spatial collections, trees and several grids in one domain** are read as one mesh: points and cells follow each other in document order without welding, and each grid is a cell region with its name (`outer/inner` for nested ones).
+- **Temporal collections** whose steps have their own mesh, or several grids each. The same `time_step` applies to every temporal collection of the document.
+
+A `Mixed` file's metadata comes from a full read, since its cell counts are in the array.
 
 ## Cell types
 
@@ -81,7 +95,8 @@ Time-series writers use the same encoding for regions on the shared static mesh,
 - **XDMF2 vs XDMF3**: the native reader accepts both major versions through the same topology, geometry and array decoder, including selective reads and metadata summaries. Unsupported major versions fail by name.
 - XDMF2 uses `TopologyType`/`GeometryType`; XDMF3 accepts either that or the shorter `Type`, but errors if both are given on the same element simultaneously.
 - A `Reference="XML"` / `Reference="<xpath>"` attribute on a `DataItem` resolves another `DataItem` in the same document. `XML` takes the absolute XPath from element text; the other spelling takes it from the attribute. Native full, selective and metadata reads share target validation: relative paths, missing/ambiguous targets, non-DataItem targets and cycles raise `ReadError`. General XInclude expansion and cross-document references are not implemented.
-- The **only** supported node count for a Mixed-topology `line` (`Polyline`) entry is exactly 2 — anything else raises `ReadError`.
+- **Not read**: `Function` and `Coordinate` items, `Edge`- and `Face`-centred attributes (skipped with a warning), grids of GridType `Subset`, and the `Graph`, `Map` and `Aggregate` of XDMF3.
+- **Strict where a file contradicts itself**: an item with fewer values than its `Dimensions`, an unknown `NumberType` or `Precision`, or an attribute whose length fits neither the points nor the cells raises `ReadError` instead of giving part of the data.
 - **Both engines cover the same type table**, through the higher-order `hexahedron64`..`hexahedron1331`.
 - `data_format="HDF"` is handled by the C++ core only when built with `MESHIO_WITH_HDF5` and `compression in (None, "gzip")`; otherwise Python handles it via `h5py`.
 - Points are restricted to dimension ≤3 on write (`WriteError` otherwise).
@@ -92,4 +107,4 @@ Temporal XDMF is written/read with the `TimeSeriesWriter`/`TimeSeriesReader` cla
 
 ## Notes
 
-- No reference fixture exists under `tests/python/meshes/xdmf/`; tests use synthetic meshes across all three `data_format` values.
+- The readers were compared with VTK's XDMF2 and XDMF3 readers on VTK's own sample files, which are not copied here; the tests write small files of each kind.

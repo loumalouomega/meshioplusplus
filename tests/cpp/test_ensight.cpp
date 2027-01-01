@@ -316,8 +316,8 @@ TEST(Ensight, ReadsEnsight6WithFieldsThatRunTogether) {
     const auto mesh = meshioplusplus::read_ensight(path);
     ASSERT_EQ(mesh.NumPoints(), 3u);
     EXPECT_DOUBLE_EQ(mesh.Points().As<double>()[4], -2.0);
-    EXPECT_EQ(mesh.Cells(0).Row(0)[0], 0);
-    EXPECT_EQ(mesh.Cells(0).Row(0)[2], 2);
+    EXPECT_EQ(meshioplusplus::detail::read_int(mesh.Cells(0).Conn(), 0), 0);
+    EXPECT_EQ(meshioplusplus::detail::read_int(mesh.Cells(0).Conn(), 2), 2);
     EXPECT_DOUBLE_EQ(mesh.PointData("v").As<double>()[5], -6.0);
     EXPECT_DOUBLE_EQ(mesh.CellData("e", 0).As<double>()[0], 0.5);
     for (const char* name : {"v6.geo", "v6.v", "v6.e"})

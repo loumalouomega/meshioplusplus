@@ -25,7 +25,7 @@ import pathlib
 import numpy as np
 
 from .. import _provenance
-from .._common import fortran_real, warn
+from .._common import flat_rows, fortran_real, warn
 from .._exceptions import ReadError, WriteError
 from .._fortran_records import fortran_records, sniff_fortran_records
 from .._grid import lattice_cells
@@ -1785,8 +1785,8 @@ def _variable_extension(kind, per_node):
 
 
 def _ncomp(arr):
-    arr = np.asarray(arr)
-    return arr.shape[1] if arr.ndim >= 2 else 1
+    arr = flat_rows(arr)
+    return arr.shape[1] if arr.ndim == 2 else 1
 
 
 def _collect_variables(mesh):
@@ -1833,8 +1833,8 @@ def _collect_variables(mesh):
 
 def _variable_columns(array, kind, written):
     """The ``written`` components of ``array`` (n,) or (n, k), in EnSight file order."""
-    array = np.asarray(array, dtype=np.float64)
-    stored = array.shape[1] if array.ndim >= 2 else 1
+    array = flat_rows(array).astype(np.float64)
+    stored = array.shape[1] if array.ndim == 2 else 1
     columns = []
     for comp in range(written):
         source = comp

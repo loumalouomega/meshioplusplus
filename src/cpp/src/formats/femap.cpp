@@ -937,11 +937,11 @@ std::vector<FnOutVector> fn_vectors(const Mesh& rMesh, const FnPlan& rPlan,
     std::vector<FnOutVector> vectors;
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray& a = rMesh.PointData(name);
-        if (a.Shape().size() > 2 || a.Shape().empty() || a.Shape()[0] != npts) {
+        if (a.Shape().empty() || a.Shape()[0] != npts) {
             rUnwritable.push_back(name);
             continue;
         }
-        const std::size_t nc = a.Shape().size() == 2 ? a.Shape()[1] : 1;
+        const std::size_t nc = detail::cols(a);
         const detail::DoubleView values(a);
         for (std::size_t c = 0; c < nc; ++c) {
             FnOutVector v{nc == 1 ? name : name + "_" + std::to_string(c), 7, {}};
@@ -960,9 +960,9 @@ std::vector<FnOutVector> fn_vectors(const Mesh& rMesh, const FnPlan& rPlan,
         bool ok = true;
         for (std::size_t b = 0; b < rMesh.NumCellBlocks() && ok; ++b) {
             const NDArray& a = rMesh.CellData(name, b);
-            const std::size_t c = a.Shape().size() == 2 ? a.Shape()[1] : 1;
-            ok = a.Shape().size() >= 1 && a.Shape().size() <= 2 &&
-                 a.Shape()[0] == rMesh.Cells(b).NumCells() && (nc == 0 || c == nc);
+            const std::size_t c = detail::cols(a);
+            ok = a.Shape().size() >= 1 && a.Shape()[0] == rMesh.Cells(b).NumCells() &&
+                 (nc == 0 || c == nc);
             nc = c;
         }
         if (!ok || nc == 0) {

@@ -535,7 +535,7 @@ void write_su2_zone_body(std::ostream& rOs, const Mesh& rMesh, std::size_t Dim,
         for (const auto& [block, row] : rCells) {
             const auto cb = rMesh.Cells(block);
             const NDArray& conn_array = cb.Conn();
-            const std::size_t k = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+            const std::size_t k = detail::cols(conn_array);
             const detail::Int64View& conn = conn_of(block);
             for (std::size_t j = 0; j < k; ++j)
                 remap_of(conn[static_cast<std::size_t>(row) * k + j]);
@@ -560,7 +560,7 @@ void write_su2_zone_body(std::ostream& rOs, const Mesh& rMesh, std::size_t Dim,
     auto write_cell = [&](std::size_t block, std::int64_t row) {
         const auto cb = rMesh.Cells(block);
         const NDArray& conn_array = cb.Conn();
-        const std::size_t k = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+        const std::size_t k = detail::cols(conn_array);
         const detail::Int64View& conn = conn_of(block);
         rOs << meshio_to_su2(cb.Type());
         for (std::size_t j = 0; j < k; ++j)

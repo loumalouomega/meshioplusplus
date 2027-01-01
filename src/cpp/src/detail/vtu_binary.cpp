@@ -541,6 +541,12 @@ std::vector<unsigned char> vtk_codec_decompress_block(VtkCodec codec, const unsi
     throw ReadError(vtk_codec_missing_message(codec, /*for_write=*/false));
 }
 
+/// The size of the last block a compressed array's header gives. VTK writes 0 when the
+/// data fill it, its "no partial block" (so an array of exactly 32768 bytes does).
+std::uint64_t vtub_last_block(std::uint64_t Declared, std::uint64_t MaxBlock) {
+    return Declared == 0 ? MaxBlock : Declared;
+}
+
 std::uint64_t read_uint_le(const unsigned char* pP, std::size_t isz) {
     std::uint64_t v = 0;
     for (std::size_t i = 0; i < isz; ++i)
@@ -631,7 +637,8 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
         throw ReadError("VTU compressed-block header truncated");
 
     std::uint64_t max_block = read_uint_le(header.data() + hsz, hsz);
-    std::uint64_t last_block = read_uint_le(header.data() + 2 * hsz, hsz);
+    std::uint64_t last_block =
+        vtub_last_block(read_uint_le(header.data() + 2 * hsz, hsz), max_block);
     std::vector<std::uint64_t> comp_sizes(num_blocks);
     for (std::uint64_t k = 0; k < num_blocks; ++k)
         comp_sizes[k] = read_uint_le(header.data() + (3 + k) * hsz, hsz);
@@ -1094,7 +1101,8 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
     if (header.size() < num_header_bytes)
         throw ReadError("VTU compressed-block header truncated");
     const std::uint64_t max_block = read_uint_le(header.data() + hsz, hsz);
-    const std::uint64_t last_block = read_uint_le(header.data() + 2 * hsz, hsz);
+    const std::uint64_t last_block =
+        vtub_last_block(read_uint_le(header.data() + 2 * hsz, hsz), max_block);
     std::vector<std::uint64_t> comp_sizes(num_blocks);
     for (std::uint64_t k = 0; k < num_blocks; ++k)
         comp_sizes[k] = read_uint_le(header.data() + (3 + k) * hsz, hsz);

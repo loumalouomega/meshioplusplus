@@ -18,7 +18,7 @@ import zlib
 import numpy as np
 
 from .. import _ghosts, _provenance
-from .._common import warn
+from .._common import flat_rows, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
 from .._pvtk_index import quote
@@ -319,7 +319,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
         if arr is None or arr.dtype not in numpy_to_vtu_type:
             warn(f"VTP: field_data '{name}' is not a numeric array; not written")
             continue
-        field_arrays[name] = arr.reshape(arr.shape[0], -1) if arr.ndim > 2 else arr
+        field_arrays[name] = flat_rows(arr)
     # Named regions, their cells numbered in the file's (Verts, Lines, Polys) order.
     if getattr(mesh, "regions", None):
         sizes = [len(cb.data) for cb in mesh.cells]
@@ -358,7 +358,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
     if mesh.point_data:
         out.append("<PointData>\n")
         for name in sorted(mesh.point_data):
-            data = np.asarray(mesh.point_data[name])
+            data = flat_rows(mesh.point_data[name])
             ncomp = data.shape[1] if data.ndim == 2 else 0
             out.append(data_array_str(name, data, ncomp))
         out.append("</PointData>\n")
@@ -368,7 +368,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
         out.append("<CellData>\n")
         for name in sorted(mesh.cell_data):
             blocks = mesh.cell_data[name]
-            data = np.concatenate([np.asarray(blocks[bi]) for bi in block_order])
+            data = np.concatenate([flat_rows(blocks[bi]) for bi in block_order])
             ncomp = data.shape[1] if data.ndim == 2 else 0
             out.append(data_array_str(name, data, ncomp))
         out.append("</CellData>\n")

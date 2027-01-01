@@ -715,7 +715,7 @@ void write_nastran(const std::string& rPath, const Mesh& rMesh) {
             refs.emplace(rMesh.CellData("nastran:ref", block));
         ++block;
         const NDArray& conn_array = cb.Conn();
-        std::size_t k = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+        std::size_t k = detail::cols(conn_array);
         const detail::Int64View conn(conn_array);
         const std::vector<int>* perm = nas_write_perm(cb.Type());
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {

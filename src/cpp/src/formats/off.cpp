@@ -197,7 +197,7 @@ void write_off(const std::string& rPath, const Mesh& rMesh) {
         if (t != "triangle" && t != "quad" && t != "polygon")
             continue;
         const NDArray& conn = cb.Conn();
-        const std::size_t k = conn.Shape().size() >= 2 ? conn.Shape()[1] : 1;
+        const std::size_t k = detail::cols(conn);
         const detail::Int64View indices(conn);
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
             os << k;

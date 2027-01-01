@@ -2635,7 +2635,7 @@ void vtkhdf_fold_to_rank2(NDArray& rArr) {
 }
 
 VtkhdfSeriesInfo vtkhdf_series_info(const NDArray& rArr) {
-    return {rArr.Dtype(), rArr.Shape().size() == 2 ? std::vector<std::size_t>{rArr.Shape()[1]}
+    return {rArr.Dtype(), rArr.Shape().size() >= 2 ? std::vector<std::size_t>{detail::cols(rArr)}
                                                    : std::vector<std::size_t>{}};
 }
 
@@ -2919,7 +2919,7 @@ struct VtkhdfTimeSeriesWriter::Impl {
         }
         for (const auto& [name, arr] : rField) {
             const I64 tuples = static_cast<I64>(arr.Shape().empty() ? 1 : arr.Shape()[0]);
-            const I64 ncomp = arr.Shape().size() == 2 ? static_cast<I64>(arr.Shape()[1]) : 1;
+            const I64 ncomp = static_cast<I64>(detail::cols(arr));
             h5::append_rows(root, "FieldData/" + name, arr);
             h5::append_rows(root, "Steps/FieldDataOffsets/" + name,
                             vtkhdf_series_scalar(mFieldTuples[name]));

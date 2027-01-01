@@ -22,7 +22,7 @@ import math
 
 import numpy as np
 
-from .._common import warn
+from .._common import flat_rows, warn
 from .._exceptions import WriteError
 from .._files import is_buffer
 from ._marc import _SCALAR_NAMES, _TENSOR_NAMES, TYPES, deck_model
@@ -112,7 +112,7 @@ class _Codes:
             for c in written:
                 b, r, _ = model.cells[c]
                 rows.append(np.asarray(parts[b])[r])
-            data = np.asarray(rows, dtype=np.float64)
+            data = flat_rows(rows).astype(np.float64)
             layout = layouts.get(name)
             if (
                 layout is not None
@@ -269,7 +269,7 @@ def _nodal_results(mesh, npts):
     """(name, id, components, values) of the point arrays a post file holds."""
     out = []
     for name in sorted(mesh.point_data):
-        a = np.asarray(mesh.point_data[name], dtype=np.float64)
+        a = flat_rows(mesh.point_data[name]).astype(np.float64)
         if a.ndim == 1:
             a = a[:, None]
         if a.ndim != 2 or a.shape[0] != npts or a.shape[1] not in (1, 2, 3, 6, 9):

@@ -35,7 +35,7 @@ import struct
 import numpy as np
 
 from .. import _provenance
-from .._common import fortran_exponent, warn
+from .._common import flat_rows, fortran_exponent, warn
 from .._exceptions import ReadError, WriteError
 from .._files import is_buffer, open_file
 from .._mesh import Mesh
@@ -884,7 +884,7 @@ def _result_blocks(mesh, plan):
     blocks, unwritable = [], []
     w = plan.width
     for name in sorted(mesh.point_data):
-        values = np.asarray(mesh.point_data[name])
+        values = flat_rows(mesh.point_data[name])
         if (
             not _valid_name(name)
             or values.ndim not in (1, 2)

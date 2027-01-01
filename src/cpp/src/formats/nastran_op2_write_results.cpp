@@ -349,7 +349,7 @@ Op2wWide op2w_wide_gather(const Mesh& rMesh, const Op2wModel& rModel, const std:
             continue;
         const NDArray& a = rMesh.CellData(rName, rModel.Blocks()[bi].mIndex);
         const auto& shape = a.Shape();
-        const std::size_t width = shape.size() == 2 ? shape[1] : (a.Size() ? 1 : 0);
+        const std::size_t width = shape.size() >= 2 ? detail::cols(a) : (a.Size() ? 1 : 0);
         out.mWidth = std::max(out.mWidth, width);
     }
     if (out.mWidth == 0)

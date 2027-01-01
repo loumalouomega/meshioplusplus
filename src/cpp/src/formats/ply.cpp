@@ -592,7 +592,7 @@ void write_ply(const std::string& rPath, const Mesh& rMesh, bool binary, bool sk
             if (!is_legal(cb.Type()))
                 continue;
             const NDArray& conn_array = cb.Conn();
-            std::size_t n = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+            std::size_t n = detail::cols(conn_array);
             const detail::Int64View conn(conn_array);
             for (std::size_t r = 0; r < cb.NumCells(); ++r) {
                 std::uint8_t cnt = static_cast<std::uint8_t>(n);
@@ -638,7 +638,7 @@ void write_ply(const std::string& rPath, const Mesh& rMesh, bool binary, bool sk
             if (!is_legal(cb.Type()))
                 continue;
             const NDArray& conn_array = cb.Conn();
-            std::size_t n = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+            std::size_t n = detail::cols(conn_array);
             const detail::Int64View conn(conn_array);
             for (std::size_t r = 0; r < cb.NumCells(); ++r) {
                 os << n;

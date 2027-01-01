@@ -79,6 +79,28 @@ void merge_copy_rows(NDArray& rOut, std::size_t outRow0, const NDArray& rSrc, st
     }
 }
 
+// The shape of `Rows` merged rows of `Cols` values: that of the arrays' own rows
+// (a tensor stays one), or flat where they differ. Null arrays do not count.
+std::vector<std::size_t> merge_shape(const std::vector<const NDArray*>& rArrays, std::size_t Rows,
+                                     std::size_t Cols, bool OneD) {
+    if (OneD && Cols == 1)
+        return {Rows};
+    const std::vector<std::size_t>* p_row = nullptr;
+    for (const NDArray* a : rArrays) {
+        if (a == nullptr)
+            continue;
+        const std::vector<std::size_t>& r_shape = a->Shape();
+        if (p_row != nullptr &&
+            (r_shape.size() != p_row->size() ||
+             !std::equal(r_shape.begin() + 1, r_shape.end(), p_row->begin() + 1)))
+            return {Rows, Cols};
+        p_row = &r_shape;
+    }
+    std::vector<std::size_t> out = *p_row;
+    out[0] = Rows;
+    return out;
+}
+
 // Fill `nrows` rows (`ncols` wide) of `rOut` starting at `outRow0` with NaN.
 void merge_fill_nan(NDArray& rOut, std::size_t outRow0, std::size_t nrows, std::size_t ncols) {
     const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -281,9 +303,7 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                 if (arrays[m] && arrays[m]->Ndim() > 1)
                     one_d = false;
             const DType dt = merge_common_dtype(arrays, any_missing);
-            std::vector<std::size_t> shape = (one_d && cols == 1)
-                                                 ? std::vector<std::size_t>{total_pts}
-                                                 : std::vector<std::size_t>{total_pts, cols};
+            const std::vector<std::size_t> shape = merge_shape(arrays, total_pts, cols, one_d);
             NDArray concat = NDArray::Uninit(dt, shape);
             for (std::size_t m = 0; m < nm; ++m) {
                 if (arrays[m])
@@ -628,10 +648,7 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                 if (a->Ndim() > 1)
                     one_d = false;
             const DType dt = merge_common_dtype(present, any_missing);
-            auto make_shape = [&](std::size_t n) {
-                return (one_d && cols == 1) ? std::vector<std::size_t>{n}
-                                            : std::vector<std::size_t>{n, cols};
-            };
+            auto make_shape = [&](std::size_t n) { return merge_shape(present, n, cols, one_d); };
 
             std::vector<NDArray> outblocks;
             outblocks.reserve(blocks.size());

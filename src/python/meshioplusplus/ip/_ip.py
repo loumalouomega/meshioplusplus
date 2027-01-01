@@ -14,7 +14,7 @@ version-3 file.
 
 import numpy as np
 
-from .._common import fortran_exponent
+from .._common import flat_rows, fortran_exponent
 from .._exceptions import ReadError
 from .._files import open_file
 from .._mesh import Mesh
@@ -81,7 +81,7 @@ def write(filename, mesh, float_fmt=".16g"):
     names = []
     columns = []
     for name, arr in pd.items():
-        arr = np.asarray(arr, dtype=float)
+        arr = flat_rows(arr).astype(float)
         if arr.ndim == 1:
             names.append(name)
             columns.append(arr)

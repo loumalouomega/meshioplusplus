@@ -214,6 +214,8 @@ sdist.exclude = [
   "tests/fuzz",
   "imgui.ini",
 ]
+# What CMake installs out of an excluded folder (`include` wins over `exclude`).
+sdist.include = ["tools/paraview-meshioplusplus-plugin.py"]
 
 # The version, written into the package at build time so `import
 # meshioplusplus` need not ask importlib.metadata (~22 ms; roadmap §3).

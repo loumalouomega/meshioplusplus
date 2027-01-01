@@ -743,7 +743,7 @@ void write_obj(const std::string& rPath, const Mesh& rMesh) {
         if (!rMesh.HasPointData(pKey))
             return;
         const NDArray& d = rMesh.PointData(pKey);
-        std::size_t nc = d.Shape().size() >= 2 ? d.Shape()[1] : 1;
+        std::size_t nc = detail::cols(d);
         const detail::DoubleView values(d);
         for (std::size_t r = 0; r < (d.Shape().empty() ? 0 : d.Shape()[0]); ++r) {
             line.assign(pTag);
@@ -784,7 +784,7 @@ void write_obj(const std::string& rPath, const Mesh& rMesh) {
     int current_material = -1;
     for (const auto cb : rMesh.CellRange()) {
         const NDArray& conn_array = cb.Conn();
-        std::size_t k = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+        std::size_t k = detail::cols(conn_array);
         const detail::Int64View conn(conn_array);
         for (std::size_t r = 0; r < cb.NumCells(); ++r, ++face) {
             if (with_materials && face_material[face] >= 0 &&

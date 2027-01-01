@@ -14,7 +14,7 @@ import zlib
 import numpy as np
 
 from .. import _ghosts, _provenance
-from .._common import raw_from_cell_data, warn
+from .._common import flat_rows, raw_from_cell_data, warn
 from .._exceptions import CorruptionError, ReadError, WriteError
 from .._mesh import CellBlock, Mesh
 from .._read_limits import check_expansion, inflate, unxz, unzstd
@@ -871,10 +871,12 @@ class VtuReader:
             return np.frombuffer(src.take(int(header(1)[0])), dtype=dtype)
         num_blocks = int(header(1)[0])
         max_size, last_size = (int(v) for v in header(2))
+        # VTK writes 0 when the data fill the last block.
+        last_size = last_size or max_size
         sizes = header(num_blocks) if num_blocks else []
         c = _compressor_for(self.compression)
         check_expansion(
-            max(num_blocks - 1, 0) * max_size + last_size,
+            (num_blocks - 1) * max_size + last_size if num_blocks else 0,
             int(sum(int(size) for size in sizes)),
             "a VTK compressed array",
         )
@@ -954,7 +956,8 @@ class VtuReader:
             if nc <= 0:
                 raise ReadError("VTK XML: NumberOfComponents must be positive")
             try:
-                data = data.reshape(-1, nc)
+                # One component is a scalar, as the core reads it.
+                data = data.reshape(-1, nc) if nc > 1 else data
             except ValueError:
                 name = c.get("Name", "unnamed")
                 raise CorruptionError(
@@ -1141,9 +1144,7 @@ def write(
         if 0 in arr.shape[1:]:
             warn(f"VTU: field_data '{key}' has zero components; not written")
             continue
-        if arr.ndim > 2:
-            arr = arr.reshape(arr.shape[0], -1)
-        field_data[key] = arr
+        field_data[key] = flat_rows(arr)
     # Named regions, after the field data (the core's order); a VTU's file cell
     # order is block-major, so no translation.
     field_data.update(regions_to_field_arrays(mesh))
@@ -1151,6 +1152,7 @@ def write(
     appended_bytes = []  # the raw <AppendedData> payload, in array order
 
     def numpy_to_xml_array(parent, name, data, field=False):
+        data = flat_rows(data)
         if name == _ghosts.VTK_GHOST_TYPE and data.dtype != np.uint8:
             # VTK's reserved ghost-flag name: a reader only recognises it as the
             # ghost array when it is an unsigned char array (ParaView ignores an

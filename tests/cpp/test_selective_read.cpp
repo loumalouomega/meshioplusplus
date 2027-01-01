@@ -427,15 +427,14 @@ TEST(SelectiveReadXdmf, MetadataMatchesFullReadWithoutPayload) {
 
 // A native summary is allowed to decline a construct it cannot describe
 // cheaply -- but declining must cost a slower answer, never a failed one.
-TEST(SelectiveReadXdmf, MixedTopologyFallsBackInsteadOfThrowing) {
+TEST(SelectiveReadXdmf, MixedTopologyFallsBackToAFullRead) {
     const Mesh source = mt::tri_quad_mesh();  // two blocks -> Mixed topology
     const std::string path = mt::temp_path(".xdmf");
     write_xdmf(path, source, "XML");
 
-    // The native path itself declines...
-    EXPECT_THROW(read_xdmf_metadata(path), ReadError);
-
-    // ...but the registry still answers, and says the answer was not cheap.
+    // The blocks are only known from the values, so the summary reads them, and
+    // says the answer was not cheap.
+    EXPECT_TRUE(read_xdmf_metadata(path).mFellBackToFullRead);
     const MeshMetadata meta = registry_read_metadata(path, "xdmf", ReadOptions{});
     EXPECT_TRUE(meta.mFellBackToFullRead);
     EXPECT_EQ(meta.mFormat, "xdmf");

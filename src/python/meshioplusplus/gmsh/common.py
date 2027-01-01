@@ -7,7 +7,7 @@ from numpy.typing import ArrayLike
 
 from .. import _ghosts, _node_order
 from .. import _read_limits as read_limits
-from .._common import cell_data_from_raw, warn
+from .._common import cell_data_from_raw, flat_rows, warn
 from .._exceptions import ReadError, WriteError
 
 c_int = np.dtype("int32")
@@ -590,6 +590,7 @@ def _write_data(fh, tag, name, data, binary):
     # time step
     fh.write(f"{step}\n".encode())
     # number of components
+    data = flat_rows(data)
     num_components = data.shape[1] if len(data.shape) > 1 else 1
     if num_components not in [1, 3, 9]:
         raise WriteError("Gmsh only permits 1, 3, or 9 components per data field.")

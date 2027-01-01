@@ -170,7 +170,9 @@ std::vector<unsigned char> vtu_decode_sequential(VtuByteSource& rSrc, detail::Vt
     detail::vtk_codec_require_read(Codec);
     const std::uint64_t num_blocks = next();
     const std::uint64_t max_block = next();
-    const std::uint64_t last_block = next();
+    // VTK writes 0 when the data fill the last block.
+    const std::uint64_t partial = next();
+    const std::uint64_t last_block = partial == 0 ? max_block : partial;
     if (num_blocks > rSrc.Remaining() / HeaderSize)
         throw ReadError("VTU: block count exceeds the data");
     std::vector<std::uint64_t> sizes(static_cast<std::size_t>(num_blocks));

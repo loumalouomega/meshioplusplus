@@ -1200,12 +1200,11 @@ std::vector<FrdResultBlock> frd_result_blocks(const Mesh& rMesh, const FrdWriteP
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray& a = rMesh.PointData(name);
         const auto& shape = a.Shape();
-        if (!frd_valid_name(name) || shape.empty() || shape.size() > 2 || shape[0] != npts ||
-            (shape.size() == 2 && shape[1] == 0)) {
+        if (!frd_valid_name(name) || shape.empty() || shape[0] != npts || detail::cols(a) == 0) {
             rUnwritable.push_back(name);
             continue;
         }
-        const std::size_t nc = shape.size() == 2 ? shape[1] : 1;
+        const std::size_t nc = detail::cols(a);
         const detail::DoubleView values(a);
         const std::vector<const char*>* known = frd_component_names(name);
         const bool has_all = nc == 3 && (name == "DISP" || name == "FORC");

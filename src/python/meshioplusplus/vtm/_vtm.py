@@ -28,7 +28,7 @@ from .._clean import clean
 from .._exceptions import ReadError
 from .._merge import _merge_py
 from .._mesh import Mesh
-from .._pvtk_index import share_field_data
+from .._pvtk_index import SERIAL_EXTENSIONS, read_child, share_field_data
 from .._regions import Region
 
 
@@ -48,19 +48,6 @@ def _collect_datasets(node, prefix, out, empty):
             empty.append(path)
         found = found or below
     return found
-
-
-def _read_piece(path):
-    ext = os.path.splitext(path)[1]
-    if ext == ".vtu":
-        from .. import vtu as pkg
-    elif ext == ".vtp":
-        from .. import vtp as pkg
-    else:
-        raise ReadError(
-            f"Unsupported .vtm piece '{path}': only .vtu/.vtp pieces are read"
-        )
-    return pkg.read(path)
 
 
 def read(filename):
@@ -88,7 +75,7 @@ def read(filename):
         if not file_attr:
             raise ReadError("<DataSet> is missing its 'file' attribute")
         path = os.path.join(base, file_attr) if base else file_attr
-        pieces.append(_read_piece(path))
+        pieces.append(read_child(path, extensions=SERIAL_EXTENSIONS))
         leaf = ds.get("name") or f"block_{i}"
         names.append(f"{prefix}/{leaf}" if prefix else leaf)
 

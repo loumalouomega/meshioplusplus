@@ -18,7 +18,7 @@
 // VTK XML MultiBlock. The index carries no geometry at all -- writing means
 // carving the mesh into one piece per CellBlock and delegating every piece to
 // write_vtu_codec; reading means parsing the index and delegating every piece
-// to read_vtu/read_vtp, then combining with operations/merge.hpp.
+// to its own reader, then combining with operations/merge.hpp.
 //
 // Anonymous-namespace helpers are prefixed `vtm_`, as the amalgamation
 // concatenates every translation unit and `vtu_`/`vts_`/`vtr_` are taken.
@@ -324,16 +324,8 @@ Mesh read_vtm(const std::string& rPath, const ReadOptions& rOpts) {
 
     std::vector<Mesh> pieces;
     pieces.reserve(refs.size());
-    for (const VtmPieceRef& ref : refs) {
-        const std::string ext = ref.mPath.extension().string();
-        if (ext == ".vtu")
-            pieces.push_back(read_vtu(ref.mPath.string(), rOpts));
-        else if (ext == ".vtp")
-            pieces.push_back(read_vtp(ref.mPath.string(), rOpts));
-        else
-            throw ReadError("Unsupported .vtm piece '" + ref.mPath.string() +
-                             "': only .vtu/.vtp pieces are read");
-    }
+    for (const VtmPieceRef& ref : refs)
+        pieces.push_back(pidx::read_child(ref.mPath, rOpts, pidx::Children::Serial));
 
     std::vector<const Mesh*> ptrs;
     ptrs.reserve(pieces.size());
@@ -373,9 +365,7 @@ MeshMetadata read_vtm_metadata(const std::string& rPath, const ReadOptions& rOpt
     };
 
     for (const VtmPieceRef& ref : refs) {
-        const std::string ext = ref.mPath.extension().string();
-        const MeshMetadata pm = (ext == ".vtp") ? read_vtp_metadata(ref.mPath.string(), rOpts)
-                                                 : read_vtu_metadata(ref.mPath.string(), rOpts);
+        const MeshMetadata pm = pidx::read_child_metadata(ref.mPath, rOpts, pidx::Children::Serial);
         meta.mNumPoints += pm.mNumPoints;
         meta.mPointDim = std::max(meta.mPointDim, pm.mPointDim);
         meta.mFellBackToFullRead = meta.mFellBackToFullRead || pm.mFellBackToFullRead;

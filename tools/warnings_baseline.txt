@@ -265,6 +265,7 @@ src/cpp/src/formats/vtx.cpp	log::warn	VTX: the blocks of '
 src/cpp/src/formats/xdmf.cpp	log::warn	XDMF: field_data '
 src/cpp/src/formats/xdmf.cpp	log::warn	xdmf: set '
 src/cpp/src/formats/xdmf.cpp	log::warn	xdmf: skipping set '
+src/cpp/src/formats/xdmf_grid.cpp	log::warn	xdmf: skipping attribute '
 src/cpp/src/formats/xdmf_time_series.cpp	log::warn	XDMF time series: could not recover the point/cell counts from '
 src/cpp/src/formats/xplt.cpp	log::warn	FEBio .xplt
 src/cpp/src/formats/xplt.cpp	log::warn	FEBio .xplt: cell data '

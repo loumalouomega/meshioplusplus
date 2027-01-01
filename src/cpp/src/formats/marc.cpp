@@ -1979,7 +1979,7 @@ MarctCodes marct_codes(const Mesh& rMesh, const MarcwModel& rModel) {
             const NDArray& a = rMesh.CellData(name, cell.mBlock);
             const std::size_t count = rMesh.Cells(cell.mBlock).NumCells();
             const std::size_t w = count ? a.Size() / count : 0;
-            if (a.Shape().size() > 2 || (width != 0 && w != width)) {
+            if (width != 0 && w != width) {
                 ok = false;
                 break;
             }
@@ -1991,9 +1991,8 @@ MarctCodes marct_codes(const Mesh& rMesh, const MarcwModel& rModel) {
             continue;
         std::size_t comps = 0;
         const auto layout = layouts.find(name);
-        const bool two_d = rMesh.CellData(name, rModel.mCells[rModel.mWritten[0]].mBlock)
-                               .Shape()
-                               .size() == 2;
+        const bool two_d =
+            rMesh.CellData(name, rModel.mCells[rModel.mWritten[0]].mBlock).Shape().size() >= 2;
         if (layout != layouts.end() && layout->second.size() >= 2 &&
             static_cast<std::size_t>(layout->second[0]) == codes.mNstres) {
             comps = static_cast<std::size_t>(layout->second[1]);
@@ -2082,8 +2081,7 @@ std::vector<MarctNodal> marct_nodal(const Mesh& rMesh, std::size_t Npts) {
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray& a = rMesh.PointData(name);
         const std::size_t w = Npts ? a.Size() / Npts : 0;
-        if (a.Shape().size() > 2 || a.Size() != Npts * w ||
-            (w != 1 && w != 2 && w != 3 && w != 6 && w != 9)) {
+        if (a.Size() != Npts * w || (w != 1 && w != 2 && w != 3 && w != 6 && w != 9)) {
             log::warn("Marc .t19: point data '{}' is not written", name);
             continue;
         }

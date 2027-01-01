@@ -983,4 +983,13 @@ def write(
 
     _warn_integer_precision(file_format, mesh)
     begin_write()
-    return writer(filename, mesh, **kwargs)
+    try:
+        return writer(filename, mesh, **kwargs)
+    except KeyError as exc:
+        # A writer looks a block's type up in its format's own table.
+        cell_type = exc.args[0] if exc.args else None
+        if cell_type not in {c.type for c in mesh.cells}:
+            raise
+        raise WriteError(
+            f"Format '{file_format}' has no cell type for '{cell_type}' cells"
+        ) from exc

@@ -88,6 +88,11 @@ std::array<std::int64_t, 3> vxp_dimensions(const std::array<std::int64_t, 6>& rE
     return dims;
 }
 
+/// Cells along an axis of @p Points points: a flat one has the single layer.
+std::size_t vxp_cells_along(std::int64_t Points) {
+    return static_cast<std::size_t>(std::max<std::int64_t>(Points - 1, 1));
+}
+
 struct VxpPiece {
     pugi::xml_node mNode;
     std::array<std::int64_t, 6> mExtent{};
@@ -145,12 +150,11 @@ VxpHeader vxp_header(const VtuSource& rSource, const char* pType, const char* pF
             piece.mNumPoints = vxp_product(vxp_product(static_cast<std::size_t>(piece.mDims[0]),
                                                        static_cast<std::size_t>(piece.mDims[1])),
                                            static_cast<std::size_t>(piece.mDims[2]));
-            piece.mNumCells =
-                piece.mNumPoints == 0
-                    ? 0
-                    : vxp_product(vxp_product(static_cast<std::size_t>(piece.mDims[0] - 1),
-                                              static_cast<std::size_t>(piece.mDims[1] - 1)),
-                                  static_cast<std::size_t>(piece.mDims[2] - 1));
+            piece.mNumCells = piece.mNumPoints == 0
+                                  ? 0
+                                  : vxp_product(vxp_product(vxp_cells_along(piece.mDims[0]),
+                                                            vxp_cells_along(piece.mDims[1])),
+                                                vxp_cells_along(piece.mDims[2]));
         }
         h.mPieces.push_back(piece);
     }
@@ -314,7 +318,7 @@ std::vector<std::string> vxp_names(const VxpHeader& rHeader, const char* pSectio
 
 void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
                           std::vector<std::int64_t>& rConn, std::vector<std::int64_t>& rOffsets,
-                          std::vector<std::int64_t>& rTypes, bool VolumeOnly) {
+                          std::vector<std::int64_t>& rTypes) {
     std::vector<std::size_t> axes;
     std::array<std::int64_t, 3> cells{};
     for (std::size_t k = 0; k < 3; ++k) {
@@ -324,8 +328,6 @@ void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
             axes.push_back(k);
         cells[k] = std::max<std::int64_t>(rDims[k] - 1, 1);
     }
-    if (VolumeOnly && axes.size() != 3)
-        return;
     const std::array<std::int64_t, 3> stride{
         {1, rDims[0],
          static_cast<std::int64_t>(
@@ -435,7 +437,7 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
         if (h.mPoly)
             vxp_poly_cells(piece, h.mCtx, pc, po, pt, false);
         else if (piece.mNumPoints)
-            vtk_structured_cells(piece.mDims, pc, po, pt, true);
+            vtk_structured_cells(piece.mDims, pc, po, pt);
         piece.mNumCells = pt.size();
         vxp_data(piece, h.mCtx, rOpts, "PointData", piece.mNumPoints, point_data);
         vxp_data(piece, h.mCtx, rOpts, "CellData", pt.size(), cell_data);
@@ -550,14 +552,19 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
         else if (piece.mNumCells) {
             // No geometry or array payload is decoded for structured metadata.
             CellBlockInfo info;
-            info.mType = "hexahedron";
+            // A flat grid's cells are quads, a row's lines, as the reader makes them.
+            const auto rank = std::count_if(piece.mDims.begin(), piece.mDims.end(),
+                                            [](std::int64_t d) { return d > 1; });
+            static constexpr std::array<const char*, 4> kTypes{
+                {"vertex", "line", "quad", "hexahedron"}};
+            info.mType = kTypes[static_cast<std::size_t>(rank)];
             info.mNumCells = piece.mNumCells;
-            info.mNodesPerCell = 8;
-            if (meta.mCellBlocks.empty())
+            info.mNodesPerCell = std::size_t{1} << rank;
+            if (meta.mCellBlocks.empty() || meta.mCellBlocks.back().mType != info.mType)
                 meta.mCellBlocks.push_back(info);
             else
-                meta.mCellBlocks[0].mNumCells =
-                    vxp_sum(meta.mCellBlocks[0].mNumCells, piece.mNumCells);
+                meta.mCellBlocks.back().mNumCells =
+                    vxp_sum(meta.mCellBlocks.back().mNumCells, piece.mNumCells);
         }
         if (h.mImage && piece.mNumPoints)
             for (std::size_t k = 0; k < 3; ++k) {
