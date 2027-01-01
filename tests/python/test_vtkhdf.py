@@ -1859,3 +1859,22 @@ def test_block_names(tmp_path, read):
         g["Assembly/outer/b1"] = h5py.SoftLink("/VTKHDF/b1")
         g["Assembly/outer"].attrs["Name"] = "Outer wing"
     assert names(path) == ["Outer wing/b0", "Outer wing/tip"]
+
+
+@pytest.mark.parametrize("read", _readers())
+@pytest.mark.parametrize("kind", ["PartitionedDataSetCollection", "MultiBlockDataSet"])
+def test_composite_blocks_keep_their_names_beside_cell_data(tmp_path, kind, read):
+    from meshioplusplus.vtkhdf import _vtkhdf
+
+    mesh = meshioplusplus.Mesh(
+        [[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]],
+        [("tetra", [[0, 1, 2, 3], [1, 2, 3, 4]])],
+        cell_data={"a": [np.array([1.0, 2.0])], "b": [np.array([3.0, 4.0])]},
+        regions=[
+            meshioplusplus.Region("left", "cell", np.array([0])),
+            meshioplusplus.Region("right", "cell", np.array([1])),
+        ],
+    )
+    path = tmp_path / "named.vtkhdf"
+    _vtkhdf.write(path, mesh, dataset_type=kind)
+    assert sorted(r.name for r in read(path).regions) == ["left", "right"]

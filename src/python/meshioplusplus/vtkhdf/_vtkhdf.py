@@ -1765,7 +1765,7 @@ def _extract(name, mesh, idx):
     """The cells ``idx`` (sorted, block-major), pruned to their own points."""
     idx = np.asarray(idx, dtype=np.int64)
     bounds = np.cumsum([0] + [len(cb) for cb in mesh.cells])
-    blocks, cell_data = [], {name: [] for name in mesh.cell_data}
+    blocks, cell_data = [], {key: [] for key in mesh.cell_data}
     for bi, cb in enumerate(mesh.cells):
         local = idx[(idx >= bounds[bi]) & (idx < bounds[bi + 1])] - bounds[bi]
         if local.size == 0:
@@ -1775,13 +1775,13 @@ def _extract(name, mesh, idx):
         else:
             data = [cb.data[i] for i in local]
         blocks.append((cb.type, data))
-        for name, lst in mesh.cell_data.items():
+        for key, lst in mesh.cell_data.items():
             if lst[bi] is None:
                 raise WriteError(
-                    f"meshio++: vtkhdf: cell_data '{name}' has no data for cell "
+                    f"meshio++: vtkhdf: cell_data '{key}' has no data for cell "
                     f"block {bi} ('{cb.type}')"
                 )
-            cell_data[name].append(np.asarray(lst[bi])[local])
+            cell_data[key].append(np.asarray(lst[bi])[local])
     ids = [_node_ids(d) for _t, d in blocks]
     used = np.unique(np.concatenate(ids)) if ids else np.zeros(0, dtype=np.int64)
     sub = Mesh(
