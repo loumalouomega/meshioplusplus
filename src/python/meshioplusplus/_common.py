@@ -193,6 +193,23 @@ def fortran_exponent(text: str, lower: str = "e") -> str:
     return text.replace("D", "E").replace("d", lower)
 
 
+def fortran_real(text: str) -> float:
+    """The number a Fortran program wrote: ``1.5D+03``, and ``1.5-103``, whose
+    three-digit exponent took the place of its letter. ``ValueError`` when
+    *text* is not one. The C++ twin is ``detail::card_to_real_view``.
+
+    :param text: the number's text, with or without blanks around it.
+    """
+    spelled = fortran_exponent(text.strip())
+    try:
+        return float(spelled)
+    except ValueError:
+        at = max(spelled.rfind("+"), spelled.rfind("-"))
+        if at <= 0 or spelled[at - 1] in "eE":
+            raise
+        return float(spelled[:at] + "E" + spelled[at:])
+
+
 def unit_vector(v, zero: str = "keep") -> list:
     """``v`` divided by its Euclidean norm, as a list of floats.
 

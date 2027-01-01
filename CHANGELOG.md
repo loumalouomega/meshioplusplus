@@ -216,6 +216,9 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - PLY: both engines read faces with more than one list property (a list as long on every face becomes cell data), take `vertex_index` as the connectivity, and skip elements they do not know (`edge`, `tristrips`, `camera`) with a warning instead of refusing the file. The Python twin also reads binary files with scalar face properties, which it scrambled, and `uchar` as unsigned.
 - OBJ: negative indices, which count back from the last vertex read, were taken for invalid positive ones and left a mesh with indices below zero; both engines resolve them now. A line that ends in a backslash goes on in the next.
 - A file of another kind under a known extension (binary `.xyz` or `.dat`, other `.xml`, `.stl`, `.obj`, or `.g` files) is a `ReadError` rather than a `UnicodeDecodeError`, `TypeError`, `OSError` or an empty mesh.
+- **EnSight**: EnSight 6 cases (`type: ensight`) are read, in ASCII and C binary, and `.encas` names a case file as `.case` does. Also read now: several steps in one file (`BEGIN TIME STEP`), variables of structured `block` parts, `undef` and `partial` variable sections, variables that leave out a part or an element type (NaN there), `filename numbers:`, the `C binary` spelling of the header, and numbers whose exponent has no letter. With several time sets, the requested step counts in the longest one, and the others give their last step that is not after its time.
+- **EnSight**: a variable on an `nfaced` section that mixes node counts put its values on the wrong cells, the ids of a curvilinear `block` were looked for before its coordinates, and measured binary files in the other byte order were misread; fixed in both engines.
+- An error that quotes bytes of a damaged file is a `ReadError` from every native reader; it was a `UnicodeDecodeError` when those bytes were not UTF-8.
 
 ## v23.1.1 (2026-12-27)
 

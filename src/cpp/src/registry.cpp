@@ -1111,6 +1111,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".xml", "dolfin"},
         {".f3grid", "flac3d"},
         {".case", "ensight"},
+        {".encas", "ensight"},
         {".geo", "ensight"},
         {".dex", "dex"},
         {".ip", "ip"},

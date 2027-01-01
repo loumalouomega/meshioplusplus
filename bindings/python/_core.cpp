@@ -39,6 +39,16 @@
 #include "meshioplusplus/parallel.hpp"
 #include "_core_internal.hpp"
 
+/// Raises `pType` with a message that may quote bytes of a damaged file:
+/// what is not UTF-8 in it is replaced, where `PyErr_SetString` would raise a
+/// UnicodeDecodeError instead.
+static void core_set_error(PyObject* pType, const char* pMessage) {
+    const auto text = py::reinterpret_steal<py::object>(
+        PyUnicode_DecodeUTF8(pMessage, static_cast<Py_ssize_t>(std::strlen(pMessage)), "replace"));
+    if (text)
+        PyErr_SetObject(pType, text.ptr());
+}
+
 PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     using namespace meshioplusplus_py;  // the helpers, and bind_core_*
 
@@ -295,17 +305,17 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
                 std::rethrow_exception(p);
         } catch (const meshioplusplus::ReadError& e) {
             py::object exc = py::module_::import("meshioplusplus").attr("ReadError");
-            PyErr_SetString(exc.ptr(), e.what());
+            core_set_error(exc.ptr(), e.what());
         } catch (const meshioplusplus::WriteError& e) {
             py::object exc = py::module_::import("meshioplusplus").attr("WriteError");
-            PyErr_SetString(exc.ptr(), e.what());
+            core_set_error(exc.ptr(), e.what());
         } catch (const meshioplusplus::Unsupported& e) {
             // An operation's recognised decline: core_op_declined's signal.
-            PyErr_SetString(PyExc_NotImplementedError, e.what());
+            core_set_error(PyExc_NotImplementedError, e.what());
         } catch (const meshioplusplus::CancelledError& e) {
             if (!PyErr_Occurred()) {
                 py::object exc = py::module_::import("meshioplusplus").attr("CancelledError");
-                PyErr_SetString(exc.ptr(), e.what());
+                core_set_error(exc.ptr(), e.what());
             }
         }
     });

@@ -64,6 +64,6 @@ class SeriesWriter(CoreSeriesWriter):
         self._py = _PySeriesWriter(filename, binary, fortran)
 
 
-register_format("ensight", [".case", ".geo"], read, {"ensight": write})
+register_format("ensight", [".case", ".encas", ".geo"], read, {"ensight": write})
 
 __all__ = ["read", "write", "SeriesWriter"]

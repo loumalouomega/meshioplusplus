@@ -176,7 +176,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 
 **Note on `triangle` vs `tetgen` (`.node`/`.ele`):** both formats use `.node`/`.ele`; `tetgen` is registered first, so plain extension dispatch resolves to it. When *reading*, a 2D pair makes tetgen raise and the dispatcher falls through to `triangle` automatically; when *writing*, pass `file_format="triangle"` (or use a `.poly` path, which defaults to `triangle`). Like tetgen, the format spans multiple files and cannot use buffers.
 
-**Note on `ensight`:** EnSight Gold (`.case` + `.geo` sibling pair, ASCII, C-binary with byte-order auto-detection, and, since v16.17.0, Fortran unformatted binary (`fortran=True`), read through the shared Fortran record reader). Multi-part files concatenate into one point array with the owning part recorded as `cell_data["ensight:part"]`. Since v11.3.0 a `.case` file's `TIME`/`VARIABLE` sections are read (`point_data`/`cell_data`/tensors, one step selected by `time_step`); since v15.5.0 they are written too (scalar/vector/tensor symm/tensor asym plus `field_data` as `constant per case`), single-part and non-transient only. Cannot use buffers. The `.geo` extension is also used by Gmsh *script* files, which meshio++ never claimed.
+**Note on `ensight`:** EnSight Gold (`.case` + `.geo` sibling pair, ASCII, C-binary with byte-order auto-detection, and, since v16.17.0, Fortran unformatted binary (`fortran=True`), read through the shared Fortran record reader); `.encas` names the same case file, and EnSight 6 cases are read. Multi-part files concatenate into one point array with the owning part recorded as `cell_data["ensight:part"]`. Since v11.3.0 a `.case` file's `TIME`/`VARIABLE` sections are read (`point_data`/`cell_data`/tensors, one step selected by `time_step`); since v15.5.0 they are written too (scalar/vector/tensor symm/tensor asym plus `field_data` as `constant per case`), single-part and non-transient only. Cannot use buffers. The `.geo` extension is also used by Gmsh *script* files, which meshio++ never claimed.
 
 **Note on `vti`:** VTK XML ImageData is a **regular lattice**: its geometry is the `Origin`/`Spacing`/`WholeExtent` attributes rather than a point array. Reading expands the extent into explicit `hexahedron` cells; writing therefore *requires* a lattice, and a mesh that is not one — including a **partial** grid (`voxelize`'s `surface`/`inside` fills, or `compute_sdf`'s octree, whose holes ImageData cannot express) — raises `WriteError` by name. It is the only format that round-trips a generated grid's geometry, which is why [`compute_sdf`](./sdf.md) points at it.
 
@@ -762,7 +762,7 @@ Since v16.17.0. `stubs=True` also writes placeholder `/MAT/LAW1` and `/PROP` car
 
 `meshioplusplus.marc.write(filename, mesh)` — no extra options; since v16.17.0, by name (`file_format="marc"`, since a `.dat` alone writes Tecplot). Writes an `EXTENDED` deck with `CONNECTIVITY`, `COORDINATES` and `DEFINE NODE`/`ELEMENT SET`s; see [`marc.md`](./formats/marc.md#writing).
 
-### EnSight Gold (`.case`/`.geo`)
+### EnSight Gold (`.case`/`.encas`/`.geo`)
 
 ```python
 meshioplusplus.ensight.write(filename, mesh, binary=True, fortran=False)

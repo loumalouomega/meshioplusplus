@@ -291,6 +291,55 @@ TEST(Ensight, NfacedMixedNodeCountsSplitIntoGroups) {
     }
 }
 
+namespace {
+void write_ensight_text(const std::string& rPath, const std::string& rText) {
+    std::ofstream(rPath, std::ios::binary) << rText;
+}
+}  // namespace
+
+TEST(Ensight, ReadsEnsight6WithFieldsThatRunTogether) {
+    const std::string path = mt::temp_path("_v6.case");
+    const std::string dir = path.substr(0, path.find_last_of("/\\") + 1);
+    write_ensight_text(path,
+                       "FORMAT\ntype: ensight\nGEOMETRY\nmodel: v6.geo\nVARIABLE\n"
+                       "vector per node: v v6.v\nscalar per element: e v6.e\n");
+    write_ensight_text(dir + "v6.geo",
+                       "d\nd\nnode id given\nelement id off\ncoordinates\n       3\n"
+                       "      30 0.00000e+00 0.00000e+00-1.00000e+00\n"
+                       "      10 1.00000e+00-2.00000e+00-1.00000e+00\n"
+                       "      20 0.00000e+00 1.00000e+00 0.00000e+00\n"
+                       "part 4\np\ntria3\n       1\n      30      10      20\n");
+    write_ensight_text(dir + "v6.v",
+                       "v\n 1.00000e+00-2.00000e+00 3.00000e+00-4.00000e+00-5.00000e+00"
+                       "-6.00000e+00\n 7.00000e+00 8.00000e+00 9.00000e+00\n");
+    write_ensight_text(dir + "v6.e", "e\npart 4\ntria3\n 5.00000e-01\n");
+    const auto mesh = meshioplusplus::read_ensight(path);
+    ASSERT_EQ(mesh.NumPoints(), 3u);
+    EXPECT_DOUBLE_EQ(mesh.Points().As<double>()[4], -2.0);
+    EXPECT_EQ(mesh.Cells(0).Row(0)[0], 0);
+    EXPECT_EQ(mesh.Cells(0).Row(0)[2], 2);
+    EXPECT_DOUBLE_EQ(mesh.PointData("v").As<double>()[5], -6.0);
+    EXPECT_DOUBLE_EQ(mesh.CellData("e", 0).As<double>()[0], 0.5);
+    for (const char* name : {"v6.geo", "v6.v", "v6.e"})
+        std::filesystem::remove(dir + name);
+    std::filesystem::remove(path);
+}
+
+TEST(Ensight, ReadsAStepOfAFileThatHoldsSeveral) {
+    const std::string path = mt::temp_path("_steps.geo");
+    std::string text;
+    for (const char* x : {"1", "2"})
+        text += std::string("BEGIN TIME STEP\nd\nd\nnode id off\nelement id off\npart\n1\np\n") +
+                "coordinates\n1\n" + x + "\n0\n0\npoint\n1\n1\nEND TIME STEP\n";
+    write_ensight_text(path, text);
+    meshioplusplus::ReadOptions options;
+    options.mTimeStep = 1;
+    EXPECT_DOUBLE_EQ(meshioplusplus::read_ensight(path, options).Points().As<double>()[0], 2.0);
+    options.mTimeStep = 2;
+    EXPECT_THROW(meshioplusplus::read_ensight(path, options), meshioplusplus::ReadError);
+    std::filesystem::remove(path);
+}
+
 TEST(Ensight, TransientVariablesReadPerNodeAndPerElement) {
     // roadmap §1 tier B1: static geometry + transient VARIABLE files -- the
     // common case the plan calls out. One file per step (EnSight's own

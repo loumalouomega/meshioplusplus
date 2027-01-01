@@ -151,6 +151,7 @@ EXTENSION_MODULES = {
     ".e57": ("e57",),
     ".egrid": ("egrid",),
     ".ele": ("tetgen", "triangle"),
+    ".encas": ("ensight",),
     ".ex2": ("exodus",),
     ".exii": ("exodus",),
     ".exo": ("exodus",),
