@@ -388,7 +388,6 @@ export default defineConfig({
               { text: "12. Provenance & remote", link: "/roadmap_details/12_provenance_remote" },
               { text: "13. Manim", link: "/roadmap_details/13_manim" },
               { text: "14. Paper", link: "/roadmap_details/14_paper" },
-              { text: "23. Mesh generation", link: "/roadmap_details/23_mesh_generation" },
             ],
           },
           { text: "Long-run spikes: findings", link: "/spikes" },

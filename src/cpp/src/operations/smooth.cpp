@@ -1165,7 +1165,6 @@ std::int64_t smooth_run_passes(const SmoothParams& params, const detail::NodeAdj
         num_skipped += smooth_count_skipped(skipped);
         prev.swap(cur);
     }
-    smooth_warn_skipped(num_skipped);
     return num_skipped;
 }
 
@@ -1263,7 +1262,6 @@ std::int64_t smooth_run_odt(const SmoothParams& params, const std::vector<std::u
         num_skipped += smooth_count_skipped(skipped);
         prev.swap(cur);
     }
-    smooth_warn_skipped(num_skipped);
     return num_skipped;
 }
 
@@ -1334,6 +1332,7 @@ SmoothResult smooth(const Mesh& rMesh, const SmoothOptions& rOptions) {
         num_skipped = smooth_run_passes(params, csr, frozen, rOptions.mGuardInversion, cells,
                                         incidence, prev, n);
     }
+    smooth_warn_skipped(num_skipped);
 
     // --- phase 5: summary, measured against the input ---
     SmoothResult result;

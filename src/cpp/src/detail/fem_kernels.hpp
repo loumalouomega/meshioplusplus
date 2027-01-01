@@ -318,6 +318,36 @@ inline double tet_min_dihedral(const Vec3& rA, const Vec3& rB, const Vec3& rC, c
 }
 
 /**
+ * @brief The dihedral angle of the tetrahedron @p rP at the edge of its corners @p A and
+ * @p B, in radians, and in @p rGradient how it changes with each corner.
+ *
+ * With `e` the edge and `n_c`, `n_d` the cross products of `e` with the ways to the other
+ * two corners, the angle changes by `|e| n / |n|^2` with such a corner, away from the
+ * other. What it changes by with the edge's ends follows from that: moving or turning
+ * the whole changes nothing. A flat tetrahedron is as good as any, one with a corner on
+ * the edge has no such angle.
+ */
+inline double tet_dihedral_gradient(const std::array<Vec3, 4>& rP, std::size_t A, std::size_t B,
+                                    std::array<Vec3, 4>& rGradient) {
+    std::size_t c = 0;
+    while (c == A || c == B)
+        ++c;
+    const std::size_t d = 6 - A - B - c;
+    const Vec3 e = vec3_sub(rP[B], rP[A]), to_c = vec3_sub(rP[c], rP[A]),
+               to_d = vec3_sub(rP[d], rP[A]);
+    const Vec3 n_c = vec3_cross(e, to_c), n_d = vec3_cross(e, to_d), turn = vec3_cross(n_c, n_d);
+    const double square = vec3_dot(e, e), length = std::sqrt(square);
+    const double way = vec3_dot(turn, e) < 0.0 ? -length : length;
+    rGradient[c] = vec3_scale(n_c, -way / vec3_dot(n_c, n_c));
+    rGradient[d] = vec3_scale(n_d, way / vec3_dot(n_d, n_d));
+    rGradient[B] = vec3_scale(vec3_add(vec3_scale(rGradient[c], vec3_dot(to_c, e)),
+                                       vec3_scale(rGradient[d], vec3_dot(to_d, e))),
+                              -1.0 / square);
+    rGradient[A] = vec3_scale(vec3_add(rGradient[B], vec3_add(rGradient[c], rGradient[d])), -1.0);
+    return std::atan2(std::sqrt(vec3_dot(turn, turn)), vec3_dot(n_c, n_d));
+}
+
+/**
  * @brief An angle, in degrees, that `tet_min_dihedral` of many tetrahedra is
  * compared with: which side of it one lies on is mostly told by the squares of
  * its cosines, with no square root nor arc cosine.

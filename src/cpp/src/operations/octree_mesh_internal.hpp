@@ -234,11 +234,15 @@ std::pair<double, double> octree_mesh_volume_and_tolerance(const std::vector<Vec
 void octree_mesh_fix_volumes(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,
                              OctreeMeshResult& rResult, OctreeMeshTets& rTets);
 
-/// The two-sided distance between the triangles @p rFaces over @p rPoints
-/// (an output's boundary) and the skin.
-double octree_mesh_hausdorff_to_skin(const OctreeMeshSetup& rSetup,
-                                     const std::vector<Vec3>& rPoints,
-                                     const std::vector<std::array<std::int64_t, 3>>& rFaces);
+/// The two-sided distance between the triangles @p rFaces over @p rPoints (an output's
+/// boundary) and the skin, in @p rResult, with a warning for what is lost of the skin:
+/// parts thinner than the cells, walls that were joined (`lost_detail.hpp`). @p pBetween
+/// has the interfaces that stand for nested shells and are not in @p rFaces; null when
+/// that is not known, and then there is no warning.
+void octree_mesh_measure_skin(const OctreeMeshSetup& rSetup, const std::vector<Vec3>& rPoints,
+                              const std::vector<std::array<std::int64_t, 3>>& rFaces,
+                              const std::vector<std::array<std::int64_t, 3>>* pBetween,
+                              OctreeMeshResult& rResult);
 
 /// The hexahedral output.
 void octree_mesh_hexahedra(OctreeMeshSetup& rSetup, const OctreeMeshOptions& rOptions,

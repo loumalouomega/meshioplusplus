@@ -61,21 +61,41 @@ namespace meshioplusplus::detail {
  * (`tet_flat_cells`). The surface's points and triangles stay as they are, and
  * so does everything when there is no such tetrahedron. Points that no cell is
  * left on are dropped, but for the first @p NumKept. @p Effort scales the work
- * that the search over several cavities may take; with 0 there is none.
+ * that the search over several cavities may take; with 0 there is none. Nothing
+ * changes when that would end in more than @p MaxCells tetrahedra (0: any number).
+ * @p pJudged, when given, gets the tetrahedra judged in that search. Its end depends on
+ * them, so they are the same for every number of threads.
  *
  * @return whether anything changed.
  */
-bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort = 1.0);
+bool tet_unflatten(TetPlc::Result& rCells, std::size_t NumKept, double Effort = 1.0,
+                   std::size_t MaxCells = 0, std::int64_t* pJudged = nullptr);
+
+/**
+ * @brief Raises the angles of the tetrahedra with a dihedral angle under 5 degrees, by the
+ * same move, each cavity judged by how small the angles in it are, not by whether they are
+ * flat. The least angle does not fall, and there are no more flat tetrahedra than before.
+ * The surface's points and triangles stay as they are, and so does everything when there
+ * is no such tetrahedron. Points and @p MaxCells as in `tet_unflatten`.
+ *
+ * @return whether anything changed.
+ */
+bool tet_raise_angles(TetPlc::Result& rCells, std::size_t NumKept, std::size_t MaxCells = 0);
+
+/// Drops the points that no tetrahedron is left on, but for the first @p NumKept.
+void tet_drop_unused(TetPlc::Result& rCells, std::size_t NumKept);
 
 /**
  * @brief Puts points on the surface's edges at the flat tetrahedra that are left,
  * the forced ones as well, each where it takes a flat one away and nowhere else.
  * The triangles on such an edge are split, with their `mParent`; an interface gets
- * the same point from both sides. Nothing changes unless fewer are left in all.
+ * the same point from both sides. Nothing changes unless fewer are left in all, in
+ * no more than @p MaxCells tetrahedra (0: any number).
  *
  * @return the points added.
  */
-std::int64_t tet_split_surface(TetPlc::Result& rCells, std::size_t NumKept);
+std::int64_t tet_split_surface(TetPlc::Result& rCells, std::size_t NumKept,
+                               std::size_t MaxCells = 0);
 
 /**
  * @brief The same when tetrahedra are turned over: `TetPlc`'s, once points on the

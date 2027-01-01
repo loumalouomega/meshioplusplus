@@ -36,8 +36,24 @@
 namespace meshioplusplus {
 namespace detail {
 
+/// How many `ParallelOneWorker` there are on this thread.
+inline thread_local int tParallelOneWorker = 0;
+
+/// While one lives, `parallel_workers()` is 1 on its thread. For an iteration of a
+/// `parallel_for` that is long and has loops of its own: most backends run those on the one
+/// thread, and what is made ready there for several would be made for nothing.
+class ParallelOneWorker {
+public:
+    ParallelOneWorker() { ++tParallelOneWorker; }
+    ~ParallelOneWorker() { --tParallelOneWorker; }
+    ParallelOneWorker(const ParallelOneWorker&) = delete;
+    ParallelOneWorker& operator=(const ParallelOneWorker&) = delete;
+};
+
 /// The workers `parallel_for` runs on: 1 on SEQ.
 inline std::size_t parallel_workers() {
+    if (tParallelOneWorker > 0)
+        return 1;
 #if defined(MESHIOPLUSPLUS_PARALLEL_OPENMP)
     return static_cast<std::size_t>(std::max(1, omp_get_max_threads()));
 #elif defined(MESHIOPLUSPLUS_PARALLEL_TBB)

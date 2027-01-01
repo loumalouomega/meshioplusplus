@@ -242,7 +242,9 @@ def test_a_known_model_not_run_is_not_reported_fixed(tmp_path, monkeypatch):
 def test_the_committed_known_failures_are_sample_ids(name):
     path = corpus.KNOWN.with_name(f"{name}.json")
     known = json.loads(path.read_text())
-    assert known["Version"] == 1 and known["models"]
+    assert known["Version"] == 1
+    # The native backend neither crashes nor hangs on any (roadmap 23.15.1).
+    assert bool(known["models"]) == (name == "known_failures")
     assert all(v in ("crashed", "timeout") for v in known["models"].values())
     assert corpus.load_known(path) == {int(k) for k in known["models"]}
     assert corpus.load_known("") == set()
