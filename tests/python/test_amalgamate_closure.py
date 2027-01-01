@@ -41,3 +41,12 @@ def test_close_private_deps_diamond_and_cycle():
     assert ordered == mod.close_private_deps(
         [src], lambda p: deps.get(p, []), {h_emitted}
     )
+
+
+def test_the_single_header_has_no_viewer():
+    # The Polyscope provider belongs to the CLI and its plugin, and no macro guards it.
+    header = ROOT / "src/single_include/meshioplusplus/meshioplusplus.hpp"
+    with open(header, encoding="utf-8") as f:
+        includes = [line for line in f if line.startswith("#include")]
+    assert includes
+    assert not [line for line in includes if "polyscope" in line]
