@@ -353,7 +353,7 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 - **State today.** The `kahip` extra and the `kahip` job of `.github/workflows/ci.yml` hold the wheel below 3.27. Each release's `cp312` `manylinux` x86-64 wheel was imported and partitioned a small graph on an emulated Haswell (`qemu-x86_64 -cpu Haswell`, December 2026): 3.25, 3.26 and 3.28 work; 3.27 and 3.29 to 3.33 die with an illegal instruction. Their disassembly holds AVX-512 instructions, in 3.31 and 3.33 on `xmm`/`ymm` registers with mask registers only, so a count of `zmm` alone misses them.
 - **Steps.**
   - **3.22.3 Report it upstream.** File the evidence at `KaHIP/KaHIP`.
-  - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together.
+  - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together. Drop the `kahip` ignore rule of `.github/dependabot.yml`, which stops Dependabot from proposing the bump until then.
 - **Done when.** A release newer than 3.28 imports and partitions on a CPU without AVX-512, and both bounds allow it. ([Details →](./roadmap_details/03_quality_of_implementation.md#kahip-327))
 
 ### 3.24 Structural decomposition of high-cognitive-complexity translation units **M** {#cognitive-complexity}
