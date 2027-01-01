@@ -3290,7 +3290,7 @@ jobs:
 
       - name: MCP and HTTP front-end tests
         if: steps.lfs.outputs.available != 'false'
-        run: python -m pytest tests/python/test_mcp.py tests/python/test_mcp_http.py -v
+        run: python -m pytest tests/python/test_mcp.py tests/python/test_mcp_http.py tests/python/test_mcp_hosted.py -v
 
       # What an agent's client runs: uv with nothing installed, by the console
       # script and by the verb the registry entry (server.json) uses, then the
@@ -3323,6 +3323,15 @@ jobs:
           if docker logs "$id" 2>&1 | grep -F "$token"; then
             echo "::error::the server printed a token it was given"; exit 1
           fi
+          # Hosted, each workspace's process confines itself, which the runtime's
+          # seccomp profile has to allow.
+          docker run -d --name hosted -p 127.0.0.1:8766:8765 mcp-image \
+            --http --hosted --no-token --host 0.0.0.0 --public-url http://127.0.0.1:8766
+          for _ in $(seq 30); do
+            curl -fs http://127.0.0.1:8766/health && break
+            sleep 2
+          done
+          python tests/mcp_hosted_probe.py http://127.0.0.1:8766
 
   # --------------------------------------------------------------------------
   # The Blender bridge with `bpy` installed. The default `test` matrix already

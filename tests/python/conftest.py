@@ -109,3 +109,13 @@ def _no_leftover_provenance_notes():
 
     _provenance.begin_write()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _strict_core_is_read_again():
+    """``MESHIOPLUSPLUS_STRICT_CORE`` is read once and kept: a test that sets it for
+    itself must not decide for those that run after it in the same process."""
+    yield
+    fallback = sys.modules.get("meshioplusplus._fallback")
+    if fallback is not None:
+        fallback.set_strict_core(None)

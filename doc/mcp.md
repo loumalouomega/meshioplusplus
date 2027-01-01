@@ -116,6 +116,32 @@ VS Code (`.vscode/mcp.json`):
 
 **Claude Desktop without editing JSON** (from v24.0.0): each release carries `meshioplusplus-mcp-<version>.mcpb`, a [desktop extension](https://github.com/modelcontextprotocol/mcpb). Opening it installs the server and asks for the folder the tools may use, which becomes `--root`. It holds no meshio++ of its own: `uv`, which Claude Desktop provides, installs the released wheel at the first start, so that start needs a network. Its sources are in [`packages/mcp/bundle/`](https://github.com/loumalouomega/meshioplusplus/tree/master/packages/mcp/bundle).
 
+### Serving strangers (`--hosted`)
+
+From v24.0.0 the HTTP server can serve people who have no files on its machine ([design](mcp_hosting_plan.md)); it needs Linux with Landlock (kernel 6.2 or later), and refuses to start without it.
+
+```bash
+meshioplusplus-mcp --http --hosted --host 0.0.0.0 --public-url https://mesh.example.org \
+  --fetch-host raw.githubusercontent.com --limit minutes=30 --limit workers=8
+```
+
+A caller opens a **workspace**, a directory of their own that is deleted at a set time, and passes its secret id to every tool. Six tools are about the workspace; the others are those below without training, datasets and `screenshot`, each with `workspace` as its first argument and paths relative to it.
+
+| Tool | Does |
+| --- | --- |
+| `workspace_open` | returns the `workspace` id, when it is deleted and its limits |
+| `workspace_files` | lists the files; `remove` deletes some first |
+| `workspace_close` | deletes the workspace now |
+| `upload` | takes a file as base64 (up to 1 MiB) or returns an `upload_url` for `curl -T` |
+| `fetch_url` | fetches an `https://` address, from the hosts given with `--fetch-host` only; not offered without one |
+| `download` | returns a `download_url`; a directory comes as a zip archive |
+
+The tools of a workspace run in a process of their own, which the kernel keeps to that workspace: a file that names another one cannot read past it. `--limit NAME=VALUE` changes one of `minutes` (60, a workspace's life), `disk_mb` (512), `files` (5000), `upload_mb` (200, one file), `seconds` (60, one call), `memory_mb` (4096, one call), `threads` (2), `workers` (4 calls at a time), `workspaces` (200), `client_workspaces` (10), `client_requests` (4 at a time) and `client_per_minute` (120), where a client is an address. `--public-url` is the address in the links. `--no-token` serves anyone.
+
+The server speaks plain HTTP, so a proxy in front provides TLS; set `FORWARDED_ALLOW_IPS` to the proxy's address, or all callers count as one. `GET /health` answers without a token. If you run one for others, tell them that files are deleted with the workspace, and whom to write to.
+
+The container below serves it with the same arguments and nothing mounted.
+
 ### In a container
 
 From v24.0.0 each release publishes `ghcr.io/loumalouomega/meshioplusplus-mcp:<version>` for x86-64 and arm64, from the [`Dockerfile`](https://github.com/loumalouomega/meshioplusplus/blob/master/Dockerfile) at the root of the repository. The server runs as an unprivileged user whose `--root` is `/data`, so mount there the folder the tools may use:

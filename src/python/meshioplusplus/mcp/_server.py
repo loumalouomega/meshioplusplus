@@ -95,8 +95,13 @@ def _tool_annotations(fn):
     return ToolAnnotations(readOnlyHint=not writes, destructiveHint=writes)
 
 
-def create_server(root: Optional[str] = None, host: Optional[str] = None) -> FastMCP:
+def create_server(
+    root: Optional[str] = None, host: Optional[str] = None, hosted=None
+) -> FastMCP:
     """Build the MCP server with every tool and resource registered.
+
+    ``hosted`` (a :class:`._hosted.HostedTools`) makes it the server of
+    ``--hosted``: the tools it allows, each in a workspace, and its own.
 
     ``host`` matters only for the HTTP front-end: the SDK enables its
     DNS-rebinding protection (Host/Origin allow-lists) when the host is a
@@ -108,12 +113,22 @@ def create_server(root: Optional[str] = None, host: Optional[str] = None) -> Fas
     if root is not None:
         _tools.set_root(root)
     kwargs = {"host": host} if host is not None and _HOST_IN_CTOR else {}
-    server = FastMCP("meshioplusplus", instructions=_INSTRUCTIONS, **kwargs)
+    instructions = _INSTRUCTIONS
+    if hosted is not None:
+        instructions = hosted.instructions
+        if _HOST_IN_CTOR:
+            kwargs.update(stateless_http=True, json_response=True)
+    server = FastMCP("meshioplusplus", instructions=instructions, **kwargs)
     server._meshioplusplus_host = host
+    server._meshioplusplus_hosted = hosted is not None
     orig_tool = server.tool
 
     def _annotated_tool(*targs, **tkwargs):
         def _wrap(fn):
+            if hosted is not None and fn.__name__ in _tools.TOOL_REGISTRY:
+                fn = hosted.wrap(fn)
+                if fn is None:
+                    return None
             kw = dict(tkwargs)
             if "annotations" not in kw:
                 ann = _tool_annotations(fn)
@@ -132,6 +147,8 @@ def create_server(root: Optional[str] = None, host: Optional[str] = None) -> Fas
     _register_training(server)
     _register_gated(server)
     _register_resources(server)
+    if hosted is not None:
+        hosted.register(server)
     return server
 
 
@@ -140,6 +157,9 @@ def http_app(server: FastMCP):
     ``sse`` on an SDK older than streamable HTTP)."""
     host = None if _HOST_IN_CTOR else getattr(server, "_meshioplusplus_host", None)
     kwargs = {"host": host} if host is not None else {}
+    if getattr(server, "_meshioplusplus_hosted", False) and not _HOST_IN_CTOR:
+        # Any process can answer any request: the workspace is an argument.
+        kwargs.update(stateless_http=True, json_response=True)
     if hasattr(server, "streamable_http_app"):
         return server.streamable_http_app(**kwargs), "streamable-http"
     return server.sse_app(**kwargs), "sse"  # pragma: no cover
@@ -6996,9 +7016,16 @@ def run(args) -> int:
         _tools.set_runs_dir(args.runs_dir)
     if args.webhook:
         _tools.set_webhook(args.webhook)
+    if args.hosted and not args.http:
+        print("meshio++: mcp server: --hosted needs --http", file=sys.stderr)
+        return 2
     if not args.http:
         create_server(root=args.root).run()
         return 0
+    return _run_http(args)
+
+
+def _run_http(args) -> int:
     from . import _require_http
 
     try:
@@ -7014,6 +7041,10 @@ def run(args) -> int:
         port = int(
             env.get("MESHIOPLUSPLUS_MCP_PORT") or env.get("PORT") or _http.DEFAULT_PORT
         )
+    given = args.token or env.get("MESHIOPLUSPLUS_MCP_TOKEN")
+    token = None if args.no_token else (given or _http.new_token())
+    if args.hosted:
+        return _run_hosted(args, _http, host, port, token, show_token=not given)
     if args.no_token and not _http.is_loopback(host):
         print(
             f"meshio++: mcp server: --no-token is refused on {host}: anyone reaching "
@@ -7021,8 +7052,6 @@ def run(args) -> int:
             file=sys.stderr,
         )
         return 2
-    given = args.token or env.get("MESHIOPLUSPLUS_MCP_TOKEN")
-    token = None if args.no_token else (given or _http.new_token())
     app = _http.build_app(
         create_server(root=args.root, host=host),
         token=token,
@@ -7032,4 +7061,33 @@ def run(args) -> int:
         watch_jobs=bool(args.webhook),
     )
     _http.serve(app, host=host, port=port, show_token=not given)
+    return 0
+
+
+def _run_hosted(args, _http, host, port, token, show_token) -> int:
+    from ._hosted import Host, Limits
+
+    # The container sets a root in its environment, which says nothing here.
+    root = args.root and args.root != os.environ.get("MESHIOPLUSPLUS_MCP_ROOT")
+    if root or args.runs_dir or args.webhook:
+        print(
+            "meshio++: mcp server: --hosted keeps its own directories and trains "
+            "nothing: leave out --root, --runs-dir and --webhook",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        hosted = Host(
+            Limits.parse(args.limit),
+            fetch_hosts=args.fetch_host,
+            public_url=args.public_url or f"http://{host}:{port}",
+        )
+    except (RuntimeError, ValueError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    try:
+        app = _http.build_hosted_app(hosted, token=token)
+        _http.serve(app, host=host, port=port, show_token=show_token)
+    finally:
+        hosted.close()
     return 0

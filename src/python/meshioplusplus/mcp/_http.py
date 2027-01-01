@@ -30,18 +30,25 @@ call a local server; Chrome's Private Network Access preflight is answered.
 
 from __future__ import annotations
 
+import contextvars
 import inspect
+import ipaddress
 import json
 import os
 import re
 import secrets
+import stat
+import tempfile
+import time
+import urllib.parse
 from typing import Iterable, Optional, Sequence
 
 from starlette.applications import Starlette
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import FileResponse, JSONResponse, StreamingResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from ..__about__ import __version__
@@ -268,6 +275,165 @@ def build_app(
     return app
 
 
+class _HostedLimitMiddleware:
+    """One client's share of a hosted server: requests per minute, requests at a
+    time and the size of a call. A client is an address (an IPv6 one's /64); behind
+    a proxy uvicorn takes it from ``X-Forwarded-For`` when ``FORWARDED_ALLOW_IPS``
+    names the proxy."""
+
+    def __init__(self, app: ASGIApp, limits, max_body: int) -> None:
+        self.app = app
+        self.limits = limits
+        self.max_body = max_body
+        self._clients: dict = {}  # address -> [minute, requests in it, running]
+
+    def _refusal(self, scope: Scope, state) -> Optional[JSONResponse]:
+        if state[1] > self.limits.client_per_minute:
+            return _error(429, "too many requests; wait a minute", "HostedError")
+        if state[2] >= self.limits.client_requests:
+            return _error(429, "too many requests at a time", "HostedError")
+        if scope["path"].startswith("/mcp") and scope["method"] == "POST":
+            length = dict(scope["headers"]).get(b"content-length", b"")
+            if not length.isdigit():
+                return _error(411, "a Content-Length is needed", "HostedError")
+            if int(length) > self.max_body:
+                return _error(413, "the request is too large", "HostedError")
+        return None
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["path"] == "/health":
+            await self.app(scope, receive, send)
+            return
+        client = client_key((scope.get("client") or ("",))[0])
+        minute = int(time.monotonic() // 60)
+        if client not in self._clients and len(self._clients) > 10000:
+            self._clients = {
+                k: v for k, v in self._clients.items() if v[0] == minute or v[2]
+            }
+        state = self._clients.setdefault(client, [minute, 0, 0])
+        if state[0] != minute:
+            state[:2] = [minute, 0]
+        state[1] += 1
+        refusal = self._refusal(scope, state)
+        if refusal is not None:
+            await refusal(scope, receive, send)
+            return
+        state[2] += 1
+        token = _CLIENT.set(client)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _CLIENT.reset(token)
+            state[2] -= 1
+
+
+#: The client of the request being answered, for the tools.
+_CLIENT: contextvars.ContextVar = contextvars.ContextVar("mcp_client", default="")
+
+
+def client_key(address: str) -> str:
+    """What is counted as one client: an IPv6 network is one subscriber's."""
+    try:
+        found = ipaddress.ip_address(address.partition("%")[0])
+    except ValueError:
+        return address
+    if found.version == 6:
+        return str(ipaddress.ip_network((found, 64), strict=False))
+    return str(found)
+
+
+def build_hosted_app(host, *, token: Optional[str]) -> Starlette:
+    """The ASGI app of ``--hosted``: MCP at ``/mcp``, the files behind the links
+    of ``upload`` and ``download``, and a health check. Nothing else: the JSON API
+    of :func:`build_app` is the dashboard's and has no workspaces."""
+    from . import _hosted
+    from ._server import Image, create_server, http_app
+
+    tools = _hosted.HostedTools(
+        host,
+        run_in_threadpool,
+        lambda data: Image(data=data, format="png"),
+        _CLIENT.get,
+    )
+    # Not the loopback name, for which the SDK admits no other Host header.
+    app, transport = http_app(create_server(host="0.0.0.0", hosted=tools))
+    app.state.meshioplusplus = {"token": token, "transport": transport, "hosted": True}
+
+    async def health(request: Request) -> JSONResponse:
+        return JSONResponse(
+            {
+                "version": __version__,
+                "mcp": "/mcp",
+                "transport": transport,
+                "hosted": True,
+                "auth": "token" if token else "none",
+            }
+        )
+
+    async def files(request: Request):
+        put = request.method == "PUT"
+        found = host.linked(request.path_params["token"], put)
+        if found is None:
+            return _error(404, "the link is unknown or its time has passed", "KeyError")
+        space, path = found
+        try:
+            if put:
+                return JSONResponse(await _receive(request, space, path))
+            return await run_in_threadpool(_send_file, space, path)
+        except _hosted.HostedError as e:
+            return _error(400, f"meshio++: mcp: {e}", "HostedError")
+
+    async def _receive(request: Request, space, path):
+        most = min(space.room(), host.limits.upload_mb << 20)
+        with tempfile.TemporaryFile(dir=host.base) as file:
+            size = 0
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > most:
+                    raise _hosted.HostedError(f"'{path}' is over the {most} bytes left")
+                await run_in_threadpool(file.write, chunk)
+            file.seek(0)
+            return await run_in_threadpool(
+                space.store, path, iter(lambda: file.read(1 << 20), b"")
+            )
+
+    def _send_file(space, path):
+        fd = _hosted._open_inside(space.root, path)
+        name = os.path.basename(path)
+        file = os.fdopen(fd, "rb") if not _is_directory(fd) else None
+        if file is None:
+            os.close(fd)
+            name += ".zip"
+            file = tempfile.TemporaryFile(dir=host.base)
+            _hosted.zip_directory(space.root, path, file)
+            file.seek(0)
+        size = os.fstat(file.fileno()).st_size
+        quoted = urllib.parse.quote(name)
+        return StreamingResponse(
+            iter(lambda: file.read(1 << 20), b""),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Length": str(size),
+                "Content-Disposition": f"attachment; filename*=UTF-8''{quoted}",
+                "X-Content-Type-Options": "nosniff",
+                "Cache-Control": "private, no-store",
+            },
+            background=BackgroundTask(file.close),
+        )
+
+    app.add_route("/health", health, methods=["GET"])
+    app.add_route("/files/{token}/{name:path}", files, methods=["GET", "PUT"])
+    app.add_middleware(_TokenMiddleware, token=token)
+    app.add_middleware(
+        _HostedLimitMiddleware, limits=host.limits, max_body=_hosted._MAX_BODY
+    )
+    return app
+
+
+def _is_directory(fd: int) -> bool:
+    return stat.S_ISDIR(os.fstat(fd).st_mode)
+
+
 def serve(
     app: Starlette,
     *,
@@ -284,10 +450,14 @@ def serve(
     # The address uvicorn serves, plain HTTP: the default host is loopback,
     # and a non-loopback one gets the warning below.
     url = f"http://{host}:{port}"
-    print(f"meshio++ companion process at {url}")
     auth = " (no token)"
     if info["token"]:
         auth = f" with token {info['token']}" if show_token else " with your token"
+    if info.get("hosted"):
+        print(f"meshio++ hosted MCP server: {url}/mcp{auth}", flush=True)
+        uvicorn.run(app, host=host, port=port, log_level="warning")
+        return
+    print(f"meshio++ companion process at {url}")
     print(f"  dataset manager: connect to {url}{auth}")
     print(f"  MCP over HTTP ({info['transport']}): {url}/mcp")
     if not is_loopback(host):

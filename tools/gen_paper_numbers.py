@@ -360,13 +360,13 @@ NAMES = {
 
 def timing_table(rows, libraries, groups):
     """Medians in ms; the fastest of a row's group in bold."""
-    whats = list(groups)
+    columns = list(groups)
     medians = {(r["row"], r["what"], r["library"]): r["median_s"] for r in rows}
     names = list(dict.fromkeys(r["row"] for r in rows))
     body = []
     for name in names:
         cells = [NAMES[name]]
-        for what in whats:
+        for what in columns:
             some = {
                 lib: medians[name, what, lib]
                 for lib in libraries
@@ -378,15 +378,15 @@ def timing_table(rows, libraries, groups):
                 cells.append(f"\\textbf{{{text}}}" if some.get(lib) == best else text)
         body.append(" & ".join(cells) + " \\\\")
     width = len(libraries)
-    head = [" & ".join([""] + [tex(x) for x in libraries] * len(whats)) + " \\\\"]
-    if len(whats) > 1:
-        spans = [f"\\multicolumn{{{width}}}{{c}}{{{groups[w]}}}" for w in whats]
+    head = [" & ".join([""] + [tex(x) for x in libraries] * len(columns)) + " \\\\"]
+    if len(columns) > 1:
+        spans = [f"\\multicolumn{{{width}}}{{c}}{{{groups[w]}}}" for w in columns]
         rules = [
             f"\\cmidrule(lr){{{2 + k * width}-{1 + (k + 1) * width}}}"
-            for k in range(len(whats))
+            for k in range(len(columns))
         ]
         head = [" & ".join(["", *spans]) + " \\\\", "".join(rules), *head]
-    return table("l" + "r" * (width * len(whats)), head, body)
+    return table("l" + "r" * (width * len(columns)), head, body)
 
 
 def scaling_table(rows):

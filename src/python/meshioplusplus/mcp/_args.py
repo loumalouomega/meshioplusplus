@@ -64,3 +64,34 @@ def add_args(parser):
         "fails or is stopped (server-side by design: a client-supplied URL "
         "would be server-side request forgery)",
     )
+    hosted = parser.add_argument_group(
+        "Hosted",
+        "serve people who have no files on this machine: each opens a workspace "
+        "of its own, confined and limited (Linux; doc/mcp_hosting_plan.md)",
+    )
+    hosted.add_argument(
+        "--hosted", action="store_true", help="with --http: serve workspaces"
+    )
+    hosted.add_argument(
+        "--public-url",
+        default=None,
+        metavar="URL",
+        help="the address the server is reached at, for the links it hands out",
+    )
+    hosted.add_argument(
+        "--fetch-host",
+        action="append",
+        default=[],
+        metavar="HOST",
+        help="a host the fetch_url tool may fetch from (default: none, and no "
+        "such tool); repeatable",
+    )
+    hosted.add_argument(
+        "--limit",
+        action="append",
+        default=[],
+        metavar="NAME=VALUE",
+        help="change a limit: minutes, disk_mb, files, upload_mb, seconds, "
+        "memory_mb, threads, workers, workspaces, client_workspaces, "
+        "client_requests or client_per_minute; repeatable",
+    )
