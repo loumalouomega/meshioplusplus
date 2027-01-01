@@ -4488,4 +4488,16 @@ Write the result as `.vti` to keep the grid header — no other format carries i
 
 ## Provider plugins
 
-The release binaries build with OpenCASCADE linked in; a build without it, or without Netgen or MMG, can load them as shared libraries at run time (not on Windows). Set `MESHIOPLUSPLUS_PLUGIN_PATH` to `:`-separated plugin libraries and directories (searched for `meshioplusplus_plugin_*`), for example `MESHIOPLUSPLUS_PLUGIN_PATH=/opt/meshio/plugins meshioplusplus to-cad skin.stl part.step`; it is read once, when the first backend is asked for. `meshioplusplus --version` ends with a `providers:` line saying which of OpenCASCADE, Netgen and MMG this run has, built in or loaded. A plugin must come from the same release, uses the CLI's C++ runtime and never replaces a backend the binary already has. See [the C++ API](cpp_api.md#providers-and-plugins).
+The release binaries have OpenCASCADE linked in. Netgen and MMG, and any other provider, come as shared libraries that are loaded at run time, on Linux, macOS and Windows: `meshioplusplus-cli-plugins-<version>-<platform>` of the same [release](./download.md#netgen-and-mmg) holds both with the libraries they need.
+
+```bash
+tar xzf meshioplusplus-cli-plugins-24.0.0-linux-x86_64.tar.gz -C /opt
+export MESHIOPLUSPLUS_PLUGIN_PATH=/opt/meshioplusplus-cli-plugins-24.0.0-linux-x86_64
+meshioplusplus --version                               # providers: OpenCASCADE yes, Netgen yes, MMG yes
+meshioplusplus tetrahedralize skin.stl solid.vtu --backend netgen
+meshioplusplus adapt solid.vtu fine.vtu --hsiz 0.1
+```
+
+`MESHIOPLUSPLUS_PLUGIN_PATH` names plugin libraries and directories, separated by `:` (`;` on Windows); a directory is searched for `meshioplusplus_plugin_*`. It is read once, when the first backend is asked for. A plugin that cannot be loaded is skipped with a warning, and none ever replaces a backend the binary already has. `meshioplusplus --version` ends with what this run has, built in or loaded.
+
+A plugin of the [C contract](./c_plugins.md), as these are, works with any later release and any build of the CLI, the C API library and Python; [writing one](./c_plugins.md) takes one C header. One of the older [C++ contract](./cpp_api.md#providers-and-plugins) must come from the same release and compiler, and does not load into the release executables for Linux and Windows.

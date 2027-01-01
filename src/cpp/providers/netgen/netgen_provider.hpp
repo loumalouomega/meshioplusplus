@@ -28,6 +28,8 @@ namespace meshioplusplus::providers {
 TetMesherProvider make_netgen_provider();
 
 /// Registers it as the tetrahedral mesher (the add-on's module init calls this).
-void register_netgen();
+inline void register_netgen() {
+    register_tet_mesher(make_netgen_provider());
+}
 
 }  // namespace meshioplusplus::providers

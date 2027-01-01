@@ -28,6 +28,8 @@ namespace meshioplusplus::providers {
 RemesherProvider make_mmg_provider();
 
 /// Registers it as the remesher (the add-on's module init calls this).
-void register_mmg();
+inline void register_mmg() {
+    register_remesher(make_mmg_provider());
+}
 
 }  // namespace meshioplusplus::providers

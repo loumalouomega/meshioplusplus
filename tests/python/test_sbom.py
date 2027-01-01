@@ -91,6 +91,9 @@ def test_sbom_structure_and_artifact_filtering(tmp_path):
     assert "Open CASCADE Technology" in cli_names
     assert "HDF5" not in cli_names
 
+    plugins = sbom.build_sbom(artifact="cli-plugins", repo=REPO)
+    assert {c["name"] for c in plugins["components"]} == {"MMG", "Netgen"}
+
     # CMakeCache filtering drops disabled components.
     cache = tmp_path / "CMakeCache.txt"
     cache.write_text(
@@ -108,7 +111,9 @@ def test_sbom_structure_and_artifact_filtering(tmp_path):
     assert parsed["bomFormat"] == "CycloneDX"
 
 
-@pytest.mark.parametrize("artifact", ["wheel", "cli", "wasm-full", "all"])
+@pytest.mark.parametrize(
+    "artifact", ["wheel", "cli", "cli-plugins", "wasm-full", "all"]
+)
 def test_sbom_follows_the_cyclonedx_schema(tmp_path, artifact):
     pytest.importorskip("cyclonedx")
     pytest.importorskip("jsonschema")

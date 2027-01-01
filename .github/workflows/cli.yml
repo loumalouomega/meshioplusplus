@@ -108,7 +108,7 @@ jobs:
         uses: ./.github/actions/init-submodules
 
       - name: Install toolchain
-        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git
+        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git zlib-devel
 
       - name: Cache OpenCASCADE
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -145,6 +145,26 @@ jobs:
           build/meshioplusplus to-cad cube.obj cube.step --json | tee to-cad.json
           grep -qE '"backend": *"occt"' to-cad.json
 
+      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
+      # plain C99 that shares no runtime with it (4.19.2).
+      - name: Load a C99 plugin
+        run: |
+          source /opt/rh/gcc-toolset-13/enable
+          sh tests/cli_c_plugin_smoke.sh build/meshioplusplus
+
+      - name: Cache Netgen and MMG
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/netgen-prefix
+            build/mmg-prefix
+          key: cli-plugin-libs-linux-x86_64-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
+
+      - name: Build the Netgen and MMG plugins
+        run: |
+          source /opt/rh/gcc-toolset-13/enable
+          sh tools/build_cli_plugins.sh build dist-plugins
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -153,6 +173,9 @@ jobs:
           mkdir -p "dist/$name"
           cp build/meshioplusplus LICENSE LICENSE-BINARIES.md THIRD_PARTY_NOTICES.md build/occt/share/licenses/opencascade/* "dist/$name/"
           tar czf "$name.tar.gz" -C dist "$name"
+          plugins="meshioplusplus-cli-plugins-${version}-linux-x86_64"
+          mv dist-plugins "dist/$plugins"
+          tar czf "$plugins.tar.gz" -C dist "$plugins"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -183,7 +206,7 @@ jobs:
         uses: ./.github/actions/init-submodules
 
       - name: Install toolchain
-        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git
+        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git zlib-devel
 
       - name: Cache OpenCASCADE
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -220,6 +243,26 @@ jobs:
           build/meshioplusplus to-cad cube.obj cube.step --json | tee to-cad.json
           grep -qE '"backend": *"occt"' to-cad.json
 
+      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
+      # plain C99 that shares no runtime with it (4.19.2).
+      - name: Load a C99 plugin
+        run: |
+          source /opt/rh/gcc-toolset-13/enable
+          sh tests/cli_c_plugin_smoke.sh build/meshioplusplus
+
+      - name: Cache Netgen and MMG
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/netgen-prefix
+            build/mmg-prefix
+          key: cli-plugin-libs-linux-arm64-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
+
+      - name: Build the Netgen and MMG plugins
+        run: |
+          source /opt/rh/gcc-toolset-13/enable
+          sh tools/build_cli_plugins.sh build dist-plugins
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -228,6 +271,9 @@ jobs:
           mkdir -p "dist/$name"
           cp build/meshioplusplus LICENSE LICENSE-BINARIES.md THIRD_PARTY_NOTICES.md build/occt/share/licenses/opencascade/* "dist/$name/"
           tar czf "$name.tar.gz" -C dist "$name"
+          plugins="meshioplusplus-cli-plugins-${version}-linux-aarch64"
+          mv dist-plugins "dist/$plugins"
+          tar czf "$plugins.tar.gz" -C dist "$plugins"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -286,6 +332,24 @@ jobs:
           build/meshioplusplus to-cad cube.obj cube.step --json | tee to-cad.json
           grep -qE '"backend": *"occt"' to-cad.json
 
+      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
+      # plain C99 that shares no runtime with it (4.19.2).
+      - name: Load a C99 plugin
+        run: |
+          sh tests/cli_c_plugin_smoke.sh build/meshioplusplus
+
+      - name: Cache Netgen and MMG
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/netgen-prefix
+            build/mmg-prefix
+          key: cli-plugin-libs-macos-universal-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
+
+      - name: Build the Netgen and MMG plugins
+        run: |
+          sh tools/build_cli_plugins.sh build dist-plugins
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -294,6 +358,9 @@ jobs:
           mkdir -p "dist/$name"
           cp build/meshioplusplus LICENSE LICENSE-BINARIES.md THIRD_PARTY_NOTICES.md build/occt/share/licenses/opencascade/* "dist/$name/"
           tar czf "$name.tar.gz" -C dist "$name"
+          plugins="meshioplusplus-cli-plugins-${version}-macos-universal"
+          mv dist-plugins "dist/$plugins"
+          tar czf "$plugins.tar.gz" -C dist "$plugins"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -360,6 +427,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "replay failed" }
           if ($screen -notmatch "quit") { throw "replay drew no status line" }
 
+      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
+      # plain C99 that shares no runtime with it (4.19.2).
+      - name: Load a C99 plugin
+        shell: bash
+        run: |
+          sh tests/cli_c_plugin_smoke.sh build/Release/meshioplusplus.exe
+
+      - name: Cache Netgen and MMG
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/netgen-prefix
+            build/mmg-prefix
+          key: cli-plugin-libs-windows-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
+
+      - name: Build the Netgen and MMG plugins
+        shell: bash
+        run: |
+          sh tools/build_cli_plugins.sh build dist-plugins
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -371,6 +458,9 @@ jobs:
           Copy-Item LICENSE, LICENSE-BINARIES.md, THIRD_PARTY_NOTICES.md "dist/$name/"
           Copy-Item build/occt/share/licenses/opencascade/* "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "$name.zip"
+          $plugins = "meshioplusplus-cli-plugins-$version-windows-x86_64"
+          Move-Item dist-plugins "dist/$plugins"
+          Compress-Archive -Path "dist/$plugins" -DestinationPath "$plugins.zip"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
@@ -829,20 +919,25 @@ jobs:
           ls -lh dist-cli/
           if [[ "${{ inputs.platform }}" == "macos-only" ]]; then
             required=(
-              'meshioplusplus-cli-*-macos-universal.tar.gz'
+              'meshioplusplus-cli-[0-9]*-macos-universal.tar.gz'
+              'meshioplusplus-cli-plugins-*-macos-universal.tar.gz'
               'meshioplusplus-gui-*-macos-arm64.dmg'
             )
             optional=('meshioplusplus-gui-*-macos-x86_64.dmg')
           else
             required=(
-              'meshioplusplus-cli-*-linux-x86_64.tar.gz'
-              'meshioplusplus-cli-*-linux-aarch64.tar.gz'
-              'meshioplusplus-cli-*-windows-x86_64.zip'
+              'meshioplusplus-cli-[0-9]*-linux-x86_64.tar.gz'
+              'meshioplusplus-cli-plugins-*-linux-x86_64.tar.gz'
+              'meshioplusplus-cli-[0-9]*-linux-aarch64.tar.gz'
+              'meshioplusplus-cli-plugins-*-linux-aarch64.tar.gz'
+              'meshioplusplus-cli-[0-9]*-windows-x86_64.zip'
+              'meshioplusplus-cli-plugins-*-windows-x86_64.zip'
               'meshioplusplus-gui-*-linux-x86_64.AppImage'
               'meshioplusplus-gui-*-windows-x86_64.exe'
             )
             optional=(
-              'meshioplusplus-cli-*-macos-universal.tar.gz'
+              'meshioplusplus-cli-[0-9]*-macos-universal.tar.gz'
+              'meshioplusplus-cli-plugins-*-macos-universal.tar.gz'
               'meshioplusplus-gui-*-macos-arm64.dmg'
               'meshioplusplus-gui-*-macos-x86_64.dmg'
               'meshioplusplus-gui-*-linux-aarch64.AppImage'
@@ -859,12 +954,17 @@ jobs:
           python3 tools/gen_gui_manifests.py --version "${GITHUB_REF_NAME#v}" \
             --repository "$GITHUB_REPOSITORY" --assets dist-cli --out dist-cli
       - name: Generate CycloneDX SBOM for CLI archives (roadmap 3.14.6)
-        run: python3 tools/gen_sbom.py --artifact cli --out dist-cli/meshioplusplus-cli.cdx.json
+        run: |
+          python3 tools/gen_sbom.py --artifact cli --out dist-cli/meshioplusplus-cli.cdx.json
+          python3 tools/gen_sbom.py --artifact cli-plugins \
+            --out dist-cli/meshioplusplus-cli-plugins.cdx.json
       - name: Validate the SBOM against the CycloneDX schema
         run: |
           python3 -m venv "$RUNNER_TEMP/sbom"
           "$RUNNER_TEMP/sbom/bin/pip" install 'cyclonedx-python-lib[json-validation]>=8,<12'
-          "$RUNNER_TEMP/sbom/bin/python" tools/gen_sbom.py --validate dist-cli/meshioplusplus-cli.cdx.json
+          for bom in cli cli-plugins; do
+            "$RUNNER_TEMP/sbom/bin/python" tools/gen_sbom.py --validate "dist-cli/meshioplusplus-$bom.cdx.json"
+          done
       - name: The Octave package, for `pkg install`
         if: inputs.platform != 'macos-only'
         run: |

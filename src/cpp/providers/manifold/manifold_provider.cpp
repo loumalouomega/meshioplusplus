@@ -31,7 +31,6 @@
 #include <stdexcept>
 #include <vector>
 
-#include "meshioplusplus/abi_version.hpp"
 #include "meshioplusplus/providers.hpp"
 
 namespace meshioplusplus {
@@ -87,14 +86,5 @@ BooleanProvider make_manifold_provider() {
 
 }  // namespace providers
 }  // namespace meshioplusplus
-
-#ifdef MESHIOPLUSPLUS_MANIFOLD_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::register_boolean_provider(meshioplusplus::providers::make_manifold_provider());
-}
-#endif
 
 #endif  // MESHIOPLUSPLUS_HAS_MANIFOLD

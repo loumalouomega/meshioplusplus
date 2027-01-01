@@ -180,16 +180,20 @@ Python-free native `meshioplusplus` binary with the shared C++ format registry, 
   </div>
 </div>
 
+### Netgen and MMG
+
+The executables link OpenCASCADE but not the LGPL meshers. `meshioplusplus-cli-plugins-<version>-<platform>`, in the same release and for the same four platforms, holds Netgen (`tetrahedralize --backend netgen`) and MMG (`adapt`, `discretize-levelset`, `mesh-domain`) as [plugins](./cli.md#provider-plugins): unpack it anywhere and set `MESHIOPLUSPLUS_PLUGIN_PATH` to the folder.
+
 ### Quick check after extracting
 
 ```sh
 # Linux / macOS
-tar xzf meshioplusplus-cli-*-linux-x86_64.tar.gz
-./meshioplusplus-cli-*/meshioplusplus --version
+tar xzf meshioplusplus-cli-[0-9]*-linux-x86_64.tar.gz
+./meshioplusplus-cli-[0-9]*/meshioplusplus --version
 
 # Windows (PowerShell)
-Expand-Archive meshioplusplus-cli-*-windows-x86_64.zip -DestinationPath .
-.\meshioplusplus-cli-*\meshioplusplus.exe --version
+Expand-Archive meshioplusplus-cli-[0-9]*-windows-x86_64.zip -DestinationPath .
+.\meshioplusplus-cli-[0-9]*\meshioplusplus.exe --version
 ```
 
 See the [CLI reference](./cli.md) for all verbs and pipeline options, and the [Desktop GUI guide](./gui.md) for workspace features.

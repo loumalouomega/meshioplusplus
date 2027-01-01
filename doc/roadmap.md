@@ -283,21 +283,17 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
 
 ### 4.7 Split Python packages: Windows **M**
 
-- **State today.** The provider registry, the add-on wheels and plugin loading work on Linux and macOS ([plan](./python_packages_plan.md)).
+- **State today.** The provider registry, the add-on wheels and the [provider plugins](./c_plugins.md) exist on every platform ([plan](./python_packages_plan.md)); the Windows wheel has no native HDF5, netCDF or compression codecs.
 - **Steps.**
   - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` refuses MSYS and Cygwin (lines 30–36) and builds with `-fPIC -fvisibility=hidden` and `make`, so the Windows wheel sets `WITH_HDF5=OFF WITH_NETCDF=OFF` (`wheels.yml` lines 166–167) and Python falls back to h5py and netCDF4 (the `__has_hdf5__`-style flags, set in `bindings/python/_core.cpp`).
-  - **4.7.2 Plugins on Windows.** A DLL binds its imports at link time against a named import library, so a plugin cannot borrow its host's symbols as an ELF or Mach-O one does (`ENABLE_EXPORTS`, `CMakeLists.txt` line 2254; `cmake/plugins.cmake` stops with a fatal error on `WIN32`, lines 13–15).
 - **Done when.** The Windows wheel imports `meshioplusplus` with `__has_hdf5__` true and reads and writes `.h5` and `.nc` through the core (the existing HDF5 and netCDF round-trip tests under… ([Details →](./roadmap_details/04_ecosystem_reach.md#47-split-python-packages-windows))
 
-### 4.8 Provider plugins beside the native CLI release **S–M**
+### 4.8 Provider plugins beside the native CLI release **M**
 
 - **State today.** `src/cpp/cli/polyscope_view.cpp` (`view_mesh` line 252, `screenshot_mesh` 263) is linked `PRIVATE` when `MESHIOPLUSPLUS_WITH_POLYSCOPE` is on (`CMakeLists.txt` lines 2264–2275).
 - **Steps.**
-  - **4.8.1 MMG and Netgen plugins.**
-  - **4.8.1.2 Measure the risk.** The executable links `-static-libgcc -static-libstdc++` (`CMakeLists.txt` line 2278) with `ENABLE_EXPORTS`, a plugin needs the host's C++ runtime (`providers.hpp`), and no test loads a plugin into that configuration.
-  - **4.8.1.3 Build and ship.** `-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` with Netgen and MMG prefixes in the Linux and macOS legs of `cli.yml`, in the same container and toolchain; `meshioplusplus_plugin_mmg` and `meshioplusplus_plugin_netgen` (`cmake/plugins.cmake` lines 21–43) into `meshioplusplus-cli-plugins-<version>-<os>.tar.gz` with the add-on wheels' `COPYING.LESSER` and `RELINKING.md` (they ship in the wheels now); MMG built without ELAS, as the wheel.
   - **4.8.2 Polyscope as a viewer plugin.** The executable stays free of OpenGL, GLFW and X11.
-- **Done when.** A release's `meshioplusplus-cli-plugins-<version>-<os>.tar.gz` exists for Linux and macOS, `MESHIOPLUSPLUS_PLUGIN_PATH=plugins ./meshioplusplus --version | grep -E 'Netgen yes, MMG yes'`… ([Details →](./roadmap_details/04_ecosystem_reach.md#48-provider-plugins-beside-the-native-cli-release))
+- **Done when.** A C++ test registers a fake `ViewerProvider` that `view` reaches, and `view --backend polyscope` opens a window from the release executable with the plugin archive. ([Details →](./roadmap_details/04_ecosystem_reach.md#48-provider-plugins-beside-the-native-cli-release))
 
 ### 4.9 An MCP server for programs that embed meshio++ **L, design pass first**
 
@@ -331,15 +327,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.18.4 Directories fed by the above or by a form.** One row each, status "not started":
   - **4.18.7 A hosted, public endpoint.** The design pass writes `doc/mcp_hosting_plan.md` and decides:
 - **Done when.** All sub-items verified; see [Details →](./roadmap_details/04_ecosystem_reach.md#hosted-mcp). ([Details →](./roadmap_details/04_ecosystem_reach.md#hosted-mcp))
-
-### 4.19 A C-ABI plugin contract for providers **M–L, design pass first** {#c-abi-plugins}
-
-- **State today.** `src/cpp/include/meshioplusplus/providers.hpp` (lines 65–310) defines **eight** provider structs with C++ STL members: `CadKernelProvider` (line 65), `TetMesherProvider` (line 104), `QuadRemesherProvider` (line 146), `RemesherProvider` (line 154), `GraphPartitionerProvider` (line 220, METIS/Scotch), `BooleanProvider` (line 253, Manifold), `CrsProvider` (line 278, PROJ), and `OpenVdbProvider` (line 294).
-- **Steps.**
-  - **4.19.1 Header and host loader.** Land `bindings/c/include/meshioplusplus/plugin_api.h` (`static_assert` layout tests in `test_abi_layout.cpp`), extend `providers.cpp` to probe `mio_plugin_init_v1` first, and translate `mio_status` + `err_buf` into `Unsupported` / `ReadError` / `std::runtime_error` on the host side.
-  - **4.19.2 Reference C99 plugin and cross-runtime test.** Add `tests/cpp/plugin/fake_c_plugin.c` compiled as pure C99 with an incompatible C++/CRT configuration (`/MT` host + `/MD` plugin on Windows; `-static-libstdc++` host + `-fvisibility=hidden` C plugin on Linux) and assert clean registration, execution, and structured error propagation.
-  - **4.19.3 Migrate CLI plugin archives (4.8.1, 4.8.2)** onto `mio_plugin_init_v1` so release plugins survive minor/major C++ ABI bumps and static-runtime CLIs on Linux, macOS, and Windows. **M**
-- **Done when.** A pure-C99 plugin and a Rust `cdylib` plugin compiled independently load into the statically linked Linux and Windows CLI executables and return structured errors without crossing C++… ([Details →](./roadmap_details/04_ecosystem_reach.md#c-abi-plugins))
 
 ### 4.25 IDE JSON Schema integration for pipeline files **S** {#ide-pipeline-schema}
 
@@ -468,7 +455,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
-6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
+6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the viewer plugin (4.8.2)** — the MSVC library recipe (4.7.1) needs a Windows machine; the viewer plugin is best added to the C plugin contract before its first release.
 7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
 8. **The embeddable MCP server (4.9)** — its design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
@@ -481,7 +468,6 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 ```
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
 7.1 clean reliability and security ratings ──► 7.4 required gates
-4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
 14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
 4.1.8 container image ──► 14.4.5 (the reviewer's container)
@@ -497,7 +483,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Format depth and new domains | 1.1.2, 2.3.3, 2.3.7, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files |
 | Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
-| A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
+| A portable binary surface | 4.7, 4.8 | Windows core wheels carry native HDF5/netCDF; the release CLI opens Polyscope from a plugin |
 | Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.25, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |

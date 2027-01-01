@@ -206,6 +206,8 @@ The C API's `capi_require_arg`, `capi_result_*`, `capi_take_mesh_maps`, `capi_gr
 
 Every add-on wheel (OpenCASCADE, Netgen, MMG, Manifold, OpenVDB) defines its extension with `MESHIOPLUSPLUS_ADDON_MODULE` of `providers/addon_module.hpp`, a limited-API module (`cp311-abi3`) that registers its provider when imported, and is built by `meshioplusplus_add_addon` of `cmake/addon_common.cmake`.
 
+A provider as a [C plugin](./c_plugins.md) takes one line too, `MESHIOPLUSPLUS_C_PLUGIN(make_fn)` of `providers/c_plugin.hpp`, whose `export_provider` overloads turn a C++ provider of each kind into the structs of `plugin_api.h`; `detail/c_plugin_host.hpp` is the other side, in the core. Both convert meshes with `detail/plugin_mesh.hpp` (`PluginMeshView` and its reading back, with every index, shape and region checked).
+
 ## Python
 
 The desktop colour range and contrast preview share `meshioplusplus_gui.ui.appearance.colour_strip` to sample the rendered lookup table. `PlotDock.plotted_lines` supplies both statistics and the keyboard sample table, excluding cursor artists.

@@ -13,7 +13,7 @@ Total warnings: **483** (82 matched in `tests/`, 401 in `tools/warnings_baseline
 | `src/cpp/src/detail/refine_hierarchy.cpp` | `log::warn` | refine: ignoring ' | *(baseline)* |
 | `src/cpp/src/detail/sweep_topology.cpp` | `push_warning` | cell data ' | *(baseline)* |
 | `src/cpp/src/detail/sweep_topology.cpp` | `push_warning` | cell data of the cells that are not swept (lower-dimensional ones) is not carried | *(baseline)* |
-| `src/cpp/src/detail/sweep_topology.cpp` | `push_warning` | region ' | `tests/python/test_dolfinx.py` |
+| `src/cpp/src/detail/sweep_topology.cpp` | `push_warning` | region ' | `tests/cpp/test_plugins.cpp` |
 | `src/cpp/src/detail/sweep_topology.cpp` | `push_warning` | the input has a region ' | *(baseline)* |
 | `src/cpp/src/detail/vtk_xml_pieces.cpp` | `log::warn` | VTK: skipping non-numeric field array ' | *(baseline)* |
 | `src/cpp/src/formats/abaqus_fil.cpp` | `log::warn` | Abaqus .fil | *(baseline)* |
@@ -380,7 +380,7 @@ Total warnings: **483** (82 matched in `tests/`, 401 in `tools/warnings_baseline
 | `src/cpp/src/operations/merge.cpp` | `log::warn` | merge: dropping point_data ' | *(baseline)* |
 | `src/cpp/src/operations/mesh_cad.cpp` | `log::warn` | mesh_cad_surface | `tests/cpp/test_boundary_layer.cpp` |
 | `src/cpp/src/operations/mesh_cad_assemble.cpp` | `log::warn` | mesh_cad_surface | `tests/cpp/test_boundary_layer.cpp` |
-| `src/cpp/src/operations/mirror.cpp` | `push_warning` | region ' | `tests/python/test_dolfinx.py` |
+| `src/cpp/src/operations/mirror.cpp` | `push_warning` | region ' | `tests/cpp/test_plugins.cpp` |
 | `src/cpp/src/operations/normals.cpp` | `log::warn` | normals | `tests/cpp/test_abi_layout.cpp` |
 | `src/cpp/src/operations/pillow_hex.cpp` | `log::warn` | pillow_hex | `tests/cpp/test_abi_layout.cpp` |
 | `src/cpp/src/operations/pillow_hex.cpp` | `push_warning` | a hexahedron still has a corner that is flat or inverted | *(baseline)* |
@@ -448,7 +448,7 @@ Total warnings: **483** (82 matched in `tests/`, 401 in `tools/warnings_baseline
 | `src/cpp/src/operations/subsample_points.cpp` | `push_warning` | dropped | `tests/cpp/analytic_surfaces.hpp` |
 | `src/cpp/src/operations/subsample_points.cpp` | `push_warning` | dropped cell_data with the cells | *(baseline)* |
 | `src/cpp/src/operations/sweep_hex.cpp` | `log::warn` | sweep_hex | `tests/cpp/test_abi_layout.cpp` |
-| `src/cpp/src/operations/sweep_hex.cpp` | `push_warning` | region ' | `tests/python/test_dolfinx.py` |
+| `src/cpp/src/operations/sweep_hex.cpp` | `push_warning` | region ' | `tests/cpp/test_plugins.cpp` |
 | `src/cpp/src/operations/sweep_hex.cpp` | `push_warning` | side region ' | `tests/python/test_interop.py` |
 | `src/cpp/src/operations/sweep_hex.cpp` | `push_warning` | the averages of the inner points did not converge fully | *(baseline)* |
 | `src/cpp/src/operations/sweep_path.cpp` | `push_warning` | point data ' | *(baseline)* |

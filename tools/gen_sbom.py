@@ -185,7 +185,7 @@ def collect_pins(
             "license": "LGPL-2.1-only",
             "commit": deps["NETGEN_COMMIT"],
             "url": "https://ngsolve.org/",
-            "artifacts": "netgen-wheel,wasm-full",
+            "artifacts": "netgen-wheel,cli-plugins,wasm-full",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_NETGEN",
         },
         "mmg": {
@@ -194,7 +194,7 @@ def collect_pins(
             "license": "LGPL-3.0-or-later",
             "commit": deps["MMG_COMMIT"],
             "url": "https://www.mmgtools.org/",
-            "artifacts": "mmg-wheel,wasm-full",
+            "artifacts": "mmg-wheel,cli-plugins,wasm-full",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_MMG",
         },
         "pugixml": {
@@ -290,6 +290,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=(
             "wheel",
             "cli",
+            "cli-plugins",
             "wasm",
             "wasm-full",
             "occt-wheel",

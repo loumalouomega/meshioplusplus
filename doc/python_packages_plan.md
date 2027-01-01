@@ -118,7 +118,7 @@ Each phase lands on its own, with the monolithic builds green and unchanged in b
    - The extras, and the version-bump table in `AGENTS.md` gaining the add-on `pyproject.toml` files.
    - `LICENSE-BINARIES.md` and `THIRD_PARTY_NOTICES.md` per wheel; [installation](./installation.md) rewritten around the split, with a migration note.
    - The PyPI trusted publishers for the three new projects.
-7. **Native consumers, optional (M).** The release CLI binaries and the C API could load the same providers as shared plugins (`MESHIOPLUSPLUS_PLUGIN_PATH`, an exported `extern "C" meshioplusplus_register_plugin()`), so the CLI archives could split too. Until then they keep OpenCASCADE linked statically, and their licence is unchanged.
+7. **Native consumers, optional (M).** The release CLI binaries and the C API could load the same providers as shared plugins (`MESHIOPLUSPLUS_PLUGIN_PATH`, an exported `extern "C" meshioplusplus_register_plugin()`), so the CLI archives could split too. Until then they keep OpenCASCADE linked statically, and their licence is unchanged. (Done since, through a [C contract](./c_abi_plugins_plan.md): the CLI archives stay whole and a second archive carries the plugins.)
 
 Altogether **L to XL**: about a month for phases 0 to 3, which deliver the MIT base wheel and OpenCASCADE as an add-on, and as much again for the rest.
 

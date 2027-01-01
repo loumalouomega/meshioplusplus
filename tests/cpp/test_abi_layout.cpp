@@ -50,6 +50,7 @@
 
 // System includes
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 // External includes
@@ -57,6 +58,7 @@
 
 // Project includes
 #include "meshioplusplus/abi_version.hpp"
+#include "meshioplusplus/plugin_api.h"
 #include "meshioplusplus/formats/exodus.hpp"
 
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
@@ -1123,6 +1125,47 @@ MIO_ABI_LAYOUT(meshioplusplus::CellBlock, 200, 8);
 #endif
 
 #endif  // MIO_ABI_LAYOUT_PINNED
+
+// --- The C plugin contract (plugin_api.h) -------------------------------------
+// Fixed-width members and explicit padding: the same on every 64-bit platform, and
+// for good. A later release may append a field to a struct, which moves its size
+// here; it must not move, remove or change one.
+#if UINTPTR_MAX == UINT64_MAX
+#define MIO_PLUGIN_LAYOUT(Type, Size) \
+    static_assert(sizeof(Type) == (Size), "plugin_api.h: " #Type " changed")
+MIO_PLUGIN_LAYOUT(mio_plugin_cell_block, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_array, 56);
+MIO_PLUGIN_LAYOUT(mio_plugin_region, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_mesh, 80);
+MIO_PLUGIN_LAYOUT(mio_plugin_tet_request, 64);
+MIO_PLUGIN_LAYOUT(mio_plugin_tet_result, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_tet_mesher, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_quad_request, 72);
+MIO_PLUGIN_LAYOUT(mio_plugin_quad_result, 56);
+MIO_PLUGIN_LAYOUT(mio_plugin_quad_remesher, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_graph_request, 64);
+MIO_PLUGIN_LAYOUT(mio_plugin_graph_partitioner, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_boolean_request, 80);
+MIO_PLUGIN_LAYOUT(mio_plugin_surface, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_boolean, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_crs, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_local_size, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_remesh_params, 144);
+MIO_PLUGIN_LAYOUT(mio_plugin_adapt_opts, 32);
+MIO_PLUGIN_LAYOUT(mio_plugin_material, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_levelset_opts, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_domain_opts, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_move_opts, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_remesh_report, 64);
+MIO_PLUGIN_LAYOUT(mio_plugin_remesher, 72);
+MIO_PLUGIN_LAYOUT(mio_plugin_openvdb, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_host, 104);
+static_assert(offsetof(mio_plugin_host, register_openvdb) == 96 &&
+                  offsetof(mio_plugin_remesh_params, local) == 136 &&
+                  offsetof(mio_plugin_mesh, regions) == 72 &&
+                  offsetof(mio_plugin_remesher, move) == 64,
+              "plugin_api.h: a field moved");
+#endif
 
 /// Reports one type's layout, so a mismatch on an unpinned platform is
 /// actionable rather than merely skipped.

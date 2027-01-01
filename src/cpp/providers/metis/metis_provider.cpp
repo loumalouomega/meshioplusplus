@@ -31,7 +31,6 @@
 #include <string>
 #include <vector>
 
-#include "meshioplusplus/abi_version.hpp"
 #include "meshioplusplus/providers.hpp"
 
 namespace meshioplusplus {
@@ -82,14 +81,5 @@ GraphPartitionerProvider make_metis_provider() {
 
 }  // namespace providers
 }  // namespace meshioplusplus
-
-#ifdef MESHIOPLUSPLUS_METIS_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::add_graph_partitioner(meshioplusplus::providers::make_metis_provider());
-}
-#endif
 
 #endif  // MESHIOPLUSPLUS_HAS_METIS

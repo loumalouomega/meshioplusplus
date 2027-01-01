@@ -15,23 +15,10 @@
 //  Main authors:    Vicente Mataix Ferrandiz
 //
 //
+// The MMG remesher as a plugin of the native CLI, the C API and Python,
+// through the C contract of plugin_api.h (cmake/plugins.cmake).
 
-// The mmg provider as a plugin of the native CLI or the C API: the two entry
-// points providers.hpp describes. Built without linking the core (cmake/plugins.cmake);
-// its calls into the core resolve from the host.
-
-#include "meshioplusplus/abi_version.hpp"
-#include "../../plugin_export.hpp"
+#include "../../c_plugin.hpp"
 #include "../mmg_provider.hpp"
 
-extern "C" {
-
-MESHIOPLUSPLUS_PLUGIN_EXPORT int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-
-MESHIOPLUSPLUS_PLUGIN_EXPORT void meshioplusplus_register_plugin(void) {
-    meshioplusplus::providers::register_mmg();
-}
-
-}  // extern "C"
+MESHIOPLUSPLUS_C_PLUGIN(meshioplusplus::providers::make_mmg_provider)

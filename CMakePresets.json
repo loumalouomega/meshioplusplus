@@ -241,6 +241,19 @@
       }
     },
     {
+      "name": "plugins",
+      "displayName": "Every provider found as a plugin, static-runtime CLI, tests (CI: pass mmg_DIR)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_CLI": "ON",
+        "MESHIOPLUSPLUS_BUILD_PLUGINS": "ON",
+        "MESHIOPLUSPLUS_BUILD_C_API": "OFF",
+        "MESHIOPLUSPLUS_STATIC_RUNTIME": "ON",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF"
+      }
+    },
+    {
       "name": "occt",
       "displayName": "OpenCASCADE, tests and CLI",
       "inherits": "provider-tests",
@@ -347,6 +360,7 @@
     { "name": "netgen", "configurePreset": "netgen" },
     { "name": "cgnslib", "configurePreset": "cgnslib" },
     { "name": "mmg", "configurePreset": "mmg" },
+    { "name": "plugins", "configurePreset": "plugins" },
     { "name": "occt", "configurePreset": "occt" },
     { "name": "optional-readers", "configurePreset": "optional-readers" },
     { "name": "kokkos", "configurePreset": "kokkos" },

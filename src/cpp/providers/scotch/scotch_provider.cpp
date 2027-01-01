@@ -32,7 +32,6 @@
 #include <string>
 #include <vector>
 
-#include "meshioplusplus/abi_version.hpp"
 #include "meshioplusplus/providers.hpp"
 
 namespace meshioplusplus {
@@ -44,6 +43,12 @@ GraphPartitionerProvider make_scotch_provider() {
     p.mVersion = std::to_string(SCOTCH_VERSION) + "." + std::to_string(SCOTCH_RELEASE) + "." +
                  std::to_string(SCOTCH_PATCHLEVEL);
     p.mPartition = [](const GraphPartitionerRequest& rReq) -> std::vector<std::int64_t> {
+        // Another package's Scotch, of the same library name, may be in the process.
+        if (static_cast<std::size_t>(SCOTCH_numSizeof()) != sizeof(SCOTCH_Num))
+            throw std::runtime_error("scotch: the loaded libscotch has " +
+                                     std::to_string(8 * SCOTCH_numSizeof()) +
+                                     "-bit integers, and this was built for one with " +
+                                     std::to_string(8 * sizeof(SCOTCH_Num)) + "-bit integers");
         SCOTCH_randomSeed(static_cast<SCOTCH_Num>(rReq.mSeed));
         const SCOTCH_Num nvtxs = static_cast<SCOTCH_Num>(rReq.mNumVertices);
         std::vector<SCOTCH_Num> verttab(rReq.mNumVertices + 1);
@@ -88,14 +93,5 @@ GraphPartitionerProvider make_scotch_provider() {
 
 }  // namespace providers
 }  // namespace meshioplusplus
-
-#ifdef MESHIOPLUSPLUS_SCOTCH_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::add_graph_partitioner(meshioplusplus::providers::make_scotch_provider());
-}
-#endif
 
 #endif  // MESHIOPLUSPLUS_HAS_SCOTCH

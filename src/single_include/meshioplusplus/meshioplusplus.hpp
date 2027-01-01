@@ -52041,8 +52041,13 @@ MESHIOPLUSPLUS_API std::shared_ptr<const CadKernelProvider> cad_kernel() noexcep
 
 // --- plugins -----------------------------------------------------------------------
 //
-// A provider can also arrive as a shared library the native CLI or the C API loads
-// at run time (the Python add-ons register by import instead). The library exports
+// A provider can also arrive as a shared library the native CLI, the C API or Python
+// loads at run time (the Python add-ons register by import instead). One that exports
+// `mio_plugin_init_v1` speaks the C contract of plugin_api.h: it shares no C++ type,
+// exception or runtime with its host and works on every platform and with later
+// releases. Write plugins for that one; the CAD kernel alone is not in it.
+//
+// Otherwise the library exports the C++ contract
 //
 //     extern "C" int  meshioplusplus_plugin_abi_version(void);  // MESHIOPLUSPLUS_ABI_VERSION
 //     extern "C" void meshioplusplus_register_plugin(void);     // calls register_*
@@ -52560,6 +52565,527 @@ inline bool is_special_cell(const std::string& rMeshioType) {
 #pragma GCC diagnostic ignored "-Wdangling-reference"
 #endif
 #endif
+// ===== begin src/cpp/include/meshioplusplus/plugin_api.h =====
+/*  ██████   ██████ ██████████  █████████  █████   █████ █████    ███████
+ * ░░██████ ██████ ░░███░░░░░█ ███░░░░░███░░███   ░░███ ░░███   ███░░░░░███      ███         ███
+ *  ░███░█████░███  ░███  █ ░ ░███    ░░░  ░███    ░███  ░███  ███     ░░███    ░███        ░███
+ *  ░███░░███ ░███  ░██████   ░░█████████  ░███████████  ░███ ░███      ░███ ███████████ ███████████
+ *  ░███ ░░░  ░███  ░███░░█    ░░░░░░░░███ ░███░░░░░███  ░███ ░███      ░███░░░░░███░░░ ░░░░░███░░░
+ *  ░███      ░███  ░███ ░   █ ███    ░███ ░███    ░███  ░███ ░░███     ███     ░███        ░███
+ *  █████     █████ ██████████░░█████████  █████   █████ █████ ░░░███████░      ░░░         ░░░
+ * ░░░░░     ░░░░░ ░░░░░░░░░░  ░░░░░░░░░  ░░░░░   ░░░░░ ░░░░░    ░░░░░░░
+ *
+ *
+ *  License:         MIT License
+ *                   SPDX-License-Identifier: MIT
+ *                   meshio++ default license: LICENSE
+ *
+ *  Main authors:    Vicente Mataix Ferrandiz
+ */
+
+#ifndef MESHIOPLUSPLUS_PLUGIN_API_H
+#define MESHIOPLUSPLUS_PLUGIN_API_H
+
+/**
+ * @file plugin_api.h
+ * @brief The C contract between meshio++ and a provider plugin: a shared
+ *        library the native CLI, the C API or Python loads at run time
+ *        (`MESHIOPLUSPLUS_PLUGIN_PATH`) for a mesher, a remesher, a graph
+ *        partitioner, a surface boolean, a coordinate transformation or the
+ *        OpenVDB format.
+ *
+ * Only C types cross the boundary, so a plugin can be written in any language
+ * and built with any compiler and runtime, and it keeps working with later
+ * releases. It does not link meshio++: everything it needs is in the table the
+ * host passes to its one entry point,
+ *
+ *     MIO_PLUGIN_EXPORT int32_t mio_plugin_init_v1(const mio_plugin_host* host,
+ *                                                  char* error, size_t error_size);
+ *
+ * which registers the providers and returns MIO_PLUGIN_OK, or a status and a
+ * message.
+ *
+ * Rules:
+ *  1. No exception, unwinding panic or longjmp may leave a callback. A callback
+ *     that fails returns a status and writes a NUL-terminated message of at most
+ *     `error_size` bytes into `error` (mio_plugin_set_error does).
+ *  2. What a request points to belongs to the host and is valid during the call.
+ *  3. What a result points to is allocated with `host->alloc` and freed by the
+ *     host, whether the call succeeded or not. The host zeroes a result first,
+ *     so a NULL pointer means "nothing"; never store a pointer in a result that
+ *     `host->alloc` did not return.
+ *  4. The host copies a provider's struct when it is registered. Its functions
+ *     and `user_data` must stay valid until the process ends: a plugin is never
+ *     unloaded. `host` stays valid too.
+ *  5. Callbacks may be called from any thread, and from several at once.
+ *  6. Indices are 0-based, arrays row-major and contiguous.
+ *  7. Every struct starts with `struct_size`, which whoever fills it sets to
+ *     `sizeof`. Later releases only append fields: read a field that a version
+ *     after the first added only when MIO_PLUGIN_HAS says that it is there.
+ *     A `reserved` field is set to 0.
+ *
+ * See doc/c_plugins.md for a complete plugin.
+ */
+
+/* NOLINTBEGIN(modernize-*,readability-identifier-naming): plain C99, with the C API's names */
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#if defined(_WIN32)
+#define MIO_PLUGIN_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__)
+#define MIO_PLUGIN_EXPORT __attribute__((visibility("default")))
+#else
+#define MIO_PLUGIN_EXPORT
+#endif
+
+/** The version of this contract. A version 2 would come with another entry point. */
+#define MIO_PLUGIN_API_VERSION 1
+
+/** The name of the entry point. */
+#define MIO_PLUGIN_INIT_SYMBOL "mio_plugin_init_v1"
+
+/** Whether the struct `ptr` points to is long enough to hold `field`. */
+#define MIO_PLUGIN_HAS(ptr, field)                                                            \
+    ((ptr)->struct_size >=                                                                    \
+     (size_t)((const char*)(&(ptr)->field) - (const char*)(ptr)) + sizeof((ptr)->field))
+
+/** What a callback returns. The numbers are those of the C API's `mio_status`. */
+enum {
+    MIO_PLUGIN_OK = 0,
+    MIO_PLUGIN_ERR_READ = 1,        /**< a file could not be read */
+    MIO_PLUGIN_ERR_WRITE = 2,       /**< a file could not be written */
+    MIO_PLUGIN_ERR_INVALID_ARG = 3, /**< the request makes no sense */
+    MIO_PLUGIN_ERR_UNSUPPORTED = 5, /**< valid, but not something the provider does */
+    MIO_PLUGIN_ERR_INTERNAL = 6     /**< anything else, a library that failed included */
+};
+
+/** The levels of `mio_plugin_host::log`. */
+enum {
+    MIO_PLUGIN_LOG_DEBUG = 0,
+    MIO_PLUGIN_LOG_INFO = 1,
+    MIO_PLUGIN_LOG_WARN = 2,
+    MIO_PLUGIN_LOG_ERROR = 3
+};
+
+/* --- meshes -------------------------------------------------------------- */
+
+/** The type of the values of a mio_plugin_array. */
+enum {
+    MIO_PLUGIN_FLOAT32 = 0,
+    MIO_PLUGIN_FLOAT64 = 1,
+    MIO_PLUGIN_INT8 = 2,
+    MIO_PLUGIN_INT16 = 3,
+    MIO_PLUGIN_INT32 = 4,
+    MIO_PLUGIN_INT64 = 5,
+    MIO_PLUGIN_UINT8 = 6,
+    MIO_PLUGIN_UINT16 = 7,
+    MIO_PLUGIN_UINT32 = 8,
+    MIO_PLUGIN_UINT64 = 9
+};
+
+/** Where a mio_plugin_array lives. */
+enum {
+    MIO_PLUGIN_POINT_DATA = 0, /**< one row per point */
+    MIO_PLUGIN_CELL_DATA = 1,  /**< one row per cell of the block `block` */
+    MIO_PLUGIN_FIELD_DATA = 2  /**< any shape */
+};
+
+/** What a mio_plugin_region groups. */
+enum {
+    MIO_PLUGIN_REGION_POINT = 0, /**< entries are point indices */
+    MIO_PLUGIN_REGION_CELL = 1,  /**< entries are cell indices, counted through all blocks */
+    MIO_PLUGIN_REGION_SIDE = 2   /**< entries are (cell index, local facet) pairs */
+};
+
+/** The cells of one type, all with the same number of nodes. */
+typedef struct mio_plugin_cell_block {
+    size_t struct_size;
+    const char* type; /**< a meshio cell type: "tetra", "triangle", "line", ... */
+    int64_t num_cells;
+    int64_t nodes_per_cell;
+    int64_t* connectivity; /**< `num_cells * nodes_per_cell` point indices */
+} mio_plugin_cell_block;
+
+/** A named data array. A cell array has one of these per cell block. */
+typedef struct mio_plugin_array {
+    size_t struct_size;
+    const char* name;
+    int32_t location; /**< MIO_PLUGIN_POINT_DATA, ... */
+    int32_t dtype;    /**< MIO_PLUGIN_FLOAT32, ... */
+    int64_t block;    /**< the cell block of a cell array, otherwise 0 */
+    int64_t num_dims;
+    int64_t* shape; /**< `num_dims` extents; the first one counts the rows */
+    void* data;
+} mio_plugin_array;
+
+/** A named group of points, cells or cell facets. */
+typedef struct mio_plugin_region {
+    size_t struct_size;
+    const char* name;
+    int32_t kind;        /**< MIO_PLUGIN_REGION_POINT, ... */
+    int32_t dim;         /**< the topological dimension it was declared for, or -1 */
+    int64_t tag;         /**< the file format's own number, or -1 */
+    int64_t num_entries; /**< for a side region, the number of pairs */
+    int64_t* entries;
+} mio_plugin_region;
+
+/**
+ * A mesh. Every element of its arrays has the size of its own `struct_size`:
+ * step through them with MIO_PLUGIN_AT, not with `[]`.
+ */
+typedef struct mio_plugin_mesh {
+    size_t struct_size;
+    int64_t num_points;
+    int64_t dim;    /**< coordinates per point, 1 to 3 */
+    double* points; /**< `num_points * dim` */
+    int64_t num_blocks;
+    mio_plugin_cell_block* blocks;
+    int64_t num_arrays;
+    mio_plugin_array* arrays;
+    int64_t num_regions;
+    mio_plugin_region* regions;
+} mio_plugin_mesh;
+
+/** Element `i` of an array of structs, whatever size the other side gives them. */
+#define MIO_PLUGIN_AT(type, first, i) \
+    ((type*)((char*)(first) + (size_t)(i) * (first)->struct_size))
+
+/* --- tetrahedral meshers: tetrahedralize ---------------------------------- */
+
+/** One closed region: its points and its triangles, outward. */
+typedef struct mio_plugin_tet_request {
+    size_t struct_size;
+    int64_t num_points;
+    const double* points; /**< `num_points * 3` */
+    int64_t num_triangles;
+    const int64_t* triangles; /**< `num_triangles * 3` */
+    double max_size;          /**< the target edge length; at most 0: the mesher's choice */
+    double grading;
+    int32_t optimize_steps;
+    int32_t reserved; /**< 0 */
+} mio_plugin_tet_request;
+
+typedef struct mio_plugin_tet_result {
+    size_t struct_size;
+    int64_t num_points;
+    double* points; /**< the request's points first, in order, then the added ones */
+    int64_t num_tets;
+    int64_t* tets;              /**< `num_tets * 4` */
+    int32_t boundary_preserved; /**< whether the request's triangles are all there */
+    int32_t reserved; /**< 0 */
+} mio_plugin_tet_result;
+
+typedef struct mio_plugin_tet_mesher {
+    size_t struct_size;
+    const char* name; /**< reported as the backend, and chosen by it */
+    const char* version;
+    void* user_data;
+    /** Whether the mesher keeps the triangles. One that fits its own boundary
+     *  sets 0, and all points of its result are its own. */
+    int32_t keeps_boundary;
+    /** Whether to fill the default slot (backend "auto") when it is empty. */
+    int32_t is_default;
+    int32_t (*mesh_region)(void* user_data, const mio_plugin_tet_request* request,
+                           mio_plugin_tet_result* result, char* error, size_t error_size);
+} mio_plugin_tet_mesher;
+
+/* --- quad remeshers: remesh_quads ------------------------------------------ */
+
+typedef struct mio_plugin_quad_request {
+    size_t struct_size;
+    int64_t num_points;
+    const double* points; /**< `num_points * 3` */
+    int64_t num_triangles;
+    const int64_t* triangles; /**< `num_triangles * 3` */
+    int64_t target_faces;
+    int32_t sharp;    /**< keep and follow the sharp edges */
+    int32_t boundary; /**< keep the boundary */
+    int32_t adaptive; /**< let the size follow the curvature */
+    int32_t dominant; /**< triangles are allowed */
+    int32_t seed;
+    int32_t reserved; /**< 0 */
+} mio_plugin_quad_request;
+
+typedef struct mio_plugin_quad_result {
+    size_t struct_size;
+    int64_t num_points;
+    double* points; /**< `num_points * 3` */
+    int64_t num_quads;
+    int64_t* quads; /**< `num_quads * 4` */
+    int64_t num_triangles;
+    int64_t* triangles; /**< `num_triangles * 3` */
+} mio_plugin_quad_result;
+
+typedef struct mio_plugin_quad_remesher {
+    size_t struct_size;
+    const char* name;
+    const char* version;
+    void* user_data;
+    int32_t (*remesh)(void* user_data, const mio_plugin_quad_request* request,
+                      mio_plugin_quad_result* result, char* error, size_t error_size);
+} mio_plugin_quad_remesher;
+
+/* --- graph partitioners: partition ------------------------------------------ */
+
+/** A symmetric graph in compressed rows. */
+typedef struct mio_plugin_graph_request {
+    size_t struct_size;
+    int64_t num_vertices;
+    const int64_t* row_offsets; /**< `num_vertices + 1` */
+    const int64_t* neighbours;  /**< `row_offsets[num_vertices]` */
+    const int64_t* weights;     /**< one positive weight per vertex, or NULL */
+    int32_t num_parts;
+    int32_t mode;     /**< 0 fast, 1 balanced, 2 strong */
+    double imbalance; /**< the allowed fraction, in (0, 1) */
+    int32_t seed;
+    int32_t reserved; /**< 0 */
+} mio_plugin_graph_request;
+
+typedef struct mio_plugin_graph_partitioner {
+    size_t struct_size;
+    const char* name;
+    const char* version;
+    void* user_data;
+    /** Writes a part in `[0, num_parts)` for each vertex into `parts`, which the
+     *  host allocated. */
+    int32_t (*partition)(void* user_data, const mio_plugin_graph_request* request, int64_t* parts,
+                         char* error, size_t error_size);
+} mio_plugin_graph_partitioner;
+
+/* --- surface booleans: boolean ----------------------------------------------- */
+
+typedef struct mio_plugin_boolean_request {
+    size_t struct_size;
+    int32_t op;       /**< 0 union, 1 difference, 2 intersection */
+    int32_t reserved; /**< 0 */
+    int64_t num_points_a;
+    const double* points_a; /**< `num_points_a * 3` */
+    int64_t num_triangles_a;
+    const int64_t* triangles_a; /**< `num_triangles_a * 3` */
+    int64_t num_points_b;
+    const double* points_b;
+    int64_t num_triangles_b;
+    const int64_t* triangles_b;
+} mio_plugin_boolean_request;
+
+typedef struct mio_plugin_surface {
+    size_t struct_size;
+    int64_t num_points;
+    double* points; /**< `num_points * 3` */
+    int64_t num_triangles;
+    int64_t* triangles; /**< `num_triangles * 3` */
+} mio_plugin_surface;
+
+typedef struct mio_plugin_boolean {
+    size_t struct_size;
+    const char* name;
+    const char* version;
+    void* user_data;
+    int32_t (*compute)(void* user_data, const mio_plugin_boolean_request* request,
+                       mio_plugin_surface* result, char* error, size_t error_size);
+} mio_plugin_boolean;
+
+/* --- coordinate reference systems: reproject ----------------------------------- */
+
+typedef struct mio_plugin_crs {
+    size_t struct_size;
+    const char* name;
+    const char* version;
+    void* user_data;
+    /** Moves the points in place from `source` to `target`, each `EPSG:<code>`,
+     *  WKT2 or a PROJ string; easting or longitude comes first. */
+    int32_t (*transform)(void* user_data, const char* source, const char* target,
+                         int64_t num_points, double* points, char* error, size_t error_size);
+} mio_plugin_crs;
+
+/* --- remeshers: adapt, discretize_levelset, mesh_domain, move -------------------- */
+
+/** Sizes for one named region; a negative value keeps the global one. */
+typedef struct mio_plugin_local_size {
+    size_t struct_size;
+    const char* region;
+    double hmin;
+    double hmax;
+    double hausd;
+} mio_plugin_local_size;
+
+/** What the four operations share. A negative size, distance or gradation leaves
+ *  the remesher's own default. */
+typedef struct mio_plugin_remesh_params {
+    size_t struct_size;
+    double hmin;
+    double hmax;
+    double hausd;
+    double hgrad;
+    double hgradreq;
+    double angle_detection; /**< degrees; at most 0 turns the detection off */
+    int32_t optim;
+    int32_t no_insert;
+    int32_t no_swap;
+    int32_t no_move;
+    int32_t no_surf;
+    int32_t nreg;
+    int32_t opnbdy;
+    int32_t verbose;
+    int64_t mem_mb;     /**< -1: no limit asked for */
+    int64_t num_frozen; /**< 0, or the number of points */
+    const uint8_t* frozen;
+    int64_t num_required;
+    const char* const* required; /**< the names of the regions to keep */
+    int64_t num_local;
+    const mio_plugin_local_size* local;
+} mio_plugin_remesh_params;
+
+typedef struct mio_plugin_adapt_opts {
+    size_t struct_size;
+    double hsiz;        /**< a constant size, or negative */
+    const char* size;   /**< a point_data array of sizes, or "" */
+    const char* metric; /**< a point_data array of symmetric tensors, or "" */
+} mio_plugin_adapt_opts;
+
+/** The cells of `medit:ref` `ref` are cut into two references, or kept whole. */
+typedef struct mio_plugin_material {
+    size_t struct_size;
+    int64_t ref;
+    int64_t ref_inside;
+    int64_t ref_outside;
+    int32_t split;
+    int32_t reserved; /**< 0 */
+} mio_plugin_material;
+
+typedef struct mio_plugin_levelset_opts {
+    size_t struct_size;
+    const char* level_set; /**< a one-component point_data array */
+    double isovalue;
+    double remove_small_components; /**< a fraction of the volume; at most 0 keeps them */
+    int64_t num_materials;
+    const mio_plugin_material* materials;
+} mio_plugin_levelset_opts;
+
+typedef struct mio_plugin_domain_opts {
+    size_t struct_size;
+    double hsiz;
+    const char* size;
+    int64_t num_holes;
+    const double* holes; /**< `num_holes * 2`: a point inside each hole */
+} mio_plugin_domain_opts;
+
+typedef struct mio_plugin_move_opts {
+    size_t struct_size;
+    const char* displacement; /**< a point_data vector */
+    int64_t num_moving;
+    const char* const* moving; /**< the names of the regions that follow it */
+    int32_t lagrangian;        /**< 0 moves, 1 also swaps, 2 also inserts and collapses */
+    int32_t reserved; /**< 0 */
+} mio_plugin_move_opts;
+
+typedef struct mio_plugin_remesh_report {
+    size_t struct_size;
+    int32_t low_failure;    /**< a valid mesh the remesher could not finish */
+    int32_t reserved;       /**< 0 */
+    char* library;          /**< the library that ran */
+    char* warnings;         /**< one per line */
+    int64_t num_elements_in; /**< the elements it remeshed, and those of the result */
+    int64_t num_elements_out;
+    int64_t num_subdomains; /**< mesh_domain only */
+    int64_t num_holes;
+} mio_plugin_remesh_report;
+
+/** A remesher. An operation that it does not have is NULL. */
+typedef struct mio_plugin_remesher {
+    size_t struct_size;
+    const char* name;
+    const char* version;
+    void* user_data;
+    int32_t index_bits; /**< the width of the library's indices, 32 or 64 */
+    int32_t reserved;   /**< 0 */
+    int32_t (*adapt)(void* user_data, const mio_plugin_mesh* mesh,
+                     const mio_plugin_remesh_params* params, const mio_plugin_adapt_opts* opts,
+                     mio_plugin_mesh* result, mio_plugin_remesh_report* report, char* error,
+                     size_t error_size);
+    int32_t (*discretize_levelset)(void* user_data, const mio_plugin_mesh* mesh,
+                                   const mio_plugin_remesh_params* params,
+                                   const mio_plugin_levelset_opts* opts, mio_plugin_mesh* result,
+                                   mio_plugin_remesh_report* report, char* error,
+                                   size_t error_size);
+    int32_t (*mesh_domain)(void* user_data, const mio_plugin_mesh* boundary,
+                           const mio_plugin_remesh_params* params,
+                           const mio_plugin_domain_opts* opts, mio_plugin_mesh* result,
+                           mio_plugin_remesh_report* report, char* error, size_t error_size);
+    int32_t (*move)(void* user_data, const mio_plugin_mesh* mesh,
+                    const mio_plugin_remesh_params* params, const mio_plugin_move_opts* opts,
+                    mio_plugin_mesh* result, mio_plugin_remesh_report* report, char* error,
+                    size_t error_size);
+} mio_plugin_remesher;
+
+/* --- the OpenVDB format ------------------------------------------------------------ */
+
+/** Reads and writes `.vdb` files as lattices of hexahedra. Paths are UTF-8. */
+typedef struct mio_plugin_openvdb {
+    size_t struct_size;
+    const char* name;
+    const char* version;
+    void* user_data;
+    int32_t (*read)(void* user_data, const char* path, mio_plugin_mesh* result, char* error,
+                    size_t error_size);
+    int32_t (*write)(void* user_data, const char* path, const mio_plugin_mesh* mesh, char* error,
+                     size_t error_size);
+} mio_plugin_openvdb;
+
+/* --- the host ------------------------------------------------------------------------ */
+
+/**
+ * What meshio++ offers a plugin. A provider never replaces one that is already
+ * there: registering returns MIO_PLUGIN_OK then too, and the provider is not used.
+ */
+typedef struct mio_plugin_host {
+    size_t struct_size;
+    int32_t api_version;
+    int32_t reserved;         /**< 0 */
+    const char* host_version; /**< the release, "24.0.0" */
+    /** At least `size` zeroed bytes, aligned as `malloc` does, or NULL. */
+    void* (*alloc)(size_t size);
+    /** Frees what `alloc` returned (or NULL): for a pointer that no result holds. */
+    void (*free)(void* pointer);
+    /** One line for the log of the host. */
+    void (*log)(int32_t level, const char* message);
+    int32_t (*register_tet_mesher)(const mio_plugin_tet_mesher* provider);
+    int32_t (*register_quad_remesher)(const mio_plugin_quad_remesher* provider);
+    int32_t (*register_graph_partitioner)(const mio_plugin_graph_partitioner* provider);
+    int32_t (*register_boolean)(const mio_plugin_boolean* provider);
+    int32_t (*register_crs)(const mio_plugin_crs* provider);
+    int32_t (*register_remesher)(const mio_plugin_remesher* provider);
+    int32_t (*register_openvdb)(const mio_plugin_openvdb* provider);
+} mio_plugin_host;
+
+/** The type of the entry point `mio_plugin_init_v1`. */
+typedef int32_t (*mio_plugin_init_fn)(const mio_plugin_host* host, char* error, size_t error_size);
+
+/** Writes `message` into the host's error buffer and returns `status`. */
+static inline int32_t mio_plugin_set_error(char* error, size_t error_size, int32_t status,
+                                           const char* message) {
+    if (error != NULL && error_size > 0) {
+        size_t i = 0;
+        if (message != NULL)
+            for (; i + 1 < error_size && message[i] != '\0'; ++i)
+                error[i] = message[i];
+        error[i] = '\0';
+    }
+    return status;
+}
+
+#ifdef __cplusplus
+}
+#endif
+/* NOLINTEND(modernize-*,readability-identifier-naming) */
+
+#endif /* MESHIOPLUSPLUS_PLUGIN_API_H */
+// ===== end src/cpp/include/meshioplusplus/plugin_api.h =====
 // ===== begin src/cpp/providers/mmg/mmg_provider.hpp =====
 
 namespace meshioplusplus::providers {
@@ -52568,7 +53094,9 @@ namespace meshioplusplus::providers {
 RemesherProvider make_mmg_provider();
 
 /// Registers it as the remesher (the add-on's module init calls this).
-void register_mmg();
+inline void register_mmg() {
+    register_remesher(make_mmg_provider());
+}
 
 }  // namespace meshioplusplus::providers
 // ===== end src/cpp/providers/mmg/mmg_provider.hpp =====
@@ -52580,7 +53108,9 @@ namespace meshioplusplus::providers {
 TetMesherProvider make_netgen_provider();
 
 /// Registers it as the tetrahedral mesher (the add-on's module init calls this).
-void register_netgen();
+inline void register_netgen() {
+    register_tet_mesher(make_netgen_provider());
+}
 
 }  // namespace meshioplusplus::providers
 // ===== end src/cpp/providers/netgen/netgen_provider.hpp =====
@@ -57613,6 +58143,25 @@ void soup_drop_triangles(TriangleSoup& rSoup, const std::vector<std::uint8_t>& r
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/buried_shells.hpp =====
+// ===== begin src/cpp/src/detail/c_plugin_host.hpp =====
+/**
+ * @file detail/c_plugin_host.hpp
+ * @brief The host's half of the C plugin contract (`plugin_api.h`): the table a
+ *        plugin gets, whose `register_*` functions wrap its callbacks in the C++
+ *        providers of `providers.hpp`.
+ *
+ * Core-private. `load_plugin` (providers.cpp) is the only user.
+ */
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The table every plugin gets. Valid until the process ends.
+const mio_plugin_host& c_plugin_host() noexcept;
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/c_plugin_host.hpp =====
 // ===== begin src/cpp/src/detail/cdt2d.hpp =====
 /**
  * @file detail/cdt2d.hpp
@@ -73960,6 +74509,86 @@ double planar_loop_twice_area(const std::vector<std::array<double, 2>>& rPoints,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/planar_union.hpp =====
+// ===== begin src/cpp/src/detail/plugin_mesh.hpp =====
+/**
+ * @file detail/plugin_mesh.hpp
+ * @brief A mesh and errors as the C structs of `plugin_api.h`, and back.
+ *
+ * Core-private, and used by both sides of the plugin boundary: the host
+ * (c_plugin_host.cpp) and the plugins written in C++ (providers/c_plugin.hpp),
+ * which carry their own copy of the core.
+ */
+
+// System includes
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+using PluginAllocFn = void* (*)(std::size_t);
+using PluginFreeFn = void (*)(void*);
+
+/**
+ * @brief A mesh as a `mio_plugin_mesh` that borrows from it.
+ *
+ * Arrays of another type than the contract's (points that are not doubles, indices
+ * that are not int64) are converted and held here; the rest points into the mesh,
+ * which must outlive the view.
+ */
+class PluginMeshView {
+public:
+    /// @throws Unsupported for polygons of several sizes and polyhedra.
+    explicit PluginMeshView(const Mesh& rMesh);
+    PluginMeshView(const PluginMeshView&) = delete;
+    PluginMeshView& operator=(const PluginMeshView&) = delete;
+
+    const mio_plugin_mesh* Get() const { return &mMesh; }
+
+private:
+    void AddArray(const std::string& rName, std::int32_t Location, std::size_t Block,
+                  const NDArray& rArray);
+
+    mio_plugin_mesh mMesh{};
+    std::vector<double> mPoints;
+    std::vector<mio_plugin_cell_block> mBlocks;
+    std::vector<mio_plugin_array> mArrays;
+    std::vector<mio_plugin_region> mRegions;
+    // Each a deque: the elements stay in place while the structs above point at them.
+    std::deque<std::string> mStrings;
+    std::deque<std::vector<std::int64_t>> mIndices;
+};
+
+/// The mesh a plugin's struct describes, copied.
+/// @throws std::runtime_error naming the first thing that is not consistent.
+Mesh mesh_from_plugin(const mio_plugin_mesh& rMesh);
+
+/// Copies @p rMesh into @p rOut with @p pAlloc, for a result. Whatever was
+/// allocated before an exception is in @p rOut, so the host frees it.
+void mesh_to_plugin(const Mesh& rMesh, PluginAllocFn pAlloc, mio_plugin_mesh& rOut);
+
+/// Frees everything a result mesh points to.
+void free_plugin_mesh(mio_plugin_mesh& rMesh, PluginFreeFn pFree) noexcept;
+
+/// A copy of @p rValues or @p rText made with @p pAlloc.
+/// @throws std::bad_alloc
+template <class T>
+T* plugin_copy(const T* pValues, std::size_t Count, PluginAllocFn pAlloc);
+char* plugin_copy(const std::string& rText, PluginAllocFn pAlloc);
+
+/// The status and message of an exception thrown by @p rCall, or MIO_PLUGIN_OK.
+std::int32_t plugin_call(char* pError, std::size_t ErrorSize,
+                         const std::function<void()>& rCall) noexcept;
+
+/// Throws the exception a status stands for (nothing for MIO_PLUGIN_OK).
+void throw_plugin_status(std::int32_t Status, const std::string& rMessage);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/plugin_mesh.hpp =====
 // ===== begin src/cpp/src/detail/png_write.hpp =====
 /**
  * @file detail/png_write.hpp
@@ -109497,6 +110126,544 @@ void soup_drop_triangles(TriangleSoup& rSoup, const std::vector<std::uint8_t>& r
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/buried_shells.cpp =====
+// ===== begin src/cpp/src/detail/c_plugin_host.cpp =====
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+using PluginPoints = std::vector<std::array<double, 3>>;
+template <std::size_t N>
+using PluginCells = std::vector<std::array<std::int64_t, N>>;
+
+// calloc, so a plugin's half-filled struct holds null pointers.
+void* plugin_host_alloc(std::size_t Size) {
+    return std::calloc(1, Size > 0 ? Size : 1);
+}
+void plugin_host_free(void* pPointer) {
+    std::free(pPointer);
+}
+
+void plugin_host_log(std::int32_t Level, const char* pMessage) {
+    const std::string text = pMessage ? pMessage : "";
+    try {
+        if (Level <= MIO_PLUGIN_LOG_DEBUG)
+            log::debug("{}", text);
+        else if (Level == MIO_PLUGIN_LOG_INFO)
+            log::info("{}", text);
+        else if (Level == MIO_PLUGIN_LOG_WARN)
+            log::warn("{}", text);
+        else
+            log::error("{}", text);
+    } catch (...) {
+        // Ignored: a message that cannot be written is no reason to stop.
+    }
+}
+
+/// Runs @p rCall with a buffer for its message and throws what it reports.
+template <class F>
+void plugin_run(const std::string& rName, F&& rCall) {
+    std::array<char, 1024> message{};
+    const std::int32_t status = rCall(message.data(), message.size());
+    message.back() = '\0';
+    if (status != MIO_PLUGIN_OK)
+        throw_plugin_status(status, message[0] ? message.data()
+                                               : rName + " failed with status " +
+                                                     std::to_string(status));
+}
+
+/// A result struct, zeroed and sized, whose pointers are freed on every way out.
+template <class T, class TFree>
+class PluginResult {
+public:
+    explicit PluginResult(TFree Free) : mFree(Free) { mValue.struct_size = sizeof(T); }
+    PluginResult(const PluginResult&) = delete;
+    PluginResult& operator=(const PluginResult&) = delete;
+    ~PluginResult() { mFree(mValue); }
+    T* operator->() { return &mValue; }
+    T* Get() { return &mValue; }
+
+private:
+    T mValue{};
+    TFree mFree;
+};
+
+const double* plugin_flat(const PluginPoints& rPoints) {
+    return rPoints.empty() ? nullptr : rPoints.front().data();
+}
+template <std::size_t N>
+const std::int64_t* plugin_flat(const PluginCells<N>& rCells) {
+    return rCells.empty() ? nullptr : rCells.front().data();
+}
+
+[[noreturn]] void plugin_result_bad(const std::string& rName, const char* pWhat) {
+    throw std::runtime_error(rName + ": the plugin returned " + pWhat);
+}
+
+PluginPoints plugin_points(const std::string& rName, std::int64_t Count, const double* pPoints) {
+    if (Count < 0 || (Count > 0 && !pPoints))
+        plugin_result_bad(rName, "no points");
+    PluginPoints out(static_cast<std::size_t>(Count));
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = {pPoints[3 * i], pPoints[3 * i + 1], pPoints[3 * i + 2]};
+    return out;
+}
+
+template <std::size_t N>
+PluginCells<N> plugin_cells(const std::string& rName, std::int64_t Count,
+                            const std::int64_t* pCells, std::int64_t NumPoints) {
+    if (Count < 0 || (Count > 0 && !pCells))
+        plugin_result_bad(rName, "no cells");
+    PluginCells<N> out(static_cast<std::size_t>(Count));
+    for (std::size_t i = 0; i < out.size(); ++i)
+        for (std::size_t k = 0; k < N; ++k) {
+            const std::int64_t node = pCells[N * i + k];
+            if (node < 0 || node >= NumPoints)
+                plugin_result_bad(rName, "a cell that names a point it does not have");
+            out[i][k] = node;
+        }
+    return out;
+}
+
+/// The part every provider's struct has. False when it cannot be registered.
+template <class T>
+bool plugin_describes(const T* pProvider) {
+    return pProvider && pProvider->struct_size >= sizeof(T) && pProvider->name &&
+           *pProvider->name;
+}
+
+std::string plugin_version(const char* pVersion) {
+    return pVersion ? pVersion : "";
+}
+
+/// Registers through @p rCall; no exception may reach the plugin.
+template <class F>
+std::int32_t plugin_register(bool Valid, F&& rCall) {
+    if (!Valid)
+        return MIO_PLUGIN_ERR_INVALID_ARG;
+    return plugin_call(nullptr, 0, rCall);
+}
+
+// --- the kinds that take arrays --------------------------------------------------------
+
+std::int32_t plugin_register_tet(const mio_plugin_tet_mesher* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->mesh_region, [&] {
+        TetMesherProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mKeepsBoundary = pProvider->keeps_boundary != 0;
+        provider.mMeshRegion = [name = provider.mName, user = pProvider->user_data,
+                                call = pProvider->mesh_region](const TetMeshRegionRequest& rIn) {
+            mio_plugin_tet_request request{};
+            request.struct_size = sizeof(request);
+            request.num_points = static_cast<std::int64_t>(rIn.mPoints.size());
+            request.points = plugin_flat(rIn.mPoints);
+            request.num_triangles = static_cast<std::int64_t>(rIn.mTriangles.size());
+            request.triangles = plugin_flat(rIn.mTriangles);
+            request.max_size = rIn.mMaxSize;
+            request.grading = rIn.mGrading;
+            request.optimize_steps = rIn.mOptimizeSteps;
+            const auto release = [](mio_plugin_tet_result& rResult) {
+                plugin_host_free(rResult.points);
+                plugin_host_free(rResult.tets);
+            };
+            PluginResult<mio_plugin_tet_result, decltype(release)> result(release);
+            plugin_run(name, [&](char* pError, std::size_t Size) {
+                return call(user, &request, result.Get(), pError, Size);
+            });
+            TetMeshRegionResult out;
+            out.mPoints = plugin_points(name, result->num_points, result->points);
+            out.mTets = plugin_cells<4>(name, result->num_tets, result->tets, result->num_points);
+            out.mBoundaryPreserved = result->boundary_preserved != 0;
+            return out;
+        };
+        if (pProvider->is_default)
+            register_tet_mesher(provider);
+        add_tet_mesher(std::move(provider));
+    });
+}
+
+std::int32_t plugin_register_quad(const mio_plugin_quad_remesher* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->remesh, [&] {
+        QuadRemesherProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mRemesh = [name = provider.mName, user = pProvider->user_data,
+                            call = pProvider->remesh](const QuadRemeshRequest& rIn) {
+            mio_plugin_quad_request request{};
+            request.struct_size = sizeof(request);
+            request.num_points = static_cast<std::int64_t>(rIn.mPoints.size());
+            request.points = plugin_flat(rIn.mPoints);
+            request.num_triangles = static_cast<std::int64_t>(rIn.mTriangles.size());
+            request.triangles = plugin_flat(rIn.mTriangles);
+            request.target_faces = rIn.mTargetFaces;
+            request.sharp = rIn.mSharp;
+            request.boundary = rIn.mBoundary;
+            request.adaptive = rIn.mAdaptive;
+            request.dominant = rIn.mDominant;
+            request.seed = rIn.mSeed;
+            const auto release = [](mio_plugin_quad_result& rResult) {
+                plugin_host_free(rResult.points);
+                plugin_host_free(rResult.quads);
+                plugin_host_free(rResult.triangles);
+            };
+            PluginResult<mio_plugin_quad_result, decltype(release)> result(release);
+            plugin_run(name, [&](char* pError, std::size_t Size) {
+                return call(user, &request, result.Get(), pError, Size);
+            });
+            QuadRemeshResult out;
+            out.mPoints = plugin_points(name, result->num_points, result->points);
+            out.mQuads =
+                plugin_cells<4>(name, result->num_quads, result->quads, result->num_points);
+            out.mTriangles =
+                plugin_cells<3>(name, result->num_triangles, result->triangles, result->num_points);
+            return out;
+        };
+        add_quad_remesher(std::move(provider));
+    });
+}
+
+std::int32_t plugin_register_partitioner(const mio_plugin_graph_partitioner* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->partition, [&] {
+        GraphPartitionerProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mPartition = [name = provider.mName, user = pProvider->user_data,
+                               call = pProvider->partition](const GraphPartitionerRequest& rIn) {
+            mio_plugin_graph_request request{};
+            request.struct_size = sizeof(request);
+            request.num_vertices = static_cast<std::int64_t>(rIn.mNumVertices);
+            request.row_offsets = rIn.mpXadj;
+            request.neighbours = rIn.mpAdjncy;
+            request.weights = rIn.mpWeights;
+            request.num_parts = rIn.mNParts;
+            request.mode = rIn.mMode;
+            request.imbalance = rIn.mImbalance;
+            request.seed = rIn.mSeed;
+            std::vector<std::int64_t> parts(rIn.mNumVertices, -1);
+            plugin_run(name, [&](char* pError, std::size_t Size) {
+                return call(user, &request, parts.data(), pError, Size);
+            });
+            for (const std::int64_t part : parts)
+                if (part < 0 || part >= rIn.mNParts)
+                    plugin_result_bad(name, "a part that was not asked for");
+            return parts;
+        };
+        add_graph_partitioner(std::move(provider));
+    });
+}
+
+std::int32_t plugin_register_boolean(const mio_plugin_boolean* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->compute, [&] {
+        BooleanProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mBoolean = [name = provider.mName, user = pProvider->user_data,
+                             call = pProvider->compute](const BooleanRequest& rIn) {
+            mio_plugin_boolean_request request{};
+            request.struct_size = sizeof(request);
+            request.op = rIn.mOp;
+            request.num_points_a = static_cast<std::int64_t>(rIn.mPointsA.size());
+            request.points_a = plugin_flat(rIn.mPointsA);
+            request.num_triangles_a = static_cast<std::int64_t>(rIn.mTrianglesA.size());
+            request.triangles_a = plugin_flat(rIn.mTrianglesA);
+            request.num_points_b = static_cast<std::int64_t>(rIn.mPointsB.size());
+            request.points_b = plugin_flat(rIn.mPointsB);
+            request.num_triangles_b = static_cast<std::int64_t>(rIn.mTrianglesB.size());
+            request.triangles_b = plugin_flat(rIn.mTrianglesB);
+            const auto release = [](mio_plugin_surface& rResult) {
+                plugin_host_free(rResult.points);
+                plugin_host_free(rResult.triangles);
+            };
+            PluginResult<mio_plugin_surface, decltype(release)> result(release);
+            plugin_run(name, [&](char* pError, std::size_t Size) {
+                return call(user, &request, result.Get(), pError, Size);
+            });
+            BooleanReply out;
+            out.mPoints = plugin_points(name, result->num_points, result->points);
+            out.mTriangles =
+                plugin_cells<3>(name, result->num_triangles, result->triangles, result->num_points);
+            return out;
+        };
+        register_boolean_provider(std::move(provider));
+    });
+}
+
+std::int32_t plugin_register_crs(const mio_plugin_crs* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->transform, [&] {
+        CrsProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mTransform = [name = provider.mName, user = pProvider->user_data,
+                               call = pProvider->transform](const CrsRequest& rIn) {
+            PluginPoints points = rIn.mPoints;
+            plugin_run(name, [&](char* pError, std::size_t Size) {
+                return call(user, rIn.mSourceCrs.c_str(), rIn.mTargetCrs.c_str(),
+                            static_cast<std::int64_t>(points.size()),
+                            points.empty() ? nullptr : points.front().data(), pError, Size);
+            });
+            return points;
+        };
+        register_crs_provider(std::move(provider));
+    });
+}
+
+// --- the kinds that take a mesh -----------------------------------------------------------
+
+std::vector<const char*> plugin_names(const std::vector<std::string>& rNames) {
+    std::vector<const char*> out;
+    out.reserve(rNames.size());
+    for (const std::string& r_name : rNames)
+        out.push_back(r_name.c_str());
+    return out;
+}
+
+/// `MmgParameters` as the contract's struct, with the arrays it points to.
+struct PluginRemeshParams {
+    mio_plugin_remesh_params mParams{};
+    std::vector<const char*> mRequired;
+    std::vector<mio_plugin_local_size> mLocal;
+
+    explicit PluginRemeshParams(const MmgParameters& rIn) : mRequired(plugin_names(rIn.mRequired)) {
+        for (const MmgLocalParameter& r_local : rIn.mLocal)
+            mLocal.push_back({sizeof(mio_plugin_local_size), r_local.mRegion.c_str(), r_local.mHmin,
+                              r_local.mHmax, r_local.mHausd});
+        mParams.struct_size = sizeof(mParams);
+        mParams.hmin = rIn.mHmin;
+        mParams.hmax = rIn.mHmax;
+        mParams.hausd = rIn.mHausd;
+        mParams.hgrad = rIn.mHgrad;
+        mParams.hgradreq = rIn.mHgradreq;
+        mParams.angle_detection = rIn.mAngleDetection;
+        mParams.optim = rIn.mOptim;
+        mParams.no_insert = rIn.mNoInsert;
+        mParams.no_swap = rIn.mNoSwap;
+        mParams.no_move = rIn.mNoMove;
+        mParams.no_surf = rIn.mNoSurf;
+        mParams.nreg = rIn.mNreg;
+        mParams.opnbdy = rIn.mOpnbdy;
+        mParams.verbose = rIn.mVerbose;
+        mParams.mem_mb = rIn.mMem;
+        mParams.num_frozen = static_cast<std::int64_t>(rIn.mFrozen.size());
+        mParams.frozen = rIn.mFrozen.data();
+        mParams.num_required = static_cast<std::int64_t>(mRequired.size());
+        mParams.required = mRequired.data();
+        mParams.num_local = static_cast<std::int64_t>(mLocal.size());
+        mParams.local = mLocal.data();
+    }
+    PluginRemeshParams(const PluginRemeshParams&) = delete;
+    PluginRemeshParams& operator=(const PluginRemeshParams&) = delete;
+};
+
+/// One call of a remesher: `rCall(mesh, params, result, report, error, size)`.
+template <class F>
+Mesh plugin_remesh(const std::string& rName, const Mesh& rMesh, const MmgParameters& rParameters,
+                   MmgReport& rReport, std::int64_t (&rCounts)[2], F&& rCall) {
+    const PluginMeshView mesh(rMesh);
+    const PluginRemeshParams params(rParameters);
+    const auto release_mesh = [](mio_plugin_mesh& rResult) {
+        free_plugin_mesh(rResult, plugin_host_free);
+    };
+    const auto release_report = [](mio_plugin_remesh_report& rResult) {
+        plugin_host_free(rResult.library);
+        plugin_host_free(rResult.warnings);
+    };
+    PluginResult<mio_plugin_mesh, decltype(release_mesh)> result(release_mesh);
+    PluginResult<mio_plugin_remesh_report, decltype(release_report)> report(release_report);
+    plugin_run(rName, [&](char* pError, std::size_t Size) {
+        return rCall(mesh.Get(), &params.mParams, result.Get(), report.Get(), pError, Size);
+    });
+    Mesh out = mesh_from_plugin(*result.Get());
+
+    rReport.mStatus = report->low_failure ? MmgStatus::LowFailure : MmgStatus::Success;
+    rReport.mLibrary = report->library ? report->library : rName;
+    const std::string warnings = report->warnings ? report->warnings : "";
+    for (std::size_t at = 0; at < warnings.size();) {
+        const std::size_t end = std::min(warnings.find('\n', at), warnings.size());
+        if (end > at)
+            rReport.mWarnings.push_back(warnings.substr(at, end - at));
+        at = end + 1;
+    }
+    rReport.mNumPointsIn = static_cast<std::int64_t>(rMesh.NumPoints());
+    rReport.mNumPointsOut = static_cast<std::int64_t>(out.NumPoints());
+    rReport.mNumElementsIn = report->num_elements_in;
+    rReport.mNumElementsOut = report->num_elements_out;
+    for (const auto& [r_metric, r_summary] : compute_quality(out).mMetrics)
+        if (r_metric == "quality:aspect_ratio")
+            rReport.mQuality = r_summary;
+    rCounts[0] = report->num_subdomains;
+    rCounts[1] = report->num_holes;
+    return out;
+}
+
+std::int32_t plugin_register_remesher(const mio_plugin_remesher* pProvider) {
+    return plugin_register(plugin_describes(pProvider), [&] {
+        RemesherProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mElas = pProvider->move != nullptr;
+        provider.mIndexBits = pProvider->index_bits;
+        const std::string name = provider.mName;
+        void* const p_user = pProvider->user_data;
+        // What the plugin leaves out is refused by name, not reported as "no MMG".
+        const auto missing = [&name](const char* pOp) {
+            return [what = "the remesher '" + name + "' was built without " + pOp]() {
+                throw Unsupported(what);
+            };
+        };
+        provider.mAdapt = [refuse = missing("adapt")](auto&&...) -> AdaptResult {
+            refuse();
+            return {};
+        };
+        provider.mDiscretizeLevelset = [refuse = missing("discretize_levelset")](
+                                           auto&&...) -> DiscretizeLevelsetResult {
+            refuse();
+            return {};
+        };
+        provider.mMeshDomain = [refuse = missing("mesh_domain")](auto&&...) -> MeshDomainResult {
+            refuse();
+            return {};
+        };
+        provider.mMove = [refuse = missing("move (for MMG: ELAS)")](auto&&...) -> AdaptResult {
+            refuse();
+            return {};
+        };
+        if (pProvider->adapt)
+            provider.mAdapt = [name, p_user, call = pProvider->adapt](const Mesh& rMesh,
+                                                                      const AdaptOptions& rIn) {
+                const mio_plugin_adapt_opts opts{sizeof(opts), rIn.mHsiz, rIn.mSize.c_str(),
+                                                 rIn.mMetric.c_str()};
+                AdaptResult out;
+                std::int64_t counts[2];
+                out.mMesh = plugin_remesh(name, rMesh, rIn.mParameters, out.mReport, counts,
+                                          [&](auto pMesh, auto pParams, auto... Rest) {
+                                              return call(p_user, pMesh, pParams, &opts, Rest...);
+                                          });
+                return out;
+            };
+        if (pProvider->discretize_levelset)
+            provider.mDiscretizeLevelset = [name, p_user, call = pProvider->discretize_levelset](
+                                               const Mesh& rMesh,
+                                               const DiscretizeLevelsetOptions& rIn) {
+                std::vector<mio_plugin_material> materials;
+                materials.reserve(rIn.mMaterials.size());
+                for (const MmgMaterial& r_material : rIn.mMaterials)
+                    materials.push_back({sizeof(mio_plugin_material), r_material.mRef,
+                                         r_material.mRefInside, r_material.mRefOutside,
+                                         r_material.mSplit, 0});
+                const mio_plugin_levelset_opts opts{sizeof(opts),
+                                                    rIn.mLevelSet.c_str(),
+                                                    rIn.mIsovalue,
+                                                    rIn.mRemoveSmallComponents,
+                                                    static_cast<std::int64_t>(materials.size()),
+                                                    materials.data()};
+                DiscretizeLevelsetResult out;
+                std::int64_t counts[2];
+                out.mMesh = plugin_remesh(name, rMesh, rIn.mParameters, out.mReport, counts,
+                                          [&](auto pMesh, auto pParams, auto... Rest) {
+                                              return call(p_user, pMesh, pParams, &opts, Rest...);
+                                          });
+                return out;
+            };
+        if (pProvider->mesh_domain)
+            provider.mMeshDomain = [name, p_user, call = pProvider->mesh_domain](
+                                       const Mesh& rBoundary, const MeshDomainOptions& rIn) {
+                const mio_plugin_domain_opts opts{
+                    sizeof(opts), rIn.mHsiz, rIn.mSize.c_str(),
+                    static_cast<std::int64_t>(rIn.mHoles.size() / 2), rIn.mHoles.data()};
+                MeshDomainResult out;
+                std::int64_t counts[2];
+                out.mMesh = plugin_remesh(name, rBoundary, rIn.mParameters, out.mReport, counts,
+                                          [&](auto pMesh, auto pParams, auto... Rest) {
+                                              return call(p_user, pMesh, pParams, &opts, Rest...);
+                                          });
+                out.mNumSubdomains = counts[0];
+                out.mNumHoles = counts[1];
+                return out;
+            };
+        if (pProvider->move)
+            provider.mMove = [name, p_user, call = pProvider->move](const Mesh& rMesh,
+                                                                    const MoveOptions& rIn) {
+                const std::vector<const char*> moving = plugin_names(rIn.mMoving);
+                const mio_plugin_move_opts opts{sizeof(opts),
+                                                rIn.mDisplacement.c_str(),
+                                                static_cast<std::int64_t>(moving.size()),
+                                                moving.data(),
+                                                rIn.mLagrangian,
+                                                0};
+                AdaptResult out;
+                std::int64_t counts[2];
+                out.mMesh = plugin_remesh(name, rMesh, rIn.mParameters, out.mReport, counts,
+                                          [&](auto pMesh, auto pParams, auto... Rest) {
+                                              return call(p_user, pMesh, pParams, &opts, Rest...);
+                                          });
+                return out;
+            };
+        register_remesher(std::move(provider));
+    });
+}
+
+std::int32_t plugin_register_openvdb(const mio_plugin_openvdb* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->read && pProvider->write, [&] {
+        OpenVdbProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mRead = [name = provider.mName, user = pProvider->user_data,
+                          call = pProvider->read](const std::string& rPath) {
+            const auto release = [](mio_plugin_mesh& rResult) {
+                free_plugin_mesh(rResult, plugin_host_free);
+            };
+            PluginResult<mio_plugin_mesh, decltype(release)> result(release);
+            plugin_run(name, [&](char* pError, std::size_t Size) {
+                return call(user, rPath.c_str(), result.Get(), pError, Size);
+            });
+            return mesh_from_plugin(*result.Get());
+        };
+        provider.mWrite = [name = provider.mName, user = pProvider->user_data,
+                           call = pProvider->write](const std::string& rPath, const Mesh& rMesh) {
+            const PluginMeshView mesh(rMesh);
+            plugin_run(name, [&](char* pError, std::size_t Size) {
+                return call(user, rPath.c_str(), mesh.Get(), pError, Size);
+            });
+        };
+        register_openvdb_provider(std::move(provider));
+    });
+}
+
+}  // namespace
+
+const mio_plugin_host& c_plugin_host() noexcept {
+    static const mio_plugin_host s_host{sizeof(mio_plugin_host),
+                                        MIO_PLUGIN_API_VERSION,
+                                        0,
+                                        MESHIOPLUSPLUS_VERSION_STRING,
+                                        plugin_host_alloc,
+                                        plugin_host_free,
+                                        plugin_host_log,
+                                        plugin_register_tet,
+                                        plugin_register_quad,
+                                        plugin_register_partitioner,
+                                        plugin_register_boolean,
+                                        plugin_register_crs,
+                                        plugin_register_remesher,
+                                        plugin_register_openvdb};
+    return s_host;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/c_plugin_host.cpp =====
 // ===== begin src/cpp/src/detail/cdt2d.cpp =====
 #include <algorithm>
 #include <array>
@@ -121681,7 +122848,18 @@ void* dynlib_open(const std::string& rPath, std::string& rError) {
     std::wstring wide(static_cast<std::size_t>(n > 0 ? n : 1), L'\0');
     if (n > 0)
         MultiByteToWideChar(CP_UTF8, 0, rPath.c_str(), -1, wide.data(), n);
-    HMODULE h = LoadLibraryW(wide.c_str());
+    // With this flag the libraries a plugin brings are looked for beside it, not beside
+    // the program; it needs a full path, so a bare name is left to the plain search.
+    HMODULE h = nullptr;
+    if (rPath.find_first_of("/\\") == std::string::npos) {
+        h = LoadLibraryW(wide.c_str());
+    } else {
+        std::wstring full(
+            static_cast<std::size_t>(GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr)) + 1,
+            L'\0');
+        GetFullPathNameW(wide.c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr);
+        h = LoadLibraryExW(full.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    }
     if (!h)
         rError = "LoadLibrary failed with error " + std::to_string(GetLastError());
     return reinterpret_cast<void*>(h);
@@ -147455,6 +148633,418 @@ PlanarRegion planar_region(const PlanarSoup& rAdd, const PlanarSoup& rSubtract,
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/planar_union.cpp =====
+// ===== begin src/cpp/src/detail/plugin_mesh.cpp =====
+#include <cstring>
+#include <limits>
+#include <new>
+#include <stdexcept>
+#include <type_traits>
+#include <utility>
+
+// Project includes
+
+// Project includes (private, not installed)
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+[[noreturn]] void plugin_mesh_bad(const std::string& rWhat) {
+    throw std::runtime_error("the plugin returned a mesh with " + rWhat);
+}
+
+/// The product of @p First and @p Second as a size.
+std::size_t plugin_count(std::int64_t First, std::int64_t Second, const char* pWhat) {
+    if (First < 0 || Second < 0 ||
+        (Second > 0 && First > std::numeric_limits<std::int64_t>::max() / 8 / Second))
+        plugin_mesh_bad(std::string("a bad number of ") + pWhat);
+    return static_cast<std::size_t>(First) * static_cast<std::size_t>(Second);
+}
+
+/// Reports a count without its array.
+void plugin_need(const void* pArray, std::size_t Count, const char* pWhat) {
+    if (Count > 0 && !pArray)
+        plugin_mesh_bad(std::string("no ") + pWhat);
+}
+
+/// Element @p Index of an array of structs whose size is the plugin's.
+template <class T>
+const T& plugin_item(const T* pFirst, std::int64_t Index) {
+    if (pFirst->struct_size < sizeof(T) || pFirst->struct_size % alignof(T) != 0)
+        plugin_mesh_bad("a struct without its struct_size");
+    return *MIO_PLUGIN_AT(const T, pFirst, Index);
+}
+
+std::string plugin_text(const char* pText) {
+    return pText ? std::string(pText) : std::string();
+}
+
+/// An owned array of @p rShape filled from @p pData.
+NDArray plugin_array(DType Type, std::vector<std::size_t> Shape, const void* pData) {
+    NDArray out(Type, std::move(Shape));
+    if (out.Nbytes() > 0)
+        std::memcpy(out.Data(), pData, out.Nbytes());
+    return out;
+}
+
+NDArray plugin_data_array(const mio_plugin_array& rArray, std::size_t Rows, bool HasRows) {
+    const std::string name = plugin_text(rArray.name);
+    const auto bad = [&](const char* pWhat) {
+        plugin_mesh_bad("a data array '" + name + "' " + pWhat);
+    };
+    if (rArray.dtype < MIO_PLUGIN_FLOAT32 || rArray.dtype > MIO_PLUGIN_UINT64)
+        bad("of an unknown type");
+    if (rArray.num_dims < 0 || rArray.num_dims > 32 || (rArray.num_dims > 0 && !rArray.shape))
+        bad("without a shape");
+    std::vector<std::size_t> shape;
+    std::int64_t total = 1;
+    for (std::int64_t d = 0; d < rArray.num_dims; ++d) {
+        total = static_cast<std::int64_t>(plugin_count(total, rArray.shape[d], "values"));
+        shape.push_back(static_cast<std::size_t>(rArray.shape[d]));
+    }
+    if (HasRows && (shape.empty() || shape[0] != Rows))
+        bad("of the wrong length");
+    if (total > 0 && !rArray.data)
+        bad("without its values");
+    return plugin_array(static_cast<DType>(rArray.dtype), std::move(shape), rArray.data);
+}
+
+}  // namespace
+
+// --- a mesh as the contract's structs -------------------------------------------------
+
+PluginMeshView::PluginMeshView(const Mesh& rMesh) {
+    mMesh.struct_size = sizeof(mMesh);
+    const NDArray& r_points = rMesh.Points();
+    mMesh.num_points = static_cast<std::int64_t>(rMesh.NumPoints());
+    mMesh.dim = static_cast<std::int64_t>(rMesh.PointDim());
+    if (r_points.Dtype() == DType::Float64) {
+        mMesh.points = const_cast<double*>(r_points.As<double>());
+    } else {
+        mPoints.resize(r_points.Size());
+        for (std::size_t i = 0; i < mPoints.size(); ++i)
+            mPoints[i] = read_double(r_points, i);
+        mMesh.points = mPoints.data();
+    }
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cells = rMesh.Cells(b);
+        if (cells.IsRagged())
+            throw Unsupported("a provider plugin takes no polyhedra and no polygons of several "
+                              "sizes (convert_cells first)");
+        mio_plugin_cell_block block{};
+        block.struct_size = sizeof(block);
+        block.type = mStrings.emplace_back(cells.Type()).c_str();
+        block.num_cells = static_cast<std::int64_t>(cells.NumCells());
+        block.nodes_per_cell = static_cast<std::int64_t>(cells.NodesPerCell());
+        const NDArray& r_conn = cells.Conn();
+        if (r_conn.Dtype() == DType::Int64) {
+            block.connectivity = const_cast<std::int64_t*>(r_conn.As<std::int64_t>());
+        } else {
+            std::vector<std::int64_t>& r_copy = mIndices.emplace_back(r_conn.Size());
+            for (std::size_t i = 0; i < r_copy.size(); ++i)
+                r_copy[i] = read_int(r_conn, i);
+            block.connectivity = r_copy.data();
+        }
+        mBlocks.push_back(block);
+    }
+    for (const std::string& r_name : rMesh.PointDataNames())
+        AddArray(r_name, MIO_PLUGIN_POINT_DATA, 0, rMesh.PointData(r_name));
+    for (const std::string& r_name : rMesh.CellDataNames())
+        for (std::size_t b = 0; b < rMesh.CellDataNumBlocks(r_name); ++b)
+            AddArray(r_name, MIO_PLUGIN_CELL_DATA, b, rMesh.CellData(r_name, b));
+    for (const std::string& r_name : rMesh.FieldDataNames())
+        AddArray(r_name, MIO_PLUGIN_FIELD_DATA, 0, rMesh.FieldData(r_name));
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r) {
+        const Region& r_region = rMesh.Region(r);
+        mio_plugin_region region{};
+        region.struct_size = sizeof(region);
+        region.name = r_region.mName.c_str();
+        region.kind = static_cast<std::int32_t>(r_region.mKind);
+        region.dim = r_region.mDim;
+        region.tag = r_region.mTag;
+        region.num_entries = static_cast<std::int64_t>(r_region.NumEntries());
+        region.entries = const_cast<std::int64_t*>(r_region.Entries());
+        mRegions.push_back(region);
+    }
+    mMesh.num_blocks = static_cast<std::int64_t>(mBlocks.size());
+    mMesh.blocks = mBlocks.data();
+    mMesh.num_arrays = static_cast<std::int64_t>(mArrays.size());
+    mMesh.arrays = mArrays.data();
+    mMesh.num_regions = static_cast<std::int64_t>(mRegions.size());
+    mMesh.regions = mRegions.data();
+}
+
+void PluginMeshView::AddArray(const std::string& rName, std::int32_t Location, std::size_t Block,
+                              const NDArray& rArray) {
+    std::vector<std::int64_t>& r_shape = mIndices.emplace_back();
+    for (const std::size_t extent : rArray.Shape())
+        r_shape.push_back(static_cast<std::int64_t>(extent));
+    mio_plugin_array array{};
+    array.struct_size = sizeof(array);
+    array.name = mStrings.emplace_back(rName).c_str();
+    array.location = Location;
+    array.dtype = static_cast<std::int32_t>(rArray.Dtype());
+    array.block = static_cast<std::int64_t>(Block);
+    array.num_dims = static_cast<std::int64_t>(r_shape.size());
+    array.shape = r_shape.data();
+    array.data = const_cast<void*>(static_cast<const void*>(rArray.Data()));
+    mArrays.push_back(array);
+}
+
+// --- a mesh from the contract's structs ------------------------------------------------
+
+Mesh mesh_from_plugin(const mio_plugin_mesh& rMesh) {
+    if (rMesh.dim < 1 || rMesh.dim > 3)
+        plugin_mesh_bad("points of " + std::to_string(rMesh.dim) + " coordinates");
+    const std::size_t coordinates = plugin_count(rMesh.num_points, rMesh.dim, "points");
+    plugin_need(rMesh.points, coordinates, "points");
+    const auto num_points = static_cast<std::size_t>(rMesh.num_points);
+    Mesh out;
+    out.AssignPoints(plugin_array(DType::Float64, {num_points, static_cast<std::size_t>(rMesh.dim)},
+                                  rMesh.points));
+
+    plugin_need(rMesh.blocks, plugin_count(rMesh.num_blocks, 1, "cell blocks"), "cell blocks");
+    std::vector<std::size_t> block_sizes;
+    std::int64_t num_cells = 0;
+    for (std::int64_t b = 0; b < rMesh.num_blocks; ++b) {
+        const mio_plugin_cell_block& r_block = plugin_item(rMesh.blocks, b);
+        const std::size_t size = plugin_count(r_block.num_cells, r_block.nodes_per_cell, "nodes");
+        plugin_need(r_block.type, 1, "a cell block's type");
+        plugin_need(r_block.connectivity, size, "a cell block's connectivity");
+        for (std::size_t i = 0; i < size; ++i)
+            if (r_block.connectivity[i] < 0 || r_block.connectivity[i] >= rMesh.num_points)
+                plugin_mesh_bad("a cell that names a point it does not have");
+        const auto cells = static_cast<std::size_t>(r_block.num_cells);
+        out.AddCellBlock(
+            r_block.type,
+            plugin_array(DType::Int64, {cells, static_cast<std::size_t>(r_block.nodes_per_cell)},
+                         r_block.connectivity));
+        block_sizes.push_back(cells);
+        num_cells += r_block.num_cells;
+    }
+
+    plugin_need(rMesh.arrays, plugin_count(rMesh.num_arrays, 1, "data arrays"), "data arrays");
+    // A cell array arrives block by block, in any order.
+    std::vector<std::pair<std::string, std::vector<NDArray>>> cell_data;
+    for (std::int64_t a = 0; a < rMesh.num_arrays; ++a) {
+        const mio_plugin_array& r_array = plugin_item(rMesh.arrays, a);
+        const std::string name = plugin_text(r_array.name);
+        if (r_array.location == MIO_PLUGIN_POINT_DATA) {
+            out.AddPointData(name, plugin_data_array(r_array, num_points, true));
+        } else if (r_array.location == MIO_PLUGIN_FIELD_DATA) {
+            out.AddFieldData(name, plugin_data_array(r_array, 0, false));
+        } else if (r_array.location == MIO_PLUGIN_CELL_DATA) {
+            if (r_array.block < 0 || r_array.block >= rMesh.num_blocks)
+                plugin_mesh_bad("a data array '" + name + "' of a block it does not have");
+            const auto block = static_cast<std::size_t>(r_array.block);
+            std::size_t at = 0;
+            while (at < cell_data.size() && cell_data[at].first != name)
+                ++at;
+            if (at == cell_data.size())
+                cell_data.emplace_back(name, std::vector<NDArray>(block_sizes.size()));
+            cell_data[at].second[block] = plugin_data_array(r_array, block_sizes[block], true);
+        } else {
+            plugin_mesh_bad("a data array '" + name + "' at an unknown location");
+        }
+    }
+    for (auto& [r_name, r_blocks] : cell_data) {
+        for (const NDArray& r_block : r_blocks)
+            if (r_block.Shape().empty())
+                plugin_mesh_bad("a data array '" + r_name + "' that misses a cell block");
+        out.AddCellData(r_name, std::move(r_blocks));
+    }
+
+    plugin_need(rMesh.regions, plugin_count(rMesh.num_regions, 1, "regions"), "regions");
+    for (std::int64_t r = 0; r < rMesh.num_regions; ++r) {
+        const mio_plugin_region& r_region = plugin_item(rMesh.regions, r);
+        const std::string name = plugin_text(r_region.name);
+        if (r_region.kind < MIO_PLUGIN_REGION_POINT || r_region.kind > MIO_PLUGIN_REGION_SIDE)
+            plugin_mesh_bad("a region '" + name + "' of an unknown kind");
+        const auto kind = static_cast<RegionKind>(r_region.kind);
+        const std::size_t stride = kind == RegionKind::Side ? 2 : 1;
+        const std::size_t size =
+            plugin_count(r_region.num_entries, static_cast<std::int64_t>(stride), "region entries");
+        plugin_need(r_region.entries, size, "a region's entries");
+        const std::int64_t limit = kind == RegionKind::Point ? rMesh.num_points : num_cells;
+        for (std::size_t i = 0; i < size; i += stride)
+            if (r_region.entries[i] < 0 || r_region.entries[i] >= limit ||
+                (stride == 2 && r_region.entries[i + 1] < 0))
+                plugin_mesh_bad("a region '" + name + "' that names what it does not have");
+        std::vector<std::size_t> shape{size / stride};
+        if (stride == 2)
+            shape.push_back(2);
+        out.AddRegion(Region(name, kind, r_region.dim, r_region.tag,
+                             plugin_array(DType::Int64, std::move(shape), r_region.entries)));
+    }
+    return out;
+}
+
+// --- a result, allocated by the host ------------------------------------------------------
+
+template <class T>
+T* plugin_copy(const T* pValues, std::size_t Count, PluginAllocFn pAlloc) {
+    if (Count == 0)
+        return nullptr;
+    if (Count > std::numeric_limits<std::size_t>::max() / sizeof(T))
+        throw std::bad_alloc();
+    void* const p_out = pAlloc(Count * sizeof(T));
+    if (!p_out)
+        throw std::bad_alloc();
+    std::memcpy(p_out, pValues, Count * sizeof(T));
+    return static_cast<T*>(p_out);
+}
+template double* plugin_copy(const double*, std::size_t, PluginAllocFn);
+template std::int64_t* plugin_copy(const std::int64_t*, std::size_t, PluginAllocFn);
+
+char* plugin_copy(const std::string& rText, PluginAllocFn pAlloc) {
+    return plugin_copy<char>(rText.c_str(), rText.size() + 1, pAlloc);
+}
+
+namespace {
+
+/// Zeroed room for @p Count structs, so a result is freed right at any moment.
+template <class T>
+T* plugin_structs(std::int64_t Count, PluginAllocFn pAlloc) {
+    const std::vector<T> zero(static_cast<std::size_t>(Count));
+    return plugin_copy(zero.data(), zero.size(), pAlloc);
+}
+
+}  // namespace
+
+void mesh_to_plugin(const Mesh& rMesh, PluginAllocFn pAlloc, mio_plugin_mesh& rOut) {
+    const PluginMeshView view(rMesh);
+    const mio_plugin_mesh& r_in = *view.Get();
+    const auto count = [](std::int64_t First, std::int64_t Second) {
+        return static_cast<std::size_t>(First) * static_cast<std::size_t>(Second);
+    };
+    rOut.points = plugin_copy(r_in.points, count(r_in.num_points, r_in.dim), pAlloc);
+    rOut.num_points = r_in.num_points;
+    rOut.dim = r_in.dim;
+    // A count goes in with its array of zeroed structs, and each struct is filled in place.
+    rOut.blocks = plugin_structs<mio_plugin_cell_block>(r_in.num_blocks, pAlloc);
+    rOut.num_blocks = r_in.num_blocks;
+    for (std::int64_t b = 0; b < r_in.num_blocks; ++b)
+        rOut.blocks[b].struct_size = sizeof(mio_plugin_cell_block);
+    for (std::int64_t b = 0; b < r_in.num_blocks; ++b) {
+        const mio_plugin_cell_block& r_from = r_in.blocks[b];
+        mio_plugin_cell_block& r_to = rOut.blocks[b];
+        r_to.type = plugin_copy(r_from.type, pAlloc);
+        r_to.connectivity =
+            plugin_copy(r_from.connectivity, count(r_from.num_cells, r_from.nodes_per_cell), pAlloc);
+        r_to.num_cells = r_from.num_cells;
+        r_to.nodes_per_cell = r_from.nodes_per_cell;
+    }
+    rOut.arrays = plugin_structs<mio_plugin_array>(r_in.num_arrays, pAlloc);
+    rOut.num_arrays = r_in.num_arrays;
+    for (std::int64_t a = 0; a < r_in.num_arrays; ++a)
+        rOut.arrays[a].struct_size = sizeof(mio_plugin_array);
+    for (std::int64_t a = 0; a < r_in.num_arrays; ++a) {
+        const mio_plugin_array& r_from = r_in.arrays[a];
+        mio_plugin_array& r_to = rOut.arrays[a];
+        std::size_t bytes = dtype_size(static_cast<DType>(r_from.dtype));
+        for (std::int64_t d = 0; d < r_from.num_dims; ++d)
+            bytes *= static_cast<std::size_t>(r_from.shape[d]);
+        r_to.name = plugin_copy(r_from.name, pAlloc);
+        r_to.shape = plugin_copy(r_from.shape, count(r_from.num_dims, 1), pAlloc);
+        r_to.data = plugin_copy<char>(static_cast<const char*>(r_from.data), bytes, pAlloc);
+        r_to.location = r_from.location;
+        r_to.dtype = r_from.dtype;
+        r_to.block = r_from.block;
+        r_to.num_dims = r_from.num_dims;
+    }
+    rOut.regions = plugin_structs<mio_plugin_region>(r_in.num_regions, pAlloc);
+    rOut.num_regions = r_in.num_regions;
+    for (std::int64_t r = 0; r < r_in.num_regions; ++r)
+        rOut.regions[r].struct_size = sizeof(mio_plugin_region);
+    for (std::int64_t r = 0; r < r_in.num_regions; ++r) {
+        const mio_plugin_region& r_from = r_in.regions[r];
+        mio_plugin_region& r_to = rOut.regions[r];
+        const std::int64_t stride = r_from.kind == MIO_PLUGIN_REGION_SIDE ? 2 : 1;
+        r_to.name = plugin_copy(r_from.name, pAlloc);
+        r_to.entries = plugin_copy(r_from.entries, count(r_from.num_entries, stride), pAlloc);
+        r_to.kind = r_from.kind;
+        r_to.dim = r_from.dim;
+        r_to.tag = r_from.tag;
+        r_to.num_entries = r_from.num_entries;
+    }
+}
+
+void free_plugin_mesh(mio_plugin_mesh& rMesh, PluginFreeFn pFree) noexcept {
+    const auto release = [pFree](const void* pPointer) { pFree(const_cast<void*>(pPointer)); };
+    release(rMesh.points);
+    // struct_size is the plugin's; without one there is no way to step.
+    const auto each = [](auto* pFirst, std::int64_t Count, auto&& rFree) {
+        using T = std::remove_pointer_t<decltype(pFirst)>;
+        if (!pFirst || pFirst->struct_size < sizeof(T))
+            return;
+        for (std::int64_t i = 0; i < Count; ++i)
+            rFree(*MIO_PLUGIN_AT(T, pFirst, i));
+    };
+    each(rMesh.blocks, rMesh.num_blocks, [&](const mio_plugin_cell_block& rBlock) {
+        release(rBlock.type);
+        release(rBlock.connectivity);
+    });
+    each(rMesh.arrays, rMesh.num_arrays, [&](const mio_plugin_array& rArray) {
+        release(rArray.name);
+        release(rArray.shape);
+        release(rArray.data);
+    });
+    each(rMesh.regions, rMesh.num_regions, [&](const mio_plugin_region& rRegion) {
+        release(rRegion.name);
+        release(rRegion.entries);
+    });
+    release(rMesh.blocks);
+    release(rMesh.arrays);
+    release(rMesh.regions);
+    rMesh = mio_plugin_mesh{};
+}
+
+// --- errors ---------------------------------------------------------------------------------
+
+std::int32_t plugin_call(char* pError, std::size_t ErrorSize,
+                         const std::function<void()>& rCall) noexcept {
+    const auto fail = [&](std::int32_t Status, const char* pWhat) {
+        return mio_plugin_set_error(pError, ErrorSize, Status, pWhat);
+    };
+    try {
+        rCall();
+        return MIO_PLUGIN_OK;
+    } catch (const ReadError& error) {
+        return fail(MIO_PLUGIN_ERR_READ, error.what());
+    } catch (const WriteError& error) {
+        return fail(MIO_PLUGIN_ERR_WRITE, error.what());
+    } catch (const Unsupported& error) {
+        return fail(MIO_PLUGIN_ERR_UNSUPPORTED, error.what());
+    } catch (const std::invalid_argument& error) {
+        return fail(MIO_PLUGIN_ERR_INVALID_ARG, error.what());
+    } catch (const std::bad_alloc&) {
+        return fail(MIO_PLUGIN_ERR_INTERNAL, "out of memory");
+    } catch (const std::exception& error) {
+        return fail(MIO_PLUGIN_ERR_INTERNAL, error.what());
+    } catch (...) {
+        return fail(MIO_PLUGIN_ERR_INTERNAL, "an unknown error");
+    }
+}
+
+void throw_plugin_status(std::int32_t Status, const std::string& rMessage) {
+    switch (Status) {
+        case MIO_PLUGIN_OK:
+            return;
+        case MIO_PLUGIN_ERR_READ:
+            throw ReadError(rMessage);
+        case MIO_PLUGIN_ERR_WRITE:
+            throw WriteError(rMessage);
+        case MIO_PLUGIN_ERR_INVALID_ARG:
+            throw std::invalid_argument(rMessage);
+        case MIO_PLUGIN_ERR_UNSUPPORTED:
+            throw Unsupported(rMessage);
+        default:
+            throw std::runtime_error(rMessage);
+    }
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/plugin_mesh.cpp =====
 // ===== begin src/cpp/src/detail/png_write.cpp =====
 #include <algorithm>
 #include <array>
@@ -423372,7 +424962,9 @@ void progress_checkpoint(double Fraction, const char* pStage) {
 // ===== end src/cpp/src/progress.cpp =====
 // ===== begin src/cpp/src/providers.cpp =====
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -423748,6 +425340,28 @@ detail::AnnotatedRecursiveMutex& plugin_scan_mutex() {  // NOSONAR(cpp:S8462): s
 bool g_plugins_scan_started MIO_GUARDED_BY(plugin_scan_mutex()) = false;
 std::atomic<bool> g_plugins_scan_done{false};  // the lock-free fast path
 
+/// Marks this thread as one that loads a plugin, for as long as it lives.
+class PluginLoading {
+public:
+    PluginLoading() { t_loading_plugin = true; }
+    ~PluginLoading() { t_loading_plugin = false; }
+    PluginLoading(const PluginLoading&) = delete;
+    PluginLoading& operator=(const PluginLoading&) = delete;
+};
+
+/// Runs the entry point of a plugin of the C contract (plugin_api.h). Returns
+/// what went wrong, or nothing.
+std::string plugin_init_c(mio_plugin_init_fn pInit) {
+    std::array<char, 1024> message{};
+    const PluginLoading loading;
+    const std::int32_t status = pInit(&detail::c_plugin_host(), message.data(), message.size());
+    message.back() = '\0';
+    if (status == MIO_PLUGIN_OK)
+        return {};
+    return message[0] ? std::string(message.data())
+                      : "its registration failed with status " + std::to_string(status);
+}
+
 using PluginAbiFn = int (*)();
 using PluginRegisterFn = void (*)();
 
@@ -423775,6 +425389,13 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
         void* p_lib = detail::dynlib_open(rPath, error);
         if (!p_lib)
             return fail(error);
+        // A library that is opened stays open: its providers hold code from it, and
+        // one that failed half-way may have registered some.
+        if (const auto p_init = reinterpret_cast<mio_plugin_init_fn>(
+                detail::dynlib_symbol(p_lib, MIO_PLUGIN_INIT_SYMBOL))) {
+            const std::string why = plugin_init_c(p_init);
+            return why.empty() ? true : fail(why);
+        }
         const auto p_abi = reinterpret_cast<PluginAbiFn>(
             detail::dynlib_symbol(p_lib, "meshioplusplus_plugin_abi_version"));
         const auto p_register = reinterpret_cast<PluginRegisterFn>(
@@ -423782,7 +425403,7 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
         if (!p_abi || !p_register) {
             detail::dynlib_close(p_lib);
             return fail(
-                "it exports no meshioplusplus_plugin_abi_version / "
+                "it exports neither mio_plugin_init_v1 nor meshioplusplus_plugin_abi_version / "
                 "meshioplusplus_register_plugin");
         }
         const int abi = p_abi();
@@ -423791,15 +425412,12 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
             return fail("it was built for ABI version " + std::to_string(abi) +
                         ", this library is " + std::to_string(MESHIOPLUSPLUS_ABI_VERSION));
         }
-        // The library stays loaded: its providers hold code from it.
-        t_loading_plugin = true;
         try {
+            const PluginLoading loading;
             p_register();
         } catch (...) {
-            t_loading_plugin = false;
             return fail("its registration threw");
         }
-        t_loading_plugin = false;
         return true;
     } catch (...) {
         return false;
@@ -426035,15 +427653,6 @@ BooleanProvider make_manifold_provider() {
 }  // namespace providers
 }  // namespace meshioplusplus
 
-#ifdef MESHIOPLUSPLUS_MANIFOLD_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::register_boolean_provider(meshioplusplus::providers::make_manifold_provider());
-}
-#endif
-
 #endif  // MESHIOPLUSPLUS_HAS_MANIFOLD
 // ===== end src/cpp/providers/manifold/manifold_provider.cpp =====
 // ===== begin src/cpp/providers/metis/metis_provider.cpp =====
@@ -426111,15 +427720,6 @@ GraphPartitionerProvider make_metis_provider() {
 
 }  // namespace providers
 }  // namespace meshioplusplus
-
-#ifdef MESHIOPLUSPLUS_METIS_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::add_graph_partitioner(meshioplusplus::providers::make_metis_provider());
-}
-#endif
 
 #endif  // MESHIOPLUSPLUS_HAS_METIS
 // ===== end src/cpp/providers/metis/metis_provider.cpp =====
@@ -427819,10 +429419,6 @@ RemesherProvider make_mmg_provider() {
     return provider;
 }
 
-void register_mmg() {
-    register_remesher(make_mmg_provider());
-}
-
 }  // namespace providers
 
 }  // namespace meshioplusplus
@@ -427962,10 +429558,6 @@ TetMesherProvider make_netgen_provider() {
     provider.mVersion = MESHIOPLUSPLUS_NETGEN_VERSION;
     provider.mMeshRegion = netgen_mesh_region;
     return provider;
-}
-
-void register_netgen() {
-    register_tet_mesher(make_netgen_provider());
 }
 
 }  // namespace providers
@@ -435459,15 +437051,6 @@ OpenVdbProvider make_openvdb_provider() {
 }  // namespace providers
 }  // namespace meshioplusplus
 
-#ifdef MESHIOPLUSPLUS_OPENVDB_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::register_openvdb_provider(meshioplusplus::providers::make_openvdb_provider());
-}
-#endif
-
 #endif  // MESHIOPLUSPLUS_HAS_OPENVDB
 // ===== end src/cpp/providers/openvdb/openvdb_provider.cpp =====
 // ===== begin src/cpp/providers/proj/proj_provider.cpp =====
@@ -435551,15 +437134,6 @@ CrsProvider make_proj_provider() {
 }  // namespace providers
 }  // namespace meshioplusplus
 
-#ifdef MESHIOPLUSPLUS_PROJ_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::register_crs_provider(meshioplusplus::providers::make_proj_provider());
-}
-#endif
-
 #endif  // MESHIOPLUSPLUS_HAS_PROJ
 // ===== end src/cpp/providers/proj/proj_provider.cpp =====
 // ===== begin src/cpp/providers/scotch/scotch_provider.cpp =====
@@ -435589,6 +437163,12 @@ GraphPartitionerProvider make_scotch_provider() {
     p.mVersion = std::to_string(SCOTCH_VERSION) + "." + std::to_string(SCOTCH_RELEASE) + "." +
                  std::to_string(SCOTCH_PATCHLEVEL);
     p.mPartition = [](const GraphPartitionerRequest& rReq) -> std::vector<std::int64_t> {
+        // Another package's Scotch, of the same library name, may be in the process.
+        if (static_cast<std::size_t>(SCOTCH_numSizeof()) != sizeof(SCOTCH_Num))
+            throw std::runtime_error("scotch: the loaded libscotch has " +
+                                     std::to_string(8 * SCOTCH_numSizeof()) +
+                                     "-bit integers, and this was built for one with " +
+                                     std::to_string(8 * sizeof(SCOTCH_Num)) + "-bit integers");
         SCOTCH_randomSeed(static_cast<SCOTCH_Num>(rReq.mSeed));
         const SCOTCH_Num nvtxs = static_cast<SCOTCH_Num>(rReq.mNumVertices);
         std::vector<SCOTCH_Num> verttab(rReq.mNumVertices + 1);
@@ -435633,15 +437213,6 @@ GraphPartitionerProvider make_scotch_provider() {
 
 }  // namespace providers
 }  // namespace meshioplusplus
-
-#ifdef MESHIOPLUSPLUS_SCOTCH_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::add_graph_partitioner(meshioplusplus::providers::make_scotch_provider());
-}
-#endif
 
 #endif  // MESHIOPLUSPLUS_HAS_SCOTCH
 // ===== end src/cpp/providers/scotch/scotch_provider.cpp =====

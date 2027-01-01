@@ -334,8 +334,13 @@ MESHIOPLUSPLUS_API std::shared_ptr<const CadKernelProvider> cad_kernel() noexcep
 
 // --- plugins -----------------------------------------------------------------------
 //
-// A provider can also arrive as a shared library the native CLI or the C API loads
-// at run time (the Python add-ons register by import instead). The library exports
+// A provider can also arrive as a shared library the native CLI, the C API or Python
+// loads at run time (the Python add-ons register by import instead). One that exports
+// `mio_plugin_init_v1` speaks the C contract of plugin_api.h: it shares no C++ type,
+// exception or runtime with its host and works on every platform and with later
+// releases. Write plugins for that one; the CAD kernel alone is not in it.
+//
+// Otherwise the library exports the C++ contract
 //
 //     extern "C" int  meshioplusplus_plugin_abi_version(void);  // MESHIOPLUSPLUS_ABI_VERSION
 //     extern "C" void meshioplusplus_register_plugin(void);     // calls register_*

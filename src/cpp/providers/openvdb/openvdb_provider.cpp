@@ -38,7 +38,6 @@
 #include <string>
 #include <vector>
 
-#include "meshioplusplus/abi_version.hpp"
 #include "meshioplusplus/detail/grid_lattice.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
@@ -443,14 +442,5 @@ OpenVdbProvider make_openvdb_provider() {
 
 }  // namespace providers
 }  // namespace meshioplusplus
-
-#ifdef MESHIOPLUSPLUS_OPENVDB_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::register_openvdb_provider(meshioplusplus::providers::make_openvdb_provider());
-}
-#endif
 
 #endif  // MESHIOPLUSPLUS_HAS_OPENVDB

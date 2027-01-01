@@ -295,6 +295,7 @@ export default defineConfig({
         items: [
           { text: "WebAssembly / JavaScript", link: "/wasm" },
           { text: "C++ API", link: "/cpp_api" },
+          { text: "Provider plugins (C)", link: "/c_plugins" },
           { text: "C++ ABI compatibility", link: "/abi" },
           { text: "ABI additive-change reviews", link: "/abi_reviews" },
           { text: "Single-header C++", link: "/single_header" },
@@ -401,6 +402,7 @@ export default defineConfig({
           { text: "Voronoi polyhedra: design", link: "/voronoi_plan" },
           { text: "Streaming large surfaces: design", link: "/viewer_3d_tiles_plan" },
           { text: "Split Python packages: plan", link: "/python_packages_plan" },
+          { text: "Provider plugins over C: design", link: "/c_abi_plugins_plan" },
           { text: "Freeform fit CAD: plan", link: "/fit_cad_freeform_plan" },
         ],
       },

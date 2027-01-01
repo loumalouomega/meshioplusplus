@@ -355,14 +355,21 @@ if(MESHIOPLUSPLUS_WITH_KAHIP AND (NOT EMSCRIPTEN OR KAHIP_ROOT OR DEFINED ENV{KA
   find_package(KaHIP QUIET)
 endif()
 
+# Provider plugins for the native CLI, the C API and Python: shared libraries a host
+# loads through MESHIOPLUSPLUS_PLUGIN_PATH (cmake/plugins.cmake). A provider below is
+# looked for when its own option is on, which compiles it into the core, or when the
+# plugins are built, which does not.
+option(MESHIOPLUSPLUS_BUILD_PLUGINS
+       "Build the providers that are found as loadable plugins (doc/c_plugins.md)" OFF)
+
 option(MESHIOPLUSPLUS_WITH_METIS "Build the METIS graph partitioner provider (Apache-2.0)" OFF)
-if(MESHIOPLUSPLUS_WITH_METIS AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_METIS OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_path(METIS_INCLUDE_DIR metis.h HINTS ${METIS_ROOT}/include $ENV{METIS_ROOT}/include)
   find_library(METIS_LIBRARY metis HINTS ${METIS_ROOT}/lib $ENV{METIS_ROOT}/lib)
 endif()
 
 option(MESHIOPLUSPLUS_WITH_SCOTCH "Build the Scotch graph partitioner provider (CeCILL-C)" OFF)
-if(MESHIOPLUSPLUS_WITH_SCOTCH AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_SCOTCH OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_path(SCOTCH_INCLUDE_DIR scotch.h HINTS ${SCOTCH_ROOT}/include $ENV{SCOTCH_ROOT}/include
             PATH_SUFFIXES scotch)
   find_library(SCOTCH_LIBRARY scotch HINTS ${SCOTCH_ROOT}/lib $ENV{SCOTCH_ROOT}/lib)
@@ -373,7 +380,7 @@ endif()
 # convert_coordinates(system="crs") (roadmap 9.10.2). OFF by default and
 # bring-your-own: the system package (libproj-dev) or PROJ_ROOT.
 option(MESHIOPLUSPLUS_WITH_PROJ "Build the PROJ coordinate reference system provider (MIT)" OFF)
-if(MESHIOPLUSPLUS_WITH_PROJ AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_PROJ OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_package(PROJ CONFIG QUIET HINTS ${PROJ_ROOT} $ENV{PROJ_ROOT})
   if(NOT TARGET PROJ::proj)
     find_path(PROJ_INCLUDE_DIR proj.h HINTS ${PROJ_ROOT}/include $ENV{PROJ_ROOT}/include)
@@ -382,12 +389,12 @@ if(MESHIOPLUSPLUS_WITH_PROJ AND NOT EMSCRIPTEN)
 endif()
 
 option(MESHIOPLUSPLUS_WITH_MANIFOLD "Build the Manifold surface boolean provider (Apache-2.0)" OFF)
-if(MESHIOPLUSPLUS_WITH_MANIFOLD AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_MANIFOLD OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_package(manifold CONFIG QUIET HINTS ${MANIFOLD_ROOT} $ENV{MANIFOLD_ROOT})
 endif()
 
 option(MESHIOPLUSPLUS_WITH_OPENVDB "Build the OpenVDB (.vdb) sparse-volume provider (Apache-2.0 >= 12.0)" OFF)
-if(MESHIOPLUSPLUS_WITH_OPENVDB AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_OPENVDB OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   include(cmake/MioFindOpenVDB.cmake)
 endif()
 
@@ -1995,7 +2002,7 @@ if(MESHIOPLUSPLUS_INSTALL_CPP)
   # without it does not compile.
   install(DIRECTORY src/cpp/include/meshioplusplus/
           DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus
-          FILES_MATCHING PATTERN "*.hpp")
+          FILES_MATCHING PATTERN "*.hpp" PATTERN "plugin_api.h")
 
   foreach(_backend IN LISTS MESHIOPLUSPLUS_INSTALL_CPP_BACKENDS)
     string(TOUPPER "${_backend}" _backend)
@@ -2226,10 +2233,7 @@ if(MESHIOPLUSPLUS_BUILD_PYTHON)
   endif()
 endif()
 
-# Provider plugins for the native CLI and the C API (roadmap 4.7.3): shared
-# libraries a host loads through MESHIOPLUSPLUS_PLUGIN_PATH. See cmake/plugins.cmake.
-option(MESHIOPLUSPLUS_BUILD_PLUGINS
-       "Build the OpenCASCADE, Netgen and MMG providers as loadable plugins (not Windows)" OFF)
+# Provider plugins (the option is declared with the providers it looks for).
 if(MESHIOPLUSPLUS_BUILD_PLUGINS)
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/plugins.cmake)
 endif()
@@ -2398,6 +2402,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
           ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
           RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
   install(FILES bindings/c/include/meshioplusplus/meshioplusplus.h
+                src/cpp/include/meshioplusplus/plugin_api.h
           DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus)
   # NOTE: the export set, the package config and the version file are written
   # once, after this block, because MESHIOPLUSPLUS_INSTALL_CPP feeds the same
@@ -2553,6 +2558,23 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
     # then needs no install RPATH and the per-backend CI legs stay one-target.
     target_link_libraries(meshioplusplus_tests PRIVATE meshioplusplus_c_obj)
   endif()
+
+  # Plugins of the C contract (plugin_api.h): pure C99, one header, nothing linked.
+  # On MSVC the plugin takes the other C runtime than the tests' (/MT against /MD).
+  foreach(_flavour c99 c99refuses)
+    add_library(meshioplusplus_plugin_${_flavour} MODULE tests/cpp/plugin/fake_c_plugin.c)
+    set_target_properties(meshioplusplus_plugin_${_flavour} PROPERTIES
+      PREFIX "" OUTPUT_NAME meshioplusplus_plugin_${_flavour} C_STANDARD 99 C_EXTENSIONS OFF
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test_plugins/${_flavour}")
+    target_include_directories(meshioplusplus_plugin_${_flavour} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include)
+    add_dependencies(meshioplusplus_tests meshioplusplus_plugin_${_flavour})
+  endforeach()
+  target_compile_definitions(meshioplusplus_plugin_c99refuses PRIVATE FAKE_C_PLUGIN_REFUSES)
+  target_compile_definitions(meshioplusplus_tests PRIVATE
+    MESHIOPLUSPLUS_TEST_C_PLUGIN="$<TARGET_FILE:meshioplusplus_plugin_c99>"
+    MESHIOPLUSPLUS_TEST_C_PLUGIN_REFUSES="$<TARGET_FILE:meshioplusplus_plugin_c99refuses>")
 
   if(NOT WIN32)
     # Plugin tests: the executable exports the core's functions (-rdynamic) and
@@ -2804,8 +2826,11 @@ if(MESHIOPLUSPLUS_BUILD_CLI)
                                            src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp
       src/cpp/cli/tui/music.cpp)
   target_link_libraries(meshioplusplus_cli PRIVATE meshioplusplus_core_obj)
-  if(NOT WIN32)
-    # Plugins (MESHIOPLUSPLUS_PLUGIN_PATH) resolve the core's functions from the CLI.
+  if(NOT WIN32 AND NOT (MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
+    # A plugin of the C++ contract resolves the core's functions from the CLI. Not with
+    # a static libstdc++: exporting that would mix it with the system's, which the
+    # libraries of the other plugins load (the #306 crash above). Such a CLI takes the
+    # plugins of the C contract, which need nothing of it.
     set_target_properties(meshioplusplus_cli PROPERTIES ENABLE_EXPORTS ON)
   endif()
   target_compile_definitions(meshioplusplus_cli

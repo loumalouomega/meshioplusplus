@@ -20,7 +20,9 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -38,6 +40,7 @@
 #include "meshioplusplus/providers.hpp"
 
 // Project includes (private, not installed)
+#include "detail/c_plugin_host.hpp"
 #include "detail/dynlib.hpp"
 #include "detail/thread_annotations.hpp"
 
@@ -402,6 +405,28 @@ detail::AnnotatedRecursiveMutex& plugin_scan_mutex() {  // NOSONAR(cpp:S8462): s
 bool g_plugins_scan_started MIO_GUARDED_BY(plugin_scan_mutex()) = false;
 std::atomic<bool> g_plugins_scan_done{false};  // the lock-free fast path
 
+/// Marks this thread as one that loads a plugin, for as long as it lives.
+class PluginLoading {
+public:
+    PluginLoading() { t_loading_plugin = true; }
+    ~PluginLoading() { t_loading_plugin = false; }
+    PluginLoading(const PluginLoading&) = delete;
+    PluginLoading& operator=(const PluginLoading&) = delete;
+};
+
+/// Runs the entry point of a plugin of the C contract (plugin_api.h). Returns
+/// what went wrong, or nothing.
+std::string plugin_init_c(mio_plugin_init_fn pInit) {
+    std::array<char, 1024> message{};
+    const PluginLoading loading;
+    const std::int32_t status = pInit(&detail::c_plugin_host(), message.data(), message.size());
+    message.back() = '\0';
+    if (status == MIO_PLUGIN_OK)
+        return {};
+    return message[0] ? std::string(message.data())
+                      : "its registration failed with status " + std::to_string(status);
+}
+
 using PluginAbiFn = int (*)();
 using PluginRegisterFn = void (*)();
 
@@ -429,6 +454,13 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
         void* p_lib = detail::dynlib_open(rPath, error);
         if (!p_lib)
             return fail(error);
+        // A library that is opened stays open: its providers hold code from it, and
+        // one that failed half-way may have registered some.
+        if (const auto p_init = reinterpret_cast<mio_plugin_init_fn>(
+                detail::dynlib_symbol(p_lib, MIO_PLUGIN_INIT_SYMBOL))) {
+            const std::string why = plugin_init_c(p_init);
+            return why.empty() ? true : fail(why);
+        }
         const auto p_abi = reinterpret_cast<PluginAbiFn>(
             detail::dynlib_symbol(p_lib, "meshioplusplus_plugin_abi_version"));
         const auto p_register = reinterpret_cast<PluginRegisterFn>(
@@ -436,7 +468,7 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
         if (!p_abi || !p_register) {
             detail::dynlib_close(p_lib);
             return fail(
-                "it exports no meshioplusplus_plugin_abi_version / "
+                "it exports neither mio_plugin_init_v1 nor meshioplusplus_plugin_abi_version / "
                 "meshioplusplus_register_plugin");
         }
         const int abi = p_abi();
@@ -445,15 +477,12 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
             return fail("it was built for ABI version " + std::to_string(abi) +
                         ", this library is " + std::to_string(MESHIOPLUSPLUS_ABI_VERSION));
         }
-        // The library stays loaded: its providers hold code from it.
-        t_loading_plugin = true;
         try {
+            const PluginLoading loading;
             p_register();
         } catch (...) {
-            t_loading_plugin = false;
             return fail("its registration threw");
         }
-        t_loading_plugin = false;
         return true;
     } catch (...) {
         return false;
