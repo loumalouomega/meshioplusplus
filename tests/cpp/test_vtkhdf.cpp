@@ -654,34 +654,24 @@ void vtkhdf_write_raw_polydata(const std::string& rPath, bool Strips, bool PolyV
 }
 }  // namespace
 
-TEST(Vtkhdf, PolyDataConstructsWithoutAMeshioTypeAreRefusedOrSkipped) {
+TEST(Vtkhdf, PolyDataCellsOfSeveralPartsAreReadAsThem) {
     struct Case {
         bool mStrips, mPolyVertex, mPolyLine;
-        const char* mWhat;
-        std::size_t mKept;
+        std::vector<std::pair<std::string, std::size_t>> mBlocks;
     };
     for (const Case& c :
-         {Case{true, false, false, "triangle-strip", 3}, Case{false, true, false, "poly-vertex", 2},
-          Case{false, false, true, "poly-line", 2}}) {
-        SCOPED_TRACE(c.mWhat);
+         {Case{true, false, false, {{"vertex", 1}, {"line", 1}, {"triangle", 3}}},
+          Case{false, true, false, {{"vertex", 3}, {"line", 1}, {"triangle", 1}}},
+          Case{false, false, true, {{"vertex", 1}, {"line", 2}, {"triangle", 1}}}}) {
         VtkhdfTempFile f;
         vtkhdf_write_raw_polydata(f.mPath, c.mStrips, c.mPolyVertex, c.mPolyLine);
-        try {
-            meshioplusplus::read_vtkhdf(f.mPath);
-            FAIL() << "strict read must refuse " << c.mWhat;
-        } catch (const meshioplusplus::ReadError& e) {
-            EXPECT_NE(std::string(e.what()).find(c.mWhat), std::string::npos);
+        const mt::Mesh m = meshioplusplus::read_vtkhdf(f.mPath);
+        ASSERT_EQ(m.NumCellBlocks(), c.mBlocks.size());
+        for (std::size_t i = 0; i < m.NumCellBlocks(); ++i) {
+            EXPECT_EQ(m.Cells(i).Type(), c.mBlocks[i].first);
+            EXPECT_EQ(m.Cells(i).NumCells(), c.mBlocks[i].second);
+            EXPECT_EQ(m.CellData("c", i).Size(), c.mBlocks[i].second);
         }
-        meshioplusplus::ReadOptions lenient;
-        lenient.mLenient = true;
-        mt::Mesh m = meshioplusplus::read_vtkhdf(f.mPath, lenient);
-        std::size_t n = 0, rows = 0;
-        for (std::size_t i = 0; i < m.NumCellBlocks(); ++i)
-            n += m.Cells(i).NumCells();
-        for (std::size_t i = 0; i < m.CellDataNumBlocks("c"); ++i)
-            rows += m.CellData("c", i).Size();
-        EXPECT_EQ(n, c.mKept);     // the unrepresentable cell is dropped...
-        EXPECT_EQ(rows, c.mKept);  // ...with its cell-data row
     }
 }
 

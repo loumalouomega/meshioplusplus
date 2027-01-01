@@ -61,6 +61,7 @@
 #include "../detail/typed_view.hpp"
 #include "../detail/ndarray_utils.hpp"
 #include "../detail/vtk_polyhedron.hpp"
+#include "../detail/vtk_split.hpp"
 #include "../detail/vtk_write_cell.hpp"
 #include "library_preflight.hpp"
 
@@ -191,38 +192,6 @@ bool vtkhdf_is_leaf(const std::string& rType) {
 
 bool vtkhdf_is_composite(const std::string& rType) {
     return rType == "PartitionedDataSetCollection" || rType == "MultiBlockDataSet";
-}
-
-std::string vtkhdf_friendly_type(I64 VtkType) {
-    switch (VtkType) {
-        case 0:
-            return "empty cell (VTK type 0)";
-        case 2:
-            return "poly-vertex (VTK type 2)";
-        case 4:
-            return "poly-line (VTK type 4)";
-        case 6:
-            return "triangle-strip (VTK type 6)";
-        default:
-            return "VTK type " + std::to_string(VtkType);
-    }
-}
-
-/// Rows `rIdx` of `rA` (rank >= 1), as an owning array.
-NDArray vtkhdf_gather_rows(const NDArray& rA, const std::vector<std::size_t>& rIdx) {
-    std::vector<std::size_t> shape = rA.Shape();
-    if (shape.empty())
-        shape.push_back(1);
-    const std::size_t row_elems = shape[0] == 0 ? 0 : rA.Size() / shape[0];
-    shape[0] = rIdx.size();
-    NDArray out = NDArray::Uninit(rA.Dtype(), shape);
-    const std::size_t row_bytes = row_elems * dtype_size(rA.Dtype());
-    const std::byte* src = rA.Data();
-    std::byte* dst = out.Data();
-    for (std::size_t i = 0; i < rIdx.size(); ++i)
-        if (row_bytes)
-            std::memcpy(dst + i * row_bytes, src + rIdx[i] * row_bytes, row_bytes);
-    return out;
 }
 
 /// Concatenate arrays along axis 0. Equal dtypes copy; mixed dtypes widen to
@@ -702,16 +671,8 @@ VtkhdfLeaf vtkhdf_read_leaf(hid_t G, const std::string& rKind, const VtkhdfSteps
                 leaf.mConn.push_back(conn_all[static_cast<std::size_t>(r.mStart + i)]);
             acc += r.mSize;
             leaf.mEnds.push_back(acc);
-            I64 t = 0;
-            if (r.mCat == 0)
-                t = r.mSize == 1 ? 1 : 2;
-            else if (r.mCat == 1)
-                t = r.mSize == 2 ? 3 : 4;
-            else if (r.mCat == 2)
-                t = r.mSize == 3 ? 5 : (r.mSize == 4 ? 9 : 7);
-            else
-                t = 6;
-            leaf.mTypes.push_back(t);
+            leaf.mTypes.push_back(detail::vtk_poly_cell_type(static_cast<std::size_t>(r.mCat),
+                                                             static_cast<std::size_t>(r.mSize)));
             leaf.mPieceOfCell.push_back(r.mPiece);
         }
         c_in_step = vtkhdf_sum(piece_cells, part0, lo);
@@ -746,7 +707,7 @@ void vtkhdf_append_cell_data(Mesh& rMesh, const VtkhdfLeaf& rLeaf, std::size_t R
 void vtkhdf_append_cell_data_rows(Mesh& rMesh, const VtkhdfLeaf& rLeaf,
                                   const std::vector<std::size_t>& rRows) {
     for (const auto& kv : rLeaf.mCellRaw)
-        rMesh.AppendCellData(kv.first, vtkhdf_gather_rows(kv.second, rRows));
+        rMesh.AppendCellData(kv.first, detail::vtk_gather_rows(kv.second, rRows));
 }
 
 /// Decode polyhedra `[Lo, Hi)` into `polyhedron<N>` blocks (N = unique node count),
@@ -828,11 +789,8 @@ std::size_t vtkhdf_polyhedron_run(Mesh& rMesh, const VtkhdfLeaf& rLeaf, std::siz
     return At;
 }
 
-/// Cells from the flat VTK arrays; returns `perm` (file cell -> block-major
-/// index, or -1 when `Lenient` dropped it). Polyhedra bucket per piece.
-I64Vec vtkhdf_build_cells(Mesh& rMesh, const VtkhdfLeaf& rLeaf, bool Lenient) {
-    const auto& vmap = vtk_to_meshio_type();
-    const auto& nmap = num_nodes_per_cell();
+/// Refuse a leaf whose arrays per cell disagree.
+void vtkhdf_check_cells(const VtkhdfLeaf& rLeaf) {
     const std::size_t n = rLeaf.mTypes.size();
     if (rLeaf.mEnds.size() != n)
         throw ReadError("meshio++: vtkhdf: cell offsets disagree with cell types (" +
@@ -845,6 +803,14 @@ I64Vec vtkhdf_build_cells(Mesh& rMesh, const VtkhdfLeaf& rLeaf, bool Lenient) {
             throw ReadError("meshio++: vtkhdf: Connectivity/Offsets disagree");
         prev_end = e;
     }
+}
+
+/// Cells from the flat VTK arrays; returns `perm` (file cell -> block-major
+/// index, or -1 when `Lenient` dropped it). Polyhedra bucket per piece.
+I64Vec vtkhdf_build_cells(Mesh& rMesh, const VtkhdfLeaf& rLeaf, bool Lenient) {
+    const auto& vmap = vtk_to_meshio_type();
+    const auto& nmap = num_nodes_per_cell();
+    const std::size_t n = rLeaf.mTypes.size();
     I64Vec perm(n, 0);
     std::size_t at = 0;
     std::size_t a = 0;
@@ -865,12 +831,11 @@ I64Vec vtkhdf_build_cells(Mesh& rMesh, const VtkhdfLeaf& rLeaf, bool Lenient) {
             continue;
         }
         auto it = vmap.find(static_cast<int>(vtk_type));
-        if (it == vmap.end() || vtk_type == 0) {
+        if (it == vmap.end()) {
             if (!Lenient)
-                throw ReadError("meshio++: vtkhdf: " + vtkhdf_friendly_type(vtk_type) +
+                throw ReadError("meshio++: vtkhdf: VTK type " + std::to_string(vtk_type) +
                                 " has no meshio++ cell type; set lenient to skip such cells");
-            log::warn("meshio++: vtkhdf: skipping {} cell(s) of {}.", b - a,
-                      vtkhdf_friendly_type(vtk_type));
+            log::warn("meshio++: vtkhdf: skipping {} cell(s) of VTK type {}.", b - a, vtk_type);
             for (std::size_t i = a; i < b; ++i)
                 perm[i] = -1;
             a = b;
@@ -934,12 +899,37 @@ I64Vec vtkhdf_build_cells(Mesh& rMesh, const VtkhdfLeaf& rLeaf, bool Lenient) {
     return perm;
 }
 
+/// Take apart the leaf's poly-vertices, poly-lines and strips, and drop its empty cells
+/// (detail/vtk_split.hpp), with every array that has a row per cell.
+void vtkhdf_split_cells(VtkhdfLeaf& rLeaf) {
+    vtkhdf_check_cells(rLeaf);
+    detail::VtkSplitCells split;
+    if (!detail::vtk_split_cells(rLeaf.mConn.data(), rLeaf.mEnds, rLeaf.mTypes, split))
+        return;
+    const auto gather = [&](I64Vec& rRows) {
+        I64Vec out;
+        out.reserve(split.mParent.size());
+        for (const std::size_t parent : split.mParent)
+            out.push_back(rRows[parent]);
+        rRows = std::move(out);
+    };
+    if (rLeaf.mPolyEnd.size() == rLeaf.mTypes.size())
+        gather(rLeaf.mPolyEnd);
+    gather(rLeaf.mPieceOfCell);
+    for (auto& kv : rLeaf.mCellRaw)
+        kv.second = detail::vtk_gather_rows(kv.second, split.mParent);
+    rLeaf.mConn = std::move(split.mConn);
+    rLeaf.mEnds = std::move(split.mOffsets);
+    rLeaf.mTypes = std::move(split.mTypes);
+}
+
 /// Build the mesh from a leaf. `rPieceNames[p]` names window piece `p` (empty
 /// vector = attach no regions).
 Mesh vtkhdf_assemble(VtkhdfLeaf& rLeaf, const ReadOptions& rOpts,
                      const std::vector<std::string>& rPieceNames) {
     Mesh mesh;
     mesh.AssignPoints(std::move(rLeaf.mPoints));
+    vtkhdf_split_cells(rLeaf);
     const I64Vec perm = vtkhdf_build_cells(mesh, rLeaf, rOpts.mLenient);
     for (auto& kv : rLeaf.mPointData)
         mesh.AddPointData(kv.first, std::move(kv.second));
@@ -1507,7 +1497,7 @@ void vtkhdf_write_data_groups(hid_t Grp, const Mesh& rMesh, const VtkhdfCells& r
         vtkhdf_check_name(name, "point_data");
         const NDArray& arr = rMesh.PointData(name);
         if (pUsed) {
-            const NDArray g = vtkhdf_gather_rows(arr, *pUsed);
+            const NDArray g = detail::vtk_gather_rows(arr, *pUsed);
             vtkhdf_put(pd, name, vtkhdf_flat_view(g), Gzip);
         } else {
             vtkhdf_put(pd, name, vtkhdf_flat_view(arr), Gzip);

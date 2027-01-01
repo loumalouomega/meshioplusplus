@@ -126,8 +126,8 @@ MESHIOPLUSPLUS_API Mesh read_vtkhdf(const std::string& rPath);
  * @brief Read a VTKHDF file honouring `rOpts`.
  *
  * Honoured: `mPointsOnly`, `mDataArrays`, `mTimeStep`, `mPiece`/`mPieceSet` and
- * `mLenient` (skips cells with no meshio++ type -- poly-vertex, poly-line,
- * triangle strips -- with a warning instead of throwing).
+ * `mLenient` (skips cells of a VTK type meshio++ has none for, with a warning
+ * instead of throwing).
  * @throws ReadError if the file is not VTKHDF, is an unsupported type or version,
  *         or a step/piece is out of range.
  */

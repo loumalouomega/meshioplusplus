@@ -43,6 +43,8 @@ from .._vtk_common import (
     FaceTable,
     meshio_to_vtk_order,
     meshio_to_vtk_type,
+    poly_cell_types,
+    split_cells,
     vtk_cells_from_data,
     vtk_to_meshio_type,
 )
@@ -74,13 +76,6 @@ TABLE = "Table"
 _COMPOSITE_TYPES = (PDC, MULTIBLOCK)
 _CATEGORIES = ("Vertices", "Lines", "Polygons", "Strips")
 
-# VTK cell ids with no meshio++ type, named so the refusal says what it is.
-_UNREADABLE_VTK_TYPES = {
-    0: "empty cell",
-    2: "poly-vertex",
-    4: "poly-line",
-    6: "triangle-strip",
-}
 _VTK_POLYHEDRON = 42
 
 
@@ -130,11 +125,6 @@ def _check_version(grp):
             f"meshio++: vtkhdf: file declares VTKHDF {major}.{minor}, newer than "
             f"the {major}.{KNOWN_MINOR} this build knows; reading what it recognizes."
         )
-
-
-def _friendly_type(vtk_type):
-    name = _UNREADABLE_VTK_TYPES.get(vtk_type)
-    return f"{name} (VTK type {vtk_type})" if name else f"VTK type {vtk_type}"
 
 
 # --------------------------------------------------------------------------- #
@@ -337,15 +327,15 @@ def _build_cells(conn, ends, types, poly, raw, lenient, piece_of_cell=None):
                 )
             continue
         meshio_type = vtk_to_meshio_type.get(vtk_type)
-        if meshio_type is None or vtk_type == 0:
+        if meshio_type is None:
             if not lenient:
                 raise ReadError(
-                    f"meshio++: vtkhdf: {_friendly_type(vtk_type)} has no meshio++ "
+                    f"meshio++: vtkhdf: VTK type {vtk_type} has no meshio++ "
                     "cell type; pass lenient=True to skip such cells"
                 )
             warn(
                 f"meshio++: vtkhdf: skipping {b - a} cell(s) of "
-                f"{_friendly_type(vtk_type)}."
+                f"VTK type {vtk_type}."
             )
             perm[a:b] = -1
             continue
@@ -539,18 +529,11 @@ def _read_dataset(g, kind, k, steps, only, points_only, arrays, lenient):
                 sub, steps, k, col, part0, first, cnt, pt_starts
             )
             sizes = np.diff(np.concatenate(([0], ends_c)))
-            if cat == "Vertices":
-                t = np.where(sizes == 1, 1, 2)
-            elif cat == "Lines":
-                t = np.where(sizes == 2, 3, 4)
-            elif cat == "Polygons":
-                t = np.where(sizes == 3, 5, np.where(sizes == 4, 9, 7))
-            else:
-                t = np.full(sizes.shape, 6)
+            t = poly_cell_types(col, sizes)
             sizes_l.append(sizes)
             starts_l.append(ends_c - sizes + base)
             conn_l.append(conn_c)
-            types_l.append(t.astype(np.int64))
+            types_l.append(t)
             piece_l.append(np.repeat(np.arange(cnt), ncells_c))
             cat_l.append(np.full(sizes.shape, col))
             base += conn_c.size
@@ -589,6 +572,13 @@ def _read_dataset(g, kind, k, steps, only, points_only, arrays, lenient):
                     g, "Point", name, steps, k, in_step_pts, n_pts
                 )
 
+    split = split_cells(conn, ends, types)
+    if split is not None:
+        conn, ends, types, parent = split
+        piece_of_cell = piece_of_cell[parent]
+        cell_raw = {name: arr[parent] for name, arr in cell_raw.items()}
+        if poly is not None:
+            poly = (*poly[:3], poly[3][parent])
     blocks, cell_data, perm = _build_cells(
         conn, ends, types, poly, cell_raw, lenient, piece_of_cell
     )
@@ -1154,8 +1144,7 @@ def read(
         the end). ``None`` (default) merges every piece into one mesh and attaches
         one cell region per piece, named ``piece_<i>`` (``<block>`` for a
         composite's blocks).
-    :param lenient: skip cells with no meshio++ type (poly-vertex, poly-line,
-        triangle strips, ...) with a warning instead of raising.
+    :param lenient: skip cells of a VTK type meshio++ has none for, with a warning, instead of raising.
     """
     try:
         f = open_hdf5(filename if is_buffer(filename, "r") else str(filename))

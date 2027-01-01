@@ -21,6 +21,7 @@
 #include "region_field_data.hpp"
 #include "structured_grid.hpp"
 #include "text_cursor.hpp"
+#include "vtk_split.hpp"
 #include "vtk_xml_read.hpp"
 
 namespace meshioplusplus::detail {
@@ -231,15 +232,9 @@ void vxp_poly_cells(const VxpPiece& rPiece, const VtuContext& rCtx,
             if (end <= prev)
                 throw ReadError("VTP: non-increasing cell offsets");
             const auto size = end - prev;
-            if (kind == 0 && size != 1)
-                throw ReadError("poly-vertex VTP cells are not supported");
-            if (kind == 1 && size != 2)
-                throw ReadError("poly-line VTP cells are not supported");
             if (kind == 2 && size < 3)
                 throw ReadError("VTP: polygon has fewer than three points");
-            if (kind == 3)
-                throw ReadError("triangle-strip VTP cells are not supported");
-            rTypes.push_back(kind == 0 ? 1 : kind == 1 ? 3 : size == 3 ? 5 : size == 4 ? 9 : 7);
+            rTypes.push_back(vtk_poly_cell_type(kind, static_cast<std::size_t>(size)));
             rOffsets.push_back(static_cast<std::int64_t>(
                 vxp_sum(static_cast<std::size_t>(base), static_cast<std::size_t>(end))));
             prev = end;
@@ -455,9 +450,13 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
             std::vector<std::int64_t> file_map;
             reconstruct_cells(pc.data(), po, pt, no_data, nullptr, {}, local, &file_map);
             regions_from_field_arrays(local, local_fields, &file_map, pFormat);
-            std::vector<std::int64_t> inverse(file_map.size());
+            std::size_t num_cells = 0;
+            for (const auto cb : local.CellRange())
+                num_cells += cb.NumCells();
+            std::vector<std::int64_t> inverse(num_cells, -1);
             for (std::size_t n = 0; n < file_map.size(); ++n)
-                inverse[static_cast<std::size_t>(file_map[n])] = static_cast<std::int64_t>(n);
+                if (file_map[n] >= 0)
+                    inverse[static_cast<std::size_t>(file_map[n])] = static_cast<std::int64_t>(n);
             auto encoded = regions_to_field_arrays(local, &inverse);
             for (auto& [name, arr] : encoded) {
                 if (name.starts_with("region-meta:")) {

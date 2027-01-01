@@ -124,10 +124,10 @@ A mesh of one cell of each type, with point and cell data, goes through `to_pyvi
 | `hexahedron1331` | ✗ | no VTK type is registered for order 10 |
 | PyVista's `PIXEL` | → | read as `quad`; the corners are put in counter-clockwise order |
 | PyVista's `VOXEL` | → | read as `hexahedron`; the corners are put in hexahedron order |
+| PyVista's `POLY_VERTEX` | → | read as `vertex`; one for each of its nodes |
+| PyVista's `POLY_LINE` | → | read as `line`; one for each of its segments |
+| PyVista's `TRIANGLE_STRIP` | → | read as `triangle`; every other one turned round |
 | PyVista's `EMPTY_CELL` | ✗ | has no nodes |
-| PyVista's `POLY_VERTEX` | ✗ | no meshio++ type has a free number of nodes of this kind; split it into vertices |
-| PyVista's `POLY_LINE` | ✗ | no meshio++ type has a free number of nodes of this kind; split it into lines |
-| PyVista's `TRIANGLE_STRIP` | ✗ | no meshio++ type has a free number of nodes of this kind; `grid.triangulate()` splits it |
 | PyVista's `QUADRATIC_POLYGON`, `CONVEX_POINT_SET` | ✗ | no meshio++ type has a free number of nodes of this kind |
 | PyVista's `TRIQUADRATIC_PYRAMID` | ✗ | meshio++ has no 19-node pyramid |
 | PyVista's `PARAMETRIC_CURVE`, `PARAMETRIC_SURFACE`, `PARAMETRIC_TRI_SURFACE`, `PARAMETRIC_QUAD_SURFACE`, `PARAMETRIC_TETRA_REGION`, `PARAMETRIC_HEX_REGION`, `HIGHER_ORDER_CURVE`, `HIGHER_ORDER_TRIANGLE`, `HIGHER_ORDER_QUADRILATERAL`, `HIGHER_ORDER_POLYGON`, `HIGHER_ORDER_TETRAHEDRON`, `HIGHER_ORDER_WEDGE`, `HIGHER_ORDER_PYRAMID`, `HIGHER_ORDER_HEXAHEDRON` | ✗ | VTK declares the id and implements no such cell |

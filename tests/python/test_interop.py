@@ -770,7 +770,7 @@ def test_pyvista_roundtrip_of_every_pyvista_type():
             continue
         want = to_meshio.get(name) or pyvista_spec.READ_AS[name][0]
         assert [b.type for b in back.cells] == [want], name
-        assert back.cell_data["c"][0].tolist() == [3]
+        assert set(back.cell_data["c"][0].tolist()) == {3}
 
 
 def test_pyvista_image_data_keeps_its_cells_convex():

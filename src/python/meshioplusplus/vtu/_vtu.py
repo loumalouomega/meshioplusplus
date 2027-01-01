@@ -492,6 +492,22 @@ class _Base64Source:
 
 
 def _load_root(filename):
+    """The XML of a file, without the point and cell arrays of text and bits,
+    which have no meshio++ dtype, and its raw appended data."""
+    root, raw = _parse_root(filename)
+    for tag in ("PointData", "CellData"):
+        for section in root.findall(f"*/Piece/{tag}"):
+            for array in section.findall("DataArray"):
+                if array.get("type") in ("String", "Bit"):
+                    warn(
+                        f"VTK XML: skipping <{tag}> array '{array.get('Name')}' of "
+                        f"type '{array.get('type')}' (only numeric arrays are read)"
+                    )
+                    section.remove(array)
+    return root, raw
+
+
+def _parse_root(filename):
     """Parse the XML; raw appended data is cut out first and returned as bytes
     (it is not XML text, and may hold any byte)."""
     from xml.etree import ElementTree as ET

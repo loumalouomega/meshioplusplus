@@ -73,6 +73,9 @@ DROPPED = {
 READ_AS = {
     "PIXEL": ("quad", "the corners are put in counter-clockwise order"),
     "VOXEL": ("hexahedron", "the corners are put in hexahedron order"),
+    "POLY_VERTEX": ("vertex", "one for each of its nodes"),
+    "POLY_LINE": ("line", "one for each of its segments"),
+    "TRIANGLE_STRIP": ("triangle", "every other one turned round"),
 }
 
 #: PyVista types ``from_pyvista`` skips with a warning, and why.
@@ -80,9 +83,6 @@ _NO_COUNT = "no meshio++ type has a free number of nodes of this kind"
 _NEVER = "VTK declares the id and implements no such cell"
 SKIPPED = {
     "EMPTY_CELL": "has no nodes",
-    "POLY_VERTEX": _NO_COUNT + "; split it into vertices",
-    "POLY_LINE": _NO_COUNT + "; split it into lines",
-    "TRIANGLE_STRIP": _NO_COUNT + "; `grid.triangulate()` splits it",
     "QUADRATIC_POLYGON": _NO_COUNT,
     "CONVEX_POINT_SET": _NO_COUNT,
     "TRIQUADRATIC_PYRAMID": "meshio++ has no 19-node pyramid",

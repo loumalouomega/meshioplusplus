@@ -1,6 +1,6 @@
 # VTK legacy (`.vtk`)
 
-The [VTK legacy](https://vtk.org/wp-content/uploads/2015/04/file-formats.pdf) file format, versions **4.2** and **5.1**, in ASCII and big-endian binary. Both engines read `UNSTRUCTURED_GRID`, `STRUCTURED_POINTS`, `STRUCTURED_GRID` and `RECTILINEAR_GRID`; writers emit `UNSTRUCTURED_GRID`. Two Python sub-readers handle the two versions; the native reader shares its structured geometry and attribute paths across them.
+The [VTK legacy](https://vtk.org/wp-content/uploads/2015/04/file-formats.pdf) file format, versions **4.2** and **5.1**, in ASCII and big-endian binary. Both engines read `UNSTRUCTURED_GRID`, `POLYDATA`, `STRUCTURED_POINTS`, `STRUCTURED_GRID` and `RECTILINEAR_GRID`; writers emit `UNSTRUCTURED_GRID`. Two Python sub-readers handle the two versions; the native reader shares its structured geometry and attribute paths across them.
 
 | | |
 |---|---|
@@ -27,7 +27,7 @@ Binary numeric data is **always big-endian** regardless of host platform — an 
 
 ## File structure
 
-Line 1: `# vtk DataFile Version <ver>` (the version string's exact value — `"5.1"` vs. anything else — is what selects the 4.2 vs. 5.1 sub-reader, so this also works for genuinely older version strings). Line 2: title (skipped). Line 3: `ASCII` or `BINARY`. Then `DATASET <TYPE>` where `TYPE` is one of `UNSTRUCTURED_GRID`, `STRUCTURED_POINTS`, `STRUCTURED_GRID`, `RECTILINEAR_GRID`.
+Line 1: `# vtk DataFile Version <ver>` (the version string's exact value — `"5.1"` vs. anything else — is what selects the 4.2 vs. 5.1 sub-reader, so this also works for genuinely older version strings). Line 2: title (skipped). Line 3: `ASCII` or `BINARY`. Then `DATASET <TYPE>` where `TYPE` is one of `UNSTRUCTURED_GRID`, `POLYDATA`, `STRUCTURED_POINTS`, `STRUCTURED_GRID`, `RECTILINEAR_GRID`.
 
 **4.2 `CELLS` layout** — interleaved: `CELLS <num_cells> <total_ints>` then, per cell, `[n, p0, p1, ..., p_{n-1}]` (int32, big-endian in binary mode); followed by a separate `CELL_TYPES <num_cells>` section.
 
@@ -41,7 +41,11 @@ CONNECTIVITY <dtype>
 ```
 `<dtype>` is a literal type token like `vtktypeint64`.
 
-`POINT_DATA`/`CELL_DATA` sub-sections: `SCALARS <name> <type> [numComp]` + `LOOKUP_TABLE <name>` (the lookup table itself is consumed but discarded); `VECTORS <name> <type>` (3 components); `TENSORS <name> <type>` (3×3); `FIELD FieldData <n>` (a list of `<name> <numComp> <numTuples> <type>` blocks, each optionally preceded by a `METADATA` sub-block skipped up to the next blank line).
+`POINT_DATA`/`CELL_DATA` sub-sections: `SCALARS <name> <type> [numComp]` + `LOOKUP_TABLE <name>` (the lookup table itself is consumed but discarded); `VECTORS <name> <type>` (3 components); `TENSORS <name> <type>` (3×3); `NORMALS`, `TEXTURE_COORDINATES <name> <dim> <type>`, `GLOBAL_IDS` and `PEDIGREE_IDS`; `FIELD FieldData <n>` (a list of `<name> <numComp> <numTuples> <type>` blocks, each optionally preceded by a `METADATA` sub-block skipped up to the next blank line).
+
+`POLYDATA` holds up to four lists of cells, `VERTICES`, `LINES`, `POLYGONS` and `TRIANGLE_STRIPS`, each in the `CELLS` layout of its version and in any order. Its cell data follow VTK's order of them (the one above), and so do the cell blocks. Polygons of three and four nodes are read as `triangle` and `quad`; poly-vertices, poly-lines and strips as [the cells they are made of](./vtu.md#cells-read-as-several).
+
+VTK reads tokens, not lines, and some files start the values on the line of their keyword (`POINTS 434 float 0 0 0 …`) or leave blank lines before `ASCII`; both engines read those.
 
 Structured dataset types (`STRUCTURED_POINTS`/`STRUCTURED_GRID`/ `RECTILINEAR_GRID`) are converted to unstructured line/quad/hex cells, generated in Fortran (column-major) point/cell order, matching VTK's own convention for these types.
 
@@ -57,7 +61,6 @@ Generic `SCALARS`/`VECTORS`/`TENSORS`/`FIELD` blocks map 1:1 to `point_data`/`ce
 
 - Native VTK 5.1 reads reject NaN, infinity and floating-point offsets or connectivity outside the signed 64-bit range with `ReadError`, before converting topology arrays to integers.
 - Native structured reads require positive `DIMENSIONS`, matching explicit point/axis counts, and correctly sized point/cell attributes. `STRUCTURED_POINTS` accepts `SPACING` or the historical `ASPECT_RATIO`. Active axes determine line/quad/hexahedron connectivity, including grids in any coordinate plane; native scalar/vector/tensor/field arrays preserve their shapes and big-endian binary `int` is 32-bit. Python's 5.1 reference now converts its generated structured cells into offset-based connectivity too.
-- The 4.2 and 5.1 sub-readers use two genuinely different cell-reconstruction algorithms (4.2: list-based per-block append; 5.1: shared offset-diff/ vectorized helper also used by VTU) — this is historical rather than deliberate, but means bugs in one don't necessarily affect the other.
 - Polyhedra have no cell of their own in a legacy file: writing them raises a `WriteError` that names `.vtu`. Polygons are written whatever their storage (`polygon`, or `polygon5` of one size).
 - `_cpp_ok(mesh)` gate: the C++ path is skipped for meshes with polyhedron cells, or with any 2-component vector data — because the Python writer pads 2-component vectors to 3 components (**mutating the input mesh in place**), which the C++ writer deliberately does not replicate.
 - `COLOR_SCALARS` sections are read and discarded (only to advance the file cursor correctly).
@@ -68,4 +71,4 @@ Generic `SCALARS`/`VECTORS`/`TENSORS`/`FIELD` blocks map 1:1 to `point_data`/`ce
 The native header-token splitter uses `TextStream` rather than an owning string stream. ASCII and binary behavior and writer bytes are unchanged; see the [stream-batch evidence](../benchmarks.md#ensight-vtk-ansys-patran-and-tecplot-stream-batch), which measures the ASCII path without claiming a bulk-read speedup.
 
 - `tests/python/meshes/vtk/00_image.vtk`/`01_image.vtk` (`STRUCTURED_POINTS`, generating 81/100 and 72/147 points/cells), `02_structured.vtk` (`STRUCTURED_GRID`), `03-05_rectilinear.vtk` (`RECTILINEAR_GRID` variants), `06_unstructured.vtk` (hexahedron, 12/42), `06_color_scalars.vtk` (5 points/2 cells, exercises `COLOR_SCALARS`), `gh-935.vtk` (triangle regression test), `rbc_001.vtk` (996 cells, a red-blood-cell mesh).
-- The C++ core handles both versions in ASCII and big-endian binary for all four dataset types above; no Python fallback is needed for structured input on the native CLI or flat bindings.
+- The C++ core handles both versions in ASCII and big-endian binary for all five dataset types above; no Python fallback is needed for structured input on the native CLI or flat bindings.

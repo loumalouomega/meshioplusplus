@@ -123,7 +123,7 @@ VTKHDF's face table may be shared between neighbouring polyhedra; meshio++ owns 
 
 `Vertices`, `Lines`, `Polygons` and `Strips` each hold their own connectivity set. On read, `Polygons` rows of 3, 4 or more nodes become `triangle`, `quad` and `polygon`; a `Vertices` row of one node is a `vertex` and a `Lines` row of two nodes a `line`. VTK's cell order — and the order of `CellData` — is **piece-major** (each partition's cells in category order), while the topology arrays are category-major; the reader interleaves accordingly, which is what keeps `cell_data` aligned.
 
-Constructs with no meshio++ type — **poly-vertex, poly-line and triangle strips** — are a `ReadError` naming the construct. `lenient=True` (`ReadOptions::mLenient`) skips them with a warning instead, and drops their `cell_data` rows with them. Triangulating a strip is a deliberate non-goal: it changes the cell count, which is [`convert_cells`](../convert_cells.md)' job.
+**Poly-vertices, poly-lines and triangle strips** are read as the vertices, lines and triangles they are made of, as in every [reader of VTK cells](./vtu.md#cells-read-as-several). A cell of a VTK type meshio++ has none for is a `ReadError`; `lenient=True` (`ReadOptions::mLenient`) skips it with a warning instead, and drops its `cell_data` row with it.
 
 On write, `dataset_type="PolyData"` regroups the blocks into VTK's canonical order (`Vertices`, `Lines`, `Polygons`, `Strips`) and reorders `cell_data` to match, so a mesh whose blocks are in another order does not round-trip block-for-block. Any block that is not a vertex, line, triangle, quad or polygon is a `WriteError` naming it and pointing at `UnstructuredGrid` — deliberately stricter than the [`.vtp`](./vtp.md) writer.
 

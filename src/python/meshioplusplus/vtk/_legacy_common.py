@@ -6,16 +6,19 @@ alike lives here. A reader that maps a VTK type name takes the version's own
 table as ``dtype_names``; the ``FIELD`` writer takes its inverse.
 """
 
-from functools import reduce
-
 import numpy as np
 
 from .. import _provenance
 from .. import _read_limits as read_limits
-from .._common import warn
+from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
-from .._vtk_common import Info, meshio_to_vtk_type
+from .._vtk_common import (
+    Info,
+    meshio_to_vtk_type,
+    poly_cell_types,
+    vtk_to_meshio_type,
+)
 
 # supported vtk dataset types
 vtk_dataset_types = [
@@ -23,6 +26,7 @@ vtk_dataset_types = [
     "STRUCTURED_POINTS",
     "STRUCTURED_GRID",
     "RECTILINEAR_GRID",
+    "POLYDATA",
 ]
 # additional infos per dataset type
 vtk_dataset_infos = {
@@ -40,7 +44,13 @@ vtk_dataset_infos = {
         "Y_COORDINATES",
         "Z_COORDINATES",
     ],
+    "POLYDATA": [],
 }
+# the cell sections of a POLYDATA, in the order of its cell data
+vtk_poly_sections = ["VERTICES", "LINES", "POLYGONS", "TRIANGLE_STRIPS"]
+
+# "<section> <count> <count or type>", then the values
+_LIST_SECTIONS = ["POINTS", "CELLS", *vtk_poly_sections]
 
 # all main sections in vtk
 vtk_sections = [
@@ -53,6 +63,10 @@ vtk_sections = [
     "CELL_DATA",
     "LOOKUP_TABLE",
     "COLOR_SCALARS",
+    "VERTICES",
+    "LINES",
+    "POLYGONS",
+    "TRIANGLE_STRIPS",
 ]
 
 
@@ -68,24 +82,27 @@ def read_buffer(f, read_section, check_mesh, cells_from_info, dtype_names):
     # skip title comment
     f.readline()
 
-    data_type = f.readline().decode().strip().upper()
+    line = f.readline()
+    while line and not line.strip():  # some files have blank lines here
+        line = f.readline()
+    data_type = line.decode().strip().upper()
     if data_type not in ["ASCII", "BINARY"]:
         raise ReadError(f"Unknown VTK data type '{data_type}'.")
     info.is_ascii = data_type == "ASCII"
 
     while True:
-        line = f.readline().decode()
+        line = f.readline()
         if not line:
             # EOF
             break
 
-        line = line.strip()
-        if len(line) == 0:
+        info.split = line.decode().split()
+        if len(info.split) == 0:
             continue
-
-        info.split = line.split()
         info.section = info.split[0].upper()
 
+        if info.section in _LIST_SECTIONS and info.is_ascii:
+            unread_tokens(f, line, info.split, 3)
         if info.section in vtk_sections:
             read_section(f, info)
         else:
@@ -109,12 +126,12 @@ def read_subsection(f, info, dtype_names):
         d = info.point_data
     elif info.active == "CELL_DATA":
         d = info.cell_data_raw
-    elif info.active == "DATASET":
+    elif info.active == "DATASET" and info.section != "FIELD":
         d = info.dataset
     else:
         d = info.field_data
 
-    if info.section in vtk_dataset_infos[info.dataset["type"]]:
+    if info.section in vtk_dataset_infos.get(info.dataset.get("type"), []):
         if info.section[1:] == "_COORDINATES":
             info.num_points = int(info.split[1])
             data_type = info.split[2].lower()
@@ -137,7 +154,7 @@ def read_subsection(f, info, dtype_names):
                 f, info.num_items, info.split, info.is_ascii, dtype_names
             )
         )
-    elif info.section == "VECTORS":
+    elif info.section in ("VECTORS", "NORMALS"):
         d.update(
             _read_field(f, info.num_items, info.split, [3], info.is_ascii, dtype_names)
         )
@@ -146,6 +163,22 @@ def read_subsection(f, info, dtype_names):
             _read_field(
                 f, info.num_items, info.split, [3, 3], info.is_ascii, dtype_names
             )
+        )
+    elif info.section == "TEXTURE_COORDINATES":
+        name, components, data_type = info.split[1:4]
+        d.update(
+            _read_field(
+                f,
+                info.num_items,
+                ["", name, data_type],
+                [int(components)],
+                info.is_ascii,
+                dtype_names,
+            )
+        )
+    elif info.section in ("GLOBAL_IDS", "PEDIGREE_IDS", "EDGE_FLAGS"):
+        d.update(
+            _read_field(f, info.num_items, info.split, [1], info.is_ascii, dtype_names)
         )
     elif info.section == "FIELD":
         d.update(_read_fields(f, int(info.split[2]), info.is_ascii, dtype_names))
@@ -242,47 +275,52 @@ def _generate_points(axis):
     return points
 
 
-def _read_coords(f, data_type, is_ascii, num_points, dtype_names):
-    dtype = np.dtype(dtype_names[data_type])
+def _read_array(f, dtype, count, is_ascii):
+    """``count`` values, big-endian when binary, and the end of their line.
+
+    Binary data is big endian, see
+    <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
+    """
+    dtype = np.dtype(dtype)
     if is_ascii:
-        coords = read_limits.fromfile(f, count=num_points, sep=" ", dtype=dtype)
+        try:
+            data = read_limits.fromfile(f, count=count, sep=" ", dtype=dtype)
+        except ValueError as exc:
+            raise ReadError(f"VTK: {exc}") from None
     else:
-        # Binary data is big endian, see
-        # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
-        dtype = dtype.newbyteorder(">")
-        coords = read_limits.fromfile(f, count=num_points, dtype=dtype)
-        line = f.readline().decode()
-        if line != "\n":
-            raise ReadError()
-    return coords
+        data = read_limits.fromfile(f, count=count, dtype=dtype.newbyteorder(">"))
+    if len(data) != count:
+        raise ReadError(f"VTK: {count} values announced, {len(data)} found")
+    # A newline follows, which some writers leave out.
+    while True:
+        byte = f.read(1)
+        if byte == b"\n" or not byte:
+            break
+        if not byte.isspace():
+            f.seek(-1, 1)
+            break
+    return data
+
+
+def unread_tokens(f, line, split, num_tokens):
+    """Step back to what follows the first ``num_tokens`` tokens of ``line``, the line
+    just read: VTK reads tokens, and some files start the values beside the keyword."""
+    if len(split) > num_tokens:
+        rest = line.split(None, num_tokens)[num_tokens]
+        f.seek(-len(rest), 1)
+
+
+def _read_coords(f, data_type, is_ascii, num_points, dtype_names):
+    return _read_array(f, dtype_names[data_type], num_points, is_ascii)
 
 
 def _read_points(f, data_type, is_ascii, num_points, dtype_names):
-    dtype = np.dtype(dtype_names[data_type])
-    if is_ascii:
-        points = read_limits.fromfile(f, count=num_points * 3, sep=" ", dtype=dtype)
-    else:
-        # Binary data is big endian, see
-        # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
-        dtype = dtype.newbyteorder(">")
-        points = read_limits.fromfile(f, count=num_points * 3, dtype=dtype)
-        line = f.readline().decode()
-        if line != "\n":
-            raise ReadError()
+    points = _read_array(f, dtype_names[data_type], num_points * 3, is_ascii)
     return points.reshape((num_points, 3))
 
 
 def _read_cell_types(f, is_ascii, num_items):
-    if is_ascii:
-        ct = read_limits.fromfile(f, count=int(num_items), sep=" ", dtype=int)
-    else:
-        # binary
-        ct = read_limits.fromfile(f, count=int(num_items), dtype=">i4")
-        line = f.readline().decode()
-        # Sometimes, there's no newline at the end
-        if line.strip() != "":
-            raise ReadError()
-    return ct
+    return _read_array(f, int if is_ascii else "i4", int(num_items), is_ascii)
 
 
 def _read_scalar_field(f, num_data, split, is_ascii, dtype_names):
@@ -298,22 +336,11 @@ def _read_scalar_field(f, num_data, split, is_ascii, dtype_names):
     if not (0 < num_comp < 5):
         raise ReadError("The parameter numComp must range between (1,4) inclusive")
 
-    dtype = np.dtype(dtype_names[data_type])
-    lt, _ = f.readline().decode().split()
-    if lt.upper() != "LOOKUP_TABLE":
-        raise ReadError()
+    lookup = f.readline().decode().split()
+    if not lookup or lookup[0].upper() != "LOOKUP_TABLE":
+        raise ReadError("VTK: SCALARS requires LOOKUP_TABLE")
 
-    if is_ascii:
-        data = read_limits.fromfile(f, count=num_data * num_comp, sep=" ", dtype=dtype)
-    else:
-        # Binary data is big endian, see
-        # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
-        dtype = dtype.newbyteorder(">")
-        data = read_limits.fromfile(f, count=num_data * num_comp, dtype=dtype)
-        line = f.readline().decode()
-        if line != "\n":
-            raise ReadError()
-
+    data = _read_array(f, dtype_names[data_type], num_data * num_comp, is_ascii)
     data = data.reshape(-1, num_comp)
     return {data_name: data}
 
@@ -322,22 +349,8 @@ def _read_field(f, num_data, split, shape, is_ascii, dtype_names):
     data_name = split[1]
     data_type = split[2].lower()
 
-    dtype = np.dtype(dtype_names[data_type])
-    # prod()
-    # <https://stackoverflow.com/q/2104782/353337>
-    k = reduce((lambda x, y: x * y), shape)
-
-    if is_ascii:
-        data = read_limits.fromfile(f, count=k * num_data, sep=" ", dtype=dtype)
-    else:
-        # Binary data is big endian, see
-        # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
-        dtype = dtype.newbyteorder(">")
-        data = read_limits.fromfile(f, count=k * num_data, dtype=dtype)
-        line = f.readline().decode()
-        if line != "\n":
-            raise ReadError()
-
+    count = int(np.prod(shape)) * num_data
+    data = _read_array(f, dtype_names[data_type], count, is_ascii)
     data = data.reshape(-1, *shape)
     return {data_name: data}
 
@@ -345,7 +358,12 @@ def _read_field(f, num_data, split, shape, is_ascii, dtype_names):
 def _read_fields(f, num_fields, is_ascii, dtype_names):
     data = {}
     for _ in range(num_fields):
-        line = f.readline().decode().split()
+        line = f.readline()
+        while line and not line.strip():
+            line = f.readline()
+        line = line.decode().split()
+        if len(line) == 0:
+            raise ReadError("VTK: a FIELD ends early")
         if line[0] == "METADATA":
             _skip_meta(f)
             name, shape0, shape1, data_type = f.readline().decode().split()
@@ -354,19 +372,7 @@ def _read_fields(f, num_fields, is_ascii, dtype_names):
 
         shape0 = int(shape0)
         shape1 = int(shape1)
-        dtype = np.dtype(dtype_names[data_type.lower()])
-
-        if is_ascii:
-            dat = read_limits.fromfile(f, count=shape0 * shape1, sep=" ", dtype=dtype)
-        else:
-            # Binary data is big endian, see
-            # <https://vtk.org/Wiki/VTK/Writing_VTK_files_using_python#.22legacy.22>.
-            dtype = dtype.newbyteorder(">")
-            dat = read_limits.fromfile(f, count=shape0 * shape1, dtype=dtype)
-            line = f.readline().decode()
-            if line != "\n":
-                raise ReadError()
-
+        dat = _read_array(f, dtype_names[data_type.lower()], shape0 * shape1, is_ascii)
         if shape0 != 1:
             dat = dat.reshape((shape1, shape0))
 
@@ -429,17 +435,17 @@ def read_common_section(f, info, read_points, dataset_sep):
 
     elif info.section == "LOOKUP_TABLE":
         info.num_items = int(info.split[2])
-        read_limits.fromfile(f, count=info.num_items * 4, sep=" ", dtype=float)
+        _read_array(
+            f, float if info.is_ascii else np.ubyte, info.num_items * 4, info.is_ascii
+        )
         # rgba = data.reshape((info.num_items, 4))
 
     elif info.section == "COLOR_SCALARS":
         nValues = int(info.split[2])
         # re-use num_items from active POINT/CELL_DATA
         num_items = info.num_items
-        dtype = np.ubyte
-        if info.is_ascii:
-            dtype = float
-        read_limits.fromfile(f, count=num_items * nValues, dtype=dtype)
+        dtype = float if info.is_ascii else np.ubyte
+        _read_array(f, dtype, num_items * nValues, info.is_ascii)
 
     else:
         return False
@@ -450,9 +456,14 @@ def check_mesh(info):
     """Check an unstructured grid's sections, or build a structured one's cells.
 
     Structured datasets get points (where the file has none) and the counted
-    legacy cell layout, ``(n, p0, p1, ...)`` per cell.
+    legacy cell layout, ``(n, p0, p1, ...)`` per cell; a POLYDATA gets the one list
+    of cells its sections make, with end offsets.
     """
-    if info.dataset["type"] == "UNSTRUCTURED_GRID":
+    if "type" not in info.dataset:
+        raise ReadError("VTK: missing DATASET")
+    if info.dataset["type"] == "POLYDATA":
+        join_poly_sections(info)
+    elif info.dataset["type"] == "UNSTRUCTURED_GRID":
         if info.connectivity is None:
             raise ReadError("Required section CELLS not found.")
         if info.types is None:
@@ -483,21 +494,61 @@ def check_mesh(info):
         info.connectivity, info.types = _generate_cells(dim=info.dataset["DIMENSIONS"])
 
 
-def read_int_data(f, is_ascii, num_items, dtype=np.dtype("int32"), message=None):
-    """``num_items`` integers, big-endian when binary (then a newline follows).
+def join_poly_sections(info):
+    """Join a POLYDATA's sections in VTK's order, which is the one of its cell data."""
+    conn, offsets, types, base = [], [], [], 0
+    for kind, section in enumerate(vtk_poly_sections):
+        if section not in info.poly:
+            continue
+        part, ends = info.poly[section]
+        sizes = np.diff(ends, prepend=0)
+        if np.any(sizes < 0) or (len(ends) and ends[-1] > len(part)):
+            raise ReadError("VTK: cell offsets decrease or run past the connectivity")
+        if kind == 2 and np.any(sizes < 3):
+            raise ReadError("VTK: polygon has fewer than three points")
+        part = part[: ends[-1]] if len(ends) else part[:0]
+        conn.append(part)
+        offsets.append(np.asarray(ends, dtype=np.int64) + base)
+        types.append(poly_cell_types(kind, sizes))
+        base += len(part)
+    empty = np.zeros(0, dtype=np.int64)
+    info.connectivity = np.concatenate(conn) if conn else empty
+    info.offsets = np.concatenate(offsets) if offsets else empty
+    info.types = np.concatenate(types) if types else empty
 
-    A binary block not followed by its newline raises ``ReadError(message)``
-    (a bare ``ReadError()`` when ``message`` is ``None``).
-    """
-    if is_ascii:
-        c = read_limits.fromfile(f, count=num_items, sep=" ", dtype=dtype)
-    else:
-        dtype = dtype.newbyteorder(">")
-        c = read_limits.fromfile(f, count=num_items, dtype=dtype)
-        line = f.readline().decode()
-        if line != "\n":
-            raise ReadError() if message is None else ReadError(message)
-    return c
+
+def counted_to_offsets(counted, num_cells, types=None):
+    """``(connectivity, end offsets)`` of the layout before 5.1, ``(n, p0, p1, ...)``
+    per cell."""
+    counted = np.asarray(counted)
+    sizes = None
+    if types is not None and len(types) == num_cells:
+        # Most types have one size: the counts are then where they say they are.
+        fixed = np.zeros(256, dtype=np.int64)
+        for vtk_type, name in vtk_to_meshio_type.items():
+            fixed[vtk_type] = (
+                0 if name == "polygon" else num_nodes_per_cell.get(name, 0)
+            )
+        in_table = (np.asarray(types) >= 0) & (np.asarray(types) < 256)
+        if in_table.all() and (fixed[types] > 0).all():
+            starts = np.cumsum(fixed[types] + 1) - (fixed[types] + 1)
+            if len(starts) == 0 or starts[-1] < len(counted):
+                if np.array_equal(counted[starts], fixed[types]):
+                    sizes = fixed[types]
+    if sizes is None:
+        sizes, at = np.zeros(num_cells, dtype=np.int64), 0
+        for cell in range(num_cells):
+            if at >= len(counted):
+                raise ReadError("VTK: a cell list ends early")
+            sizes[cell] = counted[at]
+            at += int(counted[at]) + 1
+            if sizes[cell] < 0 or at > len(counted):
+                raise ReadError("VTK: a cell's node count overruns its list")
+    keep = np.ones(len(counted), dtype=bool)
+    ends = np.cumsum(sizes + 1)
+    keep[ends - (sizes + 1)] = False
+    keep[ends[-1] if len(ends) else 0 :] = False
+    return counted[keep], np.cumsum(sizes)
 
 
 def _pad_3d(array):

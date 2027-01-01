@@ -210,6 +210,9 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - The pkg-config files name the right directories when the package is installed with absolute library and include directories.
 - `build/build-permissive-libs.sh` has a Windows (MSVC) branch and a weekly job builds a Windows wheel with native HDF5, netCDF and codecs from it. Released Windows wheels are unchanged until that job has passed.
 - The release wheels build without build isolation, from the hash-locked `requirements/wheel-build.txt`; a weekly job compares the operation digests of Apple Clang and MSVC with Linux's ([benchmarks](doc/benchmarks.md#across-architectures)).
+- Every reader of VTK cells (`.vtu`, `.vtp`, `.vtk`, `.vtkhdf`, VTX, Fides, and the PyVista and ParaView conversions) reads poly-vertices, poly-lines and triangle strips as the vertices, lines and triangles they are made of, each with its parent's cell data, and leaves out empty cells. They were refused, skipped with a warning or, in the Python twins, a `KeyError`. **Breaking:** `lenient=True` no longer skips those cells of a `.vtkhdf` file, and `from_pyvista` no longer skips them.
+- Legacy `.vtk` files: both engines read `DATASET POLYDATA` in the 4.2 and 5.1 layouts, `vtkIdType` arrays, blank lines before `ASCII`/`BINARY` and inside a `FIELD`, and values that start on the line of their keyword; `GLOBAL_IDS` and `PEDIGREE_IDS` are read, and in the Python twin also `NORMALS`, `TEXTURE_COORDINATES`, and the cell data of files with polygons. A file with no `DATASET` and a truncated list are a `ReadError` in both.
+- `.vtu` and `.vtp` files with a text (`type="String"`) point or cell array are read without it, with a warning, as their field data already were.
 
 ## v23.1.1 (2026-12-27)
 

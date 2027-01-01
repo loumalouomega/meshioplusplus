@@ -300,8 +300,10 @@ NDArray vtu_read_data_array(const pugi::xml_node& rDa, const VtuContext& rCtx,
  * included): the file is read as bytes, the payload cut out, and only the text
  * around it parsed, from a copy. Every other file is parsed in place.
  */
-void vtu_load(const std::string& rPath, unsigned int ParseOptions, VtuSource& rSource,
-              const char* pType, const char* pFormat) {
+namespace {
+
+void vtu_parse(const std::string& rPath, unsigned int ParseOptions, VtuSource& rSource,
+               const char* pType, const char* pFormat) {
     const std::string format(pFormat);
     const std::string decline = "lzma-compressed " + format + " not supported by the C++ reader";
     detail::vtk_preflight(rPath, pType, decline.c_str());
@@ -344,6 +346,36 @@ void vtu_load(const std::string& rPath, unsigned int ParseOptions, VtuSource& rS
     rSource.mIsRaw = true;
     rSource.mRawStart = underscore + 1;
     rSource.mRawStop = stop;
+}
+
+/// Remove the point and cell arrays of text and bits, which have no meshio++ dtype, from a
+/// parsed file, as the readers leave them out of its field data.
+void vtu_drop_text_arrays(const VtuSource& rSource, const char* pType, const char* pFormat) {
+    for (const auto piece : rSource.mDoc.child("VTKFile").child(pType).children("Piece")) {
+        for (const char* p_section : {"PointData", "CellData"}) {
+            pugi::xml_node section = piece.child(p_section);
+            for (pugi::xml_node da = section.child("DataArray"); da;) {
+                const pugi::xml_node next = da.next_sibling("DataArray");
+                const std::string type = da.attribute("type").as_string();
+                if (type == "String" || type == "Bit") {
+                    log::warn(
+                        "meshio++: {}: skipping <{}> array '{}' of type '{}' (only numeric "
+                        "arrays are read)",
+                        pFormat, p_section, da.attribute("Name").as_string(), type);
+                    section.remove_child(da);
+                }
+                da = next;
+            }
+        }
+    }
+}
+
+}  // namespace
+
+void vtu_load(const std::string& rPath, unsigned int ParseOptions, VtuSource& rSource,
+              const char* pType, const char* pFormat) {
+    vtu_parse(rPath, ParseOptions, rSource, pType, pFormat);
+    vtu_drop_text_arrays(rSource, pType, pFormat);
 }
 
 VtuContext vtk_xml_read_context(const VtuSource& rSource, const char* pFormat) {

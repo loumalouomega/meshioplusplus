@@ -623,29 +623,32 @@ def _raw_polydata(path, strips=False, poly_vertex=False, poly_line=False):
         g.create_group("FieldData")
 
 
+@pytest.mark.parametrize("lenient", [False, True])
 @pytest.mark.parametrize(
-    "kwargs, what, kept",
+    "kwargs, want",
     [
-        (
-            {"strips": True},
-            "triangle-strip",
-            3,
-        ),  # vertex, line, polygon survive; the strip goes
-        ({"poly_vertex": True}, "poly-vertex", 2),  # line and polygon survive
-        ({"poly_line": True}, "poly-line", 2),  # vertex and polygon survive
+        # [vertex], line, polygon, [strip]: each part with its parent's row
+        ({"strips": True}, [("vertex", 0), ("line", 1)] + [("triangle", 2)]),
+        ({"poly_vertex": True}, [("vertex", 0)] * 3 + [("line", 1), ("triangle", 2)]),
+        ({"poly_line": True}, [("vertex", 0)] + [("line", 1)] * 2 + [("triangle", 2)]),
     ],
 )
-def test_polydata_constructs_without_a_meshio_type(kwargs, what, kept, tmp_path, capfd):
+def test_polydata_cells_of_several_parts(kwargs, want, lenient, tmp_path):
     p = tmp_path / "raw.vtkhdf"
     _raw_polydata(p, **kwargs)
-    with pytest.raises(meshioplusplus.ReadError, match=what):
-        meshioplusplus.vtkhdf.read(p)
-    capfd.readouterr()
-    mesh = meshioplusplus.vtkhdf.read(p, lenient=True)
-    assert what in capfd.readouterr().err
-    n = sum(len(c) for c in mesh.cells)
-    assert n == kept  # the unrepresentable cell is dropped...
-    assert sum(len(a) for a in mesh.cell_data["c"]) == n  # ...with its cell data row
+    if "strips" in kwargs:
+        want = want + [("triangle", 3)] * 2
+    for read in (meshioplusplus.vtkhdf.read, _vtkhdf.read):
+        mesh = read(p, lenient=lenient)
+        got = [
+            (block.type, int(row))
+            for block, rows in zip(mesh.cells, mesh.cell_data["c"])
+            for row in np.ravel(rows)
+        ]
+        assert got == want
+        assert [len(c.data) for c in mesh.cells] == [
+            len(rows) for rows in mesh.cell_data["c"]
+        ]
 
 
 # ---- composites --------------------------------------------------------------- #

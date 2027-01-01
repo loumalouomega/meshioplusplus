@@ -3,6 +3,7 @@ import functools
 import numpy as np
 
 from .._common import info, join_strings, replace_space
+from .._exceptions import ReadError
 from .._files import open_file
 from .._vtk_common import meshio_to_vtk_order, vtk_cells_from_data
 from . import _legacy_common as _legacy
@@ -27,12 +28,15 @@ vtk_to_numpy_dtype_name = {
     "vtktypeuint16": "uint16",
     "vtktypeuint32": "uint32",
     "vtktypeuint64": "uint64",
+    "vtkidtype": "int32",  # written as an int, whatever the writer's own width
 }
 
 _read_points = functools.partial(
     _legacy._read_points, dtype_names=vtk_to_numpy_dtype_name
 )
-numpy_to_vtk_dtype = {v: k for k, v in vtk_to_numpy_dtype_name.items()}
+numpy_to_vtk_dtype = {
+    v: k for k, v in vtk_to_numpy_dtype_name.items() if k != "vtkidtype"
+}
 
 
 def read(filename):
@@ -56,40 +60,38 @@ def _cells_from_info(info):
 def _read_section(f, info):
     if _legacy.read_common_section(f, info, _read_points, ", "):
         return
+    try:
+        line = f.readline().decode()
+    except UnicodeDecodeError:
+        line = ""
+    if not line.upper().startswith("OFFSETS"):
+        raise ReadError("Expected OFFSETS (VTK 5.1 layout)")
+    # vtk DataFile Version 5.1 - appearing in Paraview 5.8.1 outputs
+    # No specification found for this file format.
+    # See the question on ParaView Discourse Forum:
+    # https://discourse.paraview.org/t/specification-of-vtk-datafile-version-5-1/5127
+    num_offsets, num_items = int(info.split[1]), int(info.split[2])
+    dtype = np.dtype(vtk_to_numpy_dtype_name[line.split()[1].lower()])
+    offsets = _legacy._read_array(f, dtype, num_offsets, info.is_ascii)
+    line = f.readline().decode()
+    if not line.upper().startswith("CONNECTIVITY"):
+        raise ReadError("Expected CONNECTIVITY")
+    dtype = np.dtype(vtk_to_numpy_dtype_name[line.split()[1].lower()])
+    connectivity = _legacy._read_array(f, dtype, num_items, info.is_ascii)
+    if len(offsets) and (offsets[0] != 0 or offsets[-1] != len(connectivity)):
+        raise ReadError("VTK: cell offsets do not span the connectivity")
     if info.section == "CELLS":
         info.active = "CELLS"
-        try:
-            line = f.readline().decode()
-        except UnicodeDecodeError:
-            line = ""
-
-        assert line.startswith("OFFSETS")
-        # vtk DataFile Version 5.1 - appearing in Paraview 5.8.1 outputs
-        # No specification found for this file format.
-        # See the question on ParaView Discourse Forum:
-        # https://discourse.paraview.org/t/specification-of-vtk-datafile-version-5-1/5127
-        info.num_offsets = int(info.split[1])
-        info.num_items = int(info.split[2])
-        dtype = np.dtype(vtk_to_numpy_dtype_name[line.split()[1]])
-        offsets = _legacy.read_int_data(
-            f, info.is_ascii, info.num_offsets, dtype, "Expected newline"
-        )
-
-        line = f.readline().decode()
-        assert line.startswith("CONNECTIVITY")
-        dtype = np.dtype(vtk_to_numpy_dtype_name[line.split()[1]])
-        connectivity = _legacy.read_int_data(
-            f, info.is_ascii, info.num_items, dtype, "Expected newline"
-        )
+        info.num_items = num_items
         info.connectivity = connectivity
-        assert offsets[0] == 0
-        assert offsets[-1] == len(connectivity)
         info.offsets = offsets[1:]
+    else:
+        info.poly[info.section] = (connectivity, offsets[1:])
 
 
 def _check_mesh(info):
     _legacy.check_mesh(info)
-    if info.dataset["type"] != "UNSTRUCTURED_GRID":
+    if info.dataset["type"] not in ("UNSTRUCTURED_GRID", "POLYDATA"):
         # Structured generators return the counted legacy layout, not 5.1 CSR.
         width = {1: 1, 3: 2, 9: 4, 12: 8}[int(info.types[0])]
         info.connectivity = info.connectivity.reshape(-1, width + 1)[:, 1:].reshape(-1)

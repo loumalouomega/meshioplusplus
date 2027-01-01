@@ -941,7 +941,7 @@ const std::vector<RegistryRow>& registry_rows() {
                       const Mesh& mm) { meshioplusplus::write_vtkhdf(p, mm, /*GzipLevel=*/4); },
          // VTKHDF honours mTimeStep (a step of a transient file), mPiece/mPieceSet
          // (one partition or composite block instead of the merged mesh), mLenient
-         // (skip poly-vertex/poly-line/strip cells) and the narrowing options.
+         // (skip cells of an unknown type) and the narrowing options.
          // IWYU pragma: keep
          .mReadEx = [](const std::string& path,
                        const ReadOptions& opts) { return meshioplusplus::read_vtkhdf(path, opts); },

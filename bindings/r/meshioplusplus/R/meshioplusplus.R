@@ -207,7 +207,7 @@ print.mio_mesh <- function(x, ...) {
 #'   and `Constraints` blocks. This is *not* "ignore all errors": a malformed
 #'   file, a truncated block or a bad node reference still fails, because
 #'   continuing past those would return a mesh that is quietly wrong. VTKHDF
-#'   also honours it, skipping poly-vertex, poly-line and triangle-strip cells.
+#'   also honours it, skipping cells of a VTK type meshio++ has none for.
 #' @param piece Keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
 #'   composite blocks): `0` is the first, negative counts from the end. `NULL`
 #'   (the default) merges every piece into one mesh with one cell region per

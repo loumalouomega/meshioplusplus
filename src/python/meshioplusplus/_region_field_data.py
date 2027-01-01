@@ -70,8 +70,9 @@ def file_to_global_from(cell_data):
         if len(parts)
         else np.empty(0, dtype=np.int64)
     ).astype(np.int64)
-    f2g = np.full(len(file_of_global), -1, dtype=np.int64)
-    f2g[file_of_global] = np.arange(len(file_of_global), dtype=np.int64)
+    f2g = np.full(file_of_global.max(initial=-1) + 1, -1, dtype=np.int64)
+    # Backwards: a file cell that became several is where its first part is.
+    f2g[file_of_global[::-1]] = np.arange(len(file_of_global) - 1, -1, -1)
     return f2g
 
 

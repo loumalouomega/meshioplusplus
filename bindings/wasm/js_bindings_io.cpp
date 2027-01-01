@@ -226,7 +226,7 @@ void med_write_multi_js(const std::string& rPath, const val& rMeshes, const val&
  *   (currently exodus); ignored by the rest.
  * @param lenient downgrade "this reader cannot represent construct X" errors to
  *   a warning plus a skip (currently mdpa's Table/Geometries/Mesh/Constraints
- *   blocks, and VTKHDF's poly-vertex/poly-line/strip cells). Not "ignore all
+ *   blocks, and VTKHDF's cells of an unknown VTK type). Not "ignore all
  *   errors": a malformed file still throws.
  * @param rPiece keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
  *   composite blocks): a number, 0 the first, negative counting from the end.

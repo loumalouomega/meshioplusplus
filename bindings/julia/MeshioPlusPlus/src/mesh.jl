@@ -253,7 +253,7 @@ Narrow what a read materializes (see `doc/selective_read.md`).
 * `mmap` — `:auto`, `:on` or `:off` (see `doc/mmap.md`).
 * `lenient` — downgrade "this reader cannot represent construct X" errors to a
   warning plus a skip (currently mdpa's `Table`/`Geometries`/`Mesh`/
-  `Constraints` blocks; VTKHDF's poly-vertex/poly-line/strip cells). Not "ignore
+  `Constraints` blocks; VTKHDF's cells of an unknown VTK type). Not "ignore
   all errors": a malformed file still fails.
 * `piece` — keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
   composite blocks): `0` is the first, negative counts from the end. `nothing`

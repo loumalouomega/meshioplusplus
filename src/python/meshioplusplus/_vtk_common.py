@@ -6,7 +6,7 @@ from ._mesh import CellBlock
 
 # https://vtk.org/doc/nightly/html/vtkCellType_8h_source.html
 vtk_to_meshio_type = {
-    0: "empty",
+    0: "empty",  # 0, 2, 4 and 6: see split_cells
     1: "vertex",
     # 2: 'poly_vertex',
     3: "line",
@@ -153,6 +153,71 @@ def meshio_to_vtk_order(meshio_type, dtype=int):
     return perm.astype(dtype)
 
 
+#: The VTK types :func:`split_cells` takes apart: empty cells, poly-vertices,
+#: poly-lines and triangle strips.
+SPLIT_TYPES = (0, 2, 4, 6)
+
+
+def poly_cell_types(kind, sizes):
+    """The VTK types of a PolyData section's cells, from their node counts.
+
+    ``kind`` is VTK's order of the sections: 0 vertices, 1 lines, 2 polygons,
+    3 strips."""
+    sizes = np.asarray(sizes)
+    if kind == 0:
+        types = np.where(sizes == 1, 1, 2)
+    elif kind == 1:
+        types = np.where(sizes == 2, 3, 4)
+    elif kind == 2:
+        types = np.where(sizes == 3, 5, np.where(sizes == 4, 9, 7))
+    else:
+        types = np.full(sizes.shape, 6)
+    return types.astype(np.int64)
+
+
+def split_cells(connectivity, offsets, types):
+    """Take apart the cells meshio++ has no type for (the twin of the core's
+    ``detail/vtk_split.hpp``): a poly-vertex becomes its ``vertex`` cells, a
+    poly-line its ``line`` cells and a triangle strip its ``triangle`` cells;
+    an empty cell becomes nothing.
+
+    Returns ``(connectivity, offsets, types, parent)``, ``parent[i]`` being the
+    file cell that cell ``i`` is a part of, or ``None`` if there is none to take
+    apart. ``offsets`` are end offsets.
+    """
+    types = np.asarray(types)
+    if not np.isin(types, SPLIT_TYPES).any():
+        return None
+    connectivity = np.asarray(connectivity)
+    conn, sizes, out_types, parent = [], [], [], []
+    start = 0
+    for c, (vtk_type, end) in enumerate(zip(types.tolist(), np.asarray(offsets))):
+        nodes = connectivity[start : int(end)]
+        start = int(end)
+        if vtk_type not in SPLIT_TYPES:
+            rows = nodes.reshape(1, -1)
+        elif vtk_type == 2:
+            rows = nodes.reshape(-1, 1)
+        elif vtk_type == 4:
+            rows = np.column_stack([nodes[:-1], nodes[1:]])
+        elif vtk_type == 6:
+            rows = np.column_stack([nodes[:-2], nodes[1:-1], nodes[2:]])
+            # Every other triangle of a strip runs the other way round.
+            rows[1::2, :2] = rows[1::2, 1::-1]
+        else:
+            continue
+        conn.append(rows.reshape(-1))
+        sizes += [rows.shape[1]] * len(rows)
+        out_types += [vtk_type - (vtk_type in SPLIT_TYPES)] * len(rows)
+        parent += [c] * len(rows)
+    return (
+        np.concatenate(conn) if conn else connectivity[:0],
+        np.cumsum(sizes, dtype=np.int64),
+        np.asarray(out_types, dtype=types.dtype),
+        np.asarray(parent, dtype=np.int64),
+    )
+
+
 def vtk_cells_from_data(connectivity, offsets, types, cell_data_raw):
     # Translate it into the cells array.
     # `connectivity` is a one-dimensional vector with
@@ -160,6 +225,11 @@ def vtk_cells_from_data(connectivity, offsets, types, cell_data_raw):
     # `offsets` is a pointer array that points to the first position of p0, p1, etc.
     if len(offsets) != len(types):
         raise ReadError(f"len(offsets) != len(types) ({len(offsets)} != {len(types)})")
+
+    split = split_cells(connectivity, offsets, types)
+    if split is not None:
+        connectivity, offsets, types, parent = split
+        cell_data_raw = {k: np.asarray(v)[parent] for k, v in cell_data_raw.items()}
 
     # A grid with no cells (an empty piece of a partitioned file) has no blocks.
     if len(types) == 0:
@@ -242,7 +312,11 @@ def vtk_cells_from_data(connectivity, offsets, types, cell_data_raw):
                     cell_data[name].append(d[start + items])
         else:
             # Non-polygonal cell. Same number of nodes per cell makes everything easier.
-            n = num_nodes_per_cell[meshio_type]
+            n = num_nodes_per_cell.get(meshio_type)
+            if n is None:
+                raise ReadError(f"VTK: '{meshio_type}' cells need their faces")
+            if np.any(np.diff(offsets[start:end], prepend=offsets[start] - n) != n):
+                raise ReadError(f"VTK: a '{meshio_type}' cell does not have {n} nodes")
 
             new_order = vtk_to_meshio_order(types[start], dtype=offsets.dtype)
             if new_order is None:
@@ -268,6 +342,7 @@ class Info:
         self.cell_data_raw = {}
         self.point_data = {}
         self.dataset = {}
+        self.poly = {}
         self.connectivity = None
         self.offsets = None
         self.types = None

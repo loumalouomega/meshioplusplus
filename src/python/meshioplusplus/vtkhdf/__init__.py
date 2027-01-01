@@ -32,8 +32,7 @@ def read(
     ``piece=None`` merges every piece of a partitioned file or composite into one
     mesh with one cell region per piece; an int keeps only that piece (negative
     counts from the end). ``time_step`` picks a step of a transient file.
-    ``lenient`` skips cells with no meshio++ type (poly-vertex, poly-line,
-    triangle strips) with a warning instead of raising.
+    ``lenient`` skips cells of a VTK type meshio++ has none for with a warning instead of raising.
     """
     if _HAS_HDF5 and not is_buffer(filename, "r"):
         try:
