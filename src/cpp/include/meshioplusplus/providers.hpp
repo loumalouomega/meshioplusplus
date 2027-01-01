@@ -332,6 +332,44 @@ MESHIOPLUSPLUS_API void unregister_cad_kernel() noexcept;
 /// registered meanwhile.
 MESHIOPLUSPLUS_API std::shared_ptr<const CadKernelProvider> cad_kernel() noexcept;
 
+// Viewers (roadmap 4.8.2), by name only: what the native CLI's `view` and `screenshot`
+// draw with. The core has none and never asks for one; the CLI registers Polyscope
+// when it is linked in, and a plugin brings it otherwise.
+
+/// How a viewer draws a mesh.
+struct ViewerOptions {
+    /// "auto" (by the highest cell dimension), "surface", "volume", "curve" or "points".
+    std::string mKind = "auto";
+    /// The data array to colour by; empty for none.
+    std::string mColorBy;
+    /// The name shown for the mesh.
+    std::string mName = "mesh";
+    /// The size of a screenshot, in pixels.
+    int mWidth = 1280;
+    int mHeight = 960;
+    /// Whether a screenshot's background is transparent.
+    bool mTransparent = false;
+};
+
+/// A window that shows a mesh. Registered by name only; see `add_viewer`.
+struct ViewerProvider {
+    std::string mName;
+    std::string mVersion;
+    /// Opens a window and returns when it is closed.
+    std::function<void(const Mesh&, const ViewerOptions&)> mView;
+    /// Draws a PNG file without a window.
+    std::function<void(const Mesh&, const ViewerOptions&, const std::string& rPath)> mScreenshot;
+};
+
+/// Registers `Provider` under its `mName`, replacing an earlier one of that name.
+MESHIOPLUSPLUS_API void add_viewer(ViewerProvider Provider);
+/// Removes the viewer `rName`.
+MESHIOPLUSPLUS_API void remove_viewer(const std::string& rName) noexcept;
+/// The viewer named `rName`, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const ViewerProvider> viewer(const std::string& rName) noexcept;
+/// The names of every registered viewer, sorted.
+MESHIOPLUSPLUS_API std::vector<std::string> viewer_names();
+
 // --- plugins -----------------------------------------------------------------------
 //
 // A provider can also arrive as a shared library the native CLI, the C API or Python

@@ -2236,7 +2236,7 @@ meshioplusplus snapshot part.vtu orbit.cast --cast-frames 72        # asciinema 
 
 `--cmap`, `--vmin`, `--vmax`, `--nan-color`, `--colorbar` and `--symmetric` also apply to `--expr` and to the `quality` and `edge-length` diagnostics; without any of those they are refused by name. See [terminal rendering](/tui#field-rendering) for each option.
 
-Without Polyscope (always, in the release binaries) `screenshot` draws its PNG through the same rasterizer, and `view` points at `snapshot`.
+Without Polyscope (in the release binaries: without [its plugin](#provider-plugins)) `screenshot` draws its PNG through the same rasterizer, and `view` points at `snapshot`.
 
 ---
 
@@ -3779,16 +3779,16 @@ meshioplusplus view part.msh --kind surface --color-by material
 meshioplusplus screenshot part.msh out.png --size 1600x1200
 ```
 
-Options: `--input-format/-i`, `--kind {auto,surface,volume,curve,points}`, `--color-by NAME`, `--name NAME`; `view` adds `--backend {auto,polyscope,terminal}` (`auto` is Polyscope when the build has it, else the [terminal viewer](#meshioplusplus-tui) when standard input and output are terminals); `screenshot` adds `--size WIDTHxHEIGHT` and `--transparent`.
+Options: `--input-format/-i`, `--kind {auto,surface,volume,curve,points}`, `--color-by NAME`, `--name NAME`; `view` adds `--backend {auto,polyscope,terminal}` (`auto` is Polyscope when there is one and a display, else the [terminal viewer](#meshioplusplus-tui) when standard input and output are terminals; a [plugin](./c_plugins.md)'s viewer is chosen by its name); `screenshot` adds `--size WIDTHxHEIGHT` and `--transparent`.
 
-These mirror the Python CLI's verbs, but in the **native binary** they are only functional in a build configured with [Polyscope](https://polyscope.run):
+These mirror the Python CLI's verbs. The **native binary** gets [Polyscope](https://polyscope.run) in one of two ways: from the release's [plugins](#provider-plugins), which is how the release executables stay free of OpenGL, GLFW and X11, or linked in by a build from source:
 
 ```sh
 git submodule update --init --recursive     # Polyscope vendors its own submodules
 build/configure.sh --cli --with-polyscope --build
 ```
 
-They are listed in `--help` in every build; without the flag `view` reports it (and points at [`snapshot`](#meshioplusplus-snapshot), which draws in a terminal with no viewer), and `screenshot` draws its PNG with the same software rasterizer instead of failing, noting that on stderr. The **prebuilt release binaries do not include the viewer** — they are deliberately dependency-free single files, and Polyscope needs OpenGL, GLFW and X11 — so they use `snapshot`. Use the Python CLI (`pip install meshioplusplus[viewer]`) or the [browser viewer](/viewer) if you want an interactive window without building from source.
+Without either, `view` says so and points at [`snapshot`](#meshioplusplus-snapshot), which draws in a terminal with no viewer, and `screenshot` draws its PNG with the same software rasterizer, noting that on stderr. Polygons and polyhedra of mixed sizes reach a plugin's viewer as triangles and tetrahedra.
 
 ## `generate`
 
@@ -4488,7 +4488,7 @@ Write the result as `.vti` to keep the grid header — no other format carries i
 
 ## Provider plugins
 
-The release binaries have OpenCASCADE linked in. Netgen and MMG, and any other provider, come as shared libraries that are loaded at run time, on Linux, macOS and Windows: `meshioplusplus-cli-plugins-<version>-<platform>` of the same [release](./download.md#netgen-and-mmg) holds both with the libraries they need.
+The release binaries have OpenCASCADE linked in. Netgen and MMG, and any other provider, come as shared libraries that are loaded at run time, on Linux, macOS and Windows: `meshioplusplus-cli-plugins-<version>-<platform>` of the same [release](./download.md#netgen-mmg-and-polyscope) holds both with the libraries they need, and [Polyscope](./viewer.md#from-the-native-cli) for `view` and `screenshot`.
 
 ```bash
 tar xzf meshioplusplus-cli-plugins-24.0.0-linux-x86_64.tar.gz -C /opt

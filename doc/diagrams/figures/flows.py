@@ -1073,7 +1073,6 @@ def roadmap_map():
                 ("4.1 registries", "M"),
                 ("4.18 hosted MCP", "S"),
                 ("4.7 split wheels: Windows", "M"),
-                ("4.8 viewer plugin for the CLI", "M"),
                 ("4.14 C++ module (design first)", "M"),
                 ("4.25 pipeline schema", "S"),
             ],

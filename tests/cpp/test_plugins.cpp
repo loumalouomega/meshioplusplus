@@ -31,14 +31,18 @@
 #include <gtest/gtest.h>
 
 // System includes
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 // Project includes
+#include "../../src/cpp/cli/viewers.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/step.hpp"
 #include "meshioplusplus/operations/fit_cad.hpp"
@@ -85,6 +89,7 @@ private:
         remove_tet_mesher("c-tet");
         remove_quad_remesher("c-quad");
         remove_graph_partitioner("c-parts");
+        remove_viewer("c-viewer");
     }
 
     std::shared_ptr<const BooleanProvider> mBoolean;
@@ -259,6 +264,69 @@ TEST_F(CPluginTest, ABadMeshAndAMissingOperationAreRefused) {
                   adapt(mesh, options);
               }).find("a region 'r' that names what it does not have"),
               std::string::npos);
+}
+
+TEST_F(CPluginTest, AViewerShowsAndDraws) {
+    const auto p_viewer = viewer("c-viewer");
+    ASSERT_NE(p_viewer, nullptr);
+    EXPECT_EQ(p_viewer->mVersion, "1.0");
+    const Mesh mesh = mt::tri_mesh();
+    ViewerOptions options;
+    options.mName = "plate";
+    options.mKind = "surface";
+    options.mColorBy = "u";
+    options.mWidth = 64;
+    options.mHeight = 48;
+    options.mTransparent = true;
+    const std::string path = mt::temp_path("c_viewer.txt");
+    p_viewer->mScreenshot(mesh, options, path);
+    std::string line;
+    std::ifstream file(path);
+    std::getline(file, line);
+    EXPECT_EQ(line, "plate: 4 points, kind surface, by 'u', 64x48, transparent");
+    // Rows of many lengths arrive as triangles.
+    Mesh ragged;
+    ragged.AssignPoints(mt::tri_mesh().Points());
+    ragged.AddPolygonBlock("polygon", {{0, 1, 2}, {0, 1, 2, 3}});
+    EXPECT_NO_THROW(p_viewer->mScreenshot(ragged, options, path));
+    options.mColorBy = "missing";
+    EXPECT_EQ(message_of<std::invalid_argument>([&] { p_viewer->mView(mesh, options); }),
+              "c-viewer: nothing to show");
+}
+
+// `view --backend`: cli/viewers.hpp, compiled into the tests.
+TEST_F(CPluginTest, TheCliFindsAViewer) {
+    EXPECT_EQ(cli::find_viewer()->mName, "c-viewer");
+    EXPECT_EQ(cli::view_backend("auto", true, true), "c-viewer");
+    EXPECT_EQ(cli::view_backend("auto", false, true), "terminal");  // no window can open
+    EXPECT_EQ(cli::view_backend("auto", false, false), "c-viewer");
+    EXPECT_EQ(cli::view_backend("c-viewer", false, true), "c-viewer");
+    EXPECT_EQ(cli::view_backend("terminal", true, true), "terminal");
+    EXPECT_NE(message_of<std::runtime_error>([] {
+                  cli::view_backend("vtk", true, true);
+              }).find("expected auto, terminal, c-viewer"),
+              std::string::npos);
+    remove_viewer("c-viewer");
+    EXPECT_EQ(cli::find_viewer(), nullptr);
+    EXPECT_EQ(cli::view_backend("auto", true, true), "terminal");
+    EXPECT_NE(message_of<std::runtime_error>([] {
+                  cli::view_backend("auto", true, false);
+              }).find("MESHIOPLUSPLUS_PLUGIN_PATH"),
+              std::string::npos);
+}
+
+TEST(Providers, AViewerIsFoundByName) {
+    ViewerProvider shown;
+    shown.mName = "test-viewer";
+    int calls = 0;
+    shown.mView = [&calls](const Mesh&, const ViewerOptions&) { ++calls; };
+    add_viewer(shown);
+    const auto names = viewer_names();
+    EXPECT_NE(std::find(names.begin(), names.end(), "test-viewer"), names.end());
+    viewer("test-viewer")->mView(mt::tri_mesh(), {});
+    EXPECT_EQ(calls, 1);
+    remove_viewer("test-viewer");
+    EXPECT_EQ(viewer("test-viewer"), nullptr);
 }
 
 TEST_F(CPluginTest, FilesAreReadAndRefused) {

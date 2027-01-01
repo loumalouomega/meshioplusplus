@@ -30,6 +30,7 @@
 // Project includes
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/log.hpp"
+#include "meshioplusplus/operations/convert_cells.hpp"
 #include "meshioplusplus/operations/quality.hpp"
 #include "meshioplusplus/providers.hpp"
 #include "meshioplusplus/version.hpp"
@@ -540,6 +541,68 @@ std::int32_t plugin_register_openvdb(const mio_plugin_openvdb* pProvider) {
     });
 }
 
+/// @p rMesh as the contract can carry it: blocks of rows of many lengths become
+/// triangles and tetrahedra, which look the same.
+Mesh plugin_viewable(const Mesh& rMesh) {
+    ConvertCellsOptions options;
+    options.mMode = ConvertCellsMode::Simplexify;
+    return convert_cells(rMesh, options).mMesh;
+}
+bool plugin_is_ragged(const Mesh& rMesh) {
+    for (const auto cells : rMesh.CellRange())
+        if (cells.IsRagged())
+            return true;
+    return false;
+}
+
+mio_plugin_view_opts plugin_view_opts(const ViewerOptions& rOptions) {
+    return {sizeof(mio_plugin_view_opts),
+            rOptions.mKind.c_str(),
+            rOptions.mColorBy.c_str(),
+            rOptions.mName.c_str(),
+            rOptions.mWidth,
+            rOptions.mHeight,
+            rOptions.mTransparent,
+            0};
+}
+
+/// Hands the mesh and the options of a viewer to @p rCall as the contract's structs.
+template <class F>
+void plugin_show(const std::string& rName, const Mesh& rMesh, const ViewerOptions& rOptions,
+                 const F& rCall) {
+    if (plugin_is_ragged(rMesh))
+        return plugin_show(rName, plugin_viewable(rMesh), rOptions, rCall);
+    const PluginMeshView mesh(rMesh);
+    const mio_plugin_view_opts opts = plugin_view_opts(rOptions);
+    plugin_run(rName, [&](char* pError, std::size_t Size) {
+        return rCall(mesh.Get(), &opts, pError, Size);
+    });
+}
+
+std::int32_t plugin_register_viewer(const mio_plugin_viewer* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->view, [&] {
+        ViewerProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mView = [name = provider.mName, user = pProvider->user_data,
+                          call = pProvider->view](const Mesh& rMesh, const ViewerOptions& rIn) {
+            plugin_show(name, rMesh, rIn, [&](auto pMesh, auto pOpts, char* pError, auto Size) {
+                return call(user, pMesh, pOpts, pError, Size);
+            });
+        };
+        if (pProvider->screenshot)
+            provider.mScreenshot = [name = provider.mName, user = pProvider->user_data,
+                                    call = pProvider->screenshot](const Mesh& rMesh,
+                                                                  const ViewerOptions& rIn,
+                                                                  const std::string& rPath) {
+                plugin_show(name, rMesh, rIn, [&](auto pMesh, auto pOpts, char* pError, auto Size) {
+                    return call(user, pMesh, pOpts, rPath.c_str(), pError, Size);
+                });
+            };
+        add_viewer(std::move(provider));
+    });
+}
+
 }  // namespace
 
 const mio_plugin_host& c_plugin_host() noexcept {
@@ -556,7 +619,8 @@ const mio_plugin_host& c_plugin_host() noexcept {
                                         plugin_register_boolean,
                                         plugin_register_crs,
                                         plugin_register_remesher,
-                                        plugin_register_openvdb};
+                                        plugin_register_openvdb,
+                                        plugin_register_viewer};
     return s_host;
 }
 

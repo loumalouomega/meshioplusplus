@@ -121,6 +121,8 @@ struct ProvidersState {
     /// The quad remeshers (roadmap 7.7.3), by name, and every one ever added.
     std::map<std::string, std::shared_ptr<const QuadRemesherProvider>> mQuad MIO_GUARDED_BY(mMutex);
     std::vector<std::shared_ptr<const QuadRemesherProvider>> mQuadRetained MIO_GUARDED_BY(mMutex);
+    std::map<std::string, std::shared_ptr<const ViewerProvider>> mViewer MIO_GUARDED_BY(mMutex);
+    std::vector<std::shared_ptr<const ViewerProvider>> mViewerRetained MIO_GUARDED_BY(mMutex);
     /// The profile-solid providers (roadmap 7.7.4), by name, and every one ever added.
     std::map<std::string, std::shared_ptr<const ProfileSolidProvider>> mProfile
         MIO_GUARDED_BY(mMutex);
@@ -248,6 +250,41 @@ std::shared_ptr<const QuadRemesherProvider> quad_remesher(const std::string& rNa
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     const auto it = r_state.mQuad.find(rName);
     return it == r_state.mQuad.end() ? nullptr : it->second;
+}
+
+void add_viewer(ViewerProvider Provider) {
+    ProvidersState& r_state = providers_state();
+    auto p_new = std::make_shared<const ViewerProvider>(std::move(Provider));
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    if (t_loading_plugin && r_state.mViewer.count(p_new->mName))
+        return;
+    r_state.mViewerRetained.push_back(p_new);
+    r_state.mViewer[p_new->mName] = std::move(p_new);
+}
+
+void remove_viewer(const std::string& rName) noexcept {
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    r_state.mViewer.erase(rName);
+}
+
+std::shared_ptr<const ViewerProvider> viewer(const std::string& rName) noexcept {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    const auto it = r_state.mViewer.find(rName);
+    return it == r_state.mViewer.end() ? nullptr : it->second;
+}
+
+std::vector<std::string> viewer_names() {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    std::vector<std::string> names;
+    names.reserve(r_state.mViewer.size());
+    for (const auto& r_entry : r_state.mViewer)
+        names.push_back(r_entry.first);
+    return names;
 }
 
 void add_profile_solid_provider(ProfileSolidProvider Provider) {

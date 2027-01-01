@@ -34,6 +34,9 @@ refuses 'c-tet: no grading of 0.95' tetrahedralize tet.obj no.vtu --backend c-te
 "$CLI" adapt tets.vtu twice.vtu --hsiz 2
 refuses '13 is unlucky' adapt tets.vtu no.vtu --hsiz 13
 refuses 'names what it does not have' adapt tets.vtu no.vtu --hsiz 14
+"$CLI" view tets.vtu --backend c-viewer --name box | grep 'box: 5 points, kind auto'
+"$CLI" screenshot tets.vtu shot.txt --size 64x48 && grep '64x48' shot.txt
+refuses 'c-viewer: nothing to show' view tets.vtu --backend c-viewer --color-by missing
 refuses 'c-vdb: no such file' convert missing.vdb no.vtu
 rm -rf "$WORK"
 echo "cli_c_plugin_smoke: OK"

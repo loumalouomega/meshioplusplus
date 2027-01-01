@@ -4,7 +4,6 @@
 ///        `src/python/meshioplusplus/_viewer.py` -- KEEP THEM IN SYNC.
 
 #include "view_payload.hpp"
-#include "polyscope_view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -623,38 +622,3 @@ ViewPayload build_view_payload(const Mesh& rMesh, ViewKind Kind) {
 }
 
 }  // namespace meshioplusplus::cli
-
-#ifndef MESHIOPLUSPLUS_HAS_POLYSCOPE
-
-// Always defined, so `view`/`screenshot` exist in every build and fail with the
-// flag that enables them rather than not existing at all -- the same contract
-// partition_kahip_parts follows for KaHIP. Never a link error, never a silent
-// no-op. The real implementations live in polyscope_view.cpp, which is the only
-// translation unit that includes a Polyscope header.
-
-namespace meshioplusplus::cli {
-
-namespace {
-[[noreturn]] void view_not_built(const char* pVerb) {
-    throw std::runtime_error(
-        std::string(pVerb) +
-        ": this build has no viewer; rebuild with -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON "
-        "(and `git submodule update --init --recursive`), or draw it in this terminal "
-        "with `meshioplusplus snapshot INFILE -`");
-}
-}  // namespace
-
-bool has_polyscope() noexcept { return false; }
-
-void view_mesh(const Mesh&, ViewKind, const std::string&, const std::string&) {
-    view_not_built("view");
-}
-
-void screenshot_mesh(const Mesh&, ViewKind, const std::string&, const std::string&,
-                     const std::string&, int, int, bool) {
-    view_not_built("screenshot");
-}
-
-}  // namespace meshioplusplus::cli
-
-#endif  // MESHIOPLUSPLUS_HAS_POLYSCOPE

@@ -251,6 +251,33 @@ static int32_t vdb_write(void* user, const char* path, const mio_plugin_mesh* me
     return mio_plugin_set_error(error, size, MIO_PLUGIN_ERR_WRITE, "c-vdb: read-only");
 }
 
+/* Writes what it is asked to show as text. */
+static int32_t describe(const mio_plugin_mesh* mesh, const mio_plugin_view_opts* opts,
+                        const char* path, char* error, size_t size) {
+    FILE* const out = path ? fopen(path, "w") : stdout;
+    if (strcmp(opts->color_by, "missing") == 0 || out == NULL)
+        return mio_plugin_set_error(error, size, MIO_PLUGIN_ERR_INVALID_ARG,
+                                    "c-viewer: nothing to show");
+    fprintf(out, "%s: %d points, kind %s, by '%s', %dx%d%s\n", opts->name, (int)mesh->num_points,
+            opts->kind, opts->color_by, (int)opts->width, (int)opts->height,
+            opts->transparent ? ", transparent" : "");
+    if (path)
+        fclose(out);
+    else
+        fflush(out);
+    return MIO_PLUGIN_OK;
+}
+static int32_t view(void* user, const mio_plugin_mesh* mesh, const mio_plugin_view_opts* opts,
+                    char* error, size_t size) {
+    (void)user;
+    return describe(mesh, opts, NULL, error, size);
+}
+static int32_t screenshot(void* user, const mio_plugin_mesh* mesh, const mio_plugin_view_opts* opts,
+                          const char* path, char* error, size_t size) {
+    (void)user;
+    return describe(mesh, opts, path, error, size);
+}
+
 MIO_PLUGIN_EXPORT int32_t mio_plugin_init_v1(const mio_plugin_host* host, char* error,
                                              size_t error_size) {
 #ifdef FAKE_C_PLUGIN_REFUSES
@@ -268,9 +295,10 @@ MIO_PLUGIN_EXPORT int32_t mio_plugin_init_v1(const mio_plugin_host* host, char* 
     const mio_plugin_remesher remesher = {sizeof(remesher), "c-remesher", "1.0", NULL, 64,
                                           0,                adapt,        NULL,  NULL, NULL};
     const mio_plugin_openvdb vdb = {sizeof(vdb), "c-vdb", "1.0", NULL, vdb_read, vdb_write};
+    const mio_plugin_viewer viewer = {sizeof(viewer), "c-viewer", "1.0", NULL, view, screenshot};
     mio_plugin_tet_mesher nameless = tet;
     nameless.name = "";
-    if (!MIO_PLUGIN_HAS(host, register_openvdb) || host->api_version != MIO_PLUGIN_API_VERSION)
+    if (!MIO_PLUGIN_HAS(host, register_viewer) || host->api_version != MIO_PLUGIN_API_VERSION)
         return mio_plugin_set_error(error, error_size, MIO_PLUGIN_ERR_UNSUPPORTED, "an old host");
     g_host = host;
     if (host->register_tet_mesher(&nameless) != MIO_PLUGIN_ERR_INVALID_ARG ||
@@ -291,6 +319,8 @@ MIO_PLUGIN_EXPORT int32_t mio_plugin_init_v1(const mio_plugin_host* host, char* 
         status = host->register_remesher(&remesher);
     if (status == MIO_PLUGIN_OK)
         status = host->register_openvdb(&vdb);
+    if (status == MIO_PLUGIN_OK)
+        status = host->register_viewer(&viewer);
     return status;
 #endif
 }

@@ -180,9 +180,9 @@ Python-free native `meshioplusplus` binary with the shared C++ format registry, 
   </div>
 </div>
 
-### Netgen and MMG
+### Netgen, MMG and Polyscope
 
-The executables link OpenCASCADE but not the LGPL meshers. `meshioplusplus-cli-plugins-<version>-<platform>`, in the same release and for the same four platforms, holds Netgen (`tetrahedralize --backend netgen`) and MMG (`adapt`, `discretize-levelset`, `mesh-domain`) as [plugins](./cli.md#provider-plugins): unpack it anywhere and set `MESHIOPLUSPLUS_PLUGIN_PATH` to the folder.
+The executables link OpenCASCADE, but neither the LGPL meshers nor anything that needs OpenGL. `meshioplusplus-cli-plugins-<version>-<platform>`, in the same release and for the same four platforms, holds Netgen (`tetrahedralize --backend netgen`) and MMG (`adapt`, `discretize-levelset`, `mesh-domain`) and Polyscope (the window of `view`) as [plugins](./cli.md#provider-plugins): unpack it anywhere and set `MESHIOPLUSPLUS_PLUGIN_PATH` to the folder.
 
 ### Quick check after extracting
 

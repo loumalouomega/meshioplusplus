@@ -83,10 +83,11 @@ A plugin never replaces a provider that is already there. For the kinds of which
 | `register_crs` | [`convert_coordinates`](./coordinates.md) with `system="crs"` | `transform`: points moved in place between two `EPSG:<code>` systems |
 | `register_remesher` | [`adapt`, `discretize_levelset`, `mesh_domain`, `move`](./mmg.md) | one callback each; `NULL` for one it does not do |
 | `register_openvdb` | [`.vdb` files](./formats/openvdb.md) | `read` and `write` |
+| `register_viewer` | the native CLI's [`view` and `screenshot`](./viewer.md#from-the-native-cli), `--backend <name>` | `view`: shows a mesh until its window is closed; `screenshot`: draws a PNG file, or `NULL` |
 
 `tetrahedralize`'s `backend="auto"` uses the mesher whose `is_default` is set, when no other holds that slot. A mesher that fits its own boundary, rather than keeping the triangles it is given, sets `keeps_boundary` to 0.
 
-The remesher and the OpenVDB format exchange whole meshes, as `mio_plugin_mesh`: points, one block per cell type, data arrays of any of the ten numeric types, and regions. Blocks of polygons and polyhedra with different numbers of nodes do not cross; the host refuses them by name.
+The remesher, the OpenVDB format and the viewer exchange whole meshes, as `mio_plugin_mesh`: points, one block per cell type, data arrays of any of the ten numeric types, and regions. Blocks of polygons and polyhedra with different numbers of nodes do not cross; the host refuses them by name, except for a viewer, which gets them as triangles and tetrahedra.
 
 The CAD kernel is not among the kinds, because its interface hands over B-rep models that are C++ objects. The OpenCASCADE plugin keeps [the C++ contract](./cpp_api.md#providers-and-plugins), and must match its host.
 
@@ -212,4 +213,4 @@ Export the entry point alone (`-fvisibility=hidden`, or a version script): with 
 
 ## The plugins of this repository
 
-`-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` builds one plugin for each library that is found: Netgen, MMG, METIS, Scotch, PROJ, Manifold and OpenVDB (`METIS_ROOT`, `PROJ_ROOT` and so on name where), and OpenCASCADE on the C++ contract. They are the providers of a monolithic build and of the add-on wheels behind `src/cpp/providers/c_plugin.cpp`, which turns a C++ provider into a C one, and they carry the few parts of the core they use.
+`-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` builds one plugin for each library that is found: Netgen, MMG, METIS, Scotch, PROJ, Manifold and OpenVDB (`METIS_ROOT`, `PROJ_ROOT` and so on name where), Polyscope when its submodule is checked out, and OpenCASCADE on the C++ contract. They are the providers of a monolithic build and of the add-on wheels behind `src/cpp/providers/c_plugin.cpp`, which turns a C++ provider into a C one, and they carry the few parts of the core they use.

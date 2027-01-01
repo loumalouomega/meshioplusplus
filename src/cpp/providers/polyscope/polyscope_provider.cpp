@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
- * @file polyscope_view.cpp
+ * @file polyscope_provider.cpp
  * @brief Registering a @ref ViewPayload with Polyscope.
  *
- * The only translation unit in the project that includes a Polyscope header,
- * and it is compiled only when `MESHIOPLUSPLUS_WITH_POLYSCOPE=ON`.
- * `view_payload.cpp` — where all the mapping logic lives — is deliberately
+ * The only translation unit in the project that includes a Polyscope header.
+ * `cli/view_payload.cpp` — where all the mapping logic lives — is deliberately
  * Polyscope-free so it builds and is tested everywhere. The Python side splits
  * at exactly the same seam (`_to_polyscope_payload` vs `_view_polyscope`).
  *
@@ -19,9 +18,8 @@
  * explicit per-kind vocabulary instead.)
  */
 
-#include "polyscope_view.hpp"
-
 #include <array>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -34,11 +32,21 @@
 #include "polyscope/view.h"
 #include "polyscope/volume_mesh.h"
 
-#include "view_payload.hpp"
+#include "../../cli/view_payload.hpp"
+#include "meshioplusplus/mesh.hpp"
+#include "polyscope_provider.hpp"
 
-namespace meshioplusplus::cli {
+namespace meshioplusplus::providers {
 
 namespace {
+
+using cli::build_view_payload;
+using cli::Quantity;
+using cli::QuantityKind;
+using cli::QuantityOn;
+using cli::view_kind_from_name;
+using cli::ViewKind;
+using cli::ViewPayload;
 
 /// De-interleave a vector/colour array; the payload keeps them flat so it can
 /// stay free of Polyscope's types.
@@ -245,35 +253,40 @@ void psview_report(const ViewPayload& rPayload) {
         std::fprintf(stderr, "warning: view: %s\n", note.c_str());
 }
 
-}  // namespace
-
-bool has_polyscope() noexcept { return true; }
-
-void view_mesh(const Mesh& rMesh, ViewKind Kind, const std::string& rColorBy,
-               const std::string& rName) {
-    const ViewPayload payload = build_view_payload(rMesh, Kind);
-    psview_check_color_by(payload, rColorBy);
+void psview_view(const Mesh& rMesh, const ViewerOptions& rOptions) {
+    const ViewPayload payload = build_view_payload(rMesh, view_kind_from_name(rOptions.mKind));
+    psview_check_color_by(payload, rOptions.mColorBy);
     psview_report(payload);
 
     psview_init(/*Headless=*/false);
-    psview_register(payload, rName);
+    psview_register(payload, rOptions.mName);
     polyscope::show();
 }
 
-void screenshot_mesh(const Mesh& rMesh, ViewKind Kind, const std::string& rColorBy,
-                     const std::string& rName, const std::string& rOutPath, int Width,
-                     int Height, bool Transparent) {
-    const ViewPayload payload = build_view_payload(rMesh, Kind);
-    psview_check_color_by(payload, rColorBy);
+void psview_screenshot(const Mesh& rMesh, const ViewerOptions& rOptions,
+                       const std::string& rPath) {
+    const ViewPayload payload = build_view_payload(rMesh, view_kind_from_name(rOptions.mKind));
+    psview_check_color_by(payload, rOptions.mColorBy);
     psview_report(payload);
 
     psview_init(/*Headless=*/true);
-    polyscope::view::setWindowSize(Width, Height);
+    polyscope::view::setWindowSize(rOptions.mWidth, rOptions.mHeight);
     polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::None;
-    psview_register(payload, rName);
+    psview_register(payload, rOptions.mName);
     polyscope::view::resetCameraToHomeView();
-    polyscope::screenshot(rOutPath, Transparent);
+    polyscope::screenshot(rPath, rOptions.mTransparent);
     polyscope::removeAllStructures();
 }
 
-}  // namespace meshioplusplus::cli
+}  // namespace
+
+ViewerProvider make_polyscope_viewer() {
+    ViewerProvider viewer;
+    viewer.mName = "polyscope";
+    // No mVersion: the C++ library declares none.
+    viewer.mView = psview_view;
+    viewer.mScreenshot = psview_screenshot;
+    return viewer;
+}
+
+}  // namespace meshioplusplus::providers

@@ -665,15 +665,16 @@ endif()
 
 # Polyscope (MIT), the native viewer behind the CLI's `view`/`screenshot`
 # verbs. OFF by default and, unlike every other optional dependency here,
-# attached to the **CLI target only** -- never to meshioplusplus_core_obj. The
-# core, the C API, the Fortran module and the wasm build therefore cannot see
-# it at all, which is what keeps "the core is dependency-free" literally true
-# rather than true-by-default: Polyscope pulls in OpenGL, GLFW and X11.
+# attached to the **CLI target** or to its own plugin (MESHIOPLUSPLUS_BUILD_PLUGINS,
+# cmake/plugins.cmake) -- never to meshioplusplus_core_obj. The core, the C API, the
+# Fortran module and the wasm build therefore cannot see it at all, which is what
+# keeps "the core is dependency-free" literally true rather than true-by-default:
+# Polyscope pulls in OpenGL, GLFW and X11.
 #
 # Vendored as a git submodule at src/cpp/third_party/polyscope (it is in no package
 # manager and its own docs offer only add_subdirectory/FetchContent). It has
 # nested submodules, so `git submodule update --init --recursive` is required;
-# with a plain --init the EXISTS guard below simply leaves the viewer out.
+# with a plain --init the EXISTS guard of cmake/polyscope.cmake leaves the viewer out.
 option(MESHIOPLUSPLUS_WITH_POLYSCOPE
        "Build the CLI's native viewer (needs OpenGL/GLFW; see src/cpp/third_party/polyscope)"
        OFF)
@@ -2536,7 +2537,7 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
   # The Polyscope payload builder is CLI-side but deliberately Polyscope-free,
   # so its invariants are tested here in the default build -- no OpenGL needed.
   target_sources(meshioplusplus_tests
-                 PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/terminal.cpp
+                 PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/viewers.cpp src/cpp/cli/terminal.cpp
                          src/cpp/cli/render_args.cpp src/cpp/cli/tui/input.cpp
                          src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp
       src/cpp/cli/tui/music.cpp)
@@ -2821,7 +2822,7 @@ if(MESHIOPLUSPLUS_BUILD_CLI)
     src/cpp/cli/cli_ops_mesh.cpp
     src/cpp/cli/cli_ops_remesh.cpp
     src/cpp/cli/cli_data.cpp)
-  target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/terminal.cpp
+  target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/viewers.cpp src/cpp/cli/terminal.cpp
                                            src/cpp/cli/render_args.cpp src/cpp/cli/tui/input.cpp
                                            src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp
       src/cpp/cli/tui/music.cpp)
@@ -2836,20 +2837,13 @@ if(MESHIOPLUSPLUS_BUILD_CLI)
   target_compile_definitions(meshioplusplus_cli
     PRIVATE MESHIOPLUSPLUS_CLI_VERSION="${PROJECT_VERSION}")
 
-  # The viewer half. PRIVATE on purpose -- nothing else in the project may
-  # acquire an OpenGL dependency through it. EXCLUDE_FROM_ALL keeps Polyscope's
-  # own examples and tests out of the build.
+  # The viewer. PRIVATE on purpose -- nothing else in the project may acquire an
+  # OpenGL dependency through it.
   if(MESHIOPLUSPLUS_WITH_POLYSCOPE AND NOT EMSCRIPTEN)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/third_party/polyscope/CMakeLists.txt")
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/polyscope.cmake)
+    if(TARGET polyscope)
       message(STATUS "meshio++: Polyscope viewer enabled (CLI only)")
-      add_subdirectory(src/cpp/third_party/polyscope EXCLUDE_FROM_ALL)
-      if(TARGET polyscope)
-        get_target_property(_ps_incs polyscope INTERFACE_INCLUDE_DIRECTORIES)
-        if(_ps_incs)
-          set_target_properties(polyscope PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_ps_incs}")
-        endif()
-      endif()
-      target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/polyscope_view.cpp)
+      target_sources(meshioplusplus_cli PRIVATE src/cpp/providers/polyscope/polyscope_provider.cpp)
       target_link_libraries(meshioplusplus_cli PRIVATE polyscope)
       target_compile_definitions(meshioplusplus_cli PRIVATE MESHIOPLUSPLUS_HAS_POLYSCOPE)
     else()

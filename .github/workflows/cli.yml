@@ -108,7 +108,7 @@ jobs:
         uses: ./.github/actions/init-submodules
 
       - name: Install toolchain
-        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git zlib-devel
+        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git zlib-devel libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXext-devel libglvnd-devel
 
       - name: Cache OpenCASCADE
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -145,8 +145,8 @@ jobs:
           build/meshioplusplus to-cad cube.obj cube.step --json | tee to-cad.json
           grep -qE '"backend": *"occt"' to-cad.json
 
-      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
-      # plain C99 that shares no runtime with it (4.19.2).
+      # The Netgen, MMG and Polyscope plugins of this binary, and a plugin in plain C99
+      # that shares no runtime with it.
       - name: Load a C99 plugin
         run: |
           source /opt/rh/gcc-toolset-13/enable
@@ -160,7 +160,7 @@ jobs:
             build/mmg-prefix
           key: cli-plugin-libs-linux-x86_64-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
 
-      - name: Build the Netgen and MMG plugins
+      - name: Build the Netgen, MMG and Polyscope plugins
         run: |
           source /opt/rh/gcc-toolset-13/enable
           sh tools/build_cli_plugins.sh build dist-plugins
@@ -206,7 +206,7 @@ jobs:
         uses: ./.github/actions/init-submodules
 
       - name: Install toolchain
-        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git zlib-devel
+        run: yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake make git zlib-devel libX11-devel libXrandr-devel libXinerama-devel libXcursor-devel libXi-devel libXext-devel libglvnd-devel
 
       - name: Cache OpenCASCADE
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -243,8 +243,8 @@ jobs:
           build/meshioplusplus to-cad cube.obj cube.step --json | tee to-cad.json
           grep -qE '"backend": *"occt"' to-cad.json
 
-      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
-      # plain C99 that shares no runtime with it (4.19.2).
+      # The Netgen, MMG and Polyscope plugins of this binary, and a plugin in plain C99
+      # that shares no runtime with it.
       - name: Load a C99 plugin
         run: |
           source /opt/rh/gcc-toolset-13/enable
@@ -258,7 +258,7 @@ jobs:
             build/mmg-prefix
           key: cli-plugin-libs-linux-arm64-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
 
-      - name: Build the Netgen and MMG plugins
+      - name: Build the Netgen, MMG and Polyscope plugins
         run: |
           source /opt/rh/gcc-toolset-13/enable
           sh tools/build_cli_plugins.sh build dist-plugins
@@ -332,8 +332,8 @@ jobs:
           build/meshioplusplus to-cad cube.obj cube.step --json | tee to-cad.json
           grep -qE '"backend": *"occt"' to-cad.json
 
-      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
-      # plain C99 that shares no runtime with it (4.19.2).
+      # The Netgen, MMG and Polyscope plugins of this binary, and a plugin in plain C99
+      # that shares no runtime with it.
       - name: Load a C99 plugin
         run: |
           sh tests/cli_c_plugin_smoke.sh build/meshioplusplus
@@ -346,7 +346,7 @@ jobs:
             build/mmg-prefix
           key: cli-plugin-libs-macos-universal-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
 
-      - name: Build the Netgen and MMG plugins
+      - name: Build the Netgen, MMG and Polyscope plugins
         run: |
           sh tools/build_cli_plugins.sh build dist-plugins
 
@@ -427,8 +427,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "replay failed" }
           if ($screen -notmatch "quit") { throw "replay drew no status line" }
 
-      # The Netgen and MMG plugins of this binary (roadmap 4.8.1), and a plugin in
-      # plain C99 that shares no runtime with it (4.19.2).
+      # The Netgen, MMG and Polyscope plugins of this binary, and a plugin in plain C99
+      # that shares no runtime with it.
       - name: Load a C99 plugin
         shell: bash
         run: |
@@ -442,7 +442,7 @@ jobs:
             build/mmg-prefix
           key: cli-plugin-libs-windows-${{ hashFiles('build/build-netgen.sh', 'build/build-mmg.sh', 'build/deps-pins.sh') }}
 
-      - name: Build the Netgen and MMG plugins
+      - name: Build the Netgen, MMG and Polyscope plugins
         shell: bash
         run: |
           sh tools/build_cli_plugins.sh build dist-plugins

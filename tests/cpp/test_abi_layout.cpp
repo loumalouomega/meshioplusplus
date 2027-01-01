@@ -1159,7 +1159,9 @@ MIO_PLUGIN_LAYOUT(mio_plugin_move_opts, 40);
 MIO_PLUGIN_LAYOUT(mio_plugin_remesh_report, 64);
 MIO_PLUGIN_LAYOUT(mio_plugin_remesher, 72);
 MIO_PLUGIN_LAYOUT(mio_plugin_openvdb, 48);
-MIO_PLUGIN_LAYOUT(mio_plugin_host, 104);
+MIO_PLUGIN_LAYOUT(mio_plugin_view_opts, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_viewer, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_host, 112);
 static_assert(offsetof(mio_plugin_host, register_openvdb) == 96 &&
                   offsetof(mio_plugin_remesh_params, local) == 136 &&
                   offsetof(mio_plugin_mesh, regions) == 72 &&

@@ -75,6 +75,11 @@ def parse_cmake_cache(cache_path: pathlib.Path) -> dict[str, str]:
     return values
 
 
+#: The commit of the submodule src/cpp/third_party/polyscope, which has no releases to
+#: name; tests/python/test_sbom.py compares it with the tree's.
+POLYSCOPE_COMMIT = "0c3dd68b9851417e6b2b976d347adc3250026122"
+
+
 def collect_pins(
     repo: pathlib.Path = REPO, occt_pin: str = "7.6"
 ) -> dict[str, dict[str, str]]:
@@ -178,6 +183,15 @@ def collect_pins(
             "url": "https://github.com/sclaus2/CutCells",
             "artifacts": "wheel",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_CUTCELLS",
+        },
+        "polyscope": {
+            "name": "Polyscope",
+            "version": POLYSCOPE_COMMIT[:12],
+            "license": "MIT",
+            "commit": POLYSCOPE_COMMIT,
+            "url": "https://polyscope.run/",
+            "artifacts": "cli-plugins",
+            "cmake_flag": "MESHIOPLUSPLUS_WITH_POLYSCOPE",
         },
         "netgen": {
             "name": "Netgen",

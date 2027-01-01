@@ -288,13 +288,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` refuses MSYS and Cygwin (lines 30–36) and builds with `-fPIC -fvisibility=hidden` and `make`, so the Windows wheel sets `WITH_HDF5=OFF WITH_NETCDF=OFF` (`wheels.yml` lines 166–167) and Python falls back to h5py and netCDF4 (the `__has_hdf5__`-style flags, set in `bindings/python/_core.cpp`).
 - **Done when.** The Windows wheel imports `meshioplusplus` with `__has_hdf5__` true and reads and writes `.h5` and `.nc` through the core (the existing HDF5 and netCDF round-trip tests under… ([Details →](./roadmap_details/04_ecosystem_reach.md#47-split-python-packages-windows))
 
-### 4.8 Provider plugins beside the native CLI release **M**
-
-- **State today.** `src/cpp/cli/polyscope_view.cpp` (`view_mesh` line 252, `screenshot_mesh` 263) is linked `PRIVATE` when `MESHIOPLUSPLUS_WITH_POLYSCOPE` is on (`CMakeLists.txt` lines 2264–2275).
-- **Steps.**
-  - **4.8.2 Polyscope as a viewer plugin.** The executable stays free of OpenGL, GLFW and X11.
-- **Done when.** A C++ test registers a fake `ViewerProvider` that `view` reaches, and `view --backend polyscope` opens a window from the release executable with the plugin archive. ([Details →](./roadmap_details/04_ecosystem_reach.md#48-provider-plugins-beside-the-native-cli-release))
-
 ### 4.9 An MCP server for programs that embed meshio++ **L, design pass first**
 
 - **State today.** Native pieces that exist: `detail/json_value.hpp` (core-private: `JsonValue`, `parse_json`, `write_json`, non-finite numbers written as `null`), which the single header and WASM can carry, unlike the pipeline's JSON front end and `pipeline_report_json`, which need the optional nlohmann; `src/cpp/cli/json_out.hpp` (`JsonOut`, a streaming writer with no truncation and no non-finite count); the registry; `apply_pipeline_step` and `run_pipeline_steps` (`include/meshioplusplus/operations/pipeline.hpp` lines 191 and 198) over `PipelineStep {mOp, mParams}`, with the step table generated from `tools/pipeline_steps.json` (111 steps with each key's kind and default).
@@ -455,7 +448,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
 4. **Quality and tooling ([§3](#quality-of-implementation))** — C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), digests on macOS and Windows (3.27), the first run of the hash-locked installs (3.14.8), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
-6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the viewer plugin (4.8.2)** — the MSVC library recipe (4.7.1) needs a Windows machine; the viewer plugin is best added to the C plugin contract before its first release.
+6. **Split Python packages on Windows ([4.7](#ecosystem-reach))** — the MSVC library recipe (4.7.1) needs a Windows machine.
 7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
 8. **The embeddable MCP server (4.9)** — its design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
 9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
@@ -483,7 +476,7 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Format depth and new domains | 1.1.2, 2.3.3, 2.3.7, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files |
 | Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
-| A portable binary surface | 4.7, 4.8 | Windows core wheels carry native HDF5/netCDF; the release CLI opens Polyscope from a plugin |
+| A portable binary surface | 4.7 | Windows core wheels carry native HDF5/netCDF |
 | Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
 | Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.25, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |

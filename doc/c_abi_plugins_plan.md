@@ -20,7 +20,8 @@ The worry was the release CLI on Linux, which has `libstdc++` linked in: would a
 6. **The host trusts nothing it gets back.** Indices, part numbers, shapes and regions are checked before use.
 7. **The C++ providers stay as they are.** A monolithic build and the Python add-on wheels keep `providers.hpp` in process. One adapter on each side, `detail/c_plugin_host.cpp` and `providers/c_plugin.cpp`, translates, so every plugin of this repository is its provider and a one-line entry file.
 8. **A plugin carries its own copy of what it uses of the core,** from a static archive with everything hidden but the entry point. It costs 0.3 MB for a mesher or a partitioner and 1.3 MB for MMG, and it is what makes the plugin independent of the host.
-9. **No CAD kernel.** Its provider hands over B-rep models that are C++ objects with a dozen of methods each. The release executables already link OpenCASCADE, so a contract for it would serve nobody today. Its plugin keeps the C++ contract.
+9. **Viewers are in the contract, though the core has none.** `view` and `screenshot` are the CLI's. Polyscope needs OpenGL, GLFW and X11, which the release executables leave out on purpose; as a plugin, which opens OpenGL and EGL at run time, it comes back for who wants it. The mapping of a mesh to what Polyscope takes stays in one place (`cli/view_payload.cpp`), compiled into the plugin and into a CLI that links Polyscope.
+10. **No CAD kernel.** Its provider hands over B-rep models that are C++ objects with a dozen of methods each. The release executables already link OpenCASCADE, so a contract for it would serve nobody today. Its plugin keeps the C++ contract.
 
 ## What it showed
 

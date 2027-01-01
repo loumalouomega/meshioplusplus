@@ -3725,6 +3725,25 @@ jobs:
           print(f"ok: {len(data)} byte PNG at {width}x{height}")
           PY
 
+      # Another tree: a CLI without Polyscope, as the released one, that finds it in
+      # the plugin.
+      - name: The viewer as a plugin
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          cmake --preset cli-polyscope -B build-plugin -DMESHIOPLUSPLUS_BUILD_TESTS=OFF \
+            -DMESHIOPLUSPLUS_WITH_POLYSCOPE=OFF -DMESHIOPLUSPLUS_BUILD_PLUGINS=ON \
+            -DMESHIOPLUSPLUS_STATIC_RUNTIME=ON
+          cmake --build build-plugin --target meshioplusplus_cli meshioplusplus_plugin_polyscope
+          build-plugin/meshioplusplus --version | grep -q '^viewers: none'
+          export MESHIOPLUSPLUS_PLUGIN_PATH=build-plugin/plugins
+          build-plugin/meshioplusplus --version | grep -q '^viewers: polyscope'
+          xvfb-run -a -s "-screen 0 1280x960x24" \
+            build-plugin/meshioplusplus screenshot src/viewer/public/samples/block.vtu \
+            /tmp/plugin.png --size 320x240
+          cmp /tmp/cli.png /tmp/plugin.png
+
   # The Julia binding (bindings/julia/), which consumes the INSTALLED C API
   # exactly as an external user would -- the same shape as the "Install +
   # consumer smoke test" step of the cpp-tests NATIVE leg above. No C++ of its

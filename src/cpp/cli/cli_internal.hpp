@@ -51,9 +51,9 @@
 #include "meshioplusplus/registry.hpp"
 #include "meshioplusplus/write_options.hpp"
 
-#include "polyscope_view.hpp"
 #include "terminal.hpp"
 #include "view_payload.hpp"
+#include "viewers.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/operations/partition.hpp"
 #include "meshioplusplus/operations/pipeline.hpp"

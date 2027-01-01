@@ -1417,6 +1417,15 @@ std::vector<CliOptSpec> view_common_specs() {
                       }});
 }
 
+meshioplusplus::ViewerOptions viewer_options(const CliParsed& rParsed) {
+    meshioplusplus::ViewerOptions options;
+    options.mKind = opt_value(rParsed, "kind", "auto");
+    meshioplusplus::cli::view_kind_from_name(options.mKind);  // throws for another name
+    options.mColorBy = opt_value(rParsed, "color-by");
+    options.mName = opt_value(rParsed, "name", "mesh");
+    return options;
+}
+
 int cmd_tui(const std::vector<std::string>& rArgs);
 
 int cmd_view(const std::vector<std::string>& rArgs) {
@@ -1426,20 +1435,12 @@ int cmd_view(const std::vector<std::string>& rArgs) {
     if (p.positionals.size() != 1)
         throw std::runtime_error("view requires exactly INFILE");
 
-    // auto: the Polyscope window when this build has one, else the terminal
-    // viewer when standard input and output are terminals, else Polyscope's
-    // "built without it" error (which points at `snapshot`). The native CLI has
-    // no browser backend.
-    std::string backend = opt_value(p, "backend", "auto");
-    if (backend != "auto" && backend != "polyscope" && backend != "terminal")
-        throw std::runtime_error("view: unknown backend '" + backend +
-                                 "' (expected auto, polyscope or terminal)");
-    if (backend == "auto")
-        backend = !meshioplusplus::cli::has_polyscope() &&
-                          meshioplusplus::cli::stdin_is_terminal() &&
-                          meshioplusplus::cli::stdout_is_terminal()
-                      ? "terminal"
-                      : "polyscope";
+    // auto: the window of a viewer (Polyscope, linked in or a plugin) when there is
+    // one and a display, else the terminal viewer when standard input and output are
+    // terminals. The native CLI has no browser backend.
+    const std::string backend = meshioplusplus::cli::view_backend(
+        opt_value(p, "backend", "auto"), meshioplusplus::cli::has_display(),
+        meshioplusplus::cli::stdin_is_terminal() && meshioplusplus::cli::stdout_is_terminal());
     if (backend == "terminal") {
         std::vector<std::string> targs = {p.positionals[0]};
         if (has_opt(p, "input-format")) {
@@ -1454,9 +1455,7 @@ int cmd_view(const std::vector<std::string>& rArgs) {
     }
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-    meshioplusplus::cli::view_mesh(
-        mesh, meshioplusplus::cli::view_kind_from_name(opt_value(p, "kind", "auto")),
-        opt_value(p, "color-by"), opt_value(p, "name", "mesh"));
+    meshioplusplus::cli::find_viewer(backend)->mView(mesh, viewer_options(p));
     return 0;
 }
 
@@ -1482,8 +1481,9 @@ int cmd_screenshot(const std::vector<std::string>& rArgs) {
     }
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-    if (!meshioplusplus::cli::has_polyscope()) {
-        // No window system in this build: the software rasterizer draws the
+    auto p_viewer = meshioplusplus::cli::find_viewer();
+    if (!p_viewer || !p_viewer->mScreenshot) {
+        // Nothing with a window system here: the software rasterizer draws the
         // PNG instead (what `snapshot` does), rather than failing.
         meshioplusplus::RenderOptions render;
         render.mWidth = width;
@@ -1494,15 +1494,16 @@ int cmd_screenshot(const std::vector<std::string>& rArgs) {
                                  ? meshioplusplus::RenderColor{0, 0, 0, 0}
                                  : meshioplusplus::RenderColor{255, 255, 255, 255};
         meshioplusplus::log::info(
-            "screenshot: no Polyscope in this build; drawing with the software "
+            "screenshot: no viewer here (Polyscope); drawing with the software "
             "rasterizer (see `snapshot` for its options)");
         meshioplusplus::write_snapshot(p.positionals[1], mesh, render);
         return 0;
     }
-    meshioplusplus::cli::screenshot_mesh(
-        mesh, meshioplusplus::cli::view_kind_from_name(opt_value(p, "kind", "auto")),
-        opt_value(p, "color-by"), opt_value(p, "name", "mesh"), p.positionals[1], width, height,
-        has_flag(p, "transparent"));
+    meshioplusplus::ViewerOptions options = viewer_options(p);
+    options.mWidth = width;
+    options.mHeight = height;
+    options.mTransparent = has_flag(p, "transparent");
+    p_viewer->mScreenshot(mesh, options, p.positionals[1]);
     return 0;
 }
 

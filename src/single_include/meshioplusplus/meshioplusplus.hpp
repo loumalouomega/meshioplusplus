@@ -52039,6 +52039,44 @@ MESHIOPLUSPLUS_API void unregister_cad_kernel() noexcept;
 /// registered meanwhile.
 MESHIOPLUSPLUS_API std::shared_ptr<const CadKernelProvider> cad_kernel() noexcept;
 
+// Viewers (roadmap 4.8.2), by name only: what the native CLI's `view` and `screenshot`
+// draw with. The core has none and never asks for one; the CLI registers Polyscope
+// when it is linked in, and a plugin brings it otherwise.
+
+/// How a viewer draws a mesh.
+struct ViewerOptions {
+    /// "auto" (by the highest cell dimension), "surface", "volume", "curve" or "points".
+    std::string mKind = "auto";
+    /// The data array to colour by; empty for none.
+    std::string mColorBy;
+    /// The name shown for the mesh.
+    std::string mName = "mesh";
+    /// The size of a screenshot, in pixels.
+    int mWidth = 1280;
+    int mHeight = 960;
+    /// Whether a screenshot's background is transparent.
+    bool mTransparent = false;
+};
+
+/// A window that shows a mesh. Registered by name only; see `add_viewer`.
+struct ViewerProvider {
+    std::string mName;
+    std::string mVersion;
+    /// Opens a window and returns when it is closed.
+    std::function<void(const Mesh&, const ViewerOptions&)> mView;
+    /// Draws a PNG file without a window.
+    std::function<void(const Mesh&, const ViewerOptions&, const std::string& rPath)> mScreenshot;
+};
+
+/// Registers `Provider` under its `mName`, replacing an earlier one of that name.
+MESHIOPLUSPLUS_API void add_viewer(ViewerProvider Provider);
+/// Removes the viewer `rName`.
+MESHIOPLUSPLUS_API void remove_viewer(const std::string& rName) noexcept;
+/// The viewer named `rName`, or null.
+MESHIOPLUSPLUS_API std::shared_ptr<const ViewerProvider> viewer(const std::string& rName) noexcept;
+/// The names of every registered viewer, sorted.
+MESHIOPLUSPLUS_API std::vector<std::string> viewer_names();
+
 // --- plugins -----------------------------------------------------------------------
 //
 // A provider can also arrive as a shared library the native CLI, the C API or Python
@@ -52565,6 +52603,156 @@ inline bool is_special_cell(const std::string& rMeshioType) {
 #pragma GCC diagnostic ignored "-Wdangling-reference"
 #endif
 #endif
+// ===== begin src/cpp/cli/view_payload.hpp =====
+/**
+ * @file view_payload.hpp
+ * @brief Mapping a mesh onto the arrays a Polyscope structure needs.
+ *
+ * **This is the C++ twin of `src/python/meshioplusplus/_viewer.py`'s
+ * `_to_polyscope_payload` -- KEEP THEM IN SYNC.** Two implementations exist
+ * because Python needs one that works with no compiled core (the pure-Python
+ * fallback contract), so moving the logic here would relocate the duplication
+ * rather than remove it. `tests/cpp/test_view_payload.cpp` and
+ * `tests/python/test_viewer.py` assert the same invariants, which is what makes them
+ * a parity check rather than two unrelated suites.
+ *
+ * Deliberately free of any Polyscope header: this half is pure mapping, so it
+ * compiles and is tested in the **default** build with no OpenGL, no GLFW and
+ * no window. `polyscope_view.cpp` is the half that registers the result and is
+ * the only thing guarded by `MESHIOPLUSPLUS_HAS_POLYSCOPE`. The Python side
+ * splits at exactly the same seam.
+ *
+ * Two constraints drive the whole design, and getting either wrong yields a
+ * mesh that renders but is silently coloured wrong.
+ *
+ * **1. A Polyscope volume mesh holds only tetrahedra and hexahedra.**
+ * `registerTetMesh`/`registerHexMesh`/`registerVolumeMesh` take nothing else,
+ * so wedges, pyramids and the higher-order family go through
+ * `convert_cells(Simplexify)` first -- but hexahedra deliberately do not, since
+ * decomposing them destroys exactly the element structure a user opens a
+ * viewer to look at.
+ *
+ * **2. `convert_cells` preserves cell data block-for-block;
+ * `extract_surface` destroys it.** So the volume path re-reads the converted
+ * mesh's own cell data, while the surface-of-a-solid path uses
+ * `extract_surface(recordParentIds=true)` and `gather_cell_data_onto_surface`.
+ */
+#ifndef MESHIOPLUSPLUS_CLI_VIEW_PAYLOAD_HPP
+#define MESHIOPLUSPLUS_CLI_VIEW_PAYLOAD_HPP
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+
+namespace meshioplusplus::cli {
+
+/// What kind of Polyscope structure a mesh becomes.
+enum class ViewKind {
+    Auto,     ///< Pick by the mesh's highest cell dimension.
+    Surface,  ///< Boundary of a solid, or the 2D cells as they are.
+    Volume,   ///< Requires 3D cells.
+    Curve,    ///< 1D cells.
+    Points,   ///< The point cloud alone.
+};
+
+/// Parse a `--kind` value; throws `std::invalid_argument` on anything else.
+ViewKind view_kind_from_name(const std::string& rName);
+
+/// How one data array is rendered.
+enum class QuantityKind {
+    Scalar,  ///< One value per element.
+    Vector,  ///< Three components, drawn as arrows.
+    Color,   ///< Three components in 0..1, drawn as RGB.
+};
+
+/// Where a quantity lives on its structure.
+enum class QuantityOn {
+    Vertices,
+    Faces,  ///< Surface meshes.
+    Cells,  ///< Volume meshes.
+    Edges,  ///< Curve networks.
+};
+
+/// One renderable data array, already reduced to what Polyscope accepts.
+struct Quantity {
+    std::string mName;  ///< After collision resolution.
+    QuantityKind mKind = QuantityKind::Scalar;
+    QuantityOn mOn = QuantityOn::Vertices;
+    /// `N` values for a scalar, `3N` interleaved for a vector/colour.
+    std::vector<double> mValues;
+    /// Explicit colormap range, set only when the array holds non-finite
+    /// entries -- Polyscope's autoscale would otherwise be driven by them.
+    bool mHasRange = false;
+    double mMin = 0.0;
+    double mMax = 0.0;
+};
+
+/**
+ * @brief Everything needed to register one Polyscope structure.
+ *
+ * Exactly one of `mFaces`, `mEdges`, `{mTets, mHexes}` and `mMixedCells` is
+ * populated, selected by `mKind`.
+ */
+struct ViewPayload {
+    ViewKind mKind = ViewKind::Surface;
+    /// `(P, 3)`, always three columns whatever the input dimension.
+    std::vector<std::array<double, 3>> mVertices;
+
+    /// Ragged, for `Surface` -- Polyscope takes nested vectors directly, so
+    /// mixed triangle/quad and polygon blocks need no triangulation.
+    std::vector<std::vector<std::uint32_t>> mFaces;
+    /// For `Curve`.
+    std::vector<std::array<std::uint32_t, 2>> mEdges;
+    /// For `Volume` when every 3D block is `tetra`.
+    std::vector<std::array<std::uint32_t, 4>> mTets;
+    /// For `Volume` when every 3D block is `hexahedron`.
+    std::vector<std::array<std::uint32_t, 8>> mHexes;
+    /**
+     * @brief For `Volume` with both types, padded with `kPadIndex`.
+     *
+     * Built here rather than by handing Polyscope separate tet/hex lists:
+     * `registerTetHexMesh` concatenates tets-then-hexes regardless of input
+     * order, so the row order -- and therefore the meaning of every per-cell
+     * quantity -- would be Polyscope's rather than ours.
+     *
+     * Note the sentinel differs from the Python twin's `-1`: the container
+     * there is a signed numpy array, here it is `uint32_t`, and Polyscope's own
+     * marker is `INVALID_IND_32`. Same meaning, different spelling.
+     */
+    std::vector<std::array<std::uint32_t, 8>> mMixedCells;
+
+    std::vector<Quantity> mQuantities;
+    /// Human-readable log of every lossy or surprising step. Empty when the
+    /// mesh was rendered exactly as given.
+    std::vector<std::string> mNotes;
+
+    /// How many faces/cells/edges this payload draws.
+    std::size_t NumPrimitives() const;
+};
+
+/// Padding for unused slots of a mixed-cell row; matches Polyscope's
+/// `INVALID_IND_32` without needing its headers here.
+inline constexpr std::uint32_t kPadIndex = 0xFFFFFFFFu;
+
+/**
+ * @brief Map a mesh onto the arrays a Polyscope structure needs.
+ *
+ * Pure: registers nothing, touches no window, and does not modify `rMesh`.
+ *
+ * @param rMesh the mesh to map
+ * @param Kind which representation to build
+ * @return the payload, including a `mNotes` audit trail of every lossy step
+ * @throws std::invalid_argument on `Volume` without 3D cells, or a polyhedron
+ *         block under `Volume`
+ */
+ViewPayload build_view_payload(const Mesh& rMesh, ViewKind Kind = ViewKind::Auto);
+
+}  // namespace meshioplusplus::cli
+
+#endif  // MESHIOPLUSPLUS_CLI_VIEW_PAYLOAD_HPP
+// ===== end src/cpp/cli/view_payload.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/plugin_api.h =====
 /*  ██████   ██████ ██████████  █████████  █████   █████ █████    ███████
  * ░░██████ ██████ ░░███░░░░░█ ███░░░░░███░░███   ░░███ ░░███   ███░░░░░███      ███         ███
@@ -53037,6 +53225,34 @@ typedef struct mio_plugin_openvdb {
                      size_t error_size);
 } mio_plugin_openvdb;
 
+/* --- viewers: the native CLI's view and screenshot --------------------------------- */
+
+typedef struct mio_plugin_view_opts {
+    size_t struct_size;
+    const char* kind;     /**< "auto", "surface", "volume", "curve" or "points" */
+    const char* color_by; /**< the array to colour by, "" for none */
+    const char* name;     /**< the name to show for the mesh */
+    int32_t width;        /**< of a screenshot, in pixels */
+    int32_t height;
+    int32_t transparent; /**< whether a screenshot's background is */
+    int32_t reserved;    /**< 0 */
+} mio_plugin_view_opts;
+
+/** Called on the thread that runs the program's `main`. */
+typedef struct mio_plugin_viewer {
+    size_t struct_size;
+    const char* name; /**< chosen with `view --backend <name>` */
+    const char* version;
+    void* user_data;
+    /** Opens a window and returns when it is closed. */
+    int32_t (*view)(void* user_data, const mio_plugin_mesh* mesh, const mio_plugin_view_opts* opts,
+                    char* error, size_t error_size);
+    /** Draws a PNG file without a window, or NULL. */
+    int32_t (*screenshot)(void* user_data, const mio_plugin_mesh* mesh,
+                          const mio_plugin_view_opts* opts, const char* path, char* error,
+                          size_t error_size);
+} mio_plugin_viewer;
+
 /* --- the host ------------------------------------------------------------------------ */
 
 /**
@@ -53061,6 +53277,7 @@ typedef struct mio_plugin_host {
     int32_t (*register_crs)(const mio_plugin_crs* provider);
     int32_t (*register_remesher)(const mio_plugin_remesher* provider);
     int32_t (*register_openvdb)(const mio_plugin_openvdb* provider);
+    int32_t (*register_viewer)(const mio_plugin_viewer* provider);
 } mio_plugin_host;
 
 /** The type of the entry point `mio_plugin_init_v1`. */
@@ -53739,6 +53956,24 @@ void register_occt();
 
 }  // namespace meshioplusplus::providers
 // ===== end src/cpp/providers/occt/occt_provider.hpp =====
+// ===== begin src/cpp/providers/polyscope/polyscope_provider.hpp =====
+/**
+ * @file polyscope_provider.hpp
+ * @brief Polyscope as the viewer of `view` and `screenshot`.
+ *
+ * Linked into the native CLI with `-DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON`, or built as
+ * the plugin `meshioplusplus_plugin_polyscope`; never part of the core library, so
+ * nothing else in the project can acquire an OpenGL dependency through it.
+ */
+
+
+namespace meshioplusplus::providers {
+
+/// The viewer named `polyscope`. Makes no window and loads no OpenGL by itself.
+ViewerProvider make_polyscope_viewer();
+
+}  // namespace meshioplusplus::providers
+// ===== end src/cpp/providers/polyscope/polyscope_provider.hpp =====
 // ===== begin src/cpp/src/detail/quadrature.hpp =====
 /**
  * @file detail/quadrature.hpp
@@ -110642,6 +110877,68 @@ std::int32_t plugin_register_openvdb(const mio_plugin_openvdb* pProvider) {
     });
 }
 
+/// @p rMesh as the contract can carry it: blocks of rows of many lengths become
+/// triangles and tetrahedra, which look the same.
+Mesh plugin_viewable(const Mesh& rMesh) {
+    ConvertCellsOptions options;
+    options.mMode = ConvertCellsMode::Simplexify;
+    return convert_cells(rMesh, options).mMesh;
+}
+bool plugin_is_ragged(const Mesh& rMesh) {
+    for (const auto cells : rMesh.CellRange())
+        if (cells.IsRagged())
+            return true;
+    return false;
+}
+
+mio_plugin_view_opts plugin_view_opts(const ViewerOptions& rOptions) {
+    return {sizeof(mio_plugin_view_opts),
+            rOptions.mKind.c_str(),
+            rOptions.mColorBy.c_str(),
+            rOptions.mName.c_str(),
+            rOptions.mWidth,
+            rOptions.mHeight,
+            rOptions.mTransparent,
+            0};
+}
+
+/// Hands the mesh and the options of a viewer to @p rCall as the contract's structs.
+template <class F>
+void plugin_show(const std::string& rName, const Mesh& rMesh, const ViewerOptions& rOptions,
+                 const F& rCall) {
+    if (plugin_is_ragged(rMesh))
+        return plugin_show(rName, plugin_viewable(rMesh), rOptions, rCall);
+    const PluginMeshView mesh(rMesh);
+    const mio_plugin_view_opts opts = plugin_view_opts(rOptions);
+    plugin_run(rName, [&](char* pError, std::size_t Size) {
+        return rCall(mesh.Get(), &opts, pError, Size);
+    });
+}
+
+std::int32_t plugin_register_viewer(const mio_plugin_viewer* pProvider) {
+    return plugin_register(plugin_describes(pProvider) && pProvider->view, [&] {
+        ViewerProvider provider;
+        provider.mName = pProvider->name;
+        provider.mVersion = plugin_version(pProvider->version);
+        provider.mView = [name = provider.mName, user = pProvider->user_data,
+                          call = pProvider->view](const Mesh& rMesh, const ViewerOptions& rIn) {
+            plugin_show(name, rMesh, rIn, [&](auto pMesh, auto pOpts, char* pError, auto Size) {
+                return call(user, pMesh, pOpts, pError, Size);
+            });
+        };
+        if (pProvider->screenshot)
+            provider.mScreenshot = [name = provider.mName, user = pProvider->user_data,
+                                    call = pProvider->screenshot](const Mesh& rMesh,
+                                                                  const ViewerOptions& rIn,
+                                                                  const std::string& rPath) {
+                plugin_show(name, rMesh, rIn, [&](auto pMesh, auto pOpts, char* pError, auto Size) {
+                    return call(user, pMesh, pOpts, rPath.c_str(), pError, Size);
+                });
+            };
+        add_viewer(std::move(provider));
+    });
+}
+
 }  // namespace
 
 const mio_plugin_host& c_plugin_host() noexcept {
@@ -110658,7 +110955,8 @@ const mio_plugin_host& c_plugin_host() noexcept {
                                         plugin_register_boolean,
                                         plugin_register_crs,
                                         plugin_register_remesher,
-                                        plugin_register_openvdb};
+                                        plugin_register_openvdb,
+                                        plugin_register_viewer};
     return s_host;
 }
 
@@ -425056,6 +425354,8 @@ struct ProvidersState {
     /// The quad remeshers (roadmap 7.7.3), by name, and every one ever added.
     std::map<std::string, std::shared_ptr<const QuadRemesherProvider>> mQuad MIO_GUARDED_BY(mMutex);
     std::vector<std::shared_ptr<const QuadRemesherProvider>> mQuadRetained MIO_GUARDED_BY(mMutex);
+    std::map<std::string, std::shared_ptr<const ViewerProvider>> mViewer MIO_GUARDED_BY(mMutex);
+    std::vector<std::shared_ptr<const ViewerProvider>> mViewerRetained MIO_GUARDED_BY(mMutex);
     /// The profile-solid providers (roadmap 7.7.4), by name, and every one ever added.
     std::map<std::string, std::shared_ptr<const ProfileSolidProvider>> mProfile
         MIO_GUARDED_BY(mMutex);
@@ -425183,6 +425483,41 @@ std::shared_ptr<const QuadRemesherProvider> quad_remesher(const std::string& rNa
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     const auto it = r_state.mQuad.find(rName);
     return it == r_state.mQuad.end() ? nullptr : it->second;
+}
+
+void add_viewer(ViewerProvider Provider) {
+    ProvidersState& r_state = providers_state();
+    auto p_new = std::make_shared<const ViewerProvider>(std::move(Provider));
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    if (t_loading_plugin && r_state.mViewer.count(p_new->mName))
+        return;
+    r_state.mViewerRetained.push_back(p_new);
+    r_state.mViewer[p_new->mName] = std::move(p_new);
+}
+
+void remove_viewer(const std::string& rName) noexcept {
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    r_state.mViewer.erase(rName);
+}
+
+std::shared_ptr<const ViewerProvider> viewer(const std::string& rName) noexcept {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    const auto it = r_state.mViewer.find(rName);
+    return it == r_state.mViewer.end() ? nullptr : it->second;
+}
+
+std::vector<std::string> viewer_names() {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    std::vector<std::string> names;
+    names.reserve(r_state.mViewer.size());
+    for (const auto& r_entry : r_state.mViewer)
+        names.push_back(r_entry.first);
+    return names;
 }
 
 void add_profile_solid_provider(ProfileSolidProvider Provider) {
@@ -437053,6 +437388,296 @@ OpenVdbProvider make_openvdb_provider() {
 
 #endif  // MESHIOPLUSPLUS_HAS_OPENVDB
 // ===== end src/cpp/providers/openvdb/openvdb_provider.cpp =====
+// ===== begin src/cpp/providers/polyscope/polyscope_provider.cpp =====
+/**
+ * @file polyscope_provider.cpp
+ * @brief Registering a @ref ViewPayload with Polyscope.
+ *
+ * The only translation unit in the project that includes a Polyscope header.
+ * `cli/view_payload.cpp` — where all the mapping logic lives — is deliberately
+ * Polyscope-free so it builds and is tested everywhere. The Python side splits
+ * at exactly the same seam (`_to_polyscope_payload` vs `_view_polyscope`).
+ *
+ * Each structure type has its own quantity vocabulary, and they are **not**
+ * uniform: surface meshes say vertex/face, volume meshes vertex/cell, curve
+ * networks node/edge, and a point cloud takes no qualifier at all because
+ * there is nowhere else its data could live. That is why this is four small
+ * explicit functions rather than one template — the method *names* differ, so
+ * a template would fight the API rather than use it. (On the Python side the
+ * same asymmetry is a runtime `TypeError`, which is why that code carries an
+ * explicit per-kind vocabulary instead.)
+ */
+
+#include <array>
+#include <functional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "polyscope/curve_network.h"
+#include "polyscope/point_cloud.h"
+#include "polyscope/polyscope.h"
+#include "polyscope/screenshot.h"
+#include "polyscope/surface_mesh.h"
+#include "polyscope/view.h"
+#include "polyscope/volume_mesh.h"
+
+
+namespace meshioplusplus::providers {
+
+namespace {
+
+using cli::build_view_payload;
+using cli::Quantity;
+using cli::QuantityKind;
+using cli::QuantityOn;
+using cli::view_kind_from_name;
+using cli::ViewKind;
+using cli::ViewPayload;
+
+/// De-interleave a vector/colour array; the payload keeps them flat so it can
+/// stay free of Polyscope's types.
+std::vector<std::array<double, 3>> psview_triples(const std::vector<double>& rFlat) {
+    std::vector<std::array<double, 3>> out(rFlat.size() / 3);
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = {rFlat[i * 3], rFlat[i * 3 + 1], rFlat[i * 3 + 2]};
+    return out;
+}
+
+/**
+ * @brief Headless backends, most preferred first.
+ *
+ * Asked for **by name** rather than through Polyscope's
+ * allow-headless-backends option: not every build has EGL, and when it is
+ * absent that route falls through to GLFW and fails without a display. Naming
+ * them lets the error say which were tried. Same reasoning, and same list, as
+ * `_viewer._HEADLESS_BACKENDS`.
+ */
+constexpr const char* kHeadlessBackends[] = {"openGL3_egl", "openGL_mock"};
+
+void psview_init(bool Headless) {
+    // Polyscope refuses to re-initialize with a *different* backend, so the
+    // first initialization in a process wins.
+    if (polyscope::isInitialized())
+        return;
+    if (!Headless) {
+        polyscope::init();
+        return;
+    }
+    std::string tried;
+    for (const char* backend : kHeadlessBackends) {
+        try {
+            polyscope::init(backend);
+            return;
+        } catch (const std::exception& e) {
+            if (!tried.empty())
+                tried += "; ";
+            tried += std::string(backend) + ": " + e.what();
+        }
+    }
+    throw std::runtime_error(
+        "screenshot: no headless rendering backend is available (tried " + tried +
+        "). Install EGL, or run under xvfb.");
+}
+
+/// Pin an explicit colormap range when the payload asked for one — it only
+/// does so when the array holds non-finite values.
+template <class Q>
+void psview_apply_range(Q* pQuantity, const Quantity& rSpec) {
+    if (rSpec.mHasRange)
+        pQuantity->setMapRange({rSpec.mMin, rSpec.mMax});
+}
+
+void psview_add_surface(polyscope::SurfaceMesh* pMesh, const ViewPayload& rPayload) {
+    for (const auto& q : rPayload.mQuantities) {
+        const bool onVertices = q.mOn == QuantityOn::Vertices;
+        switch (q.mKind) {
+            case QuantityKind::Scalar:
+                if (onVertices)
+                    psview_apply_range(pMesh->addVertexScalarQuantity(q.mName, q.mValues), q);
+                else
+                    psview_apply_range(pMesh->addFaceScalarQuantity(q.mName, q.mValues), q);
+                break;
+            case QuantityKind::Vector:
+                if (onVertices)
+                    pMesh->addVertexVectorQuantity(q.mName, psview_triples(q.mValues));
+                else
+                    pMesh->addFaceVectorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+            case QuantityKind::Color:
+                if (onVertices)
+                    pMesh->addVertexColorQuantity(q.mName, psview_triples(q.mValues));
+                else
+                    pMesh->addFaceColorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+        }
+    }
+}
+
+void psview_add_volume(polyscope::VolumeMesh* pMesh, const ViewPayload& rPayload) {
+    for (const auto& q : rPayload.mQuantities) {
+        const bool onVertices = q.mOn == QuantityOn::Vertices;
+        switch (q.mKind) {
+            case QuantityKind::Scalar:
+                if (onVertices)
+                    psview_apply_range(pMesh->addVertexScalarQuantity(q.mName, q.mValues), q);
+                else
+                    psview_apply_range(pMesh->addCellScalarQuantity(q.mName, q.mValues), q);
+                break;
+            case QuantityKind::Vector:
+                if (onVertices)
+                    pMesh->addVertexVectorQuantity(q.mName, psview_triples(q.mValues));
+                else
+                    pMesh->addCellVectorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+            case QuantityKind::Color:
+                if (onVertices)
+                    pMesh->addVertexColorQuantity(q.mName, psview_triples(q.mValues));
+                else
+                    pMesh->addCellColorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+        }
+    }
+}
+
+void psview_add_curve(polyscope::CurveNetwork* pCurve, const ViewPayload& rPayload) {
+    for (const auto& q : rPayload.mQuantities) {
+        const bool onNodes = q.mOn == QuantityOn::Vertices;
+        switch (q.mKind) {
+            case QuantityKind::Scalar:
+                if (onNodes)
+                    psview_apply_range(pCurve->addNodeScalarQuantity(q.mName, q.mValues), q);
+                else
+                    psview_apply_range(pCurve->addEdgeScalarQuantity(q.mName, q.mValues), q);
+                break;
+            case QuantityKind::Vector:
+                if (onNodes)
+                    pCurve->addNodeVectorQuantity(q.mName, psview_triples(q.mValues));
+                else
+                    pCurve->addEdgeVectorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+            case QuantityKind::Color:
+                if (onNodes)
+                    pCurve->addNodeColorQuantity(q.mName, psview_triples(q.mValues));
+                else
+                    pCurve->addEdgeColorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+        }
+    }
+}
+
+void psview_add_points(polyscope::PointCloud* pCloud, const ViewPayload& rPayload) {
+    // No qualifier: a point cloud has nowhere else data could live.
+    for (const auto& q : rPayload.mQuantities) {
+        switch (q.mKind) {
+            case QuantityKind::Scalar:
+                psview_apply_range(pCloud->addScalarQuantity(q.mName, q.mValues), q);
+                break;
+            case QuantityKind::Vector:
+                pCloud->addVectorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+            case QuantityKind::Color:
+                pCloud->addColorQuantity(q.mName, psview_triples(q.mValues));
+                break;
+        }
+    }
+}
+
+/// Register the payload and attach its quantities.
+void psview_register(const ViewPayload& rPayload, const std::string& rName) {
+    switch (rPayload.mKind) {
+        case ViewKind::Points:
+            psview_add_points(polyscope::registerPointCloud(rName, rPayload.mVertices),
+                              rPayload);
+            return;
+        case ViewKind::Curve:
+            psview_add_curve(
+                polyscope::registerCurveNetwork(rName, rPayload.mVertices, rPayload.mEdges),
+                rPayload);
+            return;
+        case ViewKind::Volume: {
+            polyscope::VolumeMesh* pMesh = nullptr;
+            if (!rPayload.mTets.empty())
+                pMesh = polyscope::registerTetMesh(rName, rPayload.mVertices, rPayload.mTets);
+            else if (!rPayload.mHexes.empty())
+                pMesh = polyscope::registerHexMesh(rName, rPayload.mVertices, rPayload.mHexes);
+            else
+                // Already padded, in *our* block order -- see ViewPayload.
+                pMesh = polyscope::registerVolumeMesh(rName, rPayload.mVertices,
+                                                      rPayload.mMixedCells);
+            psview_add_volume(pMesh, rPayload);
+            return;
+        }
+        case ViewKind::Surface:
+        case ViewKind::Auto:
+            psview_add_surface(
+                polyscope::registerSurfaceMesh(rName, rPayload.mVertices, rPayload.mFaces),
+                rPayload);
+            return;
+    }
+}
+
+/// Fail naming the available quantities, rather than silently ignoring the flag.
+void psview_check_color_by(const ViewPayload& rPayload, const std::string& rColorBy) {
+    if (rColorBy.empty())
+        return;
+    std::string available;
+    for (const auto& q : rPayload.mQuantities) {
+        if (q.mName == rColorBy)
+            return;
+        if (!available.empty())
+            available += ", ";
+        available += q.mName;
+    }
+    throw std::invalid_argument("view: no data array named '" + rColorBy +
+                                "' (available: " + (available.empty() ? "none" : available) +
+                                ")");
+}
+
+/// Emit the payload's audit trail, so nothing lossy happens silently.
+void psview_report(const ViewPayload& rPayload) {
+    for (const auto& note : rPayload.mNotes)
+        std::fprintf(stderr, "warning: view: %s\n", note.c_str());
+}
+
+void psview_view(const Mesh& rMesh, const ViewerOptions& rOptions) {
+    const ViewPayload payload = build_view_payload(rMesh, view_kind_from_name(rOptions.mKind));
+    psview_check_color_by(payload, rOptions.mColorBy);
+    psview_report(payload);
+
+    psview_init(/*Headless=*/false);
+    psview_register(payload, rOptions.mName);
+    polyscope::show();
+}
+
+void psview_screenshot(const Mesh& rMesh, const ViewerOptions& rOptions,
+                       const std::string& rPath) {
+    const ViewPayload payload = build_view_payload(rMesh, view_kind_from_name(rOptions.mKind));
+    psview_check_color_by(payload, rOptions.mColorBy);
+    psview_report(payload);
+
+    psview_init(/*Headless=*/true);
+    polyscope::view::setWindowSize(rOptions.mWidth, rOptions.mHeight);
+    polyscope::options::groundPlaneMode = polyscope::GroundPlaneMode::None;
+    psview_register(payload, rOptions.mName);
+    polyscope::view::resetCameraToHomeView();
+    polyscope::screenshot(rPath, rOptions.mTransparent);
+    polyscope::removeAllStructures();
+}
+
+}  // namespace
+
+ViewerProvider make_polyscope_viewer() {
+    ViewerProvider viewer;
+    viewer.mName = "polyscope";
+    // No mVersion: the C++ library declares none.
+    viewer.mView = psview_view;
+    viewer.mScreenshot = psview_screenshot;
+    return viewer;
+}
+
+}  // namespace meshioplusplus::providers
+// ===== end src/cpp/providers/polyscope/polyscope_provider.cpp =====
 // ===== begin src/cpp/providers/proj/proj_provider.cpp =====
 /**
  * @file providers/proj/proj_provider.cpp

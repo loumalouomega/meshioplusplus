@@ -284,7 +284,14 @@ A volume mesh is drawn by its boundary, as in the browser viewer. The surface cr
 
 ## From the native CLI
 
-The Python-free [`meshioplusplus` binary](/cli) can open the same Polyscope window, but only in a build configured for it:
+The Python-free [`meshioplusplus` binary](/cli) opens the same Polyscope window. The release executables stay free of OpenGL, GLFW and X11, and load it from `meshioplusplus-cli-plugins-<version>-<platform>` of the same [release](./download.md#netgen-mmg-and-polyscope):
+
+```sh
+export MESHIOPLUSPLUS_PLUGIN_PATH=/opt/meshioplusplus-cli-plugins-24.0.0-linux-x86_64
+meshioplusplus view part.msh
+```
+
+A build from source can link it instead:
 
 ```sh
 git submodule update --init --recursive
@@ -292,7 +299,7 @@ build/configure.sh --cli --with-polyscope --build
 ./meshioplusplus view part.msh
 ```
 
-The **prebuilt release binaries deliberately do not include it**. Their whole point is being dependency-free single files, and Polyscope needs OpenGL, GLFW and X11 — so the verbs are listed there but report the build flag instead of opening a window.
+`meshioplusplus --version` lists the viewers it has. Any other [plugin](./c_plugins.md) that registers a viewer is used in the same way, by name: `view --backend <name>`.
 
 ## Limitations
 

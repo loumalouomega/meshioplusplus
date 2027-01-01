@@ -112,6 +112,17 @@ void export_report(const MmgReport& rIn, mio_plugin_remesh_report& rOut) {
 
 // The callbacks. Each is a C function: no exception leaves plugin_call.
 
+ViewerOptions import_view_opts(const mio_plugin_view_opts& rOpts) {
+    ViewerOptions options;
+    options.mKind = rOpts.kind;
+    options.mColorBy = rOpts.color_by;
+    options.mName = rOpts.name;
+    options.mWidth = rOpts.width;
+    options.mHeight = rOpts.height;
+    options.mTransparent = rOpts.transparent != 0;
+    return options;
+}
+
 extern "C" {
 
 std::int32_t mio_export_tet(void* pUser, const mio_plugin_tet_request* pIn,
@@ -292,6 +303,24 @@ std::int32_t mio_export_vdb_write(void* pUser, const char* pPath, const mio_plug
     });
 }
 
+std::int32_t mio_export_view(void* pUser, const mio_plugin_mesh* pMesh,
+                             const mio_plugin_view_opts* pOpts, char* pError,
+                             std::size_t ErrorSize) {
+    return detail::plugin_call(pError, ErrorSize, [&] {
+        exported<ViewerProvider>(pUser).mView(detail::mesh_from_plugin(*pMesh),
+                                              import_view_opts(*pOpts));
+    });
+}
+
+std::int32_t mio_export_screenshot(void* pUser, const mio_plugin_mesh* pMesh,
+                                   const mio_plugin_view_opts* pOpts, const char* pPath,
+                                   char* pError, std::size_t ErrorSize) {
+    return detail::plugin_call(pError, ErrorSize, [&] {
+        exported<ViewerProvider>(pUser).mScreenshot(detail::mesh_from_plugin(*pMesh),
+                                                    import_view_opts(*pOpts), pPath);
+    });
+}
+
 }  // extern "C"
 
 }  // namespace
@@ -347,6 +376,14 @@ std::int32_t export_provider(const mio_plugin_host& rHost, OpenVdbProvider Provi
     out.read = mio_export_vdb_read;
     out.write = mio_export_vdb_write;
     return rHost.register_openvdb(&out);
+}
+
+std::int32_t export_provider(const mio_plugin_host& rHost, ViewerProvider Provider) {
+    const bool draws = static_cast<bool>(Provider.mScreenshot);
+    auto out = export_common<mio_plugin_viewer>(rHost, std::move(Provider));
+    out.view = mio_export_view;
+    out.screenshot = draws ? mio_export_screenshot : nullptr;
+    return rHost.register_viewer(&out);
 }
 
 }  // namespace meshioplusplus::providers

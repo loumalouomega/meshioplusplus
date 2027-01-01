@@ -49,6 +49,7 @@ std::int32_t export_provider(const mio_plugin_host& rHost, BooleanProvider Provi
 std::int32_t export_provider(const mio_plugin_host& rHost, CrsProvider Provider);
 std::int32_t export_provider(const mio_plugin_host& rHost, RemesherProvider Provider);
 std::int32_t export_provider(const mio_plugin_host& rHost, OpenVdbProvider Provider);
+std::int32_t export_provider(const mio_plugin_host& rHost, ViewerProvider Provider);
 
 /// The entry point's body: checks the host and exports what @p pMake returns.
 template <class T>

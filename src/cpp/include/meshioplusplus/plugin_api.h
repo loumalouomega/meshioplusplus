@@ -469,6 +469,34 @@ typedef struct mio_plugin_openvdb {
                      size_t error_size);
 } mio_plugin_openvdb;
 
+/* --- viewers: the native CLI's view and screenshot --------------------------------- */
+
+typedef struct mio_plugin_view_opts {
+    size_t struct_size;
+    const char* kind;     /**< "auto", "surface", "volume", "curve" or "points" */
+    const char* color_by; /**< the array to colour by, "" for none */
+    const char* name;     /**< the name to show for the mesh */
+    int32_t width;        /**< of a screenshot, in pixels */
+    int32_t height;
+    int32_t transparent; /**< whether a screenshot's background is */
+    int32_t reserved;    /**< 0 */
+} mio_plugin_view_opts;
+
+/** Called on the thread that runs the program's `main`. */
+typedef struct mio_plugin_viewer {
+    size_t struct_size;
+    const char* name; /**< chosen with `view --backend <name>` */
+    const char* version;
+    void* user_data;
+    /** Opens a window and returns when it is closed. */
+    int32_t (*view)(void* user_data, const mio_plugin_mesh* mesh, const mio_plugin_view_opts* opts,
+                    char* error, size_t error_size);
+    /** Draws a PNG file without a window, or NULL. */
+    int32_t (*screenshot)(void* user_data, const mio_plugin_mesh* mesh,
+                          const mio_plugin_view_opts* opts, const char* path, char* error,
+                          size_t error_size);
+} mio_plugin_viewer;
+
 /* --- the host ------------------------------------------------------------------------ */
 
 /**
@@ -493,6 +521,7 @@ typedef struct mio_plugin_host {
     int32_t (*register_crs)(const mio_plugin_crs* provider);
     int32_t (*register_remesher)(const mio_plugin_remesher* provider);
     int32_t (*register_openvdb)(const mio_plugin_openvdb* provider);
+    int32_t (*register_viewer)(const mio_plugin_viewer* provider);
 } mio_plugin_host;
 
 /** The type of the entry point `mio_plugin_init_v1`. */

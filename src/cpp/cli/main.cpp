@@ -713,7 +713,7 @@ const CliVerb kCliVerbs[] = {
     {"view", nullptr,
      "  view                    Open a mesh in an interactive viewer (--backend\n"
      "                            polyscope|terminal|auto; auto falls back to the\n"
-     "                            terminal viewer when built without Polyscope)\n",
+     "                            terminal viewer without Polyscope or a display)\n",
      &cmd_view},
     {"screenshot", nullptr, "  screenshot              Render a mesh to a PNG without a window\n",
      &cmd_screenshot},
@@ -755,8 +755,9 @@ void print_usage(std::ostream& os) {
           "  -h, --help              Show this message\n"
           "\n"
           "notes: convert -s/-d converts region-backed point/cell sets and integer data.\n"
-          "       view/screenshot need a build with -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON;\n"
-          "       they are listed in every build but otherwise report that.\n";
+          "       view's window is Polyscope's, from the release's plugins\n"
+          "       (MESHIOPLUSPLUS_PLUGIN_PATH) or -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON;\n"
+          "       without it there are --backend terminal and snapshot.\n";
 }
 
 int cli_run_verb(const std::string& cmd, const std::vector<std::string>& rest) {
@@ -995,6 +996,11 @@ int main(int argc, char** argv) {
         for (const std::string& r_name : meshioplusplus::remesh_quads_backends())
             quads += (quads.empty() ? "" : ", ") + r_name;
         std::cout << "quad remeshers: " << (quads.empty() ? std::string("none") : quads) << "\n";
+        meshioplusplus::cli::find_viewer();  // registers the one this build links
+        std::string viewers;
+        for (const std::string& r_name : meshioplusplus::viewer_names())
+            viewers += (viewers.empty() ? "" : ", ") + r_name;
+        std::cout << "viewers: " << (viewers.empty() ? std::string("none") : viewers) << "\n";
         return 0;
     }
     if (cmd == "-h" || cmd == "--help") {
