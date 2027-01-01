@@ -1505,9 +1505,7 @@ void mio_xdmf_series_free(mio_xdmf_series* series) {
 
 // --------------------------------------------------------------------------
 // Settings pipeline. JSON text only across the ABI -- the typed step model
-// never crosses it. When the build has no JSON parser the core throws naming
-// -DMESHIOPLUSPLUS_WITH_JSON=ON, which guarded() surfaces through
-// mio_last_error() as usual.
+// never crosses it.
 // --------------------------------------------------------------------------
 
 mio_status mio_pipeline_run_file(const char* settings_path) {

@@ -87,7 +87,7 @@
 <text x="780" y="510.98" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" text-anchor="middle" fill="#0b0b0b">KRATOS</text>
 <text x="780" y="524.73" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11" text-anchor="middle" fill="#52514e">a Kratos-style ModelPart, materialised lazily</text>
 <rect x="44" y="550" width="872" height="40" rx="6" fill="#898781" fill-opacity="0.08" stroke="#898781" stroke-width="1.5"/>
-<text x="480" y="573.85" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="500" text-anchor="middle" fill="#0b0b0b">optional dependencies: HDF5 · netCDF · zlib / zstd / lz4 · KaHIP · Kokkos · Eigen (submodule) · nlohmann/json (submodule) · gidpost (vendored) · Polyscope (CLI only)</text>
+<text x="480" y="573.85" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="500" text-anchor="middle" fill="#0b0b0b">optional dependencies: HDF5 · netCDF · zlib / zstd / lz4 · KaHIP · Kokkos · Eigen (submodule) · gidpost (vendored) · Polyscope (CLI only)</text>
 <rect x="24" y="616" width="12" height="12" rx="2" fill="#2a78d6" fill-opacity="0.36" stroke="#2a78d6" stroke-width="1"/>
 <text x="41" y="626" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#52514e">C++</text>
 <rect x="77.48" y="616" width="12" height="12" rx="2" fill="#eb6834" fill-opacity="0.36" stroke="#eb6834" stroke-width="1"/>

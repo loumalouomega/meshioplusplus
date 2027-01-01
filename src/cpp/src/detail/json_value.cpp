@@ -43,7 +43,8 @@ constexpr int kJsonMaxDepth = 256;
 
 class JsonParser {
 public:
-    JsonParser(std::string_view Text, const char* pFormat) : mText(Text), mpFormat(pFormat) {
+    JsonParser(std::string_view Text, const char* pFormat, bool Comments)
+        : mText(Text), mpFormat(pFormat), mComments(Comments) {
         if (mText.size() >= 3 && static_cast<unsigned char>(mText[0]) == 0xEF &&
             static_cast<unsigned char>(mText[1]) == 0xBB &&
             static_cast<unsigned char>(mText[2]) == 0xBF)
@@ -78,12 +79,13 @@ private:
     void SkipSpace() {
         while (!AtEnd()) {
             const char c = mText[mPos];
+            const bool slash = mComments && c == '/' && mPos + 1 < mText.size();
             if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
                 ++mPos;
-            } else if (c == '/' && mPos + 1 < mText.size() && mText[mPos + 1] == '/') {
+            } else if (slash && mText[mPos + 1] == '/') {
                 while (!AtEnd() && mText[mPos] != '\n')
                     ++mPos;
-            } else if (c == '/' && mPos + 1 < mText.size() && mText[mPos + 1] == '*') {
+            } else if (slash && mText[mPos + 1] == '*') {
                 const std::size_t close = mText.find("*/", mPos + 2);
                 if (close == std::string_view::npos)
                     Fail("unterminated comment");
@@ -327,6 +329,7 @@ private:
 
     std::string_view mText;
     const char* mpFormat;
+    bool mComments;
     std::size_t mPos = 0;
 };
 
@@ -526,8 +529,8 @@ bool json_equal(const JsonValue& rA, const JsonValue& rB) noexcept {
     return false;
 }
 
-JsonValue parse_json(std::string_view Text, const char* pFormat) {
-    return JsonParser(Text, pFormat).ParseDocument();
+JsonValue parse_json(std::string_view Text, const char* pFormat, bool Comments) {
+    return JsonParser(Text, pFormat, Comments).ParseDocument();
 }
 
 std::string write_json(const JsonValue& rValue, int Indent) {

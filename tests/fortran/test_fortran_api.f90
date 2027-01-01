@@ -2500,9 +2500,7 @@ program test_fortran_api
     end block
 
     ! ------------------------------------------------------------------
-    ! Settings pipeline (v9.11.0): behaviour follows the build -- with the
-    ! JSON parser a bad document fails naming the offender; without it every
-    ! entry point fails naming -DMESHIOPLUSPLUS_WITH_JSON=ON.
+    ! Settings pipeline: a bad document fails naming the offender.
     ! ------------------------------------------------------------------
     block
         character(:), allocatable :: msg
@@ -2511,24 +2509,15 @@ program test_fortran_api
         call mio_pipeline_run_json('{"Input": {"Path": "a"}, "Output": {"Path": "b"}, '// &
                                    '"Operations": [{"Op": "Nope"}]}', stat=st, errmsg=msg)
         call check(st /= 0, 'pipeline rejects a bad document through stat')
-        if (mio_pipeline_has_json()) then
-            call check(index(msg, 'Nope') > 0, 'pipeline schema error names the op')
-        else
-            call check(index(msg, 'MESHIOPLUSPLUS_WITH_JSON') > 0, &
-                       'compiled-out pipeline names the flag')
-        end if
+        call check(mio_pipeline_has_json(), 'the JSON parser is always there')
+        call check(index(msg, 'Nope') > 0, 'pipeline schema error names the op')
         text = '{"Input":{"Path":"'//vtu_path// &
             '"},"Output":{"Path":"'//prefix//'_report.vtu"},"Operations":[{"Op":"Quality"}]}'
         call mio_pipeline_run_json_report(text, report, stat=st, errmsg=msg)
-        if (mio_pipeline_has_json()) then
-            call check(st == 0, 'pipeline report succeeds')
-            call check(index(report, '"steps"') > 0, 'pipeline report has steps')
-            call check(index(report, '"op":"Quality"') > 0, 'pipeline report names step')
-            call check(index(report, '"warnings":[]') > 0, 'pipeline report has warnings')
-        else
-            call check(st /= 0, 'compiled-out pipeline report fails')
-            call check(len(report) == 0, 'failed pipeline report is empty')
-        end if
+        call check(st == 0, 'pipeline report succeeds')
+        call check(index(report, '"steps"') > 0, 'pipeline report has steps')
+        call check(index(report, '"op":"Quality"') > 0, 'pipeline report names step')
+        call check(index(report, '"warnings":[]') > 0, 'pipeline report has warnings')
     end block
 
     call m%free()

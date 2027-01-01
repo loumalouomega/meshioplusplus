@@ -205,7 +205,7 @@ def architecture():
         550,
         872,
         40,
-        "optional dependencies: HDF5 · netCDF · zlib / zstd / lz4 · KaHIP · Kokkos · Eigen (submodule) · nlohmann/json (submodule) · gidpost (vendored) · Polyscope (CLI only)",
+        "optional dependencies: HDF5 · netCDF · zlib / zstd / lz4 · KaHIP · Kokkos · Eigen (submodule) · gidpost (vendored) · Polyscope (CLI only)",
         color=P.MUTED,
         size=P.SIZE_SMALL,
         fill_opacity=0.08,

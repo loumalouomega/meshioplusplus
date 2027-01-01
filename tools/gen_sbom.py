@@ -226,13 +226,6 @@ def collect_pins(
             "artifacts": "wheel,cli,wasm",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_GIDPOST",
         },
-        "nlohmann-json": {
-            "name": "nlohmann/json",
-            "version": "3.12.0",
-            "license": "MIT",
-            "url": "https://github.com/nlohmann/json",
-            "artifacts": "wheel,cli,wasm",
-        },
     }
 
 

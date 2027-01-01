@@ -267,11 +267,7 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
 #else
     m.attr("__has_gidpost_hdf5__") = false;
 #endif
-#ifdef MESHIOPLUSPLUS_HAS_JSON
-    m.attr("__has_json__") = true;
-#else
-    m.attr("__has_json__") = false;
-#endif
+    m.attr("__has_json__") = true;  // every build has the settings parser
     // Active compile-time parallel backend ("seq"/"stl"/"openmp"/"tbb"): lets
     // callers verify that parallel_for actually threads (STL without TBB is
     // effectively sequential).

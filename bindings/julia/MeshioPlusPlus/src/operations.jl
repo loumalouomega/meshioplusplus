@@ -4008,9 +4008,7 @@ const _LOCATION_SYMS = (:point, :cell, :field)
     run_pipeline_file(settings_path)
 
 Run the settings pipeline stored in the file at `settings_path` (a
-`settings.json`; PascalCase ops/keys, see `doc/pipeline.md`). Needs a build
-with the JSON parser (`-DMESHIOPLUSPLUS_WITH_JSON=ON`); otherwise the raised
-error names the flag — [`pipeline_has_json`](@ref) reports which build this is.
+`settings.json`; PascalCase ops/keys, see `doc/pipeline.md`).
 """
 function run_pipeline_file(settings_path::AbstractString)
     _check(ccall(_sym(:mio_pipeline_run_file), Cint, (Cstring,), settings_path))
@@ -4030,7 +4028,7 @@ end
 """
     pipeline_has_json() -> Bool
 
-Whether the loaded library carries the JSON pipeline parser.
+Whether the loaded library carries the JSON pipeline parser: always true since v24.
 """
 pipeline_has_json() = ccall(_sym(:mio_pipeline_has_json), Cint, ()) != 0
 

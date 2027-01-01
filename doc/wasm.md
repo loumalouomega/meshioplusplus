@@ -189,7 +189,7 @@ const report = meshio.runPipeline({
 });
 ```
 
-It accepts the parsed object, the JSON text, or a MEMFS path ending in `.json` (the wrapper `JSON.parse`s the string forms — the wasm binary carries no JSON parser of its own, so this surface never needed the nlohmann submodule). Note the vocabulary is the settings.json **PascalCase** one (`Op`/`RemoveOrphans`), while `convertSurfaceOps` keeps its pre-existing camelCase op specs — the two dispatch through the same core engine (`apply_pipeline_step`), differing only in spelling, so they cannot drift. The returned report is `{steps: [{op, ...counters}], warnings: []}` with PascalCase counter keys; parsing is strict (unknown ops/keys error by name), and the multi-mesh ops (`Merge`, `Split`, ...) are rejected pointing at the CLI verbs.
+It accepts the parsed object, the JSON text, or a MEMFS path ending in `.json` (the wrapper `JSON.parse`s the string forms). Note the vocabulary is the settings.json **PascalCase** one (`Op`/`RemoveOrphans`), while `convertSurfaceOps` keeps its pre-existing camelCase op specs — the two dispatch through the same core engine (`apply_pipeline_step`), differing only in spelling, so they cannot drift. The returned report is `{steps: [{op, ...counters}], warnings: []}` with PascalCase counter keys; parsing is strict (unknown ops/keys error by name), and the multi-mesh ops (`Merge`, `Split`, ...) are rejected pointing at the CLI verbs.
 
 ## The mesh object shape
 

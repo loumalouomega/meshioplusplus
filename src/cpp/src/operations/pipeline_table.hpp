@@ -414,4 +414,40 @@ inline const PipeExtraKeys& pipe_v2_extra_keys() {
     return table;
 }
 
+/// A key whose value names a file, a path or a list of them.
+struct PipePathKey {
+    const char* mOp;
+    const char* mKey;
+    bool mWrite;
+};
+
+/// Every such key: what a sandbox checks.
+inline const std::vector<PipePathKey>& pipe_path_keys() {
+    // clang-format off
+    static const std::vector<PipePathKey> table = {
+        {"FitCad", "Path", true},
+        {"FindIntersections", "Other", false},
+        {"Thickness", "Other", false},
+        {"ProfileSolid", "Step", true},
+        {"ProfileSolid", "Scan", false},
+        {"FaceSupport", "Scan", false},
+        {"RecognizeHoles", "Solid", false},
+        {"FitCadIterate", "Step", true},
+        {"Deviation", "Reference", false},
+        {"Snapshot", "Path", true},
+        {"DeformCage", "Cage", false},
+        {"DeformCage", "CageDeformed", false},
+        {"RegisterRigid", "Target", false},
+        {"MeshCadSurface", "Background", false},
+        {"MeshCadSurface", "MetricBackground", false},
+        {"ProjectToCad", "Model", false},
+        {"Merge", "Inputs", false},
+        {"Interpolate", "Inputs", false},
+        {"UndoGreen", "Inputs", false},
+        {"MeshBoolean", "Inputs", false},
+    };
+    // clang-format on
+    return table;
+}
+
 }  // namespace meshioplusplus::detail

@@ -10,7 +10,7 @@ The PyPI wheel is one extension, `meshioplusplus._core`, with OpenCASCADE 7.6.3 
 
 | Wheel | Carries | Licence | Depends on |
 | --- | --- | --- | --- |
-| `meshioplusplus` | `_core`, the shared core `libmeshioplusplus_core`, its headers and CMake package; zlib, pugixml, nlohmann/json, gidpost, then HDF5, netCDF, CGNS, zstd, lz4, bzip2, KaHIP and Eigen (phase 5) | MIT (MIT AND MPL-2.0 once Eigen is in) | numpy, rich |
+| `meshioplusplus` | `_core`, the shared core `libmeshioplusplus_core`, its headers and CMake package; zlib, pugixml, gidpost, then HDF5, netCDF, CGNS, zstd, lz4, bzip2, KaHIP and Eigen (phase 5) | MIT (MIT AND MPL-2.0 once Eigen is in) | numpy, rich |
 | `meshioplusplus-occt` | `meshioplusplus_occt._occt`: STEP and IGES reading, `fit_cad`'s OpenCASCADE backend, OpenCASCADE as shared libraries | MIT AND (LGPL-2.1-only WITH OCCT-exception-1.0) | `meshioplusplus==X.Y.Z` |
 | `meshioplusplus-netgen` | `meshioplusplus_netgen._netgen`: `tetrahedralize`'s Netgen backend, nglib and ngcore as shared libraries | MIT AND LGPL-2.1-only | `meshioplusplus==X.Y.Z` |
 | `meshioplusplus-mmg` | `meshioplusplus_mmg._mmg`: `adapt`, `discretize_levelset`, `mesh_domain`, `move` (without ELAS), libmmg as a shared library | MIT AND LGPL-3.0-or-later | `meshioplusplus==X.Y.Z` |

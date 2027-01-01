@@ -2,13 +2,15 @@
 """Generate the pipeline step tables of both engines from one spec.
 
 ``tools/pipeline_steps.json`` lists every pipeline step, its keys in the order
-the docs and the errors give them, and for each key the kind (``number``,
-``flag``, ``text``) and default both engines read it with. This script writes
+the docs and the errors give them, for each key the kind (``number``,
+``flag``, ``text``) and default both engines read it with, and ``path``
+(``read`` or ``write``) where the value names a file. This script writes
 
 * ``src/python/meshioplusplus/_pipeline_table.py`` (``OP_TABLE``,
-  ``V2_STEPS``, ``V2_EXTRA_KEYS``), which ``_pipeline.py`` reads, and
+  ``V2_STEPS``, ``V2_EXTRA_KEYS``, ``KEY_DEFAULTS``, ``PATH_KEYS``), which ``_pipeline.py`` reads, and
 * ``src/cpp/src/operations/pipeline_table.hpp`` (``pipe_op_table()``,
-  ``pipe_v2_steps()``, ``pipe_v2_extra_keys()``), which ``pipeline.cpp`` reads,
+  ``pipe_v2_steps()``, ``pipe_v2_extra_keys()``, ``pipe_path_keys()``), which
+  ``pipeline.cpp`` reads,
 
 so the two step tables are one list (roadmap §7).
 ``tests/python/test_pipeline_spec.py`` holds the steps' option parsing in
@@ -38,6 +40,16 @@ _BANNER = (
 
 def load_spec(path=SPEC):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def path_keys(spec):
+    """``(op, key, "read" or "write")`` of every key that names a file."""
+    return [
+        (st["op"], k["name"], k["path"])
+        for st in spec["steps"] + spec["v2_steps"]
+        for k in st["keys"]
+        if "path" in k
+    ]
 
 
 def _py_keys(keys):
@@ -96,6 +108,13 @@ def python_table(spec):
             out.append(f'    "{st["op"]}": (')
             out += [f"        {row}," for row in rows]
             out.append("    ),")
+    out.append("}")
+    out.append("")
+    out.append(
+        "# The keys that name files, a path or a list of them: a sandbox checks these."
+    )
+    out.append("PATH_KEYS = {")
+    out += [f'    ("{op}", "{key}"): "{mode}",' for op, key, mode in path_keys(spec)]
     out.append("}")
     return "\n".join(out) + "\n"
 
@@ -175,6 +194,27 @@ def cpp_table(spec):
     ]
     for op, keys in spec["v2_extra_keys"].items():
         out += _cpp_row(op, keys)
+    out += [
+        "    };",
+        "    // clang-format on",
+        "    return table;",
+        "}",
+        "",
+        "/// A key whose value names a file, a path or a list of them.",
+        "struct PipePathKey {",
+        "    const char* mOp;",
+        "    const char* mKey;",
+        "    bool mWrite;",
+        "};",
+        "",
+        "/// Every such key: what a sandbox checks.",
+        "inline const std::vector<PipePathKey>& pipe_path_keys() {",
+        "    // clang-format off",
+        "    static const std::vector<PipePathKey> table = {",
+    ]
+    for op, key, mode in path_keys(spec):
+        flag = "true" if mode == "write" else "false"
+        out.append(f'        {{"{op}", "{key}", {flag}}},')
     out += [
         "    };",
         "    // clang-format on",

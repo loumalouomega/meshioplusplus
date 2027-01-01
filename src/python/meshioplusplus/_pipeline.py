@@ -5,7 +5,7 @@ the equivalent dict) and exposed as ``meshioplusplus.run_pipeline`` and the
 
 This is the **pure-Python twin** of the C++ engine in
 ``operations/pipeline.cpp`` (reachable as ``_core.run_pipeline_file`` /
-``_core.run_pipeline_json`` when the build carries the vendored nlohmann/json).
+``_core.run_pipeline_json``).
 It deliberately dispatches over the *public Python API* rather than calling the
 C++ engine, for the same reason every shim in this repo has a Python path: the
 Python ops inherit each operation's C++/numpy parity contract **and** the

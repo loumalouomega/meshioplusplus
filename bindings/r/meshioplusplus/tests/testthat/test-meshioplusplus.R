@@ -1151,41 +1151,35 @@ test_that("field integration (mio_data_integrate) totals/means over cells", {
   expect_error(mio_data_integrate(m, "temperature"), "point_data_to_cell_data")
 })
 
-test_that("the settings pipeline runs (or fails naming the flag)", {
-  # Behaviour follows the build: with the JSON parser a bad document fails
-  # naming the offending op; without it every entry point fails naming
-  # -DMESHIOPLUSPLUS_WITH_JSON=ON. Never a missing symbol either way.
+test_that("the settings pipeline runs", {
+  # A bad document fails naming the offending op.
   bad <- paste0(
     '{"Input": {"Path": "a"}, "Output": {"Path": "b"},',
     ' "Operations": [{"Op": "Nope"}]}'
   )
-  if (mio_pipeline_has_json()) {
-    expect_error(mio_pipeline_run_json(bad), "Nope")
-    dir <- tempfile("mio_pipeline")
-    dir.create(dir)
-    inp <- file.path(dir, "in.vtu")
-    out <- file.path(dir, "out.vtu")
-    m <- fixture()
-    mio_write(m, inp)
-    mio_release(m)
-    settings <- file.path(dir, "settings.json")
-    writeLines(sprintf(
-      '{"Input": {"Path": "%s"}, "Operations": [{"Op": "Quality"}], "Output": {"Path": "%s"}}',
-      inp, out
-    ), settings)
-    mio_pipeline_run_file(settings)
-    report <- mio_pipeline_run_file_report(settings)
-    expect_true(grepl('"op":"Quality"', report, fixed = TRUE))
-    expect_true(grepl('"warnings":[]', report, fixed = TRUE))
-    expect_error(mio_pipeline_run_json_report(bad), "Nope")
-    back <- mio_read(out)
-    expect_true("quality:scaled_jacobian" %in% mio_cell_data_names(back))
-    mio_release(back)
-    unlink(dir, recursive = TRUE)
-  } else {
-    expect_error(mio_pipeline_run_json(bad), "MESHIOPLUSPLUS_WITH_JSON")
-    expect_error(mio_pipeline_run_json_report(bad), "MESHIOPLUSPLUS_WITH_JSON")
-  }
+  expect_true(mio_pipeline_has_json())
+  expect_error(mio_pipeline_run_json(bad), "Nope")
+  dir <- tempfile("mio_pipeline")
+  dir.create(dir)
+  inp <- file.path(dir, "in.vtu")
+  out <- file.path(dir, "out.vtu")
+  m <- fixture()
+  mio_write(m, inp)
+  mio_release(m)
+  settings <- file.path(dir, "settings.json")
+  writeLines(sprintf(
+    '{"Input": {"Path": "%s"}, "Operations": [{"Op": "Quality"}], "Output": {"Path": "%s"}}',
+    inp, out
+  ), settings)
+  mio_pipeline_run_file(settings)
+  report <- mio_pipeline_run_file_report(settings)
+  expect_true(grepl('"op":"Quality"', report, fixed = TRUE))
+  expect_true(grepl('"warnings":[]', report, fixed = TRUE))
+  expect_error(mio_pipeline_run_json_report(bad), "Nope")
+  back <- mio_read(out)
+  expect_true("quality:scaled_jacobian" %in% mio_cell_data_names(back))
+  mio_release(back)
+  unlink(dir, recursive = TRUE)
 })
 
 test_that("errors carry the C API's own message", {

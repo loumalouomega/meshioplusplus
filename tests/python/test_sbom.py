@@ -58,7 +58,6 @@ def test_third_party_notices_matches_pinned_versions():
         "mmg": "MMG",
         "pugixml": "pugixml",
         "gidpost": "gidpost",
-        "nlohmann-json": "nlohmann/json",
     }
     for key, label in expected_rows.items():
         matches = [ver for row_name, ver in notices.items() if label in row_name]

@@ -950,13 +950,8 @@ TEST(SequenceStreaming, ReadStepHoldsExactlyOneMesh) {
 }
 
 // ---------------------------------------------------------------------------
-// The JSON front-end. Guarded exactly like the pipeline's own parser: the
-// typed driver above compiles either way, but a settings document cannot be
-// read without a parser, and the compiled-out entry points must fail naming the
-// option rather than link-erroring or silently doing nothing.
+// The JSON front-end.
 // ---------------------------------------------------------------------------
-
-#ifdef MESHIOPLUSPLUS_HAS_JSON
 
 TEST(SequenceJson, ParsesAFullSequenceDocument) {
     const std::string text = R"({
@@ -1116,36 +1111,6 @@ TEST(SequenceJson, APlainDocumentTakesTheUnchangedSingleFilePath) {
     EXPECT_FALSE(back.HasFieldData(meshioplusplus::kSequenceTimeKey));
     mt::expect_same_geometry(mt::tri_mesh(), back);
 }
-
-#else  // MESHIOPLUSPLUS_HAS_JSON
-
-TEST(SequenceJson, EntryPointsThrowNamingTheFlag) {
-    // The typed sequence driver stays fully functional in this build; only the
-    // settings-document front-end is compiled out.
-    for (auto fn : {+[] { meshioplusplus::parse_sequence_json("{}"); },
-                    +[] { meshioplusplus::parse_sequence_file("x.json"); },
-                    +[] { meshioplusplus::run_sequence_json("{}"); },
-                    +[] { meshioplusplus::run_sequence_file("x.json"); }}) {
-        try {
-            fn();
-            FAIL() << "expected runtime_error";
-        } catch (const std::runtime_error& e) {
-            EXPECT_NE(std::string(e.what()).find("MESHIOPLUSPLUS_WITH_JSON"), std::string::npos);
-        }
-    }
-}
-
-TEST(SequenceJson, TheTypedDriverStillWorksWithoutAParser) {
-    SeqTempDir dir;
-    seq_write_files(dir, "in_", 2);
-    SequencePipeline p;
-    p.mInput.mPattern = dir / "in_*.vtu";
-    p.mOutput.mPath = dir / "out_{step}.vtu";
-    EXPECT_NO_THROW(meshioplusplus::run_sequence_pipeline(p));
-    EXPECT_TRUE(std::filesystem::exists(dir / "out_0001.vtu"));
-}
-
-#endif  // MESHIOPLUSPLUS_HAS_JSON
 
 #ifdef MESHIOPLUSPLUS_HAS_GIDPOST
 TEST(SequenceDriver, FanInPipelineWritesAGidSeries) {

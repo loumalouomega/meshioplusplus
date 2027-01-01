@@ -108,12 +108,12 @@ jobs:
           [ -f coverage-reports/cpp-coverage-sonar.xml ] && args="$args -Dsonar.coverageReportPaths=coverage-reports/cpp-coverage-sonar.xml"
           echo "args=$args" >> "$GITHUB_OUTPUT"
           echo "coverage arguments:${args:- none}"
-      # Vendored Eigen and nlohmann/json are included by analysed sources.
+      # Vendored Eigen is included by analysed sources.
       - name: Initialise submodules
         if: ${{ env.SONAR_TOKEN != '' && steps.coverage.outputs.scan == 'true' }}
         uses: ./.github/actions/init-submodules
         with:
-          paths: src/cpp/third_party/eigen src/cpp/third_party/json
+          paths: src/cpp/third_party/eigen
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: ${{ env.SONAR_TOKEN != '' && steps.coverage.outputs.scan == 'true' }}

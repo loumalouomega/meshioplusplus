@@ -824,13 +824,8 @@ TEST(Pipeline, StepValidationErrors) {
 }
 
 // ---------------------------------------------------------------------------
-// The JSON front-end. Split per build: with the parser, parse/run round
-// trips; without it, every entry point throws NAMING THE FLAG (and this leg
-// runs on the -DMESHIOPLUSPLUS_WITH_JSON=OFF CI matrix entry, so the gate is
-// verified to fire, not just written).
+// The JSON front-end.
 // ---------------------------------------------------------------------------
-
-#ifdef MESHIOPLUSPLUS_HAS_JSON
 
 TEST(PipelineJson, ReportsTheParser) {
     EXPECT_TRUE(meshioplusplus::pipeline_has_json());
@@ -994,31 +989,5 @@ TEST(PipelineJson, OptionValidationErrors) {
         EXPECT_THROW(meshioplusplus::run_pipeline_json(r_doc), std::exception) << r_doc;
     }
 }
-
-#else  // !MESHIOPLUSPLUS_HAS_JSON
-
-TEST(PipelineJson, ReportsNoParser) {
-    EXPECT_FALSE(meshioplusplus::pipeline_has_json());
-}
-
-TEST(PipelineJson, EntryPointsThrowNamingTheFlag) {
-    // The typed layer stays fully functional; only the JSON front-end is
-    // compiled out, and it must fail naming the option -- never a link error,
-    // never a silent no-op.
-    for (auto fn : {+[] { meshioplusplus::parse_pipeline_json("{}"); },
-                    +[] { meshioplusplus::parse_pipeline_file("x.json"); },
-                    +[] { meshioplusplus::run_pipeline_json("{}"); },
-                    +[] { meshioplusplus::run_pipeline_file("x.json"); },
-                    +[] { meshioplusplus::pipeline_report_json({}); }}) {
-        try {
-            fn();
-            FAIL() << "expected runtime_error";
-        } catch (const std::runtime_error& e) {
-            EXPECT_NE(std::string(e.what()).find("MESHIOPLUSPLUS_WITH_JSON"), std::string::npos);
-        }
-    }
-}
-
-#endif  // MESHIOPLUSPLUS_HAS_JSON
 
 }  // namespace

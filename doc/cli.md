@@ -3666,7 +3666,7 @@ A document whose `Input` is a `Pattern`/`Paths`, or whose `Output.Path` carries 
 - Parsing is strict: an unknown op, an unknown key, or an `Output` option the format cannot honour is an error naming the offender.
 - The exit code is nonzero on any error, so the verb composes with `make`/CI.
 
-The verb exists in **both** CLIs. The Python CLI runs the pure-Python engine (and so inherits the per-format Python fallbacks); the native CLI needs a build with the JSON parser (`-DMESHIOPLUSPLUS_WITH_JSON=ON`, the default when the `src/cpp/third_party/json` submodule is checked out — release binaries carry it) and otherwise reports the flag by name. See [the settings pipeline](pipeline.md) for the schema and the full op table.
+The verb exists in **both** CLIs. The Python CLI runs the pure-Python engine (and so inherits the per-format Python fallbacks); the native CLI runs the C++ one. See [the settings pipeline](pipeline.md) for the schema and the full op table.
 
 ---
 

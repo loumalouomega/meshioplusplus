@@ -1979,6 +1979,31 @@ def tool_blend_steps(
     return _result(_store(out, output_path, output_format), out)
 
 
+def _resolve_step_paths(steps):
+    """Resolve, in place, every file a pipeline's steps name (the keys marked
+    ``path`` in ``tools/pipeline_steps.json``); a missing key is left alone and
+    a malformed one left to the engine's own error."""
+    from .._pipeline_table import PATH_KEYS
+
+    def resolved(path, mode):
+        if not isinstance(path, str) or not path:
+            return path
+        return _resolve(path, must_exist=mode == "read", for_write=mode == "write")
+
+    for step in steps if isinstance(steps, list) else []:
+        if not isinstance(step, dict):
+            continue
+        for (op, key), mode in PATH_KEYS.items():
+            if step.get("Op") != op or key not in step:
+                continue
+            value = step[key]
+            step[key] = (
+                [resolved(path, mode) for path in value]
+                if isinstance(value, list)
+                else resolved(value, mode)
+            )
+
+
 def tool_pipeline(settings_path, input_path=None, output_path=None):
     """Run a v1/v2 pipeline, sandboxing auxiliary Inputs and fan-out patterns."""
     with open(_resolve(settings_path, must_exist=True), "r", encoding="utf-8") as f:
@@ -2001,18 +2026,7 @@ def tool_pipeline(settings_path, input_path=None, output_path=None):
     resolved_in = _resolve(raw_in, must_exist=True)
     fanout = any(token in str(raw_out) for token in ("{key}", "{part}"))
     resolved_out = _resolve(raw_out, for_write=not fanout)
-    for step in doc.get("Operations", []):
-        if isinstance(step, dict) and step.get("Op") in (
-            "Merge",
-            "Interpolate",
-            "UndoGreen",
-        ):
-            paths = step.get("Inputs", [])
-            if not isinstance(paths, list) or any(
-                not isinstance(p, str) for p in paths
-            ):
-                raise ValueError("meshio++: pipeline: Inputs must be an array of paths")
-            step["Inputs"] = [_resolve(path, must_exist=True) for path in paths]
+    _resolve_step_paths(doc.get("Operations", []))
     from .._pipeline import _OUTPUT_PATH_GUARD
 
     token = _OUTPUT_PATH_GUARD.set(lambda path: _resolve(path, for_write=True))

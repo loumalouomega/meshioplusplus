@@ -2613,3 +2613,27 @@ KEY_DEFAULTS = {
         ("Backend", "text", ""),
     ),
 }
+
+# The keys that name files, a path or a list of them: a sandbox checks these.
+PATH_KEYS = {
+    ("FitCad", "Path"): "write",
+    ("FindIntersections", "Other"): "read",
+    ("Thickness", "Other"): "read",
+    ("ProfileSolid", "Step"): "write",
+    ("ProfileSolid", "Scan"): "read",
+    ("FaceSupport", "Scan"): "read",
+    ("RecognizeHoles", "Solid"): "read",
+    ("FitCadIterate", "Step"): "write",
+    ("Deviation", "Reference"): "read",
+    ("Snapshot", "Path"): "write",
+    ("DeformCage", "Cage"): "read",
+    ("DeformCage", "CageDeformed"): "read",
+    ("RegisterRigid", "Target"): "read",
+    ("MeshCadSurface", "Background"): "read",
+    ("MeshCadSurface", "MetricBackground"): "read",
+    ("ProjectToCad", "Model"): "read",
+    ("Merge", "Inputs"): "read",
+    ("Interpolate", "Inputs"): "read",
+    ("UndoGreen", "Inputs"): "read",
+    ("MeshBoolean", "Inputs"): "read",
+}

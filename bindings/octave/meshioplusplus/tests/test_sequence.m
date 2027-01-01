@@ -139,13 +139,7 @@ function t_pipeline()
     target = strrep(fullfile(dir, 'out_{step}.vtu'), '\', '/');
     json = sprintf('{"Version": 1, "Input": {"Pattern": "%s"}, "Output": {"Path": "%s"}}', ...
         pattern, target);
-    try
-        mio.sequence_pipeline_run_json(json);
-    catch err
-        skip_if_not(isempty(strfind(err.message, 'MESHIOPLUSPLUS_WITH_JSON')), ...
-                    'requires JSON pipeline support');
-        rethrow(err);
-    end
+    mio.sequence_pipeline_run_json(json);
     % {step} is zero-padded in a settings document's output.
     assert(exist(fullfile(dir, 'out_0000.vtu'), 'file') == 2);
     assert(exist(fullfile(dir, 'out_0001.vtu'), 'file') == 2);

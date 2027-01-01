@@ -361,11 +361,8 @@ mio_med_write_multi <- function(path, meshes, names, version = "4.1.0") {
 #'
 #' Runs a whole settings pipeline -- read `Input.Path`, apply `Operations` in
 #' order, write `Output.Path` -- described by a `settings.json` document
-#' (PascalCase ops and keys; see `doc/pipeline.md`). Needs a library built
-#' with the JSON parser (`-DMESHIOPLUSPLUS_WITH_JSON=ON`, the default when the
-#' `src/cpp/third_party/json` submodule is checked out); otherwise the raised
-#' error names the flag -- `mio_pipeline_has_json()` reports which build the
-#' loaded library is.
+#' (PascalCase ops and keys; see `doc/pipeline.md`). `mio_pipeline_has_json()` is `TRUE`
+#' in every library since v24.
 #'
 #' @param settings_path Path of the `settings.json` to run.
 #' @return `NULL`, invisibly.

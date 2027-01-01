@@ -27,6 +27,7 @@ import pytest
 
 import meshioplusplus
 from meshioplusplus import _core
+from meshioplusplus._pipeline_table import PATH_KEYS
 from meshioplusplus._regions import Region
 from meshioplusplus.mcp import TOOL_REGISTRY, _tools
 
@@ -1168,6 +1169,39 @@ def test_pipeline_v2_sandboxes_auxiliary_inputs(mesh_file, tmp_path, monkeypatch
     monkeypatch.setattr(_tools, "_ROOT", str(tmp_path))
     with pytest.raises(ValueError, match="outside the configured root"):
         _tools.tool_pipeline(str(settings))
+
+
+@pytest.mark.parametrize(
+    "op, key, mode", [(op, key, mode) for (op, key), mode in PATH_KEYS.items()]
+)
+def test_pipeline_tool_sandboxes_every_step_path(
+    op, key, mode, mesh_file, tmp_path, monkeypatch
+):
+    """Every key of every step that names a file is held to the root, whether
+    the step would read or write it."""
+    root = tmp_path / "root"
+    root.mkdir()
+    source = root / "in.vtu"
+    source.write_bytes(pathlib.Path(mesh_file).read_bytes())
+    outside = tmp_path / "outside.vtu"
+    if mode == "read":
+        outside.write_bytes(source.read_bytes())
+    value = [str(outside)] if key == "Inputs" else str(outside)
+    settings = root / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "Version": 2,
+                "Input": {"Path": str(source)},
+                "Output": {"Path": str(root / "out.vtu")},
+                "Operations": [{"Op": op, key: value}],
+            }
+        )
+    )
+    monkeypatch.setattr(_tools, "_ROOT", str(root))
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_pipeline(str(settings))
+    assert outside.exists() == (mode == "read")
 
 
 def test_pipeline_v2_sandboxes_expanded_output_symlinks(

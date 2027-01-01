@@ -111,18 +111,15 @@ jobs:
         # The two historical parallel-backend legs (MESHIO mesh + Python
         # extension) plus one leg per non-default mesh backend (standalone,
         # no pybind11 -- the CMake FATAL_ERROR forbids Python with them).
-        # The STL leg builds with the nlohmann/json submodule compiled OUT
-        # (-DMESHIOPLUSPLUS_WITH_JSON=OFF) so the pipeline throws-by-name gtest
-        # actually fires in CI (the KaHIP "named not-built error" precedent).
         include:
-          - { mesh: MESHIO, parallel: STL,    python: ON,  json: OFF }
+          - { mesh: MESHIO, parallel: STL,    python: ON }
           # The -Werror leg (roadmap 3.6.3): GCC with the warnings option on, so a new
           # warning in the core, the tests or the bindings fails the pull request.
-          - { mesh: MESHIO, parallel: OPENMP, python: ON,  json: ON, werror: ON }
+          - { mesh: MESHIO, parallel: OPENMP, python: ON, werror: ON }
           # The std::thread pool the Linux wheels build (roadmap 5.2).
-          - { mesh: MESHIO, parallel: THREADS, python: ON, json: ON }
-          - { mesh: NATIVE, parallel: OPENMP, python: OFF, json: ON }
-          - { mesh: KRATOS, parallel: OPENMP, python: OFF, json: ON }
+          - { mesh: MESHIO, parallel: THREADS, python: ON }
+          - { mesh: NATIVE, parallel: OPENMP, python: OFF }
+          - { mesh: KRATOS, parallel: OPENMP, python: OFF }
     # ccache (roadmap 3.17.2): CMake reads the launcher from the environment.
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -184,7 +181,6 @@ jobs:
           -DMESHIOPLUSPLUS_MESH_BACKEND=${{ matrix.mesh }}
           -DMESHIOPLUSPLUS_PARALLEL_BACKEND=${{ matrix.parallel }}
           -DMESHIOPLUSPLUS_BUILD_PYTHON=${{ matrix.python }}
-          -DMESHIOPLUSPLUS_WITH_JSON=${{ matrix.json }}
           -DMESHIOPLUSPLUS_WITH_BZIP2=ON
           -DMESHIOPLUSPLUS_WARNINGS=${{ matrix.werror || 'OFF' }}
           -DMESHIOPLUSPLUS_WARNINGS_AS_ERRORS=${{ matrix.werror || 'OFF' }}
@@ -2907,8 +2903,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
-      # Submodules: vendored Eigen (MED transpose) and nlohmann/json (the
-      # pipeline the Pipeline filter runs).
+      # Submodule: vendored Eigen (MED transpose).
       - name: Initialise submodules
         uses: ./.github/actions/init-submodules
       - name: Compute the Git LFS cache key

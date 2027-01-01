@@ -26,7 +26,6 @@ do
         -isystem "$occt" \
         -I "$root/src/cpp/include" \
         -I "$root/src/cpp/src" \
-        -I "$root/src/cpp/third_party/json/single_include" \
         -I "$root/src/cpp/third_party/pugixml" \
         "$root/$src" || status=1
 done

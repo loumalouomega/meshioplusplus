@@ -447,7 +447,7 @@ Unlike [`convert_cells`](@ref), there is no `point_map`: `subdivide` never prune
 
 ## v9.11.0 additions
 
-- The [settings pipeline](pipeline.md): `run_pipeline_file(settings_path)` and `run_pipeline_json(json_text)` run a whole `settings.json` (read → operation chain → write; PascalCase ops/keys) through the C++ engine, and `pipeline_has_json()` reports whether the loaded library carries the JSON parser — a build without it raises a `MeshioError` naming `-DMESHIOPLUSPLUS_WITH_JSON=ON` rather than missing a symbol. The flat ABI carries JSON text only; the structured run report is a recorded follow-up. All three are exported (none shadows `Base`).
+- The [settings pipeline](pipeline.md): `run_pipeline_file(settings_path)` and `run_pipeline_json(json_text)` run a whole `settings.json` (read → operation chain → write; PascalCase ops/keys) through the C++ engine, and `pipeline_has_json()` reports the JSON parser, which every library has since v24. The flat ABI carries JSON text only; the structured run report is a recorded follow-up. All three are exported (none shadows `Base`).
 
 ## v9.10.0 additions
 

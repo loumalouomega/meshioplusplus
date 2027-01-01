@@ -221,7 +221,7 @@ See [sequences](sequences.md) for the ordering rule, the time-value precedence, 
 The engine is `operations/pipeline.{hpp,cpp}` in the C++ core, split in two layers:
 
 - The **typed layer** (`PipelineStep`, `apply_pipeline_step`, `run_pipeline_steps`, `run_pipeline`) always compiles and is the **single owner of the step dispatch** — the browser viewer's [`convertSurfaceOps`](wasm.md) pipeline goes through the same code, so the viewer's op chips and a settings.json cannot drift apart (the viewer's op specs are the same words in camelCase; the two casings differ by exactly the first character).
-- The **JSON front-end** (`parse_pipeline_*`, `run_pipeline_json/_file`) parses the document with [nlohmann/json](https://github.com/nlohmann/json) v3.12.0, vendored as a git submodule at `src/cpp/third_party/json` exactly like Eigen. When the submodule is absent or `-DMESHIOPLUSPLUS_WITH_JSON=OFF`, the entry points still exist and throw naming the flag (`pipeline_has_json()` / `mio_pipeline_has_json()` / `_core.__has_json__` report which build you have). Wheels, the release CLI binaries and the from-source builds all carry it; the conan/vcpkg packages currently do not (the submodule is not in a source export — the Eigen rule), so there the C ABI entry points fail by name.
+- The **JSON front-end** (`parse_pipeline_*`, `run_pipeline_json/_file`) parses the document with the core's own parser (`src/cpp/src/detail/json_value.hpp`), so every build has it: the wheels, the single header, the conan and vcpkg packages and WebAssembly. `pipeline_has_json()` / `mio_pipeline_has_json()` / `_core.__has_json__`, from the time when it was an optional submodule, stay and are always true.
 
 **Python's `run_pipeline` is deliberately a pure-Python twin** dispatching over the public Python API rather than the C++ engine: it inherits every operation's C++/numpy parity contract *and* the per-format Python fallbacks (a gmsh `$Periodic` input still runs), and it works on an sdist install with no submodule. `_core.run_pipeline_file`/`_core.run_pipeline_json` expose the C++ engine too, and `tests/python/test_pipeline.py` pins the two engines' outputs — and the transcribed op/key table (`_core.pipeline_op_table()`) — against each other.
 
@@ -236,7 +236,7 @@ The engine is `operations/pipeline.{hpp,cpp}` in the C++ core, split in two laye
 | Fortran | `mio_pipeline_run_file(path [, stat, errmsg])`, `mio_pipeline_run_json(...)`, `mio_pipeline_has_json()` |
 | Julia | `run_pipeline_file(path)`, `run_pipeline_json(text)`, `pipeline_has_json()` |
 | R | `mio_pipeline_run_file(path)`, `mio_pipeline_run_json(text)`, `mio_pipeline_has_json()` |
-| WASM | `runPipeline(settings)` — object \| JSON text \| MEMFS `.json` path (no nlohmann in the wasm build; `JSON.parse` does the text forms) |
+| WASM | `runPipeline(settings)` — object \| JSON text \| MEMFS `.json` path (`JSON.parse` does the text forms) |
 | MCP | tool `pipeline(settings_path, input_path?, output_path?)` — the sandbox covers the paths *inside* the document too |
 
 ### In memory: `apply_operations`
@@ -297,7 +297,6 @@ Set `"Version": 2` to extend the v1 vocabulary. Per-step `Inputs` is a non-empty
 Python, native C++, both CLIs, C/Fortran/Julia/R status/report entry points and WASM `runPipeline` accept the same document. Native typed callers use `Pipeline.mVersion = 2` and place the pattern in `PipelineOutput.mPath`; installed layouts are unchanged. `pipeline_v2_op_table()` / `_core.pipeline_v2_op_table()` expose the extended vocabulary; the existing per-mesh `apply_pipeline_step` and `pipeline_op_table` remain v1. MCP checks all auxiliary inputs and each expanded output against its configured sandbox, including output symlinks.
 
 Spatial Version 2 is deliberately separate from transient sequence documents (`Mode`, `Input.Paths`/`Pattern`, `{step}` outputs, resampling): combining that vocabulary is rejected, never an implicit cross-product of branches. A multi-step `Input.Path` materializes one state, by default the first; use `Input.Options.TimeStep` to select another, including `-1` for the last. Use a v1 sequence pipeline and standalone v2 pipelines for the spatial stages.
-- conan/vcpkg packages shipping the parser via a registry `nlohmann_json/3.12.0` dependency instead of the submodule.
 
 ## `Generate`
 

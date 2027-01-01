@@ -795,9 +795,6 @@ int cmd_pipeline(const std::vector<std::string>& rArgs) {
         rArgs, cli_specs({{{"input", {}, true}, {"output", {}, true}}, report_flag_specs()}));
     if (p.positionals.size() != 1)
         throw std::runtime_error("pipeline requires exactly SETTINGS.json");
-    // Needs a build with the JSON parser (-DMESHIOPLUSPLUS_WITH_JSON=ON, the
-    // default when the submodule is checked out); otherwise this throws naming
-    // the flag -- the view/screenshot contract, the verb always exists.
     // One parse for both document shapes: a sequence document (a glob/list
     // Input, a {step} Output, Mode/Parallel/Workers) runs through the sequence
     // driver, and a plain single-file one takes the physically unchanged

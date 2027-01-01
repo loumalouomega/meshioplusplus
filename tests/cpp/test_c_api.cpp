@@ -5027,8 +5027,6 @@ TEST(CApi, XdmfTimeSeriesUnknownFormat) {
 // Settings pipeline (v9.11.0): JSON text only across the ABI.
 // ---------------------------------------------------------------------------
 
-#ifdef MESHIOPLUSPLUS_HAS_JSON
-
 TEST(CApi, PipelineRunsASettingsFile) {
     ASSERT_EQ(mio_pipeline_has_json(), 1);
     const std::string in_path = mt::temp_path("_capi_pipe.vtk");
@@ -5088,18 +5086,6 @@ TEST(CApi, SequencePipelineRunsASettingsFile) {
     EXPECT_NE(mio_sequence_pipeline_run_json(nullptr), MIO_OK);
     std::filesystem::remove_all(dir);
 }
-
-#else  // !MESHIOPLUSPLUS_HAS_JSON
-
-TEST(CApi, PipelineCompiledOutFailsNamingTheFlag) {
-    // Never a link error, never a silent no-op: the entry points exist and
-    // the error names the CMake option (fires on the WITH_JSON=OFF CI leg).
-    EXPECT_EQ(mio_pipeline_has_json(), 0);
-    EXPECT_NE(mio_pipeline_run_json("{}"), MIO_OK);
-    EXPECT_NE(std::string(mio_last_error()).find("MESHIOPLUSPLUS_WITH_JSON"), std::string::npos);
-}
-
-#endif  // MESHIOPLUSPLUS_HAS_JSON
 
 // ---------------------------------------------------------------------------
 // Sequences. The handle is a PLAN, not a cache: mio_sequence_read hands back an

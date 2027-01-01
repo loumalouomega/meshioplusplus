@@ -7020,10 +7020,6 @@ MIO_API void mio_block_writer_free(mio_block_writer* writer);
  * Settings pipeline (v9.11.0). A settings.json document describes read ->
  * operation chain -> write (PascalCase ops/keys; see doc/pipeline.md), and
  * these run it whole -- the flat ABI carries JSON text only, no step struct.
- *
- * Both need a build with the JSON parser (-DMESHIOPLUSPLUS_WITH_JSON=ON, the
- * default when the src/cpp/third_party/json submodule is checked out);
- * otherwise they return MIO_ERR_INTERNAL and mio_last_error() names the flag.
  * -------------------------------------------------------------------------- */
 
 /**
@@ -7038,7 +7034,7 @@ MIO_API mio_status mio_pipeline_run_file(const char* settings_path);
  */
 MIO_API mio_status mio_pipeline_run_json(const char* json_text);
 
-/** @return 1 when this build carries the JSON pipeline parser, else 0. */
+/** @return 1: every build since v24 carries the JSON pipeline parser (0 meant none). */
 MIO_API int32_t mio_pipeline_has_json(void);
 
 /** Owned report of a successful pipeline run. NULL on error; use last_error.

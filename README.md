@@ -1936,7 +1936,7 @@ If your project uses meshio++, you can [add a static or animated badge to your R
 
 Some code and test fixtures also come from [Simvia's `meshlane` fork](https://github.com/simvia-tech/meshlane) of meshio (MIT), credited per-change in [`CITATION.cff`](CITATION.cff) and [`CHANGELOG.md`](CHANGELOG.md).
 
-The C++ core has no mandatory dependency. Everything below is either optional, bundled, or confined to one binding or tool; the PyPI base wheel links zlib, gidpost, pugixml and nlohmann/json statically (OpenCASCADE is the `meshioplusplus-occt` add-on wheel) and the release CLI binaries link OpenCASCADE as well ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+The C++ core has no mandatory dependency. Everything below is either optional, bundled, or confined to one binding or tool; the PyPI base wheel links zlib, gidpost and pugixml statically (OpenCASCADE is the `meshioplusplus-occt` add-on wheel) and the release CLI binaries link OpenCASCADE as well ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
 
 <details>
 <summary><b>Dependency and credit tables</b> (click to expand)</summary>
@@ -1983,7 +1983,6 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | --- | --- | --- |
 | [pugixml](https://pugixml.org/) (vendored, 1.14) | XML parsing in the C++ core (vendored in `src/cpp/third_party/`); statically linked into the wheels and CLI binaries | MIT |
 | [gidpost](https://www.gidsimulation.com/) (vendored, 2.14) | the GiD postprocess writer; statically linked into the wheels, the CLI binaries and both WASM pairs | BSD-2-Clause-Views |
-| [nlohmann/json](https://github.com/nlohmann/json) (git submodule, v3.12.0) | the JSON pipeline parser; header-only, statically linked into the wheels and CLI binaries | MIT |
 | [Eigen](https://eigen.tuxfamily.org/) | the MED Fortran↔C transpose (git submodule, optional); compiled only where HDF5 is built, so only into the lean WASM build | MPL-2.0 |
 | [pybind11](https://github.com/pybind/pybind11) | the Python bindings | BSD-3-Clause |
 | [scikit-build-core](https://github.com/scikit-build/scikit-build-core) | the CMake-driven build backend | Apache-2.0 |

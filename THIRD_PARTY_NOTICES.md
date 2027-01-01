@@ -8,7 +8,6 @@ meshio++ itself is MIT ([LICENSE](LICENSE)). The binaries the project publishes 
 | [zlib](https://zlib.net/) | 1.3.1 | Zlib | yes | yes |
 | [gidpost](https://www.gidsimulation.com/) (vendored) | 2.14 | BSD-2-Clause-Views | yes | yes |
 | [pugixml](https://pugixml.org/) (vendored) | 1.14 | MIT | yes | yes |
-| [nlohmann/json](https://github.com/nlohmann/json) (submodule) | 3.12.0 | MIT | yes | yes |
 | [Polyscope](https://polyscope.run/) (submodule, with GLFW, glad, GLM, Dear ImGui, ImPlot, ImGuizmo, nlohmann/json, stb and MarchingCubeCpp) | `0c3dd68b` | MIT, and for its parts Zlib, MIT or public domain | CLI plugins only | no |
 | [Netgen](https://ngsolve.org/) (nglib) | 6.2.2401 | LGPL-2.1-only | add-on wheel and CLI plugins only (shared) | no |
 | [MMG](https://www.mmgtools.org/) | 5.8.0 | LGPL-3.0-or-later | add-on wheel and CLI plugins only (shared, without ELAS) | no |

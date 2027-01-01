@@ -9853,9 +9853,7 @@ contains
     end subroutine
 
     !> Run a whole settings.json pipeline (read -> operation chain -> write;
-    !> PascalCase vocabulary, see doc/pipeline.md). Needs a build with the
-    !> JSON parser (-DMESHIOPLUSPLUS_WITH_JSON=ON); otherwise the error names
-    !> the flag. mio_pipeline_has_json() reports which build this is.
+    !> PascalCase vocabulary, see doc/pipeline.md).
     subroutine mio_pipeline_run_file(settings_path, stat, errmsg)
         character(*), intent(in) :: settings_path
         integer, intent(out), optional :: stat

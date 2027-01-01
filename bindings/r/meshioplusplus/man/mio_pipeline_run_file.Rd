@@ -23,9 +23,6 @@ mio_pipeline_has_json()
 \description{
 Runs a whole settings pipeline -- read \code{Input.Path}, apply \code{Operations} in
 order, write \code{Output.Path} -- described by a \code{settings.json} document
-(PascalCase ops and keys; see \code{doc/pipeline.md}). Needs a library built
-with the JSON parser (\code{-DMESHIOPLUSPLUS_WITH_JSON=ON}, the default when the
-\code{src/cpp/third_party/json} submodule is checked out); otherwise the raised
-error names the flag -- \code{mio_pipeline_has_json()} reports which build the
-loaded library is.
+(PascalCase ops and keys; see \code{doc/pipeline.md}). \code{mio_pipeline_has_json()} is \code{TRUE}
+in every library since v24.
 }
