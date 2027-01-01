@@ -153,10 +153,13 @@ double frd_real(std::string_view Text, const char* pWhere) {
     return value;
 }
 
-/// Trailing format flag of a `2C`/`3C` header line (0 short, 1 long).
+/// Trailing format flag of a `2C`/`3C` header line (0 short, 1 long). `cgx` leaves the
+/// count out of the lines it writes: a lone number is the flag when it stands past the
+/// count's columns.
 int frd_flag(std::string_view Line, int Default) {
     std::string_view last;
     std::size_t tokens = 0;
+    std::size_t last_at = 0;
     std::size_t i = 0;
     while (i < Line.size()) {
         while (i < Line.size() && (Line[i] == ' ' || Line[i] == '\t' || Line[i] == '\r'))
@@ -166,10 +169,11 @@ int frd_flag(std::string_view Line, int Default) {
             ++i;
         if (i > start) {
             last = Line.substr(start, i - start);
+            last_at = start;
             ++tokens;
         }
     }
-    if (tokens >= 3) {
+    if (tokens >= 3 || (tokens == 2 && last_at >= 36)) {
         bool digits = !last.empty();
         for (char c : last)
             digits = digits && c >= '0' && c <= '9';
@@ -1190,7 +1194,12 @@ std::vector<FrdResultBlock> frd_result_blocks(const Mesh& rMesh, const FrdWriteP
     const std::size_t npts = rPlan.mNpts;
     std::vector<FrdResultBlock> blocks;
     char buf[160];
-    for (const std::string& name : rMesh.PointDataNames()) {
+    // `ccx` writes the error estimate after the stresses it comes from, and `cgx` (2.21)
+    // crashes on a second step where it does not.
+    std::vector<std::string> names = rMesh.PointDataNames();
+    std::stable_partition(names.begin(), names.end(),
+                          [](const std::string& rName) { return rName != "ERROR"; });
+    for (const std::string& name : names) {
         const NDArray& a = rMesh.PointData(name);
         const auto& shape = a.Shape();
         if (!frd_valid_name(name) || shape.empty() || shape[0] != npts || detail::cols(a) == 0) {

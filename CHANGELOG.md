@@ -256,6 +256,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Fixed:** on a big-endian machine, VTK XML files (`.vtu`, `.vtp` and the others) declared `LittleEndian` while their data was big-endian, binary `.frd` files could not be read, Gmsh files with 4-byte counts were misread and the section names of `.op2` files were reversed; OpenFOAM binary cases can be written there. Binary XDMF files written there say so.
 - **Added:** Gmsh files written on a machine of the other byte order are read by the C++ core.
 - **Fixed:** in a build without zlib, writing a VTK XML file with an option set, such as the binary encoding, failed because it asked for compression; it now writes uncompressed data, as the same file without options always was.
+- **Fixed:** the `.frd` files CalculiX's `cgx` writes are read (they leave the counts out of their header lines), and `cgx` no longer crashes on a file with an `ERROR` array and several steps, whose blocks are now in the order `ccx` writes.
 
 ## v23.1.1 (2026-12-27)
 

@@ -710,6 +710,27 @@ TEST(FrdWrite, RoundTripKeepsMeshDataAndStep) {
     }
 }
 
+TEST(FrdWrite, AsCgxReadsAndWritesIt) {
+    // `cgx` wants the error estimate after the stresses, and leaves the counts out of
+    // the `2C` and `3C` lines of the short format it writes.
+    Mesh mesh = sample_mesh();
+    meshioplusplus::NDArray error(meshioplusplus::DType::Float64, {mesh.NumPoints()});
+    std::fill_n(error.As<double>(), mesh.NumPoints(), 0.5);
+    mesh.AddPointData("ERROR", std::move(error));
+    TempFile file;
+    meshioplusplus::write_frd(file.mPath, mesh, false);
+    std::ifstream in(file.mPath, std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(in), {}};
+    in.close();
+    EXPECT_GT(text.find(" -4  ERROR"), text.find(" -4  STRESS"));
+    for (const char* header : {"\n    2C", "\n    3C"})
+        text.replace(text.find(header) + 7, 30, std::string(30, ' '));
+    std::ofstream(file.mPath, std::ios::binary) << text;
+    const Mesh back = meshioplusplus::read_frd(file.mPath);
+    EXPECT_EQ(row_of(back, 1, 0), row_of(mesh, 1, 0));
+    expect_close(back.Points(), mesh.Points(), "points");
+}
+
 TEST(FrdWrite, MatchesTheHandBuiltFileTheReaderTestsUse) {
     // The scratch builder is the oracle: the library writer must read back the same.
     Nodes nodes = numbered_nodes(20);

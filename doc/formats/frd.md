@@ -76,7 +76,7 @@ meshioplusplus.write_sequence("run_bin.frd", steps, binary=True)
 - **A buffer has to take bytes** (`io.BytesIO`); the Python writer writes it.
 - The default stays ASCII, and `ascii` / `binary` in-place verbs, `convert --ascii` and the MCP `convert` tool's `mode` (`ascii`, `binary`) reach both layouts. The in-place verbs read the first increment only, as they do for every format, so run them on a multi-step file through `write_sequence` instead.
 
-**How it is checked.** The reader of both engines reads what the writer writes (`tests/python/test_frd.py::TestBinaryWriter`, `tests/cpp/test_frd.cpp`): every fixture, including the three binary files `ccx` 2.23 wrote, round-trips to the single-precision rounding of its values, and the two engines write the same bytes. Reading a real `ccx` binary file and writing it back reproduces `ccx`'s own node and element records byte for byte, and a hand-assembled file in the test pins the layout independently of both. [ccx2paraview](https://github.com/calculix/ccx2paraview) opens the file as text and splits it into lines on the `-1`/`-2` markers, so it cannot read the binary layout (it parses the long ASCII layout only); there is no external validator for the binary files in the test suite or the CI workflow, and `cgx -b` is not available there.
+**How it is checked.** The reader of both engines reads what the writer writes (`tests/python/test_frd.py::TestBinaryWriter`, `tests/cpp/test_frd.cpp`): every fixture, including the three binary files `ccx` 2.23 wrote, round-trips to the single-precision rounding of its values, and the two engines write the same bytes. Reading a real `ccx` binary file and writing it back reproduces `ccx`'s own node and element records byte for byte, and a hand-assembled file in the test pins the layout independently of both. [ccx2paraview](https://github.com/calculix/ccx2paraview) opens the file as text and splits it into lines on the `-1`/`-2` markers, so it cannot read the binary layout (it parses the long ASCII layout only). CalculiX's own post-processor `cgx` can: see [below](#what-cgx-makes-of-the-files).
 
 ### Time series
 
@@ -88,7 +88,15 @@ with meshioplusplus.frd.SeriesWriter("run.frd") as w:        # or: meshioplusplu
 
 A result file holds one mesh and any number of increments, so a series writes the mesh with the first step and one `100C` increment (a `1PSTEP` and `100C` header and a `-4` block per array) per step; `read(time_step=k)` reads step `k` back, and `write_sequence` / `convert in_*.vtu out.frd` / the `Sequence` pipeline step reach it as a fan-in. A step's value is the `time` you pass; its number is its `frd:step` when positive and not used by an earlier step, else the next free one; its analysis type is its `frd:analysis`. Every step must have the first step's cells (otherwise a `WriteError` asks for one file per step with `{step}`); points that move are written as the first step's, with one warning. The C++ class is `FrdSeriesWriter` (its constructor takes a `FrdWriteOptions` for the [binary layout](#binary-output)), the Python one `meshioplusplus.frd.SeriesWriter(path, long_ids=True, binary=False)`; both write the same bytes. A fan-in reaches the binary layout with `Encoding` = binary (`write_sequence(..., binary=True)`, the C++ `SequenceOutput::mOptions.mEncoding`); ASCII stays the default.
 
-Validator for the ASCII layout: [ccx2paraview](https://github.com/calculix/ccx2paraview) 3.2.0 (optional, `pip install ccx2paraview vtk`) reads written files in `tests/python/test_frd.py` and returns the same points, cells, `DISP`, `STRESS` and `TOSTRAIN`. It parses the long (`I10`) ASCII layout only, and its principal-value step fails under numpy 2 on `ccx`'s own files, so that step is stubbed in the test; `cgx -b` is not in the test environment. The `frd-validator` job of `ci.yml` installs ccx2paraview 3.2.0 and VTK and runs `tests/python/test_frd.py` with `MESHIOPLUSPLUS_REQUIRE_FRD_VALIDATOR=1`, so the validator tests fail instead of skipping when a package is missing; locally they still skip. See the [roadmap](../roadmap.md#quality-of-implementation) (§2.2.15) for the validators still to wire.
+Validator for the ASCII layout: [ccx2paraview](https://github.com/calculix/ccx2paraview) 3.2.0 (optional, `pip install ccx2paraview vtk`) reads written files in `tests/python/test_frd.py` and returns the same points, cells, `DISP`, `STRESS` and `TOSTRAIN`. It parses the long (`I10`) ASCII layout only, and its principal-value step fails under numpy 2 on `ccx`'s own files, so that step is stubbed in the test; The `frd-validator` job of `ci.yml` installs ccx2paraview 3.2.0, VTK and `cgx` and runs `tests/python/test_frd.py` with `MESHIOPLUSPLUS_REQUIRE_FRD_VALIDATOR=1`, so the validator tests fail instead of skipping when a package is missing; locally they still skip.
+
+### What `cgx` makes of the files
+
+`cgx` 2.21 (Ubuntu's `calculix-cgx`) reads every fixture as meshio++ writes it, in the ASCII and the binary layout, all its steps included, and writes it again (`send all frd ds 1`); both readers then find the same nodes, elements and values in `cgx`'s file, to its six digits (`tests/python/test_frd.py::TestCgx`). Three things came out of it:
+
+- `cgx` writes the short format and leaves the counts out of its `2C` and `3C` lines. Both readers take such files.
+- It crashes on a file whose second step has an `ERROR` block that does not follow the `STRESS` block. The writers therefore put `ERROR` last, as `ccx` does.
+- It gives a node without a value zero, where meshio++ reads `NaN`.
 
 ## What is read
 
@@ -196,7 +204,7 @@ Each table is a dict with `step`, `increment`, `time`, `kind` (`"node"` or `"ele
 
 ## Quirks & limitations
 
-- **The cgx shell types 7-10** and the derived fields are checked against a hand-written file and NumPy/[ccx2paraview](https://github.com/calculix/ccx2paraview)'s own formula respectively — `cgx` itself is not in the test environment.
+- **The cgx shell types 7-10** and the derived fields are checked against a hand-written file and NumPy/[ccx2paraview](https://github.com/calculix/ccx2paraview)'s own formula respectively. `cgx` reads the shells as well.
 - **A second `2C` or `3C` block** (some post-processor exports repeat them) is ignored with a warning; the first wins.
 - **The whole file is parsed before a step is chosen**, and `read_metadata` reads it in full (`fell_back_to_full_read` is true): there is no header-only path.
 - **No node ids are kept.** Points are numbered in the order of the node block; results are matched by id.

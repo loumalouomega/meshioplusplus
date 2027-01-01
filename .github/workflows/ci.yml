@@ -3212,7 +3212,7 @@ jobs:
   # re-checked before it becomes the reference.
   # --------------------------------------------------------------------------
   frd-validator:
-    name: CalculiX FRD (ccx2paraview)
+    name: CalculiX FRD (ccx2paraview, cgx)
     needs: [lint]
     runs-on: ubuntu-24.04
     steps:
@@ -3224,8 +3224,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install meshio++ and the validator
+      - name: Install meshio++ and the validators
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends calculix-cgx
           python -m pip install --require-hashes -r requirements/frd.txt
           pip install --no-build-isolation --no-deps .
 

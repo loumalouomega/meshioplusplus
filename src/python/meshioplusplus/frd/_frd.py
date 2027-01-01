@@ -93,9 +93,11 @@ def _real(text, where):
 
 
 def _flag(line, default):
-    """Trailing format flag of a ``2C``/``3C`` header line (0 short, 1 long)."""
+    """Trailing format flag of a ``2C``/``3C`` header line (0 short, 1 long). ``cgx``
+    leaves the count out of the lines it writes: a lone number is the flag when it
+    stands past the count's columns."""
     tokens = line.split()
-    if len(tokens) >= 3:
+    if len(tokens) >= 3 or (len(tokens) == 2 and not line[6:36].strip()):
         try:
             return int(tokens[-1])
         except ValueError:
@@ -883,7 +885,9 @@ def _result_blocks(mesh, plan):
     only) and the node count of its ``100C`` header."""
     blocks, unwritable = [], []
     w = plan.width
-    for name in sorted(mesh.point_data):
+    # ``ccx`` writes the error estimate after the stresses it comes from, and ``cgx``
+    # (2.21) crashes on a second step where it does not.
+    for name in sorted(mesh.point_data, key=lambda name: (name == "ERROR", name)):
         values = flat_rows(mesh.point_data[name])
         if (
             not _valid_name(name)

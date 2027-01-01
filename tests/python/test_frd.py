@@ -11,6 +11,8 @@ import io
 import os
 import pathlib
 import re
+import shutil
+import subprocess
 
 import numpy as np
 import pytest
@@ -34,6 +36,20 @@ def _require_validator(module):
         if os.environ.get("MESHIOPLUSPLUS_REQUIRE_FRD_VALIDATOR") == "1":
             pytest.fail(f"the FRD validator needs {module}, which is not installed")
         pytest.skip(f"needs {module} (pip install ccx2paraview vtk)")
+
+
+def _through_cgx(directory, name):
+    """Let ``cgx`` read ``directory/name`` and write all its steps to ``all.frd``."""
+    if shutil.which("cgx") is None:
+        if os.environ.get("MESHIOPLUSPLUS_REQUIRE_FRD_VALIDATOR") == "1":
+            pytest.fail("the FRD validator needs cgx, which is not installed")
+        pytest.skip("needs cgx (Ubuntu: apt install calculix-cgx)")
+    (directory / "run.fbd").write_text(f"read {name}\nsend all frd ds 1\nquit\n")
+    run = subprocess.run(
+        ["cgx", "-bg", "run.fbd"], cwd=directory, capture_output=True, timeout=120
+    )
+    assert run.returncode == 0, run.stdout[-2000:]
+    return directory / "all.frd"
 
 
 FIXTURES = pathlib.Path(__file__).parent / "meshes" / "frd"
@@ -1413,6 +1429,56 @@ class TestSeriesWriter:
             writer.write(0.5, py_frd.read(path_of("c3d8")))
         assert buf.getvalue().endswith(b" 9999\n")
         assert not buf.closed
+
+
+class TestCgx:
+    """CalculiX's own post-processor reads what the writers write (roadmap 2.2.15):
+    ``cgx`` loads a file without a window and writes every step of it again."""
+
+    @pytest.mark.parametrize("binary", [False, True], ids=["ascii", "binary"])
+    @pytest.mark.parametrize("name", sorted(p.stem for p in FIXTURES.glob("*.frd")))
+    def test_every_step_comes_back(self, name, binary, tmp_path):
+        steps = list(_sequence.read_sequence(path_of(name)))
+        writer = _core.FrdSeriesWriter(str(tmp_path / "in.frd"), True, binary)
+        for time, mesh in steps:
+            writer.write(float(time), mesh)
+        writer.finalize()
+        out = _through_cgx(tmp_path, "in.frd")
+        assert len(py_frd.time_values(out)) == len(steps)
+        for k, (_, mesh) in enumerate(steps):
+            for read in (core_read, py_frd.read):
+                back = read(out, time_step=k)
+                np.testing.assert_allclose(back.points, mesh.points, 1e-5, 1e-9)
+                assert [c.type for c in back.cells] == [c.type for c in mesh.cells]
+                for a, b in zip(back.cells, mesh.cells):
+                    np.testing.assert_array_equal(a.data, b.data)
+                assert set(back.point_data) == set(mesh.point_data)
+                for key, want in mesh.point_data.items():
+                    # cgx gives a node without a value zero
+                    want = np.nan_to_num(np.asarray(want, dtype=float))
+                    np.testing.assert_allclose(back.point_data[key], want, 2e-5, 1e-30)
+
+
+def test_a_header_without_its_count_still_says_which_format(engine, tmp_path):
+    """``cgx`` writes the short format and leaves the counts out of ``2C``/``3C``."""
+    mesh = py_frd.read(path_of("c3d8"))
+    out = tmp_path / "short.frd"
+    py_frd.write(out, mesh, long_ids=False)
+    text, n = re.subn(r"(?m)^(    [23]C).{30}", r"\1" + " " * 30, out.read_text())
+    assert n == 2
+    out.write_text(text)
+    back = engine(out)
+    np.testing.assert_allclose(back.points, mesh.points, 1e-5)
+    np.testing.assert_array_equal(back.cells[0].data, mesh.cells[0].data)
+
+
+@pytest.mark.parametrize("write", [_core.frd_write, py_frd.write], ids=["core", "py"])
+def test_the_error_estimate_follows_the_stresses(write, tmp_path):
+    """The order ``ccx`` writes; ``cgx`` crashes on a second step in another."""
+    out = tmp_path / "order.frd"
+    write(str(out), py_frd.read(path_of("c3d8")))
+    names = re.findall(r"(?m)^ -4  (\w+)", out.read_text())
+    assert names == ["DISP", "STRESS", "TOSTRAIN", "ERROR"]
 
 
 @pytest.mark.parametrize(
