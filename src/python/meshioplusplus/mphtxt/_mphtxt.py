@@ -145,8 +145,16 @@ class _Text:
         self._skip_blank()
         return self.pos >= len(self.text)
 
-    def skip_value(self):
-        self._token()
+    def skip_values(self, n):
+        for _ in range(n):
+            self._token()
+
+    def nonnegative_ints(self, n):
+        return all(self.int() >= 0 for _ in range(n))
+
+    def skip_ints(self, n):
+        for _ in range(n):
+            self.int()
 
     def next_is_integer(self):
         keep = self.pos
@@ -185,11 +193,14 @@ class _Binary:
         self.pos += 4
         return v
 
-    def ints(self, n):
+    def _int_view(self, n):
         self._need(4 * n)
         out = np.frombuffer(self.data, dtype="<i4", count=n, offset=self.pos)
         self.pos += 4 * n
-        return out.astype(np.int64)
+        return out
+
+    def ints(self, n):
+        return self._int_view(n).astype(np.int64)
 
     def real(self):
         self._need(8)
@@ -213,9 +224,18 @@ class _Binary:
     def at_end(self):
         return self.pos >= len(self.data)
 
-    def skip_value(self):
-        self._need(8)
-        self.pos += 8
+    def skip_values(self, n):
+        if n > 0:
+            self._need(8 * n)
+            self.pos += 8 * n
+
+    def nonnegative_ints(self, n):
+        # Probe the on-disk int32s without allocating the int64 result twice.
+        return n == 0 or self._int_view(n).min() >= 0
+
+    def skip_ints(self, n):
+        self._need(4 * n)
+        self.pos += 4 * n
 
     def next_is_integer(self):
         return self.pos + 4 <= len(self.data)
@@ -243,32 +263,19 @@ def _tail_fits(src, ne, last):
     the parameter values are skipped: ``ne`` entity indices, then up/down
     pairs, then the next type name, the next object or the end."""
     keep = src.pos
-    ok = False
     try:
-        ngeom = src.int() if src.next_is_integer() else -1
-        if ngeom in (ne, 0):
-            ok = True
-            k = 0
-            while k < ngeom and ok:
-                ok = src.next_is_integer() and src.int() >= 0
-                k += 1
-            if ok and src.next_is_integer():
-                nud = src.int()
-                ok = nud >= 0
-                k = 0
-                while k < 2 * nud and ok:
-                    ok = src.next_is_integer()
-                    if ok:
-                        src.int()
-                    k += 1
-                if ok:
-                    ok = _object_or_end(src) if last else src.next_is_name()
-            else:
-                ok = False
+        ngeom = src.int()
+        if ngeom not in (ne, 0) or not src.nonnegative_ints(ngeom):
+            return False
+        nud = src.int()
+        if nud < 0:
+            return False
+        src.skip_ints(2 * nud)
+        return _object_or_end(src) if last else src.next_is_name()
     except ReadError:
-        ok = False
-    src.pos = keep
-    return ok
+        return False
+    finally:
+        src.pos = keep
 
 
 def _read_mesh(src, fmt):
@@ -308,8 +315,7 @@ def _read_mesh(src, fmt):
             for k in (1, 2, 3):
                 src.pos = start
                 try:
-                    for _ in range(npp * npar * k):
-                        src.skip_value()
+                    src.skip_values(npp * npar * k)
                     found = _tail_fits(src, ne, t + 1 == ntypes)
                 except ReadError:
                     found = False
@@ -333,7 +339,7 @@ def _read_mesh(src, fmt):
             geom = np.full(ne, 1 if dim == sdim else 0, dtype=np.int64)
         if version < 4:
             nud = src.int()
-            src.ints(2 * nud)
+            src.skip_ints(2 * nud)
         blocks.append((cell_type, conn, geom))
     return points, blocks
 

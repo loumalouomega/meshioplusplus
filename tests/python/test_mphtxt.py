@@ -158,6 +158,41 @@ def test_legacy_version_2(engine):
     np.testing.assert_allclose(x[26], [0.5, 0.5, 0.5])  # body centre last
 
 
+@pytest.mark.parametrize("dimensions", [1, 2, 3])
+def test_legacy_binary_parameters(dimensions):
+    import struct
+
+    # The writer emits version 4. Build two one-based edges in version 2,
+    # where the parameter dimension must be inferred from the record tail.
+    def ints(*values):
+        return struct.pack(f"<{len(values)}i", *values)
+
+    prefix = b"".join(
+        [
+            ints(0, 1, 1, 1, ord("m"), 1, 3, *map(ord, "obj")),
+            ints(0, 0, 1, 4, *map(ord, "Mesh")),
+            ints(2, 2, 3, 1),
+            struct.pack("<6d", 0, 0, 1, 0, 1, 1),
+            ints(1, 3, *map(ord, "edg")),
+            ints(2, 2, 1, 2, 2, 3),
+            ints(2, 2),
+            struct.pack("<4d", 0.0, 1.0, 0.25, 0.75) * dimensions,
+        ]
+    )
+
+    def read(tail):
+        return meshioplusplus.mphbin.read(io.BytesIO(prefix + tail))
+
+    tail = ints(2, 7, 4, 1, 0, -1)  # signed up/down entries are allowed
+    mesh = read(tail)
+    assert mesh.cells[0].data.tolist() == [[0, 1], [1, 2]]
+    assert mesh.cell_data["mphtxt:geom"][0].tolist() == [7, 4]
+    assert read(ints(0, 0)).cell_data["mphtxt:geom"][0].tolist() == [0, 0]
+    for bad in (tail[:-1], ints(2, 7), ints(2, 7, -1, 0), ints(0, -1)):
+        with pytest.raises(meshioplusplus.ReadError, match="cannot delimit"):
+            read(bad)
+
+
 def test_several_mesh_objects(engine):
     mesh = engine[0](str(MESHES / "two_objects.mphtxt"))
     assert len(mesh.points) == 7
