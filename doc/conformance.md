@@ -16,7 +16,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | Format | vtx | line | tri | quad | tet | hex | wdg | pyr | Points | Point data | Cell data | F | Regions |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | <span id="3mf">`3mf`</span> |  |  | ✓ |  |  |  |  |  | exact | — | — | — | cell |
-| <span id="abaqus">`abaqus`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | exact | — | — | — | cell, point, side |
+| <span id="abaqus">`abaqus`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point, side |
 | <span id="abaqus-fil">`abaqus_fil`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point, side |
 | <span id="adcirc">`adcirc`</span> |  |  | ✓ |  |  |  |  |  | exact | — | — | — | — |
 | <span id="amrex">`amrex`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |

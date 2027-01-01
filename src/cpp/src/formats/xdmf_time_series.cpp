@@ -36,6 +36,7 @@
 
 // Project includes
 #include "../detail/library_lock.hpp"
+#include "../detail/short_number.hpp"
 #include "meshioplusplus/formats/xdmf_time_series.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -56,25 +57,6 @@ const char* const xts_xinclude_ns = "http://www.w3.org/2003/XInclude";
 
 /** @brief The name of the single static grid every step's xpointer resolves to. */
 const char* const xts_mesh_name = "mesh";
-
-/**
- * @brief Render a time value so it reads back exactly.
- *
- * Shortest of `%.15g`/`%.16g`/`%.17g` that survives a `strtod` round-trip -- an
- * IEEE double always survives at 17, and most step times (`k*dt`) print
- * pleasantly at 15. Deliberately not `std::to_chars`, whose floating-point
- * overload is the documented Emscripten/libc++ hazard this codebase avoids.
- */
-std::string xts_format_time(double Value) {
-    char buf[40];
-    for (int prec = 15; prec <= 17; ++prec) {
-        detail::snprintf_c(buf, sizeof(buf), "%.*g", prec, Value);
-        const char* end = nullptr;
-        if (detail::parse_double(buf, end) == Value)
-            return buf;
-    }
-    return buf;
-}
 
 /** @brief Append a `<DataItem>` under @p parent carrying @p rArr via @p rStore. */
 void xts_add_data_item(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore,
@@ -150,7 +132,7 @@ struct XdmfTimeSeriesWriter::Impl {
                                 "\"]/*[self::Topology or self::Geometry or self::Set])";
         inc.append_attribute("xpointer") = ptr.c_str();
         pugi::xml_node time = grid.append_child("Time");
-        time.append_attribute("Value") = xts_format_time(Time).c_str();
+        time.append_attribute("Value") = detail::short_number(Time).c_str();
         return grid;
     }
 };

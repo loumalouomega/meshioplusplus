@@ -317,8 +317,9 @@ def test_determinism_no_writer_embeds_a_timestamp(tmp_path):
     for name, write, ext in checks:
         p1 = tmp_path / f"{name}_1{ext}"
         p2 = tmp_path / f"{name}_2{ext}"
-        write(str(p1))
-        write(str(p2))
+        for path in (p1, p2):
+            _provenance.begin_write()  # as meshioplusplus.write does
+            write(str(path))
         assert p1.read_bytes() == p2.read_bytes(), f"{name} is not deterministic"
 
 

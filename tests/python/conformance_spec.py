@@ -417,6 +417,7 @@ SPEC: dict[str, dict] = {
             "tetra": "exact",
             "hexahedron": "exact",
             "wedge": "exact",
+            "pyramid": "exact",
         },
         "points": "exact",
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},

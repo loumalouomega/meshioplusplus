@@ -2,7 +2,7 @@ import functools
 
 import numpy as np
 
-from .._common import info, join_strings, replace_space
+from .._common import info, join_strings, replace_space, shallow_copy
 from .._exceptions import ReadError
 from .._files import open_file
 from .._vtk_common import meshio_to_vtk_order, vtk_cells_from_data
@@ -100,6 +100,7 @@ def _check_mesh(info):
 
 def write(filename, mesh, binary=True):
     _legacy.refuse_polyhedra(mesh)
+    mesh = shallow_copy(mesh)
     points = _legacy.pad_2d_to_3d(mesh, binary)
 
     if mesh.point_sets:

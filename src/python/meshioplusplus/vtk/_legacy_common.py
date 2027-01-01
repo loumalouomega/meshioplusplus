@@ -570,7 +570,7 @@ def pad_2d_to_3d(mesh, binary):
     """The points to write, with 2-D points and vectors given a zero third component.
 
     2-D ``point_data`` and ``cell_data`` vectors are padded in place on ``mesh``,
-    each with a warning, and an ASCII write warns that it is for debugging.
+    which is the writer's own shallow copy, each with a warning, and an ASCII write warns that it is for debugging.
     """
     if mesh.points.shape[1] == 2:
         warn(

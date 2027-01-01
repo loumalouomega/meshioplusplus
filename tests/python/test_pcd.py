@@ -679,3 +679,43 @@ class TestCliVerbs:
         assert b"SIZE 4 4 4" in out.read_bytes()
         meshioplusplus.pcd.write(out, helpers.point_cloud_mesh, point_dtype="keep")
         assert b"SIZE 8 8 8" in out.read_bytes()
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+@pytest.mark.parametrize("data", ["ascii", "binary", "binary_compressed"])
+def test_pypcd4_reads_and_writes_the_same_cloud(tmp_path, engine, data):
+    """An independent reader of the format has the same fields, and its own file reads."""
+    pypcd4 = pytest.importorskip("pypcd4")
+    rng = np.random.default_rng(0)
+    n = 50
+    points = rng.normal(size=(n, 3)).astype(np.float32)
+    mesh = meshioplusplus.Mesh(
+        points,
+        [("vertex", np.arange(n)[:, None])],
+        point_data={
+            "normals": points[:, [1, 2, 0]],
+            "rgb": rng.integers(0, 256, (n, 3)).astype(np.uint8),
+            "label": rng.integers(0, 9, n).astype(np.int32),
+        },
+    )
+    path = str(tmp_path / "a.pcd")
+    write = (
+        meshioplusplus.pcd.write if engine == "core" else meshioplusplus.pcd._pcd.write
+    )
+    write(path, mesh, data=data)
+    cloud = pypcd4.PointCloud.from_path(path)
+    other = str(tmp_path / "b.pcd")
+    cloud.save(other)
+    values = cloud.pc_data
+    for names, want in (
+        ("x y z", points),
+        ("normal_x normal_y normal_z", mesh.point_data["normals"]),
+    ):
+        got = np.column_stack([values[name] for name in names.split()])
+        np.testing.assert_allclose(got, want, atol=1e-6)
+    np.testing.assert_array_equal(values["label"], mesh.point_data["label"])
+    colors = pypcd4.PointCloud.decode_rgb(values["rgb"])
+    np.testing.assert_array_equal(colors, mesh.point_data["rgb"])
+    back = meshioplusplus.read(other)
+    np.testing.assert_allclose(back.points, points, atol=1e-6)
+    np.testing.assert_array_equal(back.point_data["rgb"], mesh.point_data["rgb"])

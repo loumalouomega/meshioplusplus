@@ -114,7 +114,10 @@ absolute ones.
 Without the kernel, `python tools/check_cpp_notebooks.py --prefix <prefix>` compiles
 the cells of each notebook as one program against an installed C++ API
 ([`doc/cpp_api.md`](../../doc/cpp_api.md)) and runs it, which the `notebooks-cpp` CI
-job does. It finds a cell the API has moved away from; it writes no outputs.
+job does. It finds a cell the API has moved away from; it writes no outputs. With the
+kernel, `python tools/check_cpp_notebooks.py --kernel xcpp20 [names]` runs them on it
+without touching the files (the weekly `notebooks-xeus` CI job); each takes some four
+minutes, nearly all of it loading the single header, and 5 GB of memory.
 
 ## xeus-cpp / amalgamation quirks worth knowing before editing these notebooks
 
@@ -144,13 +147,14 @@ job does. It finds a cell the API has moved away from; it writes no outputs.
   expression cannot have a capture-default", a restriction real translation-unit
   compilation doesn't have. Wrap such logic in a captureless lambda, an
   ordinary loop, or a `{ }` block that is itself inside a function.
-- **No `std::call_once` in code the single header compiles.** libstdc++'s
+- **No `std::call_once` in code the single header compiles**, nor
+  `std::promise` or `std::async`, which are built on it. libstdc++'s
   `call_once` reaches its thread-locals `__once_call`/`__once_callable` in the
   shared library, which clang-repl's emulated TLS cannot resolve: the header
   then fails to load at all with `JIT session error: Symbols not found:
   [__emutls_v._ZSt11__once_call, ...]`. A `static std::atomic<bool>` flag
-  with `exchange(true)` does the same once-only job (as `fit_cad`'s fallback
-  notice does); `thread_local` variables defined in the header itself are fine.
+  with `exchange(true)`, a function-local static or a mutex does the same
+  once-only job; `tests/python/test_no_call_once.py` keeps it out. `thread_local` variables defined in the header itself are fine.
 - **Confirm a fast way to catch both of the above before spending a slow
   nbconvert cycle on them**: concatenate every code cell's source into one
   `int main() { ... }` (top-level `#include`/`#define`/`using` lines stay

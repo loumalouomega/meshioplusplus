@@ -8223,9 +8223,9 @@ inline Mesh from_blueprint(const conduit::Node& rNode, const std::string& rTopol
  * @brief Abaqus element type names and the meshio++ cells they map to, shared
  *        by the `.inp` reader/writer and the `.fil` results reader.
  *
- * `abaqus_type_table` is the `.inp` table, in source order (the writer's
- * meshio++ -> Abaqus inverse keeps the last entry per cell type). The Python
- * twin is `abaqus_to_meshio_type` in `abaqus/_abaqus.py`.
+ * `abaqus_type_table` lists the common types. The Python twins are
+ * `abaqus_to_meshio_type`, `abaqus_cell_type` and `meshio_to_abaqus_type` in
+ * `abaqus/_types.py`.
  *
  * `abaqus_cell_type` also recognises element families the table does not list
  * (`CPE8R`, `DC3D20`, `SC8R`, `M3D4`, ...): a results file names the exact
@@ -8262,6 +8262,24 @@ MESHIOPLUSPLUS_API const std::vector<std::pair<std::string, std::string>>& abaqu
  *         equivalent.
  */
 MESHIOPLUSPLUS_API std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount);
+
+/**
+ * @brief The meshio++ cell type of an Abaqus element, its node count taken from the name.
+ *
+ * `abaqus_type_table` first, then the family of @ref abaqus_cell_type and the digits after it
+ * (`CPE8R` has eight nodes, `B32` is a beam of second order).
+ * @param Name The element type, upper case, blanks trimmed.
+ * @return the cell type, or an empty string for an element without a meshio++ equivalent or with
+ *         a variable number of nodes (`C3D15V`).
+ */
+MESHIOPLUSPLUS_API std::string abaqus_named_cell_type(std::string_view Name);
+
+/**
+ * @brief The element type an `.inp` writer gives a meshio++ cell type: a general-purpose one
+ *        with displacements only and, for a mesh of 2D points (@p Planar), plane stress.
+ * @return the element type, or an empty string for a cell type without one.
+ */
+MESHIOPLUSPLUS_API std::string abaqus_written_type(std::string_view CellType, bool Planar);
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/include/meshioplusplus/detail/abaqus_types.hpp =====
@@ -54782,7 +54800,7 @@ public:
         } else {
             if (Key <= mEntries.back().first)
                 mSorted = false;
-            if (Key != mBaseId + static_cast<std::int64_t>(mEntries.size()) ||
+            if (Offset(Key) != mEntries.size() ||
                 static_cast<std::int64_t>(Val) != static_cast<std::int64_t>(mEntries.size()))
                 mContiguous = false;
         }
@@ -54810,8 +54828,8 @@ public:
 
     const V* Find(std::int64_t Key) const {
         if (mContiguous) {
-            const std::int64_t idx = Key - mBaseId;
-            if (idx >= 0 && static_cast<std::size_t>(idx) < mEntries.size())
+            const std::uint64_t idx = Offset(Key);
+            if (idx < mEntries.size())
                 return &mEntries[static_cast<std::size_t>(idx)].second;
             return nullptr;
         }
@@ -54827,6 +54845,12 @@ public:
     bool Contains(std::int64_t Key) const { return Find(Key) != nullptr; }
 
 private:
+    /// The position @p Key has if the ids are consecutive; unsigned, as a file's ids may lie
+    /// further apart than an int64 tells.
+    std::uint64_t Offset(std::int64_t Key) const {
+        return static_cast<std::uint64_t>(Key) - static_cast<std::uint64_t>(mBaseId);
+    }
+
     mutable std::vector<Entry> mEntries;  // NOSONAR(cpp:S8379): no thread shares an unsorted map
     mutable bool mSorted = true;          // NOSONAR(cpp:S8379): no thread shares an unsorted map
     bool mContiguous = true;
@@ -82102,6 +82126,50 @@ inline std::uint32_t sfc_quantize(double T, int Bits) {
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/sfc_quantize.hpp =====
+// ===== begin src/cpp/src/detail/short_number.hpp =====
+/**
+ * @file short_number.hpp
+ * @brief The shortest decimal text of a double that reads back as it, optionally in a field of a
+ *        given width.
+ *
+ * Not `std::to_chars`, whose floating-point overload libc++ lacks on some targets. The Python
+ * twin is `_common.short_number`.
+ */
+
+// System includes
+#include <cstddef>
+#include <string>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/**
+ * @brief The shortest of `%.15g`, `%.16g` and `%.17g` that reads back as @p Value.
+ * @param Value The number.
+ * @param MaxWidth The most characters the text may have; 0 for no limit. A longer text loses
+ *        digits until it fits. At least 8, which holds any double's magnitude.
+ */
+inline std::string short_number(double Value, std::size_t MaxWidth = 0) {
+    char buf[40];
+    int precision = 15;
+    for (; precision < 17; ++precision) {
+        snprintf_c(buf, sizeof(buf), "%.*g", precision, Value);
+        if (stod_c(buf) == Value)
+            break;
+    }
+    if (precision == 17)
+        snprintf_c(buf, sizeof(buf), "%.17g", Value);
+    std::string out = buf;
+    while (MaxWidth > 0 && out.size() > MaxWidth && precision > 1) {
+        snprintf_c(buf, sizeof(buf), "%.*g", --precision, Value);
+        out = buf;
+    }
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/short_number.hpp =====
 // ===== begin src/cpp/src/detail/side_of_tagging.hpp =====
 /**
  * @file detail/side_of_tagging.hpp
@@ -90308,7 +90376,9 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
         return 0;
     if (rFace == "SNEG")
         return 1;
-    if (rFace.size() < 2 || rFace[0] != 'S')
+    // Shells name their edges E1, E2, ...; plane elements theirs S1, S2, ...
+    const bool edge = !rFace.empty() && rFace[0] == 'E';
+    if (rFace.size() < 2 || (rFace[0] != 'S' && !edge))
         return -1;
     int n = 0;
     for (std::size_t k = 1; k < rFace.size(); ++k) {
@@ -90331,6 +90401,9 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
     // wedge: Abaqus S1=1-2-3, S2=4-5-6, S3=1-2-5-4, S4=2-3-6-5, S5=3-1-4-6
     //        meshio++ 0={0,2,1} 1={3,4,5} 2={0,1,4,3} 3={1,2,5,4} 4={2,0,3,5}
     static const int wedge[5] = {0, 1, 2, 3, 4};
+    // pyramid: Abaqus S1=1-2-3-4, S2=1-5-2, S3=2-5-3, S4=3-5-4, S5=4-5-1
+    //          meshio++ 0={0,3,2,1} 1={0,1,4} 2={1,2,4} 3={2,3,4} 4={3,0,4}
+    static const int pyramid[5] = {0, 1, 2, 3, 4};
     // 2-D elements: Abaqus numbers the edges 1-2, 2-3, ... in the same order
     // detail/cell_edges.hpp does.
     static const int identity[9] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
@@ -90346,6 +90419,9 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
     } else if (rCellType == "wedge" || rCellType == "wedge15") {
         table = wedge;
         count = 5;
+    } else if (rCellType == "pyramid" || rCellType == "pyramid13") {
+        table = pyramid;
+        count = 5;
     } else if (rCellType == "triangle" || rCellType == "triangle6") {
         table = identity;
         count = 3;
@@ -90353,13 +90429,18 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
         table = identity;
         count = 4;
     }
-    if (table == nullptr || s >= count)
+    if (table == nullptr || s >= count || (edge && table != identity))
         return -1;
     return table[s];
 }
 
-/// The inverse of `abaqus_face_index`, for the writer.
-inline std::string abaqus_face_name(const std::string& rCellType, std::int64_t Facet) {
+/// The inverse of `abaqus_face_index`, for the writers; @p Shell names the edges of a shell.
+inline std::string abaqus_face_name(const std::string& rCellType, std::int64_t Facet,
+                                    bool Shell = false) {
+    if (Shell) {
+        const std::string edge = "E" + std::to_string(Facet + 1);
+        return abaqus_face_index(rCellType, edge) == static_cast<int>(Facet) ? edge : std::string();
+    }
     for (int n = 1; n <= 6; ++n) {
         const std::string face = "S" + std::to_string(n);
         if (abaqus_face_index(rCellType, face) == static_cast<int>(Facet))
@@ -109600,6 +109681,7 @@ std::vector<std::pair<std::string, NDArray>> import_columns_from_arrow(ArrowSche
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/arrow_c_data.cpp =====
 // ===== begin src/cpp/src/detail/abaqus_types.cpp =====
+#include <array>
 #include <cctype>
 #include <cstddef>
 #include <string>
@@ -109612,8 +109694,6 @@ std::vector<std::pair<std::string, NDArray>> import_columns_from_arrow(ArrowSche
 
 namespace meshioplusplus::detail {
 
-// (abaqus type, meshio type) in source order; the meshio->abaqus inverse keeps
-// the last entry per meshio type (matching the Python dict comprehension).
 const std::vector<std::pair<std::string, std::string>>& abaqus_type_table() {
     static const std::vector<std::pair<std::string, std::string>> t = {
 
@@ -109633,8 +109713,10 @@ const std::vector<std::pair<std::string, std::string>>& abaqus_type_table() {
         {"B31H", "line"},
         {"B32", "line3"},
         {"B32H", "line3"},
-        {"B33", "line3"},
-        {"B33H", "line3"},
+        {"B33", "line"},
+        {"B33H", "line"},
+        {"FRAME2D", "line"},
+        {"FRAME3D", "line"},
         {"CPS4", "quad"},
         {"CPS4R", "quad"},
         {"S4", "quad"},
@@ -109662,7 +109744,6 @@ const std::vector<std::pair<std::string, std::string>>& abaqus_type_table() {
         {"C3D20H", "hexahedron20"},
         {"C3D20R", "hexahedron20"},
         {"C3D20RH", "hexahedron20"},
-        // C3D4H before C3D4: the writer's inverse keeps the last name per type.
         {"C3D4H", "tetra"},
         {"C3D4", "tetra"},
         {"C3D10", "tetra10"},
@@ -109680,15 +109761,31 @@ const std::vector<std::pair<std::string, std::string>>& abaqus_type_table() {
 
 namespace {
 
-bool abq_starts_with(std::string_view Name, std::string_view Prefix) {
-    return std::string_view(Name).starts_with(Prefix);
-}
+/// Elements whose name starts with @ref mPrefix, and then a digit.
+struct AbqFamily {
+    std::string_view mPrefix;
+    int mShape;           ///< 3 a solid, 2 a surface, 1 a line
+    bool mOrder = false;  ///< the digit after the prefix is the order of a line element
+};
 
-// "S" followed by a digit: S3, S4R, S8R5, S9R5 (not SAX1, SC8R, SPRINGA).
-bool abq_is_shell(std::string_view Name) {
-    return (Name.size() > 1 && Name[0] == 'S' &&
-            std::isdigit(static_cast<unsigned char>(Name[1]))) ||
-           abq_starts_with(Name, "STRI");
+const AbqFamily* abq_family(std::string_view Name) {
+    static const std::array<AbqFamily, 40> families = {{
+        {"C3D", 3},         {"DC3D", 3},         {"AC3D", 3},      {"COH3D", 3},
+        {"SC", 3},          {"CSS", 3},          {"EC3D", 3},      {"CCL", 3},
+        {"CPE", 2},         {"CPS", 2},          {"CAX", 2},       {"CGAX", 2},
+        {"CPEG", 2},        {"DC2D", 2},         {"DCAX", 2},      {"AC2D", 2},
+        {"ACAX", 2},        {"COH2D", 2},        {"COHAX", 2},     {"M3D", 2},
+        {"R3D", 2},         {"SFM3D", 2},        {"S", 2},         {"DS", 2},
+        {"STRI", 2},        {"T2D", 1},          {"T3D", 1},       {"R2D", 1},
+        {"RAX", 1},         {"RB2D", 1},         {"RB3D", 1},      {"CAXA", 2},
+        {"DC1D", 1},        {"B2", 1, true},     {"B3", 1, true},  {"PIPE2", 1, true},
+        {"PIPE3", 1, true}, {"ELBOW3", 1, true}, {"SAX", 1, true}, {"DSAX", 1, true},
+    }};
+    for (const AbqFamily& f : families)
+        if (!f.mPrefix.empty() && Name.size() > f.mPrefix.size() && Name.starts_with(f.mPrefix) &&
+            std::isdigit(static_cast<unsigned char>(Name[f.mPrefix.size()])))
+            return &f;
+    return nullptr;
 }
 
 }  // namespace
@@ -109705,18 +109802,10 @@ std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount) {
         cell_type_num_nodes(cell_type_from_name(it->second)) == static_cast<int>(NodeCount))
         return it->second;
 
-    static const char* const solid[] = {"C3D", "DC3D", "AC3D", "COH3D", "SC", "CCL"};
-    static const char* const planar[] = {"CPE",   "CPS",   "CAX", "CGAX", "DC2D",  "DCAX",
-                                         "COH2D", "COHAX", "M3D", "R3D",  "SFM3D", "CPEG"};
-    static const char* const line[] = {"T2D",  "T3D",  "B2",   "B3",  "PIPE", "R2D",
-                                       "RB2D", "RB3D", "DC1D", "SAX", "FRAME"};
-    auto any_prefix = [&](const auto& rList) {
-        for (const char* p : rList)
-            if (abq_starts_with(Name, p))
-                return true;
-        return false;
-    };
-    if (any_prefix(solid)) {
+    const AbqFamily* p_family = abq_family(Name);
+    if (p_family == nullptr)
+        return {};
+    if (p_family->mShape == 3) {
         switch (NodeCount) {
             case 4:
                 return "tetra";
@@ -109738,7 +109827,7 @@ std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount) {
                 return {};
         }
     }
-    if (any_prefix(planar) || abq_is_shell(Name)) {
+    if (p_family->mShape == 2) {
         switch (NodeCount) {
             case 3:
                 return "triangle";
@@ -109754,12 +109843,45 @@ std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount) {
                 return {};
         }
     }
-    if (any_prefix(line)) {
-        if (NodeCount == 2)
-            return "line";
-        if (NodeCount == 3)
-            return "line3";
-    }
+    return NodeCount == 2 ? "line" : NodeCount == 3 ? "line3" : "";
+}
+
+std::string abaqus_named_cell_type(std::string_view Name) {
+    for (const auto& [abq, type] : abaqus_type_table())
+        if (abq == Name)
+            return type;
+    const AbqFamily* p_family = abq_family(Name);
+    if (p_family == nullptr || Name.ends_with('V'))  // a variable number of nodes
+        return {};
+    std::size_t count = 0, k = p_family->mPrefix.size();
+    for (; k < Name.size() && std::isdigit(static_cast<unsigned char>(Name[k])) && count < 100; ++k)
+        count = count * 10 + static_cast<std::size_t>(Name[k] - '0');
+    if (p_family->mOrder)  // B31, PIPE22, SAX1: the digit is the order, not the node count
+        count = count == 1 || count == 3 ? 2 : count == 2 ? 3 : 0;
+    return abaqus_cell_type(Name, count);
+}
+
+std::string abaqus_written_type(std::string_view CellType, bool Planar) {
+    static const std::array<std::array<std::string_view, 3>, 14> names = {{
+        // cell type, in space, in a plane: types CalculiX knows too, but for the ones marked
+        {"line", "B31", "B21"},
+        {"line3", "B32", "B22"},
+        {"triangle", "S3", "CPS3"},
+        {"triangle6", "STRI65", "CPS6"},  // CalculiX: S6
+        {"quad", "S4", "CPS4"},
+        {"quad8", "S8R", "CPS8"},
+        {"quad9", "S9R5", "S9R5"},  // not in CalculiX
+        {"tetra", "C3D4", "C3D4"},
+        {"tetra10", "C3D10", "C3D10"},
+        {"pyramid", "C3D5", "C3D5"},  // not in CalculiX
+        {"wedge", "C3D6", "C3D6"},
+        {"wedge15", "C3D15", "C3D15"},
+        {"hexahedron", "C3D8", "C3D8"},
+        {"hexahedron20", "C3D20", "C3D20"},
+    }};
+    for (const auto& row : names)
+        if (row[0] == CellType)
+            return std::string(row[Planar ? 2 : 1]);
     return {};
 }
 
@@ -110376,20 +110498,20 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
         if (block_idx == blocks.size())
             blocks.push_back(Block{shape.mType, {}, {}, {}, {}, {}, {}});
         Block& b = blocks[block_idx];
-        row.clear();
-        for (int slot : shape.mSlots) {
+        row.resize(shape.mSlots.size());
+        for (std::size_t r = 0; r < row.size(); ++r) {
             // A row cut short omits trailing midside nodes: they read as node 0.
-            const auto k = static_cast<std::size_t>(slot);
+            const auto k = static_cast<std::size_t>(shape.mSlots[r]);
             const std::int64_t id = k < e_nodes.size() ? e_nodes[k] : 0;
-            if (id == 0 && row.size() >= corners) {
-                row.push_back(-1);  // resolved below, once the corners are known
+            if (id == 0 && r >= corners) {
+                row[r] = -1;  // resolved below, once the corners are known
                 continue;
             }
             const std::int64_t* found = am_find_node(node_index, id);
             if (found == nullptr)
                 throw ReadError(label + ": element " + std::to_string(e.mId) +
                                 " names undefined node " + std::to_string(id));
-            row.push_back(*found);
+            row[r] = *found;
         }
         for (std::size_t k = corners; k < row.size(); ++k) {
             if (row[k] >= 0)
@@ -142870,13 +142992,7 @@ void append_json_number(std::string& rOut, double Value) {
         rOut += std::to_string(static_cast<std::int64_t>(Value));
         return;
     }
-    char buf[40];
-    for (const char* fmt : {"%.15g", "%.16g", "%.17g"}) {
-        snprintf_c(buf, sizeof(buf), fmt, Value);
-        if (parse_double(std::string(buf)) == Value)
-            break;
-    }
-    rOut += buf;
+    rOut += short_number(Value);
 }
 
 }  // namespace meshioplusplus::detail
@@ -192639,25 +192755,10 @@ namespace meshioplusplus {
 
 namespace {
 
-const std::unordered_map<std::string, std::string>& abaqus_to_meshio() {
-    static const std::unordered_map<std::string, std::string> m = [] {
-        std::unordered_map<std::string, std::string> r;
-        for (const auto& kv : detail::abaqus_type_table())
-            r[kv.first] = kv.second;
-        return r;
-    }();
-    return m;
-}
-
-const std::unordered_map<std::string, std::string>& meshio_to_abaqus() {
-    static const std::unordered_map<std::string, std::string> m = [] {
-        std::unordered_map<std::string, std::string> r;
-        for (const auto& kv : detail::abaqus_type_table())
-            r[kv.second] = kv.first;  // last wins
-        return r;
-    }();
-    return m;
-}
+// The most characters Abaqus and CalculiX read of a number on a data line, and the most entries
+// they read on one of `*ELEMENT`.
+constexpr std::size_t kAbqNumberWidth = 20;
+constexpr std::size_t kAbqEntriesPerLine = 16;
 
 std::string abaqus_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
@@ -192689,6 +192790,37 @@ std::vector<std::string_view> split(std::string_view rS, char sep) {
 
 // --- parameter parsing --------------------------------------------------------
 
+// A name in double quotes, which may then hold blanks, commas and `=`.
+std::string_view abq_unquote(std::string_view Name) {
+    return Name.size() >= 2 && Name.front() == '"' && Name.back() == '"'
+               ? Name.substr(1, Name.size() - 2)
+               : Name;
+}
+
+// The trimmed words between the commas that stand outside quotes.
+void abq_split_quoted(std::string_view Line, std::vector<std::string_view>& rOut) {
+    rOut.clear();
+    bool quoted = false;
+    std::size_t first = 0;
+    for (std::size_t k = 0; k <= Line.size(); ++k) {
+        if (k < Line.size() && Line[k] == '"')
+            quoted = !quoted;
+        if (k == Line.size() || (Line[k] == ',' && !quoted)) {
+            rOut.push_back(abaqus_trim_view(Line.substr(first, k - first)));
+            first = k + 1;
+        }
+    }
+}
+
+// A set's or surface's name as the writer gives it: in quotes when it holds what would end it or
+// starts as a number does.
+std::string abq_label(const std::string& rName) {
+    if (!rName.empty() && !std::isdigit(static_cast<unsigned char>(rName.front())) &&
+        rName.find_first_of(" ,=\t") == std::string::npos)
+        return rName;
+    return '"' + rName + '"';
+}
+
 // The comma-separated `KEY` / `KEY=VALUE` parameters on a `*KEYWORD` line, keys
 // upper-cased (the Python reference's `get_param_map`). A bare key maps to an
 // empty value, which is how `GENERATE` is detected.
@@ -192698,13 +192830,15 @@ std::vector<std::string_view> split(std::string_view rS, char sep) {
 // keyword and the real parameter under the same key, and the first one in wins.
 std::unordered_map<std::string, std::string> abq_param_map(std::string_view rLine) {
     std::unordered_map<std::string, std::string> out;
-    for (const auto word : split(rLine, ',')) {
+    std::vector<std::string_view> words;
+    abq_split_quoted(rLine, words);
+    for (const auto word : words) {
         const std::size_t eq = word.find('=');
         if (eq == std::string::npos)
             out.insert_or_assign(abaqus_upper(abaqus_trim(word)), std::string());
         else
             out.insert_or_assign(abaqus_upper(abaqus_trim(word.substr(0, eq))),
-                                 abaqus_trim(word.substr(eq + 1)));
+                                 std::string(abq_unquote(abaqus_trim_view(word.substr(eq + 1)))));
     }
     return out;
 }
@@ -192784,8 +192918,10 @@ std::vector<std::string_view> abq_data_lines(const std::vector<std::string_view>
  */
 void abq_read_set(const std::vector<std::string_view>& rRows, bool Generate,
                   std::vector<std::int64_t>& rIds, std::vector<std::string>& rNames) {
+    std::vector<std::string_view> words;
     for (const auto row : rRows) {
-        for (const auto tok : split(row, ',')) {
+        abq_split_quoted(row, words);
+        for (const auto tok : words) {
             if (tok.empty())
                 continue;
             const bool numeric =
@@ -192793,7 +192929,7 @@ void abq_read_set(const std::vector<std::string_view>& rRows, bool Generate,
             if (numeric)
                 rIds.push_back(detail::strtoll_token(tok));
             else
-                rNames.emplace_back(tok);
+                rNames.emplace_back(abq_unquote(tok));
         }
     }
     if (Generate) {
@@ -192824,7 +192960,6 @@ void abq_read_set(const std::vector<std::string_view>& rRows, bool Generate,
 
 void abq_read_lines(const std::vector<std::string_view>& rLines, const std::string& rPath,
                     AbqFile& rOut, int Depth) {
-    const auto& a2m = abaqus_to_meshio();
     std::size_t i = 0;
     while (i < rLines.size()) {
         const std::string_view line = rLines[i];
@@ -192889,12 +193024,9 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             const std::string etype = abq_param(params, "TYPE");
             if (etype.empty())
                 throw ReadError("Abaqus ELEMENT without TYPE");
-            auto it = a2m.find(abaqus_upper(etype));
-            if (it == a2m.end())
-                it = a2m.find(etype);  // types are case-sensitive in some files
-            if (it == a2m.end())
+            const std::string mtype = detail::abaqus_named_cell_type(abaqus_upper(etype));
+            if (mtype.empty())
                 throw ReadError("Abaqus element type not supported: " + etype);
-            const std::string mtype = it->second;
             const int n = num_nodes_per_cell().count(mtype) ? num_nodes_per_cell().at(mtype) : 0;
             if (n == 0)
                 throw ReadError("Abaqus: unknown node count for " + mtype);
@@ -192956,11 +193088,12 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             if (name.empty() || (!type.empty() && type != "ELEMENT"))
                 continue;  // node-based surfaces have no facets: skip, don't fail
             std::vector<std::pair<std::string, std::string>> members;
+            std::vector<std::string_view> tok;
             for (const auto row : rows) {
-                const auto tok = split(row, ',');
+                abq_split_quoted(row, tok);
                 if (tok.size() < 2 || tok[0].empty() || tok[1].empty())
                     continue;
-                members.emplace_back(tok[0], abaqus_upper(std::string(tok[1])));
+                members.emplace_back(abq_unquote(tok[0]), abaqus_upper(std::string(tok[1])));
             }
             rOut.mSurfaces.emplace_back(name, std::move(members));
         } else if (kw == "INCLUDE") {
@@ -193568,30 +193701,30 @@ void write_abaqus(const std::string& rPath, const Mesh& rMesh) {
     os << detail::provenance_render_lines(detail::SlotTier::Block, "");
     os << "*NODE\n";
     {
-        // Node rows formatted in parallel chunks, streamed in order
-        // (row_writer.hpp): the same bytes as snprintf_c row by row.
+        // Node rows formatted in parallel chunks, streamed in order (row_writer.hpp).
         const detail::DoubleView pv(points);
-        const detail::CNumber num;
         detail::write_row_chunks(os, n,
                                  [&](std::size_t First, std::size_t Last, std::string& rBuf) {
                                      for (std::size_t i = First; i < Last; ++i) {
                                          detail::append_int(rBuf, static_cast<std::int64_t>(i + 1));
-                                         for (std::size_t c = 0; c < dim; ++c)
-                                             num.Append(rBuf, ", %.16e", pv[i * dim + c]);
+                                         for (std::size_t c = 0; c < dim; ++c) {
+                                             rBuf += ", ";
+                                             rBuf += detail::short_number(pv[i * dim + c],
+                                                                          kAbqNumberWidth);
+                                         }
                                          rBuf += '\n';
                                      }
                                  });
     }
 
-    const auto& m2a = meshio_to_abaqus();
     std::size_t eid = 0;
     for (const auto cb : rMesh.CellRange()) {
-        auto it = m2a.find(cb.Type());
-        if (it == m2a.end())
+        const std::string type = detail::abaqus_written_type(cb.Type(), dim == 2);
+        if (type.empty())
             throw WriteError("Abaqus writer: unsupported cell type " + cb.Type());
         const NDArray& conn = cb.Conn();
         std::size_t k = detail::cols(conn);
-        os << "*ELEMENT, TYPE=" << it->second << "\n";
+        os << "*ELEMENT, TYPE=" << type << "\n";
         const detail::Int64View cv(conn);
         const std::size_t first_eid = eid;
         detail::write_row_chunks(
@@ -193599,7 +193732,7 @@ void write_abaqus(const std::string& rPath, const Mesh& rMesh) {
                 for (std::size_t r = First; r < Last; ++r) {
                     detail::append_int(rBuf, static_cast<std::int64_t>(first_eid + r + 1));
                     for (std::size_t j = 0; j < k; ++j) {
-                        rBuf += ',';
+                        rBuf += (j + 1) % kAbqEntriesPerLine == 0 ? ",\n" : ",";
                         detail::append_int(rBuf, cv[r * k + j] + 1);
                     }
                     rBuf += '\n';
@@ -193630,29 +193763,31 @@ void write_abaqus(const std::string& rPath, const Mesh& rMesh) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Cell)
             continue;
-        os << "*ELSET, ELSET=" << r.mName << "\n";
+        os << "*ELSET, ELSET=" << abq_label(r.mName) << "\n";
         write_ids(std::vector<std::int64_t>(r.Entries(), r.Entries() + r.NumEntries()));
     }
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Point)
             continue;
-        os << "*NSET, NSET=" << r.mName << "\n";
+        os << "*NSET, NSET=" << abq_label(r.mName) << "\n";
         write_ids(std::vector<std::int64_t>(r.Entries(), r.Entries() + r.NumEntries()));
     }
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Side)
             continue;
-        os << "*SURFACE, NAME=" << r.mName << ", TYPE=ELEMENT\n";
+        os << "*SURFACE, NAME=" << abq_label(r.mName) << ", TYPE=ELEMENT\n";
         const std::int64_t* e = r.Entries();
         for (std::size_t k = 0; k < r.NumEntries(); ++k) {
             const auto [b, row] = detail::global_to_block_row(bases, e[k * 2]);
             (void)row;
             if (b == static_cast<std::size_t>(-1))
                 continue;
-            const std::string face =
-                detail::abaqus_face_name(std::string(rMesh.Cells(b).Type()), e[k * 2 + 1]);
+            const std::string type(rMesh.Cells(b).Type());
+            const bool shell =
+                dim != 2 && (type.starts_with("triangle") || type.starts_with("quad"));
+            const std::string face = detail::abaqus_face_name(type, e[k * 2 + 1], shell);
             if (face.empty())
                 continue;  // no Abaqus identifier for this type/facet pair
             os << (e[k * 2] + 1) << ", " << face << "\n";
@@ -230109,7 +230244,6 @@ std::string glb_container(const std::string& rJson, const std::string& rBin) {
 // ===== begin src/cpp/src/formats/gltf_meshopt.cpp =====
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -230239,8 +230373,10 @@ std::string gmo_encode_vertices(const char* pData, std::size_t Count, std::size_
 std::string gmo_encode_indices(const char* pData, std::size_t Count, std::size_t Stride,
                                bool Triangles) {
     // Version 1 of the index codecs is the one the extension takes.
-    static std::once_flag once;
-    std::call_once(once, [] { meshopt_encodeIndexVersion(1); });
+    [[maybe_unused]] static const bool set = [] {
+        meshopt_encodeIndexVersion(1);
+        return true;
+    }();
     std::vector<unsigned int> indices(Count);
     unsigned int largest = 0;
     for (std::size_t i = 0; i < Count; ++i) {
@@ -235844,8 +235980,8 @@ struct GmshSynthesizedTags {
  *        writer takes the group names from the input mesh).
  * @param rOutTags receives @p rFlatTags in the split mesh's block order.
  * @return true when some block was split; false leaves @p rOut untouched. A
- *         ragged block or a cell data array whose length is not the block's
- *         disables the split, and the caller warns as before.
+ *         cell data array whose length is not the block's disables the
+ *         split, and the caller warns as before.
  */
 bool gmsh_split_blocks_by_tag_41(const Mesh& rMesh, const std::vector<std::int64_t>& rFlatTags,
                                  Mesh& rOut, std::vector<std::int64_t>& rOutTags) {
@@ -285876,18 +286012,6 @@ std::vector<const PvdEntry*> pvd_step_entries(const PvdIndex& rIndex, std::size_
     return chosen;
 }
 
-// The shortest of %.15g / %.16g / %.17g that reads back exactly: locale-independent
-// (`snprintf_c` / `stod_c`) and "0.1" rather than "0.10000000000000001".
-std::string pvd_format_time(double Time) {
-    char buf[40];
-    for (int precision = 15; precision <= 17; ++precision) {
-        detail::snprintf_c(buf, sizeof(buf), "%.*g", precision, Time);
-        if (precision == 17 || detail::stod_c(buf) == Time)
-            break;
-    }
-    return buf;
-}
-
 // The step time a plain write records: `meshio:time` when it holds one value.
 double pvd_mesh_time(const Mesh& rMesh) {
     double t = 0.0;
@@ -285917,8 +286041,8 @@ struct PvdSeriesWriter::Impl {
         os << detail::provenance_render_xml_comment(detail::SlotTier::Block) << "\n";
         os << "<Collection>\n";
         for (const auto& entry : mEntries)
-            os << "<DataSet timestep=\"" << pvd_format_time(entry.first) << "\" part=\"0\" file=\""
-               << detail::TextUtils::XmlEscape(entry.second) << "\"/>\n";
+            os << "<DataSet timestep=\"" << detail::short_number(entry.first)
+               << "\" part=\"0\" file=\"" << detail::TextUtils::XmlEscape(entry.second) << "\"/>\n";
         os << "</Collection>\n";
         os << "</VTKFile>\n";
         if (!os)
@@ -289944,7 +290068,11 @@ Mesh read_radioss(const std::string& rPath) {
                 for (std::size_t k = 0; k + w <= grp.mIds.size(); k += w) {
                     const std::int64_t first = grp.mIds[k], last = grp.mIds[k + 1];
                     const std::int64_t step = w == 3 ? grp.mIds[k + 2] : 1;
-                    if (Id >= first && Id <= last && step > 0 && (Id - first) % step == 0) {
+                    // Unsigned: the distance of two ids may be more than an int64 holds.
+                    const auto steps =
+                        static_cast<std::uint64_t>(Id) - static_cast<std::uint64_t>(first);
+                    if (Id >= first && Id <= last && step > 0 &&
+                        steps % static_cast<std::uint64_t>(step) == 0) {
                         out.insert(Entity);
                         return;
                     }
@@ -317559,25 +317687,6 @@ const char* const xts_xinclude_ns = "http://www.w3.org/2003/XInclude";
 /** @brief The name of the single static grid every step's xpointer resolves to. */
 const char* const xts_mesh_name = "mesh";
 
-/**
- * @brief Render a time value so it reads back exactly.
- *
- * Shortest of `%.15g`/`%.16g`/`%.17g` that survives a `strtod` round-trip -- an
- * IEEE double always survives at 17, and most step times (`k*dt`) print
- * pleasantly at 15. Deliberately not `std::to_chars`, whose floating-point
- * overload is the documented Emscripten/libc++ hazard this codebase avoids.
- */
-std::string xts_format_time(double Value) {
-    char buf[40];
-    for (int prec = 15; prec <= 17; ++prec) {
-        detail::snprintf_c(buf, sizeof(buf), "%.*g", prec, Value);
-        const char* end = nullptr;
-        if (detail::parse_double(buf, end) == Value)
-            return buf;
-    }
-    return buf;
-}
-
 /** @brief Append a `<DataItem>` under @p parent carrying @p rArr via @p rStore. */
 void xts_add_data_item(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore,
                        const NDArray& rArr) {
@@ -317652,7 +317761,7 @@ struct XdmfTimeSeriesWriter::Impl {
                                 "\"]/*[self::Topology or self::Geometry or self::Set])";
         inc.append_attribute("xpointer") = ptr.c_str();
         pugi::xml_node time = grid.append_child("Time");
-        time.append_attribute("Value") = xts_format_time(Time).c_str();
+        time.append_attribute("Value") = detail::short_number(Time).c_str();
         return grid;
     }
 };
@@ -406774,7 +406883,6 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
 #include <limits>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -407641,10 +407749,11 @@ struct RndPrepared {
     std::shared_ptr<const Mesh> mCapMesh;
     std::vector<std::int64_t> mCapIds;  ///< per cell of mCapMesh: the input cell
     std::vector<double> mCapValues;     ///< per cell of mCapMesh: its value (empty: fill colour)
-    // Built on the first CapInput() call; std::call_once on mCapOnce is the
-    // synchronisation that orders the write of mCapInput before every read.
-    mutable std::once_flag mCapOnce;                                 // NOSONAR(cpp:S8379)
-    mutable std::shared_ptr<const detail::MarchingInput> mCapInput;  // NOSONAR(cpp:S8379)
+    // Built on the first CapInput() call, under mCapMutex (not std::call_once, which the
+    // kernel of the C++ notebooks cannot run).
+    mutable detail::AnnotatedMutex mCapMutex;
+    mutable bool mCapTried MIO_GUARDED_BY(mCapMutex) = false;
+    mutable std::shared_ptr<const detail::MarchingInput> mCapInput MIO_GUARDED_BY(mCapMutex);
     // The input's own 2-D faces when they close (every edge shared by two),
     // whose cut loops are filled: rings into mXyz's original points.
     std::vector<std::int64_t> mCapStart;
@@ -407652,16 +407761,16 @@ struct RndPrepared {
 
     /// The simplexified volume, or null when there is none (or it cannot be).
     const detail::MarchingInput* CapInput() const {
-        std::call_once(mCapOnce, [this] {
-            if (!mCapMesh)
-                return;
+        const detail::AnnotatedLockGuard lock(mCapMutex);
+        if (!mCapTried && mCapMesh) {
             try {
                 mCapInput = std::make_shared<const detail::MarchingInput>(
                     detail::marching_prepare(*mCapMesh));
             } catch (const std::exception& r_err) {
                 log::warn("render: the cut-away is not capped ({})", r_err.what());
             }
-        });
+        }
+        mCapTried = true;
         return mCapInput.get();
     }
 };
@@ -414024,7 +414133,6 @@ SelectResult select_region(const Mesh& rMesh, const SelectOptions& rOpt) {
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -415233,25 +415341,24 @@ public:
     }
     Mesh Read(std::size_t Index) {
         Mesh mesh;
-        if (mNext.valid() && mNextIndex == Index) {
-            if (mWorker.joinable())
-                mWorker.join();
-            mesh = mNext.get();
+        const bool ahead = mWorker.joinable() && mNextIndex == Index;
+        if (mWorker.joinable())
+            mWorker.join();
+        if (ahead) {
+            if (mError)
+                std::rethrow_exception(std::exchange(mError, nullptr));
+            mesh = std::move(mNext);
         } else {
-            if (mWorker.joinable())
-                mWorker.join();
-            mNext = {};
+            mError = nullptr;
             mesh = sequence_read_step(mEntries, Index, mFormat, mOptions);
         }
         if (mEnabled && Index + 1 < mEntries.size()) {
             mNextIndex = Index + 1;
-            std::promise<Mesh> prom;
-            mNext = prom.get_future();
-            mWorker = detail::StackThread([this, Index, p = std::move(prom)]() mutable {
+            mWorker = detail::StackThread([this, Index] {
                 try {
-                    p.set_value(sequence_read_step(mEntries, Index + 1, mFormat, mOptions));
+                    mNext = sequence_read_step(mEntries, Index + 1, mFormat, mOptions);
                 } catch (...) {
-                    p.set_exception(std::current_exception());
+                    mError = std::current_exception();
                 }
             });
         }
@@ -415263,9 +415370,12 @@ private:
     const std::string& mFormat;
     const ReadOptions& mOptions;
     bool mEnabled;
-    detail::StackThread mWorker;
-    std::future<Mesh> mNext;
+    // What the worker leaves, read after joining it. No std::promise: it is built on
+    // std::call_once, which the kernel of the C++ notebooks cannot run.
+    Mesh mNext;
+    std::exception_ptr mError;
     std::size_t mNextIndex = 0;
+    detail::StackThread mWorker;
 };
 
 }  // namespace
@@ -436419,12 +436529,11 @@ PthrPool& pthr_pool() {
     PthrPool* p = gPthrPool.load(std::memory_order_acquire);
     if (p)
         return *p;
-    static std::once_flag registered;
-    std::call_once(registered, [] {
 #if !defined(_WIN32)
+    // Once. Not std::call_once, which the kernel of the C++ notebooks cannot run.
+    [[maybe_unused]] static const int registered =
         pthread_atfork(pthr_atfork_prepare, pthr_atfork_parent, pthr_atfork_child);
 #endif
-    });
     detail::AnnotatedLockGuard lock(gPthrCreate);
     p = gPthrPool.load(std::memory_order_acquire);
     if (!p) {

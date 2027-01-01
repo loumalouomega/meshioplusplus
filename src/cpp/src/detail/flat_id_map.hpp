@@ -64,7 +64,7 @@ public:
         } else {
             if (Key <= mEntries.back().first)
                 mSorted = false;
-            if (Key != mBaseId + static_cast<std::int64_t>(mEntries.size()) ||
+            if (Offset(Key) != mEntries.size() ||
                 static_cast<std::int64_t>(Val) != static_cast<std::int64_t>(mEntries.size()))
                 mContiguous = false;
         }
@@ -92,8 +92,8 @@ public:
 
     const V* Find(std::int64_t Key) const {
         if (mContiguous) {
-            const std::int64_t idx = Key - mBaseId;
-            if (idx >= 0 && static_cast<std::size_t>(idx) < mEntries.size())
+            const std::uint64_t idx = Offset(Key);
+            if (idx < mEntries.size())
                 return &mEntries[static_cast<std::size_t>(idx)].second;
             return nullptr;
         }
@@ -109,6 +109,12 @@ public:
     bool Contains(std::int64_t Key) const { return Find(Key) != nullptr; }
 
 private:
+    /// The position @p Key has if the ids are consecutive; unsigned, as a file's ids may lie
+    /// further apart than an int64 tells.
+    std::uint64_t Offset(std::int64_t Key) const {
+        return static_cast<std::uint64_t>(Key) - static_cast<std::uint64_t>(mBaseId);
+    }
+
     mutable std::vector<Entry> mEntries;  // NOSONAR(cpp:S8379): no thread shares an unsorted map
     mutable bool mSorted = true;          // NOSONAR(cpp:S8379): no thread shares an unsorted map
     bool mContiguous = true;

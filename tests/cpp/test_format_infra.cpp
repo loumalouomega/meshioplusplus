@@ -32,6 +32,7 @@
 #include <vector>
 
 // Project includes
+#include "../../src/cpp/src/detail/short_number.hpp"
 #include "meshioplusplus/detail/abaqus_types.hpp"
 #include "meshioplusplus/detail/binary_stream.hpp"
 #include "meshioplusplus/detail/degenerate_solid.hpp"
@@ -193,10 +194,35 @@ TEST(AbaqusTypes, TableThenFamilyAndNodeCount) {
     EXPECT_EQ(detail::abaqus_cell_type("SAX1", 2), "line");
     EXPECT_EQ(detail::abaqus_cell_type("U1", 4), "");
     EXPECT_EQ(detail::abaqus_cell_type("C3D8", 7), "");
-    // The writer's inverse still names C3D4 for a tetra.
-    std::string last;
-    for (const auto& [abq, type] : detail::abaqus_type_table())
-        if (type == "tetra")
-            last = abq;
-    EXPECT_EQ(last, "C3D4");
+}
+
+TEST(AbaqusTypes, NamesAloneAndWrittenTypes) {
+    EXPECT_EQ(detail::abaqus_named_cell_type("CPE8R"), "quad8");
+    EXPECT_EQ(detail::abaqus_named_cell_type("DC3D20"), "hexahedron20");
+    EXPECT_EQ(detail::abaqus_named_cell_type("B33H"), "line");
+    EXPECT_EQ(detail::abaqus_named_cell_type("PIPE32"), "line3");
+    EXPECT_EQ(detail::abaqus_named_cell_type("C3D99999999999999999999"), "");
+    for (const char* name : {"", "S", "C3D", "C3D15V", "C3D27", "B3", "SPRINGA"})
+        EXPECT_EQ(detail::abaqus_named_cell_type(name), "") << name;
+    // What is written reads back as the same cell type.
+    for (const char* type :
+         {"line", "line3", "triangle", "triangle6", "quad", "quad8", "quad9", "tetra", "tetra10",
+          "pyramid", "wedge", "wedge15", "hexahedron", "hexahedron20"})
+        for (const bool planar : {false, true})
+            EXPECT_EQ(detail::abaqus_named_cell_type(detail::abaqus_written_type(type, planar)),
+                      type);
+    EXPECT_EQ(detail::abaqus_written_type("quad", true), "CPS4");
+    EXPECT_EQ(detail::abaqus_written_type("polygon", false), "");
+}
+
+TEST(ShortNumber, ShortestTextAndWidth) {
+    EXPECT_EQ(detail::short_number(0.1), "0.1");
+    EXPECT_EQ(detail::short_number(1.0 / 3.0), "0.3333333333333333");
+    EXPECT_EQ(detail::short_number(-3.0), "-3");
+    for (const double v : {1e22 / 7.0, -1.0 / 3e300, 4.9e-324, -1.7976931348623157e308}) {
+        EXPECT_EQ(detail::stod_c(detail::short_number(v)), v);
+        const std::string text = detail::short_number(v, 20);
+        EXPECT_LE(text.size(), 20u);
+        EXPECT_NEAR(detail::stod_c(text) / v, 1.0, 1e-12);
+    }
 }

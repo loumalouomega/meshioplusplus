@@ -26,7 +26,8 @@ from .._fortran_records import fortran_records, sniff_fortran_records
 from .._ip_rules import set_ip_rule
 from .._mesh import Mesh, topological_dimension
 from .._regions import Region
-from ..abaqus._abaqus import _face_index, abaqus_to_meshio_type
+from ..abaqus._abaqus import _face_index
+from ..abaqus._types import abaqus_cell_type
 
 __all__ = ["read", "time_values"]
 
@@ -238,68 +239,6 @@ _MATRIX_NAMES = {
     1031: "load",
 }
 _EXPLICIT_PROCEDURES = (17, 21, 74)
-
-_SOLID = ("C3D", "DC3D", "AC3D", "COH3D", "SC", "CCL")
-_PLANAR = (
-    "CPE",
-    "CPS",
-    "CAX",
-    "CGAX",
-    "DC2D",
-    "DCAX",
-    "COH2D",
-    "COHAX",
-    "M3D",
-    "R3D",
-    "SFM3D",
-    "CPEG",
-)
-_LINE = (
-    "T2D",
-    "T3D",
-    "B2",
-    "B3",
-    "PIPE",
-    "R2D",
-    "RB2D",
-    "RB3D",
-    "DC1D",
-    "SAX",
-    "FRAME",
-)
-
-
-def abaqus_cell_type(name, count):
-    """The meshio++ type of an Abaqus element with ``count`` nodes, or ``None``.
-
-    The twin of ``detail::abaqus_cell_type``: the ``.inp`` table first, then the
-    element family by prefix and the shape by node count.
-    """
-    t = abaqus_to_meshio_type.get(name)
-    if t is not None and num_nodes_per_cell.get(t) == count:
-        return t
-    if name.startswith(_SOLID):
-        return {
-            4: "tetra",
-            5: "pyramid",
-            6: "wedge",
-            8: "hexahedron",
-            10: "tetra10",
-            13: "pyramid13",
-            15: "wedge15",
-            20: "hexahedron20",
-        }.get(count)
-    shell = (len(name) > 1 and name[0] == "S" and name[1].isdigit()) or name.startswith(
-        "STRI"
-    )
-    if name.startswith(_PLANAR) or shell:
-        return {3: "triangle", 4: "quad", 6: "triangle6", 8: "quad8", 9: "quad9"}.get(
-            count
-        )
-    if name.startswith(_LINE):
-        return {2: "line", 3: "line3"}.get(count)
-    return None
-
 
 _IP_FAMILIES = {"C3D": 3, "CPS": 2, "CPE": 2, "CAX": 2}
 _IP_TENSOR = {

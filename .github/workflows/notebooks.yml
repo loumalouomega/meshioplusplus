@@ -339,3 +339,37 @@ jobs:
           cmake --install build-cpp --prefix "$PWD/inst"
       - name: Compile and run the notebooks
         run: python3 tools/check_cpp_notebooks.py --prefix "$PWD/inst"
+
+  notebooks-xeus:
+    # The same notebooks on their own kernel, which interprets the single header: it
+    # alone finds what a compiler takes and clang-repl does not, such as std::call_once
+    # (example/cpp/README.md). Some four minutes and 5 GB each, hence one at a time and
+    # three jobs.
+    name: Run example/cpp notebooks on xeus-cpp (${{ matrix.part }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: "1"
+            notebooks: 01_read_and_visualize 02_convert_and_inspect 04_gmsh_periodic 05_vtk_xml_appended
+          - part: "2"
+            notebooks: 03_mesh_operations 06_xdmf_series_regions 07_terminal_rendering
+          - part: "3"
+            notebooks: 08_iga_refine_evaluate 09_skin_to_cad_features 10_primitives 11_scan_metrology
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Fetch the example mesh (Git LFS)
+        run: |
+          git lfs install --local
+          git lfs pull --include="example/cpp/example.vtu"
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: xcpp
+          create-args: -c conda-forge python=3.12 xeus-cpp=0.11.0 nbclient nbformat
+      - name: Run the notebooks
+        shell: bash -l {0}
+        run: python tools/check_cpp_notebooks.py --kernel xcpp20 ${{ matrix.notebooks }}

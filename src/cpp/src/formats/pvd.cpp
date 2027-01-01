@@ -39,6 +39,7 @@
 
 // Project includes
 #include "pindex_common.hpp"
+#include "../detail/short_number.hpp"
 #include "../detail/text_utils.hpp"
 #include "meshioplusplus/formats/pvd.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
@@ -189,18 +190,6 @@ std::vector<const PvdEntry*> pvd_step_entries(const PvdIndex& rIndex, std::size_
     return chosen;
 }
 
-// The shortest of %.15g / %.16g / %.17g that reads back exactly: locale-independent
-// (`snprintf_c` / `stod_c`) and "0.1" rather than "0.10000000000000001".
-std::string pvd_format_time(double Time) {
-    char buf[40];
-    for (int precision = 15; precision <= 17; ++precision) {
-        detail::snprintf_c(buf, sizeof(buf), "%.*g", precision, Time);
-        if (precision == 17 || detail::stod_c(buf) == Time)
-            break;
-    }
-    return buf;
-}
-
 // The step time a plain write records: `meshio:time` when it holds one value.
 double pvd_mesh_time(const Mesh& rMesh) {
     double t = 0.0;
@@ -230,8 +219,8 @@ struct PvdSeriesWriter::Impl {
         os << detail::provenance_render_xml_comment(detail::SlotTier::Block) << "\n";
         os << "<Collection>\n";
         for (const auto& entry : mEntries)
-            os << "<DataSet timestep=\"" << pvd_format_time(entry.first) << "\" part=\"0\" file=\""
-               << detail::TextUtils::XmlEscape(entry.second) << "\"/>\n";
+            os << "<DataSet timestep=\"" << detail::short_number(entry.first)
+               << "\" part=\"0\" file=\"" << detail::TextUtils::XmlEscape(entry.second) << "\"/>\n";
         os << "</Collection>\n";
         os << "</VTKFile>\n";
         if (!os)

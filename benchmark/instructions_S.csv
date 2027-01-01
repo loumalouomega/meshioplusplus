@@ -63,8 +63,8 @@ read_vtk_binary,10368,1526554
 read_gmsh_ascii,10368,20310616
 read_gmsh22_ascii,10368,21924084
 read_gmsh22_sparse,10368,22917998
-read_abaqus,10368,21279174
-read_abaqus_sparse,10368,28018378
+read_abaqus,10368,21041821
+read_abaqus_sparse,10368,27879722
 read_nastran,10368,62491996
 read_nastran_sparse,10368,63133160
 read_medit,10368,21676213

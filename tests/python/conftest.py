@@ -6,6 +6,7 @@ pointer file, which then fails as a parse error of the format under test. The
 check below turns that into one message that names the command to run.
 """
 
+import os
 import pathlib
 import re
 import sys
@@ -96,6 +97,18 @@ def pytest_collection_modifyitems(config, items):
             and {"qtbot", "qapp"}.intersection(getattr(item, "fixturenames", ()))
         ):
             item.add_marker(needs_qt)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """With ``MESHIOPLUSPLUS_FAIL_ON_SKIP`` set, a test that skips itself fails: the
+    ``crosscheck`` job installs every program its tests need."""
+    report = yield
+    if report.skipped and os.environ.get("MESHIOPLUSPLUS_FAIL_ON_SKIP") == "1":
+        reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else ""
+        report.outcome = "failed"
+        report.longrepr = f"skipped, which this job does not allow: {reason}"
+    return report
 
 
 @pytest.fixture(autouse=True)

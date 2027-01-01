@@ -29,7 +29,6 @@
 #include <limits>
 #include <map>
 #include <memory>
-#include <mutex>
 #include <numbers>
 #include <optional>
 #include <stdexcept>
@@ -63,6 +62,7 @@
 #include "../detail/raster.hpp"
 #include "../detail/render_field.hpp"
 #include "../detail/streamlines.hpp"
+#include "../detail/thread_annotations.hpp"
 #include "../detail/math_utils.hpp"
 
 namespace meshioplusplus {
@@ -920,10 +920,11 @@ struct RndPrepared {
     std::shared_ptr<const Mesh> mCapMesh;
     std::vector<std::int64_t> mCapIds;  ///< per cell of mCapMesh: the input cell
     std::vector<double> mCapValues;     ///< per cell of mCapMesh: its value (empty: fill colour)
-    // Built on the first CapInput() call; std::call_once on mCapOnce is the
-    // synchronisation that orders the write of mCapInput before every read.
-    mutable std::once_flag mCapOnce;                                 // NOSONAR(cpp:S8379)
-    mutable std::shared_ptr<const detail::MarchingInput> mCapInput;  // NOSONAR(cpp:S8379)
+    // Built on the first CapInput() call, under mCapMutex (not std::call_once, which the
+    // kernel of the C++ notebooks cannot run).
+    mutable detail::AnnotatedMutex mCapMutex;
+    mutable bool mCapTried MIO_GUARDED_BY(mCapMutex) = false;
+    mutable std::shared_ptr<const detail::MarchingInput> mCapInput MIO_GUARDED_BY(mCapMutex);
     // The input's own 2-D faces when they close (every edge shared by two),
     // whose cut loops are filled: rings into mXyz's original points.
     std::vector<std::int64_t> mCapStart;
@@ -931,16 +932,16 @@ struct RndPrepared {
 
     /// The simplexified volume, or null when there is none (or it cannot be).
     const detail::MarchingInput* CapInput() const {
-        std::call_once(mCapOnce, [this] {
-            if (!mCapMesh)
-                return;
+        const detail::AnnotatedLockGuard lock(mCapMutex);
+        if (!mCapTried && mCapMesh) {
             try {
                 mCapInput = std::make_shared<const detail::MarchingInput>(
                     detail::marching_prepare(*mCapMesh));
             } catch (const std::exception& r_err) {
                 log::warn("render: the cut-away is not capped ({})", r_err.what());
             }
-        });
+        }
+        mCapTried = true;
         return mCapInput.get();
     }
 };

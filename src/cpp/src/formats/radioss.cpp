@@ -1174,7 +1174,11 @@ Mesh read_radioss(const std::string& rPath) {
                 for (std::size_t k = 0; k + w <= grp.mIds.size(); k += w) {
                     const std::int64_t first = grp.mIds[k], last = grp.mIds[k + 1];
                     const std::int64_t step = w == 3 ? grp.mIds[k + 2] : 1;
-                    if (Id >= first && Id <= last && step > 0 && (Id - first) % step == 0) {
+                    // Unsigned: the distance of two ids may be more than an int64 holds.
+                    const auto steps =
+                        static_cast<std::uint64_t>(Id) - static_cast<std::uint64_t>(first);
+                    if (Id >= first && Id <= last && step > 0 &&
+                        steps % static_cast<std::uint64_t>(step) == 0) {
                         out.insert(Entity);
                         return;
                     }

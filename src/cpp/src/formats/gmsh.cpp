@@ -3662,8 +3662,8 @@ struct GmshSynthesizedTags {
  *        writer takes the group names from the input mesh).
  * @param rOutTags receives @p rFlatTags in the split mesh's block order.
  * @return true when some block was split; false leaves @p rOut untouched. A
- *         ragged block or a cell data array whose length is not the block's
- *         disables the split, and the caller warns as before.
+ *         cell data array whose length is not the block's disables the
+ *         split, and the caller warns as before.
  */
 bool gmsh_split_blocks_by_tag_41(const Mesh& rMesh, const std::vector<std::int64_t>& rFlatTags,
                                  Mesh& rOut, std::vector<std::int64_t>& rOutTags) {

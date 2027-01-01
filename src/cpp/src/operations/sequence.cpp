@@ -26,7 +26,6 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -1274,25 +1273,24 @@ public:
     }
     Mesh Read(std::size_t Index) {
         Mesh mesh;
-        if (mNext.valid() && mNextIndex == Index) {
-            if (mWorker.joinable())
-                mWorker.join();
-            mesh = mNext.get();
+        const bool ahead = mWorker.joinable() && mNextIndex == Index;
+        if (mWorker.joinable())
+            mWorker.join();
+        if (ahead) {
+            if (mError)
+                std::rethrow_exception(std::exchange(mError, nullptr));
+            mesh = std::move(mNext);
         } else {
-            if (mWorker.joinable())
-                mWorker.join();
-            mNext = {};
+            mError = nullptr;
             mesh = sequence_read_step(mEntries, Index, mFormat, mOptions);
         }
         if (mEnabled && Index + 1 < mEntries.size()) {
             mNextIndex = Index + 1;
-            std::promise<Mesh> prom;
-            mNext = prom.get_future();
-            mWorker = detail::StackThread([this, Index, p = std::move(prom)]() mutable {
+            mWorker = detail::StackThread([this, Index] {
                 try {
-                    p.set_value(sequence_read_step(mEntries, Index + 1, mFormat, mOptions));
+                    mNext = sequence_read_step(mEntries, Index + 1, mFormat, mOptions);
                 } catch (...) {
-                    p.set_exception(std::current_exception());
+                    mError = std::current_exception();
                 }
             });
         }
@@ -1304,9 +1302,12 @@ private:
     const std::string& mFormat;
     const ReadOptions& mOptions;
     bool mEnabled;
-    detail::StackThread mWorker;
-    std::future<Mesh> mNext;
+    // What the worker leaves, read after joining it. No std::promise: it is built on
+    // std::call_once, which the kernel of the C++ notebooks cannot run.
+    Mesh mNext;
+    std::exception_ptr mError;
     std::size_t mNextIndex = 0;
+    detail::StackThread mWorker;
 };
 
 }  // namespace

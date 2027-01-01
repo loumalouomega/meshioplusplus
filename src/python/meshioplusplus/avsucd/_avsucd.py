@@ -6,7 +6,7 @@ I/O for AVS-UCD format, cf.
 import numpy as np
 
 from .. import _provenance
-from .._common import _pick_first_int_data, flat_rows, warn
+from .._common import _pick_first_int_data, flat_rows, shallow_copy, warn
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
 
@@ -149,6 +149,7 @@ def write(filename, mesh):
             "AVS-UCD requires 3D points, but 2D points given. "
             "Appending 0 third component."
         )
+        mesh = shallow_copy(mesh)
         mesh.points = np.column_stack([mesh.points, np.zeros_like(mesh.points[:, 0])])
 
     with open_file(filename, "w") as f:

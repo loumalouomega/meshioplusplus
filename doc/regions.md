@@ -170,7 +170,7 @@ The pieces of a `.pvtu`, `.pvtp` or `.pvd` each carry their own part of a region
 
 ### Abaqus face identifiers
 
-Abaqus numbers element faces `S1`..`S6`, and that numbering is **not** meshio++'s. `C3D8`'s `S1` is the 1-2-3-4 face — local nodes `{0,1,2,3}` — which is meshio++'s face 4. The mapping is spelled out per type in both `abaqus.cpp` (`abq_face_index`) and `_abaqus.py` (`_ABAQUS_FACE_ORDER`), which are twins and must stay in step: getting it wrong yields a plausible-looking side set pointing at the wrong faces. Shell elements' `SPOS`/`SNEG` name a side rather than a facet and map to facet 0 and 1.
+Abaqus numbers element faces `S1`..`S6`, and that numbering is **not** meshio++'s. `C3D8`'s `S1` is the 1-2-3-4 face — local nodes `{0,1,2,3}` — which is meshio++'s face 4. The mapping is spelled out per type in both `abaqus_face.hpp` (`abaqus_face_index`) and `_abaqus.py` (`_ABAQUS_FACE_ORDER`), which are twins and must stay in step: getting it wrong yields a plausible-looking side set pointing at the wrong faces. The edges of a shell are `E1`, `E2`, ..., those of a plane element `S1`, `S2`, .... Shell elements' `SPOS`/`SNEG` name a side rather than a facet and map to facet 0 and 1.
 
 ## How operations treat regions
 

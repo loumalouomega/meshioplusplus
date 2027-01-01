@@ -22,9 +22,9 @@
  * @brief Abaqus element type names and the meshio++ cells they map to, shared
  *        by the `.inp` reader/writer and the `.fil` results reader.
  *
- * `abaqus_type_table` is the `.inp` table, in source order (the writer's
- * meshio++ -> Abaqus inverse keeps the last entry per cell type). The Python
- * twin is `abaqus_to_meshio_type` in `abaqus/_abaqus.py`.
+ * `abaqus_type_table` lists the common types. The Python twins are
+ * `abaqus_to_meshio_type`, `abaqus_cell_type` and `meshio_to_abaqus_type` in
+ * `abaqus/_types.py`.
  *
  * `abaqus_cell_type` also recognises element families the table does not list
  * (`CPE8R`, `DC3D20`, `SC8R`, `M3D4`, ...): a results file names the exact
@@ -62,5 +62,23 @@ MESHIOPLUSPLUS_API const std::vector<std::pair<std::string, std::string>>& abaqu
  *         equivalent.
  */
 MESHIOPLUSPLUS_API std::string abaqus_cell_type(std::string_view Name, std::size_t NodeCount);
+
+/**
+ * @brief The meshio++ cell type of an Abaqus element, its node count taken from the name.
+ *
+ * `abaqus_type_table` first, then the family of @ref abaqus_cell_type and the digits after it
+ * (`CPE8R` has eight nodes, `B32` is a beam of second order).
+ * @param Name The element type, upper case, blanks trimmed.
+ * @return the cell type, or an empty string for an element without a meshio++ equivalent or with
+ *         a variable number of nodes (`C3D15V`).
+ */
+MESHIOPLUSPLUS_API std::string abaqus_named_cell_type(std::string_view Name);
+
+/**
+ * @brief The element type an `.inp` writer gives a meshio++ cell type: a general-purpose one
+ *        with displacements only and, for a mesh of 2D points (@p Planar), plane stress.
+ * @return the element type, or an empty string for a cell type without one.
+ */
+MESHIOPLUSPLUS_API std::string abaqus_written_type(std::string_view CellType, bool Planar);
 
 }  // namespace meshioplusplus::detail

@@ -23,6 +23,12 @@ namespace scope, and a run of statements becomes the initializer of a variable, 
 C++ runs in the order of the file. ``xcpp::display`` is a stub that checks that the
 image it is given is not empty. The single header is included for its declarations; its
 implementation comes from the library.
+
+Where xeus-cpp is installed (conda-forge, with ``nbclient``), ``--kernel`` runs the
+notebooks as they are, the single header interpreted: some four minutes and 5 GB for
+each. Only that finds code which a compiler takes and the interpreter does not::
+
+    python tools/check_cpp_notebooks.py --kernel xcpp20 10_primitives
 """
 
 from __future__ import annotations
@@ -228,6 +234,36 @@ def missing_includes(text):
     ]
 
 
+def workspace(root):
+    """A folder laid out as the notebooks expect theirs, for what they write."""
+    work = root / "example" / "cpp"
+    work.mkdir(parents=True)
+    for name in ("example.vtu", "mio_notebook.hpp"):
+        (work / name).symlink_to(NOTEBOOKS / name)
+    for name in ("src", "tests"):
+        (root / name).symlink_to(REPO / name)
+    return work
+
+
+def run_on_kernel(path, kernel, work):
+    """Execute a notebook on a Jupyter kernel; its first error, or ``None``."""
+    import nbformat
+    from nbclient import NotebookClient
+    from nbclient.exceptions import CellExecutionError, DeadKernelError
+
+    client = NotebookClient(
+        nbformat.read(path, as_version=4),
+        kernel_name=kernel,
+        timeout=3600,
+        resources={"metadata": {"path": str(work)}},
+    )
+    try:
+        client.execute()
+    except (CellExecutionError, DeadKernelError) as exc:
+        return str(exc)
+    return None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("notebooks", nargs="*", help="names to check (default: all)")
@@ -236,6 +272,7 @@ def main(argv=None) -> int:
     ap.add_argument("--cxx", default=os.environ.get("CXX", "c++"))
     ap.add_argument("--out", type=pathlib.Path, help="keep the programs here")
     ap.add_argument("--no-run", action="store_true", help="compile and link only")
+    ap.add_argument("--kernel", help="run on this Jupyter kernel, such as xcpp20")
     args = ap.parse_args(argv)
     paths = sorted(NOTEBOOKS.glob("*.ipynb"))
     if args.notebooks:
@@ -272,6 +309,16 @@ def main(argv=None) -> int:
             (args.out / f"{path.stem}.cpp").write_text(text, encoding="utf-8")
     if failed:
         return 1
+    if args.kernel:
+        for path in paths:
+            with tempfile.TemporaryDirectory() as tmp:
+                error = run_on_kernel(path, args.kernel, workspace(pathlib.Path(tmp)))
+            print(f"{'FAIL' if error else 'ok  '} {path.name}", flush=True)
+            if error:
+                # The names a JIT error lists run to thousands of lines.
+                print(error[:4000], file=sys.stderr)
+                failed.append(path.name)
+        return 1 if failed else 0
     if not link:
         print(f"C++ notebooks OK: {len(paths)} checked, none compiled")
         return 0
@@ -280,10 +327,7 @@ def main(argv=None) -> int:
         (tmp / "xcpp").mkdir()
         (tmp / "xcpp" / "xdisplay.hpp").write_text(STUB)
         # Cells read the example mesh and ../../tests, and write to the current folder.
-        work = tmp / "example" / "cpp"
-        work.mkdir(parents=True)
-        (work / "example.vtu").symlink_to(NOTEBOOKS / "example.vtu")
-        (tmp / "tests").symlink_to(NOTEBOOKS.parents[1] / "tests")
+        work = workspace(tmp)
         for path in paths:
             source, binary = tmp / f"{path.stem}.cpp", tmp / path.stem
             source.write_text(program(path), encoding="utf-8")

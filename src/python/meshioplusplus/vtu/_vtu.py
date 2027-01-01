@@ -14,7 +14,7 @@ import zlib
 import numpy as np
 
 from .. import _ghosts, _provenance
-from .._common import flat_rows, raw_from_cell_data, warn
+from .._common import flat_rows, raw_from_cell_data, shallow_copy, warn
 from .._exceptions import CorruptionError, ReadError, WriteError
 from .._mesh import CellBlock, Mesh
 from .._read_limits import check_expansion, inflate, unxz, unzstd
@@ -1096,6 +1096,7 @@ def write(
     # swap the data to match the system byteorder
     # Don't use byteswap to make sure that the dtype is changed; see
     # <https://github.com/numpy/numpy/issues/10372>.
+    mesh = shallow_copy(mesh)
     points = points.astype(points.dtype.newbyteorder("="), copy=False)
     for k, cell_block in enumerate(mesh.cells):
         cell_type = cell_block.type

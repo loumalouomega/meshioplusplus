@@ -231,12 +231,11 @@ PthrPool& pthr_pool() {
     PthrPool* p = gPthrPool.load(std::memory_order_acquire);
     if (p)
         return *p;
-    static std::once_flag registered;
-    std::call_once(registered, [] {
 #if !defined(_WIN32)
+    // Once. Not std::call_once, which the kernel of the C++ notebooks cannot run.
+    [[maybe_unused]] static const int registered =
         pthread_atfork(pthr_atfork_prepare, pthr_atfork_parent, pthr_atfork_child);
 #endif
-    });
     detail::AnnotatedLockGuard lock(gPthrCreate);
     p = gPthrPool.load(std::memory_order_acquire);
     if (!p) {

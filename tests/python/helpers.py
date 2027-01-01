@@ -769,6 +769,15 @@ def add_cell_sets(mesh):
     return mesh2
 
 
+def _without_padding(array, like):
+    """``array`` without the zero third component a format gives two-component vectors."""
+    array, like = np.asarray(array), np.asarray(like)
+    if like.ndim == 2 and like.shape[1] == 2 and array.shape == (len(like), 3):
+        assert not array[:, 2].any()
+        return array[:, :2]
+    return array
+
+
 def write_read(tmp_path, writer, reader, input_mesh, atol, extension=".dat"):
     """Write and read a file, and make sure the data is the same as before."""
     in_mesh = copy.deepcopy(input_mesh)
@@ -780,7 +789,7 @@ def write_read(tmp_path, writer, reader, input_mesh, atol, extension=".dat"):
 
     # Make sure the output is writeable
     assert mesh.points.flags["WRITEABLE"]
-    for cells in input_mesh.cells:
+    for cells in mesh.cells:
         if isinstance(cells.data, np.ndarray):
             assert cells.data.flags["WRITEABLE"]
         else:
@@ -799,6 +808,11 @@ def write_read(tmp_path, writer, reader, input_mesh, atol, extension=".dat"):
         assert c0.data.shape == c1.data.shape, f"{c0.data.shape} != {c1.data.shape}"
         assert c0.data.dtype == c1.data.dtype, f"{c0.data.dtype} != {c1.data.dtype}"
         assert np.all(c0.data == c1.data)
+    assert list(in_mesh.point_data) == list(input_mesh.point_data)
+    for name, data in in_mesh.point_data.items():
+        assert np.shape(data) == np.shape(input_mesh.point_data[name])
+    assert list(in_mesh.cell_data) == list(input_mesh.cell_data)
+    assert [r.name for r in in_mesh.regions] == [r.name for r in input_mesh.regions]
 
     # Numpy's array_equal is too strict here, cf.
     # <https://mail.python.org/archives/list/numpy-discussion@python.org/message/3LUSBW5BGD6NY6I76W5WSBOEBHNDKA4Y/>.
@@ -838,7 +852,10 @@ def write_read(tmp_path, writer, reader, input_mesh, atol, extension=".dat"):
 
     for key in input_mesh.point_data.keys():
         assert np.allclose(
-            input_mesh.point_data[key], mesh.point_data[key], atol=atol, rtol=0.0
+            input_mesh.point_data[key],
+            _without_padding(mesh.point_data[key], input_mesh.point_data[key]),
+            atol=atol,
+            rtol=0.0,
         )
 
     print(input_mesh.cell_data)
@@ -847,7 +864,7 @@ def write_read(tmp_path, writer, reader, input_mesh, atol, extension=".dat"):
     for name, cell_type_data in input_mesh.cell_data.items():
         for d0, d1 in zip(cell_type_data, mesh.cell_data[name]):
             # assert d0.dtype == d1.dtype, (d0.dtype, d1.dtype)
-            assert np.allclose(d0, d1, atol=atol, rtol=0.0)
+            assert np.allclose(d0, _without_padding(d1, d0), atol=atol, rtol=0.0)
 
     for name, data in input_mesh.field_data.items():
         # Skip MED-specific metadata keys that are dicts, not arrays

@@ -361,20 +361,20 @@ Mesh ansys_build_mesh_impl(const ModelT& rModel, bool Lenient, std::string_view 
         if (block_idx == blocks.size())
             blocks.push_back(Block{shape.mType, {}, {}, {}, {}, {}, {}});
         Block& b = blocks[block_idx];
-        row.clear();
-        for (int slot : shape.mSlots) {
+        row.resize(shape.mSlots.size());
+        for (std::size_t r = 0; r < row.size(); ++r) {
             // A row cut short omits trailing midside nodes: they read as node 0.
-            const auto k = static_cast<std::size_t>(slot);
+            const auto k = static_cast<std::size_t>(shape.mSlots[r]);
             const std::int64_t id = k < e_nodes.size() ? e_nodes[k] : 0;
-            if (id == 0 && row.size() >= corners) {
-                row.push_back(-1);  // resolved below, once the corners are known
+            if (id == 0 && r >= corners) {
+                row[r] = -1;  // resolved below, once the corners are known
                 continue;
             }
             const std::int64_t* found = am_find_node(node_index, id);
             if (found == nullptr)
                 throw ReadError(label + ": element " + std::to_string(e.mId) +
                                 " names undefined node " + std::to_string(id));
-            row.push_back(*found);
+            row[r] = *found;
         }
         for (std::size_t k = corners; k < row.size(); ++k) {
             if (row[k] >= 0)

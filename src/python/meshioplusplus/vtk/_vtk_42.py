@@ -6,7 +6,7 @@ import functools
 
 import numpy as np
 
-from .._common import warn
+from .._common import shallow_copy, warn
 from .._exceptions import ReadError
 from .._files import open_file
 from .._mesh import CellBlock
@@ -94,6 +94,7 @@ _check_mesh = _legacy.check_mesh
 
 def write(filename, mesh, binary=True):
     _legacy.refuse_polyhedra(mesh)
+    mesh = shallow_copy(mesh)
     points = _legacy.pad_2d_to_3d(mesh, binary)
     degrees = mesh.cell_data.get("HigherOrderDegrees")
     with open_file(filename, "wb") as f:

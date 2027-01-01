@@ -20,13 +20,13 @@ import meshioplusplus
 
 mesh = meshioplusplus.read("model.inp")
 meshioplusplus.abaqus.write("out.inp", mesh,
-    float_fmt=".16e",
+    float_fmt=None,
     translate_cell_names=True,
 )
 ```
 
-- **`float_fmt`** — coordinate format.
-- **`translate_cell_names`** — if `True` (default), meshio++ cell types are mapped to an Abaqus element name via the lookup table below; if `False`, the meshio++ type string is written verbatim as `TYPE=`.
+- **`float_fmt`** — the format of the coordinates, such as `".16e"`; by default each takes the shortest text that reads back as the number, in at most 20 characters, the most that Abaqus and CalculiX read of a number. A number that needs more (`-3.141592653589793e-09`) loses its last digit or two.
+- **`translate_cell_names`** — if `True` (default), meshio++ cell types are mapped to an Abaqus element type by the table below; if `False`, the meshio++ type string is written verbatim as `TYPE=`.
 
 ## File structure
 
@@ -45,21 +45,23 @@ Regions follow the [`/` path convention](../regions.md#nested-groups): `<a>/<i>`
 
 ## Cell types
 
-The Abaqus element-type table is large (trusses, beams, shells, solids); a representative excerpt:
+An element's shape comes from its type's name: the family (`C3D`, `DC3D`, `AC3D`, `SC` and other solids; `CPE`, `CPS`, `CAX`, `S`, `STRI`, `M3D`, `R3D` and other surfaces; `T3D`, `B3`, `PIPE3`, `SAX`, `FRAME` and other lines) and the digits after it, which are the node count, or for beams, pipes and axisymmetric shells the order. The writer gives each cell type one general-purpose element, with displacements only; a mesh of 2D points gets beams in the plane and plane stress.
 
-| Abaqus | meshio++ | Abaqus | meshio++ |
+| meshio++ | written, 3D points | written, 2D points | also read, for example |
 |---|---|---|---|
-| `T2D2`, `T3D2`, `B21`, `B31` | `line` | `C3D8`, `C3D8R`, `S4`, `CPS4` | `hexahedron`* / `quad` |
-| `T2D3`, `T3D3`, `B22`, `B32` | `line3` | `C3D20`, `C3D20R` | `hexahedron20` |
-| `CPS3`, `STRI3`, `S3` | `triangle` | `C3D4` | `tetra` |
-| `STRI65`, `CPE6` | `triangle6` | `C3D4H` | `tetra`** |
-| `S8R`, `S8R5` | `quad8` | `C3D10`, `C3D10M` | `tetra10` |
-| `S9R5` | `quad9` | `C3D6` | `wedge` |
-| | | `C3D15` | `wedge15` |
+| `line` | `B31` | `B21` | `T3D2`, `R3D2`, `B33`, `PIPE31`, `SAX1`, `FRAME3D` |
+| `line3` | `B32` | `B22` | `T3D3`, `PIPE32`, `SAX2` |
+| `triangle` | `S3` | `CPS3` | `STRI3`, `CPE3`, `CAX3`, `M3D3`, `R3D3` |
+| `triangle6` | `STRI65` (not in CalculiX, whose own is `S6`) | `CPS6` | `CPE6`, `CAX6`, `S6`, `M3D6` |
+| `quad` | `S4` | `CPS4` | `S4R`, `CPE4R`, `CAX4`, `M3D4`, `R3D4` |
+| `quad8` | `S8R` | `CPS8` | `S8R5`, `CPE8R`, `CAX8`, `M3D8` |
+| `quad9` | `S9R5` (not in CalculiX) | `S9R5` | `M3D9` |
+| `tetra`, `tetra10` | `C3D4`, `C3D10` | | `C3D4H`, `C3D10M`, `DC3D4`, `AC3D10` |
+| `pyramid` | `C3D5` (not in CalculiX) | | |
+| `wedge`, `wedge15` | `C3D6`, `C3D15` | | `SC6R`, `DC3D6`, `COH3D6` |
+| `hexahedron`, `hexahedron20` | `C3D8`, `C3D20` | | `C3D8R`, `SC8R`, `COH3D8`, `C3D20RH` |
 
-(*`C3D8*` → `hexahedron`, `S4`/`CPS4`/etc. → `quad`; both map to distinct meshio++ types depending on whether the card is a solid or shell element. **`C3D4H` mapped to the invalid type string `"tetra4"` before v16.7.0; it is `tetra` now, and the writer still names a `tetra` `C3D4`.)
-
-The reverse map (meshio++ → Abaqus) is lossy: several Abaqus names collapse to one meshio++ type, so the writer always emits whichever Abaqus name happens to be *last* in the internal table for that meshio++ type — the originating keyword is not preserved through a read→write round trip.
+The element type of a deck that was read is not kept, so reading and writing it changes `C3D8R` to `C3D8`; put the type you want in the written deck. Elements with a variable number of nodes (`C3D15V`, `C3D27`) and those without a meshio++ shape (springs, connectors) are refused.
 
 ## Data mapping
 
@@ -69,9 +71,13 @@ The reverse map (meshio++ → Abaqus) is lossy: several Abaqus names collapse to
 ## Quirks & limitations
 
 - `translate_cell_names=False` bypasses the lookup table entirely and writes the meshio++ type string as-is; useful for pass-through of unsupported types, but has no C++ equivalent (the C++ writer always looks up the table and throws if the type isn't found).
+- An `*ELEMENT` row takes at most 16 entries, as both programs want it; a longer one (`C3D20`) goes on in the next line.
+- A set or surface name with a blank, a comma or `=`, or that starts with a digit, is written in double quotes, and quoted names are read without them.
+- Side regions on the edges of a shell use `E1`, `E2`, ... as Abaqus does; CalculiX 2.21 refuses these and has no name for a shell's edge in a `*SURFACE`. The edges of plane elements are `S1`, `S2`, ... in both.
+- `tests/python/test_abaqus.py` runs CalculiX (in the `crosscheck` job of `ci.yml`) on decks of every solid type it has, and compares its volumes and the force a pressure puts on each face.
 - `GENERATE` sets need the 3 numbers `start,end,step` or raise `ReadError`, as does a set that reaches itself through another.
 - `*INCLUDE`s nest at most 8 deep.
-- The C++ writer is only attempted when `float_fmt == ".16e"` and `translate_cell_names == True`.
+- The C++ writer is only attempted when `float_fmt is None` and `translate_cell_names == True`.
 
 ## Notes
 

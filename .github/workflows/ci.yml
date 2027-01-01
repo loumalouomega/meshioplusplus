@@ -3237,6 +3237,53 @@ jobs:
         run: python -m pytest tests/python/test_frd.py -v
 
   # --------------------------------------------------------------------------
+  # Files read and written by the programs they are for: CalculiX runs the
+  # Abaqus decks, FreeFEM integrates over its meshes, pyNastran reads the decks
+  # and .op2 results, Gmsh its own formats, ezdxf audits the drawings and pypcd4
+  # reads the clouds. The tests skip where a program is missing; the variable
+  # below fails every skip, so this job cannot go green without them. Pinned in
+  # requirements/crosscheck.in: a new release is checked before it is taken.
+  # --------------------------------------------------------------------------
+  crosscheck:
+    name: Formats in other programs
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Fetch Git LFS content
+        id: lfs
+        run: bash tools/fetch-lfs.sh
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The X and GL libraries are what Gmsh's wheel links.
+      - name: Install meshio++ and the programs
+        env:
+          CMAKE_ARGS: -DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_ZLIB=ON
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libhdf5-dev libnetcdf-dev zlib1g-dev pkg-config \
+            calculix-ccx freefem++ libfreefem++ \
+            libglu1-mesa libxcursor1 libxft2 libxinerama1
+          python -m pip install --require-hashes -r requirements/crosscheck.txt
+          pip install --no-build-isolation --no-deps .
+
+      - name: Tests, a skip fails
+        if: steps.lfs.outputs.available != 'false'
+        env:
+          MESHIOPLUSPLUS_FAIL_ON_SKIP: "1"
+        run: >-
+          python -m pytest -n 4 tests/python/test_abaqus.py tests/python/test_dxf.py
+          tests/python/test_freefem.py tests/python/test_gmsh.py
+          tests/python/test_lagrange_gmsh_order.py tests/python/test_nastran.py
+          tests/python/test_nastran_op2_write.py tests/python/test_pcd.py
+
+  # --------------------------------------------------------------------------
   # The MCP server with its extra installed. The default `test` matrix keeps
   # exercising test_mcp.py's pure half (the payload layer, the sandbox, the
   # parity guard) with the `mcp` SDK absent -- that split is the point; this

@@ -52,6 +52,7 @@
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "../detail/flat_id_map.hpp"
 #include "../detail/row_writer.hpp"
+#include "../detail/short_number.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/text_cursor.hpp"
 #include "../detail/open_source.hpp"
@@ -62,25 +63,10 @@ namespace meshioplusplus {
 
 namespace {
 
-const std::unordered_map<std::string, std::string>& abaqus_to_meshio() {
-    static const std::unordered_map<std::string, std::string> m = [] {
-        std::unordered_map<std::string, std::string> r;
-        for (const auto& kv : detail::abaqus_type_table())
-            r[kv.first] = kv.second;
-        return r;
-    }();
-    return m;
-}
-
-const std::unordered_map<std::string, std::string>& meshio_to_abaqus() {
-    static const std::unordered_map<std::string, std::string> m = [] {
-        std::unordered_map<std::string, std::string> r;
-        for (const auto& kv : detail::abaqus_type_table())
-            r[kv.second] = kv.first;  // last wins
-        return r;
-    }();
-    return m;
-}
+// The most characters Abaqus and CalculiX read of a number on a data line, and the most entries
+// they read on one of `*ELEMENT`.
+constexpr std::size_t kAbqNumberWidth = 20;
+constexpr std::size_t kAbqEntriesPerLine = 16;
 
 std::string abaqus_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
@@ -112,6 +98,37 @@ std::vector<std::string_view> split(std::string_view rS, char sep) {
 
 // --- parameter parsing --------------------------------------------------------
 
+// A name in double quotes, which may then hold blanks, commas and `=`.
+std::string_view abq_unquote(std::string_view Name) {
+    return Name.size() >= 2 && Name.front() == '"' && Name.back() == '"'
+               ? Name.substr(1, Name.size() - 2)
+               : Name;
+}
+
+// The trimmed words between the commas that stand outside quotes.
+void abq_split_quoted(std::string_view Line, std::vector<std::string_view>& rOut) {
+    rOut.clear();
+    bool quoted = false;
+    std::size_t first = 0;
+    for (std::size_t k = 0; k <= Line.size(); ++k) {
+        if (k < Line.size() && Line[k] == '"')
+            quoted = !quoted;
+        if (k == Line.size() || (Line[k] == ',' && !quoted)) {
+            rOut.push_back(abaqus_trim_view(Line.substr(first, k - first)));
+            first = k + 1;
+        }
+    }
+}
+
+// A set's or surface's name as the writer gives it: in quotes when it holds what would end it or
+// starts as a number does.
+std::string abq_label(const std::string& rName) {
+    if (!rName.empty() && !std::isdigit(static_cast<unsigned char>(rName.front())) &&
+        rName.find_first_of(" ,=\t") == std::string::npos)
+        return rName;
+    return '"' + rName + '"';
+}
+
 // The comma-separated `KEY` / `KEY=VALUE` parameters on a `*KEYWORD` line, keys
 // upper-cased (the Python reference's `get_param_map`). A bare key maps to an
 // empty value, which is how `GENERATE` is detected.
@@ -121,13 +138,15 @@ std::vector<std::string_view> split(std::string_view rS, char sep) {
 // keyword and the real parameter under the same key, and the first one in wins.
 std::unordered_map<std::string, std::string> abq_param_map(std::string_view rLine) {
     std::unordered_map<std::string, std::string> out;
-    for (const auto word : split(rLine, ',')) {
+    std::vector<std::string_view> words;
+    abq_split_quoted(rLine, words);
+    for (const auto word : words) {
         const std::size_t eq = word.find('=');
         if (eq == std::string::npos)
             out.insert_or_assign(abaqus_upper(abaqus_trim(word)), std::string());
         else
             out.insert_or_assign(abaqus_upper(abaqus_trim(word.substr(0, eq))),
-                                 abaqus_trim(word.substr(eq + 1)));
+                                 std::string(abq_unquote(abaqus_trim_view(word.substr(eq + 1)))));
     }
     return out;
 }
@@ -207,8 +226,10 @@ std::vector<std::string_view> abq_data_lines(const std::vector<std::string_view>
  */
 void abq_read_set(const std::vector<std::string_view>& rRows, bool Generate,
                   std::vector<std::int64_t>& rIds, std::vector<std::string>& rNames) {
+    std::vector<std::string_view> words;
     for (const auto row : rRows) {
-        for (const auto tok : split(row, ',')) {
+        abq_split_quoted(row, words);
+        for (const auto tok : words) {
             if (tok.empty())
                 continue;
             const bool numeric =
@@ -216,7 +237,7 @@ void abq_read_set(const std::vector<std::string_view>& rRows, bool Generate,
             if (numeric)
                 rIds.push_back(detail::strtoll_token(tok));
             else
-                rNames.emplace_back(tok);
+                rNames.emplace_back(abq_unquote(tok));
         }
     }
     if (Generate) {
@@ -247,7 +268,6 @@ void abq_read_set(const std::vector<std::string_view>& rRows, bool Generate,
 
 void abq_read_lines(const std::vector<std::string_view>& rLines, const std::string& rPath,
                     AbqFile& rOut, int Depth) {
-    const auto& a2m = abaqus_to_meshio();
     std::size_t i = 0;
     while (i < rLines.size()) {
         const std::string_view line = rLines[i];
@@ -312,12 +332,9 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             const std::string etype = abq_param(params, "TYPE");
             if (etype.empty())
                 throw ReadError("Abaqus ELEMENT without TYPE");
-            auto it = a2m.find(abaqus_upper(etype));
-            if (it == a2m.end())
-                it = a2m.find(etype);  // types are case-sensitive in some files
-            if (it == a2m.end())
+            const std::string mtype = detail::abaqus_named_cell_type(abaqus_upper(etype));
+            if (mtype.empty())
                 throw ReadError("Abaqus element type not supported: " + etype);
-            const std::string mtype = it->second;
             const int n = num_nodes_per_cell().count(mtype) ? num_nodes_per_cell().at(mtype) : 0;
             if (n == 0)
                 throw ReadError("Abaqus: unknown node count for " + mtype);
@@ -379,11 +396,12 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             if (name.empty() || (!type.empty() && type != "ELEMENT"))
                 continue;  // node-based surfaces have no facets: skip, don't fail
             std::vector<std::pair<std::string, std::string>> members;
+            std::vector<std::string_view> tok;
             for (const auto row : rows) {
-                const auto tok = split(row, ',');
+                abq_split_quoted(row, tok);
                 if (tok.size() < 2 || tok[0].empty() || tok[1].empty())
                     continue;
-                members.emplace_back(tok[0], abaqus_upper(std::string(tok[1])));
+                members.emplace_back(abq_unquote(tok[0]), abaqus_upper(std::string(tok[1])));
             }
             rOut.mSurfaces.emplace_back(name, std::move(members));
         } else if (kw == "INCLUDE") {
@@ -991,30 +1009,30 @@ void write_abaqus(const std::string& rPath, const Mesh& rMesh) {
     os << detail::provenance_render_lines(detail::SlotTier::Block, "");
     os << "*NODE\n";
     {
-        // Node rows formatted in parallel chunks, streamed in order
-        // (row_writer.hpp): the same bytes as snprintf_c row by row.
+        // Node rows formatted in parallel chunks, streamed in order (row_writer.hpp).
         const detail::DoubleView pv(points);
-        const detail::CNumber num;
         detail::write_row_chunks(os, n,
                                  [&](std::size_t First, std::size_t Last, std::string& rBuf) {
                                      for (std::size_t i = First; i < Last; ++i) {
                                          detail::append_int(rBuf, static_cast<std::int64_t>(i + 1));
-                                         for (std::size_t c = 0; c < dim; ++c)
-                                             num.Append(rBuf, ", %.16e", pv[i * dim + c]);
+                                         for (std::size_t c = 0; c < dim; ++c) {
+                                             rBuf += ", ";
+                                             rBuf += detail::short_number(pv[i * dim + c],
+                                                                          kAbqNumberWidth);
+                                         }
                                          rBuf += '\n';
                                      }
                                  });
     }
 
-    const auto& m2a = meshio_to_abaqus();
     std::size_t eid = 0;
     for (const auto cb : rMesh.CellRange()) {
-        auto it = m2a.find(cb.Type());
-        if (it == m2a.end())
+        const std::string type = detail::abaqus_written_type(cb.Type(), dim == 2);
+        if (type.empty())
             throw WriteError("Abaqus writer: unsupported cell type " + cb.Type());
         const NDArray& conn = cb.Conn();
         std::size_t k = detail::cols(conn);
-        os << "*ELEMENT, TYPE=" << it->second << "\n";
+        os << "*ELEMENT, TYPE=" << type << "\n";
         const detail::Int64View cv(conn);
         const std::size_t first_eid = eid;
         detail::write_row_chunks(
@@ -1022,7 +1040,7 @@ void write_abaqus(const std::string& rPath, const Mesh& rMesh) {
                 for (std::size_t r = First; r < Last; ++r) {
                     detail::append_int(rBuf, static_cast<std::int64_t>(first_eid + r + 1));
                     for (std::size_t j = 0; j < k; ++j) {
-                        rBuf += ',';
+                        rBuf += (j + 1) % kAbqEntriesPerLine == 0 ? ",\n" : ",";
                         detail::append_int(rBuf, cv[r * k + j] + 1);
                     }
                     rBuf += '\n';
@@ -1053,29 +1071,31 @@ void write_abaqus(const std::string& rPath, const Mesh& rMesh) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Cell)
             continue;
-        os << "*ELSET, ELSET=" << r.mName << "\n";
+        os << "*ELSET, ELSET=" << abq_label(r.mName) << "\n";
         write_ids(std::vector<std::int64_t>(r.Entries(), r.Entries() + r.NumEntries()));
     }
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Point)
             continue;
-        os << "*NSET, NSET=" << r.mName << "\n";
+        os << "*NSET, NSET=" << abq_label(r.mName) << "\n";
         write_ids(std::vector<std::int64_t>(r.Entries(), r.Entries() + r.NumEntries()));
     }
     for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Side)
             continue;
-        os << "*SURFACE, NAME=" << r.mName << ", TYPE=ELEMENT\n";
+        os << "*SURFACE, NAME=" << abq_label(r.mName) << ", TYPE=ELEMENT\n";
         const std::int64_t* e = r.Entries();
         for (std::size_t k = 0; k < r.NumEntries(); ++k) {
             const auto [b, row] = detail::global_to_block_row(bases, e[k * 2]);
             (void)row;
             if (b == static_cast<std::size_t>(-1))
                 continue;
-            const std::string face =
-                detail::abaqus_face_name(std::string(rMesh.Cells(b).Type()), e[k * 2 + 1]);
+            const std::string type(rMesh.Cells(b).Type());
+            const bool shell =
+                dim != 2 && (type.starts_with("triangle") || type.starts_with("quad"));
+            const std::string face = detail::abaqus_face_name(type, e[k * 2 + 1], shell);
             if (face.empty())
                 continue;  // no Abaqus identifier for this type/facet pair
             os << (e[k * 2] + 1) << ", " << face << "\n";

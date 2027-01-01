@@ -17,7 +17,6 @@
 // System includes
 #include <cstddef>
 #include <cstdint>
-#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -151,8 +150,10 @@ std::string gmo_encode_vertices(const char* pData, std::size_t Count, std::size_
 std::string gmo_encode_indices(const char* pData, std::size_t Count, std::size_t Stride,
                                bool Triangles) {
     // Version 1 of the index codecs is the one the extension takes.
-    static std::once_flag once;
-    std::call_once(once, [] { meshopt_encodeIndexVersion(1); });
+    [[maybe_unused]] static const bool set = [] {
+        meshopt_encodeIndexVersion(1);
+        return true;
+    }();
     std::vector<unsigned int> indices(Count);
     unsigned int largest = 0;
     for (std::size_t i = 0; i < Count; ++i) {

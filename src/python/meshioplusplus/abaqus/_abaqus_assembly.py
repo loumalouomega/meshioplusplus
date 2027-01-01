@@ -19,16 +19,26 @@ from __future__ import annotations
 
 import math
 import pathlib
+import re
 
 import numpy as np
 
 from .._common import num_nodes_per_cell
 from .._exceptions import ReadError
 from .._mesh import CellBlock, Mesh
+from ._types import abaqus_named_cell_type
 
 
 def _split(line):
-    return [t.strip() for t in line.split(",")]
+    """The words between the commas that stand outside quotes."""
+    if '"' not in line:
+        return [t.strip() for t in line.split(",")]
+    return [t.strip() for t in re.split(r',(?=(?:[^"]*"[^"]*")*[^"]*$)', line)]
+
+
+def _unquote(name):
+    """A name without the quotes that let it hold blanks, commas and ``=``."""
+    return name[1:-1] if len(name) > 1 and name[0] == name[-1] == '"' else name
 
 
 def _params(line):
@@ -37,7 +47,7 @@ def _params(line):
     out = {}
     for word in _split(line):
         key, eq, value = word.partition("=")
-        out[key.strip().upper()] = value.strip() if eq else ""
+        out[key.strip().upper()] = _unquote(value.strip()) if eq else ""
     return out
 
 
@@ -138,7 +148,7 @@ def _read_set(rows, generate):
             if _is_number(tok):
                 ids.append(_integer(tok))
             else:
-                refs.append(tok)
+                refs.append(_unquote(tok))
     if generate:
         if len(ids) < 3:
             raise ReadError("Abaqus: GENERATE needs first, last, step")
@@ -156,8 +166,6 @@ def _read_set(rows, generate):
 
 
 def _parse(lines):
-    from ._abaqus import abaqus_to_meshio_type
-
     scope = _Scope()
     i = 0
     while i < len(lines):
@@ -203,9 +211,7 @@ def _parse(lines):
             etype = params.get("TYPE", "")
             if not etype:
                 raise ReadError("Abaqus ELEMENT without TYPE")
-            mtype = abaqus_to_meshio_type.get(
-                etype.upper()
-            ) or abaqus_to_meshio_type.get(etype)
+            mtype = abaqus_named_cell_type(etype.upper())
             if mtype is None:
                 raise ReadError(f"Abaqus element type not supported: {etype}")
             n = num_nodes_per_cell.get(mtype, 0)
@@ -242,7 +248,7 @@ def _parse(lines):
             for row in rows:
                 tok = _split(row)
                 if len(tok) >= 2 and tok[0] and tok[1]:
-                    members.append((tok[0], tok[1].upper()))
+                    members.append((_unquote(tok[0]), tok[1].upper()))
             scope.surfaces.append((name, members))
     return scope
 

@@ -33,6 +33,7 @@
 
 // Project includes (private, not installed)
 #include "json_value.hpp"
+#include "short_number.hpp"
 #include "utf8.hpp"
 
 namespace meshioplusplus::detail {
@@ -549,13 +550,7 @@ void append_json_number(std::string& rOut, double Value) {
         rOut += std::to_string(static_cast<std::int64_t>(Value));
         return;
     }
-    char buf[40];
-    for (const char* fmt : {"%.15g", "%.16g", "%.17g"}) {
-        snprintf_c(buf, sizeof(buf), fmt, Value);
-        if (parse_double(std::string(buf)) == Value)
-            break;
-    }
-    rOut += buf;
+    rOut += short_number(Value);
 }
 
 }  // namespace meshioplusplus::detail

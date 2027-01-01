@@ -17,7 +17,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | Format name | Extensions | Read | Write | Extra dependencies | Round trip |
 |---|---|---|---|---|---|
 | [`3mf`](./formats/3mf.md) | `.3mf` | ✓ (objects, components, build, model parts, base materials and colour groups) | ✓ | — | [1/8 cells · no data · regions C](./conformance.md#3mf) |
-| [`abaqus`](./formats/abaqus.md) | `.inp` | ✓ | ✓ | — | [6/8 cells · no data · regions CPS](./conformance.md#abaqus) |
+| [`abaqus`](./formats/abaqus.md) | `.inp` | ✓ | ✓ | — | [7/8 cells · no data · regions CPS](./conformance.md#abaqus) |
 | [`abaqus_fil`](./formats/abaqus_fil.md) | `.fil` (ASCII and binary results) | ✓ | ✓ | — | [7/8 cells · no data · regions CPS](./conformance.md#abaqus-fil) |
 | [`adcirc`](./formats/adcirc.md) | `.14`, `.grd` | ✓ (`fort.14` grid; `fort.63`/`fort.64` results as steps) | ✓ (grid) | — | [1/8 cells · no data](./conformance.md#adcirc) |
 | [`ansys`](./formats/ansys.md) | `.msh`, `.cas` | ✓ (a `.cas` with its `.dat` data) | ✓ | — | [4/8 cells · no data · regions C](./conformance.md#ansys) |
@@ -728,7 +728,7 @@ meshioplusplus.mfem.write(filename, mesh, grid_functions=False, nurbs=None)
 
 Abaqus is one of the three Phase-1 [named region](./regions.md) formats (with gmsh and MED), and the only one that can express a **side set**: `*NSET` → point regions, `*ELSET` → cell regions and `*SURFACE, TYPE=ELEMENT` → side regions, in both the C++ core and the Python reference. Abaqus names its groups but has no integer id for them, so a region's `tag` is not preserved. Face identifiers (`S1`..`S6`) are remapped to meshio++'s own facet numbering — the two differ, and the per-type table is spelled out in [Named regions](./regions.md#abaqus-face-identifiers).
 
-`meshioplusplus.abaqus.write(filename, mesh)` — no extra options.
+`meshioplusplus.abaqus.write(filename, mesh, float_fmt=None, translate_cell_names=True)` — `float_fmt` is the format of the coordinates (by default the shortest text of at most 20 characters, the most Abaqus and CalculiX read) and `translate_cell_names=False` writes meshio++'s own type names.
 
 ### LS-DYNA (`.k`, `.key`, `.dyn`)
 

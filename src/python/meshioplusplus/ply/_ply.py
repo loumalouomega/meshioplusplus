@@ -9,7 +9,7 @@ import sys
 import numpy as np
 
 from .. import _provenance
-from .._common import warn
+from .._common import shallow_copy, warn
 from .._exceptions import ReadError, WriteError
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
@@ -433,8 +433,8 @@ def write(filename, mesh: Mesh, binary: bool = True, skin: bool = True):  # noqa
             fh.write(f"element face {num_cells:d}\n".encode())
 
             # possibly cast down to int32
-            # TODO don't alter the mesh data
             has_cast = False
+            mesh = shallow_copy(mesh)
             for k, cell_block in enumerate(mesh.cells):
                 if cell_block.data.dtype == np.int64:
                     if (

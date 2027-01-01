@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import pathlib
+import re
 
 import pytest
 
@@ -75,3 +76,10 @@ def test_every_notebook_is_understood(tool, tmp_path, capsys):
 def test_a_header_that_is_gone_is_named(tool):
     assert tool.missing_includes('#include "mio_notebook.hpp"\n') == []
     assert tool.missing_includes('#include "gone.hpp"\n') == ["gone.hpp"]
+
+
+def test_every_notebook_runs_on_the_kernel_in_ci():
+    workflow = (REPO / ".github" / "workflows" / "notebooks.yml").read_text()
+    named = re.findall(r"^ +notebooks: (\d\d_.*)$", workflow, re.M)
+    notebooks = (REPO / "example" / "cpp").glob("*.ipynb")
+    assert sorted(" ".join(named).split()) == sorted(p.stem for p in notebooks)

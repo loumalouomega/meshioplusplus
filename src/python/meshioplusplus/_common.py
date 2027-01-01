@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 from xml.etree import ElementTree as ET
 
@@ -219,6 +220,33 @@ def fortran_real(text: str) -> float:
         if at <= 0 or spelled[at - 1] in "eE":
             raise
         return float(spelled[:at] + "E" + spelled[at:])
+
+
+def shallow_copy(mesh):
+    """A mesh that shares every array with ``mesh`` but has its own lists and dicts, for a
+    writer to change what it holds without the caller's mesh changing."""
+    out = copy.copy(mesh)
+    out.cells = list(mesh.cells)
+    out.point_data = dict(mesh.point_data)
+    out.cell_data = {name: list(blocks) for name, blocks in mesh.cell_data.items()}
+    out.field_data = dict(mesh.field_data)
+    out.regions = list(mesh.regions)
+    out._extra_cell_sets = dict(mesh._extra_cell_sets)
+    return out
+
+
+def short_number(value, width: int = 0) -> str:
+    """The shortest of ``%.15g``, ``%.16g`` and ``%.17g`` that reads back as ``value``, or
+    fewer digits when that has more than ``width`` (0: any) characters. Twin of
+    ``detail::short_number``."""
+    for digits in (15, 16, 17):
+        text = f"{value:.{digits}g}"
+        if float(text) == value:
+            break
+    while width and len(text) > width and digits > 1:
+        digits -= 1
+        text = f"{value:.{digits}g}"
+    return text
 
 
 def unit_vector(v, zero: str = "keep") -> list:
