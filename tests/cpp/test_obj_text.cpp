@@ -347,9 +347,13 @@ TEST(ObjText, TagsAreCaseSensitive) {
 
 TEST(ObjText, ATagOnlyEndsAtABlank) {
     // `v,1` and `f/1` are tags of their own, not a vertex and a face.
-    const mt::Mesh m = obj_read("v,1 2 3\nf/1 2 3\n");
+    const mt::Mesh m = obj_read("o a\nv,1 2 3\nf/1 2 3\n");
     EXPECT_EQ(m.NumPoints(), 0u);
     EXPECT_EQ(m.NumCellBlocks(), 0u);
+}
+
+TEST(ObjText, AFileWithNoLineOfObjIsRefused) {
+    EXPECT_EQ(obj_error("v,1 2 3\nf/1 2 3\n"), "OBJ: no line of the file is one of an OBJ file");
 }
 
 TEST(ObjText, RowsOfOneAttributeWithDifferentLengthsAreRefused) {
@@ -373,13 +377,14 @@ TEST(ObjText, FaceItemsAreTheirLeadingInteger) {
             EXPECT_EQ(obj_cell(m, 0, 3 * c + k), static_cast<std::int64_t>(k));
 }
 
-TEST(ObjText, FaceIndicesAreNotRangeCheckedOrMadeRelative) {
+TEST(ObjText, FaceIndicesAreNotRangeCheckedAndNegativeOnesCountBack) {
+    // One vertex so far: -1 is it, and anything before the first one is -1.
     const mt::Mesh m = obj_read("v 0 0 0\nf 1 2 99\nf -1 -2 -3\nf 0 +1 07\n");
     ASSERT_EQ(m.Cells(0).NumCells(), 3u);
     EXPECT_EQ(obj_cell(m, 0, 2), 98);
-    EXPECT_EQ(obj_cell(m, 0, 3), -2);
-    EXPECT_EQ(obj_cell(m, 0, 4), -3);
-    EXPECT_EQ(obj_cell(m, 0, 5), -4);
+    EXPECT_EQ(obj_cell(m, 0, 3), 0);
+    EXPECT_EQ(obj_cell(m, 0, 4), -1);
+    EXPECT_EQ(obj_cell(m, 0, 5), -1);
     EXPECT_EQ(obj_cell(m, 0, 6), -1);
     EXPECT_EQ(obj_cell(m, 0, 7), 0);
     EXPECT_EQ(obj_cell(m, 0, 8), 6);

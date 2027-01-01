@@ -2037,7 +2037,7 @@ SPEC: dict[str, dict] = {
         "points": "exact",
         "point_data": {"p_f64": "float64", "p_i32": "int32", "p_vec": "float64"},
         "cell_data": {"c_f64": "float64", "c_i32": "int32"},
-        "field_data": False,
+        "field_data": True,
         "regions": ["cell", "point", "side"],
     },
     "xyz": {
