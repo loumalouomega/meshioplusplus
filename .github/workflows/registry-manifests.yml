@@ -3,15 +3,20 @@
 # release, and attached to that release as one zip. It sends nothing to a registry: each
 # wants a pull request from a person (doc/packaging.md).
 #
-# It runs when `cli` and when `wheels` have finished a tag, because the Windows command
-# line comes from one and the source distribution on PyPI from the other: whichever
-# finishes last has every archive, and the zip of the first is replaced.
+# `cli` and `wheels` each call it when they have published a tag, because the Windows
+# command line comes from one and the source distribution on PyPI from the other:
+# whichever finishes last has every archive, and the zip of the first is replaced. It is
+# called rather than triggered by `workflow_run`, which would run with write access on a
+# ref named by the triggering run.
 name: registry-manifests
 
 on:
-  workflow_run:
-    workflows: [cli, wheels]
-    types: [completed]
+  workflow_call:
+    inputs:
+      tag:
+        description: The release's tag, such as v24.0.0
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
@@ -25,22 +30,17 @@ jobs:
   manifests:
     name: Write the registries' manifests
     runs-on: ubuntu-24.04
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
     concurrency:
-      group: registry-manifests-${{ inputs.tag || github.event.workflow_run.head_branch }}
+      group: registry-manifests-${{ inputs.tag }}
     permissions:
       contents: write # to attach the zip to the release
     env:
-      TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ inputs.tag || github.event.workflow_run.head_branch }}
+          ref: refs/tags/${{ inputs.tag }}
           lfs: false
           persist-credentials: false
       - name: Fetch the release's archives

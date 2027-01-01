@@ -52,7 +52,7 @@ python tools/gen_registry_manifests.py --out registry --assets release-files
 
 The ConanCenter recipe and the vcpkg port are derived from the ones in the repository, without the options whose library the registry does not have (a Conan option needs a recipe to require, a vcpkg feature a port to depend on). The conda recipe the Homebrew formula and the BinaryBuilder recipe are the files of `packages/conda/`, `packages/homebrew/` and `packages/julia/` with the version and the checksum filled in. The conda recipe has two outputs, `libmeshioplusplus` (the C and C++ libraries) and `meshioplusplus` (the Python package, whose `meshioplusplus` command is the Python one).
 
-The `registry-manifests` workflow runs the tool when a tag's `cli` and `wheels` workflows have finished, and attaches `meshioplusplus-registry-manifests-<version>.zip` to the release; it can be started by hand with a tag. The `packages` workflow builds the ConanCenter and conda recipes from the commit's own source distribution, and the flake.
+The `cli` and `wheels` workflows call the `registry-manifests` workflow, which runs the tool, when each has published a tag, and attaches `meshioplusplus-registry-manifests-<version>.zip` to the release; it can be started by hand with a tag. The `packages` workflow builds the ConanCenter and conda recipes from the commit's own source distribution, and the flake.
 
 ## Submitting a release {#submitting}
 
