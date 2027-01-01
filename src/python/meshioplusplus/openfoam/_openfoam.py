@@ -29,6 +29,7 @@ from .._face_cells import node_adjacency as _node_adjacency  # noqa: F401
 from .._face_cells import reconstruct_cell as _reconstruct_cell  # noqa: F401
 from .._face_cells import triple as _triple  # noqa: F401
 from .._mesh import CellBlock, Mesh
+from .._regions import Region
 
 logger = logging.getLogger(__name__)
 
@@ -657,6 +658,17 @@ def _build_boundary_cells(boundary, faces):
     return cells, tags, patch_tags
 
 
+def _patch_regions(boundary, tags):
+    """Each patch as a ``cell`` region of its boundary cells, empty ones included;
+    ``defaultFaces`` is OpenFOAM's name for the faces no patch was given."""
+    family = np.concatenate(tags) if tags else np.zeros(0, dtype=int)
+    return [
+        Region(name, "cell", np.flatnonzero(family == -(k + 1)), dim=2)
+        for k, name in enumerate(boundary)
+        if name != "defaultFaces"
+    ]
+
+
 # ---------------------------------------------------------------------------
 # polyMesh path resolution
 # ---------------------------------------------------------------------------
@@ -729,6 +741,7 @@ def read(filename) -> Mesh:
         cells=cells,
         cell_data={"cell_tags": cell_data_tags} if cell_data_tags else {},
     )
+    mesh.regions = _patch_regions(boundary, cell_data_tags)
     mesh.cell_tags = patch_tags
     mesh.point_tags = {}
     return mesh

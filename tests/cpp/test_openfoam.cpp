@@ -1493,7 +1493,7 @@ TEST(OpenFoamWriter, DecomposedZonesComeBackAsInTheSerialCase) {
             meshioplusplus::read_openfoam((base / "ser" / "case.foam").string(), ser_info);
         const auto got = zone_entries(dec);
         const auto want = zone_entries(ser);
-        EXPECT_EQ(got.size(), 4u);
+        EXPECT_EQ(got.size(), 5u);  // four zones, and the baffle's boundary faces as a patch
         EXPECT_EQ(got, want);
         EXPECT_EQ(
             got.at("core:" + std::to_string(static_cast<int>(meshioplusplus::RegionKind::Cell))),
@@ -2177,8 +2177,46 @@ TEST(OpenFoamRealForms, CollatedBlocksWithoutAnEnclosingList) {
     foam_expect_one_cell(base);
     meshioplusplus::OpenFoamInfo info;
     const meshioplusplus::Mesh mesh = meshioplusplus::read_openfoam(base.string(), info);
-    ASSERT_EQ(mesh.NumRegions(), 1u);
+    ASSERT_EQ(mesh.NumRegions(), 2u);  // the topoSet and the cell's one patch
     EXPECT_EQ(mesh.Region(0).mName, "set:one");
+    fs::remove_all(base, ec);
+}
+
+// The groups of a mesh from another format: a region of boundary cells and a region of sides
+// each name a patch, and the patches come back as regions. The mesh has no `cell_tags`.
+TEST(OpenFoamWriter, SurfaceRegionsBecomePatches) {
+    const fs::path base = temp_case_dir();
+    meshioplusplus::Mesh tet;
+    tet.AssignPoints(mt::points_from({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}));
+    tet.AddCellBlock("tetra", mt::conn_from({{0, 1, 2, 3}}));
+    tet.AddCellBlock("triangle", mt::conn_from({{0, 2, 1}, {0, 1, 3}}));
+    const auto region = [&](const char* pName, meshioplusplus::RegionKind kind, int dim,
+                            std::vector<std::size_t> shape, std::vector<std::int64_t> ids) {
+        meshioplusplus::NDArray arr(meshioplusplus::DType::Int64, std::move(shape));
+        std::copy(ids.begin(), ids.end(), arr.As<std::int64_t>());
+        tet.AddRegion(meshioplusplus::Region(pName, kind, dim, -1, std::move(arr)));
+    };
+    region("fluid", meshioplusplus::RegionKind::Cell, 3, {1}, {0});
+    region("hot inlet", meshioplusplus::RegionKind::Cell, 2, {1}, {1});
+    region("rest", meshioplusplus::RegionKind::Cell, -1, {2}, {1, 2});  // shares a face
+    region("slant", meshioplusplus::RegionKind::Side, -1, {1, 2}, {0, 1});
+    meshioplusplus::write_openfoam((base / "case.foam").string(), tet, {}, {});
+    meshioplusplus::OpenFoamInfo info;
+    const meshioplusplus::Mesh back =
+        meshioplusplus::read_openfoam((base / "case.foam").string(), info);
+
+    std::map<std::string, std::size_t> sizes;  // cell regions alone
+    for (std::size_t i = 0; i < back.NumRegions(); ++i)
+        if (back.Region(i).mKind == meshioplusplus::RegionKind::Cell)
+            sizes[back.Region(i).mName] = back.Region(i).NumEntries();
+    // "hot inlet" is no dictionary key, and the fourth face belongs to no region
+    const std::map<std::string, std::size_t> expected{
+        {"fluid", 1}, {"hot_inlet", 1}, {"rest", 1}, {"slant", 1}};
+    EXPECT_EQ(sizes, expected);
+    EXPECT_EQ(info.mCellTags.size(), 4u);
+    // the surface regions are patches, not empty zones as well
+    EXPECT_EQ(slurp(base / "constant" / "polyMesh" / "cellZones").find("rest"), std::string::npos);
+    std::error_code ec;
     fs::remove_all(base, ec);
 }
 

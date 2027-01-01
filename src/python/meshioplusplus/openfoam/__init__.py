@@ -73,9 +73,10 @@ def write(
     directory rather than a file.
 
     Patch names and types are taken from ``mesh.cell_tags`` and
-    ``mesh.openfoam_patch_types`` when present (both are set by :func:`read`); a
-    mesh carrying neither -- anything converted from another format -- gets a
-    single ``defaultFaces`` patch, which is what ``blockMesh`` itself produces.
+    ``mesh.openfoam_patch_types`` when present (both are set by :func:`read`).
+    In a mesh converted from another format each named region of boundary cells
+    or sides is a patch of type ``patch``, and the faces in none of them join
+    ``defaultFaces``, which is what ``blockMesh`` itself produces.
 
     ``binary`` (v15.5.0, roadmap §1.1) writes ``points``/``owner``/``neighbour``/
     zone label lists as raw little-endian bytes and ``faces`` the same

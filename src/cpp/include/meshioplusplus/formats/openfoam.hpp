@@ -276,9 +276,9 @@ MESHIOPLUSPLUS_API MeshMetadata read_openfoam_metadata(const std::string& rPath,
  * because it means an internal bug rather than bad input.
  *
  * Boundary patches are recovered from `cell_data["cell_tags"]`'s negative
- * values together with @p rInfo. A mesh carrying none — anything converted
- * from another format — gets a single `defaultFaces` patch of type `patch`,
- * which is what `blockMesh` itself produces and yields a loadable case.
+ * values together with @p rInfo. In a mesh converted from another format each
+ * named region of boundary cells or sides is a patch of type `patch`, and the
+ * faces in none of them join `defaultFaces`, as `blockMesh` itself does.
  * Patches are **not** synthesized from geometry.
  *
  * ASCII only: a binary polyMesh is a documented follow-up, so an explicit

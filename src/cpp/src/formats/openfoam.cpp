@@ -592,6 +592,27 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             add_boundary_block("polygon" + std::to_string(kv.first), kv.second, tag_n[kv.first]);
     }
 
+    // Each patch is also a `cell` region of its boundary cells, which is how another format
+    // gets to keep its name. An empty patch stays as an empty region; `defaultFaces` is
+    // OpenFOAM's name for the faces no patch was given, so it is none.
+    {
+        const std::vector<std::int64_t> bases = detail::block_bases(mesh);
+        std::vector<std::vector<std::int64_t>> members(boundary.size());
+        for (std::size_t b = vol_order.size() + poly_order.size(); b < cell_tags.size(); ++b) {
+            const std::int64_t* fam = cell_tags[b].As<std::int64_t>();
+            for (std::size_t r = 0; r < cell_tags[b].Size(); ++r)
+                members[static_cast<std::size_t>(-fam[r] - 1)].push_back(
+                    detail::block_row_to_global(bases, b, static_cast<std::int64_t>(r)));
+        }
+        for (std::size_t pidx = 0; pidx < boundary.size(); ++pidx) {
+            if (boundary[pidx].mName == "defaultFaces")
+                continue;
+            NDArray arr = NDArray::Uninit(DType::Int64, {members[pidx].size()});
+            std::copy(members[pidx].begin(), members[pidx].end(), arr.As<std::int64_t>());
+            mesh.AddRegion(Region(boundary[pidx].mName, RegionKind::Cell, 2, -1, std::move(arr)));
+        }
+    }
+
     if (!cell_tags.empty())
         mesh.AddCellData("cell_tags", std::move(cell_tags));
 

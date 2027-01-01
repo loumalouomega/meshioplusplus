@@ -2600,3 +2600,47 @@ def test_a_decomposed_write_keeps_sets_and_gives_processor_patches_their_type(tm
     assert regions[("set:few", "cell")] == [1, 3, 4]
     assert regions[("set:rim", "point")] == [0, 5]
     np.testing.assert_array_equal(back.cell_data["T"][0].ravel(), np.arange(cells))
+
+
+def test_named_surfaces_of_another_format_become_patches(tmp_path):
+    """Gmsh's physical surfaces are patches, and come back as groups of cells."""
+    points = np.array([[x, y, z] for z in (0, 1) for y in (0, 1) for x in (0, 1, 2)])
+    hexes = [[0, 1, 4, 3, 6, 7, 10, 9], [1, 2, 5, 4, 7, 8, 11, 10]]
+    mesh = meshioplusplus.Mesh(
+        points.astype(float),
+        [("hexahedron", hexes), ("quad", [[0, 6, 9, 3], [2, 5, 11, 8]])],
+    )
+    mesh.regions = [
+        meshioplusplus.Region("water", "cell", [0, 1], dim=3, tag=1),
+        meshioplusplus.Region("inlet", "cell", [2], dim=2, tag=2),
+        meshioplusplus.Region("outlet", "cell", [3], dim=2, tag=3),
+    ]
+    meshioplusplus.write(tmp_path / "a.msh", mesh, file_format="gmsh")
+    meshioplusplus.write(
+        tmp_path / "case.foam", meshioplusplus.read(tmp_path / "a.msh")
+    )
+    text = (tmp_path / "constant" / "polyMesh" / "boundary").read_text()
+    assert [n for n in ("inlet", "outlet", "defaultFaces") if f"{n}\n" in text] == [
+        "inlet",
+        "outlet",
+        "defaultFaces",
+    ]
+    native = meshioplusplus.openfoam.read(tmp_path / "case.foam")
+    from meshioplusplus.openfoam import _openfoam
+
+    def patches(mesh):
+        found = {r.name: r for r in mesh.regions if r.dim == 2}
+        bases = np.cumsum([0] + [len(c.data) for c in mesh.cells])
+        corners = {}
+        for name, r in found.items():
+            (k,) = r.entries
+            b = int(np.searchsorted(bases, k, side="right")) - 1
+            corners[name] = sorted(mesh.cells[b].data[k - bases[b]])
+        return corners
+
+    expected = {"inlet": [0, 3, 6, 9], "outlet": [2, 5, 8, 11]}
+    assert patches(native) == expected
+    assert patches(_openfoam.read(tmp_path / "case.foam")) == expected
+    meshioplusplus.write(tmp_path / "b.msh", native, file_format="gmsh")
+    names = {r.name: r.dim for r in meshioplusplus.read(tmp_path / "b.msh").regions}
+    assert names["inlet"] == names["outlet"] == 2 and names["water"] == 3

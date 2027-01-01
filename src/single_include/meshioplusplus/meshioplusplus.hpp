@@ -23916,9 +23916,9 @@ MESHIOPLUSPLUS_API MeshMetadata read_openfoam_metadata(const std::string& rPath,
  * because it means an internal bug rather than bad input.
  *
  * Boundary patches are recovered from `cell_data["cell_tags"]`'s negative
- * values together with @p rInfo. A mesh carrying none — anything converted
- * from another format — gets a single `defaultFaces` patch of type `patch`,
- * which is what `blockMesh` itself produces and yields a loadable case.
+ * values together with @p rInfo. In a mesh converted from another format each
+ * named region of boundary cells or sides is a patch of type `patch`, and the
+ * faces in none of them join `defaultFaces`, as `blockMesh` itself does.
  * Patches are **not** synthesized from geometry.
  *
  * ASCII only: a binary polyMesh is a documented follow-up, so an explicit
@@ -274252,6 +274252,27 @@ Mesh read_openfoam(const std::string& rPathIn, const ReadOptions& rOptions, Open
             add_boundary_block("polygon" + std::to_string(kv.first), kv.second, tag_n[kv.first]);
     }
 
+    // Each patch is also a `cell` region of its boundary cells, which is how another format
+    // gets to keep its name. An empty patch stays as an empty region; `defaultFaces` is
+    // OpenFOAM's name for the faces no patch was given, so it is none.
+    {
+        const std::vector<std::int64_t> bases = detail::block_bases(mesh);
+        std::vector<std::vector<std::int64_t>> members(boundary.size());
+        for (std::size_t b = vol_order.size() + poly_order.size(); b < cell_tags.size(); ++b) {
+            const std::int64_t* fam = cell_tags[b].As<std::int64_t>();
+            for (std::size_t r = 0; r < cell_tags[b].Size(); ++r)
+                members[static_cast<std::size_t>(-fam[r] - 1)].push_back(
+                    detail::block_row_to_global(bases, b, static_cast<std::int64_t>(r)));
+        }
+        for (std::size_t pidx = 0; pidx < boundary.size(); ++pidx) {
+            if (boundary[pidx].mName == "defaultFaces")
+                continue;
+            NDArray arr = NDArray::Uninit(DType::Int64, {members[pidx].size()});
+            std::copy(members[pidx].begin(), members[pidx].end(), arr.As<std::int64_t>());
+            mesh.AddRegion(Region(boundary[pidx].mName, RegionKind::Cell, 2, -1, std::move(arr)));
+        }
+    }
+
     if (!cell_tags.empty())
         mesh.AddCellData("cell_tags", std::move(cell_tags));
 
@@ -277455,11 +277476,8 @@ void foam_write_binary_scalar(std::ostream& rOs, double v, int ScalarBits) {
     }
 }
 
-/**
- * @brief Assign every boundary face to a patch.
- *
- * @return per-`GlobalFaces`-face patch index, `-1` for internal or unassigned.
- */
+/// Which patch every boundary face goes to: per `GlobalFaces` face its patch index, `-1` for an
+/// internal face.
 struct FoamPatchAssignment {
     std::vector<std::int64_t> mFacePatch;
     /// per face, the global (block-major) index of the boundary-face cell that claimed it, or -1
@@ -277470,6 +277488,88 @@ struct FoamPatchAssignment {
     std::int64_t mNumInternalTagged = 0;  ///< 2D cell matching an INTERNAL face
 };
 
+/// A region named `set:<name>` is a topoSet (`polyMesh/sets/<name>`), not a zone.
+bool foam_is_set_region(const std::string& rName) {
+    return rName.size() > 4 && rName.compare(0, 4, "set:") == 0;
+}
+
+/// A region that can only name surface cells, or sides: what a patch is made of when the mesh
+/// has no `cell_tags` of its own. `gmsh:` regions are that format's bookkeeping.
+bool foam_is_surface_region(const meshioplusplus::Region& rRegion) {
+    return rRegion.mKind != RegionKind::Point && (rRegion.mDim == 2 || rRegion.mDim < 0) &&
+           !foam_is_set_region(rRegion.mName) && rRegion.mName.compare(0, 5, "gmsh:") != 0;
+}
+
+/// `rName` as an OpenFOAM word: a dictionary key ends at a blank, a quote or a bracket.
+std::string foam_patch_word(const std::string& rName) {
+    std::string word = rName.empty() ? "patch" : rName;
+    for (char& c : word)
+        if (static_cast<unsigned char>(c) <= ' ' ||
+            std::string_view("\"'/;{}()").find(c) != std::string_view::npos)
+            c = '_';
+    return word;
+}
+
+/// The patches that the surface regions of `rMesh` name, for boundary faces no family tag has
+/// claimed: `cell` regions of boundary cells (`rCellFace`: global cell index -> face, or -1),
+/// then `side` regions. A face in several regions goes to the first.
+void foam_patches_from_regions(const Mesh& rMesh, const detail::GlobalFaces& rFaces,
+                               const std::vector<std::int64_t>& rCellFace,
+                               FoamPatchAssignment& rOut) {
+    std::vector<std::int64_t> compact;  // global cell index -> compact volume cell
+    std::int64_t num_shared = 0;
+    for (const RegionKind kind : {RegionKind::Cell, RegionKind::Side}) {
+        for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
+            const meshioplusplus::Region& r = rMesh.Region(i);
+            if (r.mKind != kind || !foam_is_surface_region(r))
+                continue;
+            if (kind == RegionKind::Side && compact.empty()) {
+                compact.assign(rCellFace.size(), -1);
+                for (std::size_t c = 0; c < rFaces.mCellToGlobal.size(); ++c)
+                    compact[static_cast<std::size_t>(rFaces.mCellToGlobal[c])] =
+                        static_cast<std::int64_t>(c);
+            }
+            const auto patch = static_cast<std::int64_t>(rOut.mPatches.size());
+            bool used = false;
+            const std::int64_t* e = r.Entries();
+            for (std::size_t k = 0; k < r.NumEntries(); ++k) {
+                const std::int64_t cell = e[k * r.Stride()];
+                if (cell < 0 || static_cast<std::size_t>(cell) >= rCellFace.size())
+                    continue;
+                std::int64_t face = rCellFace[static_cast<std::size_t>(cell)];
+                if (kind == RegionKind::Side) {
+                    const std::int64_t c = compact[static_cast<std::size_t>(cell)];
+                    const std::int64_t facet = e[2 * k + 1];
+                    if (c < 0 || facet < 0 ||
+                        static_cast<std::size_t>(facet) >=
+                            rFaces.NumCellFaces(static_cast<std::size_t>(c)))
+                        continue;
+                    face = std::abs(rFaces.CellFaces(static_cast<std::size_t>(c))[facet]) - 1;
+                }
+                if (face < 0 || rFaces.mNeighbour[static_cast<std::size_t>(face)] >= 0)
+                    continue;
+                std::int64_t& owner = rOut.mFacePatch[static_cast<std::size_t>(face)];
+                num_shared += owner >= 0 && owner != patch && kind == RegionKind::Cell;
+                if (owner < 0) {
+                    owner = patch;
+                    used = true;
+                }
+            }
+            if (used) {
+                FoamPatchOut p;
+                p.mName = foam_patch_word(r.mName);
+                rOut.mPatches.push_back(std::move(p));
+            }
+        }
+    }
+    if (num_shared > 0)
+        log::warn(
+            "OpenFOAM: {} boundary face(s) are in more than one surface region; a face is on one "
+            "patch, the first",
+            num_shared);
+}
+
+/// Assign every boundary face to a patch: by family tag, then by surface region.
 FoamPatchAssignment foam_assign_patches(const Mesh& rMesh, const detail::GlobalFaces& rFaces,
                                         const OpenFoamInfo& rInfo) {
     FoamPatchAssignment out;
@@ -277510,6 +277610,7 @@ FoamPatchAssignment foam_assign_patches(const Mesh& rMesh, const detail::GlobalF
     }
 
     const detail::FaceLookup lookup(rFaces);
+    std::vector<std::int64_t> cell_face(static_cast<std::size_t>(detail::total_cells(bases)), -1);
     const bool have_tags = rMesh.HasCellData("cell_tags");
 
     for (std::size_t block : rFaces.mNonCellBlocks) {
@@ -277551,13 +277652,16 @@ FoamPatchAssignment foam_assign_patches(const Mesh& rMesh, const detail::GlobalF
                 ++out.mNumInternalTagged;
                 continue;
             }
+            const std::int64_t global =
+                detail::block_row_to_global(bases, block, static_cast<std::int64_t>(i));
+            cell_face[static_cast<std::size_t>(global)] = fid;
             if (out.mFacePatch[static_cast<std::size_t>(fid)] >= 0)
                 continue;  // first claim wins
             // A claim by a cell the patch table cannot place (no tag) still carries its values
             // to `defaultFaces`; a tagged claim below replaces it.
             std::int64_t& source = out.mFaceSource[static_cast<std::size_t>(fid)];
             if (source < 0)
-                source = detail::block_row_to_global(bases, block, static_cast<std::int64_t>(i));
+                source = global;
             std::int64_t fam = 0;
             if (tag_values && i < tags->Shape()[0])
                 fam = (*tag_values)[i];
@@ -277565,10 +277669,12 @@ FoamPatchAssignment foam_assign_patches(const Mesh& rMesh, const detail::GlobalF
             if (fam < 0 && it != fam_to_patch.end()) {
                 out.mFacePatch[static_cast<std::size_t>(fid)] =
                     static_cast<std::int64_t>(it->second);
-                source = detail::block_row_to_global(bases, block, static_cast<std::int64_t>(i));
+                source = global;
             }
         }
     }
+    // The named groups of a mesh from another format, whose cells carry no family tag.
+    foam_patches_from_regions(rMesh, rFaces, cell_face, out);
 
     // Everything still unassigned joins `defaultFaces` -- blockMesh's own name
     // for exactly this, so the result is a valid single-patch case rather than
@@ -277873,11 +277979,6 @@ bool foam_remove_case_file(const fs::path& rPath) {
     return plain || gz;
 }
 
-/// A region named `set:<name>` is a topoSet (`polyMesh/sets/<name>`), not a zone.
-bool foam_is_set_region(const std::string& rName) {
-    return rName.size() > 4 && rName.compare(0, 4, "set:") == 0;
-}
-
 /// One zone as it will be written: a name plus its member ids, already
 /// converted to the OpenFOAM numbering (compact cell id / point id / written
 /// face id -- see the three `foam_collect_*_zones` callers), and for faces which
@@ -277942,6 +278043,8 @@ std::vector<FoamZoneOut> foam_collect_cell_zones(
         const meshioplusplus::Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Cell || foam_is_set_region(r.mName) != Sets)
             continue;
+        if (!Sets && r.mDim == 2)
+            continue;  // a patch, not a zone
         std::vector<std::int64_t> ids;
         const std::int64_t* e = r.Entries();
         std::size_t n_dropped = 0;
@@ -277953,6 +278056,8 @@ std::vector<FoamZoneOut> foam_collect_cell_zones(
             }
             ids.push_back(it->second);
         }
+        if (!Sets && ids.empty() && n_dropped > 0 && foam_is_surface_region(r))
+            continue;  // boundary cells alone: a patch too
         if (n_dropped > 0)
             log::warn("OpenFOAM: cellZone '{}' drops {} entr{} outside the volume mesh", r.mName,
                       n_dropped, n_dropped == 1 ? "y" : "ies");
