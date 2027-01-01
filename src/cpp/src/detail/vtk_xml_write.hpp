@@ -29,6 +29,7 @@
  */
 
 // System includes
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -64,8 +65,8 @@ inline std::size_t vtk_xml_size_header_bytes(const Mesh& rMesh, bool Binary, Vtk
 inline void vtk_xml_prolog(std::ostream& rOs, const char* pType, const char* pVersion, bool Binary,
                            VtkCodec Codec, std::size_t HeaderBytes) {
     rOs << "<?xml version=\"1.0\"?>\n";
-    rOs << "<VTKFile type=\"" << pType << "\" version=\"" << pVersion
-        << "\" byte_order=\"LittleEndian\"";
+    rOs << "<VTKFile type=\"" << pType << "\" version=\"" << pVersion << "\" byte_order=\""
+        << (std::endian::native == std::endian::little ? "LittleEndian" : "BigEndian") << '"';
     if (Binary && Codec != VtkCodec::None)
         rOs << " compressor=\"" << vtk_codec_compressor(Codec) << "\"";
     if (HeaderBytes == 8)

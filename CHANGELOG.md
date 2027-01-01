@@ -253,6 +253,9 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Fixed:** an OFF file with colors after its faces could not be read, and one with colors after its vertices under a plain `OFF` header had the colors taken for coordinates.
 - **Fixed:** a comment line between the rows of a block ended the read of a PERMAS file, in both engines, and of a Medit or Netgen file in the Python readers, as did blank lines at the end of an ASCII STL file; an element naming an unknown node raises `ReadError` in PERMAS.
 - **Breaking:** the PERMAS reader undoes the node order the writer applies to `triangle6`, `quad9`, `tetra10` and `wedge15` cells, which came back with their nodes scrambled. Its Python twin no longer refuses `TYPE = X` with blanks or a `$NSET`/`$ESET` block.
+- **Fixed:** on a big-endian machine, VTK XML files (`.vtu`, `.vtp` and the others) declared `LittleEndian` while their data was big-endian, binary `.frd` files could not be read, Gmsh files with 4-byte counts were misread and the section names of `.op2` files were reversed; OpenFOAM binary cases can be written there. Binary XDMF files written there say so.
+- **Added:** Gmsh files written on a machine of the other byte order are read by the C++ core.
+- **Fixed:** in a build without zlib, writing a VTK XML file with an option set, such as the binary encoding, failed because it asked for compression; it now writes uncompressed data, as the same file without options always was.
 
 ## v23.1.1 (2026-12-27)
 

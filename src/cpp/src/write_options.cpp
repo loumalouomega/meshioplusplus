@@ -52,6 +52,19 @@
 namespace meshioplusplus {
 namespace {
 
+/// The codec of a VTK XML file: the one asked for, or zlib for binary data where
+/// the build has it, as the registry's plain writers choose.
+detail::VtkCodec wopt_vtk_codec(const WriteOptions& rOptions, bool Binary) {
+    if (rOptions.mCodecSet)
+        return rOptions.mCodec;
+#ifdef MESHIOPLUSPLUS_HAS_ZLIB
+    return Binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None;
+#else
+    static_cast<void>(Binary);
+    return detail::VtkCodec::None;
+#endif
+}
+
 bool wopt_is_text_only(const std::string& rFormat);
 
 /// Formats with both an ASCII and a binary variant reachable from here.
@@ -209,16 +222,12 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
     } else if (fmt == "vtk") {
         write_vtk(rPath, rMesh, binary, /*v51=*/true);
     } else if (fmt == "vti") {
-        const detail::VtkCodec codec =
-            rOptions.mCodecSet ? rOptions.mCodec
-                               : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+        const detail::VtkCodec codec = wopt_vtk_codec(rOptions, binary);
         write_vti_codec(rPath, rMesh, binary, codec);
     } else if (fmt == "vtu") {
         // Compression only exists in the binary encoding; an explicit codec on
         // an ASCII request would otherwise be silently dropped.
-        const detail::VtkCodec codec =
-            rOptions.mCodecSet ? rOptions.mCodec
-                               : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+        const detail::VtkCodec codec = wopt_vtk_codec(rOptions, binary);
         if (appended)
             write_vtu_appended(rPath, rMesh, codec, rOptions.mShareFaces);
         else
@@ -229,9 +238,7 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
                      rOptions.mShareFaces);
 #endif
     } else if (fmt == "vtp") {
-        const detail::VtkCodec codec =
-            rOptions.mCodecSet ? rOptions.mCodec
-                               : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+        const detail::VtkCodec codec = wopt_vtk_codec(rOptions, binary);
         write_vtp_codec(rPath, rMesh, binary, codec);
     } else if (fmt == "xdmf") {
         write_xdmf(rPath, rMesh, binary ? "HDF" : "XML");

@@ -63,7 +63,7 @@ Every check of `.clang-tidy` is clean on the MESHIO, NATIVE and KRATOS trees, wi
 
 ### 3.15 The platform matrix
 
-- **3.15.3 Big-endian.** The weekly `s390x-big-endian` job in `.github/workflows/weekly_quality.yml` now cross-compiles natively on `x86_64` with `g++-s390x-linux-gnu` and executes `ctest` under `qemu-s390x -L /usr/s390x-linux-gnu` (eliminating the 180-minute QEMU compilation timeout). **Remaining:** trigger or await the first scheduled `weekly_quality.yml` run, confirm the cross-compile + `qemu-s390x` test run passes green, and file any byte-swap/endianness bugs it catches in §1. **S**
+- **3.15.3 Big-endian.** The C++ tests, without HDF5, netCDF and zlib, pass on s390x under `qemu-s390x`: 584 suites, run here on 1 January 2027, which found and fixed wrong byte orders in six formats. The weekly `s390x-big-endian` job in `.github/workflows/weekly_quality.yml` runs all but the long geometry suites. **Remaining:** its first scheduled run. **S**
 
 ### 3.16 Documentation checks
 

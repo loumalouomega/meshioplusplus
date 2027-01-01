@@ -52,13 +52,7 @@ template <class T>
 T las_get(std::string_view Data, std::size_t At) {
     if (At + sizeof(T) > Data.size())
         throw ReadError("meshio++: las: the file is truncated");
-    std::array<unsigned char, sizeof(T)> b{};
-    std::memcpy(b.data(), Data.data() + At, sizeof(T));
-    if constexpr (std::endian::native == std::endian::big)
-        std::reverse(b.begin(), b.end());
-    T v;
-    std::memcpy(&v, b.data(), sizeof(T));
-    return v;
+    return detail::load_le<T>(Data.data() + At);
 }
 
 // The georeferencing VLRs (roadmap 9.10.2): `LASF_Projection` record 2112 holds

@@ -17,6 +17,7 @@
 //
 
 // External includes
+#include <bit>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -407,6 +408,11 @@ TEST(Vtu, AsciiMalformedNumberInALargeArrayIsAReadError) {
 // writes a supplementary file of cells only (NumberOfPoints="0", no <Points>).
 namespace {
 
+// The fixture's numbers and headers are in this machine's byte order, and say so.
+bool vtu_test_little() {
+    return std::endian::native == std::endian::little;
+}
+
 // One array's text: the raw framing vtu_encode_raw writes (size header, or
 // block header and blocks), base64'd as one stream or as header + body.
 std::string vtu_test_framed_b64(const std::vector<unsigned char>& rBytes, bool Joint,
@@ -419,7 +425,8 @@ std::string vtu_test_framed_b64(const std::vector<unsigned char>& rBytes, bool J
     if (Codec != meshioplusplus::detail::VtkCodec::None) {
         std::uint64_t nblocks = 0;
         for (std::size_t i = 0; i < Hsz; ++i)
-            nblocks |= static_cast<std::uint64_t>(raw[i]) << (8 * i);
+            nblocks |= static_cast<std::uint64_t>(raw[i])
+                       << (8 * (vtu_test_little() ? i : Hsz - 1 - i));
         head = Hsz * (3 + static_cast<std::size_t>(nblocks));
     }
     return meshioplusplus::detail::b64encode(raw.data(), head) +
@@ -475,7 +482,8 @@ std::string vtu_test_cells_only(bool Joint, bool Inline, meshioplusplus::detail:
                                        : " compressor=\"vtkZLibDataCompressor\"";
     return std::string(
                "<?xml version=\"1.0\"?>\n<VTKFile type=\"UnstructuredGrid\" version=\"1.0\" "
-               "byte_order=\"LittleEndian\" header_type=\"") +
+               "byte_order=\"") +
+           (vtu_test_little() ? "LittleEndian" : "BigEndian") + "\" header_type=\"" +
            (Hsz == 4 ? "UInt32" : "UInt64") + "\"" + compressor +
            "><UnstructuredGrid><Piece NumberOfPoints=\"0\" NumberOfCells=\"5\"><Cells>" + cells +
            "</Cells><CellData>" + cell_data + "</CellData></Piece></UnstructuredGrid>" +

@@ -100,7 +100,7 @@ A Bézier cell (since v16.40.0) is read as a ragged `VTK_BEZIER_*` block, its co
 - **A malformed number in an ascii `DataArray` is a `ReadError`** in both engines (roadmap 5.7.2): the C++ reader names the token and its byte offset in the element's text, where it used to cut the array short; the Python reader raises on what NumPy cannot parse. The same holds for VTP, VTS, VTR, VTI and PVTU pieces, which share the reader.
 - A `header_type` other than the default (`None`, meaning `UInt32`) always forces the Python path.
 - 2D points are auto-padded to 3D on write (warning in Python; silent in C++).
-- Byte order: the Python writer records the system's native byte order in the `byte_order` attribute; the C++ writer always declares `LittleEndian`.
+- Byte order: both writers write the machine's own and record it in the `byte_order` attribute; both readers take either.
 
 ## Notes
 

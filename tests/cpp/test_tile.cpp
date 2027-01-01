@@ -37,6 +37,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "../../src/cpp/src/detail/json_value.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -151,7 +152,9 @@ std::vector<float> floats(const Tile& rTile, const std::string& rAttribute) {
     const JsonValue& view = at(rTile.mGltf, "bufferViews")
                                 .mItems[static_cast<std::size_t>(at(acc, "bufferView").mInteger)];
     std::vector<float> out(static_cast<std::size_t>(at(view, "byteLength").mInteger) / 4);
-    std::memcpy(out.data(), rTile.mBin.data() + at(view, "byteOffset").mInteger, out.size() * 4);
+    const char* p = rTile.mBin.data() + at(view, "byteOffset").mInteger;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = meshioplusplus::detail::load_le<float>(p + 4 * i);
     return out;
 }
 
@@ -164,13 +167,9 @@ std::vector<std::uint32_t> indices(const Tile& rTile) {
     std::vector<std::uint32_t> out(static_cast<std::size_t>(at(acc, "count").mInteger));
     const char* p = rTile.mBin.data() + at(view, "byteOffset").mInteger;
     for (std::size_t i = 0; i < out.size(); ++i)
-        if (at(acc, "componentType").mInteger == 5123) {
-            std::uint16_t v = 0;
-            std::memcpy(&v, p + 2 * i, 2);
-            out[i] = v;
-        } else {
-            std::memcpy(&out[i], p + 4 * i, 4);
-        }
+        out[i] = at(acc, "componentType").mInteger == 5123
+                     ? meshioplusplus::detail::load_le<std::uint16_t>(p + 2 * i)
+                     : meshioplusplus::detail::load_le<std::uint32_t>(p + 4 * i);
     return out;
 }
 

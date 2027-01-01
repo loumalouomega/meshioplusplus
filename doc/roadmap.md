@@ -207,7 +207,7 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 ### 3.15 The platform matrix **S**
 
-- **3.15.3 Big-endian.** The weekly `s390x-big-endian` job in `.github/workflows/weekly_quality.yml` now cross-compiles natively on `x86_64` with `g++-s390x-linux-gnu` and executes `ctest` under `qemu-s390x -L /usr/s390x-linux-gnu` (eliminating the 180-minute QEMU compilation timeout). **S**
+- **3.15.3 Big-endian.** The C++ tests pass on s390x under `qemu-s390x`; the first scheduled run of the weekly job that repeats them is left. **S**
 
 Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#315-the-platform-matrix).
 

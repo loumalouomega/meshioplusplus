@@ -49,8 +49,8 @@ Mesh pvs_lattice(int Ni, double X0) {
 std::string pvs_index(int Pieces) {
     const std::filesystem::path dir = std::filesystem::path(mt::temp_path("_pvts"));
     std::filesystem::create_directories(dir);
-    meshioplusplus::write_vts((dir / "p0.vts").string(), pvs_lattice(3, 0.0));
-    meshioplusplus::write_vts((dir / "p1.vts").string(), pvs_lattice(3, 2.0));
+    meshioplusplus::write_vts((dir / "p0.vts").string(), pvs_lattice(3, 0.0), true, mt::kHasZlib);
+    meshioplusplus::write_vts((dir / "p1.vts").string(), pvs_lattice(3, 2.0), true, mt::kHasZlib);
     std::string body;
     if (Pieces > 0)
         body += "<Piece Extent=\"0 2 0 1 0 1\" Source=\"p0.vts\"/>";

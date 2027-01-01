@@ -38,6 +38,7 @@
 #include <vector>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/lsdyna_d3plot.hpp"
@@ -480,9 +481,7 @@ TEST(LsdynaD3plotWriter, ADpartCarriesItsFileType) {
         char word[4];
         in.seekg(4 * 11);
         in.read(word, 4);
-        std::int32_t v;
-        std::memcpy(&v, word, 4);
-        return v;
+        return meshioplusplus::detail::load_le<std::int32_t>(word);
     };
     EXPECT_EQ(file_type(dir + "/d3part"), 5);
     EXPECT_EQ(file_type(dir + "/d3plot"), 1);

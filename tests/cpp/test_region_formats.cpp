@@ -88,7 +88,7 @@ TEST(RegionFormats, VtuRoundTripsEveryKind) {
     const Mesh m = rf_mesh();
     for (const bool binary : {false, true}) {
         const std::string path = mt::temp_path(".vtu");
-        meshioplusplus::write_vtu(path, m, binary, binary);
+        meshioplusplus::write_vtu(path, m, binary, binary && mt::kHasZlib);
         const Mesh back = meshioplusplus::read_vtu(path);
         EXPECT_EQ(rf_rows(back), rf_rows(m)) << "binary=" << binary;
         EXPECT_EQ(back.NumFieldData(), 0u) << "region arrays are not field data";
@@ -108,7 +108,7 @@ TEST(RegionFormats, VtpNumbersCellsInFileOrder) {
     m.AddRegion(Region("dot", RegionKind::Cell, 0, 9, rf_ids({3})));
     m.AddRegion(Region("edge", RegionKind::Side, rf_ids({0, 0, 1, 2}, 2)));
     const std::string path = mt::temp_path(".vtp");
-    meshioplusplus::write_vtp(path, m, true, true);
+    meshioplusplus::write_vtp(path, m, true, mt::kHasZlib);
     const Mesh back = meshioplusplus::read_vtp(path);
     ASSERT_EQ(back.NumCellBlocks(), 3u);
     EXPECT_EQ(std::string(back.Cells(0).Type()), "vertex");

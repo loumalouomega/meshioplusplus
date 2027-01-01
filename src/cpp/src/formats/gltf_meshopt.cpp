@@ -17,13 +17,13 @@
 // System includes
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 // Project includes
+#include "../detail/little_endian.hpp"
 #include "gltf_meshopt.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
@@ -156,13 +156,8 @@ std::string gmo_encode_indices(const char* pData, std::size_t Count, std::size_t
     std::vector<unsigned int> indices(Count);
     unsigned int largest = 0;
     for (std::size_t i = 0; i < Count; ++i) {
-        if (Stride == 2) {
-            std::uint16_t v = 0;
-            std::memcpy(&v, pData + 2 * i, 2);
-            indices[i] = v;
-        } else {
-            std::memcpy(&indices[i], pData + 4 * i, 4);
-        }
+        indices[i] = Stride == 2 ? detail::load_le<std::uint16_t>(pData + 2 * i)
+                                 : detail::load_le<std::uint32_t>(pData + 4 * i);
         largest = indices[i] > largest ? indices[i] : largest;
     }
     const std::size_t points = static_cast<std::size_t>(largest) + 1;

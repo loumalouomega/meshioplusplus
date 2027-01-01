@@ -37,6 +37,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/cell_faces.hpp"
 #include "meshioplusplus/detail/compressed_input.hpp"
@@ -2056,8 +2057,9 @@ std::string foam_real_header(const std::string& rClass, const std::string& rForm
 
 template <typename T>
 std::string foam_raw(const std::vector<T>& rValues) {
-    std::string out(rValues.size() * sizeof(T), '\0');
-    std::memcpy(out.data(), rValues.data(), out.size());
+    std::string out;
+    for (const T& r_value : rValues)
+        meshioplusplus::detail::append_le(out, r_value);
     return out;
 }
 

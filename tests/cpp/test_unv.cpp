@@ -28,6 +28,7 @@
 #include <string>
 #include <vector>
 
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -290,8 +291,8 @@ std::string function58(bool Binary, int Node, int Dir) {
     }
     std::string blob(48, '\0');
     for (int k = 0; k < 3; ++k) {
-        std::memcpy(&blob[16 * k], &re[k], 8);
-        std::memcpy(&blob[16 * k + 8], &im[k], 8);
+        meshioplusplus::detail::store_le(&blob[16 * k], re[k]);
+        meshioplusplus::detail::store_le(&blob[16 * k + 8], im[k]);
     }
     // pyuff declares half of the real size for complex data: the reader must not
     // trust the header's byte count.

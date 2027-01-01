@@ -40,6 +40,7 @@
 
 // Project includes
 #include "meshioplusplus/detail/file_source.hpp"
+#include "../detail/little_endian.hpp"
 #include "face_cells_common.hpp"
 
 namespace meshioplusplus::detail::openfoam_detail {
@@ -134,18 +135,6 @@ struct FoamTimeDir {
     double mValue = 0.0;
     std::string mName;
 };
-
-template <typename T>
-T read_le(const char* pP) {
-    T v;
-    std::memcpy(&v, pP, sizeof(T));
-    if constexpr (std::endian::native == std::endian::big) {
-        auto* b = reinterpret_cast<std::uint8_t*>(&v);
-        for (std::size_t i = 0; i < sizeof(T) / 2; ++i)
-            std::swap(b[i], b[sizeof(T) - 1 - i]);
-    }
-    return v;
-}
 
 bool foam_file_exists(const std::filesystem::path& rPath);
 FoamText read_whole(const std::string& rPath);

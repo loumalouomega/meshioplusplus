@@ -6811,12 +6811,12 @@ MESHIOPLUSPLUS_API MeshMetadata registry_read_metadata(const std::string& rPath,
  * -compressed), shared helpers behind the VTU (VTK XML) reader/writer's
  * binary I/O.
  *
- * VTU's binary encoding wraps raw little-endian bytes (optionally compressed
+ * VTU's binary encoding wraps raw bytes in the host's byte order (optionally compressed
  * in fixed-size blocks) as base64 text inside the XML. This header declares
  * both halves: plain base64 encode/decode (`b64encode`/`b64decode`), and the
  * VTU-specific framing on top of it — `vtu_decode_uncompressed`/
  * `vtu_encode_binary(codec=None)` for the uncompressed scheme (a
- * little-endian byte-count header followed by raw data) and
+ * byte-count header followed by raw data) and
  * `vtu_decode_blocks`/`vtu_encode_binary(codec=...)` for the compressed block
  * scheme (num_blocks / max_block_size / last_block_size header, then each
  * block's compressed size, then the concatenated compressed blocks). All
@@ -6955,7 +6955,7 @@ MESHIOPLUSPLUS_API std::uint64_t read_uint_le(const unsigned char* pP, std::size
 
 /**
  * @brief Decodes an uncompressed VTU "binary" `DataArray`: base64 text of a
- * little-endian byte-count header followed by the raw payload.
+ * byte-count header followed by the raw payload.
  * @param pText Base64-encoded DataArray text.
  * @param len Length of `pText` in characters.
  * @param hsz `header_type` item size in bytes (4 for `UInt32`, 8 for `UInt64`).
@@ -6998,10 +6998,10 @@ MESHIOPLUSPLUS_API std::vector<unsigned char> vtu_decode_blocks(const char* pTex
                                                                 std::size_t hsz, VtkCodec codec);
 
 /**
- * @brief Encodes raw little-endian bytes as a VTU "binary" `DataArray` text,
+ * @brief Encodes raw bytes as a VTU "binary" `DataArray` text,
  * either uncompressed or compressed with @p codec (block scheme).
  *
- * Uncompressed (`codec == VtkCodec::None`): a 4-byte little-endian length
+ * Uncompressed (`codec == VtkCodec::None`): a 4-byte length in the host's byte order
  * header followed by the raw bytes, base64-encoded as one unit.
  *
  * Compressed: splits `data` into fixed 32 KiB blocks, compresses each
@@ -7025,7 +7025,7 @@ MESHIOPLUSPLUS_API std::string vtu_encode_binary(const unsigned char* pData, std
 /**
  * @brief As above, with the file's `header_type` item size: every size in the
  * array's header (the byte count, or the block counts and sizes) is written as
- * a little-endian integer of @p hsz bytes. The three-argument form is this with
+ * an integer in the host's byte order of @p hsz bytes. The three-argument form is this with
  * @p hsz = 4, what a file with no `header_type` attribute means.
  *
  * An **overload**, not a changed signature (`vtu_binary.hpp` is installed).
@@ -23698,9 +23698,8 @@ MESHIOPLUSPLUS_API Mesh read_obj(const std::string& rPath);
  * `detail/face_mesh.hpp`'s global face table, which is also what CGNS's
  * `NFACE_n` writer uses. Since v15.5.0 (roadmap §1.1) an `OpenFoamWriteOptions`
  * overload writes binary too, little-endian only, at the same `label=32/64`,
- * `scalar=32/64` widths the reader already accepts; a big-endian host refuses
- * a binary request by name rather than writing bytes the reader could not
- * read back on its own machine.
+ * `scalar=32/64` widths the reader already accepts, whatever the host's byte
+ * order is.
  *
  * Only mesh topology is read or written; OpenFOAM field files (`U`, `p`,
  * `T`, …) under a case's time directories are never touched by this module,
@@ -23959,8 +23958,7 @@ MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMe
  * @param rMesh the mesh to write
  * @param rInfo patch names and types, as the three-argument overload
  * @param rOptions binary flag and label/scalar widths (see #OpenFoamWriteOptions)
- * @throws WriteError for the same reasons as the three-argument overload,
- *         plus a binary request on a big-endian host
+ * @throws WriteError for the same reasons as the three-argument overload
  */
 MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMesh,
                                        const OpenFoamInfo& rInfo,
@@ -27591,9 +27589,8 @@ MESHIOPLUSPLUS_API MeshMetadata read_vts_metadata(const std::string& rPath,
  * is `base64(header[nblocks, blocksize=32768, last_block_size,
  * csize_0..csize_{n-1}])` followed by a **separate** base64 blob of
  * `concat(compressed_block_0..n-1)` — header fields use the file's declared
- * `header_type` dtype throughout. The C++ writer always declares
- * `byte_order="LittleEndian"` (unlike the Python writer, which records the
- * host's native order).
+ * `header_type` dtype throughout. The data is in the host's byte order, which
+ * `byte_order` records.
  *
  * The reader also takes `<AppendedData>` (raw or base64, in either byte
  * order), several `<Piece>` elements (concatenated), polyhedron cells mixed
@@ -27617,8 +27614,8 @@ namespace meshioplusplus {
  * Emits `<Points>`, `<Cells>` (connectivity/offsets/types, using the full
  * VTK cell-type set including Lagrange high-order cells), `<PointData>`/
  * `<CellData>` (generic key mapping; `cell_sets` round-trip as extra data
- * arrays), and `<FieldData>`. 2D points are silently padded to 3D. Byte
- * order is always declared `LittleEndian`.
+ * arrays), and `<FieldData>`. 2D points are silently padded to 3D. The
+ * byte order is the host's, and declared.
  *
  * @param rPath filesystem path to write
  * @param rMesh the mesh to write
@@ -72946,8 +72943,9 @@ private:
 // ===== begin src/cpp/src/detail/little_endian.hpp =====
 /**
  * @file detail/little_endian.hpp
- * @brief Numbers appended to a byte string in little-endian order whatever the
- * host is, for the binary writers that build their output in memory.
+ * @brief Little-endian numbers in a byte buffer, whatever the host's order is:
+ * `append_le` for the binary writers that build their output in memory, `load_le`
+ * and `store_le` for one number at a pointer.
  *
  * A **core-private** header (not installed). Whole arrays go through
  * `detail/byteswap.hpp` instead.
@@ -72972,6 +72970,28 @@ inline void append_le(std::string& rOut, T Value) {
     if constexpr (std::endian::native == std::endian::big)
         std::reverse(bytes.begin(), bytes.end());
     rOut.append(reinterpret_cast<const char*>(bytes.data()), sizeof(T));
+}
+
+/// The number whose bytes, least significant first, start at @p pAt (of any alignment).
+template <class T>
+inline T load_le(const char* pAt) {
+    static_assert(std::is_arithmetic_v<T>);
+    std::array<char, sizeof(T)> bytes{};
+    std::memcpy(bytes.data(), pAt, sizeof(T));
+    if constexpr (std::endian::native == std::endian::big)
+        std::reverse(bytes.begin(), bytes.end());
+    T value;
+    std::memcpy(&value, bytes.data(), sizeof(T));
+    return value;
+}
+
+/// Write the bytes of @p Value at @p pAt, least significant first.
+template <class T>
+inline void store_le(char* pAt, T Value) {
+    static_assert(std::is_arithmetic_v<T>);
+    std::memcpy(pAt, &Value, sizeof(T));
+    if constexpr (std::endian::native == std::endian::big)
+        std::reverse(pAt, pAt + sizeof(T));
 }
 
 }  // namespace meshioplusplus::detail
@@ -89597,6 +89617,7 @@ inline std::string_view vtu_strip_view(const char* pS) {
  */
 
 // System includes
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -89619,8 +89640,8 @@ inline std::size_t vtk_xml_size_header_bytes(const Mesh& rMesh, bool Binary, Vtk
 inline void vtk_xml_prolog(std::ostream& rOs, const char* pType, const char* pVersion, bool Binary,
                            VtkCodec Codec, std::size_t HeaderBytes) {
     rOs << "<?xml version=\"1.0\"?>\n";
-    rOs << "<VTKFile type=\"" << pType << "\" version=\"" << pVersion
-        << "\" byte_order=\"LittleEndian\"";
+    rOs << "<VTKFile type=\"" << pType << "\" version=\"" << pVersion << "\" byte_order=\""
+        << (std::endian::native == std::endian::little ? "LittleEndian" : "BigEndian") << '"';
     if (Binary && Codec != VtkCodec::None)
         rOs << " compressor=\"" << vtk_codec_compressor(Codec) << "\"";
     if (HeaderBytes == 8)
@@ -92723,18 +92744,6 @@ struct FoamTimeDir {
     double mValue = 0.0;
     std::string mName;
 };
-
-template <typename T>
-T read_le(const char* pP) {
-    T v;
-    std::memcpy(&v, pP, sizeof(T));
-    if constexpr (std::endian::native == std::endian::big) {
-        auto* b = reinterpret_cast<std::uint8_t*>(&v);
-        for (std::size_t i = 0; i < sizeof(T) / 2; ++i)
-            std::swap(b[i], b[sizeof(T) - 1 - i]);
-    }
-    return v;
-}
 
 bool foam_file_exists(const std::filesystem::path& rPath);
 FoamText read_whole(const std::string& rPath);
@@ -188842,6 +188851,7 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
 // ===== begin src/cpp/src/detail/vtu_binary.cpp =====
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <ostream>
@@ -189372,6 +189382,21 @@ std::uint64_t read_uint_le(const unsigned char* pP, std::size_t isz) {
     return v;
 }
 
+namespace {
+
+/// A block-header item of `Hsz` bytes in this machine's byte order, which is also the
+/// payload's: a file of the other order is decoded by `vtu_read_data_array`.
+std::uint64_t vtub_get(const unsigned char* pP, std::size_t Hsz) {
+    if constexpr (std::endian::native == std::endian::little)
+        return read_uint_le(pP, Hsz);
+    std::uint64_t v = 0;
+    for (std::size_t i = 0; i < Hsz; ++i)
+        v = (v << 8) | pP[i];
+    return v;
+}
+
+}  // namespace
+
 std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_t len,
                                                    std::size_t hsz) {
     // One stream, or (VTK) a separately padded header chunk: see
@@ -189381,7 +189406,7 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
         const std::vector<unsigned char> head = b64decode(pText, head_chars);
         if (head.size() < hsz)
             throw ReadError("VTU binary data too short");
-        const std::uint64_t total = read_uint_le(head.data(), hsz);
+        const std::uint64_t total = vtub_get(head.data(), hsz);
         std::vector<unsigned char> body = b64decode(pText + head_chars, len - head_chars);
         if (body.size() < total)
             throw ReadError("VTU binary data truncated");
@@ -189391,7 +189416,7 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
     std::vector<unsigned char> all = b64decode(pText, len);
     if (all.size() < hsz)
         throw ReadError("VTU binary data too short");
-    std::uint64_t total = read_uint_le(all.data(), hsz);
+    std::uint64_t total = vtub_get(all.data(), hsz);
     if (all.size() < hsz + total)
         throw ReadError("VTU binary data truncated");
     // the type names the byte element
@@ -189440,7 +189465,7 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
     std::vector<unsigned char> hb = b64decode(pText, first_chars);
     if (hb.size() < hsz)
         throw ReadError("VTU compressed-block header too short");
-    std::uint64_t num_blocks = read_uint_le(hb.data(), hsz);
+    std::uint64_t num_blocks = vtub_get(hb.data(), hsz);
     // Every block has an hsz-byte size in the header, so the count is bounded
     // by the text (and the header size below cannot wrap).
     if (num_blocks > len / hsz)
@@ -189454,12 +189479,11 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
     if (header.size() < num_header_bytes)
         throw ReadError("VTU compressed-block header truncated");
 
-    std::uint64_t max_block = read_uint_le(header.data() + hsz, hsz);
-    std::uint64_t last_block =
-        vtub_last_block(read_uint_le(header.data() + 2 * hsz, hsz), max_block);
+    std::uint64_t max_block = vtub_get(header.data() + hsz, hsz);
+    std::uint64_t last_block = vtub_last_block(vtub_get(header.data() + 2 * hsz, hsz), max_block);
     std::vector<std::uint64_t> comp_sizes(num_blocks);
     for (std::uint64_t k = 0; k < num_blocks; ++k)
-        comp_sizes[k] = read_uint_le(header.data() + (3 + k) * hsz, hsz);
+        comp_sizes[k] = vtub_get(header.data() + (3 + k) * hsz, hsz);
 
     std::vector<unsigned char> blockdata =
         vtub_block_data(pText, len, num_header_bytes, num_header_chars);
@@ -189561,14 +189585,16 @@ std::size_t vtu_header_bytes_for(std::uint64_t maxArrayBytes) {
 
 namespace {
 
-// One little-endian header item of `Hsz` bytes. A size that does not fit is
+// One header item of `Hsz` bytes, in the byte order of the payload. A size that does not fit is
 // refused: a UInt32 header silently truncated a 4 GiB array's byte count.
 void vtub_put(std::vector<unsigned char>& rOut, std::uint64_t Value, std::size_t Hsz) {
     if (Hsz == 4 && Value > std::numeric_limits<std::uint32_t>::max())
         throw WriteError("VTK XML: a size of " + std::to_string(Value) +
                          " does not fit a UInt32 header_type (the writer must choose UInt64)");
-    for (std::size_t b = 0; b < Hsz; ++b)
-        rOut.push_back(static_cast<unsigned char>((Value >> (8 * b)) & 0xFF));
+    for (std::size_t b = 0; b < Hsz; ++b) {
+        const std::size_t place = std::endian::native == std::endian::little ? b : Hsz - 1 - b;
+        rOut.push_back(static_cast<unsigned char>((Value >> (8 * place)) & 0xFF));
+    }
 }
 
 // The VTK block scheme: `pData` cut into 32 KiB blocks, each compressed with
@@ -189878,7 +189904,7 @@ NDArray vtub_uncompressed_ndarray(const char* pText, std::size_t len, std::size_
         throw ReadError("VTU binary data too short");
     unsigned char head[8] = {0};
     head_stream.Decode(0, hsz, head);
-    const std::uint64_t total = read_uint_le(head, hsz);
+    const std::uint64_t total = vtub_get(head, hsz);
     const std::size_t skip = separate ? 0 : hsz;
     const VtubB64 body = separate ? VtubB64(pText + head_chars, len - head_chars) : head_stream;
     if (total > body.Size() - skip)
@@ -189908,7 +189934,7 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
     const std::vector<unsigned char> hb = b64decode(pText, first_chars);
     if (hb.size() < hsz)
         throw ReadError("VTU compressed-block header too short");
-    const std::uint64_t num_blocks = read_uint_le(hb.data(), hsz);
+    const std::uint64_t num_blocks = vtub_get(hb.data(), hsz);
     if (num_blocks > len / hsz)
         throw ReadError("VTU compressed-block header declares more blocks than it holds");
     const std::size_t num_header_bytes = hsz * (3 + static_cast<std::size_t>(num_blocks));
@@ -189918,12 +189944,12 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
     const std::vector<unsigned char> header = b64decode(pText, num_header_chars);
     if (header.size() < num_header_bytes)
         throw ReadError("VTU compressed-block header truncated");
-    const std::uint64_t max_block = read_uint_le(header.data() + hsz, hsz);
+    const std::uint64_t max_block = vtub_get(header.data() + hsz, hsz);
     const std::uint64_t last_block =
-        vtub_last_block(read_uint_le(header.data() + 2 * hsz, hsz), max_block);
+        vtub_last_block(vtub_get(header.data() + 2 * hsz, hsz), max_block);
     std::vector<std::uint64_t> comp_sizes(num_blocks);
     for (std::uint64_t k = 0; k < num_blocks; ++k)
-        comp_sizes[k] = read_uint_le(header.data() + (3 + k) * hsz, hsz);
+        comp_sizes[k] = vtub_get(header.data() + (3 + k) * hsz, hsz);
     const std::vector<unsigned char> blockdata =
         vtub_block_data(pText, len, num_header_bytes, num_header_chars);
     std::vector<std::size_t> in_off(static_cast<std::size_t>(num_blocks) + 1, 0);
@@ -223294,20 +223320,12 @@ private:
     }
 
     static std::int32_t BinaryReadInt32(const char* pAt) {
-        std::int32_t v = 0;
-        std::memcpy(&v, pAt, sizeof(v));
-        return v;
+        return detail::load_le<std::int32_t>(pAt);
     }
 
     static double BinaryReadReal(const char* pAt, std::size_t RealBytes) {
-        if (RealBytes == 8) {
-            double v = NAN;
-            std::memcpy(&v, pAt, sizeof(v));
-            return v;
-        }
-        float v = NAN;
-        std::memcpy(&v, pAt, sizeof(v));
-        return v;
+        return RealBytes == 8 ? detail::load_le<double>(pAt)
+                              : static_cast<double>(detail::load_le<float>(pAt));
     }
 
     void ParseBinary() {
@@ -230044,7 +230062,6 @@ std::string glb_container(const std::string& rJson, const std::string& rBin) {
 // ===== begin src/cpp/src/formats/gltf_meshopt.cpp =====
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -230180,13 +230197,8 @@ std::string gmo_encode_indices(const char* pData, std::size_t Count, std::size_t
     std::vector<unsigned int> indices(Count);
     unsigned int largest = 0;
     for (std::size_t i = 0; i < Count; ++i) {
-        if (Stride == 2) {
-            std::uint16_t v = 0;
-            std::memcpy(&v, pData + 2 * i, 2);
-            indices[i] = v;
-        } else {
-            std::memcpy(&indices[i], pData + 4 * i, 4);
-        }
+        indices[i] = Stride == 2 ? detail::load_le<std::uint16_t>(pData + 2 * i)
+                                 : detail::load_le<std::uint32_t>(pData + 4 * i);
         largest = indices[i] > largest ? indices[i] : largest;
     }
     const std::size_t points = static_cast<std::size_t>(largest) + 1;
@@ -230300,6 +230312,7 @@ void gltf_compress_meshopt(std::string& rJson, std::string& rBin) {
 // ===== begin src/cpp/src/formats/gltf_read.cpp =====
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -231592,9 +231605,7 @@ std::size_t gltfr_sm_type_components(const std::string& rType) {
 
 double gltfr_sm_read_scalar(const unsigned char* pSrc, const GltfrSmComp& rInfo, bool Normalized) {
     auto load = [&](auto Dummy) {
-        decltype(Dummy) v{};
-        std::memcpy(&v, pSrc, sizeof(v));
-        return v;
+        return detail::load_le<decltype(Dummy)>(reinterpret_cast<const char*>(pSrc));
     };
     double v = 0.0;
     double norm_denom = 1.0;
@@ -231803,21 +231814,16 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                                                        count + 1, ostride, false);
                 std::vector<std::uint64_t> offsets(count + 1);
                 for (std::size_t i = 0; i <= count; ++i) {
-                    const unsigned char* p = osrc + i * off_info.mSize;
+                    const char* p = reinterpret_cast<const char*>(osrc + i * off_info.mSize);
                     std::uint64_t v = 0;
-                    if (off_info.mSize == 1) {
-                        v = p[0];
-                    } else if (off_info.mSize == 2) {
-                        std::uint16_t u = 0;
-                        std::memcpy(&u, p, 2);
-                        v = u;
-                    } else if (off_info.mSize == 4) {
-                        std::uint32_t u = 0;
-                        std::memcpy(&u, p, 4);
-                        v = u;
-                    } else {
-                        std::memcpy(&v, p, 8);
-                    }
+                    if (off_info.mSize == 1)
+                        v = static_cast<unsigned char>(*p);
+                    else if (off_info.mSize == 2)
+                        v = detail::load_le<std::uint16_t>(p);
+                    else if (off_info.mSize == 4)
+                        v = detail::load_le<std::uint32_t>(p);
+                    else
+                        v = detail::load_le<std::uint64_t>(p);
                     if (i > 0 && v < offsets[i - 1])
                         gltfr_fail("EXT_structural_metadata stringOffsets are not monotonic");
                     offsets[i] = v;
@@ -231882,6 +231888,11 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                 NDArray out(info.mDtype, shape);
                 if (count * elem_bytes > 0)
                     std::memcpy(out.Data(), src, count * elem_bytes);
+                if constexpr (std::endian::native == std::endian::big) {
+                    auto* bytes = static_cast<char*>(static_cast<void*>(out.Data()));
+                    for (std::size_t i = 0; i < count * total_comp; ++i)
+                        detail::bswap_inplace(bytes + i * info.mSize, static_cast<int>(info.mSize));
+                }
                 rMesh.AddFieldData(field_key, std::move(out));
             } else {
                 NDArray out(DType::Float64, shape);
@@ -232326,33 +232337,58 @@ struct GmshCursor : detail::TextCursor {
             detail::checked_count(V, mBuf.size() - std::min(mPos, mBuf.size()), "Gmsh", "section"));
     }
 
+    /// Whether the file was written on a machine of the other byte order.
+    bool mSwap = false;
+
+    /// Read the integer 1 that `$MeshFormat` holds in a binary file, and take the
+    /// file's byte order from it.
+    void ReadByteOrder() {
+        const std::int32_t marker = read_i32();
+        if (marker == 1)
+            return;
+        if (detail::bswap32(static_cast<std::uint32_t>(marker)) != 1u)
+            throw ReadError("Gmsh: unsupported binary endianness marker");
+        mSwap = true;
+    }
+
+    /// The number at @p pAt (of any alignment), in the file's byte order.
+    template <class T>
+    T Load(const char* pAt) const {
+        T v;
+        std::memcpy(&v, pAt, sizeof(T));
+        if (mSwap) [[unlikely]]
+            detail::bswap_inplace(reinterpret_cast<char*>(&v), sizeof(T));
+        return v;
+    }
+
     std::int32_t read_i32() {
         need(4);
-        std::int32_t v = 0;
-        std::memcpy(&v, mBuf.data() + mPos, 4);
+        const auto v = Load<std::int32_t>(mBuf.data() + mPos);
         mPos += 4;
         return v;
     }
     double read_f64() {
         need(8);
-        double v = NAN;
-        std::memcpy(&v, mBuf.data() + mPos, 8);
+        const auto v = Load<double>(mBuf.data() + mPos);
         mPos += 8;
         return v;
     }
-    // Read an unsigned integer of `sz` bytes (little-endian host).
+    // Read an unsigned integer of `sz` bytes.
     std::uint64_t read_uint(int sz) {
-        // `sz` is the header's data size: anything wider than the 8-byte result
-        // would overrun it.
-        if (sz < 1 || sz > 8)
+        // `sz` is the header's data size: Gmsh writes its `size_t`.
+        if (sz != 4 && sz != 8)
             throw ReadError("Gmsh: unsupported binary integer size " + std::to_string(sz));
         need(static_cast<std::size_t>(sz));
-        std::uint64_t v = 0;
-        std::memcpy(&v, mBuf.data() + mPos, static_cast<std::size_t>(sz));
+        const char* at = mBuf.data() + mPos;
         mPos += static_cast<std::size_t>(sz);
-        return v;
+        return sz == 4 ? Load<std::uint32_t>(at) : Load<std::uint64_t>(at);
     }
 };
+
+/// Reverse the bytes of @p Count 8-byte numbers.
+void gmsh_swap_all(char* pValues, std::size_t Count) {
+    parallel_for_bw(Count, [&](std::size_t i) { detail::bswap_inplace(pValues + i * 8, 8); });
+}
 
 struct EBlock {
     std::string mType;
@@ -232561,14 +232597,9 @@ std::string gmsh_capture_partitioned_entities_binary(GmshCursor& rCur, int data_
     const auto read_size_t = [&]() -> std::uint64_t {
         if (rCur.mBuf.size() - rCur.mPos < sz_bytes)
             throw ReadError("Gmsh: truncated binary $PartitionedEntities");
-        std::uint64_t v = 0;
-        if (sz_bytes == 4) {
-            std::uint32_t u = 0;
-            std::memcpy(&u, rCur.mBuf.data() + rCur.mPos, 4);
-            v = u;
-        } else {
-            std::memcpy(&v, rCur.mBuf.data() + rCur.mPos, 8);
-        }
+        const char* at = rCur.mBuf.data() + rCur.mPos;
+        const std::uint64_t v =
+            sz_bytes == 4 ? rCur.Load<std::uint32_t>(at) : rCur.Load<std::uint64_t>(at);
         rCur.mPos += sz_bytes;
         return v;
     };
@@ -233750,12 +233781,16 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
             }
         } else if (!is_ascii && data_size == 8 && nbz > 0) {
             rCur.need(nbz * 4 * 8);
-            // Native-endian, contiguous: bulk-copy tags (u64) and coords (3*f64).
+            // Contiguous: bulk-copy tags (u64) and coords (3*f64).
             std::memcpy(&rTags[idx], rCur.mBuf.data() + rCur.mPos, nbz * 8);
             rCur.mPos += nbz * 8;
+            if (rCur.mSwap)
+                gmsh_swap_all(reinterpret_cast<char*>(&rTags[idx]), nbz);
             for (std::size_t i = 0; i < nbz; ++i)
                 rTags[idx + i] -= 1;
             std::memcpy(pp + idx * 3, rCur.mBuf.data() + rCur.mPos, nbz * 3 * 8);
+            if (rCur.mSwap)
+                gmsh_swap_all(reinterpret_cast<char*>(pp + idx * 3), nbz * 3);
             rCur.mPos += nbz * 3 * 8;
         } else {
             // The chunked parse runs on ascii input only; the serial loop takes
@@ -233878,7 +233913,7 @@ void read_elements_41(GmshCursor& rCur, bool is_ascii, int data_size, std::vecto
         std::int64_t* tag_dst = blk.mTags.data();
         bool parsed = false;
         if (!is_ascii && data_size == 8 && !version40) {
-            // Each element is [tag, node0..node(n-1)] u64, native-endian and
+            // Each element is [tag, node0..node(n-1)] u64,
             // contiguous. Decode the nodes straight from the slurped buffer into
             // the owning connectivity array (drop the tag), one parallel pass.
             const std::size_t stride = n + 1;
@@ -233886,14 +233921,9 @@ void read_elements_41(GmshCursor& rCur, bool is_ascii, int data_size, std::vecto
             const char* base = rCur.mBuf.data() + rCur.mPos;
             parallel_for_bw(nez, [&](std::size_t e) {
                 const char* row = base + (e * stride + 1) * 8;  // skip element tag
-                std::uint64_t etag = 0;
-                std::memcpy(&etag, base + e * stride * 8, 8);
-                tag_dst[e] = static_cast<std::int64_t>(etag);
-                for (std::size_t j = 0; j < n; ++j) {
-                    std::uint64_t v = 0;
-                    std::memcpy(&v, row + j * 8, 8);
-                    dst[e * n + j] = static_cast<std::int64_t>(v) - 1;
-                }
+                tag_dst[e] = rCur.Load<std::int64_t>(base + e * stride * 8);
+                for (std::size_t j = 0; j < n; ++j)
+                    dst[e * n + j] = rCur.Load<std::int64_t>(row + j * 8) - 1;
             });
             rCur.mPos += nez * stride * 8;
             parsed = true;
@@ -233985,10 +234015,13 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             read_element_node_data(rCur, is_ascii, element_node_raw, rOpts, pTargetTime);
         else if (is_ascii && gmsh_is_kept_section(env))
             gmsh_keep_section(field_data, env, gmsh_capture_section(rCur, env));
-        else if (!is_ascii && env == "PartitionedEntities")
-            gmsh_keep_section(field_data, env,
-                              gmsh_capture_partitioned_entities_binary(rCur, data_size));
-        else
+        else if (!is_ascii && env == "PartitionedEntities") {
+            const std::string body = gmsh_capture_partitioned_entities_binary(rCur, data_size);
+            if (rCur.mSwap)  // kept as it is, it would be written back in the wrong order
+                log::warn("Gmsh: dropping $PartitionedEntities of a file of the other byte order");
+            else
+                gmsh_keep_section(field_data, env, body);
+        } else
             rCur.skip_to_end(env);
     }
 
@@ -234328,7 +234361,7 @@ std::vector<double> gmsh_scan_time_values(std::string_view rBuf) {
         throw ReadError("Gmsh 4.0: invalid $MeshFormat header");
     const bool is_ascii = (file_type == 0);
     if (!is_ascii) {
-        cur.read_i32();
+        cur.ReadByteOrder();
         if (cur.mPos < rBuf.size() && rBuf[cur.mPos] == '\n')
             ++cur.mPos;
     }
@@ -234395,9 +234428,7 @@ Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions
     if (version == "4.0" && (!fss || (file_type != 0 && file_type != 1)))
         throw ReadError("Gmsh 4.0: invalid $MeshFormat header");
     if (!is_ascii) {
-        const std::int32_t marker = cur.read_i32();
-        if (version == "4.0" && marker != 1)
-            throw ReadError("Gmsh: unsupported binary endianness marker");
+        cur.ReadByteOrder();
         // consume trailing newline before $EndMeshFormat
         if (cur.mPos < buf.size() && buf[cur.mPos] == '\n')
             ++cur.mPos;
@@ -235770,7 +235801,7 @@ MeshMetadata read_gmsh_metadata(const std::string& rPath, const ReadOptions& rOp
     fss >> version >> file_type >> data_size;
     const bool is_ascii = (file_type == 0);
     if (!is_ascii) {
-        cur.read_i32();  // endianness marker
+        cur.ReadByteOrder();
         if (cur.mPos < source.Size() && source.View()[cur.mPos] == '\n')
             ++cur.mPos;
     }
@@ -238104,13 +238135,7 @@ template <class T>
 T las_get(std::string_view Data, std::size_t At) {
     if (At + sizeof(T) > Data.size())
         throw ReadError("meshio++: las: the file is truncated");
-    std::array<unsigned char, sizeof(T)> b{};
-    std::memcpy(b.data(), Data.data() + At, sizeof(T));
-    if constexpr (std::endian::native == std::endian::big)
-        std::reverse(b.begin(), b.end());
-    T v;
-    std::memcpy(&v, b.data(), sizeof(T));
-    return v;
+    return detail::load_le<T>(Data.data() + At);
 }
 
 // The georeferencing VLRs (roadmap 9.10.2): `LASF_Projection` record 2112 holds
@@ -270294,9 +270319,7 @@ std::size_t op2w_section_header(const char* pCard, std::int64_t Pid,
     const auto text_word = [](const std::string& rText, std::size_t K) {
         std::string t = rText.substr(0, 8);
         t.resize(8, ' ');
-        std::uint32_t w = 0;
-        std::memcpy(&w, t.data() + 4 * K, 4);
-        return w;
+        return detail::load_le<std::uint32_t>(t.data() + 4 * K);
     };
     rW.mWords[2] = text_word(group, 0);
     rW.mWords[3] = text_word(group, 1);
@@ -271616,9 +271639,7 @@ constexpr const char* kOp2wGpfMembers[6] = {"F1", "F2", "F3", "M1", "M2", "M3"};
 std::uint32_t op2w_text_word(const std::string& rText, std::size_t K) {
     std::string t = rText.substr(0, 8);
     t.resize(8, ' ');
-    std::uint32_t w = 0;
-    std::memcpy(&w, t.data() + 4 * K, 4);
-    return w;
+    return detail::load_le<std::uint32_t>(t.data() + 4 * K);
 }
 
 /// Grid point forces, one `OGPFB1` record: a row per node of each element with
@@ -275956,8 +275977,8 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
         for (std::size_t i = 0; i < count; ++i)
             for (std::size_t c = 0; c < 4; ++c) {
                 const char* src = p + (i * 4 + c) * sb;
-                out[i][c] =
-                    sb == 4 ? static_cast<double>(read_le<float>(src)) : read_le<double>(src);
+                out[i][c] = sb == 4 ? static_cast<double>(detail::load_le<float>(src))
+                                    : detail::load_le<double>(src);
             }
         return out;
     }
@@ -276019,13 +276040,14 @@ bool foam_scan_binary_cloud(std::string_view Raw, std::size_t Start, std::size_t
         const char* base = Raw.data() + p + 1;
         std::array<double, 4> v{};
         for (std::size_t c = 0; c < Coords; ++c)
-            v[c] = sb == 4 ? static_cast<double>(read_le<float>(base + c * sb))
-                           : read_le<double>(base + c * sb);
+            v[c] = sb == 4 ? static_cast<double>(detail::load_le<float>(base + c * sb))
+                           : detail::load_le<double>(base + c * sb);
         std::array<std::int64_t, 3> ids{};
         base += Coords * sb;
         for (std::size_t c = 0; c < Labels; ++c)
-            ids[c] = lb == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + c * lb))
-                             : read_le<std::int64_t>(base + c * lb);
+            ids[c] = lb == 4
+                         ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + c * lb))
+                         : detail::load_le<std::int64_t>(base + c * lb);
         if (Coords == 3) {
             out.mCartesian.push_back({v[0], v[1], v[2]});
         } else {
@@ -276242,8 +276264,10 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
                 auto* dst = arr.As<std::int64_t>();
                 const char* p = raw.data() + start;
                 for (std::size_t i = 0; i < n; ++i)
-                    dst[i] = lb == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(p + i * 4))
-                                     : read_le<std::int64_t>(p + i * 8);
+                    dst[i] =
+                        lb == 4
+                            ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(p + i * 4))
+                            : detail::load_le<std::int64_t>(p + i * 8);
                 mesh.AddPointData(name, std::move(arr));
             } else {
                 const auto sb = static_cast<std::size_t>(
@@ -276254,8 +276278,8 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
                 auto* dst = arr.As<double>();
                 const char* p = raw.data() + start;
                 for (std::size_t i = 0; i < n * width; ++i)
-                    dst[i] = sb == 4 ? static_cast<double>(read_le<float>(p + i * 4))
-                                     : read_le<double>(p + i * 8);
+                    dst[i] = sb == 4 ? static_cast<double>(detail::load_le<float>(p + i * 4))
+                                     : detail::load_le<double>(p + i * 8);
                 mesh.AddPointData(name, std::move(arr));
             }
             continue;
@@ -277002,8 +277026,8 @@ std::vector<std::array<double, 3>> read_binary_points(std::string_view rRaw, int
             std::size_t off = (static_cast<std::size_t>(i) * 3 + static_cast<std::size_t>(j)) *
                               static_cast<std::size_t>(scalar_bytes);
             pts[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] =
-                scalar_bytes == 4 ? static_cast<double>(read_le<float>(base + off))
-                                  : read_le<double>(base + off);
+                scalar_bytes == 4 ? static_cast<double>(detail::load_le<float>(base + off))
+                                  : detail::load_le<double>(base + off);
         }
     }
     return pts;
@@ -277020,8 +277044,8 @@ std::vector<std::int64_t> read_binary_labels(std::string_view rRaw, int label_by
     for (std::int64_t i = 0; i < n; ++i) {
         std::size_t off = static_cast<std::size_t>(i) * static_cast<std::size_t>(label_bytes);
         out[static_cast<std::size_t>(i)] =
-            label_bytes == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + off))
-                             : read_le<std::int64_t>(base + off);
+            label_bytes == 4 ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + off))
+                             : detail::load_le<std::int64_t>(base + off);
     }
     return out;
 }
@@ -277054,8 +277078,8 @@ FlatFaces read_binary_compact_faces(std::string_view rRaw, int label_bytes) {
         for (std::size_t i = 0; i < faces.mNodes.size(); ++i)
             faces.mNodes[i] =
                 label_bytes == 4
-                    ? static_cast<std::int64_t>(read_le<std::int32_t>(base + i * width))
-                    : read_le<std::int64_t>(base + i * width);
+                    ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + i * width))
+                    : detail::load_le<std::int64_t>(base + i * width);
     }
     faces.mOffsets.reserve(starts.size());
     for (std::size_t i = 0; i < starts.size(); ++i) {
@@ -277112,9 +277136,10 @@ FlatFaces read_binary_faces(std::string_view rRaw, int label_bytes) {
         for (std::int64_t j = 0; j < count; ++j) {
             std::size_t off =
                 blob + static_cast<std::size_t>(j) * static_cast<std::size_t>(label_bytes);
-            faces.mNodes.push_back(label_bytes == 4 ? static_cast<std::int64_t>(
-                                                          read_le<std::int32_t>(rRaw.data() + off))
-                                                    : read_le<std::int64_t>(rRaw.data() + off));
+            faces.mNodes.push_back(
+                label_bytes == 4
+                    ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(rRaw.data() + off))
+                    : detail::load_le<std::int64_t>(rRaw.data() + off));
         }
         faces.mOffsets.push_back(faces.mNodes.size());
         p = blob + static_cast<std::size_t>(count) * static_cast<std::size_t>(label_bytes) + 1;
@@ -277190,8 +277215,9 @@ std::vector<Zone> parse_zone_file_binary(std::string_view rRaw, const char* pLab
             const std::size_t off =
                 static_cast<std::size_t>(i) * static_cast<std::size_t>(LabelBytes);
             ids[static_cast<std::size_t>(i)] =
-                LabelBytes == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + off))
-                                : read_le<std::int64_t>(base + off);
+                LabelBytes == 4
+                    ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + off))
+                    : detail::load_le<std::int64_t>(base + off);
         }
         zones.push_back({name, std::move(ids), {}});
 
@@ -278095,8 +278121,8 @@ FoamField foam_read_internal_field(const fs::path& rPath, int components) {
                 static_cast<std::size_t>(fmt.mScalarBytes);
             out.mFlat[static_cast<std::size_t>(i) * static_cast<std::size_t>(components) +
                       static_cast<std::size_t>(c)] =
-                fmt.mScalarBytes == 4 ? static_cast<double>(read_le<float>(base + off))
-                                      : read_le<double>(base + off);
+                fmt.mScalarBytes == 4 ? static_cast<double>(detail::load_le<float>(base + off))
+                                      : detail::load_le<double>(base + off);
         }
     return out;
 }
@@ -278419,8 +278445,8 @@ private:
             const char* base = mRaw.data() + mPos;
             for (std::size_t i = 0; i < pOut->mFlat.size(); ++i)
                 pOut->mFlat[i] = mFormat.mScalarBytes == 4
-                                     ? static_cast<double>(read_le<float>(base + i * 4))
-                                     : read_le<double>(base + i * 8);
+                                     ? static_cast<double>(detail::load_le<float>(base + i * 4))
+                                     : detail::load_le<double>(base + i * 8);
         }
         mPos += static_cast<std::size_t>(count) * entry;
         if (mPos < mRaw.size() && mRaw[mPos] == ')')
@@ -278733,22 +278759,25 @@ void foam_write_header(std::ostream& rOs, const std::string& rClass, const std::
 // invented independently) -- see foam_write_header's arch line for the
 // widths a reader needs to parse these back.
 
+template <class T>
+void foam_write_le(std::ostream& rOs, T Value) {
+    std::array<char, sizeof(T)> bytes{};
+    detail::store_le(bytes.data(), Value);
+    rOs.write(bytes.data(), sizeof(T));
+}
+
 void foam_write_binary_label(std::ostream& rOs, std::int64_t v, int LabelBits) {
-    if (LabelBits == 32) {
-        const std::int32_t v32 = static_cast<std::int32_t>(v);
-        rOs.write(reinterpret_cast<const char*>(&v32), sizeof(v32));
-    } else {
-        rOs.write(reinterpret_cast<const char*>(&v), sizeof(v));
-    }
+    if (LabelBits == 32)
+        foam_write_le(rOs, static_cast<std::int32_t>(v));
+    else
+        foam_write_le(rOs, v);
 }
 
 void foam_write_binary_scalar(std::ostream& rOs, double v, int ScalarBits) {
-    if (ScalarBits == 32) {
-        const float f = static_cast<float>(v);
-        rOs.write(reinterpret_cast<const char*>(&f), sizeof(f));
-    } else {
-        rOs.write(reinterpret_cast<const char*>(&v), sizeof(v));
-    }
+    if (ScalarBits == 32)
+        foam_write_le(rOs, static_cast<float>(v));
+    else
+        foam_write_le(rOs, v);
 }
 
 /// Which patch every boundary face goes to: per `GlobalFaces` face its patch index, `-1` for an
@@ -280015,11 +280044,6 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
 void foam_write_impl(const std::string& rPath, const Mesh& rMesh, const OpenFoamInfo& rInfo,
                      const OpenFoamWriteOptions& rOpts, const FoamTarget& rTarget,
                      FoamWriteMode Mode) {
-    if (rOpts.mBinary && std::endian::native == std::endian::big)
-        throw WriteError(
-            "OpenFOAM: binary write requested on a big-endian host; OpenFOAM binary files are "
-            "little-endian only, and writing big-endian bytes under a 'LSB' arch header would "
-            "silently corrupt every value read back");
     if (rOpts.mBinary && rOpts.mLabelBits != 32 && rOpts.mLabelBits != 64)
         throw WriteError("OpenFOAM: label_bits must be 32 or 64");
     if (rOpts.mBinary && rOpts.mScalarBits != 32 && rOpts.mScalarBits != 64)
@@ -311479,6 +311503,7 @@ void write_vtu_appended(const std::string& rPath, const Mesh& rMesh, detail::Vtk
 // ===== end src/cpp/src/formats/vtu.cpp =====
 // ===== begin src/cpp/src/formats/vtu_read.cpp =====
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
@@ -311587,6 +311612,8 @@ struct VtuByteSource {
     }
 };
 
+constexpr bool kVtuHostIsBig = std::endian::native == std::endian::big;
+
 std::uint64_t vtu_read_uint(const unsigned char* pP, std::size_t Size, bool BigEndian) {
     std::uint64_t v = 0;
     for (std::size_t i = 0; i < Size; ++i)
@@ -311669,7 +311696,7 @@ NDArray vtu_array_from_bytes(const std::vector<unsigned char>& rBytes, DType Dt,
     NDArray a(Dt, {n});
     if (n)
         std::memcpy(a.Data(), rBytes.data(), n * isz);
-    if (BigEndian && isz > 1) {
+    if (BigEndian != kVtuHostIsBig && isz > 1) {
         char* p = reinterpret_cast<char*>(a.Data());
         for (std::size_t i = 0; i < n; ++i)
             detail::bswap_inplace(p + i * isz, static_cast<int>(isz));
@@ -311691,7 +311718,7 @@ NDArray vtu_read_data_array(const pugi::xml_node& rDa, const VtuContext& rCtx,
         if (fmt == "ascii")
             return detail::vtu_parse_ascii(rDa.text().get(), dt);
         if (fmt == "binary") {
-            if (!rCtx.mBigEndian)
+            if (rCtx.mBigEndian == kVtuHostIsBig)
                 return detail::vtu_decode_bin_view(detail::vtu_strip_view(rDa.text().get()), dt,
                                                    rCtx.mCodec, rCtx.mHeaderSize);
             const char* text = rDa.text().get();
@@ -311699,7 +311726,8 @@ NDArray vtu_read_data_array(const pugi::xml_node& rDa, const VtuContext& rCtx,
             src.mText = text;
             src.mTextLen = std::strlen(text);  // NOSONAR(cpp:S5813): pugixml text ends in NUL
             return vtu_array_from_bytes(
-                vtu_decode_sequential(src, rCtx.mCodec, rCtx.mHeaderSize, true), dt, true);
+                vtu_decode_sequential(src, rCtx.mCodec, rCtx.mHeaderSize, rCtx.mBigEndian), dt,
+                rCtx.mBigEndian);
         }
         if (fmt == "appended") {
             // Accept padding, but not missing, negative, overflowing or junk offsets.
@@ -314684,6 +314712,7 @@ void write_wkt(const std::string& rPath, const Mesh& rMesh) {
 // ===== end src/cpp/src/formats/wkt.cpp =====
 // ===== begin src/cpp/src/formats/xdmf.cpp =====
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -315202,6 +315231,9 @@ void xdmf_add_data_item(pugi::xml_node parent, Store& rStore, const NDArray& rAr
     di.append_attribute("Dimensions") = dims.c_str();
     di.append_attribute("Format") = rStore.DataFormat().c_str();
     di.append_attribute("Precision") = prec;
+    // Without it a reader takes its own machine's order, which is nearly always little.
+    if (std::endian::native == std::endian::big && rStore.DataFormat() == "Binary")
+        di.append_attribute("Endian") = "Big";
     di.text().set(rStore.Store(rArr).c_str());
 }
 
@@ -316638,6 +316670,7 @@ Mesh xdmf_read_leaf(const XdmfLeaf& rLeaf, const XdmfSource& rSource, const Read
 }  // namespace meshioplusplus::xdmfdetail
 // ===== end src/cpp/src/formats/xdmf_grid.cpp =====
 // ===== begin src/cpp/src/formats/xdmf_time_series.cpp =====
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -316697,6 +316730,9 @@ void xts_add_data_item(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore,
     di.append_attribute("Dimensions") = dims.c_str();
     di.append_attribute("Format") = rStore.DataFormat().c_str();
     di.append_attribute("Precision") = prec;
+    // Without it a reader takes its own machine's order, which is nearly always little.
+    if (std::endian::native == std::endian::big && rStore.DataFormat() == "Binary")
+        di.append_attribute("Endian") = "Big";
     di.text().set(rStore.Store(rArr).c_str());
 }
 
@@ -438097,6 +438133,19 @@ Result<std::string> try_sniff(const std::string& rPath) noexcept {
 namespace meshioplusplus {
 namespace {
 
+/// The codec of a VTK XML file: the one asked for, or zlib for binary data where
+/// the build has it, as the registry's plain writers choose.
+detail::VtkCodec wopt_vtk_codec(const WriteOptions& rOptions, bool Binary) {
+    if (rOptions.mCodecSet)
+        return rOptions.mCodec;
+#ifdef MESHIOPLUSPLUS_HAS_ZLIB
+    return Binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None;
+#else
+    static_cast<void>(Binary);
+    return detail::VtkCodec::None;
+#endif
+}
+
 bool wopt_is_text_only(const std::string& rFormat);
 
 /// Formats with both an ASCII and a binary variant reachable from here.
@@ -438254,16 +438303,12 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
     } else if (fmt == "vtk") {
         write_vtk(rPath, rMesh, binary, /*v51=*/true);
     } else if (fmt == "vti") {
-        const detail::VtkCodec codec =
-            rOptions.mCodecSet ? rOptions.mCodec
-                               : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+        const detail::VtkCodec codec = wopt_vtk_codec(rOptions, binary);
         write_vti_codec(rPath, rMesh, binary, codec);
     } else if (fmt == "vtu") {
         // Compression only exists in the binary encoding; an explicit codec on
         // an ASCII request would otherwise be silently dropped.
-        const detail::VtkCodec codec =
-            rOptions.mCodecSet ? rOptions.mCodec
-                               : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+        const detail::VtkCodec codec = wopt_vtk_codec(rOptions, binary);
         if (appended)
             write_vtu_appended(rPath, rMesh, codec, rOptions.mShareFaces);
         else
@@ -438274,9 +438319,7 @@ void registry_write_ex(const std::string& rPath, const Mesh& rMesh, const std::s
                      rOptions.mShareFaces);
 #endif
     } else if (fmt == "vtp") {
-        const detail::VtkCodec codec =
-            rOptions.mCodecSet ? rOptions.mCodec
-                               : (binary ? detail::VtkCodec::Zlib : detail::VtkCodec::None);
+        const detail::VtkCodec codec = wopt_vtk_codec(rOptions, binary);
         write_vtp_codec(rPath, rMesh, binary, codec);
     } else if (fmt == "xdmf") {
         write_xdmf(rPath, rMesh, binary ? "HDF" : "XML");

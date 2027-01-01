@@ -522,8 +522,13 @@ def test_gmsh40_bad_binary_header_raises(count_bytes, tmp_path):
     path = tmp_path / "header40.msh"
     data = gmsh40_fixture(True, count_bytes)
     marker = len(b"$MeshFormat\n4.0 1 8\n")
-    path.write_bytes(data[:marker] + struct.pack(">i", 1) + data[marker + 4 :])
+    path.write_bytes(data[:marker] + struct.pack("=i", 2) + data[marker + 4 :])
     with pytest.raises(meshioplusplus.ReadError, match="endianness"):
+        _core.gmsh_read(str(path))
+    # the marker of the other byte order, on data that is not in it
+    swapped = struct.pack("=i", 1)[::-1]
+    path.write_bytes(data[:marker] + swapped + data[marker + 4 :])
+    with pytest.raises(meshioplusplus.ReadError):
         _core.gmsh_read(str(path))
     path.write_bytes(data.replace(b"4.0 1 8", b"4.0 1 4", 1))
     with pytest.raises(meshioplusplus.ReadError, match="8-byte doubles"):

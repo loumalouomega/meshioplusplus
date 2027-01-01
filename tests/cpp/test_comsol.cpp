@@ -41,6 +41,7 @@
 #include <vector>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -179,9 +180,10 @@ TEST(Comsol, BinaryIsTheSameContent) {
     meshioplusplus::write_mphbin(path, text);
     const std::string bytes = cs_read_bytes(path);
     // int32 0, 1, then 3 tags; the first "mesh1" as int32 code points
-    const std::int32_t head[] = {0, 1, 3, 5, 'm', 'e', 's', 'h', '1'};
-    ASSERT_GE(bytes.size(), sizeof(head));
-    EXPECT_EQ(std::memcmp(bytes.data(), head, sizeof(head)), 0);  // little-endian host
+    std::string head;
+    for (const std::int32_t v : {0, 1, 3, 5, int{'m'}, int{'e'}, int{'s'}, int{'h'}, int{'1'}})
+        meshioplusplus::detail::append_le(head, v);
+    EXPECT_EQ(bytes.substr(0, head.size()), head);
     const Mesh back = meshioplusplus::read_mphbin(path);
     EXPECT_EQ(cs_regions(back), cs_regions(text));
     EXPECT_EQ(cs_row(back, 0, 0), cs_row(text, 0, 0));

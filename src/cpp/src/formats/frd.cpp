@@ -36,6 +36,7 @@
 
 // Project includes
 #include "meshioplusplus/formats/frd.hpp"
+#include "../detail/little_endian.hpp"
 #include "../detail/text_utils.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/node_order.hpp"
@@ -377,20 +378,12 @@ private:
     }
 
     static std::int32_t BinaryReadInt32(const char* pAt) {
-        std::int32_t v = 0;
-        std::memcpy(&v, pAt, sizeof(v));
-        return v;
+        return detail::load_le<std::int32_t>(pAt);
     }
 
     static double BinaryReadReal(const char* pAt, std::size_t RealBytes) {
-        if (RealBytes == 8) {
-            double v = NAN;
-            std::memcpy(&v, pAt, sizeof(v));
-            return v;
-        }
-        float v = NAN;
-        std::memcpy(&v, pAt, sizeof(v));
-        return v;
+        return RealBytes == 8 ? detail::load_le<double>(pAt)
+                              : static_cast<double>(detail::load_le<float>(pAt));
     }
 
     void ParseBinary() {

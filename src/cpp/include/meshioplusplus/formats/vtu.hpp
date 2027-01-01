@@ -36,9 +36,8 @@
  * is `base64(header[nblocks, blocksize=32768, last_block_size,
  * csize_0..csize_{n-1}])` followed by a **separate** base64 blob of
  * `concat(compressed_block_0..n-1)` — header fields use the file's declared
- * `header_type` dtype throughout. The C++ writer always declares
- * `byte_order="LittleEndian"` (unlike the Python writer, which records the
- * host's native order).
+ * `header_type` dtype throughout. The data is in the host's byte order, which
+ * `byte_order` records.
  *
  * The reader also takes `<AppendedData>` (raw or base64, in either byte
  * order), several `<Piece>` elements (concatenated), polyhedron cells mixed
@@ -66,8 +65,8 @@ namespace meshioplusplus {
  * Emits `<Points>`, `<Cells>` (connectivity/offsets/types, using the full
  * VTK cell-type set including Lagrange high-order cells), `<PointData>`/
  * `<CellData>` (generic key mapping; `cell_sets` round-trip as extra data
- * arrays), and `<FieldData>`. 2D points are silently padded to 3D. Byte
- * order is always declared `LittleEndian`.
+ * arrays), and `<FieldData>`. 2D points are silently padded to 3D. The
+ * byte order is the host's, and declared.
  *
  * @param rPath filesystem path to write
  * @param rMesh the mesh to write

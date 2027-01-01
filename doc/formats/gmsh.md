@@ -34,7 +34,7 @@ Via the generic dispatch, `file_format="gmsh"` writes v4.1 and `file_format="gms
 
 ## File structure
 
-`$MeshFormat` is read first: `version filetype datasize` (`filetype` 0=ascii, 1=binary; if binary, a 4-byte integer `1` follows to detect endianness). The version string's major component picks the reader: `"2"`/`"2.2"` → the 2.2 reader, `"4.0"` → the 4.0 reader, `"4"`/`"4.1"` → the 4.1 reader. `$Comments` blocks before `$MeshFormat` are skipped.
+`$MeshFormat` is read first: `version filetype datasize` (`filetype` 0=ascii, 1=binary; if binary, a 4-byte integer `1` follows to detect endianness; the C++ core also reads the files of a machine of the other byte order, without their `$PartitionedEntities`, and the Python reader refuses them). The version string's major component picks the reader: `"2"`/`"2.2"` → the 2.2 reader, `"4.0"` → the 4.0 reader, `"4"`/`"4.1"` → the 4.1 reader. `$Comments` blocks before `$MeshFormat` are skipped.
 
 **Version 2.2**: `$PhysicalNames`; `$Nodes` (ascii `id x y z` rows, or binary `(int32 id, 3×double)` structs); `$Elements` (ascii: `id type ntags tag1..tagN node1..nodeK` per line; binary: a per-block header `elem_type num_elems num_tags` then flat `int32` rows of `[element_id, tags…, nodes…]`). The first two element tags are `gmsh:physical`/`gmsh:geometrical`; further tags produce a warning. Optional `$Periodic`, `$NodeData`/`$ElementData` (post-processing views).
 

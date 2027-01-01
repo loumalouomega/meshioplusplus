@@ -18,6 +18,7 @@
 
 // System includes
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cerrno>
 #include <cstdint>
@@ -140,6 +141,8 @@ struct VtuByteSource {
     }
 };
 
+constexpr bool kVtuHostIsBig = std::endian::native == std::endian::big;
+
 std::uint64_t vtu_read_uint(const unsigned char* pP, std::size_t Size, bool BigEndian) {
     std::uint64_t v = 0;
     for (std::size_t i = 0; i < Size; ++i)
@@ -222,7 +225,7 @@ NDArray vtu_array_from_bytes(const std::vector<unsigned char>& rBytes, DType Dt,
     NDArray a(Dt, {n});
     if (n)
         std::memcpy(a.Data(), rBytes.data(), n * isz);
-    if (BigEndian && isz > 1) {
+    if (BigEndian != kVtuHostIsBig && isz > 1) {
         char* p = reinterpret_cast<char*>(a.Data());
         for (std::size_t i = 0; i < n; ++i)
             detail::bswap_inplace(p + i * isz, static_cast<int>(isz));
@@ -244,7 +247,7 @@ NDArray vtu_read_data_array(const pugi::xml_node& rDa, const VtuContext& rCtx,
         if (fmt == "ascii")
             return detail::vtu_parse_ascii(rDa.text().get(), dt);
         if (fmt == "binary") {
-            if (!rCtx.mBigEndian)
+            if (rCtx.mBigEndian == kVtuHostIsBig)
                 return detail::vtu_decode_bin_view(detail::vtu_strip_view(rDa.text().get()), dt,
                                                    rCtx.mCodec, rCtx.mHeaderSize);
             const char* text = rDa.text().get();
@@ -252,7 +255,8 @@ NDArray vtu_read_data_array(const pugi::xml_node& rDa, const VtuContext& rCtx,
             src.mText = text;
             src.mTextLen = std::strlen(text);  // NOSONAR(cpp:S5813): pugixml text ends in NUL
             return vtu_array_from_bytes(
-                vtu_decode_sequential(src, rCtx.mCodec, rCtx.mHeaderSize, true), dt, true);
+                vtu_decode_sequential(src, rCtx.mCodec, rCtx.mHeaderSize, rCtx.mBigEndian), dt,
+                rCtx.mBigEndian);
         }
         if (fmt == "appended") {
             // Accept padding, but not missing, negative, overflowing or junk offsets.

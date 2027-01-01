@@ -48,6 +48,7 @@
 #include <vector>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -157,7 +158,7 @@ private:
 /// Appends the raw little-endian bytes of @p Value to @p rOut.
 template <class T>
 void append_raw(std::string& rOut, T Value) {
-    rOut.append(reinterpret_cast<const char*>(&Value), sizeof(Value));
+    meshioplusplus::detail::append_le(rOut, Value);
 }
 
 /// Builds the binary `.frd` layout (`*NODE OUTPUT`/`*ELEMENT OUTPUT`) by hand,

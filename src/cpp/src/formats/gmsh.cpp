@@ -49,6 +49,7 @@
 #include "meshioplusplus/formats/gmsh.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
+#include "meshioplusplus/detail/byteswap.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/region.hpp"
@@ -199,33 +200,58 @@ struct GmshCursor : detail::TextCursor {
             detail::checked_count(V, mBuf.size() - std::min(mPos, mBuf.size()), "Gmsh", "section"));
     }
 
+    /// Whether the file was written on a machine of the other byte order.
+    bool mSwap = false;
+
+    /// Read the integer 1 that `$MeshFormat` holds in a binary file, and take the
+    /// file's byte order from it.
+    void ReadByteOrder() {
+        const std::int32_t marker = read_i32();
+        if (marker == 1)
+            return;
+        if (detail::bswap32(static_cast<std::uint32_t>(marker)) != 1u)
+            throw ReadError("Gmsh: unsupported binary endianness marker");
+        mSwap = true;
+    }
+
+    /// The number at @p pAt (of any alignment), in the file's byte order.
+    template <class T>
+    T Load(const char* pAt) const {
+        T v;
+        std::memcpy(&v, pAt, sizeof(T));
+        if (mSwap) [[unlikely]]
+            detail::bswap_inplace(reinterpret_cast<char*>(&v), sizeof(T));
+        return v;
+    }
+
     std::int32_t read_i32() {
         need(4);
-        std::int32_t v = 0;
-        std::memcpy(&v, mBuf.data() + mPos, 4);
+        const auto v = Load<std::int32_t>(mBuf.data() + mPos);
         mPos += 4;
         return v;
     }
     double read_f64() {
         need(8);
-        double v = NAN;
-        std::memcpy(&v, mBuf.data() + mPos, 8);
+        const auto v = Load<double>(mBuf.data() + mPos);
         mPos += 8;
         return v;
     }
-    // Read an unsigned integer of `sz` bytes (little-endian host).
+    // Read an unsigned integer of `sz` bytes.
     std::uint64_t read_uint(int sz) {
-        // `sz` is the header's data size: anything wider than the 8-byte result
-        // would overrun it.
-        if (sz < 1 || sz > 8)
+        // `sz` is the header's data size: Gmsh writes its `size_t`.
+        if (sz != 4 && sz != 8)
             throw ReadError("Gmsh: unsupported binary integer size " + std::to_string(sz));
         need(static_cast<std::size_t>(sz));
-        std::uint64_t v = 0;
-        std::memcpy(&v, mBuf.data() + mPos, static_cast<std::size_t>(sz));
+        const char* at = mBuf.data() + mPos;
         mPos += static_cast<std::size_t>(sz);
-        return v;
+        return sz == 4 ? Load<std::uint32_t>(at) : Load<std::uint64_t>(at);
     }
 };
+
+/// Reverse the bytes of @p Count 8-byte numbers.
+void gmsh_swap_all(char* pValues, std::size_t Count) {
+    parallel_for_bw(Count, [&](std::size_t i) { detail::bswap_inplace(pValues + i * 8, 8); });
+}
 
 struct EBlock {
     std::string mType;
@@ -434,14 +460,9 @@ std::string gmsh_capture_partitioned_entities_binary(GmshCursor& rCur, int data_
     const auto read_size_t = [&]() -> std::uint64_t {
         if (rCur.mBuf.size() - rCur.mPos < sz_bytes)
             throw ReadError("Gmsh: truncated binary $PartitionedEntities");
-        std::uint64_t v = 0;
-        if (sz_bytes == 4) {
-            std::uint32_t u = 0;
-            std::memcpy(&u, rCur.mBuf.data() + rCur.mPos, 4);
-            v = u;
-        } else {
-            std::memcpy(&v, rCur.mBuf.data() + rCur.mPos, 8);
-        }
+        const char* at = rCur.mBuf.data() + rCur.mPos;
+        const std::uint64_t v =
+            sz_bytes == 4 ? rCur.Load<std::uint32_t>(at) : rCur.Load<std::uint64_t>(at);
         rCur.mPos += sz_bytes;
         return v;
     };
@@ -1623,12 +1644,16 @@ void read_nodes_41(GmshCursor& rCur, bool is_ascii, int data_size, NDArray& rPoi
             }
         } else if (!is_ascii && data_size == 8 && nbz > 0) {
             rCur.need(nbz * 4 * 8);
-            // Native-endian, contiguous: bulk-copy tags (u64) and coords (3*f64).
+            // Contiguous: bulk-copy tags (u64) and coords (3*f64).
             std::memcpy(&rTags[idx], rCur.mBuf.data() + rCur.mPos, nbz * 8);
             rCur.mPos += nbz * 8;
+            if (rCur.mSwap)
+                gmsh_swap_all(reinterpret_cast<char*>(&rTags[idx]), nbz);
             for (std::size_t i = 0; i < nbz; ++i)
                 rTags[idx + i] -= 1;
             std::memcpy(pp + idx * 3, rCur.mBuf.data() + rCur.mPos, nbz * 3 * 8);
+            if (rCur.mSwap)
+                gmsh_swap_all(reinterpret_cast<char*>(pp + idx * 3), nbz * 3);
             rCur.mPos += nbz * 3 * 8;
         } else {
             // The chunked parse runs on ascii input only; the serial loop takes
@@ -1751,7 +1776,7 @@ void read_elements_41(GmshCursor& rCur, bool is_ascii, int data_size, std::vecto
         std::int64_t* tag_dst = blk.mTags.data();
         bool parsed = false;
         if (!is_ascii && data_size == 8 && !version40) {
-            // Each element is [tag, node0..node(n-1)] u64, native-endian and
+            // Each element is [tag, node0..node(n-1)] u64,
             // contiguous. Decode the nodes straight from the slurped buffer into
             // the owning connectivity array (drop the tag), one parallel pass.
             const std::size_t stride = n + 1;
@@ -1759,14 +1784,9 @@ void read_elements_41(GmshCursor& rCur, bool is_ascii, int data_size, std::vecto
             const char* base = rCur.mBuf.data() + rCur.mPos;
             parallel_for_bw(nez, [&](std::size_t e) {
                 const char* row = base + (e * stride + 1) * 8;  // skip element tag
-                std::uint64_t etag = 0;
-                std::memcpy(&etag, base + e * stride * 8, 8);
-                tag_dst[e] = static_cast<std::int64_t>(etag);
-                for (std::size_t j = 0; j < n; ++j) {
-                    std::uint64_t v = 0;
-                    std::memcpy(&v, row + j * 8, 8);
-                    dst[e * n + j] = static_cast<std::int64_t>(v) - 1;
-                }
+                tag_dst[e] = rCur.Load<std::int64_t>(base + e * stride * 8);
+                for (std::size_t j = 0; j < n; ++j)
+                    dst[e * n + j] = rCur.Load<std::int64_t>(row + j * 8) - 1;
             });
             rCur.mPos += nez * stride * 8;
             parsed = true;
@@ -1858,10 +1878,13 @@ Mesh read_gmsh41_body(GmshCursor& rCur, bool is_ascii, int data_size, const Read
             read_element_node_data(rCur, is_ascii, element_node_raw, rOpts, pTargetTime);
         else if (is_ascii && gmsh_is_kept_section(env))
             gmsh_keep_section(field_data, env, gmsh_capture_section(rCur, env));
-        else if (!is_ascii && env == "PartitionedEntities")
-            gmsh_keep_section(field_data, env,
-                              gmsh_capture_partitioned_entities_binary(rCur, data_size));
-        else
+        else if (!is_ascii && env == "PartitionedEntities") {
+            const std::string body = gmsh_capture_partitioned_entities_binary(rCur, data_size);
+            if (rCur.mSwap)  // kept as it is, it would be written back in the wrong order
+                log::warn("Gmsh: dropping $PartitionedEntities of a file of the other byte order");
+            else
+                gmsh_keep_section(field_data, env, body);
+        } else
             rCur.skip_to_end(env);
     }
 
@@ -2201,7 +2224,7 @@ std::vector<double> gmsh_scan_time_values(std::string_view rBuf) {
         throw ReadError("Gmsh 4.0: invalid $MeshFormat header");
     const bool is_ascii = (file_type == 0);
     if (!is_ascii) {
-        cur.read_i32();
+        cur.ReadByteOrder();
         if (cur.mPos < rBuf.size() && rBuf[cur.mPos] == '\n')
             ++cur.mPos;
     }
@@ -2268,9 +2291,7 @@ Mesh gmsh_read_impl(const std::string& rPath, GmshInfo& rInfo, const ReadOptions
     if (version == "4.0" && (!fss || (file_type != 0 && file_type != 1)))
         throw ReadError("Gmsh 4.0: invalid $MeshFormat header");
     if (!is_ascii) {
-        const std::int32_t marker = cur.read_i32();
-        if (version == "4.0" && marker != 1)
-            throw ReadError("Gmsh: unsupported binary endianness marker");
+        cur.ReadByteOrder();
         // consume trailing newline before $EndMeshFormat
         if (cur.mPos < buf.size() && buf[cur.mPos] == '\n')
             ++cur.mPos;
@@ -3643,7 +3664,7 @@ MeshMetadata read_gmsh_metadata(const std::string& rPath, const ReadOptions& rOp
     fss >> version >> file_type >> data_size;
     const bool is_ascii = (file_type == 0);
     if (!is_ascii) {
-        cur.read_i32();  // endianness marker
+        cur.ReadByteOrder();
         if (cur.mPos < source.Size() && source.View()[cur.mPos] == '\n')
             ++cur.mPos;
     }

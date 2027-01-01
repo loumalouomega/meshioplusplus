@@ -130,14 +130,13 @@ std::string gmsh_write_fixture(const std::string& rText) {
 
 /// The same fixture in binary, so the `data_size`-width and raw-record paths
 /// are covered too. @p rDataSize is 4 or 8 -- real files use both.
-std::string gmsh_write_fixture_binary(int rDataSize) {
+std::string gmsh_write_fixture_binary(int rDataSize, bool Foreign = false) {
     std::string b;
-    auto put_bytes = [&](const void* p, std::size_t n) {
-        b.append(static_cast<const char*>(p), n);
+    auto put_sz = [&](std::uint64_t v) {
+        mt::gmsh_put(b, v, static_cast<std::size_t>(rDataSize), Foreign);
     };
-    auto put_sz = [&](std::uint64_t v) { put_bytes(&v, static_cast<std::size_t>(rDataSize)); };
-    auto put_i = [&](std::int32_t v) { put_bytes(&v, 4); };
-    auto put_d = [&](double v) { put_bytes(&v, 8); };
+    auto put_i = [&](std::int32_t v) { mt::gmsh_put(b, v, 4, Foreign); };
+    auto put_d = [&](double v) { mt::gmsh_put(b, v, 8, Foreign); };
 
     b += "$MeshFormat\n4.1 1 " + std::to_string(rDataSize) + "\n";
     put_i(1);
@@ -437,6 +436,37 @@ TEST(Gmsh, V40AsciiAndBinaryThroughTheRegistry) {
         std::remove(out.c_str());
         std::remove(path.c_str());
     }
+}
+
+// A binary file says with its first integer, 1, which byte order its machine had.
+TEST(Gmsh, FilesOfTheOtherByteOrder) {
+    for (const int width : {4, 8}) {
+        const std::string path = gmsh_write_fixture_binary(width, true);
+        meshioplusplus::GmshInfo info;
+        expect_entities_fixture(meshioplusplus::read_gmsh(path, info));
+        EXPECT_EQ(info.mBoundingEntities.at(0), (std::vector<std::int32_t>{1, -2}));
+        EXPECT_EQ(meshioplusplus::read_gmsh_metadata(path).mNumPoints, 4u);
+        std::remove(path.c_str());
+        for (const int version : {22, 40, 41}) {
+            const std::string own =
+                gmsh_write_fixture(mt::gmsh_periodic_fixture(version, true, width));
+            const std::string other =
+                gmsh_write_fixture(mt::gmsh_periodic_fixture(version, true, width, true));
+            meshioplusplus::GmshInfo own_info, other_info;
+            const auto expected = meshioplusplus::read_gmsh(own, own_info);
+            mt::expect_mesh_eq(expected, meshioplusplus::read_gmsh(other, other_info));
+            ASSERT_EQ(own_info.mPeriodic.size(), other_info.mPeriodic.size());
+            std::remove(own.c_str());
+            std::remove(other.c_str());
+        }
+    }
+    std::string bad = mt::gmsh40_fixture(true);
+    bad[bad.find("8\n") + 2] = 5;
+    EXPECT_THROW(meshioplusplus::read_gmsh(gmsh_write_fixture(bad)), meshioplusplus::ReadError);
+    // Integers of a width Gmsh does not write.
+    std::string narrow = mt::gmsh_periodic_fixture(41, true, 8);
+    narrow.replace(narrow.find("4.1 1 8"), 7, "4.1 1 2");
+    EXPECT_THROW(meshioplusplus::read_gmsh(gmsh_write_fixture(narrow)), meshioplusplus::ReadError);
 }
 
 TEST(Gmsh, V40MalformedSectionsAreReadErrors) {

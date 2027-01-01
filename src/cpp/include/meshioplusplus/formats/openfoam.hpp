@@ -48,9 +48,8 @@
  * `detail/face_mesh.hpp`'s global face table, which is also what CGNS's
  * `NFACE_n` writer uses. Since v15.5.0 (roadmap §1.1) an `OpenFoamWriteOptions`
  * overload writes binary too, little-endian only, at the same `label=32/64`,
- * `scalar=32/64` widths the reader already accepts; a big-endian host refuses
- * a binary request by name rather than writing bytes the reader could not
- * read back on its own machine.
+ * `scalar=32/64` widths the reader already accepts, whatever the host's byte
+ * order is.
  *
  * Only mesh topology is read or written; OpenFOAM field files (`U`, `p`,
  * `T`, …) under a case's time directories are never touched by this module,
@@ -313,8 +312,7 @@ MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMe
  * @param rMesh the mesh to write
  * @param rInfo patch names and types, as the three-argument overload
  * @param rOptions binary flag and label/scalar widths (see #OpenFoamWriteOptions)
- * @throws WriteError for the same reasons as the three-argument overload,
- *         plus a binary request on a big-endian host
+ * @throws WriteError for the same reasons as the three-argument overload
  */
 MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMesh,
                                        const OpenFoamInfo& rInfo,

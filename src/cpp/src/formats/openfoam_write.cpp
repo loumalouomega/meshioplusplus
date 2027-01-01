@@ -172,22 +172,25 @@ void foam_write_header(std::ostream& rOs, const std::string& rClass, const std::
 // invented independently) -- see foam_write_header's arch line for the
 // widths a reader needs to parse these back.
 
+template <class T>
+void foam_write_le(std::ostream& rOs, T Value) {
+    std::array<char, sizeof(T)> bytes{};
+    detail::store_le(bytes.data(), Value);
+    rOs.write(bytes.data(), sizeof(T));
+}
+
 void foam_write_binary_label(std::ostream& rOs, std::int64_t v, int LabelBits) {
-    if (LabelBits == 32) {
-        const std::int32_t v32 = static_cast<std::int32_t>(v);
-        rOs.write(reinterpret_cast<const char*>(&v32), sizeof(v32));
-    } else {
-        rOs.write(reinterpret_cast<const char*>(&v), sizeof(v));
-    }
+    if (LabelBits == 32)
+        foam_write_le(rOs, static_cast<std::int32_t>(v));
+    else
+        foam_write_le(rOs, v);
 }
 
 void foam_write_binary_scalar(std::ostream& rOs, double v, int ScalarBits) {
-    if (ScalarBits == 32) {
-        const float f = static_cast<float>(v);
-        rOs.write(reinterpret_cast<const char*>(&f), sizeof(f));
-    } else {
-        rOs.write(reinterpret_cast<const char*>(&v), sizeof(v));
-    }
+    if (ScalarBits == 32)
+        foam_write_le(rOs, static_cast<float>(v));
+    else
+        foam_write_le(rOs, v);
 }
 
 /// Which patch every boundary face goes to: per `GlobalFaces` face its patch index, `-1` for an
@@ -1454,11 +1457,6 @@ void foam_write_decomposed(const std::string& rPath, const Mesh& rMesh,
 void foam_write_impl(const std::string& rPath, const Mesh& rMesh, const OpenFoamInfo& rInfo,
                      const OpenFoamWriteOptions& rOpts, const FoamTarget& rTarget,
                      FoamWriteMode Mode) {
-    if (rOpts.mBinary && std::endian::native == std::endian::big)
-        throw WriteError(
-            "OpenFOAM: binary write requested on a big-endian host; OpenFOAM binary files are "
-            "little-endian only, and writing big-endian bytes under a 'LSB' arch header would "
-            "silently corrupt every value read back");
     if (rOpts.mBinary && rOpts.mLabelBits != 32 && rOpts.mLabelBits != 64)
         throw WriteError("OpenFOAM: label_bits must be 32 or 64");
     if (rOpts.mBinary && rOpts.mScalarBits != 32 && rOpts.mScalarBits != 64)

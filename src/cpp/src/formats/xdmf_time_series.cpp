@@ -16,6 +16,7 @@
 //
 //
 // System includes
+#include <bit>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -85,6 +86,9 @@ void xts_add_data_item(pugi::xml_node parent, xdmfcommon::DataItemStore& rStore,
     di.append_attribute("Dimensions") = dims.c_str();
     di.append_attribute("Format") = rStore.DataFormat().c_str();
     di.append_attribute("Precision") = prec;
+    // Without it a reader takes its own machine's order, which is nearly always little.
+    if (std::endian::native == std::endian::big && rStore.DataFormat() == "Binary")
+        di.append_attribute("Endian") = "Big";
     di.text().set(rStore.Store(rArr).c_str());
 }
 

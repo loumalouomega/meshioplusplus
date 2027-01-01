@@ -76,7 +76,6 @@ jobs:
   s390x-big-endian:
     name: Big-endian C++ tests (s390x QEMU)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,10 +106,28 @@ jobs:
             -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
             -DMESHIOPLUSPLUS_WITH_OCCT=OFF
           cmake --build build-s390x --target meshioplusplus_tests -j 4
-      - name: Run s390x tests under QEMU (excluding slow CAD/octree suites)
+      # QEMU emulates floating-point arithmetic in software: the suites left out are
+      # the long geometry ones, which read and write no files and take two hours here.
+      - name: Run s390x tests under QEMU, in four processes
         run: |
-          qemu-s390x -L /usr/s390x-linux-gnu ./build-s390x/meshioplusplus_tests \
-            --gtest_filter="-FitCad*:OctreeMesh*:MeshCad*:PatchNetwork*:HexDualSchemes*"
+          slow="*FitCad*:*OctreeMesh*:MeshCad*:*PatchNetwork*:HexDualSchemes*"
+          slow="$slow:Wrap*:TetUnflatten*:BsplineFit*:AdaptVolume*:AdaptSurface*"
+          slow="$slow:Tetrahedralize*:RepairLadder*:PillowHex*:TetPlc*:BernsteinJacobian*"
+          slow="$slow:UntangleCurved*:Dt3d*:RemeshVolume*:Decimate*:IsosurfaceDual*"
+          slow="$slow:ThbSpline*:RegistrationAuto*:Parameterize*:ReconstructSurface*"
+          pids=()
+          for shard in 0 1 2 3; do
+            GTEST_TOTAL_SHARDS=4 GTEST_SHARD_INDEX=$shard \
+              qemu-s390x -L /usr/s390x-linux-gnu ./build-s390x/meshioplusplus_tests \
+              --gtest_brief=1 --gtest_filter="-$slow" > "shard$shard.log" 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for shard in 0 1 2 3; do
+            wait "${pids[$shard]}" || status=1
+            grep -E "FAILED|Failure|PASSED|ran\.|signal" "shard$shard.log" || true
+          done
+          exit $status
 
   # --------------------------------------------------------------------------
   # OpenFOAM's own checkMesh, foamToVTK and reconstructPar on cases meshio++

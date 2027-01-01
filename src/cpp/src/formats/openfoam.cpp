@@ -1018,8 +1018,8 @@ std::vector<std::array<double, 4>> foam_read_barycentric_field(const fs::path& r
         for (std::size_t i = 0; i < count; ++i)
             for (std::size_t c = 0; c < 4; ++c) {
                 const char* src = p + (i * 4 + c) * sb;
-                out[i][c] =
-                    sb == 4 ? static_cast<double>(read_le<float>(src)) : read_le<double>(src);
+                out[i][c] = sb == 4 ? static_cast<double>(detail::load_le<float>(src))
+                                    : detail::load_le<double>(src);
             }
         return out;
     }
@@ -1081,13 +1081,14 @@ bool foam_scan_binary_cloud(std::string_view Raw, std::size_t Start, std::size_t
         const char* base = Raw.data() + p + 1;
         std::array<double, 4> v{};
         for (std::size_t c = 0; c < Coords; ++c)
-            v[c] = sb == 4 ? static_cast<double>(read_le<float>(base + c * sb))
-                           : read_le<double>(base + c * sb);
+            v[c] = sb == 4 ? static_cast<double>(detail::load_le<float>(base + c * sb))
+                           : detail::load_le<double>(base + c * sb);
         std::array<std::int64_t, 3> ids{};
         base += Coords * sb;
         for (std::size_t c = 0; c < Labels; ++c)
-            ids[c] = lb == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + c * lb))
-                             : read_le<std::int64_t>(base + c * lb);
+            ids[c] = lb == 4
+                         ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + c * lb))
+                         : detail::load_le<std::int64_t>(base + c * lb);
         if (Coords == 3) {
             out.mCartesian.push_back({v[0], v[1], v[2]});
         } else {
@@ -1304,8 +1305,10 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
                 auto* dst = arr.As<std::int64_t>();
                 const char* p = raw.data() + start;
                 for (std::size_t i = 0; i < n; ++i)
-                    dst[i] = lb == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(p + i * 4))
-                                     : read_le<std::int64_t>(p + i * 8);
+                    dst[i] =
+                        lb == 4
+                            ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(p + i * 4))
+                            : detail::load_le<std::int64_t>(p + i * 8);
                 mesh.AddPointData(name, std::move(arr));
             } else {
                 const auto sb = static_cast<std::size_t>(
@@ -1316,8 +1319,8 @@ Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
                 auto* dst = arr.As<double>();
                 const char* p = raw.data() + start;
                 for (std::size_t i = 0; i < n * width; ++i)
-                    dst[i] = sb == 4 ? static_cast<double>(read_le<float>(p + i * 4))
-                                     : read_le<double>(p + i * 8);
+                    dst[i] = sb == 4 ? static_cast<double>(detail::load_le<float>(p + i * 4))
+                                     : detail::load_le<double>(p + i * 8);
                 mesh.AddPointData(name, std::move(arr));
             }
             continue;

@@ -735,8 +735,8 @@ std::vector<std::array<double, 3>> read_binary_points(std::string_view rRaw, int
             std::size_t off = (static_cast<std::size_t>(i) * 3 + static_cast<std::size_t>(j)) *
                               static_cast<std::size_t>(scalar_bytes);
             pts[static_cast<std::size_t>(i)][static_cast<std::size_t>(j)] =
-                scalar_bytes == 4 ? static_cast<double>(read_le<float>(base + off))
-                                  : read_le<double>(base + off);
+                scalar_bytes == 4 ? static_cast<double>(detail::load_le<float>(base + off))
+                                  : detail::load_le<double>(base + off);
         }
     }
     return pts;
@@ -753,8 +753,8 @@ std::vector<std::int64_t> read_binary_labels(std::string_view rRaw, int label_by
     for (std::int64_t i = 0; i < n; ++i) {
         std::size_t off = static_cast<std::size_t>(i) * static_cast<std::size_t>(label_bytes);
         out[static_cast<std::size_t>(i)] =
-            label_bytes == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + off))
-                             : read_le<std::int64_t>(base + off);
+            label_bytes == 4 ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + off))
+                             : detail::load_le<std::int64_t>(base + off);
     }
     return out;
 }
@@ -787,8 +787,8 @@ FlatFaces read_binary_compact_faces(std::string_view rRaw, int label_bytes) {
         for (std::size_t i = 0; i < faces.mNodes.size(); ++i)
             faces.mNodes[i] =
                 label_bytes == 4
-                    ? static_cast<std::int64_t>(read_le<std::int32_t>(base + i * width))
-                    : read_le<std::int64_t>(base + i * width);
+                    ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + i * width))
+                    : detail::load_le<std::int64_t>(base + i * width);
     }
     faces.mOffsets.reserve(starts.size());
     for (std::size_t i = 0; i < starts.size(); ++i) {
@@ -845,9 +845,10 @@ FlatFaces read_binary_faces(std::string_view rRaw, int label_bytes) {
         for (std::int64_t j = 0; j < count; ++j) {
             std::size_t off =
                 blob + static_cast<std::size_t>(j) * static_cast<std::size_t>(label_bytes);
-            faces.mNodes.push_back(label_bytes == 4 ? static_cast<std::int64_t>(
-                                                          read_le<std::int32_t>(rRaw.data() + off))
-                                                    : read_le<std::int64_t>(rRaw.data() + off));
+            faces.mNodes.push_back(
+                label_bytes == 4
+                    ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(rRaw.data() + off))
+                    : detail::load_le<std::int64_t>(rRaw.data() + off));
         }
         faces.mOffsets.push_back(faces.mNodes.size());
         p = blob + static_cast<std::size_t>(count) * static_cast<std::size_t>(label_bytes) + 1;
@@ -923,8 +924,9 @@ std::vector<Zone> parse_zone_file_binary(std::string_view rRaw, const char* pLab
             const std::size_t off =
                 static_cast<std::size_t>(i) * static_cast<std::size_t>(LabelBytes);
             ids[static_cast<std::size_t>(i)] =
-                LabelBytes == 4 ? static_cast<std::int64_t>(read_le<std::int32_t>(base + off))
-                                : read_le<std::int64_t>(base + off);
+                LabelBytes == 4
+                    ? static_cast<std::int64_t>(detail::load_le<std::int32_t>(base + off))
+                    : detail::load_le<std::int64_t>(base + off);
         }
         zones.push_back({name, std::move(ids), {}});
 
@@ -1828,8 +1830,8 @@ FoamField foam_read_internal_field(const fs::path& rPath, int components) {
                 static_cast<std::size_t>(fmt.mScalarBytes);
             out.mFlat[static_cast<std::size_t>(i) * static_cast<std::size_t>(components) +
                       static_cast<std::size_t>(c)] =
-                fmt.mScalarBytes == 4 ? static_cast<double>(read_le<float>(base + off))
-                                      : read_le<double>(base + off);
+                fmt.mScalarBytes == 4 ? static_cast<double>(detail::load_le<float>(base + off))
+                                      : detail::load_le<double>(base + off);
         }
     return out;
 }
@@ -2152,8 +2154,8 @@ private:
             const char* base = mRaw.data() + mPos;
             for (std::size_t i = 0; i < pOut->mFlat.size(); ++i)
                 pOut->mFlat[i] = mFormat.mScalarBytes == 4
-                                     ? static_cast<double>(read_le<float>(base + i * 4))
-                                     : read_le<double>(base + i * 8);
+                                     ? static_cast<double>(detail::load_le<float>(base + i * 4))
+                                     : detail::load_le<double>(base + i * 8);
         }
         mPos += static_cast<std::size_t>(count) * entry;
         if (mPos < mRaw.size() && mRaw[mPos] == ')')

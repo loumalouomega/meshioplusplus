@@ -417,6 +417,10 @@ TEST(SequenceCapability, WriteSupportsTimeAgreesWithReality) {
 
     for (const auto& [fmt, writer] : meshioplusplus::registry_writers()) {
         (void)writer;
+#ifndef MESHIOPLUSPLUS_HAS_GIDPOST
+        if (fmt == "gid")  // the writer names the build option it lacks
+            continue;
+#endif
         std::string why;
         const bool claimed = meshioplusplus::sequence_write_supports_time(fmt, why);
         EXPECT_EQ(claimed, why.empty()) << fmt << ": rWhy must be set iff unsupported";

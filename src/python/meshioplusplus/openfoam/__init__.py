@@ -84,8 +84,7 @@ def write(
     default) is unchanged. ``label_bits``/``scalar_bits`` (32 or 64) set the
     integer/floating-point width and are only meaningful with ``binary=True`` --
     reachable from Python and C++ only, not from the flat bindings or either
-    CLI's ``--binary``/``--ascii`` (which always use the 32/64 default). A
-    binary request on a big-endian host raises by name.
+    CLI's ``--binary``/``--ascii`` (which always use the 32/64 default).
 
     ``region`` writes one region of a multi-region case: ``<case>/constant/<region>/
     polyMesh`` and the fields under ``<time>/<region>/``; call it once per region.

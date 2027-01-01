@@ -34,6 +34,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "meshioplusplus/detail/colormap.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/detail/vtu_binary.hpp"
@@ -790,12 +791,13 @@ TEST(GltfRead, MeshFeaturesAndStructuralMetadata) {
     const std::uint32_t str_offs[3] = {0, 5, 9};
 
     std::string bin;
-    auto append = [&](const void* pData, std::size_t N) {
+    auto append = [&](const auto* pData, std::size_t Bytes) {
         while (bin.size() % 4 != 0)
             bin.push_back('\0');
         const std::size_t off = bin.size();
-        bin.append(reinterpret_cast<const char*>(pData), N);
-        return std::pair<std::size_t, std::size_t>{off, N};
+        for (std::size_t i = 0; i < Bytes / sizeof(*pData); ++i)
+            detail::append_le(bin, pData[i]);
+        return std::pair<std::size_t, std::size_t>{off, Bytes};
     };
     const auto bv_pos = append(pts, sizeof(pts));
     const auto bv_fid = append(fids, sizeof(fids));

@@ -99,7 +99,7 @@ TEST(VtkFieldData, VtuRoundTripsNumericFieldDataInEveryEncoding) {
     const Mesh m = fd_mesh();
     for (const bool binary : {false, true})
         for (const bool zlib : {false, true}) {
-            if (!binary && zlib)
+            if (zlib && !(binary && mt::kHasZlib))
                 continue;
             const std::string path = fd_temp(".vtu");
             meshioplusplus::write_vtu(path, m, binary, zlib);

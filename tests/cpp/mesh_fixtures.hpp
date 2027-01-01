@@ -384,6 +384,14 @@ inline Mesh tri_quad_mesh() {
 
 // ---- comparison / round-trip ----
 
+/// Whether the build can compress: for tests that take zlib where there is one and are
+/// about something else.
+#ifdef MESHIOPLUSPLUS_HAS_ZLIB
+inline constexpr bool kHasZlib = true;
+#else
+inline constexpr bool kHasZlib = false;
+#endif
+
 /**
  * @brief Generate a unique path in the system temp directory for a round-trip
  *        test file.

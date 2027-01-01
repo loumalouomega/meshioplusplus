@@ -38,6 +38,7 @@
 #include <vector>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -251,8 +252,8 @@ TEST(PcdIo, DecodesAHandEncodedLzfStream) {
                                     3, 0x00, 0x00, 0x40, 0x40, 0x40, 0x03};
     std::string file =
         std::string(kHeaderXyz) + "WIDTH 2\nHEIGHT 1\nPOINTS 2\nDATA binary_compressed\n";
-    const std::uint32_t sizes[2] = {sizeof(stream), 24};
-    file.append(reinterpret_cast<const char*>(sizes), 8);
+    meshioplusplus::detail::append_le(file, std::uint32_t{sizeof(stream)});
+    meshioplusplus::detail::append_le(file, std::uint32_t{24});
     file.append(reinterpret_cast<const char*>(stream), sizeof(stream));
     const std::string path = write_text(file, ".pcd");
     expect_values(meshioplusplus::read_pcd(path).Points(), {1, 2, 3, 1, 2, 3});

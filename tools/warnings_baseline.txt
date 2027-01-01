@@ -103,6 +103,7 @@ src/cpp/src/formats/gltf_read.cpp	log::warn	gltf: meshes disagree on their numbe
 src/cpp/src/formats/gltf_read.cpp	log::warn	gltf: two attributes map to '
 src/cpp/src/formats/gmsh.cpp	log::warn	Gmsh writer: cell
 src/cpp/src/formats/gmsh.cpp	log::warn	Gmsh writer: cell block
+src/cpp/src/formats/gmsh.cpp	log::warn	Gmsh: dropping $PartitionedEntities of a file of the other byte order
 src/cpp/src/formats/h5m.cpp	log::warn	H5M: group '
 src/cpp/src/formats/h5m.cpp	log::warn	H5M: side region '
 src/cpp/src/formats/h5m.cpp	log::warn	H5M: the field data '

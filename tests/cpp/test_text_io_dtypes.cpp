@@ -295,17 +295,19 @@ const std::vector<TidFormat>& tid_writers() {
          true, ".xyz"},
         {"vtp",
          [](const std::string& rPath, const tid::Mesh& rMesh) {
-             tid::write_vtp(rPath, rMesh, true, true);
+             tid::write_vtp(rPath, rMesh, true, mt::kHasZlib);
          },
          false, ".vtp"},
         {"tikz",
          [](const std::string& rPath, const tid::Mesh& rMesh) { tid::write_tikz(rPath, rMesh); },
          true, ".tex"},
+#ifdef MESHIOPLUSPLUS_HAS_GIDPOST
         {"gid",
          [](const std::string& rPath, const tid::Mesh& rMesh) {
              tid::write_gid(rPath, rMesh, tid::GidMode::Ascii);
          },
          true, ".post.msh"},
+#endif
         {"pcd-ascii",
          [](const std::string& rPath, const tid::Mesh& rMesh) {
              tid::write_pcd(rPath, rMesh, tid::PcdData::Ascii);

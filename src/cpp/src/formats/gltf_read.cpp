@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -46,6 +47,8 @@
 #endif
 
 // Project includes
+#include "../detail/little_endian.hpp"
+#include "meshioplusplus/detail/byteswap.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "../detail/text_utils.hpp"
 #include "meshioplusplus/detail/parse_guard.hpp"
@@ -1327,9 +1330,7 @@ std::size_t gltfr_sm_type_components(const std::string& rType) {
 
 double gltfr_sm_read_scalar(const unsigned char* pSrc, const GltfrSmComp& rInfo, bool Normalized) {
     auto load = [&](auto Dummy) {
-        decltype(Dummy) v{};
-        std::memcpy(&v, pSrc, sizeof(v));
-        return v;
+        return detail::load_le<decltype(Dummy)>(reinterpret_cast<const char*>(pSrc));
     };
     double v = 0.0;
     double norm_denom = 1.0;
@@ -1538,21 +1539,16 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                                                        count + 1, ostride, false);
                 std::vector<std::uint64_t> offsets(count + 1);
                 for (std::size_t i = 0; i <= count; ++i) {
-                    const unsigned char* p = osrc + i * off_info.mSize;
+                    const char* p = reinterpret_cast<const char*>(osrc + i * off_info.mSize);
                     std::uint64_t v = 0;
-                    if (off_info.mSize == 1) {
-                        v = p[0];
-                    } else if (off_info.mSize == 2) {
-                        std::uint16_t u = 0;
-                        std::memcpy(&u, p, 2);
-                        v = u;
-                    } else if (off_info.mSize == 4) {
-                        std::uint32_t u = 0;
-                        std::memcpy(&u, p, 4);
-                        v = u;
-                    } else {
-                        std::memcpy(&v, p, 8);
-                    }
+                    if (off_info.mSize == 1)
+                        v = static_cast<unsigned char>(*p);
+                    else if (off_info.mSize == 2)
+                        v = detail::load_le<std::uint16_t>(p);
+                    else if (off_info.mSize == 4)
+                        v = detail::load_le<std::uint32_t>(p);
+                    else
+                        v = detail::load_le<std::uint64_t>(p);
                     if (i > 0 && v < offsets[i - 1])
                         gltfr_fail("EXT_structural_metadata stringOffsets are not monotonic");
                     offsets[i] = v;
@@ -1617,6 +1613,11 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                 NDArray out(info.mDtype, shape);
                 if (count * elem_bytes > 0)
                     std::memcpy(out.Data(), src, count * elem_bytes);
+                if constexpr (std::endian::native == std::endian::big) {
+                    auto* bytes = static_cast<char*>(static_cast<void*>(out.Data()));
+                    for (std::size_t i = 0; i < count * total_comp; ++i)
+                        detail::bswap_inplace(bytes + i * info.mSize, static_cast<int>(info.mSize));
+                }
                 rMesh.AddFieldData(field_key, std::move(out));
             } else {
                 NDArray out(DType::Float64, shape);

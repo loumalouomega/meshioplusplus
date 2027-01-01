@@ -29,6 +29,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -135,7 +136,10 @@ const std::string kStoreLittle = R"([{"name": "bytes", "configuration": {"endian
 
 template <class T>
 std::string store_bytes(const std::vector<T>& rValues) {
-    return {reinterpret_cast<const char*>(rValues.data()), rValues.size() * sizeof(T)};
+    std::string bytes;
+    for (const T& r_value : rValues)
+        meshioplusplus::detail::append_le(bytes, r_value);
+    return bytes;
 }
 
 }  // namespace
