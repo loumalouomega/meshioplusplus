@@ -103,6 +103,16 @@ LISTED = (
 )
 
 
+def test_the_registrys_spelling_of_a_title_is_understood():
+    entry = {"title": "{3-D} meshes, Bowyer–Watson", "year": "2002"}
+    # U+2010, HTML and a record whose date is null, as doi.org sends them
+    record = {
+        "title": "<i>3\u2010D</i> meshes, Bowyer-Watson",
+        "issued": {"date-parts": [[None]]},
+    }
+    assert list(check_bib.differences("k", entry, record)) == []
+
+
 def test_the_documentations_references_are_read():
     found, wrong = check_bib.markdown_entries(f"# References\n\n{LISTED}\n")
     assert not wrong

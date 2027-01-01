@@ -128,9 +128,21 @@ def unlisted(found, folder):
 
 def words(title):
     """A title as comparable words: no LaTeX, accents, case or punctuation."""
-    title = re.sub(r"\\.|[{}]", "", title)
-    title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    title = re.sub(
+        r"\\.|[{}]|</?[a-zA-Z][^>]*>", "", title
+    )  # LaTeX and the registry's HTML
+    title = unicodedata.normalize("NFKD", title)
+    # the registry writes U+2010 and dashes, which ASCII folding would drop, joining words
+    title = "".join(" " if unicodedata.category(c) == "Pd" else c for c in title)
+    title = title.encode("ascii", "ignore").decode()
     return re.findall(r"[a-z0-9]+", title.lower())
+
+
+# Records whose own title is misspelled, by DOI: the entry keeps the right spelling.
+REGISTERED = {
+    "10.1002/nme.1620240206": "A simple error estimator and adaptive procedure for "
+    "practical engineerng analysis",
+}
 
 
 def same_title(mine, theirs):
@@ -151,11 +163,14 @@ def missing(key, entry):
 def differences(key, entry, record):
     title = record.get("title") or ""
     title = title[0] if isinstance(title, list) else title
-    if not same_title(entry["title"], title):
+    if not (
+        same_title(entry["title"], title) or title == REGISTERED.get(entry.get("doi"))
+    ):
         yield f"{key}: the DOI is registered for '{title}'"
     # A paper may be online a year before its issue, so any registered date will do.
     dates = [record.get(k) for k in ("issued", "published-print", "published-online")]
-    years = {str(d["date-parts"][0][0]) for d in dates if d and d.get("date-parts")}
+    years = {d["date-parts"][0][0] for d in dates if d and d.get("date-parts")}
+    years = {str(year) for year in years if year}  # a record may hold [[null]]
     if years and entry["year"] not in years:
         yield f"{key}: {entry['year']}, registered as {', '.join(sorted(years))}"
 
