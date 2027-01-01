@@ -184,6 +184,10 @@ Python-free native `meshioplusplus` binary with the shared C++ format registry, 
 
 The executables link OpenCASCADE, but neither the LGPL meshers nor anything that needs OpenGL. `meshioplusplus-cli-plugins-<version>-<platform>`, in the same release and for the same four platforms, holds Netgen (`tetrahedralize --backend netgen`) and MMG (`adapt`, `discretize-levelset`, `mesh-domain`) and Polyscope (the window of `view`) as [plugins](./cli.md#provider-plugins): unpack it anywhere and set `MESHIOPLUSPLUS_PLUGIN_PATH` to the folder.
 
+### C library for the language bindings
+
+`meshioplusplus-c-<version>-<platform>`, from v24 on in the same release and for the same four platforms, is the [C library](./c_api.md) that the [Fortran](./fortran.md), [Julia](./julia.md), [R](./r.md), [Octave and MATLAB](./octave.md) and [Rust](./rust.md) bindings use, as an install prefix (`include`, `lib`, and `bin` on Windows) that works wherever it is unpacked. It needs nothing else installed: OpenCASCADE and zlib are inside, and on Linux and Windows the C++ runtime too. Like the executables it is built without HDF5, netCDF and threads, so the formats that need those (CGNS, Exodus, MED, VTKHDF, the HDF form of XDMF) want a [build from source](./c_api.md). The folder's `README.md` says what to set for each language.
+
 ### Quick check after extracting
 
 ```sh

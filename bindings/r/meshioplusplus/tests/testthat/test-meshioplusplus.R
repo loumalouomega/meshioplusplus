@@ -483,6 +483,7 @@ test_that("agglomerate polyhedrally coarsens with a flat cell map", {
 })
 
 test_that("piece selects one piece of a partitioned file and NULL merges", {
+  skip_if_not(mio_format_writable("vtkhdf"))
   # A plain VTKHDF file has exactly one piece: piece = 0 and piece = -1 are that
   # piece, piece = 1 is out of range and fails naming the count, and the default
   # (piece = NULL) is the merged mesh a read always returned.

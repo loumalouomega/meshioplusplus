@@ -8,7 +8,7 @@ name: cli
 # desktop GUI (packages/python/meshioplusplus-gui) into each platform's native
 # format: Linux AppImage (.AppImage), macOS disk image containing the .app
 # bundle (.dmg), and Windows standalone executable (.exe). On `v*` tags every
-# CLI archive and GUI package is attached to the tag's GitHub Release (creating
+# CLI archive, C library archive and GUI package is attached to the tag's GitHub Release (creating
 # it if it doesn't exist yet, mirroring packages.yml).
 #
 # Portability trade-off (matches wheels.yml's manylinux leg): HDF5/netCDF are
@@ -45,6 +45,8 @@ on:
       - "build/configure.bat"
       - "build/build-occt.sh"
       - "build/occt-recipe.sh"
+      - "bindings/c/**"
+      - "tools/build_c_library.sh"
       - ".github/workflows/cli.yml"
   workflow_dispatch:
     inputs:
@@ -165,6 +167,12 @@ jobs:
           source /opt/rh/gcc-toolset-13/enable
           sh tools/build_cli_plugins.sh build dist-plugins
 
+      # What the R, Julia, Octave, Rust and Fortran bindings need, out of the same tree.
+      - name: Build the C library
+        run: |
+          source /opt/rh/gcc-toolset-13/enable
+          sh tools/build_c_library.sh build dist-c
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -176,13 +184,18 @@ jobs:
           plugins="meshioplusplus-cli-plugins-${version}-linux-x86_64"
           mv dist-plugins "dist/$plugins"
           tar czf "$plugins.tar.gz" -C dist "$plugins"
+          library="meshioplusplus-c-${version}-linux-x86_64"
+          mv dist-c "dist/$library"
+          tar czf "$library.tar.gz" -C dist "$library"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-linux-x86_64
-          path: meshioplusplus-cli-*-linux-x86_64.tar.gz
+          path: |
+            meshioplusplus-cli-*-linux-x86_64.tar.gz
+            meshioplusplus-c-*-linux-x86_64.tar.gz
 
   # ---------------------------------------------------------------------------
   # Linux arm64: same manylinux_2_34 + gcc-toolset-13 recipe as the x86_64 leg,
@@ -263,6 +276,12 @@ jobs:
           source /opt/rh/gcc-toolset-13/enable
           sh tools/build_cli_plugins.sh build dist-plugins
 
+      # What the R, Julia, Octave, Rust and Fortran bindings need, out of the same tree.
+      - name: Build the C library
+        run: |
+          source /opt/rh/gcc-toolset-13/enable
+          sh tools/build_c_library.sh build dist-c
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -274,13 +293,18 @@ jobs:
           plugins="meshioplusplus-cli-plugins-${version}-linux-aarch64"
           mv dist-plugins "dist/$plugins"
           tar czf "$plugins.tar.gz" -C dist "$plugins"
+          library="meshioplusplus-c-${version}-linux-aarch64"
+          mv dist-c "dist/$library"
+          tar czf "$library.tar.gz" -C dist "$library"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-linux-aarch64
-          path: meshioplusplus-cli-*-linux-aarch64.tar.gz
+          path: |
+            meshioplusplus-cli-*-linux-aarch64.tar.gz
+            meshioplusplus-c-*-linux-aarch64.tar.gz
 
   # ---------------------------------------------------------------------------
   # macOS: CMAKE_OSX_ARCHITECTURES builds one universal (x86_64 + arm64) binary
@@ -350,6 +374,11 @@ jobs:
         run: |
           sh tools/build_cli_plugins.sh build dist-plugins
 
+      # What the R, Julia, Octave, Rust and Fortran bindings need, out of the same tree.
+      - name: Build the C library
+        run: |
+          sh tools/build_c_library.sh build dist-c
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -361,13 +390,18 @@ jobs:
           plugins="meshioplusplus-cli-plugins-${version}-macos-universal"
           mv dist-plugins "dist/$plugins"
           tar czf "$plugins.tar.gz" -C dist "$plugins"
+          library="meshioplusplus-c-${version}-macos-universal"
+          mv dist-c "dist/$library"
+          tar czf "$library.tar.gz" -C dist "$library"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-macos-universal
-          path: meshioplusplus-cli-*-macos-universal.tar.gz
+          path: |
+            meshioplusplus-cli-*-macos-universal.tar.gz
+            meshioplusplus-c-*-macos-universal.tar.gz
 
   # ---------------------------------------------------------------------------
   # Windows: MESHIOPLUSPLUS_STATIC_RUNTIME's MSVC path sets MSVC_RUNTIME_LIBRARY
@@ -447,6 +481,12 @@ jobs:
         run: |
           sh tools/build_cli_plugins.sh build dist-plugins
 
+      # What the R, Julia, Octave, Rust and Fortran bindings need, out of the same tree.
+      - name: Build the C library
+        shell: bash
+        run: |
+          sh tools/build_c_library.sh build dist-c
+
       - name: Package (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
@@ -461,13 +501,18 @@ jobs:
           $plugins = "meshioplusplus-cli-plugins-$version-windows-x86_64"
           Move-Item dist-plugins "dist/$plugins"
           Compress-Archive -Path "dist/$plugins" -DestinationPath "$plugins.zip"
+          $library = "meshioplusplus-c-$version-windows-x86_64"
+          Move-Item dist-c "dist/$library"
+          Compress-Archive -Path "dist/$library" -DestinationPath "$library.zip"
 
       - name: Upload artifact (release only)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cli-windows-x86_64
-          path: meshioplusplus-cli-*-windows-x86_64.zip
+          path: |
+            meshioplusplus-cli-*-windows-x86_64.zip
+            meshioplusplus-c-*-windows-x86_64.zip
 
   # Freeze the desktop package from this checkout, independently of PyPI
   # publication. Each native runner supplies its own Python, Qt and VTK.
@@ -921,6 +966,7 @@ jobs:
             required=(
               'meshioplusplus-cli-[0-9]*-macos-universal.tar.gz'
               'meshioplusplus-cli-plugins-*-macos-universal.tar.gz'
+              'meshioplusplus-c-*-macos-universal.tar.gz'
               'meshioplusplus-gui-*-macos-arm64.dmg'
             )
             optional=('meshioplusplus-gui-*-macos-x86_64.dmg')
@@ -928,16 +974,20 @@ jobs:
             required=(
               'meshioplusplus-cli-[0-9]*-linux-x86_64.tar.gz'
               'meshioplusplus-cli-plugins-*-linux-x86_64.tar.gz'
+              'meshioplusplus-c-*-linux-x86_64.tar.gz'
               'meshioplusplus-cli-[0-9]*-linux-aarch64.tar.gz'
               'meshioplusplus-cli-plugins-*-linux-aarch64.tar.gz'
+              'meshioplusplus-c-*-linux-aarch64.tar.gz'
               'meshioplusplus-cli-[0-9]*-windows-x86_64.zip'
               'meshioplusplus-cli-plugins-*-windows-x86_64.zip'
+              'meshioplusplus-c-*-windows-x86_64.zip'
               'meshioplusplus-gui-*-linux-x86_64.AppImage'
               'meshioplusplus-gui-*-windows-x86_64.exe'
             )
             optional=(
               'meshioplusplus-cli-[0-9]*-macos-universal.tar.gz'
               'meshioplusplus-cli-plugins-*-macos-universal.tar.gz'
+              'meshioplusplus-c-*-macos-universal.tar.gz'
               'meshioplusplus-gui-*-macos-arm64.dmg'
               'meshioplusplus-gui-*-macos-x86_64.dmg'
               'meshioplusplus-gui-*-linux-aarch64.AppImage'
@@ -956,13 +1006,14 @@ jobs:
       - name: Generate CycloneDX SBOM for CLI archives (roadmap 3.14.6)
         run: |
           python3 tools/gen_sbom.py --artifact cli --out dist-cli/meshioplusplus-cli.cdx.json
+          python3 tools/gen_sbom.py --artifact c --out dist-cli/meshioplusplus-c.cdx.json
           python3 tools/gen_sbom.py --artifact cli-plugins \
             --out dist-cli/meshioplusplus-cli-plugins.cdx.json
       - name: Validate the SBOM against the CycloneDX schema
         run: |
           python3 -m venv "$RUNNER_TEMP/sbom"
           "$RUNNER_TEMP/sbom/bin/pip" install 'cyclonedx-python-lib[json-validation]>=8,<12'
-          for bom in cli cli-plugins; do
+          for bom in cli c cli-plugins; do
             "$RUNNER_TEMP/sbom/bin/python" tools/gen_sbom.py --validate "dist-cli/meshioplusplus-$bom.cdx.json"
           done
       - name: The Octave package, for `pkg install`
@@ -985,6 +1036,7 @@ jobs:
         with:
           subject-path: |
             dist-cli/meshioplusplus-cli-*
+            dist-cli/meshioplusplus-c-*
             dist-cli/meshioplusplus-gui-*
             dist-cli/SHA256SUMS.txt
       - name: Create/update GitHub Release

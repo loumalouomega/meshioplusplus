@@ -95,7 +95,7 @@ def collect_pins(
             "license": "LGPL-2.1-only WITH OCCT-exception-1.0",
             "commit": occt["OCCT_COMMIT"],
             "url": "https://github.com/Open-Cascade-SAS/OCCT",
-            "artifacts": "cli,occt-wheel,wasm-full",
+            "artifacts": "cli,c,occt-wheel,wasm-full",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_OCCT",
         },
         "zlib": {
@@ -104,7 +104,7 @@ def collect_pins(
             "license": "Zlib",
             "sha256": zlib_sha,
             "url": "https://zlib.net/",
-            "artifacts": "wheel,cli,wasm",
+            "artifacts": "wheel,cli,c,wasm",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_ZLIB",
         },
         "hdf5": {
@@ -216,14 +216,14 @@ def collect_pins(
             "version": "1.14",
             "license": "MIT",
             "url": "https://pugixml.org/",
-            "artifacts": "wheel,cli,wasm",
+            "artifacts": "wheel,cli,c,wasm",
         },
         "gidpost": {
             "name": "gidpost",
             "version": "2.14",
             "license": "BSD-2-Clause-Views",
             "url": "https://www.gidsimulation.com/",
-            "artifacts": "wheel,cli,wasm",
+            "artifacts": "wheel,cli,c,wasm",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_GIDPOST",
         },
     }
@@ -297,6 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=(
             "wheel",
             "cli",
+            "c",
             "cli-plugins",
             "wasm",
             "wasm-full",

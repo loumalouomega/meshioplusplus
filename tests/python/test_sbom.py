@@ -90,6 +90,9 @@ def test_sbom_structure_and_artifact_filtering(tmp_path):
     cli_names = {c["name"] for c in cli_bom["components"]}
     assert "Open CASCADE Technology" in cli_names
     assert "HDF5" not in cli_names
+    # The C library of a release is linked out of the CLI's tree.
+    library = sbom.build_sbom(artifact="c", repo=REPO)
+    assert {c["name"] for c in library["components"]} == cli_names
 
     plugins = sbom.build_sbom(artifact="cli-plugins", repo=REPO)
     assert {c["name"] for c in plugins["components"]} == {"MMG", "Netgen", "Polyscope"}
@@ -112,7 +115,7 @@ def test_sbom_structure_and_artifact_filtering(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "artifact", ["wheel", "cli", "cli-plugins", "wasm-full", "all"]
+    "artifact", ["wheel", "cli", "c", "cli-plugins", "wasm-full", "all"]
 )
 def test_sbom_follows_the_cyclonedx_schema(tmp_path, artifact):
     pytest.importorskip("cyclonedx")

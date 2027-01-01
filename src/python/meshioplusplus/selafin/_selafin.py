@@ -7,6 +7,7 @@ import struct
 
 import numpy as np
 
+from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._fortran_records import fortran_record, fortran_records
 from .._mesh import Mesh
@@ -185,6 +186,11 @@ def read(filename, time_step=0):
                 if name.startswith("ELEVATION Z") or name.startswith("COTE Z"):
                     points[:, 2] = values[v]
                     break
+            else:
+                warn(
+                    "selafin: the 3-D file holds no 'ELEVATION Z' variable; the points "
+                    f"of its {nplan} planes all have z = 0."
+                )
     field_data = {"selafin:title": _bytes(h["title"])}
     if h["times"]:
         field_data["meshio:time"] = np.array([h["times"][step]])

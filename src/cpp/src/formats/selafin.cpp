@@ -238,13 +238,20 @@ Mesh read_selafin(const std::string& rPath, const ReadOptions& rOptions) {
             values.push_back(std::move(a));
         }
         // TELEMAC-3D keeps the plane elevations as its first variable.
-        if (h.mNplan > 1)
-            for (std::size_t v = 0; v < h.mNames.size(); ++v)
-                if (h.mNames[v].starts_with("ELEVATION Z") || h.mNames[v].starts_with("COTE Z")) {
-                    for (std::size_t k = 0; k < h.mNpoin; ++k)
-                        pts.As<double>()[k * 3 + 2] = values[v].As<double>()[k];
-                    break;
-                }
+        if (h.mNplan > 1) {
+            const auto z = std::find_if(h.mNames.begin(), h.mNames.end(), [](const auto& r_name) {
+                return r_name.starts_with("ELEVATION Z") || r_name.starts_with("COTE Z");
+            });
+            if (z == h.mNames.end())
+                log::warn(
+                    "selafin: the 3-D file holds no 'ELEVATION Z' variable; the points of its {} "
+                    "planes all have z = 0.",
+                    h.mNplan);
+            else
+                for (std::size_t k = 0; k < h.mNpoin; ++k)
+                    pts.As<double>()[k * 3 + 2] =
+                        values[static_cast<std::size_t>(z - h.mNames.begin())].As<double>()[k];
+        }
     }
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));

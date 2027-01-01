@@ -1,6 +1,6 @@
 # Wavefront OBJ (`.obj`)
 
-The [Wavefront OBJ](https://en.wikipedia.org/wiki/Wavefront_.obj_file) geometry format: a line-oriented ASCII format with `v` (vertices), `vt`/`vn` (texture/normal coordinates), `f` (faces) and `g` (groups).
+The [Wavefront OBJ](https://en.wikipedia.org/wiki/Wavefront_.obj_file) geometry format: a line-oriented ASCII format with `v` (vertices), `vt`/`vn` (texture/normal coordinates), `f` (faces), `l` (lines), `p` (points) and `g` (groups).
 
 | | |
 |---|---|
@@ -30,6 +30,7 @@ Blank/`#`-comment lines are skipped.
 - `vn ...` / `vt ...` — vertex normal / texture-coordinate rows (arbitrary column count, stored raw).
 - `s 1` / `s off` — smooth-shading toggle, ignored.
 - `f i1[/t1[/n1]] i2/... ...` — a face; only the part before the first `/` of each token is used as the vertex index (1-based). All faces in a "run" must have the same vertex count; the run breaks (opening a new cell block) as soon as the count changes, or a new `g` line appears.
+- `l i1 i2 …` and `p i1 …` — a polyline and points (since v24, when they stopped being skipped). A polyline of n nodes is n − 1 `line` cells; each `p` node is a `vertex` cell.
 - `g <name>` — starts a new group and increments a running group-id counter (starting at -1, so faces before any `g` get group id -1). Only the group's running **id** is kept — the name string itself is not stored.
 - Any other keyword is silently ignored; a file with no keyword of the format at all is refused.
 - A negative index counts back from the last row read so far (`-1` is the last `v`, `vt` or `vn` above the face).
@@ -39,7 +40,7 @@ Empty trailing groups (e.g. a `g` line with no faces after it) are dropped after
 
 ## Cell types
 
-Faces are grouped by vertex count into `triangle` (3), `quad` (4), or `polygon` (else).
+Faces are grouped by vertex count into `triangle` (3), `quad` (4), or `polygon` (else). The lines and the points of a file are one `line` and one `vertex` block each, after the faces, whatever their groups. All five types are written, one element per cell.
 
 ## Data mapping
 

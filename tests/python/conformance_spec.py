@@ -1148,7 +1148,12 @@ SPEC: dict[str, dict] = {
         "regions": [],
     },
     "obj": {
-        "cells": {"triangle": "exact", "quad": "exact"},
+        "cells": {
+            "vertex": "exact",
+            "line": "exact",
+            "triangle": "exact",
+            "quad": "exact",
+        },
         "points": "exact",
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},

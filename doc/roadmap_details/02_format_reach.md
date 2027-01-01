@@ -137,14 +137,13 @@ Items 2.4.3–2.4.7 are implemented in the tree and await upstream solver fixtur
 
 #### 2.4.3 Coastal and ocean meshes
 
-- **State today.** `formats/adcirc.cpp`, `formats/ugrid_nc.cpp` and `formats/selafin.cpp` with their Python twins read and write meshes, nodal and elemental fields and time series, tested on inline-built files (`tests/python/test_adcirc.py`, `test_ugrid_nc.py`, `test_selafin.py`). None has been read against a file an upstream solver wrote.
+- **State today.** `formats/adcirc.cpp`, `formats/ugrid_nc.cpp` and `formats/selafin.cpp` with their Python twins read and write meshes, nodal and elemental fields and time series, tested on inline-built files (`tests/python/test_adcirc.py`, `test_ugrid_nc.py`, `test_selafin.py`). Files of D-Flow FM and of TELEMAC-3D were read and compared value by value ([UGRID](../formats/ugrid_nc.md#verification), [Selafin](../formats/selafin.md#verification)); none of ADCIRC was.
 - **Why.** Triangles and mixed polygons with nodal/elemental shallow-water fields and a timeline. Consumer: Delft3D-FM / ADCIRC / TELEMAC → ParaView, QGIS (`MDAL`), `xugrid`, or flood-surrogate training sets.
-- **Blocker.** All three formats read and write in both engines (including multi-step `SeriesWriter` / `write_sequence` for `ugrid_nc` and `selafin`, CF `grid_mapping` CRS on `ugrid_nc`, and shared `meshio:unit:*` on `selafin`); what remains is external-fixture verification against upstream solver outputs (Delft3D-FM `_map.nc`, ADCIRC quarter-annular `fort.14`/`fort.63`/`fort.64`, and local verification against a TELEMAC `r2d_*.slf` without committing GPL TELEMAC data).
+- **Blocker.** All three formats read and write in both engines (including multi-step `SeriesWriter` / `write_sequence` for `ugrid_nc` and `selafin`, CF `grid_mapping` CRS on `ugrid_nc`, and shared `meshio:unit:*` on `selafin`); what remains is external-fixture verification against upstream solver outputs (ADCIRC quarter-annular `fort.14`/`fort.63`/`fort.64`, and a TELEMAC-3D `r3d_*.slf` with its elevations, without committing GPL TELEMAC data).
 - **Steps.**
-  - **2.4.3.2 UGRID-conventions NetCDF: verify.** Test `ugrid_nc` (which agrees with `MDAL` both ways) on an upstream Delft3D-FM `_map.nc` (mixed triangles/quads/pentagons with `mesh2d_face_nodes` `_FillValue` padding and face/edge velocity variables). **XS**
-  - **2.4.3.3 ADCIRC: verify.** Test `adcirc` on ADCIRC's public quarter-annular tidal harbour benchmark (`fort.14`, `fort.63`, `fort.64`), add weir/barrier pair columns (`IBTYPE = 4, 24` front/back node pairs and crest heights in `field_data`), and verify NetCDF `fort.63.nc` delegates cleanly through `ugrid_nc`. **XS**
-  - **2.4.3.4 TELEMAC-3D Selafin: verify.** Read a 3-D file (`NPLAN > 1` prisms) a local TELEMAC-3D run or Blue Kenue wrote. 2-D files agree with `MDAL` in both directions (`tests/python/test_mdal.py`); `MDAL` refuses 3-D ones. **XS**
-- **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. **S**
+  - **2.4.3.3 ADCIRC: verify.** Test `adcirc` on ADCIRC's public quarter-annular tidal harbour benchmark (`fort.14`, `fort.63`, `fort.64`), and verify NetCDF `fort.63.nc` delegates cleanly through `ugrid_nc`. **XS**
+  - **2.4.3.4 TELEMAC-3D Selafin: elevations.** Read a 3-D file that holds `ELEVATION Z`, as a TELEMAC-3D run writes by default. The one real 3-D file checked (four planes, six steps) holds the two velocities only, so the elevations are checked on inline-built files; `MDAL` refuses 3-D ones. **XS**
+- **Done when.** ADCIRC's quarter-annular files read in both engines (`test_adcirc.py`, `MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. **S**
 
 #### 2.4.7 OpenVDB (`.vdb`): first release of the wheels
 

@@ -86,6 +86,33 @@ fn mesh_construction_borrow_window_and_shapes() {
 }
 
 #[test]
+fn gltf_options_reach_the_writer() {
+    use meshioplusplus::{write_gltf, GltfContainer, GltfOptions, GltfUpAxis};
+    let m = make_tet_mesh();
+    let path = tmp_path("tet.gltf");
+    let bin = path.with_extension("bin");
+    let opts = GltfOptions::new()
+        .container(GltfContainer::Gltf)
+        .up_axis(GltfUpAxis::Y)
+        .unlit(true)
+        .range(Some(0.0), None)
+        .color_by("temp", None)
+        .and_then(|o| o.cmap("plasma"))
+        .unwrap();
+    write_gltf(&path, &m, &opts).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("KHR_materials_unlit"));
+    assert!(bin.exists());
+    assert!(read(&path, None).unwrap().num_points() > 0);
+
+    let missing = GltfOptions::new().color_by("nope", None).unwrap();
+    let error = write_gltf(&path, &m, &missing).unwrap_err();
+    assert!(error.to_string().contains("nope"), "{error}");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&bin).unwrap();
+}
+
+#[test]
 fn file_io_roundtrip_metadata_and_convert() {
     let m = make_tet_mesh();
     let vtu = tmp_path("tet.vtu");

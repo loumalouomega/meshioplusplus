@@ -46,6 +46,8 @@ The C API and C++ core this binding calls are unaffected and stay MIT. Calling t
 
 The package binds the **installed** C library; no C++ is compiled by it.
 
+A [release archive](./download.md#c-library-for-the-language-bindings) has the C library ready for four platforms, without HDF5, netCDF and threads (`MESHIOPLUSPLUS_LIB` names its library). To build it:
+
 ```sh
 ./build/configure.sh --c-api --build
 cmake --install build/cpp-release --prefix /opt/meshioplusplus

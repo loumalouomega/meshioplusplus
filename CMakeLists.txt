@@ -2420,14 +2420,32 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
   set_target_properties(meshioplusplus PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION 0)  # C ABI declared unstable pre-1.0 of the C API
+  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_link_options(meshioplusplus PRIVATE -static-libgcc -static-libstdc++)
+    if(NOT APPLE)
+      # Exporting the static libstdc++ would mix it with the system's one that R or
+      # Julia has loaded (the #306 crash above), so only the C interface is exported.
+      set(_mio_exports_map ${CMAKE_CURRENT_SOURCE_DIR}/bindings/c/exports.map)
+      target_link_options(meshioplusplus PRIVATE "LINKER:--version-script=${_mio_exports_map}")
+      set_target_properties(meshioplusplus PROPERTIES LINK_DEPENDS ${_mio_exports_map})
+    endif()
+  elseif(MESHIOPLUSPLUS_STATIC_RUNTIME AND MSVC)
+    set_property(TARGET meshioplusplus PROPERTY
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
 
+  # With Ninja `meshioplusplus` names the CLI's file when the tree builds that too.
+  add_custom_target(meshioplusplus_c_library DEPENDS meshioplusplus)
+
+  # The component `c` is what tools/build_c_library.sh installs out of a tree that
+  # holds the CLI as well.
   install(TARGETS meshioplusplus EXPORT meshioplusplusTargets
-          LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+          LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT c
+          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT c
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT c)
   install(FILES bindings/c/include/meshioplusplus/meshioplusplus.h
                 src/cpp/include/meshioplusplus/plugin_api.h
-          DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus)
+          DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus COMPONENT c)
   # NOTE: the export set, the package config and the version file are written
   # once, after this block, because MESHIOPLUSPLUS_INSTALL_CPP feeds the same
   # meshioplusplusTargets export -- either option alone must still produce a
@@ -2438,7 +2456,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
   configure_file(cmake/meshioplusplus.pc.in
                  ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplus.pc @ONLY)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplus.pc
-          DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig COMPONENT c)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -2456,7 +2474,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API OR MESHIOPLUSPLUS_INSTALL_CPP)
   endif()
   install(EXPORT meshioplusplusTargets NAMESPACE meshioplusplus::
           DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus
-          ${_mio_export_modules})
+          ${_mio_export_modules} COMPONENT c)
   configure_package_config_file(cmake/meshioplusplusConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplusConfig.cmake
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus)
@@ -2465,7 +2483,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API OR MESHIOPLUSPLUS_INSTALL_CPP)
     COMPATIBILITY SameMajorVersion)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplusConfig.cmake
                 ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplusConfigVersion.cmake
-          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus)
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus COMPONENT c)
 endif()
 
 # A second pkg-config file for the C++ API, deliberately NOT an extension of the

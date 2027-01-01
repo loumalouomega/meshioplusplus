@@ -92,6 +92,8 @@ def test_grid_boundaries_and_first_dataset(case, reader):
         3,
         0,
     ]
+    barrier = mesh.field_data["adcirc:barrier:land_boundary_1"]
+    assert np.asarray(barrier).tolist() == [[1.5, 2.0], [1.5, 2.0]]
     assert np.allclose(mesh.point_data["zeta"], [0.1, 0.2, 0.3, 0.4])
     assert np.allclose(mesh.point_data["velocity"][1], [1.0, 0.5])
     assert np.allclose(mesh.field_data["meshio:time"], [3600.0])
@@ -121,7 +123,6 @@ def test_time_values(case):
 
 def test_write_round_trips_and_engines_write_the_same_bytes(case, tmp_path):
     mesh = mio.adcirc.read(case / "fort.14", siblings=False)
-    mesh.regions = [r for r in mesh.regions if r.name != "land_boundary_1"]
     a, b = tmp_path / "a.14", tmp_path / "b.14"
     mio.adcirc.write(a, mesh)
     _adcirc.write(b, mesh)
@@ -136,8 +137,72 @@ def test_write_round_trips_and_engines_write_the_same_bytes(case, tmp_path):
     ]
 
 
-def test_barrier_boundaries_and_quads_are_refused(case, tmp_path):
+WEIRS = """two basins
+4 8
+1 0 0 1
+2 1 0 1
+3 1 1 1
+4 0 1 1
+5 1.1 0 1
+6 2 0 1
+7 2 1 1
+8 1.1 1 1
+1 3 1 2 3
+2 3 1 3 4
+3 3 5 6 7
+4 3 5 7 8
+0 = Number of open boundaries
+0 = Total number of open boundary nodes
+4 = Number of land boundaries
+15 = Total number of land boundary nodes
+2 24 = an internal weir
+3 8 2.5 1 1 ! its north end
+2 5 2.25 0.9 1
+2 5 = one with pipes
+2 5 2.5 1 1 0.5 0.95 1.2
+3 8 2.5 1 1 0.5 0.95 1.3
+2 94 = a periodic pair
+1 6
+4 7
+3 0 = a wall
+1
+4
+3
+"""
+
+
+def test_weirs_pipes_and_periodic_pairs_round_trip(tmp_path, reader):
+    path = tmp_path / "weirs.14"
+    path.write_text(WEIRS)
+    mesh = reader(path)
+    fields = {k: np.asarray(v).tolist() for k, v in mesh.field_data.items()}
+    assert fields["adcirc:boundary:land_boundary_0"] == [2, 1]
+    assert fields["adcirc:paired:land_boundary_0"] == [7, 4]
+    assert fields["adcirc:barrier:land_boundary_0"] == [[2.5, 1, 1], [2.25, 0.9, 1]]
+    assert fields["adcirc:barrier:land_boundary_1"][1] == [2.5, 1, 1, 0.5, 0.95, 1.3]
+    assert fields["adcirc:paired:land_boundary_2"] == [5, 6]
+    assert "adcirc:barrier:land_boundary_2" not in fields
+    regions = {r.name: (np.asarray(r.entries).tolist(), r.tag) for r in mesh.regions}
+    assert regions["paired_boundary_0"] == ([4, 7], 24)
+    a, b = tmp_path / "a.14", tmp_path / "b.14"
+    mio.adcirc.write(a, mesh)
+    _adcirc.write(b, mesh)
+    assert a.read_bytes() == b.read_bytes()
+    lines = [line.split(" = ")[0] for line in a.read_text().splitlines()]
+    assert lines[17:21] == [
+        "15",
+        "2 24",
+        "3 8 2.5 1 1",
+        "2 5 2.25 0.90000000000000002 1",
+    ]
+    back = reader(a)
+    for name, value in mesh.field_data.items():
+        np.testing.assert_array_equal(back.field_data[name], value, err_msg=name)
+
+
+def test_a_barrier_without_its_columns_and_quads_are_refused(case, tmp_path):
     mesh = mio.adcirc.read(case / "fort.14", siblings=False)
+    del mesh.field_data["adcirc:barrier:land_boundary_1"]
     for write in (mio.adcirc.write, _adcirc.write):
         with pytest.raises(mio.WriteError, match="barrier"):
             write(tmp_path / "x.14", mesh)

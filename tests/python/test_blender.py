@@ -253,13 +253,15 @@ def test_payload_vertex_blocks_are_noted_not_dropped_silently():
     assert any("no geometry" in note for note in payload.notes)
 
 
-def test_payload_drops_unsupported_blocks_with_a_note():
+def test_payload_drops_unsupported_blocks_with_a_note(monkeypatch):
     """A block Blender cannot hold costs a note, never an exception.
 
-    ``VTK_LAGRANGE_TRIANGLE`` is the honest fixture here: it is 2-D, so it
-    reaches the classifier untouched, and it is absent from ``_LINEAR_BASE``,
-    so ``linearize`` cannot reduce it to something Blender holds.
+    Every 2-D type of the mesh model has a linear base by now, so the test takes one
+    away for ``linearize`` not to reduce it to something Blender holds.
     """
+    from meshioplusplus._convert_cells import _LINEAR_BASE
+
+    monkeypatch.delitem(_LINEAR_BASE, "VTK_LAGRANGE_TRIANGLE")
     mesh = Mesh(
         np.zeros((6, 3)),
         [

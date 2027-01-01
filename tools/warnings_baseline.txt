@@ -229,12 +229,14 @@ src/cpp/src/formats/radioss.cpp	log::warn	Radioss: unknown length unit '
 src/cpp/src/formats/radioss_anim.cpp	log::warn	Radioss animation: cell data '
 src/cpp/src/formats/radioss_anim.cpp	log::warn	Radioss animation: point data '
 src/cpp/src/formats/radioss_th.cpp	log::warn	Radioss time history: field data without a place in the file is not written
+src/cpp/src/formats/selafin.cpp	log::warn	selafin: the 3-D file holds no 'ELEVATION Z' variable; the points of its
 src/cpp/src/formats/stl.cpp	log::warn	STL: writing the extracted skin of the volume cells;
 src/cpp/src/formats/tecplot.cpp	log::warn	Tecplot .szplt: a part owns no node of its own, which TecIO
 src/cpp/src/formats/tecplot.cpp	log::warn	Tecplot .szplt: skipping '
 src/cpp/src/formats/tecplot.cpp	log::warn	tecplot: skipping unsupported cell type '
 src/cpp/src/formats/triangle.cpp	log::warn	Triangle: skipping
 src/cpp/src/formats/ugrid_nc.cpp	log::warn	ugrid_nc: '
+src/cpp/src/formats/ugrid_nc.cpp	log::warn	ugrid_nc: the file has the meshes
 src/cpp/src/formats/unv.cpp	log::warn	UNV does not support '
 src/cpp/src/formats/unv.cpp	log::warn	UNV has no facet groups;
 src/cpp/src/formats/unv.cpp	log::warn	UNV: '

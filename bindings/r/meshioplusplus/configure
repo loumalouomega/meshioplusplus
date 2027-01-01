@@ -9,8 +9,49 @@
 # Resolution order:
 #   1. pkg-config meshioplusplus  -- the relocatable .pc the C API installs
 #   2. $MESHIOPLUSPLUS_HOME       -- a plain install prefix
+#   3. $MESHIOPLUSPLUS_ARCHIVE    -- a release's archive of the library, a file or a
+#      URL; or with MESHIOPLUSPLUS_DOWNLOAD=1 that of this package's version, checked
+#      against the release's SHA256SUMS.txt. It is installed inside the package, which
+#      then needs no loader path.
 
 set -e
+
+# The archive $1, a file or a URL, unpacked into inst/meshioplusplus-c.
+use_archive() {
+    rm -rf inst/meshioplusplus-c
+    mkdir -p inst/meshioplusplus-c
+    case "$1" in
+        *://*) fetch "$1" inst/library.tar.gz ;;
+        *) cp "$1" inst/library.tar.gz ;;
+    esac
+    if [ -n "$2" ]; then
+        fetch "$2/SHA256SUMS.txt" inst/sums.txt
+        expected="$(awk -v name="${1##*/}" '$2 == name || $2 == "*" name {print $1}' inst/sums.txt)"
+        actual="$( (sha256sum inst/library.tar.gz 2>/dev/null ||
+            shasum -a 256 inst/library.tar.gz) | awk '{print $1}')"
+        rm -f inst/sums.txt
+        if [ -z "${expected}" ] || [ "${expected}" != "${actual}" ]; then
+            echo "meshioplusplus: the checksum of ${1##*/} is not the release's" >&2
+            exit 1
+        fi
+    fi
+    gzip -dc inst/library.tar.gz | (cd inst/meshioplusplus-c && tar xf -)
+    rm -f inst/library.tar.gz
+    # The archive holds one folder, named after its version and platform.
+    mv inst/meshioplusplus-c/*/* inst/meshioplusplus-c/
+    rmdir inst/meshioplusplus-c/meshioplusplus-c-*
+    PKG_CPPFLAGS="-I../inst/meshioplusplus-c/include"
+    PKG_LIBS="-L../inst/meshioplusplus-c/lib -lmeshioplusplus"
+    case "$(uname -s)" in
+        Darwin) PKG_LIBS="${PKG_LIBS} -Wl,-rpath,@loader_path/../meshioplusplus-c/lib" ;;
+        *) PKG_LIBS="${PKG_LIBS} -Wl,-rpath,'\$\$ORIGIN/../meshioplusplus-c/lib'" ;;
+    esac
+}
+
+fetch() {
+    "${R_HOME:-$(R RHOME)}/bin/Rscript" -e \
+        'a <- commandArgs(TRUE); download.file(a[1], a[2], mode = "wb", quiet = TRUE)' "$1" "$2"
+}
 
 PKG_CPPFLAGS=""
 PKG_LIBS=""
@@ -28,12 +69,34 @@ elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists meshioplusplus
     PKG_CPPFLAGS="$(pkg-config --cflags meshioplusplus)"
     PKG_LIBS="$(pkg-config --libs meshioplusplus)"
     echo "meshioplusplus: using pkg-config ($(pkg-config --modversion meshioplusplus))"
+elif [ -n "${MESHIOPLUSPLUS_ARCHIVE}" ]; then
+    use_archive "${MESHIOPLUSPLUS_ARCHIVE}" ""
+    echo "meshioplusplus: using MESHIOPLUSPLUS_ARCHIVE=${MESHIOPLUSPLUS_ARCHIVE}"
+elif [ "${MESHIOPLUSPLUS_DOWNLOAD}" = 1 ]; then
+    version="$(sed -n 's/^Version: *//p' DESCRIPTION)"
+    case "$(uname -s)-$(uname -m)" in
+        Linux-x86_64) platform=linux-x86_64 ;;
+        Linux-aarch64) platform=linux-aarch64 ;;
+        Darwin-*) platform=macos-universal ;;
+        *)
+            echo "meshioplusplus: no release library for $(uname -s) $(uname -m)" >&2
+            exit 1
+            ;;
+    esac
+    release="https://github.com/loumalouomega/meshioplusplus/releases/download/v${version}"
+    use_archive "${release}/meshioplusplus-c-${version}-${platform}.tar.gz" "${release}"
+    echo "meshioplusplus: using the library of release ${version} (${platform})"
 else
     cat >&2 <<'EOF'
 ------------------------- ERROR: meshio++ not found -------------------------
 
-This package binds the meshio++ C library (libmeshioplusplus), which must be
-built and installed first:
+This package binds the meshio++ C library (libmeshioplusplus). On Linux x86-64
+and arm64 and on macOS, the one of this version's release is installed with the
+package if you ask for it:
+
+    MESHIOPLUSPLUS_DOWNLOAD=1 R CMD INSTALL meshioplusplus
+
+Otherwise build and install it first:
 
     ./build/configure.sh --c-api --build
     cmake --install build/cpp-release --prefix /your/prefix

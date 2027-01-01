@@ -133,6 +133,163 @@ impl WriteOptions {
     }
 }
 
+/// Which file [`write_gltf`] makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GltfContainer {
+    /// By the suffix: `.glb` is binary.
+    Auto = 0,
+    /// One binary `.glb`.
+    Glb = 1,
+    /// JSON and a `.bin` beside it.
+    Gltf = 2,
+}
+
+/// The axis of the mesh that points up in the glTF scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GltfUpAxis {
+    Auto = 0,
+    Z = 1,
+    Y = 2,
+    X = 3,
+}
+
+/// Builder for `mio_gltf_opts` (always initialized via `mio_gltf_opts_init`).
+#[derive(Debug)]
+pub struct GltfOptions {
+    raw: sys::mio_gltf_opts,
+    color_by: Option<CString>,
+    cmap: Option<CString>,
+    nan_color: Option<CString>,
+}
+
+impl Default for GltfOptions {
+    fn default() -> Self {
+        let mut raw = sys::mio_gltf_opts::default();
+        unsafe { sys::mio_gltf_opts_init(&mut raw) };
+        Self {
+            raw,
+            color_by: None,
+            cmap: None,
+            nan_color: None,
+        }
+    }
+}
+
+impl GltfOptions {
+    /// Create default options via `mio_gltf_opts_init`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Choose between `.glb` and `.gltf` whatever the suffix.
+    pub fn container(mut self, container: GltfContainer) -> Self {
+        self.raw.container = container as i32;
+        self
+    }
+
+    /// The axis of the mesh that points up.
+    pub fn up_axis(mut self, axis: GltfUpAxis) -> Self {
+        self.raw.up_axis = axis as i32;
+        self
+    }
+
+    /// Write normals; faces meeting at more than `split_angle` degrees keep their edge.
+    pub fn normals(mut self, normals: bool, split_angle: f64) -> Self {
+        self.raw.normals = i32::from(normals);
+        self.raw.split_angle = split_angle;
+        self
+    }
+
+    /// Weight the faces of a normal by area rather than by angle.
+    pub fn area_weighted_normals(mut self, by_area: bool) -> Self {
+        self.raw.normal_weight = i32::from(by_area);
+        self
+    }
+
+    /// Write the point data as `_NAME` attributes.
+    pub fn fields(mut self, fields: bool) -> Self {
+        self.raw.fields = i32::from(fields);
+        self
+    }
+
+    /// Move the origin to the centre of the mesh.
+    pub fn recenter(mut self, recenter: bool) -> Self {
+        self.raw.recenter = i32::from(recenter);
+        self
+    }
+
+    /// One node per cell region.
+    pub fn by_region(mut self, by_region: bool) -> Self {
+        self.raw.by_region = i32::from(by_region);
+        self
+    }
+
+    /// Materials that no light shades.
+    pub fn unlit(mut self, unlit: bool) -> Self {
+        self.raw.unlit = i32::from(unlit);
+        self
+    }
+
+    /// Source units to metres.
+    pub fn scale(mut self, scale: f64) -> Self {
+        self.raw.scale = scale;
+        self
+    }
+
+    /// Colour by a data array: a 0-based component of it, or its magnitude.
+    pub fn color_by(mut self, name: &str, component: Option<usize>) -> Result<Self> {
+        let c = to_cstring(name)?;
+        self.raw.color_by = c.as_ptr();
+        self.color_by = Some(c);
+        self.raw.component_set = i32::from(component.is_some());
+        self.raw.component = i32::try_from(component.unwrap_or(0)).unwrap_or(i32::MAX);
+        Ok(self)
+    }
+
+    /// The colour map (default `viridis`).
+    pub fn cmap(mut self, name: &str) -> Result<Self> {
+        let c = to_cstring(name)?;
+        self.raw.cmap = c.as_ptr();
+        self.cmap = Some(c);
+        Ok(self)
+    }
+
+    /// The colour of missing values, `#rrggbb`.
+    pub fn nan_color(mut self, color: &str) -> Result<Self> {
+        let c = to_cstring(color)?;
+        self.raw.nan_color = c.as_ptr();
+        self.nan_color = Some(c);
+        Ok(self)
+    }
+
+    /// The ends of the colour range; `None` takes the data's.
+    pub fn range(mut self, vmin: Option<f64>, vmax: Option<f64>) -> Self {
+        self.raw.vmin_set = i32::from(vmin.is_some());
+        self.raw.vmin = vmin.unwrap_or(0.0);
+        self.raw.vmax_set = i32::from(vmax.is_some());
+        self.raw.vmax = vmax.unwrap_or(0.0);
+        self
+    }
+
+    /// Compress the buffers with meshopt (`EXT_meshopt_compression`, lossless).
+    pub fn meshopt(mut self, compress: bool) -> Self {
+        self.raw.compression = i64::from(compress);
+        self
+    }
+
+    /// Raw pointer to the initialized C struct (keeps owned strings alive).
+    pub fn as_raw(&self) -> &sys::mio_gltf_opts {
+        let _ = (&self.color_by, &self.cmap, &self.nan_color);
+        &self.raw
+    }
+}
+
+/// Write the skin of `mesh` as glTF with explicit [`GltfOptions`].
+pub fn write_gltf(path: impl AsRef<Path>, mesh: &Mesh, opts: &GltfOptions) -> Result<()> {
+    let cpath = path_to_cstring(path)?;
+    check_status(unsafe { sys::mio_write_gltf(cpath.as_ptr(), mesh.as_ptr(), opts.as_raw()) })
+}
+
 /// Read a mesh from `path`, inferring the format from the extension when `format` is `None`.
 pub fn read(path: impl AsRef<Path>, format: Option<&str>) -> Result<Mesh> {
     let cpath = path_to_cstring(path)?;

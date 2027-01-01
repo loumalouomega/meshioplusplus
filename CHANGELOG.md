@@ -233,6 +233,15 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Added:** [the release's manifests](doc/packaging.md#registry-manifests) hold the BinaryBuilder recipe of `meshioplusplus_jll`, the binary package the Julia binding needs to be registered (roadmap 4.1.3).
 - **Improved:** reading ASCII [EnSight](doc/formats/ensight.md) files takes 15% fewer instructions than in v23, and polyhedral ones 2% fewer. Reading and writing [OBJ](doc/formats/obj.md) files takes 2 to 3% more, for negative indices, continued lines and the refusal of foreign files.
 - **Fixed:** writing a structured grid to EnSight no longer warns that its dimensions are not written, which the geometry file's `block` part holds.
+- **Added:** each release has the C library prebuilt for Linux (x86-64, arm64), macOS and Windows, `meshioplusplus-c-<version>-<platform>`, for the Fortran, Julia, R, Octave, MATLAB and Rust bindings ([download](doc/download.md#c-library-for-the-language-bindings)). The R package installs it with itself when `MESHIOPLUSPLUS_DOWNLOAD=1` is set ([R](doc/r.md#building-and-installing)). `MESHIOPLUSPLUS_STATIC_RUNTIME` now covers the C library too, which then exports its C interface alone (roadmap 4.1.2).
+- **Breaking:** [OBJ](doc/formats/obj.md) files keep their `l` and `p` elements, as a `line` and a `vertex` block after the faces; they were skipped. The writer takes both types.
+- **Added:** [ADCIRC](doc/formats/adcirc.md) grids keep the columns of weirs, barriers, cross pipes and periodic pairs, in `field_data` and a `paired_boundary_<k>` region, and write them back. Such a grid could be read but not written (roadmap 2.4.3.3).
+- **Added:** `convert_cells(mesh, "linearize")` takes every higher-order type, VTK's arbitrary-order `VTK_LAGRANGE_*` and `VTK_BEZIER_*` cells and the named types of order 4 and up included, which passed through unchanged. The viewers and the PyVista, Open3D and Blender bridges draw such cells now.
+- **Added:** `write_gltf` and `GltfOptions` in the [Rust binding](doc/rust.md), the last binding without the options of the glTF export.
+- **Breaking:** [UGRID](doc/formats/ugrid_nc.md) files with several meshes are read at the one of the highest dimension, with a warning that names the others: of a Delft3D-FM model with a 1-D network and a 2-D mesh only the network came back. `piece` picks another.
+- **Breaking:** real values of UGRID files equal to `_FillValue` or `missing_value` are NaN instead of the fill number, and the `bounds` of the coordinates are no longer cell data.
+- **Fixed:** UGRID variables that name no mesh, as MDAL (QGIS) writes its results, were dropped without a word.
+- **Added:** a warning when a 3-D [Selafin](doc/formats/selafin.md) file holds no elevations and its points all get z = 0.
 
 ## v23.1.1 (2026-12-27)
 

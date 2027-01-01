@@ -166,6 +166,70 @@ def test_time_values(tmp_path):
     assert _ugrid_nc.time_values(path) == [10.0, 20.0]
 
 
+def _two_meshes(path):
+    """The layout of a Delft3D-FM 1-D/2-D model: a network, then a flood plain."""
+    with netCDF4.Dataset(path, "w") as nc:
+        for name, size in (("n1", 3), ("e1", 2), ("n2", 4), ("f2", 1), ("m", 4)):
+            nc.createDimension(name, size)
+        nc.createDimension("two", 2)
+        nc.createDimension("time", 2)
+        nc.createVariable("time", "f8", ("time",))[:] = [0.0, 60.0]
+
+        def var(name, kind, dims, values, fill=None, **atts):
+            v = nc.createVariable(name, kind, dims, fill_value=fill)
+            v.set_auto_mask(False)
+            v[...] = values
+            v.setncatts(atts)
+
+        for name, dim, role in (("net", 1, "edge"), ("plain", 2, "face")):
+            var(
+                name,
+                "i4",
+                (),
+                0,
+                cf_role="mesh_topology",
+                topology_dimension=np.int32(dim),
+                node_coordinates=f"{name}_x {name}_y",
+                **{f"{role}_node_connectivity": f"{name}_cells"},
+            )
+        var("net_x", "f8", ("n1",), [0, 1, 2])
+        var("net_y", "f8", ("n1",), [0, 0, 0])
+        var("plain_x", "f8", ("n2",), [0, 1, 1, 0], bounds="plain_x_bnd")
+        corners = {"mesh": "plain", "location": "node"}
+        var("plain_x_bnd", "f8", ("n2", "two"), np.zeros((4, 2)), **corners)
+        var("plain_y", "f8", ("n2",), [5, 5, 6, 6])
+        var("net_cells", "i4", ("e1", "two"), [[1, 2], [2, 3]], start_index=np.int32(1))
+        var("plain_cells", "i4", ("f2", "m"), [[1, 2, 3, 4]], start_index=np.int32(1))
+        level = [[1, -999, 3], [4, 5, 6]]
+        var("s1", "f4", ("time", "n1"), level, -999.0, mesh="net", location="node")
+        depth = [[7, 8, -1, 10], [11, 12, 13, 14]]
+        # MDAL names no mesh in its results.
+        var("depth", "f8", ("time", "n2"), depth, location="node", missing_value=-1.0)
+        var("kind", "i4", ("f2",), [-999], -999, mesh="plain", location="face")
+
+
+def test_a_file_with_two_meshes(tmp_path, reader):
+    path = tmp_path / "dfm_map.nc"
+    _two_meshes(path)
+    mesh = reader(path)
+    assert [(c.type, c.data.tolist()) for c in mesh.cells] == [("quad", [[0, 1, 2, 3]])]
+    assert list(mesh.point_data) == ["depth"]
+    np.testing.assert_array_equal(mesh.point_data["depth"], [7, 8, np.nan, 10])
+    assert mesh.cell_data["kind"][0].tolist() == [-999]  # integers have no NaN
+    later = reader(path, time_step=-1, piece=1)
+    assert later.point_data["depth"].tolist() == [11, 12, 13, 14]
+    for piece in (0, -2):
+        net = reader(path, piece=piece)
+        assert [(c.type, c.data.tolist()) for c in net.cells] == [
+            ("line", [[0, 1], [1, 2]])
+        ]
+        assert net.point_data["s1"].dtype == np.float32
+        np.testing.assert_array_equal(net.point_data["s1"], [1, np.nan, 3])
+    with pytest.raises(mio.ReadError, match="2 pieces"):
+        reader(path, piece=2)
+    assert mio.read(path, piece=0).cells[0].type == "line"
+
+
 def test_an_exodus_file_is_named(tmp_path, reader):
     path = tmp_path / "e.nc"
     with netCDF4.Dataset(path, "w") as nc:

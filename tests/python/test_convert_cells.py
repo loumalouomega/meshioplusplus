@@ -284,3 +284,43 @@ def test_roundtrip_write_read(tmp_path):
 def test_unknown_mode_raises():
     with pytest.raises(ValueError):
         convert_cells(_unit_cube(), mode="nope")
+
+
+@pytest.mark.parametrize("order", [3, 4, 11])
+@pytest.mark.parametrize(
+    "cell_type", ["line", "triangle", "quad", "tetra", "hexahedron", "wedge"]
+)
+def test_every_order_linearizes(cell_type, order):
+    from meshioplusplus._convert_cells import _convert_cells_py
+
+    linear = meshioplusplus.reference_cells([cell_type])
+    high = meshioplusplus.convert_cells(linear, "elevate", order=order, full=True)
+    assert high.cells[0].type != cell_type
+    for back in (
+        meshioplusplus.convert_cells(high, "linearize"),
+        _convert_cells_py(high, "linearize", False)[0],
+    ):
+        assert [c.type for c in back.cells] == [cell_type]
+        assert np.allclose(
+            back.points[back.cells[0].data], linear.points[linear.cells[0].data]
+        )
+
+
+@pytest.mark.parametrize("cell_type", ["VTK_LAGRANGE_PYRAMID", "VTK_BEZIER_TRIANGLE"])
+def test_vtk_types_linearize(cell_type):
+    from meshioplusplus._convert_cells import _convert_cells_py
+
+    n, base, corners = {
+        "VTK_LAGRANGE_PYRAMID": (14, "pyramid", 5),
+        "VTK_BEZIER_TRIANGLE": (6, "triangle", 3),
+    }[cell_type]
+    mesh = meshioplusplus.Mesh(
+        np.random.default_rng(0).random((n, 3)), [(cell_type, [list(range(n))])]
+    )
+    for back in (
+        meshioplusplus.convert_cells(mesh, "linearize"),
+        _convert_cells_py(mesh, "linearize", False)[0],
+    ):
+        assert back.cells[0].type == base
+        assert back.cells[0].data.tolist() == [list(range(corners))]
+        assert len(back.points) == corners

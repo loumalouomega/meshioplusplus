@@ -36,6 +36,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -69,40 +70,30 @@ namespace {
 
 // --- tables ------------------------------------------------------------------
 
-// The linear base of a cell type (identity for types that are already linear or
-// have no linear counterpart). Corner nodes always come first in meshio/VTK
-// orderings, so linearizing is "keep the leading cell_type_num_nodes(base)
-// columns" -- no permutation is ever needed.
-CellType ccells_linear_base(CellType type) {
-    switch (type) {
-        case CellType::Line3:
-        case CellType::Line4:
-            return CellType::Line;
-        case CellType::Triangle6:
-        case CellType::Triangle7:
-        case CellType::Triangle10:
-            return CellType::Triangle;
-        case CellType::Quad8:
-        case CellType::Quad9:
-        case CellType::Quad16:
-            return CellType::Quad;
-        case CellType::Tetra10:
-        case CellType::Tetra20:
-            return CellType::Tetra;
-        case CellType::Hexahedron20:
-        case CellType::Hexahedron24:
-        case CellType::Hexahedron27:
-        case CellType::Hexahedron64:
-            return CellType::Hexahedron;
-        case CellType::Wedge15:
-        case CellType::Wedge18:
-            return CellType::Wedge;
-        case CellType::Pyramid13:
-        case CellType::Pyramid14:
-            return CellType::Pyramid;
-        default:
-            return type;
-    }
+// The linear base of a cell type: `line`, ..., `pyramid` for their higher-order
+// types (`quad25`, `VTK_LAGRANGE_WEDGE`, `VTK_BEZIER_CURVE`, ...), empty for any
+// other. Corner nodes always come first in meshio, VTK and gmsh orderings, so
+// linearizing is "keep the leading cell_type_num_nodes(base) columns" -- no
+// permutation is ever needed.
+std::string_view ccells_linear_base(std::string_view Type) {
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 7> shapes = {
+        {{"line", "CURVE"},
+         {"triangle", "TRIANGLE"},
+         {"quad", "QUADRILATERAL"},
+         {"tetra", "TETRAHEDRON"},
+         {"hexahedron", "HEXAHEDRON"},
+         {"wedge", "WEDGE"},
+         {"pyramid", "PYRAMID"}}};
+    for (const std::string_view prefix : {"VTK_LAGRANGE_", "VTK_BEZIER_"})
+        if (Type.starts_with(prefix))
+            for (const auto& [base, vtk] : shapes)
+                if (Type.substr(prefix.size()) == vtk)
+                    return base;
+    for (const auto& [base, vtk] : shapes)
+        if (Type.size() > base.size() && Type.starts_with(base) &&
+            Type.find_first_not_of("0123456789", base.size()) == std::string_view::npos)
+            return base;
+    return {};
 }
 
 // One decomposition template: `mNumChildren` simplices of `mChildType`, each
@@ -419,20 +410,21 @@ ConvertCellsResult ccells_linearize(const Mesh& rMesh, bool RecordParentIds) {
             staged.push_back(ccells_stage_passthrough(cb));
             continue;
         }
-        const CellType type = cell_type_from_name(std::string(cb.Type()));
-        const CellType base = ccells_linear_base(type);
-        if (base == type) {
+        const std::string base(ccells_linear_base(cb.Type()));
+        const std::size_t npc_in = cb.NodesPerCell();
+        const std::size_t npc_out =
+            base.empty() ? 0
+                         : static_cast<std::size_t>(cell_type_num_nodes(cell_type_from_name(base)));
+        if (base.empty() || npc_in < npc_out) {
             staged.push_back(ccells_stage_passthrough(cb));
             continue;
         }
-        const std::size_t npc_in = cb.NodesPerCell();
-        const std::size_t npc_out = static_cast<std::size_t>(cell_type_num_nodes(base));
         const NDArray& conn = cb.Conn();
         const detail::Int64View conn_v(conn);
         const std::size_t ncells = cb.NumCells();
 
         CcellsOutBlock out;
-        out.mType = cell_type_name(base);
+        out.mType = base;
         out.mNodesPerCell = npc_out;
         out.mConn.resize(ncells * npc_out);
         std::vector<std::int64_t>& dst = out.mConn;
@@ -483,8 +475,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsRagged())
             continue;
-        const CellType type = cell_type_from_name(std::string(cb.Type()));
-        if (ccells_linear_base(type) != type)
+        if (!ccells_linear_base(cb.Type()).empty())
             needs_linearize = true;
     }
 

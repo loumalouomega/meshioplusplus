@@ -1142,13 +1142,17 @@ data. Usable as a context manager; ``__exit__`` finalizes.
     });
     m.def("ugrid_nc_read",
           guard_read("ugrid_nc",
-                     [](const std::string& path, int time_step) {
+                     [](const std::string& path, int time_step, const py::object& piece) {
                          meshioplusplus::ReadOptions opts;
                          opts.mTimeStep = time_step;
+                         if (!piece.is_none()) {
+                             opts.mPieceSet = true;
+                             opts.mPiece = piece.cast<std::int64_t>();
+                         }
                          return meshioplusplus_py::mesh_to_py(
                              core_nogil([&] { return meshioplusplus::read_ugrid_nc(path, opts); }));
                      }),
-          py::arg("path"), py::arg("time_step") = 0);
+          py::arg("path"), py::arg("time_step") = 0, py::arg("piece") = py::none());
     m.def(
         "ugrid_nc_time_values",
         [](const std::string& path) {

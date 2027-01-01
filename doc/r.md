@@ -44,7 +44,13 @@ The package is MIT-licensed like the rest of meshio++. (The sibling [Julia](/jul
 
 ## Building and installing
 
-The package binds the **installed** C library; it compiles only its own thin C shim.
+The package binds the **installed** C library; it compiles only its own thin C shim. On Linux (x86-64, arm64) and macOS the library of the package's own version can be installed with it, from v24 on, with nothing to build or to put on the loader path:
+
+```sh
+MESHIOPLUSPLUS_DOWNLOAD=1 R CMD INSTALL bindings/r/meshioplusplus
+```
+
+That downloads the [release archive](./download.md#c-library-for-the-language-bindings) and checks it against the release's `SHA256SUMS.txt`; it has no HDF5, netCDF or threads. `MESHIOPLUSPLUS_ARCHIVE=<file or URL>` takes an archive of your own in its place, unchecked. For the whole library, build it:
 
 ```sh
 ./build/configure.sh --c-api --build
@@ -71,7 +77,7 @@ R CMD INSTALL bindings/r/meshioplusplus
 
 At run time the shared library must also be on the loader path (`LD_LIBRARY_PATH` on Linux, `DYLD_LIBRARY_PATH` on macOS). On Windows `configure` is not run: set `MESHIOPLUSPLUS_HOME` and put `libmeshioplusplus.dll` on `PATH`.
 
-The package's `configure` script probes those two routes and generates `src/Makevars` from `src/Makevars.in`. That indirection is deliberate: a committed `Makevars` containing a `$(shell ...)` earns a *non-portable flags* NOTE from `R CMD check --as-cran`, while generating it from a `.in` is the pattern CRAN packages such as **sf** and **xml2** use.
+The package's `configure` script probes those routes and generates `src/Makevars` from `src/Makevars.in`. That indirection is deliberate: a committed `Makevars` containing a `$(shell ...)` earns a *non-portable flags* NOTE from `R CMD check --as-cran`, while generating it from a `.in` is the pattern CRAN packages such as **sf** and **xml2** use.
 
 ## Array layout — column-major, no transpose
 

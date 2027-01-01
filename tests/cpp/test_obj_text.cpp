@@ -264,10 +264,10 @@ TEST(ObjText, ATrailingWordEndsANumberedVertexLine) {
 }
 
 TEST(ObjText, OnlyTheExactTagsCount) {
-    // `v1`, `vp`, `o`, `s`, `usemtl`, `mtllib`, `l` and `p` carry nothing.
+    // `v1`, `vp`, `o`, `s`, `usemtl` and `mtllib` carry no geometry.
     const mt::Mesh m = obj_read(
         "v 0 0 0\nv 1 0 0\nv 0 1 0\n"
-        "v1 9 9 9\nvp 0.5 0.5\no object\ns off\nusemtl red\nmtllib a.mtl\nl 1 2\np 1\n"
+        "v1 9 9 9\nvp 0.5 0.5\no object\ns off\nusemtl red\nmtllib a.mtl\n"
         "f 1 2 3\n");
     EXPECT_EQ(m.NumPoints(), 3u);
     ASSERT_EQ(m.NumCellBlocks(), 1u);
@@ -388,6 +388,19 @@ TEST(ObjText, FaceIndicesAreNotRangeCheckedAndNegativeOnesCountBack) {
     EXPECT_EQ(obj_cell(m, 0, 6), -1);
     EXPECT_EQ(obj_cell(m, 0, 7), 0);
     EXPECT_EQ(obj_cell(m, 0, 8), 6);
+}
+
+TEST(ObjText, LinesAndPointsFollowTheFaces) {
+    const mt::Mesh m = obj_read("v 0 0 0\nv 1 0 0\nv 1 1 0\np 3\nl 1 2 3\nf 1 2 3\nl -1 1\nl 2\n");
+    ASSERT_EQ(m.NumCellBlocks(), 3u);
+    EXPECT_EQ(m.Cells(0).Type(), "triangle");
+    EXPECT_EQ(m.Cells(1).Type(), "line");
+    ASSERT_EQ(m.Cells(1).NumCells(), 3u);  // two of the polyline; one node is no segment
+    EXPECT_EQ(obj_cell(m, 1, 2), 1);
+    EXPECT_EQ(obj_cell(m, 1, 4), 2);
+    EXPECT_EQ(obj_cell(m, 1, 5), 0);
+    EXPECT_EQ(m.Cells(2).Type(), "vertex");
+    EXPECT_EQ(obj_cell(m, 2, 0), 2);
 }
 
 TEST(ObjText, AFaceItemKeepsOnlyTheIntegerBeforeAnythingElse) {

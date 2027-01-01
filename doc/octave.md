@@ -32,6 +32,8 @@ MATLAB is not exercised in CI, because hosted runners do not provide it. A MATLA
 
 The binding uses the **installed** C library and compiles only its own C shim:
 
+A [release archive](./download.md#c-library-for-the-language-bindings) has the C library ready for four platforms, without HDF5, netCDF and threads (`MESHIOPLUSPLUS_HOME` names its folder). To build it:
+
 ```sh
 ./build/configure.sh --c-api --build
 cmake --install build/cpp-release --prefix /opt/meshioplusplus

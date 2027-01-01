@@ -154,3 +154,40 @@ def test_relative_indices_of_a_file_read_in_chunks(tmp_path):
     assert np.array_equal(
         np.concatenate([c.data for c in mesh.cells]), np.arange(3 * n).reshape(-1, 3)
     )
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_lines_and_points(tmp_path, engine):
+    from meshioplusplus import _core
+    from meshioplusplus.obj import _obj
+
+    read = (lambda p: _core.obj_read(str(p))) if engine == "core" else _obj.read
+    path = tmp_path / "a.obj"
+    path.write_text(
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt .5 .5\n"
+        "l 1/1 2/2 3\np 4\ng edges\nusemtl red\nf 1/1 2/2 3/3\nf 1/5 3/3 4/4\n"
+        "l -1 1\np -1 -2\nl 2\n"
+    )
+    mesh = read(path)
+    assert [(c.type, c.data.tolist()) for c in mesh.cells] == [
+        ("triangle", [[0, 1, 2], [4, 2, 3]]),  # point 0 is split at the seam
+        ("line", [[0, 1], [1, 2], [3, 0]]),
+        ("vertex", [[3], [3], [2]]),
+    ]
+    groups = [np.asarray(g).tolist() for g in mesh.cell_data["obj:group_ids"]]
+    assert groups == [[0, 0], [-1, -1, 0], [-1, 0, 0]]
+    red = {r.name: np.asarray(r.entries).tolist() for r in mesh.regions}
+    assert red == {"red": [0, 1, 4, 6, 7]}
+
+    a, b = tmp_path / "core.obj", tmp_path / "python.obj"
+    _core.obj_write(str(a), mesh)
+    _obj.write(b, mesh)
+    for path in (a, b):
+        lines = [
+            x for x in path.read_text().splitlines() if x[:2] in ("l ", "p ", "f ")
+        ]
+        assert lines[1:4] == ["f 5/5 3/3 4/4", "l 1 2", "l 2 3"]
+        assert lines[-1] == "p 3"
+        back = read(path)
+        for c, d in zip(back.cells, mesh.cells):
+            assert c.type == d.type and np.array_equal(c.data, d.data)

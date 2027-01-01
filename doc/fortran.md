@@ -34,6 +34,8 @@ call m%free()
 
 ## Building
 
+A [release archive](./download.md#c-library-for-the-language-bindings) has the C library ready for four platforms, without HDF5, netCDF and threads, with the module's source to compile with your program. To build it:
+
 ```sh
 build/configure.sh --fortran --build     # implies --c-api
 cmake --install build/cpp-release --prefix /opt/meshioplusplus

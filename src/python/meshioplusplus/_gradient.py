@@ -127,6 +127,8 @@ def _corner_count(cell_type):
     Lagrange-numbered types fall through to the family-name rule, which is what
     the C++ table spells out case by case.
     """
+    if cell_type.startswith("VTK_"):
+        return 0
     base = _LINEAR_BASE.get(cell_type, cell_type)
     if base in _NUM_CORNERS:
         return _NUM_CORNERS[base]

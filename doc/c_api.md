@@ -24,6 +24,8 @@ The C++ core also ships as an installable shared library, `libmeshioplusplus`, w
 
 The C API is off by default (a plain `pip install` never builds it). From the repo:
 
+Each release from v24 on has the library prebuilt for four platforms, without HDF5, netCDF and threads: the [release archive](./download.md#c-library-for-the-language-bindings). To build it:
+
 ```sh
 build/configure.sh --c-api --build          # add --fortran for the Fortran module
 cmake --install build/cpp-release --prefix /opt/meshioplusplus

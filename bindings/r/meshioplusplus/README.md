@@ -11,7 +11,14 @@ see `bindings/julia/LICENSE`.)
 ## Prerequisite: build and install the C library
 
 This package binds the installed C API, exactly as the Fortran module does.
-No C++ is compiled here.
+No C++ is compiled here. On Linux (x86-64, arm64) and macOS the library of the
+release can be installed with the package, without HDF5, netCDF and threads:
+
+```sh
+MESHIOPLUSPLUS_DOWNLOAD=1 R CMD INSTALL bindings/r/meshioplusplus
+```
+
+Otherwise build it:
 
 ```sh
 ./build/configure.sh --c-api --build

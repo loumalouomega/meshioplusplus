@@ -26375,7 +26375,8 @@ MESHIOPLUSPLUS_API Mesh read_ugrid(const std::string& rPath);
  * @brief UGRID-conventions NetCDF meshes (roadmap 2.4.3.2): what Delft3D-FM, D-Flow,
  * SCHISM, FVCOM and xugrid write.
  *
- * The reader takes the first variable with `cf_role = "mesh_topology"`: its
+ * The reader takes one variable with `cf_role = "mesh_topology"`, the one
+ * `ReadOptions::mPiece` counts to or the first of the highest dimension: its
  * `node_coordinates` (x, y and an optional third), its `face_node_connectivity`
  * (`start_index` honoured, `_FillValue` padding of mixed polygons dropped, the face
  * dimension from `face_dimension` when the array is stored transposed) and its
@@ -26383,8 +26384,8 @@ MESHIOPLUSPLUS_API Mesh read_ugrid(const std::string& rPath);
  * per larger node count, in that order (each keeping the file's face order); edges a
  * trailing `line` block. Data variables naming the mesh (`mesh`) with `location`
  * `node`, `face` or `edge` become point and cell data (a face array is NaN or 0 on
- * the line block and the reverse); a leading time dimension is a step, chosen with
- * `ReadOptions::mTimeStep`, its time in `field_data["meshio:time"]`, and the
+ * the line block and the reverse), real values equal to `_FillValue` NaN; a leading time dimension
+ * is a step, chosen with `ReadOptions::mTimeStep`, its time in `field_data["meshio:time"]`, and the
  * metadata reader lists every step's time. Volume topologies are refused by name.
  *
  * The writer emits a netCDF-4 file with one 2-D topology `mesh` (1-D when the mesh
@@ -196071,6 +196072,9 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kAdcBoundaryPrefix = "adcirc:boundary:";
+constexpr const char* kAdcBarrierPrefix = "adcirc:barrier:";
+constexpr const char* kAdcPairedPrefix = "adcirc:paired:";
+constexpr const char* kAdcPairedRegion = "paired_boundary_";
 
 /// A file's lines, read one at a time.
 struct AdcLines {
@@ -196158,11 +196162,25 @@ double adc_real(const std::string& rTok) {
     return v;
 }
 
-/// Land boundary types whose node records carry barrier columns (heights,
-/// coefficients, connected nodes): read past them, never written.
-bool adc_is_barrier(long long Type) {
-    const long long t = Type % 10;
-    return t == 3 || t == 4 || t == 5;
+/// What a node's record of a land boundary type holds after the node itself.
+struct AdcRecord {
+    bool mPaired = false;      ///< the node across the barrier comes first
+    std::size_t mColumns = 0;  ///< heights and coefficients
+};
+
+AdcRecord adc_record(std::int64_t Type) {
+    if (Type == 94)  // a periodic pair
+        return {true, 0};
+    switch (Type % 10) {
+        case 3:  // external barrier: height, supercritical coefficient
+            return {false, 2};
+        case 4:  // internal barrier: height, sub- and supercritical coefficients
+            return {true, 3};
+        case 5:  // and with cross pipes: their height, coefficient and diameter
+            return {true, 6};
+        default:
+            return {};
+    }
 }
 
 /// The result variable a `fort.NN` file holds.
@@ -196320,10 +196338,41 @@ Mesh adc_read_grid(const std::string& rPath, std::unordered_map<long long, std::
             const auto h = adc_need(in, "boundary header", 1);
             const std::size_t n = detail::checked_count(adc_int(h[0]), limit, "adcirc", "node");
             const long long type = h.size() > 1 ? adc_int(h[1]) : 0;
+            const AdcRecord record = Open ? AdcRecord{} : adc_record(type);
             NDArray ids(DType::Int64, {n});
-            for (std::size_t r = 0; r < n; ++r)
-                ids.As<std::int64_t>()[r] = node(adc_need(in, "boundary node", 1)[0]);
+            std::vector<std::int64_t> back;
+            std::vector<std::vector<double>> rows;
+            for (std::size_t r = 0; r < n; ++r) {
+                const auto t = adc_need(in, "boundary node", 1);
+                ids.As<std::int64_t>()[r] = node(t[0]);
+                if (record.mPaired && t.size() > 1)
+                    back.push_back(node(t[1]));
+                if (record.mColumns > 0) {
+                    const std::size_t first = record.mPaired ? 2 : 1;
+                    rows.emplace_back();
+                    for (std::size_t c = first; c < std::min(t.size(), first + record.mColumns);
+                         ++c)
+                        rows.back().push_back(adc_real(t[c]));
+                }
+            }
             const std::string name = std::string(pKind) + "_" + std::to_string(k);
+            if (n > 0 && back.size() == n) {
+                NDArray other(DType::Int64, {n});
+                std::copy(back.begin(), back.end(), other.As<std::int64_t>());
+                mesh.AddFieldData(kAdcPairedPrefix + name, other);
+                mesh.AddRegion(Region(kAdcPairedRegion + std::to_string(k), RegionKind::Point, -1,
+                                      type, std::move(other)));
+            }
+            // The columns that every record has.
+            std::size_t width = rows.empty() ? 0 : rows[0].size();
+            for (const auto& r_row : rows)
+                width = std::min(width, r_row.size());
+            if (width > 0) {
+                NDArray values(DType::Float64, {n, width});
+                for (std::size_t r = 0; r < n; ++r)
+                    std::copy_n(rows[r].begin(), width, values.As<double>() + r * width);
+                mesh.AddFieldData(kAdcBarrierPrefix + name, std::move(values));
+            }
             // A region's entries are a sorted set; the string's order rides beside it.
             mesh.AddFieldData(std::string(kAdcBoundaryPrefix) + name, ids);
             mesh.AddRegion(Region(name, RegionKind::Point, -1, type, std::move(ids)));
@@ -196334,6 +196383,32 @@ Mesh adc_read_grid(const std::string& rPath, std::unordered_map<long long, std::
     if (!in.Eof())
         read_strings("land_boundary", false);
     return mesh;
+}
+
+/// The nodes of a string in their own order, kept beside the region @p rEntries; null when
+/// there is none or an operation has renumbered the region since.
+const NDArray* adc_kept_order(const Mesh& rMesh, const std::string& rKey, const NDArray& rEntries) {
+    if (!rMesh.HasFieldData(rKey) || rMesh.FieldData(rKey).Size() != rEntries.Size())
+        return nullptr;
+    const NDArray& r_order = rMesh.FieldData(rKey);
+    std::vector<std::int64_t> a, b;
+    for (std::size_t i = 0; i < rEntries.Size(); ++i) {
+        a.push_back(detail::read_int(r_order, i));
+        b.push_back(detail::read_int(rEntries, i));
+    }
+    std::sort(a.begin(), a.end());
+    return a == b ? &r_order : nullptr;
+}
+
+/// The nodes across the barrier @p rName (`land_boundary_<k>`), in the order of its own.
+const NDArray* adc_paired_nodes(const Mesh& rMesh, const std::string& rName) {
+    const std::string region = kAdcPairedRegion + rName.substr(rName.rfind('_') + 1);
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
+        const Region& r = rMesh.Region(i);
+        if (r.mKind == RegionKind::Point && r.mName == region)
+            return adc_kept_order(rMesh, kAdcPairedPrefix + rName, r.mEntries);
+    }
+    return nullptr;
 }
 
 }  // namespace
@@ -196414,13 +196489,8 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
             continue;
         if (r.mName.starts_with("open_boundary"))
             open.push_back(&r);
-        else if (r.mName.starts_with("land_boundary")) {
-            if (adc_is_barrier(r.mTag))
-                throw WriteError("meshio++: adcirc: land boundary '" + r.mName + "' has type " +
-                                 std::to_string(r.mTag) +
-                                 ", whose records need barrier columns meshio++ does not keep");
+        else if (r.mName.starts_with("land_boundary"))
             land.push_back(&r);
-        }
     }
     std::string title = "meshio++";
     if (rMesh.HasFieldData("adcirc:title")) {
@@ -196455,8 +196525,8 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
     }
     const auto strings = [&](const std::vector<const Region*>& rList, bool Open) {
         std::size_t total = 0;
-        for (const Region* r : rList)
-            total += r->mEntries.Size();
+        for (const Region* r : rList)  // both sides of a barrier count
+            total += r->mEntries.Size() * (!Open && adc_record(r->mTag).mPaired ? 2 : 1);
         out += std::to_string(rList.size()) +
                (Open ? " = Number of open boundaries\n" : " = Number of land boundaries\n");
         out += std::to_string(total) + (Open ? " = Total number of open boundary nodes\n"
@@ -196469,21 +196539,35 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
             out += " = Number of nodes for " + std::string(Open ? "open" : "land") + " boundary " +
                    std::to_string(k + 1) + "\n";
             // The string's own order when the mesh kept it and it is the same set.
-            const NDArray* order = nullptr;
-            const std::string key = std::string(kAdcBoundaryPrefix) + r.mName;
-            if (rMesh.HasFieldData(key) && rMesh.FieldData(key).Size() == r.mEntries.Size()) {
-                std::vector<std::int64_t> a, b;
-                for (std::size_t i = 0; i < r.mEntries.Size(); ++i) {
-                    a.push_back(detail::read_int(rMesh.FieldData(key), i));
-                    b.push_back(detail::read_int(r.mEntries, i));
-                }
-                std::sort(a.begin(), a.end());
-                if (a == b)
-                    order = &rMesh.FieldData(key);
-            }
+            const NDArray* order = adc_kept_order(rMesh, kAdcBoundaryPrefix + r.mName, r.mEntries);
             const NDArray& ids = order ? *order : r.mEntries;
-            for (std::size_t i = 0; i < ids.Size(); ++i)
-                out += std::to_string(detail::read_int(ids, i) + 1) + "\n";
+            const AdcRecord record = Open ? AdcRecord{} : adc_record(r.mTag);
+            const NDArray* back = nullptr;
+            const NDArray* values = nullptr;
+            if (record.mPaired)
+                back = adc_paired_nodes(rMesh, r.mName);
+            const std::string barrier = kAdcBarrierPrefix + r.mName;
+            if (record.mColumns > 0 && rMesh.HasFieldData(barrier) &&
+                rMesh.FieldData(barrier).Shape() ==
+                    std::vector<std::size_t>{ids.Size(), record.mColumns})
+                values = &rMesh.FieldData(barrier);
+            if (((record.mPaired || record.mColumns > 0) && !order) ||
+                (record.mPaired && (!back || back->Size() != ids.Size())) ||
+                (record.mColumns > 0 && !values))
+                throw WriteError("meshio++: adcirc: land boundary '" + r.mName + "' has type " +
+                                 std::to_string(r.mTag) +
+                                 ", and the mesh does not hold the barrier columns of its nodes");
+            for (std::size_t i = 0; i < ids.Size(); ++i) {
+                out += std::to_string(detail::read_int(ids, i) + 1);
+                if (back)
+                    out += " " + std::to_string(detail::read_int(*back, i) + 1);
+                for (std::size_t c = 0; c < record.mColumns; ++c) {
+                    detail::snprintf_c(buf, sizeof buf, " %.17g",
+                                       detail::read_double(*values, i * record.mColumns + c));
+                    out += buf;
+                }
+                out += "\n";
+            }
         }
     };
     // Boundaries in their number's order (`open_boundary_10` after `_2`).
@@ -273778,12 +273862,12 @@ void obj_read_materials(Mesh& rMesh, const std::string& rObjPath,
 }
 
 /// What the lines of a chunk say, in order: a run of faces with one corner
-/// count, or a `g`, `usemtl` or `mtllib` line.
+/// count, a run of `l` segments or `p` points, or a `g`, `usemtl` or `mtllib` line.
 struct ObjEvent {
-    enum class Kind : std::uint8_t { Faces, Group, Material, Library };
+    enum class Kind : std::uint8_t { Faces, Lines, Points, Group, Material, Library };
     Kind mKind;
-    std::size_t mSize;   // corners per face
-    std::size_t mCount;  // faces
+    std::size_t mSize;   // corners per cell
+    std::size_t mCount;  // cells
     std::string_view mName;
 };
 
@@ -273792,6 +273876,7 @@ struct ObjChunk {
     std::vector<double> mPoints;  // flat x, y, z
     AttributeRows mVn, mVt;
     std::vector<std::int64_t> mIdx, mCornerVt, mCornerVn;  // per corner
+    std::vector<std::int64_t> mLines, mVertices;           // the nodes of `l` and `p`
     std::vector<ObjEvent> mEvents;
     bool mKnown = false, mUnknown = false;  // whether it has lines of OBJ, and others
     bool mRelative = false;                 // whether an index is negative
@@ -273852,6 +273937,37 @@ bool obj_join_lines(std::string_view Text, std::string& rOut) {
         }
     }
     return true;
+}
+
+/// The nodes of an `l` or `p` element: a line of n nodes is n - 1 segments.
+void obj_parse_element(std::string_view Rest, bool Line, ObjChunk& rOut) {
+    std::vector<std::int64_t>& r_to = Line ? rOut.mLines : rOut.mVertices;
+    const std::size_t before = r_to.size();
+    std::size_t nodes = 0;
+    for (std::size_t i = 0; i < Rest.size();) {
+        if (detail::text_is_blank(Rest[i])) {
+            ++i;
+            continue;
+        }
+        const std::size_t first = i;
+        while (i < Rest.size() && !detail::text_is_blank(Rest[i]))
+            ++i;
+        const std::string_view item = Rest.substr(first, i - first);
+        const std::int64_t node = obj_row(obj_stoll(item.substr(0, item.find('/'))),
+                                          rOut.mPoints.size() / 3, rOut.mRelative);
+        if (Line && ++nodes > 2)
+            r_to.push_back(r_to.back());
+        r_to.push_back(node);
+    }
+    if (Line && nodes == 1)  // no segment
+        r_to.pop_back();
+    const ObjEvent::Kind kind = Line ? ObjEvent::Kind::Lines : ObjEvent::Kind::Points;
+    const std::size_t size = Line ? 2 : 1;
+    if (r_to.size() == before)
+        return;
+    if (rOut.mEvents.empty() || rOut.mEvents.back().mKind != kind)
+        rOut.mEvents.push_back({kind, size, 0, {}});
+    rOut.mEvents.back().mCount += (r_to.size() - before) / size;
 }
 
 void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
@@ -273936,6 +274052,8 @@ void obj_parse_lines(std::string_view Text, ObjChunk& rOut) {
                 rOut.mEvents.back().mSize != size)
                 rOut.mEvents.push_back({ObjEvent::Kind::Faces, size, 0, {}});
             ++rOut.mEvents.back().mCount;
+        } else if (tag == "l" || tag == "p") {
+            obj_parse_element(rest, tag == "l", rOut);
         } else if (tag == "usemtl" || tag == "mtllib") {
             std::size_t a = 0;
             while (a < rest.size() && detail::text_is_blank(rest[a]))
@@ -273988,6 +274106,9 @@ Mesh read_obj(const std::string& rPath) {
     std::vector<double> points;  // flat x, y, z
     AttributeRows vn, vt;
     std::vector<FaceBlock> blocks;
+    FaceBlock lines, vertices;  // after the faces, one block each
+    lines.mSize = 2;
+    vertices.mSize = 1;
     std::int64_t group_id = -1;
     std::int64_t material = -1;
     std::vector<std::string> materials, mtllibs;
@@ -273999,6 +274120,8 @@ Mesh read_obj(const std::string& rPath) {
             obj_resolve_rows(r_chunk.mIdx, points.size() / 3);
             obj_resolve_rows(r_chunk.mCornerVt, vt.mRows);
             obj_resolve_rows(r_chunk.mCornerVn, vn.mRows);
+            obj_resolve_rows(r_chunk.mLines, points.size() / 3);
+            obj_resolve_rows(r_chunk.mVertices, points.size() / 3);
         }
         if (points.empty() && chunks.size() == 1) {
             points = std::move(r_chunk.mPoints);
@@ -274008,6 +274131,9 @@ Mesh read_obj(const std::string& rPath) {
         }
         vn.Append(std::move(r_chunk.mVn));
         vt.Append(std::move(r_chunk.mVt));
+        lines.mIdx.insert(lines.mIdx.end(), r_chunk.mLines.begin(), r_chunk.mLines.end());
+        vertices.mIdx.insert(vertices.mIdx.end(), r_chunk.mVertices.begin(),
+                             r_chunk.mVertices.end());
         std::size_t at = 0;  // the event's first corner
         for (const ObjEvent& r_event : r_chunk.mEvents) {
             if (r_event.mKind == ObjEvent::Kind::Faces) {
@@ -274029,6 +274155,12 @@ Mesh read_obj(const std::string& rPath) {
                 take(cur.mVt, r_chunk.mCornerVt);
                 take(cur.mVn, r_chunk.mCornerVn);
                 at += corners;
+                cur.mGids.insert(cur.mGids.end(), r_event.mCount, group_id);
+                cur.mMats.insert(cur.mMats.end(), r_event.mCount, material);
+                cur.mCount += r_event.mCount;
+            } else if (r_event.mKind == ObjEvent::Kind::Lines ||
+                       r_event.mKind == ObjEvent::Kind::Points) {
+                FaceBlock& cur = r_event.mKind == ObjEvent::Kind::Lines ? lines : vertices;
                 cur.mGids.insert(cur.mGids.end(), r_event.mCount, group_id);
                 cur.mMats.insert(cur.mMats.end(), r_event.mCount, material);
                 cur.mCount += r_event.mCount;
@@ -274127,6 +274259,10 @@ Mesh read_obj(const std::string& rPath) {
         fb.mVt = {};
         fb.mVn = {};
     }
+    const std::size_t num_faces = nonempty.size();
+    for (FaceBlock* p_block : {&lines, &vertices})  // a split point's first copy kept its index
+        if (p_block->mCount > 0)
+            nonempty.push_back(std::move(*p_block));
 
     Mesh mesh;
     std::size_t np = points.size() / 3;
@@ -274172,13 +274308,15 @@ Mesh read_obj(const std::string& rPath) {
 
     if (!nonempty.empty()) {
         std::vector<NDArray> gid_blocks;
-        for (auto& fb : nonempty) {
+        for (std::size_t b = 0; b < nonempty.size(); ++b) {
+            FaceBlock& fb = nonempty[b];
             NDArray data(DType::Int64, {fb.mCount, fb.mSize});
             if (!fb.mIdx.empty())
                 std::memcpy(data.As<std::int64_t>(), fb.mIdx.data(),
                             fb.mIdx.size() * sizeof(std::int64_t));
             fb.mIdx = {};
-            mesh.AddCellBlock(cell_type_for(fb.mSize), std::move(data));
+            const char* element = fb.mSize == 2 ? "line" : "vertex";
+            mesh.AddCellBlock(b < num_faces ? cell_type_for(fb.mSize) : element, std::move(data));
 
             NDArray g(DType::Int64, {fb.mCount});
             std::memcpy(g.As<std::int64_t>(), fb.mGids.data(), fb.mCount * sizeof(std::int64_t));
@@ -274204,10 +274342,11 @@ Mesh read_obj(const std::string& rPath) {
 
 void write_obj(const std::string& rPath, const Mesh& rMesh) {
     for (const auto cb : rMesh.CellRange())
-        if (cb.Type() != "triangle" && cb.Type() != "quad" && cb.Type() != "polygon")
+        if (cb.Type() != "triangle" && cb.Type() != "quad" && cb.Type() != "polygon" &&
+            cb.Type() != "line" && cb.Type() != "vertex")
             throw WriteError(
-                "Wavefront .obj files can only contain triangle, quad, "
-                "or polygon cells.");
+                "Wavefront .obj files can only contain triangle, quad, polygon, line "
+                "or vertex cells.");
 
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
@@ -274362,6 +274501,12 @@ void write_obj(const std::string& rPath, const Mesh& rMesh) {
         const NDArray& conn_array = cb.Conn();
         std::size_t k = detail::cols(conn_array);
         const detail::Int64View conn(conn_array);
+        char tag = 'f';
+        if (cb.Type() == "line")
+            tag = 'l';
+        else if (cb.Type() == "vertex")
+            tag = 'p';
+        const bool corner_uv = with_uv && tag == 'f';
         for (std::size_t r = 0; r < cb.NumCells(); ++r, ++face) {
             if (with_materials && face_material[face] >= 0 &&
                 face_material[face] != current_material) {
@@ -274369,10 +274514,10 @@ void write_obj(const std::string& rPath, const Mesh& rMesh) {
                 os << "usemtl " << material_names[static_cast<std::size_t>(current_material)]
                    << '\n';
             }
-            os << 'f';
+            os << tag;
             for (std::size_t j = 0; j < k; ++j) {
                 os << ' ' << (conn[r * k + j] + 1);
-                if (with_uv)
+                if (corner_uv)
                     os << '/' << (conn[r * k + j] + 1);
             }
             os << '\n';
@@ -292234,13 +292379,20 @@ Mesh read_selafin(const std::string& rPath, const ReadOptions& rOptions) {
             values.push_back(std::move(a));
         }
         // TELEMAC-3D keeps the plane elevations as its first variable.
-        if (h.mNplan > 1)
-            for (std::size_t v = 0; v < h.mNames.size(); ++v)
-                if (h.mNames[v].starts_with("ELEVATION Z") || h.mNames[v].starts_with("COTE Z")) {
-                    for (std::size_t k = 0; k < h.mNpoin; ++k)
-                        pts.As<double>()[k * 3 + 2] = values[v].As<double>()[k];
-                    break;
-                }
+        if (h.mNplan > 1) {
+            const auto z = std::find_if(h.mNames.begin(), h.mNames.end(), [](const auto& r_name) {
+                return r_name.starts_with("ELEVATION Z") || r_name.starts_with("COTE Z");
+            });
+            if (z == h.mNames.end())
+                log::warn(
+                    "selafin: the 3-D file holds no 'ELEVATION Z' variable; the points of its {} "
+                    "planes all have z = 0.",
+                    h.mNplan);
+            else
+                for (std::size_t k = 0; k < h.mNpoin; ++k)
+                    pts.As<double>()[k * 3 + 2] =
+                        values[static_cast<std::size_t>(z - h.mNames.begin())].As<double>()[k];
+        }
     }
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
@@ -301301,11 +301453,20 @@ struct UgFile {
     std::string mTopology;
     int mNodeDim = -1, mVolumeDim = -1, mFaceDim = -1, mEdgeDim = -1, mTimeDim = -1;
     std::vector<double> mTimes;
+
+    int LocationDim(const std::string& rLocation) const {
+        if (rLocation == "node")
+            return mNodeDim;
+        if (rLocation == "volume")
+            return mVolumeDim;
+        if (rLocation == "face")
+            return mFaceDim;
+        return rLocation == "edge" ? mEdgeDim : -1;
+    }
 };
 
-/// The topology variable, its dimensions, and the time axis of its data.
-/// Whether variable @p Varid is the mesh's own coordinates or connectivity, not data: Delft3D-FM
-/// and MDAL give those `mesh` and `location` attributes too.
+/// Whether variable @p Varid is the mesh's own coordinates (or their CF `bounds`) or
+/// connectivity, not data: Delft3D-FM and MDAL give those `mesh` and `location` attributes too.
 bool ug_is_mesh_part(int Ncid, int Topology, int Varid) {
     if (!ug_att(Ncid, Varid, "cf_role").empty())
         return true;
@@ -301313,22 +301474,77 @@ bool ug_is_mesh_part(int Ncid, int Topology, int Varid) {
     ug_check(nc_inq_varname(Ncid, Varid, name), "inq_varname");
     for (const char* p_att :
          {"node_coordinates", "edge_coordinates", "face_coordinates", "volume_coordinates"}) {
-        const std::vector<std::string> names = ug_split(ug_att(Ncid, Topology, p_att));
-        if (std::find(names.begin(), names.end(), name) != names.end())
-            return true;
+        for (const std::string& r_coord : ug_split(ug_att(Ncid, Topology, p_att))) {
+            int coord = -1;
+            if (r_coord == name || (nc_inq_varid(Ncid, r_coord.c_str(), &coord) == NC_NOERR &&
+                                    ug_att(Ncid, coord, "bounds") == name))
+                return true;
+        }
     }
     return false;
 }
 
-UgFile ug_scan(int Ncid) {
+/// The location (`node`, `volume`, `face`, `edge`) of data variable @p Varid of the topology
+/// of @p rFile, "" for any other. A variable that names no mesh, as MDAL's results do, is told
+/// by the dimension of its location being one of its first two.
+std::string ug_location(const UgFile& rFile, int Topology, int Varid) {
+    const std::string location = ug_att(rFile.mNcid, Varid, "location");
+    const std::string mesh = ug_att(rFile.mNcid, Varid, "mesh");
+    if (location.empty() || (mesh != rFile.mTopology && !mesh.empty()) ||
+        ug_is_mesh_part(rFile.mNcid, Topology, Varid))
+        return {};
+    if (mesh.empty()) {
+        const std::vector<int> dims = ug_dimids(rFile.mNcid, Varid);
+        const int dim = rFile.LocationDim(location);
+        const auto end = dims.begin() + std::min<std::ptrdiff_t>(2, std::ssize(dims));
+        if (dim < 0 || std::find(dims.begin(), end, dim) == end)
+            return {};
+    }
+    return location;
+}
+
+/// The topology to read: the one `ReadOptions::mPiece` counts to, in the file's order, else the
+/// first of the highest dimension (the 2-D mesh of a 1-D/2-D Delft3D-FM model), with a warning
+/// when there are more and @p Warn; -1 when the file has none.
+int ug_select_topology(int Ncid, int NumVars, const ReadOptions& rOptions, bool Warn) {
+    std::vector<int> topologies;
+    for (int v = 0; v < NumVars; ++v)
+        if (ug_att(Ncid, v, "cf_role") == "mesh_topology")
+            topologies.push_back(v);
+    if (topologies.empty())
+        return -1;
+    if (rOptions.mPieceSet)
+        return topologies[rOptions.ResolvePiece(topologies.size())];
+    int best = topologies[0];
+    std::string names;
+    for (const int v : topologies) {
+        const auto dimension = [&](int Var) {
+            return ug_att_int(Ncid, Var, "topology_dimension").value_or(0);
+        };
+        if (dimension(v) > dimension(best))
+            best = v;
+        char name[NC_MAX_NAME + 1] = {0};
+        ug_check(nc_inq_varname(Ncid, v, name), "inq_varname");
+        names += (names.empty() ? "'" : ", '") + std::string(name) + "'";
+    }
+    if (Warn && topologies.size() > 1) {
+        char name[NC_MAX_NAME + 1] = {0};
+        ug_check(nc_inq_varname(Ncid, best, name), "inq_varname");
+        log::warn(
+            "ugrid_nc: the file has the meshes {}; only '{}' is read; select a piece (its "
+            "position, from 0) to read another.",
+            names, std::string(name));
+    }
+    return best;
+}
+
+/// The topology variable, its dimensions, and the time axis of its data.
+UgFile ug_scan(int Ncid, const ReadOptions& rOptions, bool Warn) {
     UgFile f;
     f.mNcid = Ncid;
     int nvars = 0;
     ug_check(nc_inq_nvars(Ncid, &nvars), "inq_nvars");
-    int topo = -1;
-    for (int v = 0; v < nvars && topo < 0; ++v)
-        if (ug_att(Ncid, v, "cf_role") == "mesh_topology")
-            topo = v;
+    const int topo = ug_select_topology(Ncid, nvars, rOptions, Warn);
     if (topo < 0) {
         const bool exodus = ug_dimid(Ncid, "num_nodes") >= 0 && ug_dimid(Ncid, "num_dim") >= 0;
         throw ReadError(exodus ? "meshio++: ugrid_nc: this netCDF file is an Exodus mesh; read "
@@ -301361,8 +301577,7 @@ UgFile ug_scan(int Ncid) {
                                       : ug_dimid(Ncid, edge_dim);
     // The time axis: the leading extra dimension of the first data variable that has one.
     for (int v = 0; v < nvars && f.mTimeDim < 0; ++v) {
-        if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty() ||
-            ug_is_mesh_part(Ncid, topo, v))
+        if (ug_location(f, topo, v).empty())
             continue;
         const std::vector<int> dims = ug_dimids(Ncid, v);
         if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mVolumeDim &&
@@ -301384,6 +301599,26 @@ UgFile ug_scan(int Ncid) {
                 f.mTimes[k] = static_cast<double>(k);
     }
     return f;
+}
+
+/// Values of a real array equal to the variable's `_FillValue` or `missing_value` become NaN.
+void ug_blank_missing(int Ncid, int Varid, NDArray& rData) {
+    if (rData.Dtype() != DType::Float64 && rData.Dtype() != DType::Float32)
+        return;
+    for (const char* p_name : {"_FillValue", "missing_value"}) {
+        nc_type type = NC_NAT;
+        std::size_t len = 0;
+        if (nc_inq_att(Ncid, Varid, p_name, &type, &len) != NC_NOERR || type == NC_CHAR ||
+            type == NC_STRING || len != 1)
+            continue;
+        double fill = 0.0;
+        ug_check(nc_get_att_double(Ncid, Varid, p_name, &fill), p_name);
+        detail::dispatch_dtype(rData.Dtype(), [&]<class T>() {
+            if constexpr (std::is_floating_point_v<T>)
+                std::replace(rData.As<T>(), rData.As<T>() + rData.Size(), static_cast<T>(fill),
+                             static_cast<T>(std::nan("")));
+        });
+    }
 }
 
 struct UgOpen {
@@ -301453,7 +301688,7 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
     const UgOpen file(rPath);
     const int ncid = file.mId;
-    const UgFile f = ug_scan(ncid);
+    const UgFile f = ug_scan(ncid, rOptions, true);
     const int topo = ug_varid(ncid, f.mTopology);
     const std::vector<std::string> coords = ug_split(ug_att(ncid, topo, "node_coordinates"));
     std::size_t nn = 0;
@@ -301569,20 +301804,16 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     int nvars = 0;
     ug_check(nc_inq_nvars(ncid, &nvars), "inq_nvars");
     for (int v = 0; v < nvars; ++v) {
-        if (ug_att(ncid, v, "mesh") != f.mTopology)
+        const std::string location = ug_location(f, topo, v);
+        if (location.empty())
             continue;
-        const std::string location = ug_att(ncid, v, "location");
-        const int loc_dim = location == "node"     ? f.mNodeDim
-                            : location == "volume" ? f.mVolumeDim
-                            : location == "face"   ? f.mFaceDim
-                            : location == "edge"   ? f.mEdgeDim
-                                                   : -1;
+        const int loc_dim = f.LocationDim(location);
         char vname[NC_MAX_NAME + 1] = {0};
         ug_check(nc_inq_varname(ncid, v, vname), "inq_varname");
         std::string name = ug_att(ncid, v, kUgNameAtt);
         if (name.empty())
             name = vname;
-        if (loc_dim < 0 || !rOptions.WantsArray(name) || ug_is_mesh_part(ncid, topo, v))
+        if (loc_dim < 0 || !rOptions.WantsArray(name))
             continue;
         const std::vector<int> dims = ug_dimids(ncid, v);
         std::vector<std::size_t> start(dims.size(), 0), count(dims.size(), 1);
@@ -301602,6 +301833,7 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
             shape.push_back(count[d]);
         }
         NDArray data = detail::nc::read_var(ncid, v, start, count, kUgWho, kUgWho);
+        ug_blank_missing(ncid, v, data);
         std::size_t width = 1;
         for (std::size_t d = 1; d < shape.size(); ++d)
             width *= shape[d];
@@ -301667,7 +301899,7 @@ MeshMetadata read_ugrid_nc_metadata(const std::string& rPath, const ReadOptions&
     MeshMetadata meta = metadata_from_mesh(read_ugrid_nc(rPath, rOptions));
     meta.mFellBackToFullRead = true;
     const UgOpen file(rPath);
-    meta.mTimeValues = ug_scan(file.mId).mTimes;
+    meta.mTimeValues = ug_scan(file.mId, rOptions, false).mTimes;
     return meta;
 }
 
@@ -334303,6 +334535,7 @@ ConstrainPrimitivesResult constrain_primitives(const Mesh& rMesh,
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -334319,40 +334552,30 @@ namespace {
 
 // --- tables ------------------------------------------------------------------
 
-// The linear base of a cell type (identity for types that are already linear or
-// have no linear counterpart). Corner nodes always come first in meshio/VTK
-// orderings, so linearizing is "keep the leading cell_type_num_nodes(base)
-// columns" -- no permutation is ever needed.
-CellType ccells_linear_base(CellType type) {
-    switch (type) {
-        case CellType::Line3:
-        case CellType::Line4:
-            return CellType::Line;
-        case CellType::Triangle6:
-        case CellType::Triangle7:
-        case CellType::Triangle10:
-            return CellType::Triangle;
-        case CellType::Quad8:
-        case CellType::Quad9:
-        case CellType::Quad16:
-            return CellType::Quad;
-        case CellType::Tetra10:
-        case CellType::Tetra20:
-            return CellType::Tetra;
-        case CellType::Hexahedron20:
-        case CellType::Hexahedron24:
-        case CellType::Hexahedron27:
-        case CellType::Hexahedron64:
-            return CellType::Hexahedron;
-        case CellType::Wedge15:
-        case CellType::Wedge18:
-            return CellType::Wedge;
-        case CellType::Pyramid13:
-        case CellType::Pyramid14:
-            return CellType::Pyramid;
-        default:
-            return type;
-    }
+// The linear base of a cell type: `line`, ..., `pyramid` for their higher-order
+// types (`quad25`, `VTK_LAGRANGE_WEDGE`, `VTK_BEZIER_CURVE`, ...), empty for any
+// other. Corner nodes always come first in meshio, VTK and gmsh orderings, so
+// linearizing is "keep the leading cell_type_num_nodes(base) columns" -- no
+// permutation is ever needed.
+std::string_view ccells_linear_base(std::string_view Type) {
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 7> shapes = {
+        {{"line", "CURVE"},
+         {"triangle", "TRIANGLE"},
+         {"quad", "QUADRILATERAL"},
+         {"tetra", "TETRAHEDRON"},
+         {"hexahedron", "HEXAHEDRON"},
+         {"wedge", "WEDGE"},
+         {"pyramid", "PYRAMID"}}};
+    for (const std::string_view prefix : {"VTK_LAGRANGE_", "VTK_BEZIER_"})
+        if (Type.starts_with(prefix))
+            for (const auto& [base, vtk] : shapes)
+                if (Type.substr(prefix.size()) == vtk)
+                    return base;
+    for (const auto& [base, vtk] : shapes)
+        if (Type.size() > base.size() && Type.starts_with(base) &&
+            Type.find_first_not_of("0123456789", base.size()) == std::string_view::npos)
+            return base;
+    return {};
 }
 
 // One decomposition template: `mNumChildren` simplices of `mChildType`, each
@@ -334669,20 +334892,21 @@ ConvertCellsResult ccells_linearize(const Mesh& rMesh, bool RecordParentIds) {
             staged.push_back(ccells_stage_passthrough(cb));
             continue;
         }
-        const CellType type = cell_type_from_name(std::string(cb.Type()));
-        const CellType base = ccells_linear_base(type);
-        if (base == type) {
+        const std::string base(ccells_linear_base(cb.Type()));
+        const std::size_t npc_in = cb.NodesPerCell();
+        const std::size_t npc_out =
+            base.empty() ? 0
+                         : static_cast<std::size_t>(cell_type_num_nodes(cell_type_from_name(base)));
+        if (base.empty() || npc_in < npc_out) {
             staged.push_back(ccells_stage_passthrough(cb));
             continue;
         }
-        const std::size_t npc_in = cb.NodesPerCell();
-        const std::size_t npc_out = static_cast<std::size_t>(cell_type_num_nodes(base));
         const NDArray& conn = cb.Conn();
         const detail::Int64View conn_v(conn);
         const std::size_t ncells = cb.NumCells();
 
         CcellsOutBlock out;
-        out.mType = cell_type_name(base);
+        out.mType = base;
         out.mNodesPerCell = npc_out;
         out.mConn.resize(ncells * npc_out);
         std::vector<std::int64_t>& dst = out.mConn;
@@ -334733,8 +334957,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsRagged())
             continue;
-        const CellType type = cell_type_from_name(std::string(cb.Type()));
-        if (ccells_linear_base(type) != type)
+        if (!ccells_linear_base(cb.Type()).empty())
             needs_linearize = true;
     }
 

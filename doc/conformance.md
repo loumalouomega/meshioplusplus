@@ -76,7 +76,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="nek5000">`nek5000`</span> |  |  |  | ? |  | ? |  |  | fails: `WriteError` | | | | |
 | <span id="netgen">`netgen`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | ✓ | — |
 | <span id="neuroglancer">`neuroglancer`</span> |  |  | ✓ |  |  |  |  |  | exact | — | — | — | — |
-| <span id="obj">`obj`</span> |  |  | ✓ | ✓ |  |  |  |  | exact | — | — | — | cell |
+| <span id="obj">`obj`</span> | ✓ | ✓ | ✓ | ✓ |  |  |  |  | exact | — | — | — | cell |
 | <span id="off">`off`</span> |  |  | ✓ | ✓ |  |  |  |  | exact | — | — | — | — |
 | <span id="openfoam">`openfoam`</span> |  |  |  |  | ↻ | ↻ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | — | cell, point, side |
 | <span id="openvdb">`openvdb`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |

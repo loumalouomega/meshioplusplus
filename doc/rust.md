@@ -17,6 +17,8 @@ fn main() -> Result<()> {
 
 By default, `meshioplusplus-sys` links against an **installed** C library (`libmeshioplusplus`); no C++ is compiled during `cargo build`:
 
+A [release archive](./download.md#c-library-for-the-language-bindings) has the C library ready for four platforms, without HDF5, netCDF and threads (`MESHIOPLUSPLUS_DIR` names its folder). To build it:
+
 ```sh
 ./build/configure.sh --c-api --build
 cmake --install build/cpp-release --prefix /opt/meshioplusplus
@@ -88,7 +90,7 @@ eprintln!("{err}"); // includes status code and mio_last_error() detail
 ## Named regions, series, and queries
 
 - **Regions:** `Mesh::add_region`, `Mesh::regions`, and `Mesh::remove_region` wrap point, cell, and side regions with their dimension, tag, and 0-based entries.
-- **Selective reads and metadata:** `ReadMetadata::open` inspects counts, bounds, and arrays without loading coordinates; `ReadOptions` and `WriteOptions` configure binary encoding, compression, time steps, and selective array/block reads via `read_ex` and `write_ex`.
+- **Selective reads and metadata:** `ReadMetadata::open` inspects counts, bounds, and arrays without loading coordinates; `ReadOptions` and `WriteOptions` configure binary encoding, compression, time steps, and selective array/block reads via `read_ex` and `write_ex`. `write_gltf` takes `GltfOptions`, the options of the [glTF export](formats/gltf.md).
 - **One mesh in slices:** `BlockWriterBuilder` declares the points, blocks and arrays (`cell_block::<i64>`, `point_data::<f64>`, ...) and `open()` gives a `BlockWriter`, whose `write_*` methods check each slice against the declared type and row length ([streaming writer](./streaming_writer.md)). Dropping an unfinished writer removes the file.
 - **Transient series:** `XdmfSeriesWriter` and `ExodusSeriesWriter` write fixed-grid time series (`write_points_cells`, `write_data`, `finalize`), and `Sequence::open` reads multi-file or multi-step sequences.
 - **Spatial queries:** `SurfaceQuery::new` builds a reusable BVH over a triangulated surface for `closest_points` and `cast_rays`.

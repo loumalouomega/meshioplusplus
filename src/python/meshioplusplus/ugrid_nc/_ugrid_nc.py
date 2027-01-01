@@ -102,24 +102,78 @@ def _connectivity(nc, name, along, num_nodes):
 
 
 def _is_mesh_part(nc, topo, vname):
-    """Whether a variable is the mesh's own coordinates or connectivity, not data.
+    """Whether a variable is the mesh's own coordinates (or their CF ``bounds``) or
+    connectivity, not data.
 
     Delft3D-FM and MDAL give those ``mesh`` and ``location`` attributes too.
     """
     if _att(nc.variables[vname], "cf_role"):
         return True
     return any(
-        vname in (_att(nc.variables[topo], f"{what}_coordinates") or "").split()
+        coord == vname
+        or (coord in nc.variables and _att(nc.variables[coord], "bounds") == vname)
         for what in ("node", "edge", "face", "volume")
+        for coord in (_att(nc.variables[topo], f"{what}_coordinates") or "").split()
     )
 
 
-def _scan(nc):
-    topo = None
-    for name, var in nc.variables.items():
-        if _att(var, "cf_role") == "mesh_topology":
-            topo = name
-            break
+def _select_topology(nc, piece, loud):
+    """The topology to read: the ``piece``-th in the file's order, else the first of the
+    highest dimension, with a warning when there are more and ``loud``."""
+    names = [
+        n for n, v in nc.variables.items() if _att(v, "cf_role") == "mesh_topology"
+    ]
+    if not names:
+        return None
+    if piece is not None:
+        at = piece + len(names) if piece < 0 else piece
+        if not 0 <= at < len(names):
+            raise ReadError(
+                f"meshio++: piece {piece} is out of range: this file has {len(names)} "
+                f"piece{'' if len(names) == 1 else 's'}"
+            )
+        return names[at]
+    best = max(
+        names, key=lambda n: _int_att(nc.variables[n], "topology_dimension", 0) or 0
+    )
+    if loud and len(names) > 1:
+        listed = ", ".join(f"'{n}'" for n in names)
+        warn(
+            f"ugrid_nc: the file has the meshes {listed}; only '{best}' is read; select "
+            "a piece (its position, from 0) to read another."
+        )
+    return best
+
+
+def _location(nc, topo, locations, vname):
+    """The location of a data variable of the mesh ``topo``, None for any other. A
+    variable that names no mesh, as MDAL's results do, is told by the dimension of its
+    location being one of its first two."""
+    var = nc.variables[vname]
+    location, mesh = _att(var, "location"), _att(var, "mesh")
+    if not location or (mesh and mesh != topo) or _is_mesh_part(nc, topo, vname):
+        return None
+    _named_dims(vname, var)
+    if not mesh and locations.get(location) not in (None, *var.dimensions[:2]):
+        return None
+    return location if mesh or locations.get(location) is not None else None
+
+
+def _blank_missing(var, data):
+    """Values of a real array equal to ``_FillValue`` or ``missing_value`` become NaN."""
+    if data.dtype.kind != "f":
+        return data
+    for name in ("_FillValue", "missing_value"):
+        fill = _att(var, name)
+        if isinstance(fill, (float, int, np.number)):
+            data = np.where(
+                data == data.dtype.type(fill), data.dtype.type(np.nan), data
+            )
+    return data
+
+
+def _scan(nc, piece=None, loud=False):
+    topo = _select_topology(nc, piece, loud)
     if topo is None:
         if "num_nodes" in nc.dimensions and "num_dim" in nc.dimensions:
             raise ReadError(
@@ -150,12 +204,15 @@ def _scan(nc):
     if edges:
         edge_dim = _att(tvar, "edge_dimension") or _var(nc, edges).dimensions[0]
     time_dim = None
+    locations = {
+        "node": node_dim,
+        "volume": vol_dim,
+        "face": face_dim,
+        "edge": edge_dim,
+    }
     for vname, var in nc.variables.items():
-        if _att(var, "mesh") != topo or not _att(var, "location"):
+        if _location(nc, topo, locations, vname) is None:
             continue
-        if _is_mesh_part(nc, topo, vname):
-            continue
-        _named_dims(vname, var)
         dims = var.dimensions
         if len(dims) >= 2 and dims[0] not in (node_dim, vol_dim, face_dim, edge_dim):
             time_dim = dims[0]
@@ -246,7 +303,7 @@ def time_values(filename):
         return _scan(nc)[7]
 
 
-def read(filename, time_step=0):
+def read(filename, time_step=0, piece=None):
     _netcdf4()
     try:
         nc = open_netcdf(filename)
@@ -255,7 +312,9 @@ def read(filename, time_step=0):
             f"meshio++: ugrid_nc: cannot open '{filename}': {exc}"
         ) from None
     with nc:
-        topo, coords, node_dim, vol_dim, face_dim, edge_dim, time_dim, times = _scan(nc)
+        topo, coords, node_dim, vol_dim, face_dim, edge_dim, time_dim, times = _scan(
+            nc, piece, True
+        )
         tvar = nc.variables[topo]
         nn = len(nc.dimensions[node_dim])
         points = np.zeros((nn, 3))
@@ -343,14 +402,11 @@ def read(filename, time_step=0):
             "edge": edge_data,
         }
         for vname, var in nc.variables.items():
-            if _att(var, "mesh") != topo:
-                continue
-            location = _att(var, "location")
+            location = _location(nc, topo, locations, vname)
             loc_dim = locations.get(location)
-            if loc_dim is None or _is_mesh_part(nc, topo, vname):
+            if loc_dim is None:
                 continue
             name = _att(var, NAME_ATT) or vname
-            _named_dims(vname, var)
             dims = var.dimensions
             var.set_auto_mask(False)
             k = 1 if (dims and time_dim is not None and dims[0] == time_dim) else 0
@@ -360,7 +416,7 @@ def read(filename, time_step=0):
                     "[, components]); skipped"
                 )
                 continue
-            data = np.asarray(var[step] if k else var[:])
+            data = _blank_missing(var, np.asarray(var[step] if k else var[:]))
             width = int(np.prod(data.shape[1:])) if data.ndim > 1 else 1
             data = (
                 data.reshape(data.shape[0]) if width == 1 else data.reshape(-1, width)
