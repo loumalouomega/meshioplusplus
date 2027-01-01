@@ -10,6 +10,7 @@ on:
       - "tools/gen_paper_numbers.py"
       - "tools/check_paper.py"
       - "tools/check_bib.py"
+      - "doc/references.md"
       - "requirements/paper.txt"
       - "doc/diagrams/**"
       - ".github/workflows/paper.yml"
@@ -45,6 +46,9 @@ jobs:
         run: make -C paper check
       - name: Resolve the DOIs
         run: python3 tools/check_bib.py
+      - name: Resolve the documentation's DOIs
+        if: ${{ !cancelled() }}
+        run: python3 tools/check_bib.py doc/references.md
       - name: Draw the diagrams
         run: python3 doc/diagrams/gen_diagrams.py --pdf && git checkout -- paper/figures
       - name: Read the text with chktex (advisory)

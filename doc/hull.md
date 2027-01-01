@@ -51,7 +51,7 @@ The triangulation covers the convex hull: a concave footprint or a hole in the s
 They act in this order. With none of them the output is byte for byte what it was before they existed.
 
 1. **`constraints=True`** recovers the mesh's `line` cells as edges, in pieces where a point lies on one, and gives them back as a `line` block (`num_constraint_edges`). Two that cross are refused by name. The triangles on both sides stay: a constraint is an edge, not an outline. To mesh an outline alone use [`triangulate_polygon_2d`](./mesh_cad.md).
-2. **`alpha`** keeps the triangles whose circumradius is at most this (the alpha complex's triangles, Edelsbrunner and Mücke 1994), so a cloud gives a footprint with bays and holes (`num_trimmed`; a point left in no triangle counts in `num_unused`). An `alpha` that keeps nothing is refused. A few times the point spacing is a good start.
+2. **`alpha`** keeps the triangles whose circumradius is at most this (the alpha complex's triangles, [Edelsbrunner and Mücke 1994](./references.md#edelsbrunner-and-mucke-1994)), so a cloud gives a footprint with bays and holes (`num_trimmed`; a point left in no triangle counts in `num_unused`). An `alpha` that keeps nothing is refused. A few times the point spacing is a good start.
 3. **`min_angle`** (degrees) and **`max_size`** (edge length) refine what is left, by Ruppert's algorithm: points go in at the circumcentres of bad triangles and at the middles of edges they would encroach on. New points follow the input's, with `z` and point data interpolated. A triangle that misses the target because two input edges meet at a small angle there counts in `num_forced`; one that misses it because `max_points` ran out counts in `num_unresolved`, with a warning.
 
 Refining 20 000 uniform points of the unit square, one core:
@@ -67,7 +67,7 @@ Past about 30° the algorithm is not proven to end; `max_points` (1 000 000) sto
 
 ## `delaunay_3d`
 
-The Delaunay tetrahedra of the points: no point lies strictly inside any tetrahedron's circumsphere. Points go in one at a time (Bowyer 1981, Watson 1981) along a Hilbert curve in rounds of growing size (Amenta, Choi and Rote 2003), with exact `orient3d` and `insphere`.
+The Delaunay tetrahedra of the points: no point lies strictly inside any tetrahedron's circumsphere. Points go in one at a time ([Bowyer 1981](./references.md#bowyer-1981), [Watson 1981](./references.md#watson-1981)) along a Hilbert curve in rounds of growing size ([Amenta, Choi and Rote 2003](./references.md#amenta-et-al-2003)), with exact `orient3d` and `insphere`.
 
 - **Output.** Every input point, in input order, with its point data, and one positively oriented `tetra` block covering the convex hull.
 - **Cospherical points** are cut by a rule on the coordinates alone (Devillers and Teillaud's symbolic perturbation), so the tetrahedra are the same whatever the order of the points, and none is flat. A 40 × 40 × 40 lattice, where every cell's eight corners are cospherical, gives 355 914 tetrahedra whose volumes add up to 59 319 exactly. Such points are slower than scattered ones, since a rounded determinant cannot decide a tie. `insphere` first asks whether the five points are corners of one box, then computes the determinant in twice the precision, and only then exactly. That takes a 100 × 100 × 100 lattice from 18.5 s to 10.5 s with a spacing of 1, and from 32 s to 14.7 s with one of 0.1, where the exact stage had been 55% and 70% of the time.

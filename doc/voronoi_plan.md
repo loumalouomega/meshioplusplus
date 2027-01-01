@@ -1,6 +1,6 @@
 # Voronoi polyhedra: design
 
-How meshio++ turns a tetrahedral mesh into Voronoi polyhedra, and why this way: the design behind [`tet_to_poly(dual="voronoi")`](./tet_poly.md), written before the code; [what was built](#what-was-built) says where they differ. It compares clipping Voronoi cells at the skin (Yan, Wang, Lévy and Liu 2013) with placing seeds so that nothing has to be clipped (VoroCrust, Abdelkader et al. 2020), and ends with a recommendation.
+How meshio++ turns a tetrahedral mesh into Voronoi polyhedra, and why this way: the design behind [`tet_to_poly(dual="voronoi")`](./tet_poly.md), written before the code; [what was built](#what-was-built) says where they differ. It compares clipping Voronoi cells at the skin ([Yan, Wang, Lévy and Liu 2013](./references.md#yan-et-al-2013)) with placing seeds so that nothing has to be clipped (VoroCrust, [Abdelkader et al. 2020](./references.md#abdelkader-et-al-2020)), and ends with a recommendation.
 
 ## Why the median dual is not enough
 
@@ -44,7 +44,7 @@ Both ways share the real weakness of Voronoi cells: two tetrahedra with nearly t
 
 Isosurface stuffing's interior is a body-centred cubic lattice, whose Voronoi cells are truncated octahedra, so away from the skin it has no short edge at all. That settles the choice of seeds: **the stuffing lattice inside, the skin's points on it.** On a flat, regular skin many points are cospherical and the edges have exactly no length; those merge into one vertex without moving anything.
 
-What remains is collapsed: the two ends of an edge shorter than a given share of `h` become one point. That tilts the faces around it, so the orthogonality is lost there by a known angle; the report gives the number collapsed and the largest angle. Optimising the seeds against short edges (Sieger, Alliez and Botsch 2010, in the plane) is the alternative and is left out: it moves points the user gave.
+What remains is collapsed: the two ends of an edge shorter than a given share of `h` become one point. That tilts the faces around it, so the orthogonality is lost there by a known angle; the report gives the number collapsed and the largest angle. Optimising the seeds against short edges ([Sieger, Alliez and Botsch 2010](./references.md#sieger-et-al-2010), in the plane) is the alternative and is left out: it moves points the user gave.
 
 ## What `check_conformity` says
 
@@ -80,8 +80,6 @@ The seeds are the mesh's own vertices: a mesh from `octree_mesh` or `remesh_volu
 
 ## Sources
 
-- D.-M. Yan, W. Wang, B. Lévy and Y. Liu, *Efficient computation of clipped Voronoi diagram for mesh generation*, Computer-Aided Design 45(4), 843–852, 2013. doi:10.1016/j.cad.2011.09.004.
-- A. Abdelkader et al., *VoroCrust: Voronoi Meshing Without Clipping*, ACM Transactions on Graphics 39(3), article 23, 2020. [arXiv:1902.08767](https://arxiv.org/abs/1902.08767).
-- D. Sieger, P. Alliez and M. Botsch, *Optimizing Voronoi Diagrams for Polygonal Finite Element Computations*, 19th International Meshing Roundtable, 335–350, 2010.
+[Abdelkader et al. 2020](./references.md#abdelkader-et-al-2020); [Sieger et al. 2010](./references.md#sieger-et-al-2010); [Yan et al. 2013](./references.md#yan-et-al-2013).
 
 VoroCrust was read in full before the clipping was finished, and what this page says of it holds: its balls cover corners, then creases, then smooth patches, it keeps every sharp feature but remeshes the surface between them, and it makes the same point about clipping, that a cell clipped at a sharp feature need not be convex. It names short edges as its own main limitation too. The other two are cited from their abstracts and bibliographic records. The walk from cell to cell along the skin was worked out from the description above, not from the text of Yan et al.

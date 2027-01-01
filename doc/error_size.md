@@ -15,7 +15,7 @@ adapted = mp.mesh_cad_surface(model, 0.2, background=sized)  # reads point_data 
 
 ## How a size is chosen
 
-The procedure is the adaptive one of Zienkiewicz and Zhu (1987). With `N` cells evaluated and a target global error `eta`, the error each cell may carry when the error is spread evenly is `e = eta / sqrt(N)`. A cell of size `h_K` (its diameter, the largest distance between two of its nodes) whose indicator is `eta_K` asks for `h_K (e / eta_K)^(1/p)`, where `p` is the rate at which the indicator falls with `h`: the element order for the recovered-gradient error, 1 for linear elements. A cell whose indicator is zero asks for no change of its own and is bounded by `max_size` alone.
+The procedure is the adaptive one of [Zienkiewicz and Zhu (1987)](./references.md#zienkiewicz-and-zhu-1987). With `N` cells evaluated and a target global error `eta`, the error each cell may carry when the error is spread evenly is `e = eta / sqrt(N)`. A cell of size `h_K` (its diameter, the largest distance between two of its nodes) whose indicator is `eta_K` asks for `h_K (e / eta_K)^(1/p)`, where `p` is the rate at which the indicator falls with `h`: the element order for the recovered-gradient error, 1 for linear elements. A cell whose indicator is zero asks for no change of its own and is bounded by `max_size` alone.
 
 The size is clamped to `[min_size, max_size]` (0 is no bound) and written per point as the least of its cells' sizes: the finer request wins, as every size source of `mesh_cad_surface` refines. A point with no evaluated cell (a cell whose indicator or size is not finite is skipped) reads `NaN`, which `background` treats as no size there.
 
@@ -55,4 +55,4 @@ The report has `num_cells` (evaluated), `num_skipped` (cells whose indicator or 
 
 ## References
 
-- O. C. Zienkiewicz and J. Z. Zhu, "A simple error estimator and adaptive procedure for practical engineering analysis", *International Journal for Numerical Methods in Engineering* 24 (1987).
+[Zienkiewicz and Zhu 1987](./references.md#zienkiewicz-and-zhu-1987).

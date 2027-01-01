@@ -47,7 +47,7 @@ Averaging is exact for a linear field and loses an order at the boundary and on 
 2. The gradient `G` of the fit at the point is the recovered one. It is exact for a quadratic field on any mesh, up to the boundary.
 3. `eta_K = sqrt(∫_K |G − ∇u_h|²)`, with `G` interpolated linearly in the cell and the integral taken by quadrature. The indicator is stored as `error:spr`.
 
-The name is that of Zienkiewicz and Zhu's superconvergent patch recovery (1992), which fits the gradients at the superconvergent points of the cells. An irregular simplex has no such points, so the fit here is one degree higher and made on the nodal values, the polynomial-preserving form of Zhang and Naga (2005). [`error_metric`](./error_metric.md) takes the Hessian of the same fit, and the wall shear of [`vortex_criteria`](./vortex_criteria.md) its gradient.
+The name is that of Zienkiewicz and Zhu's superconvergent patch recovery (1992), which fits the gradients at the superconvergent points of the cells. An irregular simplex has no such points, so the fit here is one degree higher and made on the nodal values, the polynomial-preserving form of [Zhang and Naga (2005)](./references.md#zhang-and-naga-2005). [`error_metric`](./error_metric.md) takes the Hessian of the same fit, and the wall shear of [`vortex_criteria`](./vortex_criteria.md) its gradient.
 
 ```python
 out = mp.estimate_error(mesh, "T", method="spr")   # cell_data["error:spr"]

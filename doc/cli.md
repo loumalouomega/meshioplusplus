@@ -398,7 +398,7 @@ meshioplusplus split-non-manifold [options] INFILE OUTFILE
 
 ## meshioplusplus fill-holes
 
-[Close the holes of a surface with patches](./fill_holes.md). Each hole is closed by the triangulation of its rim that bends least, refined to the density of the rim and faired, after Liepa (2003). Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+[Close the holes of a surface with patches](./fill_holes.md). Each hole is closed by the triangulation of its rim that bends least, refined to the density of the rim and faired, after [Liepa (2003)](./references.md#liepa-2003). Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
 
 ```
 meshioplusplus fill-holes [options] INFILE OUTFILE
@@ -3563,7 +3563,7 @@ The Zienkiewicz-Zhu recovery-based error indicator of a `point_data` field: a co
 | `--overwrite` | Replace an existing array of that name instead of failing |
 | `--json` / `--quiet`, `-q` | The report as JSON / no summary |
 
-The adaptive procedure of Zienkiewicz and Zhu (1987): with `N` cells evaluated, a cell of diameter `h` whose indicator is `eta` asks `h (E / sqrt(N) / eta)^(1/P)`, clamped to the bounds; each point takes the least of its cells' sizes, and a point with no evaluated cell reads `NaN` (no size there). The report gives the cells evaluated, skipped (a non-finite indicator or size) and clamped, and the least and greatest size written. Both CLIs. The intended use closes the adaptive loop: `data estimate-error`, then `data error-size`, then `mesh-cad-surface --background sized.vtu`.
+The adaptive procedure of [Zienkiewicz and Zhu (1987)](./references.md#zienkiewicz-and-zhu-1987): with `N` cells evaluated, a cell of diameter `h` whose indicator is `eta` asks `h (E / sqrt(N) / eta)^(1/P)`, clamped to the bounds; each point takes the least of its cells' sizes, and a point with no evaluated cell reads `NaN` (no size there). The report gives the cells evaluated, skipped (a non-finite indicator or size) and clamped, and the least and greatest size written. Both CLIs. The intended use closes the adaptive loop: `data estimate-error`, then `data error-size`, then `mesh-cad-surface --background sized.vtu`.
 
 ### data integrate
 
@@ -3963,11 +3963,11 @@ meshioplusplus mesh-cad-surface part.step part.vtu --size 2 --min-angle 25 --rep
 | `--reparam-condition-number K` | mesh a face whose parameters stretch the surface more than `K` (above 1) in a flattening of its coarse mesh instead (any order; 0, the default, is off); reported as `reparametrised` |
 | `--no-virtual-faces` | do not mesh a sliver face, narrower than the size, with the neighbour it meets tangentially (on by default since v19.0.0, at any order; `--virtual-faces` is still accepted); reported as `merged_faces` |
 | `--no-model-tolerances` | do not accept (on by default since v19.0.0; `--model-tolerances` is still accepted) the gaps each edge's own declared tolerance or vertex's own declared tolerance allows (a STEP or IGES read declares OpenCASCADE's; a Kratos file's `tolerances.model_tolerance` is their floor and pairs the trims no edge names); reported as `tolerance_uses` |
-| `--lop-corners` | lop acute corners (Pav and Walkington 2005) in place of concentric shells, and state the angle bound they prove on a planar face; reported as `lopped_corners` |
+| `--lop-corners` | lop acute corners ([Pav and Walkington 2005](./references.md#pav-and-walkington-2005)) in place of concentric shells, and state the angle bound they prove on a planar face; reported as `lopped_corners` |
 | `--metric-background PATH` / `--metric-array NAME` / `--metric-error E` | a mesh whose 9-component point data `NAME` is a field's Hessian (`hessian` writes `<array>:hessian`), or whose 1-component one is the field itself (its Hessian then taken), and the interpolation error `E` (> 0) to reach: the anisotropic metric `R \|Λ\| Rᵀ / (8 E)` sizes and stretches the triangles at any order; reported as `min_metric_angle`, the least corner angle in the metric |
-| `--untangle` | at order 2 or 3, move the high-order nodes of folded elements on the surface to make them valid before any is straightened (Toulorge et al. 2013), then slide the nodes on CAD edges along their edges (quads' nodes too); reported as `num_untangled` |
-| `--quads none\|dominant\|all` | `dominant` recombines triangle pairs into quads by quality (Borouchaki and Frey 1998), `all` splits a mesh at twice the size into quads only and takes no `--virtual-edges`; with `--order 2` or `3` either writes curved `quad9` or `quad16` cells; reported as `num_quads`, `num_leftover_triangles` and `min_quad_scaled_jacobian` |
-| `--quad-pairs matching\|greedy` | how triangles pair into quads: `matching` (the default) a maximum-weight matching per face (Remacle et al. 2012), `greedy` the best pairs first |
+| `--untangle` | at order 2 or 3, move the high-order nodes of folded elements on the surface to make them valid before any is straightened ([Toulorge et al. 2013](./references.md#toulorge-et-al-2013)), then slide the nodes on CAD edges along their edges (quads' nodes too); reported as `num_untangled` |
+| `--quads none\|dominant\|all` | `dominant` recombines triangle pairs into quads by quality ([Borouchaki and Frey 1998](./references.md#borouchaki-and-frey-1998)), `all` splits a mesh at twice the size into quads only and takes no `--virtual-edges`; with `--order 2` or `3` either writes curved `quad9` or `quad16` cells; reported as `num_quads`, `num_leftover_triangles` and `min_quad_scaled_jacobian` |
+| `--quad-pairs matching\|greedy` | how triangles pair into quads: `matching` (the default) a maximum-weight matching per face ([Remacle et al. 2012](./references.md#remacle-et-al-2012)), `greedy` the best pairs first |
 | `--heal` / `--sew-tolerance T` | a STEP or IGES input healed before it is read (`ShapeFix_Shape`, then sewing at `T`, 0 automatic; see [STEP reading](formats/step.md#reading)) |
 | `--json` / `-q/--quiet` | the report as JSON / no summary |
 

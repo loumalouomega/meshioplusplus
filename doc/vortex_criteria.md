@@ -21,9 +21,9 @@ With `G_ij = ∂u_i/∂x_j`, `S = (G + Gᵀ)/2` and `Ω = (G − Gᵀ)/2`:
 
 | Criterion | Array | Value | A vortex is where |
 | --- | --- | --- | --- |
-| `q` | `vortex:q` | `(‖Ω‖² − ‖S‖²)/2` (Hunt, Wray and Moin 1988) | it is positive |
-| `lambda2` | `vortex:lambda2` | the middle eigenvalue of `S² + Ω²` (Jeong and Hussain 1995) | it is negative |
-| `delta` | `vortex:delta` | `(Q/3)³ + (det G/2)²` (Chong, Perry and Cantwell 1990) | it is positive |
+| `q` | `vortex:q` | `(‖Ω‖² − ‖S‖²)/2` ([Hunt, Wray and Moin 1988](./references.md#hunt-et-al-1988)) | it is positive |
+| `lambda2` | `vortex:lambda2` | the middle eigenvalue of `S² + Ω²` ([Jeong and Hussain 1995](./references.md#jeong-and-hussain-1995)) | it is negative |
+| `delta` | `vortex:delta` | `(Q/3)³ + (det G/2)²` ([Chong, Perry and Cantwell 1990](./references.md#chong-et-al-1990)) | it is positive |
 | `enstrophy` | `vortex:enstrophy` | `‖∇×u‖²/2` | |
 | `helicity` | `vortex:helicity` | `u·(∇×u) / (‖u‖ ‖∇×u‖)`, in [−1, 1] | it is near ±1 |
 | `wall_shear` | `vortex:wall_shear`, `vortex:tau_w` | the stress vector on the walls, and its length | |

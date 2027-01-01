@@ -30,7 +30,7 @@ meshioplusplus adapt-surface part.stl out.vtu --hausd 0.05 --hmax 2 --json
 
 Every vertex gets a target edge length `h`:
 
-- `sizing="geometry"` (the default): the edge of the equilateral triangle inscribed in a sphere of the local curvature radius `R` that lies `ε = hausd / 2` inside it, `h = sqrt(6 ε R - 3 ε²)` (Dunyach et al. 2013), and `hmax` where the surface is flat. The curvature is the largest eigenvalue of the normal-cycle tensor of the patch around the vertex (Cohen-Steiner and Morvan 2003), averaged over its neighbours, and on a ridge also the turn of the ridge. A corner's size is no larger than the way to the next corner, and a ridge vertex's no larger than its ridge.
+- `sizing="geometry"` (the default): the edge of the equilateral triangle inscribed in a sphere of the local curvature radius `R` that lies `ε = hausd / 2` inside it, `h = sqrt(6 ε R - 3 ε²)` ([Dunyach et al. 2013](./references.md#dunyach-et-al-2013)), and `hmax` where the surface is flat. The curvature is the largest eigenvalue of the normal-cycle tensor of the patch around the vertex ([Cohen-Steiner and Morvan 2003](./references.md#cohen-steiner-and-morvan-2003)), averaged over its neighbours, and on a ridge also the turn of the ridge. A corner's size is no larger than the way to the next corner, and a ridge vertex's no larger than its ridge.
 - `sizing="input"`: the mean length of the vertex's own edges.
 
 `size_array` bounds both from above, `hmin` (default: `hausd`) and `hmax` (default: an eighth of the bounding-box diagonal) clamp the result, and `h(v) <= h(u) + (hgrad - 1) |uv|` is then enforced along every edge from the smallest sizes up.
@@ -42,7 +42,7 @@ Every vertex gets a target edge length `h`:
 3. **Flip** an edge when that raises the least angle of its two triangles.
 4. **Relax**: a surface vertex moves towards the centroid of its star, each triangle weighted by its area over the squared size, in the tangent plane and back onto its patch; a ridge vertex moves along its chain.
 
-The cycle is Botsch and Kobbelt's (2004). It stops when it changes fewer than 1% of the triangles, or after `max_iterations` (10). A last phase then works on the triangles below `min_angle` (30 degrees) alone, after Hu et al. (2017): the first of a collapse, a flip, a move or a split that raises the least angle around it is taken, for at most 12 rounds.
+The cycle is [Botsch and Kobbelt's (2004)](./references.md#botsch-and-kobbelt-2004). It stops when it changes fewer than 1% of the triangles, or after `max_iterations` (10). A last phase then works on the triangles below `min_angle` (30 degrees) alone, after [Hu et al. (2017)](./references.md#hu-et-al-2017): the first of a collapse, a flip, a move or a split that raises the least angle around it is taken, for at most 12 rounds.
 
 ## The guards
 

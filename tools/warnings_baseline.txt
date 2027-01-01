@@ -260,6 +260,7 @@ src/cpp/src/formats/vtp.cpp	log::warn	vtp: field_data '
 src/cpp/src/formats/vtu.cpp	log::warn	vtu: field_data '
 src/cpp/src/formats/vtu_read.cpp	log::warn	VTU: the
 src/cpp/src/formats/vtu_read.cpp	log::warn	meshio++: VTU: skipping <FieldData> array '
+src/cpp/src/formats/vtx.cpp	log::warn	VTX (.bp): ParaView's reader takes one cell type per file and cannot show this
 src/cpp/src/formats/vtx.cpp	log::warn	VTX (.bp): point data '
 src/cpp/src/formats/vtx.cpp	log::warn	VTX (.bp, Fides)
 src/cpp/src/formats/vtx.cpp	log::warn	VTX (.bp, Fides): cell data '

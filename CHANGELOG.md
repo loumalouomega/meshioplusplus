@@ -290,6 +290,8 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **MDPA and CGNS writers**: `mdpa.write(float_fmt=...)` reaches the file, and CGNS refuses a `compression` other than `"gzip"` or `None`, where `"none"` gave a gzip file.
 - **Python readers and writers without the core**: the AVS-UCD reader failed on any file with cell data, and the UGRID writer failed on a mesh with an integer cell array and wrote wrong Fortran record lengths. Every format's Python twin and core now read each other's files in a test.
 - **CI**: the `crosscheck` job also checks FreeSurfer, GIFTI, E57, UNV, `.fil`, `.rst`, d3plot, binout, 3MF, UGRID and PROV/RO-Crate files against nibabel, pye57, pyuff, pybaqus, pymapdl-reader, lasso-python, lib3mf, xugrid, prov and roc-validator; those tests had been skipped everywhere.
+- VTX (`.bp`): a mesh written in parts (`partition:part`) or as a series of them stores `types` as one value, as DOLFINx does, when its blocks share a cell type. ParaView showed such a file's points without any cells. A mesh of several cell types, which ParaView's VTX reader cannot show, now warns and points to `schema="fides"`. Checked with ParaView 6.2.1, `reuse` series included (closes roadmap 2.2.18).
+- Documentation: [References](doc/references.md) lists the 171 works the pages cite by author and year, which link it; `tools/check_bib.py` checks it (form, order and missing entries in the `lint` job, each DOI's registered title and year in the `paper` workflow). The advancing-layer "most normal" normal is Aubry and Löhner's 2008 paper, not the 2009 one the pages named.
 
 ## v23.1.1 (2026-12-27)
 

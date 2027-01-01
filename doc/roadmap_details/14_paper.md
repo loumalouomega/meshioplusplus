@@ -25,7 +25,7 @@ The authors' decisions, not an agent's: an agent prepares the options below in `
 **S–M**
 
 - **State today.** The comparison is `paper/tools.csv` (a source for each cell), the bibliography `paper/references.bib` with 18 entries, nine with a DOI. `tools/check_bib.py` compares them with doi.org and runs in the `paper` workflow; it has not run with network access yet, and the DOIs, titles and years were confirmed from search results only.
-- **14.3.2 The bibliography.** Run `tools/check_bib.py` where doi.org can be reached (the `paper` workflow does) and correct what it finds; open the entries without a DOI. Then collect the author-year mentions of the documentation (`grep -rhoE "\([A-Z][a-z]+( et al\.| and [A-Z][a-z]+)? [12][0-9]{3}\)" doc/`) into a `doc/references.md` the pages can link to, each resolved the same way.
+- **14.3.2 The bibliography.** Run `tools/check_bib.py` where doi.org can be reached (the `paper` workflow does, for `paper/references.bib` and for [References](../references.md), the 171 works the documentation cites) and correct what it finds; open the entries without an identifier. The DOIs of both lists come from search results, none from doi.org itself.
 - **14.3.3 Format specifications** are cited as specifications (title, organisation, version, URL, date read), from the [specification index](#specification-index) once its entries have been opened and their † removed.
 - **Done when.** `tools/check_bib.py` passes with every DOI resolved.
 

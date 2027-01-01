@@ -30,6 +30,4 @@ On a curved cap the averages fall short of the point by a residual. It is carrie
 
 ## References
 
-- T. D. Blacker, "The Cooper Tool", 5th International Meshing Roundtable (1996).
-- M. L. Staten, S. A. Canann and S. J. Owen, "BMSweep: Locating interior nodes during sweeping", *Eng. Comput.* 15 (1999).
-- M. S. Floater, "Mean value coordinates", *Comput. Aided Geom. Design* 20 (2003).
+[Blacker 1996](./references.md#blacker-1996); [Floater 2003](./references.md#floater-2003); [Staten et al. 1999](./references.md#staten-et-al-1999).

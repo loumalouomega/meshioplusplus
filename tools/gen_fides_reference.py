@@ -32,7 +32,7 @@ def _record(path, out):
     res = {
         "points": vtk_to_numpy(grid.GetPoints().GetData()).astype(np.float64),
         "connectivity": vtk_to_numpy(grid.GetCells().GetConnectivityArray()),
-        "types": vtk_to_numpy(grid.GetCellTypesArray()).astype(np.int64),
+        "types": vtk_to_numpy(grid.GetCellTypes()).astype(np.int64),
     }
     for data, kind in ((grid.GetPointData(), "point"), (grid.GetCellData(), "cell")):
         for i in range(data.GetNumberOfArrays()):

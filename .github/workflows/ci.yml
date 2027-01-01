@@ -44,6 +44,9 @@ jobs:
       # The rules of doc/roadmap.md's "How this file works" (tools/check_roadmap.py).
       - name: Roadmap follows its own rules
         run: python tools/check_roadmap.py
+      # Every work the documentation names by author and year is in doc/references.md.
+      - name: References are listed
+        run: python tools/check_bib.py --offline doc/references.md
       # Every installed header names its licence, and so does every other file
       # through REUSE.toml and LICENSES/ (roadmap 3.14).
       - name: Licences are declared

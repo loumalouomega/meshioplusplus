@@ -83,7 +83,6 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
 - **2.2.14 Nastran OP2.** Random element tables, complex SORT2 nodal tables, CBUSH and CGAP forces, CBUSH real stresses, and NX's solid types 300–303 (read from pyNastran's layouts; no sample).
 - **2.2.16 FEBio `.xplt`.** FEBio Studio or `febio4` opening a file meshio++ wrote: the remeshed series (a mesh section per remeshed step), surfaces with per-surface-node variables, and the compressed…
 - **2.2.17 Nastran HDF5.** MSC's own post-processors (Patran, Simcenter) reading a file meshio++ wrote: its tables follow the column sets of the six MSC Nastran 2020 files, but the `CBUSH`, `CGAP`…
-- **2.2.18 DOLFINx VTX.** ParaView's `ADIOS2VTXReader` (`tools/gen_vtx_reference.py` drives it) and DOLFINx reading a file meshio++ wrote with several cell types or parts (one block per type and part…
 - **2.2.19 Fluent.** Fluent opening the `.cas`/`.dat` and `.cas.h5`/`.dat.h5` pairs meshio++ writes, with the solution of the data file and an array of a name Fluent does not know; VTK's two Fluent readers check the layout today.
 | Item | Script or reader | Version recorded in | Stand-in or existing test |
 | --- | --- | --- | --- |
@@ -103,7 +102,6 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
 | 2.2.14 | `nastran_op2.cpp` | [OP2](./formats/nastran_op2.md) *Verification* | `test_nastran_op2.py`, `test_nastran_op2_write.py` |
 | 2.2.16 | `xplt.cpp` | [FEBio](./formats/xplt.md) *Notes* | `test_xplt.py` |
 | 2.2.17 | `nastran_h5.cpp` | [Nastran HDF5](./formats/nastran_h5.md) *Verification* | `test_nastran_h5.py` |
-| 2.2.18 | `vtx.cpp`; `tools/gen_vtx_reference.py` | [VTX](./formats/vtx.md) *Validation* | `test_vtx.py`, `test_vtx.cpp` |
 | 2.2.19 | `ansys.cpp`, `fluent_h5.cpp` | [Fluent](./formats/ansys.md) *Notes*, [Fluent HDF5](./formats/fluent_h5.md) *Test data and compatibility* | `test_ansys.py`, `test_fluent_h5.py` |
 
 Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awaiting-a-licensed-run).
@@ -345,7 +343,7 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
 
 - **State today.** The comparison is `paper/tools.csv` (a source for each cell), the bibliography `paper/references.bib` with 18 entries, nine with a DOI. `tools/check_bib.py` compares them with doi.org and runs in the `paper` workflow; it has not run with network access yet, and the DOIs, titles and years were confirmed from search results only.
 - **Steps.**
-  - **14.3.2 The bibliography.** Run `tools/check_bib.py` where doi.org can be reached, correct what it finds, and collect the documentation's own references into `doc/references.md`.
+  - **14.3.2 The bibliography.** Run `tools/check_bib.py` where doi.org can be reached (the `paper` workflow does, for `paper/references.bib` and for [References](./references.md)), correct what it finds, and look for the identifiers of the entries that have none.
   - **14.3.3 Format specifications** are cited as specifications (title, organisation, version, URL, date read), from the [specification index](#specification-index) once its entries have…
 - **Done when.** `tools/check_bib.py` passes with every DOI resolved. ([Details →](./roadmap_details/14_paper.md#paper-related))
 

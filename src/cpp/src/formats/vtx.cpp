@@ -1429,7 +1429,17 @@ public:
         return xml;
     }
 
+    bool OneType() const {
+        return std::all_of(mGroups.begin(), mGroups.end(), [this](const VwGroup& rGroup) {
+            return rGroup.mVtkType == mGroups.front().mVtkType;
+        });
+    }
+
     void DefineAttributes(adios2::IO& rIo) const {
+        if (!OneType())
+            log::warn(
+                "VTX (.bp): ParaView's reader takes one cell type per file and cannot show this "
+                "mesh of several; the 'fides' schema holds them");
         rIo.DefineAttribute<std::string>("vtk.xml", Schema());
         if (mShared)
             rIo.DefineAttribute<std::string>(kVtxSharedAttribute, kVwOriginalIds);
@@ -1468,9 +1478,12 @@ public:
             for (const VwGroup& g : mGroups)
                 Put<std::int64_t>(rIo, rEngine, "connectivity", g.mConn.data(),
                                   {g.Rows(), g.mWidth}, false);
-            for (const VwGroup& g : mGroups) {
-                const std::uint32_t type = static_cast<std::uint32_t>(g.mVtkType);
-                Put<std::uint32_t>(rIo, rEngine, "types", &type, {1}, !mShared);
+            // One value when the blocks agree, as every DOLFINx file has it: ParaView's reader
+            // shows no cells where `types` is an array.
+            const std::size_t count = OneType() ? 1 : mGroups.size();
+            for (std::size_t k = 0; k < count; ++k) {
+                const std::uint32_t type = static_cast<std::uint32_t>(mGroups[k].mVtkType);
+                Put<std::uint32_t>(rIo, rEngine, "types", &type, {1}, OneType());
             }
         }
         for (const VwArray& a : mArrays) {

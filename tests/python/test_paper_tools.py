@@ -96,6 +96,38 @@ def test_bibliography_is_compared_with_the_registered_record():
     assert len(list(check_bib.missing("k", {"type": "misc"}))) == 4
 
 
+LISTED = (
+    '- <a id="hu-et-al-2020"></a>**Hu et al. 2020**: Y. Hu, T. Schneider and D. Zorin, '
+    "*Fast tetrahedral meshing*, ACM TOG 39(4), 117, 2020. "
+    "[doi:10.1/a(1)](https://doi.org/10.1/a%281%29)."
+)
+
+
+def test_the_documentations_references_are_read():
+    found, wrong = check_bib.markdown_entries(f"# References\n\n{LISTED}\n")
+    assert not wrong
+    assert found["Hu et al. 2020"]["doi"] == "10.1/a(1)"
+    assert found["Hu et al. 2020"]["title"] == "Fast tetrahedral meshing"
+    for bad in (LISTED.replace("hu-et", "hu"), LISTED.replace(", 2020.", "."), "- x"):
+        assert check_bib.markdown_entries(bad)[1]
+    assert any(
+        "twice" in w for w in check_bib.markdown_entries(f"{LISTED}\n{LISTED}")[1]
+    )
+
+
+def test_a_mention_without_an_entry_is_found(tmp_path):
+    found, _ = check_bib.markdown_entries(LISTED)
+    page = tmp_path / "page.md"
+    page.write_text(
+        "As Hu, Schneider and Zorin (2020) and Hu et al. 2020 do, with Abaqus 2023 in\n"
+        "July and August 2026; `Foo and Bar 1999`.\n",
+        encoding="utf-8",
+    )
+    assert not list(check_bib.unlisted(found, tmp_path))
+    page.write_text("Hu et al.'s 2017 and Klingner and Shewchuk 2007, Hu 2018.\n")
+    assert len(list(check_bib.unlisted(found, tmp_path))) == 3
+
+
 def test_committed_numbers_are_read_back():
     text = numbers.numbers_tex(numbers.committed("\\newcommand{\\Count}{4{,}800}"))
     assert "\\newcommand{\\Count}{4{,}800}" in text

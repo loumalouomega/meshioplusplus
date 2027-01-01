@@ -32,16 +32,16 @@ Every vertex gets a target edge length `h`:
 - inside, `hmax` (and `size_array` where given);
 - then graded, `h(v) = min(h(v), h(u) + (hgrad - 1) |uv|)` along every edge, by a Dijkstra sweep from the smallest sizes, and clamped to `[hmin, hmax]`.
 
-`hmin` therefore also raises the boundary sizes: under `"input"` sizing it is the lever that matches `octree_mesh`'s `min_size` when the stuffed boundary has edges shorter than the skin needs. The default keeps the specified rule (the boundary's resolution is the caller's); `"geometry"` is what to use for the fewest tetrahedra (see [measured](#measured)). By default `hmin` is the smallest boundary size (no clamp), `hmax` an eighth of the bounding-box diagonal and `hausd` 1e-3 of it (`hausd_relative` reads `hausd` as a fraction of the diagonal). Sizes vary geometrically along an edge, so its metric length is `|ab| (hb - ha) / (ha hb ln(hb / ha))`, `|ab| / ha` when the sizes agree (Dapogny, Dobrzynski and Frey 2014), and a new vertex takes the interpolated size.
+`hmin` therefore also raises the boundary sizes: under `"input"` sizing it is the lever that matches `octree_mesh`'s `min_size` when the stuffed boundary has edges shorter than the skin needs. The default keeps the specified rule (the boundary's resolution is the caller's); `"geometry"` is what to use for the fewest tetrahedra (see [measured](#measured)). By default `hmin` is the smallest boundary size (no clamp), `hmax` an eighth of the bounding-box diagonal and `hausd` 1e-3 of it (`hausd_relative` reads `hausd` as a fraction of the diagonal). Sizes vary geometrically along an edge, so its metric length is `|ab| (hb - ha) / (ha hb ln(hb / ha))`, `|ab| / ha` when the sizes agree ([Dapogny, Dobrzynski and Frey 2014](./references.md#dapogny-et-al-2014)), and a new vertex takes the interpolated size.
 
 ## The cycle
 
 Each iteration runs four passes, each serial in a fixed order:
 
 1. **Collapse** the edges shorter than 4/5 in the metric, shortest first (a queue with version stamps): the half-edge collapse `a -> b` moves `a`'s tetrahedra onto `b`. Both directions are tried, the less constrained end going first.
-2. **Split** the edges longer than 4/3, longest first, at the metric midpoint. A boundary edge's new vertex goes on its ridge chain (by arc length) or is projected onto its patch of the input boundary when the guards allow, and stays at the straight midpoint otherwise. The 4/5 and 4/3 thresholds are Botsch and Kobbelt's (2004).
+2. **Split** the edges longer than 4/3, longest first, at the metric midpoint. A boundary edge's new vertex goes on its ridge chain (by arc length) or is projected onto its patch of the input boundary when the guards allow, and stays at the straight midpoint otherwise. The 4/5 and 4/3 thresholds are [Botsch and Kobbelt's (2004)](./references.md#botsch-and-kobbelt-2004).
 3. **Swap**: the 2-3 flip, edge removal (3-2 and larger rings, up to 7) and multi-face removal of [`optimize_volume`](optimize_volume.md), run on each material class alone, so an interface face and every boundary face stay. Each move strictly raises the least dihedral angle of the tetrahedra it replaces.
-4. **Smooth**: inside, `optimize_volume`'s guarded ODT relocation (Alliez et al. 2005), or with `quality_metric="amips"` a descent of the star's conformal AMIPS energy (Hu et al. 2020), then the worst-cell smoothing for tetrahedra under 40 degrees. On the boundary, a surface vertex slides half way to the mean of its boundary neighbours in the tangent plane and back onto its patch, and a ridge vertex half way to the middle of its two chain neighbours along the chain.
+4. **Smooth**: inside, `optimize_volume`'s guarded ODT relocation ([Alliez et al. 2005](./references.md#alliez-et-al-2005)), or with `quality_metric="amips"` a descent of the star's conformal AMIPS energy ([Hu et al. 2020](./references.md#hu-et-al-2020)), then the worst-cell smoothing for tetrahedra under 40 degrees. On the boundary, a surface vertex slides half way to the mean of its boundary neighbours in the tangent plane and back onto its patch, and a ridge vertex half way to the middle of its two chain neighbours along the chain.
 
 The iterations stop when the topological edits (collapses, splits, swaps) of one iteration change fewer than 1% of the tetrahedra, at `max_iterations` (10), or once the least dihedral angle reaches `target_min_dihedral`. A polish of swaps and worst-cell smoothing (at most three rounds) ends the run, followed by insertion and reconnection where those are asked for.
 
@@ -49,8 +49,8 @@ The iterations stop when the topological edits (collapses, splits, swaps) of one
 
 Two repairs of [`optimize_volume`](optimize_volume.md) can run after the polish, on the tetrahedra still below `improve_below` degrees (20 by default). Both are off by default.
 
-- `insert_vertices` puts a vertex inside a bad tetrahedron and joins it to the faces of the cavity around it that gives the best tetrahedra (Klingner and Shewchuk 2007). The new vertex interpolates the point data of the tetrahedron it lands in.
-- `reconnect` searches the best tetrahedra for the points of small cavities, with no new point (small polyhedron reconnection, Marot and Remacle 2020).
+- `insert_vertices` puts a vertex inside a bad tetrahedron and joins it to the faces of the cavity around it that gives the best tetrahedra ([Klingner and Shewchuk 2007](./references.md#klingner-and-shewchuk-2007)). The new vertex interpolates the point data of the tetrahedron it lands in.
+- `reconnect` searches the best tetrahedra for the points of small cavities, with no new point (small polyhedron reconnection, [Marot and Remacle 2020](./references.md#marot-and-remacle-2020)).
 
 A cavity never crosses a boundary or interface face, and is replaced only when its least dihedral angle rises. `num_inserted` and `num_reconnected` count what was done. They matter on scans, where slivers are pinned between vertices that may not move. At `min_size` 0.008 with geometry sizes, tetrahedra below 20 degrees and the least angle:
 
@@ -63,7 +63,7 @@ On the Buddha 272 vertices are inserted and 43 cavities reconnected, of 90,891 t
 
 ## The guards
 
-Every edit runs its preconditions, simulates the edit, checks the postconditions on the simulated star and only then commits (Jiang et al. 2022's precondition / edit / postcondition structure; a refused edit changes nothing). A collapse of `a` onto `b` is refused, and counted by the first guard that refuses it, when:
+Every edit runs its preconditions, simulates the edit, checks the postconditions on the simulated star and only then commits ([Jiang et al. 2022](./references.md#jiang-et-al-2022)'s precondition / edit / postcondition structure; a refused edit changes nothing). A collapse of `a` onto `b` is refused, and counted by the first guard that refuses it, when:
 
 | Guard | Refused when | Report counter |
 |---|---|---|

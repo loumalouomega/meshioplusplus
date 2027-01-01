@@ -87,6 +87,7 @@ export default defineConfig({
           { text: "Polyhedra and ragged cells", link: "/polyhedra" },
           { text: "Shared geometry and FEM kernels", link: "/geometry_kernels" },
           { text: "Common utilities", link: "/common_utilities" },
+          { text: "References", link: "/references" },
           { text: "C++ mesh backends", link: "/cpp_backends" },
         ],
       },

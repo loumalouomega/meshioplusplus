@@ -131,6 +131,10 @@ The `lint` job runs `tools/check_api_changes.py` against the merge base: a name 
 
 `paper/` is checked by the `paper` workflow, which runs on changes to it: `make -C paper` builds the PDF, `make -C paper check` runs `tools/check_paper.py` (references, citations, no number typed into the prose, the abstract's length, each claim of `paper/CLAIMS.md` made once) and `tools/gen_paper_numbers.py --check` (numbers and tables agree with the committed results), `tools/check_bib.py` compares each DOI with its registered title and year, and `make -C paper arxiv` compiles the archive alone. `tests/python/test_paper_tools.py` tests the scripts.
 
+## References {#references}
+
+[References](./references.md) lists every work the documentation names by author and year, one line each. `python tools/check_bib.py --offline doc/references.md`, in the `lint` job, fails on a line that has another form, is out of order or appears twice, and on a mention (`Klingner and Shewchuk 2007`, `Hu et al. (2020)`) without an entry; a lone name before a year counts only when the list has that surname, so `Abaqus 2023` passes. To cite a new work, add its line and link it: `[Hu et al. 2020](./references.md#hu-et-al-2020)`. Without `--offline` each DOI is looked up at doi.org and its registered title and year compared with the line; the `paper` workflow does that.
+
 ## Licence declarations
 
 The `lint` job runs `reuse lint`: every file has a licence and a copyright line, through its own SPDX tag, a `.license` file beside it or `REUSE.toml`, and every licence named has its text in `LICENSES/`. An installed header must carry the tag itself, because it travels without the repository: `python tools/add_spdx_headers.py --check` fails on one that does not, and the script without `--check` adds it.
