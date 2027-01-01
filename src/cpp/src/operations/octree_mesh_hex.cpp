@@ -1704,8 +1704,11 @@ double octmh_attempt(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, OctreeMes
         tris.push_back({q[0], q[1], q[2]});
         tris.push_back({q[0], q[2], q[3]});
     }
-    if (!tris.empty())
-        rR.mHausdorffToSkin = octree_mesh_hausdorff_to_skin(rS, hm.mPoints, tris);
+    if (!tris.empty()) {
+        // `tris` has the interfaces.
+        const std::vector<std::array<std::int64_t, 3>> none;
+        octree_mesh_measure_skin(rS, hm.mPoints, tris, &none, rR);
+    }
     if (rO.mAttachDistance) {
         std::vector<double> dist;
         std::vector<Vec3> closest;

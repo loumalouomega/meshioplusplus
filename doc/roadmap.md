@@ -17,7 +17,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [5. Performance](#performance) | Parallel runtimes, streaming I/O, XL memory & speed | [05_performance.md](./roadmap_details/05_performance.md) |
 | [7. SonarCloud findings](#sonarcloud-findings) | Duplication and complexity tracking | [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md) |
 | [14. The paper](#paper) | Decisions, final runs, review and submission | [14_paper.md](./roadmap_details/14_paper.md) |
-| [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
 
@@ -220,7 +219,7 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 - **State today.** The `kahip` extra and the `kahip` job of `.github/workflows/ci.yml` hold the wheel below 3.27. Each release's `cp312` `manylinux` x86-64 wheel was imported and partitioned a small graph on an emulated Haswell (`qemu-x86_64 -cpu Haswell`, December 2026): 3.25, 3.26 and 3.28 work; 3.27 and 3.29 to 3.33 die with an illegal instruction. Their disassembly holds AVX-512 instructions, in 3.31 and 3.33 on `xmm`/`ymm` registers with mask registers only, so a count of `zmm` alone misses them.
 - **Steps.**
   - **3.22.3 Report it upstream.** File the evidence at `KaHIP/KaHIP`.
-  - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together.
+  - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together. Drop the `kahip` ignore rule of `.github/dependabot.yml`, which stops Dependabot from proposing the bump until then.
 - **Done when.** A release newer than 3.28 imports and partitions on a CPU without AVX-512, and both bounds allow it. ([Details →](./roadmap_details/03_quality_of_implementation.md#kahip-327))
 
 ### 3.27 Operation digests on macOS and Windows **S** {#cross-isa-determinism}
@@ -320,7 +319,7 @@ Full context, code anchors, and probes: [05_performance.md](./roadmap_details/05
 
 Full context, code anchors, and probes: [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md).
 
-- **7.1 Close the last findings in the tetrahedral mesher, then confirm on a `master` scan.** The scan of 31 December 2026 (`master` at `fae96f1`) listed 44 open findings, with reliability E and security D on new code; every other condition passed. All but nine are fixed, or closed with a reason, in the tree: destructors that could throw (`selafin.cpp`, `tet_poly.cpp`), a division by zero for rows without components (`block_writer.cpp`), unchecked optionals (`ensight.cpp`, `vtu.cpp`), and false positives. Left, in the files that the work on 23.15 is changing: cpp:S836 in `detail/tet_flips.cpp` (`ev` of `kEdges`), cpp:S912 in `detail/tet_plc.cpp` (`++made > limit`) and `detail/tet_unflatten.cpp` (`patch.mAlive[at++]`), cpp:S8379 on the mutable scratch of `TetPlc` and `TufPatch`, and whatever that work adds. Then query `https://sonarcloud.io/api/issues/search?componentKeys=loumalouomega_meshioplusplus&resolved=false&ps=500` and `api/qualitygates/project_status?projectKey=loumalouomega_meshioplusplus` after the next `master` scan: both ratings read A and no unrecorded issue remains. **S**
+- **7.1 Confirm the quality gate on a `master` scan.** The scan of 1 January 2027 (`master` at `da609f6`, before this branch) listed 44 open findings, with reliability E and security D on new code; every other condition passed. All 44 are fixed, or closed with a reason, in the tree. Query `https://sonarcloud.io/api/issues/search?componentKeys=loumalouomega_meshioplusplus&resolved=false&ps=500` and `api/qualitygates/project_status?projectKey=loumalouomega_meshioplusplus` after the next `master` scan: both ratings read A and no unrecorded issue remains. **S**
 - **7.4 Make the gates required.** *(Repo admin)* The checks that `master` requires are listed in [static analysis](./static_analysis.md#required-checks), read from the repository settings. Two changes are due there. The two Python 3.10 test jobs of that list no longer exist once the change that drops Python 3.10 is merged, and a pull request waits for ever on a required check that never reports. And once 7.1 shows both ratings green, add `SonarCloud Code Analysis`. The duplication ratchet needs no entry of its own: the same gate holds new code to 3% duplicated lines, and `tools/dup_report.py` is a local report with no CI job. **S**
 
 ---
@@ -387,7 +386,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach))** — the MSVC library recipe (4.7.1) needs a Windows machine.
 7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
-8. **SonarCloud findings ([§7](#sonarcloud-findings))** — close the findings left in the tetrahedral mesher and confirm on a `master` scan (7.1), then make the quality gate required (7.4).
+8. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the ratings on a `master` scan (7.1), then make the quality gate required (7.4).
 9. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the draft, its checks and its build exist. The final runs (14.4.5) are made once, at the release 14.1.7 fixes, and then the review and submission (14.7).
 
 ### Dependency overview
@@ -413,21 +412,8 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.7 | Windows core wheels carry native HDF5/netCDF |
 | Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
-| Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.25, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 
 Full format and standard bibliography lives in [Specification index](./roadmap_details/spec_index.md).
-
-## 23. Mesh generation {#mesh-generation}
-
-Full context, code anchors, and probes: [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md).
-
-### 23.15 Native tetrahedra: the surfaces still refused, and the flat cells **L** {#native-tetrahedra-limits}
-
-- **State today.** `tetrahedralize(backend="native")` meshes 207 of the 300 surfaces of the Thingi10K sample. Of the 93 it refuses, 63 cross themselves, 29 are not closed, manifold and oriented, and 518035 needs more than the 5 million tetrahedra the sample run allows (a higher `max_cells` meshes it); none is refused for a limit of the mesher. Flat tetrahedra (an angle under 1 degree) that the surface does not force are cleared, by turns of new points around them and cavities: 107,475 became 186 on 204 models, 8 of them proved forced, and 183 models have none that is not. `split_surface=True` clears some of what is left by putting points on the surface. On the models TetGen meshes too the median time is 1.8 times TetGen's by the best of five runs and 1.7 times by their median ([numbers](./tetrahedralize_native_plan.md#since-then)).
-- **Steps.**
-  - **23.15.1** Mesh 135077 within the 300 seconds of the weekly run. It takes 8 minutes on four threads, against 55 seconds for TetGen, and keeps 184 points on its surface; `tools/tet_corpus/known_failures_native.json` lists it until then. Its edges take 80 seconds of that, moving points off the surface 75, the tetrahedra that rounding made flat or turned over two minutes, and the flat ones left after the optimisation three. **M**
-  - **23.15.3** Clear the flat tetrahedra that are left with the surface held, or prove them forced: 184 on 22 of the 206 other models, 136 of them on four models, and 42 more on 135077. Three of the four (72191, 131091, 116292; 107) have large triangles over thin gaps, where one or two are flat for want of room and more pile up around them; that takes a proof for two neighbouring triangles at once, or points inside a triangle with `split_surface`. The fourth (145331; 29) has needles whose height is at the level of rounding. **M**
-- **Done when.** The weekly sample shows no refusal or time limit of the mesher's own, and a flat tetrahedron is left only where the surface forces it, with the median time on the models both mesh still at most twice that of TetGen. ([Details →](./roadmap_details/23_mesh_generation.md#native-tetrahedra-limits))

@@ -147,6 +147,12 @@ minutes, nearly all of it loading the single header, and 5 GB of memory.
   expression cannot have a capture-default", a restriction real translation-unit
   compilation doesn't have. Wrap such logic in a captureless lambda, an
   ordinary loop, or a `{ }` block that is itself inside a function.
+- **No top-level `const` object computed after something else in its cell.**
+  clang-repl runs its initialiser before the statements above it, so
+  `opts.mLevels = 2; const Mesh fine = refine(mesh, opts);` refines with the
+  defaults and says nothing. Leave `const` out (references and pointers to
+  const are in order, and so is everything inside `{ }`);
+  `tools/check_cpp_notebooks.py` refuses it.
 - **No `std::call_once` in code the single header compiles**, nor
   `std::promise` or `std::async`, which are built on it. libstdc++'s
   `call_once` reaches its thread-locals `__once_call`/`__once_callable` in the

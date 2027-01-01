@@ -10,6 +10,8 @@ meshioplusplus-gui part.vtu --macro clean_and_remesh.py --headless
 
 For parametric solid editing, install `pip install "meshioplusplus-gui[cad]"`. Select **CAD → New** or **CAD → Import**. Save a `.mppcad` file to retain editable features, or export the current shape as STEP or BREP.
 
+For the [assistant](https://github.com/loumalouomega/meshioplusplus/blob/master/doc/gui.md#the-assistant), a chat about the open meshes on Claude or an OpenAI-compatible endpoint, install `pip install "meshioplusplus-gui[assistant]"`.
+
 See the [GUI documentation](https://github.com/loumalouomega/meshioplusplus/blob/master/doc/gui.md).
 
 ## Offline help

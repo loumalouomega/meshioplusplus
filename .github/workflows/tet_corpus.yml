@@ -13,7 +13,7 @@ name: tet_corpus
 # the boundary kept and the dihedral extremes in the job summary. Weekly, not
 # on every push: tetrahedralize's own tests run in ci.yml's netgen job. The
 # native backend goes over the same sample in a job of its own, where no crash is
-# known and one model takes longer than the limit
+# known and no model takes longer than the limit
 # (tools/tet_corpus/known_failures_native.json, doc/tetrahedralize_native_plan.md).
 on:
   schedule:

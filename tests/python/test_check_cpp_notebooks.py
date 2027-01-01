@@ -83,3 +83,11 @@ def test_every_notebook_runs_on_the_kernel_in_ci():
     named = re.findall(r"^ +notebooks: (\d\d_.*)$", workflow, re.M)
     notebooks = (REPO / "example" / "cpp").glob("*.ipynb")
     assert sorted(" ".join(named).split()) == sorted(p.stem for p in notebooks)
+
+
+def test_constants_the_kernel_computes_too_early(tool):
+    early = tool.early_constants
+    assert early("int a = 1;\na = 5;\nconst int k = f(a);\n") == ["const int k"]
+    assert early("const int k = f(1);\n") == []
+    assert early("int a = 1;\nconst int k = 3;\nconst int* p = g(a);\n") == []
+    assert early("int a = 1;\n{ const int k = f(a); }\n") == []

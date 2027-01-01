@@ -50,6 +50,7 @@
 #include "../detail/hash_utils.hpp"
 #include "../detail/isosurface_stuffing.hpp"
 #include "../detail/linear_octree.hpp"
+#include "../detail/lost_detail.hpp"
 #include "../detail/slot_runs.hpp"
 #include "../detail/surface_edge_runs.hpp"
 #include "../detail/tri_bvh.hpp"
@@ -1053,9 +1054,20 @@ RemeshVolumeResult remesh_volume(const Mesh& rMesh, const RemeshVolumeOptions& r
     // manifoldness rather than trust the warp/cut construction blindly (see
     // RemeshVolumeResult::mNumNonManifoldEdges' doc comment). Skipped for an
     // empty result, which extract_surface refuses.
+    const Mesh boundary = cells.mTets.empty() ? Mesh{} : extract_surface(out);
     if (!cells.mTets.empty())
-        result.mNumNonManifoldEdges =
-            surface_watertight_check(extract_surface(out)).mNonManifoldEdges;
+        result.mNumNonManifoldEdges = surface_watertight_check(boundary).mNonManifoldEdges;
+    const double cell = spec.mSpacing[0];
+    detail::TriangleSoup shell;
+    if (!cells.mTets.empty())
+        shell = detail::build_triangle_soup(boundary, "");
+    for (const std::string& r_w :
+         detail::lost_detail_warnings(detail::lost_detail({soup.mPoints, soup.mVertices},
+                                                          {shell.mPoints, shell.mVertices}, cell),
+                                      cell)) {
+        result.mWarnings.push_back(r_w);
+        log::warn("{}{}", kRvolPrefix, r_w);
+    }
     rvol_dihedral_range(cells, result);
 
     // What did not meet the method's promise. The old cut promises nothing; its

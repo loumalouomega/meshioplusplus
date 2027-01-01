@@ -251,8 +251,12 @@ TetFlipStar tet_flip_star(std::size_t N, const std::vector<TetFlipTet>& rTets) {
     return s;
 }
 
-/// Below it a level of a wavefront over the vertices runs serially.
+/// Below it a level of a wavefront over the vertices runs serially. In a small mesh most
+/// levels hold a few vertices, some 10 microseconds each: no more than a thread needs to
+/// start, and a thousandth of what the others wait for it when the machine is busy.
 constexpr std::size_t kTetFlipLevelGrain = 16;
+/// The same where most visits end at once.
+constexpr std::size_t kTetFlipAskGrain = 256;
 
 // The levels of vertex visits that read and write only the vertex's star.
 template <class VisitsT, class VertexOfT>
@@ -362,7 +366,7 @@ std::int64_t tet_flip_guarded_odt(std::vector<double>& rXyz, const std::vector<T
                     q[t] = touched(t) ? std::numeric_limits<double>::quiet_NaN() : q_before[t];
                 }
             },
-            kTetFlipLevelGrain);
+            kTetFlipAskGrain);
         // The next round asks the vertices around the ones that went back.
         std::fill(asked.begin(), asked.end(), 0);
         again = false;
@@ -589,7 +593,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         tet_flip_bad_vertices(rXyz.size() / 3, rTets, tet_q, SkipAbove);
     std::vector<detail::TetFlipEdgeRec> recs = gather_ordered<detail::TetFlipEdgeRec>(
         nt, kTetFlipGatherBlock, [&](std::size_t t, std::vector<detail::TetFlipEdgeRec>& rItems) {
-            for (auto& ev : kEdges) {
+            for (auto& ev : kEdges) {  // NOSONAR(cpp:S836): a constexpr table
                 const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
                                                    rTets[t][static_cast<std::size_t>(ev[1])]);
                 if (!bad[static_cast<std::size_t>(key[0])] ||
@@ -681,7 +685,9 @@ std::int64_t tet_flip_pass_multi_face(std::vector<double>& rXyz, std::vector<Tet
     // key order, that hold a tet below `SkipAbove`, as the slots of their two
     // tets in ascending tet order.
     std::vector<std::uint32_t> link(nt * 4);
-    parallel_for(link.size(), [&](std::size_t s) { link[s] = static_cast<std::uint32_t>(s); });
+    parallel_for(
+        link.size(), [&](std::size_t s) { link[s] = static_cast<std::uint32_t>(s); },
+        kTetFlipFillGrain);
     struct Cand {
         std::uint32_t mA;
         std::uint32_t mB;
@@ -1330,7 +1336,7 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
             static thread_local TetFlipSmoothScratch scratch;
             moved[i] = tet_flip_smooth_vertex(rXyz, rTets, star, v, eps_vol6, scratch);
         },
-        1);
+        kTetFlipLevelGrain);
     std::int64_t improved = 0;
     for (std::size_t i = 0; i < moved.size(); ++i) {
         if (!moved[i])

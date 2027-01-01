@@ -82,6 +82,7 @@ _DECLARATION = {
     "struct", "class", "enum", "union", "template", "using", "namespace", "typedef",
     "inline", "static", "constexpr", "const", "auto", "extern", "unsigned",
 }  # fmt: skip
+_NO_OBJECT = {"struct", "class", "enum", "union", "template", "namespace", "typedef"}
 _EXPRESSION = {"return", "throw", "delete", "new", "co_return", "goto", "break"}
 
 
@@ -180,6 +181,34 @@ def is_declaration(code):
                 return False
         i += 1
     return False
+
+
+def early_constants(source):
+    """The constants a cell computes after something else, which xeus-cpp does first.
+
+    clang-repl runs the initialiser of a namespace-scope ``const`` object before the
+    statements above it in the same cell, so it reads their variables too early.
+    Pointers and references to const are in order, and a literal needs none.
+    """
+    found, later = [], False
+    for text, code in statements(source):
+        if not code or code[0].startswith("#") or code[0] == "using":
+            continue
+        if not is_declaration(code):
+            later = True
+            continue
+        if code[0] in _NO_OBJECT or _is_function(code):
+            continue
+        head, _, value = " ".join(code).partition(" = ")
+        if (
+            code[0] == "const"
+            and later
+            and "(" in value
+            and not re.search("[*&]", head)
+        ):
+            found.append(text.strip().split(" = ")[0])
+        later = True
+    return found
 
 
 def program(notebook):
@@ -300,8 +329,22 @@ def main(argv=None) -> int:
     for path in paths:
         text = program(path)
         missing = missing_includes(text)
-        if missing or "nb_run_" not in text:
-            why = f"no such header: {missing}" if missing else "no code cells"
+        early = [
+            name
+            for cell in json.loads(path.read_text(encoding="utf-8"))["cells"]
+            if cell["cell_type"] == "code"
+            for name in early_constants("".join(cell["source"]))
+        ]
+        if missing or early or "nb_run_" not in text:
+            why = (
+                f"no such header: {missing}"
+                if missing
+                else (
+                    f"xeus-cpp computes these first, drop const: {early}"
+                    if early
+                    else "no code cells"
+                )
+            )
             print(f"FAIL {path.name}: {why}", file=sys.stderr)
             failed.append(path.name)
         if args.out:

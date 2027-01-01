@@ -24,12 +24,14 @@
 #include <numeric>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 // External includes
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/parallel_workers.hpp"
 #include "meshioplusplus/parallel.hpp"
 
 TEST(Parallel, BackendName) {
@@ -178,4 +180,23 @@ TEST(Parallel, ReduceCombinesFixedChunksInOrder) {
                   0, chunk, 3, [](std::size_t, std::size_t) { return 1; },
                   [](int a, int p) { return a + p; }),
               3);
+}
+
+TEST(Parallel, OneWorkerCountsOnItsThreadAlone) {
+    namespace d = meshioplusplus::detail;
+    const std::size_t workers = d::parallel_workers();
+    EXPECT_GE(workers, 1u);
+    {
+        const d::ParallelOneWorker outer;
+        EXPECT_EQ(d::parallel_workers(), 1u);
+        {
+            const d::ParallelOneWorker inner;
+            EXPECT_EQ(d::parallel_workers(), 1u);
+        }
+        EXPECT_EQ(d::parallel_workers(), 1u);
+        std::size_t elsewhere = 0;
+        std::thread([&]() { elsewhere = d::parallel_workers(); }).join();
+        EXPECT_EQ(elsewhere, workers);
+    }
+    EXPECT_EQ(d::parallel_workers(), workers);
 }

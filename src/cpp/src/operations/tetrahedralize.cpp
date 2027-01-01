@@ -34,6 +34,7 @@
 // Project includes
 #include "../detail/fem_kernels.hpp"
 #include "../detail/hausdorff_samples.hpp"
+#include "../detail/lost_detail.hpp"
 #include "../detail/tri_bvh.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -975,6 +976,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             std::vector<std::array<std::int64_t, 4>> mTets;
             std::vector<std::int64_t> mMaterial;
             double mHausdorff = 0.0;
+            std::vector<std::string> mLost;  // what the cells were too large for
         };
         const auto lattice = [&](const std::vector<std::array<std::int64_t, 3>>& rFaces,
                                  OctreeMeshConformity Conformity) {
@@ -1004,6 +1006,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             }
             Lattice out;
             out.mHausdorff = om.mHausdorffToSkin;
+            for (const std::string& r_w : om.mWarnings)
+                if (detail::is_lost_detail_warning(r_w))
+                    out.mLost.push_back(r_w.substr(r_w.find("octree_mesh: ") + 13));
             const std::size_t base = points.size();
             const NDArray& r_op = om.mMesh.Points();
             for (std::size_t i = 0; i < om.mMesh.NumPoints(); ++i)
@@ -1046,6 +1051,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             nests[root].push_back(s);
         }
         std::size_t done = 0, apart = 0;
+        std::vector<std::string> lost;  // `octree_mesh` has logged these
         bool nested = false;
         for (const std::vector<std::size_t>& r_nest : nests) {
             if (r_nest.empty())
@@ -1071,6 +1077,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 const std::vector<std::int64_t> region =
                     tet_nest_regions(points, l.mTets, l.mMaterial, r_nest, depth, winding);
                 if (!region.empty()) {
+                    lost.insert(lost.end(), l.mLost.begin(), l.mLost.end());
                     tets.insert(tets.end(), l.mTets.begin(), l.mTets.end());
                     tet_region.insert(tet_region.end(), region.begin(), region.end());
                     done += r_nest.size();
@@ -1085,6 +1092,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 step();
                 Lattice l = lattice(region_faces(s), OctreeMeshConformity::Stuffing);
                 result.mHausdorffToSurface = std::max(result.mHausdorffToSurface, l.mHausdorff);
+                lost.insert(lost.end(), l.mLost.begin(), l.mLost.end());
                 tets.insert(tets.end(), l.mTets.begin(), l.mTets.end());
                 tet_region.insert(tet_region.end(), l.mTets.size(), static_cast<std::int64_t>(s));
                 ++done;
@@ -1127,6 +1135,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 "points across their interfaces");
         for (const std::string& r_w : result.mWarnings)
             log::warn("{}{}", kTetPrefix, r_w);
+        result.mWarnings.insert(result.mWarnings.end(), lost.begin(), lost.end());
     }
     result.mNumBoundaryTriangles = static_cast<std::int64_t>(bnd.size());
 
@@ -1158,11 +1167,16 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     if (flat > 0)
         result.mWarnings.push_back(std::to_string(flat) +
                                    " tetrahedra are so flat that their volume rounds to nothing");
-    if (!tets.empty() && lo < detail::kTetFlatDeg)
-        for (const std::uint8_t f : detail::tet_flat_cells(points, tets, tet_region, bnd)) {
+    if (!tets.empty() && lo < detail::kTetFlatDeg) {
+        std::vector<std::uint8_t> kinds = detail::tet_flat_cells(points, tets, tet_region, bnd);
+        // The native backend may have put points of its own on the surface.
+        detail::tet_flat_forced(points, tets, tet_region, bnd, use_native ? np : points.size(),
+                                kinds);
+        for (const std::uint8_t f : kinds) {
             result.mNumFlatTetrahedra += f != 0;
             result.mNumForcedFlatTetrahedra += f == 2;
         }
+    }
     result.mMinDihedralDeg = tets.empty() ? 0.0 : lo;
     result.mMaxDihedralDeg = tets.empty() ? 0.0 : hi;
 

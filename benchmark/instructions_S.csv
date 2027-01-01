@@ -41,7 +41,7 @@ read_ragged_tecplot,10368,92481378
 read_tecplot,10368,18338029
 read_ensight_ascii,10368,10360440
 read_stl,10368,14874322
-read_stl_binary,10368,2129598
+read_stl_binary,10368,2054911
 read_gltf_weld,10368,1816749
 read_wkt,10368,16536127
 read_obj,10368,6664478
@@ -112,8 +112,8 @@ uv_sphere,10368,3727872
 icosa_sphere,10368,38928734
 cylinder,10368,12419809
 remesh,10368,30190395
-remesh_volume,10368,90276134
-remesh_volume_stuffing,10368,140134832
+remesh_volume,10368,102730658
+remesh_volume_stuffing,10368,141735880
 adapt_surface,10368,555049410
 octree,10368,256301587
 octree_mesh_castellated,10368,698491975

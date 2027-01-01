@@ -57,6 +57,11 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    # The kahip wheels from 3.27 on mostly need AVX-512, so the extra's upper
+    # bound stays until roadmap 3.22.4 lifts it; drop this rule then.
+    ignore:
+      - dependency-name: "kahip"
+        versions: [">=3.27"]
 # requirements/*.txt are not here: Dependabot would rewrite the one resolution
 # they hold for every platform. `python tools/lock_requirements.py --upgrade`
 # moves them.

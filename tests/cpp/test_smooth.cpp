@@ -31,6 +31,7 @@
 // Project includes
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
+#include "meshioplusplus/operations/optimize_volume.hpp"
 #include "meshioplusplus/operations/quality.hpp"
 #include "meshioplusplus/operations/smooth.hpp"
 #include "meshioplusplus/operations/stats.hpp"
@@ -595,6 +596,24 @@ TEST(Smooth, OdtGuardPreventsNewInversions) {
     o.mGuardInversion = true;
     const SmoothResult r = smooth(mesh, o);
     EXPECT_EQ(compute_stats(r.mMesh).mNumInverted, 0);
+}
+
+// `smooth` says that nodes were held; what sweeps by it again and again does not.
+TEST(Smooth, OnlySmoothItselfWarnsOfNodesHeldStill) {
+    Mesh mesh = tet_block(4);
+    jitter(mesh, tet_block_interior(4), 0.75);
+    SmoothOptions o;
+    o.mMethod = SmoothMethod::Odt;
+    testing::internal::CaptureStderr();
+    const SmoothResult r = smooth(mesh, o);
+    const std::string warned = testing::internal::GetCapturedStderr();
+    ASSERT_GT(r.mNumSkippedInversion, 0);
+    EXPECT_NE(warned.find("inversion guard"), std::string::npos) << warned;
+
+    testing::internal::CaptureStderr();
+    (void)meshioplusplus::optimize_volume(mesh, {});
+    const std::string swept = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(swept.find("inversion guard"), std::string::npos) << swept;
 }
 
 TEST(Smooth, OdtIsDeterministicAcrossRepeatedRuns) {

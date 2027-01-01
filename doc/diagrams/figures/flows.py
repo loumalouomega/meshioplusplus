@@ -1098,13 +1098,6 @@ def roadmap_map():
             [(0, 1)],
         ),
         (
-            "§23 mesh generation",
-            [
-                ("23.15 native tetrahedra", "L"),
-            ],
-            [],
-        ),
-        (
             "§14 the paper",
             [
                 ("14.1 decisions", "S"),
@@ -1112,7 +1105,7 @@ def roadmap_map():
                 ("14.4 final runs", "S"),
                 ("14.7 review and submission", "S"),
             ],
-            [(0, 1), (3, 4)],
+            [(0, 1), (2, 3)],
         ),
     ]
     per_row = 4

@@ -177,3 +177,15 @@ def test_result_is_stable_across_repeated_runs():
     b = remesh_volume(mesh, cell_size=0.3, watertight_check="off")
     np.testing.assert_array_equal(a.points, b.points)
     np.testing.assert_array_equal(a.cells[0].data, b.cells[0].data)
+
+
+def test_lost_detail_is_reported():
+    # a sheet thinner than the cells: nothing is left, and the report says so
+    sheet = meshioplusplus.extract_surface(
+        meshioplusplus.box((4, 4, 1), (0.2, 0.2, 0.01), cell_type="tetra")
+    )
+    out, report = remesh_volume(sheet, cell_size=0.05, return_report=True)
+    assert sum(len(b.data) for b in out.cells) == 0
+    assert any("nothing is left of the skin" in w for w in report["warnings"])
+    _, report = remesh_volume(sheet, cell_size=0.005, return_report=True)
+    assert not any("of the skin" in w for w in report["warnings"])
