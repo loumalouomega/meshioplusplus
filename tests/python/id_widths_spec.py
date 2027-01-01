@@ -44,7 +44,7 @@ _TIMEOUT_S = 30
 
 # Formats whose writer needs an optional library (or build option): not pinned when
 # the library is present, because CI legs differ in what they have installed.
-LIBRARY_FORMATS = frozenset({"gid", "szplt", "step", "usd", "vtx", "zarr"})
+LIBRARY_FORMATS = frozenset({"gid", "szplt", "step", "usd", "vtx"})
 
 EXPECTED_IDS = {
     "abaqus": {"cell": "dropped", "point": "dropped"},
@@ -160,7 +160,7 @@ EXPECTED = {
     "xplt": {"cell": "rounded", "point": "rounded"},
     "xyz": {"cell": "dropped", "point": "double"},
     "z88": {"cell": "dropped", "point": "dropped"},
-    "zarr": {"error": "not observed"},
+    "zarr": {"cell": "exact int64", "point": "exact int64"},
 }
 
 

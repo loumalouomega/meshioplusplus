@@ -1727,6 +1727,8 @@ find_package(meshioplusplus 23.1.1 EXACT CONFIG REQUIRED COMPONENTS CXX)
 target_link_libraries(my_solver PRIVATE meshioplusplus::core)
 ```
 
+With `-DMESHIOPLUSPLUS_BUILD_MODULE=ON` the package also carries a C++20 module: [`import meshioplusplus;`](https://loumalouomega.github.io/meshioplusplus/cpp_api#import-meshioplusplus).
+
 `EXACT` is the conservative pin: the C++ API makes **no ABI promise** (`Mesh`,
 `ModelPart` and `GeometricalEntity` are header-defined types whose layout moves
 with the headers), so library and consumer must be built from compatible

@@ -28,7 +28,7 @@ import warnings
 import numpy as np
 
 from .._exceptions import ReadError, WriteError
-from .._helpers import register_format
+from .._physicsnemo_store import safe_names
 
 #: The root attribute upstream dispatches on.
 TYPE_ATTR = "physicsnemo_mesh_type"
@@ -130,7 +130,7 @@ def write(
 
     zarr = _require_zarr3("zarr")
     payload = _to_physicsnemo_payload(mesh, manifold_dim=manifold_dim, float32=float32)
-    _emit("zarr", payload["notes"])
+    _emit("zarr", payload["notes"] + safe_names(payload, ("zarr.json",)))
 
     root_path = str(filename)
     if os.path.exists(root_path):
@@ -245,6 +245,3 @@ def read(filename):
     }
     _emit("zarr", notes)
     return _from_physicsnemo_payload(payload)
-
-
-register_format("zarr", [".zarr"], read, {"zarr": write})

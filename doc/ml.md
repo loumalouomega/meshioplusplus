@@ -139,7 +139,7 @@ dataset.zarr/                        # or dataset.h5
 
 **Not the [`zarr` mesh format](./formats/zarr.md)**, which writes one *mesh* in PhysicsNeMo's own store layout: this is a training *table*, one subgroup per mesh, and the two are told apart by a root attribute so neither reader half-reads the other's output.
 
-Zarr needs the `[zarr]` extra (`pip install meshioplusplus[zarr]`; both zarr-python 2.x and 3.x work here, though the mesh format's writer needs 3.x); HDF5 rides h5py from the `[all]` extra. **Numeric columns only**: the object-dtype `cell_type` column of a cell table is dropped with a warning — its information is in each group's `cell_types` attr — which keeps the layout clear of variable-length-string dtype portability problems.
+Zarr needs the `[zarr]` extra (`pip install meshioplusplus[zarr]`; zarr-python 2.x works too, and 3.x writes a version 3 store compressed with Zstandard); HDF5 rides h5py from the `[all]` extra. **Numeric columns only**: the object-dtype `cell_type` column of a cell table is dropped with a warning — its information is in each group's `cell_types` attr — which keeps the layout clear of variable-length-string dtype portability problems.
 
 With `multiscale={"num_levels": 3}` (any options of [`multiscale_graph`](proximity_graphs.md#a-mesh-s-whole-hierarchy-multiscale-graph); `{}` for its defaults) each mesh's group also holds its graph hierarchy, so a data loader reads it rather than building it: `multiscale/level_<i>/` has `points`, `edge_index`, `edge_features`, `ids`, `indptr`, `indices` and `weights`, and the group's `schema` attribute says how it was made. Parquet has no place for it and refuses.
 

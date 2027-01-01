@@ -4,6 +4,8 @@
 # Directories, not files: the harness feeds one file.
 amrex
 elmer
+pmsh
+zarr
 # HDF5/netCDF readers below are covered in the separate instrumented-library
 # campaign (library_formats.txt), not against the system libraries here.
 cgns

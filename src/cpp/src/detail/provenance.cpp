@@ -32,6 +32,8 @@
 
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
+#include "json_value.hpp"
+#include "simplex_store.hpp"
 #include "text_utils.hpp"
 
 namespace meshioplusplus::detail {
@@ -441,6 +443,29 @@ ProvenanceReadResult scan_provenance_text(std::string_view text) {
     return out;
 }
 
+namespace {
+
+/// The block in the `meshioplusplus:provenance` attribute of a Zarr store's root.
+ProvenanceReadResult prov_scan_zarr(const std::filesystem::path& rMeta) {
+    std::string text;
+    try {
+        const JsonValue root = store_read_json(rMeta, "zarr");
+        const JsonValue* p_attributes = root.IsObject() ? root.Find("attributes") : nullptr;
+        const JsonValue* p_lines = p_attributes && p_attributes->IsObject()
+                                       ? p_attributes->Find("meshioplusplus:provenance")
+                                       : nullptr;
+        if (p_lines && p_lines->IsArray())
+            for (const JsonValue& r_line : p_lines->mItems)
+                text += r_line.mString + "\n";
+    } catch (const ReadError&) {
+        // Ignored: this enriches a summary, and must not be able to fail one.
+        return {};
+    }
+    return scan_provenance_text(text);
+}
+
+}  // namespace
+
 ProvenanceReadResult read_provenance_lines(const std::string& rPath, std::size_t max_bytes) {
     // An Elmer mesh directory keeps its block in `mesh.names` (a `mesh.header`
     // path stands for its directory); any other directory has no head bytes.
@@ -451,6 +476,9 @@ ProvenanceReadResult read_provenance_lines(const std::string& rPath, std::size_t
         if (dir.filename() == "mesh.header" && fs::is_regular_file(dir, ec))
             dir = dir.has_parent_path() ? dir.parent_path() : fs::path(".");
         if (fs::is_directory(dir, ec)) {
+            // A Zarr store keeps it in the attributes of its root, which are JSON.
+            if (fs::is_regular_file(dir / "zarr.json", ec))
+                return prov_scan_zarr(dir / "zarr.json");
             const fs::path names = dir / "mesh.names";
             return fs::is_regular_file(names, ec) ? read_provenance_lines(names.string(), max_bytes)
                                                   : ProvenanceReadResult{};

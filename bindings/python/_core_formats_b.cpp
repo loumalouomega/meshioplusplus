@@ -41,6 +41,7 @@
 #include "meshioplusplus/formats/elmer.hpp"
 #include "meshioplusplus/formats/febio.hpp"
 #include "meshioplusplus/formats/xplt.hpp"
+#include "meshioplusplus/formats/zarr.hpp"
 #include "meshioplusplus/formats/ansys.hpp"
 #include "meshioplusplus/formats/ansys_rst.hpp"
 #include "meshioplusplus/formats/ansysinp.hpp"
@@ -76,6 +77,7 @@
 #include "meshioplusplus/formats/nek5000.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
 #include "meshioplusplus/formats/permas.hpp"
+#include "meshioplusplus/formats/pmsh.hpp"
 #include "meshioplusplus/formats/su2.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/formats/svg.hpp"
@@ -144,6 +146,59 @@ void bind_core_formats_b(py::module_& m) {
                    }),
         py::arg("path"), py::arg("points_only") = false, py::arg("arrays") = py::none(),
         py::arg("time_step") = 0);
+
+    // PhysicsNeMo's `.pmsh` and `.zarr` stores (directories). A read also returns what it
+    // dropped and the arrays it holds as another type; a write returns what it dropped.
+    const auto store_report = [](py::object mesh, const meshioplusplus::StoreReport& rReport) {
+        py::list retyped;
+        for (const meshioplusplus::StoreRetyped& r_array : rReport.mRetyped)
+            retyped.append(py::make_tuple(r_array.mGroup, r_array.mName, r_array.mType));
+        return py::make_tuple(std::move(mesh), rReport.mNotes, std::move(retyped));
+    };
+    m.def("pmsh_read",
+          guard_read("pmsh",
+                     [store_report](const std::string& path) {
+                         meshioplusplus::StoreReport report;
+                         py::object mesh = meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_pmsh(path, &report); }));
+                         return store_report(std::move(mesh), report);
+                     }),
+          py::arg("path"));
+    m.def("zarr_read",
+          guard_read("zarr",
+                     [store_report](const std::string& path) {
+                         meshioplusplus::StoreReport report;
+                         py::object mesh = meshioplusplus_py::mesh_to_py(
+                             core_nogil([&] { return meshioplusplus::read_zarr(path, &report); }));
+                         return store_report(std::move(mesh), report);
+                     }),
+          py::arg("path"));
+    m.def(
+        "pmsh_write",
+        [](const std::string& path, py::object mesh, int manifold_dim, bool float32) {
+            meshioplusplus_py::PyMeshRefs refs;
+            const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(mesh, refs, false, true);
+            std::vector<std::string> notes;
+            core_nogil(
+                [&] { meshioplusplus::write_pmsh(path, cpp, {manifold_dim, float32}, &notes); });
+            return notes;
+        },
+        py::arg("path"), py::arg("mesh"), py::arg("manifold_dim") = -1, py::arg("float32") = true);
+    m.def(
+        "zarr_write",
+        [](const std::string& path, py::object mesh, int manifold_dim, bool float32,
+           std::int64_t chunk_rows, int zstd_level) {
+            meshioplusplus_py::PyMeshRefs refs;
+            const meshioplusplus::Mesh cpp = meshioplusplus_py::py_to_mesh(mesh, refs, false, true);
+            std::vector<std::string> notes;
+            core_nogil([&] {
+                meshioplusplus::write_zarr(path, cpp,
+                                           {manifold_dim, float32, chunk_rows, zstd_level}, &notes);
+            });
+            return notes;
+        },
+        py::arg("path"), py::arg("mesh"), py::arg("manifold_dim") = -1, py::arg("float32") = true,
+        py::arg("chunk_rows") = 200000, py::arg("zstd_level") = 3);
 
     // FEBio input (.feb) writer / reader: the mesh only.
     core_def_write(m, "febio_write", &meshioplusplus::write_febio);

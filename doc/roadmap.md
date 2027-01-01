@@ -298,18 +298,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.9.4 Tests and docs.** A parity guard beside `test_every_operation_has_a_tool`: every native tool is a Python tool of the same name and schema, every Python tool is native or a…
 - **Done when.** A scripted JSON-RPC session (`initialize`, `tools/list`, `tools/call` of `info` and one pipeline step) against `meshioplusplus mcp` passes in the `mcp` job without Python… ([Details →](./roadmap_details/04_ecosystem_reach.md#49-an-mcp-server-for-programs-that-embed-meshio))
 
-### 4.14 A C++20 named module **M, design pass first**
-
-- **State today.** 328 installed headers under `src/cpp/include/meshioplusplus/` with no umbrella header; the only single entry point is the amalgamation (`src/single_include/meshioplusplus/meshioplusplus.hpp`).
-- **Steps.** An umbrella header `meshioplusplus/meshioplusplus_all.hpp` (generated; useful on its own); `option(MESHIOPLUSPLUS_BUILD_MODULE)` guarded by `CMAKE_VERSION >= 3.28` and a scanning-capable…
-- **Done when.** A translation unit with `import meshioplusplus;` reads a `.vtu`, calls `clean`, writes a `.msh`, and builds on GCC 14, Clang 18 and MSVC 19.38 in a CI leg with… ([Details →](./roadmap_details/04_ecosystem_reach.md#414-a-c20-named-module))
-
-### 4.15 The training-set stores in the core **M, design pass first**
-
-- **State today.** `zarr/_zarr.py` writes the PhysicsNeMo layout with zarr-python 3 only (Zarr v3): root attributes (`physicsnemo_mesh_type`, `__tensordict__`, provenance), arrays `points` and `cells`, groups `point_data`, `cell_data`, `global_data`, chunks of at most 200,000 rows, Zstandard level 3 or none (lines 81–166).
-- **Steps.** By [checklist F](#landing-checklists): `formats/pmsh.{hpp,cpp}` and `formats/zarr.{hpp,cpp}` (directory formats: the registry's directory sniffing, as OpenFOAM and Elmer); the Python…
-- **Done when.** `meshioplusplus info store.zarr` and `meshioplusplus info store.pmsh` answer in the native CLI, the dataset manager opens a `.pmsh` entry, and a store `write_dataset` wrote reads… ([Details →](./roadmap_details/04_ecosystem_reach.md#415-the-training-set-stores-in-the-core))
-
 ### 4.18 Hosted MCP: registries, a container and a public endpoint **S** {#hosted-mcp}
 
 - **State today.** The server's container (`Dockerfile`, target `mcp`), the registry entry (`server.json`), the desktop extension (`packages/mcp/bundle/`), `glama.json` and the `uvx` command are in the tree; `ci.yml`'s `mcp` job probes the image and `uvx` over stdio (`tests/mcp_stdio_probe.py`), and `wheels.yml` publishes them on a release tag, which has not happened yet ([MCP](./mcp.md#in-a-container)).

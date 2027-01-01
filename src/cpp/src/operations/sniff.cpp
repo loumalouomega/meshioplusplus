@@ -343,6 +343,11 @@ std::string sniff_directory(const std::filesystem::path& rDir) {
         return "vtx";
     if (is_amrex_header(rDir / "Header"))
         return "amrex";
+    // A Zarr store, and PhysicsNeMo's memory map: the metadata of each says so.
+    if (is_file(rDir / "zarr.json") || is_file(rDir / ".zgroup"))
+        return "zarr";
+    if (is_file(rDir / "meta.json") && is_dir(rDir / "_tensordict"))
+        return "pmsh";
     bool elmer = is_file(rDir / "mesh.header") || is_partitioning(rDir);
     for (auto it = fs::directory_iterator(rDir, ec);
          !elmer && !ec && it != fs::directory_iterator(); it.increment(ec))

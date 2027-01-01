@@ -257,13 +257,17 @@ def _is_amrex_header(path: Path) -> bool:
 
 
 def _sniff_directory(path: Path) -> str:
-    """A DOLFINx VTX ``.bp`` (an ADIOS2 index and data file), an AMReX plotfile, an
-    Elmer mesh directory or an OpenFOAM case, by the files the readers look for; a
+    """A DOLFINx VTX ``.bp`` (an ADIOS2 index and data file), an AMReX plotfile, a Zarr
+    store, PhysicsNeMo's ``.pmsh``, an Elmer mesh directory or an OpenFOAM case, by the files the readers look for; a
     directory that looks like both of the last two, or like none, is ``""``."""
     if (path / "md.idx").is_file() and (path / "data.0").is_file():
         return "vtx"
     if _is_amrex_header(path / "Header"):
         return "amrex"
+    if (path / "zarr.json").is_file() or (path / ".zgroup").is_file():
+        return "zarr"
+    if (path / "meta.json").is_file() and (path / "_tensordict").is_dir():
+        return "pmsh"
 
     def is_partitioning(p):
         return p.name.startswith("partitioning.") and (p / "part.1.header").is_file()

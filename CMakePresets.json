@@ -172,6 +172,17 @@
       }
     },
     {
+      "name": "cpp-module",
+      "displayName": "Installable C++ library with the C++20 module",
+      "inherits": "install-cpp",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_MODULE": "ON",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF"
+      }
+    },
+    {
       "name": "provider-tests",
       "hidden": true,
       "inherits": "base",
@@ -354,6 +365,7 @@
     { "name": "cli", "configurePreset": "cli" },
     { "name": "c-api", "configurePreset": "c-api" },
     { "name": "install-cpp", "configurePreset": "install-cpp" },
+    { "name": "cpp-module", "configurePreset": "cpp-module" },
     { "name": "kahip", "configurePreset": "kahip" },
     { "name": "providers", "configurePreset": "providers" },
     { "name": "cutcells", "configurePreset": "cutcells" },

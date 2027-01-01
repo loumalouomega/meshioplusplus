@@ -68,6 +68,7 @@ import {
 import { notificationState } from './notify';
 import { RunsPanel } from './runs';
 import { clearHandle, getValue, loadHandle, putValue, saveHandle } from './persist';
+import { sampleFiles } from './stores';
 import { suggestSource } from './suggest';
 import { TrainPanel } from './train';
 import {
@@ -530,29 +531,30 @@ function updateHealth(): void {
 
 function entryFiles(source: SourceSpec): { relPath: string }[] {
     if (!workspace) throw new Error('no workspace');
-    const all = workspace.files.map((f) => f.relPath);
+    // A store is a directory: one sample, and all of its files to stage.
+    const samples = sampleFiles(workspace.files.map((f) => f.relPath));
     let wanted: string[];
     if (source.Pattern) {
-        wanted = all.filter((p) => globMatch(source.Pattern ?? '', p));
+        wanted = [...samples.keys()].filter((p) => globMatch(source.Pattern ?? '', p));
         if (!wanted.length) {
             throw new Error(
                 `meshio++: dataset: the pattern '${source.Pattern}' matches nothing in the workspace`,
             );
         }
     } else if (source.Path) {
-        if (!all.includes(source.Path)) {
+        if (!samples.has(source.Path)) {
             throw new Error(`meshio++: dataset: no workspace file '${source.Path}'`);
         }
         wanted = [source.Path];
     } else {
         wanted = source.Paths ?? [];
         for (const p of wanted) {
-            if (!all.includes(p)) {
+            if (!samples.has(p)) {
                 throw new Error(`meshio++: dataset: no workspace file '${p}'`);
             }
         }
     }
-    return wanted.map((relPath) => ({ relPath }));
+    return wanted.flatMap((p) => samples.get(p) ?? []).map((relPath) => ({ relPath }));
 }
 
 async function stageSelected(): Promise<PlanEntry[]> {
@@ -1018,12 +1020,10 @@ async function previewPrediction(name: string, bytes: ArrayBuffer): Promise<void
 
 function openAddFlow(): void {
     if (!workspace) return;
-    const candidates = workspace.files
-        .map((f) => f.relPath)
-        .filter((p) => {
-            const ext = p.slice(p.lastIndexOf('.') + 1).toLowerCase();
-            return readableExtensions.size === 0 || readableExtensions.has(ext);
-        });
+    const candidates = [...sampleFiles(workspace.files.map((f) => f.relPath)).keys()].filter((p) => {
+        const ext = p.slice(p.lastIndexOf('.') + 1).toLowerCase();
+        return readableExtensions.size === 0 || readableExtensions.has(ext);
+    });
     $('add-files').replaceChildren(
         ...candidates.map((relPath) => {
             const li = document.createElement('li');
@@ -1062,7 +1062,7 @@ function updateSuggestion(): void {
     }
     addSuggestion = suggestSource(
         picked,
-        workspace.files.map((f) => f.relPath),
+        [...sampleFiles(workspace.files.map((f) => f.relPath)).keys()],
     );
     $('add-suggest').textContent = `source: ${describeSource(addSuggestion)}`;
     try {

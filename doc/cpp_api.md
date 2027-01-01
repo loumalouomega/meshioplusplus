@@ -70,6 +70,37 @@ The two components are independent, and one `find_package` serves both:
 
 Asking for a component the install does not carry fails at `find_package` time rather than at the link, so a misconfigured prefix is caught immediately.
 
+`meshioplusplus/meshioplusplus_all.hpp` includes every public header at once, for a quick program.
+
+## `import meshioplusplus;`
+
+Since v24.0.0 the package can carry a C++20 named module beside the headers:
+
+```sh
+cmake -G Ninja -S . -B build -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+  -DMESHIOPLUSPLUS_INSTALL_CPP=ON -DMESHIOPLUSPLUS_BUILD_MODULE=ON
+cmake --build build && cmake --install build --prefix /opt/meshioplusplus
+```
+
+```cpp
+#include <string>   // the standard library's headers first
+import meshioplusplus;
+
+int main() {
+    namespace mio = meshioplusplus;
+    const mio::Mesh mesh = mio::registry_read("bracket.vtu", "", {});
+    mio::registry_write_ex("bracket.msh", mio::clean(mesh).mMesh, "gmsh", {});
+}
+```
+
+Nothing changes in the consumer's `CMakeLists.txt` but `cmake_minimum_required(VERSION 3.28)` and the dialect (below): linking `meshioplusplus::core` brings the module, and the package says `MESHIOPLUSPLUS_WITH_MODULE`. The preset `cpp-module` configures such a build.
+
+* **It needs** CMake 3.28, Ninja 1.11, and a compiler that scans for modules: GCC 14, Clang 16 (with `clang-scan-deps`, which Debian and Ubuntu put in `clang-tools-<N>`) or MSVC 19.34. Visual Studio's own generator cannot build the module of an installed package, so use Ninja there too.
+* **It is the same library.** The module wraps the headers: their declarations stay in the global module and are exported by name, so the symbols and the [ABI](/abi) are the headers', one translation unit can import what another includes, and the library needs no separate build. Your build compiles the interface, `include/meshioplusplus/modules/meshioplusplus.cppm`, with your compiler and flags; it need not be the compiler that built the library, as long as both use the same standard library.
+* **What it exports:** every public name outside `detail::`. Macros do not cross an import, so include `version.hpp` or `abi_version.hpp` for theirs, and a name of `detail::` needs its header. `tools/gen_cpp_module.py` writes the module and `meshioplusplus_all.hpp` from the headers, and CI fails when either is out of date.
+* **What it gains:** every public name for the price of a few headers. Compiling the [example consumer](https://github.com/loumalouomega/meshioplusplus/tree/master/tests/consumer_module) without optimization took 1.2 s with GCC 14 and 0.7 s with Clang 18 with the import, 2.5 s with either with `meshioplusplus_all.hpp`, and 1.0 to 1.1 s with only the five headers it needs; the interface itself is compiled once per build tree, in 4.7 s and 3.1 s. A unit that includes only what it uses gains little with GCC.
+* **The same dialect on both sides.** The interface is compiled as standard C++20, so set `CMAKE_CXX_EXTENSIONS OFF` (and `CMAKE_CXX_STANDARD 20`): CMake's default, `gnu++20`, cannot import it, and the compilers say so in terms of the standard library (`conflicting global module declaration`) or of a precompiled file.
+
 ## Errors as values
 
 `meshioplusplus/result.hpp` adds non-throwing twins of the registry's entry points, for a caller who branches on failure (above all on "this file is not this format") and would otherwise catch an exception per probe. The throwing functions are unchanged.

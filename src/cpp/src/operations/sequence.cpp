@@ -421,13 +421,13 @@ bool seq_is_d3plot_member(const std::filesystem::path& rPath) {
         rPath.parent_path() / rPath.filename().string().substr(0, 6), ec);
 }
 
-bool seq_is_bp_directory(const std::string& rName) {
-    if (rName.size() < 3)
-        return false;
-    std::string ext = rName.substr(rName.size() - 3);
+/// Whether a directory is one sample by its suffix: a DOLFINx VTX file, or one of
+/// PhysicsNeMo's stores (`DIRECTORY_FORMAT_SUFFIXES` of `_sequence.py`).
+bool seq_is_store_directory(const std::string& rName) {
+    std::string ext = std::filesystem::path(rName).extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext == ".bp";
+    return ext == ".bp" || ext == ".pmsh" || ext == ".zarr";
 }
 
 std::vector<std::string> seq_glob(const std::string& rPattern) {
@@ -453,7 +453,7 @@ std::vector<std::string> seq_glob(const std::string& rPattern) {
         // so are an Elmer mesh directory and an AMReX plotfile, which have no suffix
         // and are known by their files. Other directories, OpenFOAM cases included,
         // are not.
-        if (!is_file && !seq_is_bp_directory(name)) {
+        if (!is_file && !seq_is_store_directory(name)) {
             const std::string format = sniff_format(entry.path().string());
             if (format != "elmer" && format != "amrex")
                 continue;

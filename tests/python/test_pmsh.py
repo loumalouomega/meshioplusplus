@@ -170,7 +170,6 @@ def test_a_directory_store_is_a_sequence_sample(tmp_path):
 def test_a_zarr_store_under_a_pmsh_name_is_sniffed(tmp_path):
     # What MeshReader._load_sample does: the extension names the role, the
     # contents name the codec.
-    pytest.importorskip("zarr")
     from meshioplusplus import zarr as zarr_format
 
     path = tmp_path / "a.pmsh"

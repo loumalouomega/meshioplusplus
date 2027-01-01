@@ -81,6 +81,8 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/formats/femap.hpp"
 #include "meshioplusplus/formats/frd.hpp"
 #include "meshioplusplus/formats/pyfr.hpp"
+#include "meshioplusplus/formats/pmsh.hpp"
+#include "meshioplusplus/formats/zarr.hpp"
 #include "meshioplusplus/formats/xplt.hpp"
 #ifdef MESHIOPLUSPLUS_HAS_ADIOS2
 #include "meshioplusplus/formats/vtx.hpp"
@@ -942,6 +944,11 @@ MIO_ABI_LAYOUT(meshioplusplus::PolyToTetOptions, 1, 1);
 // the exported write_graph()/graph_summary(), and Adjacency holds two NDArrays.
 MIO_ABI_LAYOUT(meshioplusplus::GraphSummary, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::Adjacency, 144, 8);
+// ABI 52 (roadmap 4.15): PhysicsNeMo's stores, two new headers.
+MIO_ABI_LAYOUT(meshioplusplus::StoreRetyped, 96, 8);
+MIO_ABI_LAYOUT(meshioplusplus::StoreReport, 48, 8);
+MIO_ABI_LAYOUT(meshioplusplus::PmshWriteOptions, 8, 4);
+MIO_ABI_LAYOUT(meshioplusplus::ZarrWriteOptions, 24, 8);
 // ABI 52 (roadmap 4.21): multiscale_graph, a new header.
 MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraphOptions, 40, 8);
 MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraphLevel, 504, 8);

@@ -658,7 +658,11 @@ class _ZarrDatasetWriter(_GroupDatasetWriter):
     def __init__(self, path, location):
         super().__init__(path, location)
         zarr = _require("zarr", "zarr", "write_dataset")
-        self.root = zarr.open_group(str(path), mode="w")
+        self.zarr = zarr
+        # Zarr v3 with Zstandard whatever zarr-python is configured to default to: what
+        # the native reader of the `zarr` format, and any other v3 reader, can open.
+        v3 = {"zarr_format": 3} if hasattr(zarr.Group, "create_array") else {}
+        self.root = zarr.open_group(str(path), mode="w", **v3)
 
     def write_mesh(self, entry_id, mesh, time):
         payload, columns = self.numeric_columns(mesh)
@@ -675,11 +679,15 @@ class _ZarrDatasetWriter(_GroupDatasetWriter):
         self.root.attrs["meshioplusplus_dataset"] = json.dumps(manifest)
         return manifest
 
-    @staticmethod
-    def write_array(group, name, values):
+    def write_array(self, group, name, values):
         """One array into a zarr group, across the zarr 2.x / 3.x API split."""
         if hasattr(group, "create_array"):  # zarr-python >= 3
-            array = group.create_array(name, shape=values.shape, dtype=values.dtype)
+            array = group.create_array(
+                name,
+                shape=values.shape,
+                dtype=values.dtype,
+                compressors=[self.zarr.codecs.ZstdCodec(level=3)],
+            )
             array[...] = values
         else:  # zarr-python 2.x
             group.array(name, values)

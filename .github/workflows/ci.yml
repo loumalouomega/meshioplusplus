@@ -1209,6 +1209,61 @@ jobs:
           fi
           echo "COMPONENTS gating OK"
 
+  # `import meshioplusplus;` from an install, one leg per compiler family. The library is
+  # built without optimization: what is under test is the interface, the exported CMake
+  # package and the consumer's scan.
+  cpp-module:
+    name: C++20 module (${{ matrix.name }})
+    needs: [lint]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "GCC 14", os: ubuntu-24.04, cc: gcc-14, cxx: g++-14, packages: "g++-14", flags: "-O0" }
+          - { name: "Clang 18", os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, packages: "clang-18 clang-tools-18", flags: "-O0" }
+          - { name: "MSVC", os: windows-latest, cc: cl, cxx: cl, packages: "", flags: "/Od /EHsc" }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev ninja-build ${{ matrix.packages }}
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      # Ninja, not Visual Studio's generator, which cannot build the module of an
+      # imported target; so the compiler's environment is set by hand.
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          for %%v in (INCLUDE LIB LIBPATH PATH) do call echo %%v=%%%%v%%>>"%GITHUB_ENV%"
+      - name: Configure, build and install
+        run: |
+          cmake --preset cpp-module -B build -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_CXX_FLAGS_RELEASE=${{ matrix.flags }}"
+          cmake --build build --target meshioplusplus_core_meshio meshioplusplus_core_native
+          cmake --install build --prefix "$PWD/inst"
+          test -f inst/include/meshioplusplus/modules/meshioplusplus.cppm
+      - name: Import it from a separate project
+        run: |
+          for backend in meshio native ""; do
+            cmake -G Ninja -S tests/consumer_module -B "consumer-$backend" \
+              -DCMAKE_BUILD_TYPE=Release \
+              "-Dmeshioplusplus_DIR=$PWD/inst/lib/cmake/meshioplusplus" \
+              "-DMESHIOPLUSPLUS_CONSUMER_BACKEND=$backend"
+            cmake --build "consumer-$backend"
+            ctest --test-dir "consumer-$backend" --output-on-failure
+          done
+
   # The KaHIP partition backend. Its own dedicated job (not a matrix column)
   # so the provisioning stays out of the shared legs: no libkahip-dev package
   # exists in Ubuntu, so KaHIP v3.25 is source-built (pinned tag, PARHIP off --
@@ -2266,6 +2321,8 @@ jobs:
         run: |
           python tools/check_headers.py --cxx g++
           python tools/check_headers.py --cxx clang++
+      - name: Fail if the umbrella header or the C++20 module is stale
+        run: python tools/gen_cpp_module.py --check
       - name: Fail if the committed single header is stale
         run: |
           git diff --exit-code src/single_include/ \

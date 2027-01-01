@@ -40,7 +40,7 @@ import shutil
 import numpy as np
 
 from .._exceptions import ReadError, WriteError
-from .._helpers import register_format
+from .._physicsnemo_store import is_name, safe_names
 
 #: The tensorclass whose tree this is. Written into the root ``meta.json``
 #: verbatim: ``Mesh.load`` resolves this string to a class and fails by name
@@ -137,7 +137,12 @@ def write(filename, mesh, *, manifold_dim="auto", float32=True):
     from ..physicsnemo import _to_physicsnemo_payload
 
     payload = _to_physicsnemo_payload(mesh, manifold_dim=manifold_dim, float32=float32)
-    _emit("pmsh", payload["notes"])
+    payload["notes"] += safe_names(payload, ("shape", "device", "_type"))
+
+    # Before an earlier store goes: a dtype that no tensor has is an error.
+    for group in DATA_GROUPS:
+        for array in payload[group].values():
+            _torch_dtype_name(np.asarray(array))
 
     root = str(filename)
     if os.path.exists(root):
@@ -186,6 +191,7 @@ def write(filename, mesh, *, manifold_dim="auto", float32=True):
             {name: np.asarray(a) for name, a in payload[group].items()},
             batches[group],
         )
+    _emit("pmsh", payload["notes"])
 
 
 def _read_leaf(directory, name, entry):
@@ -195,6 +201,8 @@ def _read_leaf(directory, name, entry):
     standing contract) and lazily paged, which is the entire reason this
     format is faster to load than a VTU: nothing is read until it is touched.
     """
+    if not is_name(name):
+        raise ReadError(f"meshio++: pmsh: {name!r} cannot be the name of an array")
     shape = tuple(int(n) for n in entry["shape"])
     torch_name = entry.get("dtype")
     code = _TORCH_DTYPES.get(torch_name)
@@ -246,7 +254,7 @@ def read(filename):
     if os.path.isfile(os.path.join(root, "zarr.json")):
         # What MeshReader._load_sample does: the extension names the role, the
         # contents name the codec.
-        from ..zarr._zarr import read as read_zarr
+        from ..zarr import read as read_zarr
 
         return read_zarr(root)
 
@@ -288,6 +296,3 @@ def read(filename):
             "global_data": _read_group(os.path.join(inner, "global_data")),
         }
     )
-
-
-register_format("pmsh", [".pmsh"], read, {"pmsh": write})

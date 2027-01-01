@@ -246,9 +246,7 @@ _TIME_CAPABLE_READERS = (
 # `os.path.isfile` alone would drop -- and it is a suffix test rather than a
 # registry lookup because the plan is built before any format is resolved.
 # Deliberately narrower than "every directory": an ordinary subdirectory that
-# happens to match a pattern is still skipped. The C++ glob keeps `.bp` only:
-# `pmsh` and `zarr` are Python-only and unreadable from that surface anyway,
-# while a DOLFINx VTX `.bp` (v16.13.0) is read by the core too. An Elmer mesh
+# happens to match a pattern is still skipped. An Elmer mesh
 # directory and an AMReX plotfile have no suffix and are kept by their files, in both
 # engines; an OpenFOAM case is not, since it holds several steps itself.
 DIRECTORY_FORMAT_SUFFIXES = (".pmsh", ".zarr", ".bp")

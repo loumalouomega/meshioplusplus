@@ -48,6 +48,9 @@ set(MESHIOPLUSPLUS_MESH_BACKEND "@_meshioplusplus_mesh_backend@")
 set(MESHIOPLUSPLUS_PARALLEL_BACKEND "@_meshioplusplus_parallel@")
 set(MESHIOPLUSPLUS_MESH_BACKENDS "@MESHIOPLUSPLUS_INSTALL_CPP_BACKENDS@")
 set(MESHIOPLUSPLUS_NO_STD_SPAN @MESHIOPLUSPLUS_NO_STD_SPAN@)
+# Whether `import meshioplusplus;` is there. CMake before 3.28 reads the headers of
+# such an install as ever, and ignores the module.
+set(MESHIOPLUSPLUS_WITH_MODULE @_mio_build_module@)
 
 # The C++ binary-compatibility counter, distinct from the release version
 # (${meshioplusplus_VERSION}) and the thing a COMPONENTS CXX consumer actually
@@ -182,15 +185,42 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/meshioplusplusTargets.cmake")
 
-# meshioplusplus::core == the default backend's variant. An INTERFACE target
-# rather than an ALIAS because ALIAS to an IMPORTED target requires it to be
-# GLOBAL, which targets from an export file are not.
+# What the module interface is compiled with in the consumer's tree. Clang does not
+# import a module compiled under other options than the importing file, and CMake does
+# not give it those of the libraries the target links (`-fopenmp`). The include
+# directories it exports are the build tree's private ones; the interface needs those
+# of the target.
+if(MESHIOPLUSPLUS_WITH_MODULE)
+  foreach(_mio_backend IN ITEMS meshio native kratos)
+    if(TARGET meshioplusplus::core_${_mio_backend})
+      get_target_property(_mio_value meshioplusplus::core_${_mio_backend}
+                          INTERFACE_INCLUDE_DIRECTORIES)
+      set_property(TARGET meshioplusplus::core_${_mio_backend} PROPERTY
+                   IMPORTED_CXX_MODULES_INCLUDE_DIRECTORIES "${_mio_value}")
+      if(TARGET OpenMP::OpenMP_CXX)
+        set_property(TARGET meshioplusplus::core_${_mio_backend} APPEND PROPERTY
+                     IMPORTED_CXX_MODULES_COMPILE_OPTIONS
+                     "$<TARGET_PROPERTY:OpenMP::OpenMP_CXX,INTERFACE_COMPILE_OPTIONS>")
+      endif()
+    endif()
+  endforeach()
+  unset(_mio_backend)
+  unset(_mio_value)
+endif()
+
+# meshioplusplus::core == the default backend's variant: an ALIAS, through which
+# CMake also finds the variant's C++20 module. Before 3.18 an ALIAS needed a
+# GLOBAL target, which targets from an export file are not.
 if(@MESHIOPLUSPLUS_INSTALL_CPP@ AND NOT TARGET meshioplusplus::core)
   set(_mio_default_core "meshioplusplus::core_@_mio_default_backend_lc@")
   if(TARGET ${_mio_default_core})
-    add_library(meshioplusplus::core INTERFACE IMPORTED)
-    set_target_properties(meshioplusplus::core PROPERTIES
-                          INTERFACE_LINK_LIBRARIES ${_mio_default_core})
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.18)
+      add_library(meshioplusplus::core ALIAS ${_mio_default_core})
+    else()
+      add_library(meshioplusplus::core INTERFACE IMPORTED)
+      set_target_properties(meshioplusplus::core PROPERTIES
+                            INTERFACE_LINK_LIBRARIES ${_mio_default_core})
+    endif()
   endif()
   unset(_mio_default_core)
 endif()

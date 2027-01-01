@@ -24553,6 +24553,84 @@ MESHIOPLUSPLUS_API Mesh read_ply(const std::string& rPath);
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/ply.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/pmsh.hpp =====
+/**
+ * @file formats/pmsh.hpp
+ * @brief PhysicsNeMo `.pmsh`: the tensordict memory-mapped mesh directory.
+ *
+ * A store is a directory: two `meta.json` files with shapes and torch dtypes, one per
+ * data group, and one raw little-endian C-order blob per array. It holds one simplex
+ * kind (`vertex`, `line`, `triangle` or `tetra`), named by the width of its cells array.
+ *
+ *  - **Writing** keeps the cells of one topological dimension, tessellated when they are
+ *    not simplices (`convert_cells`: linearize, then simplexify), and says what it drops.
+ *    An empty array has no blob, as tensordict itself writes none.
+ *  - **Reading** a `.pmsh` directory with a `zarr.json` in it reads the Zarr store that it
+ *    is (`formats/zarr.hpp`), as PhysicsNeMo's own reader does.
+ *
+ * Python twin: `src/python/meshioplusplus/pmsh/_pmsh.py`. See doc/formats/pmsh.md.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// An array of a store whose type `NDArray` has not: it was read as the next wider one.
+struct StoreRetyped {
+    /// `"point_data"`, `"cell_data"` or `"global_data"`.
+    std::string mGroup;
+    /// The array's name.
+    std::string mName;
+    /// The type in the store: `"float16"`, which is read as Float32.
+    std::string mType;
+};
+
+/// What reading a PhysicsNeMo store (`.pmsh`, `.zarr`) left out or changed.
+struct StoreReport {
+    /// One sentence for each thing dropped.
+    std::vector<std::string> mNotes;
+    /// The arrays read as another type.
+    std::vector<StoreRetyped> mRetyped;
+};
+
+/// Options of `write_pmsh`.
+struct PmshWriteOptions {
+    /// The topological dimension to keep, 0 to 3; -1 is the highest one present.
+    std::int32_t mManifoldDim = -1;
+    /// Points as 32-bit reals, PhysicsNeMo's own convention.
+    bool mFloat32 = true;
+};
+
+/**
+ * @brief Read a `.pmsh` directory.
+ * @param rPath The directory.
+ * @param pReport Receives what was dropped or retyped; null logs the notes instead.
+ * @return The mesh: one block of simplices, or none for a point cloud. `global_data`
+ *         becomes field data.
+ * @throws ReadError if it is no `.pmsh` store, or a blob is missing or too short.
+ */
+MESHIOPLUSPLUS_API Mesh read_pmsh(const std::string& rPath, StoreReport* pReport = nullptr);
+
+/**
+ * @brief Write a mesh as a `.pmsh` directory.
+ * @param rPath The directory; an existing store there is replaced, anything else refused.
+ * @param rMesh The mesh.
+ * @param rOptions The dimension to keep and the points' precision.
+ * @param pNotes Receives one sentence for each thing dropped; null logs them instead.
+ * @throws WriteError for an array type without a torch counterpart (unsigned integers
+ *         wider than 8 bits), or when @p rPath is something else.
+ */
+MESHIOPLUSPLUS_API void write_pmsh(const std::string& rPath, const Mesh& rMesh,
+                                   const PmshWriteOptions& rOptions = {},
+                                   std::vector<std::string>* pNotes = nullptr);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/pmsh.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/formats/pvtu.hpp =====
 /**
  * @file formats/pvtu.hpp
@@ -28501,6 +28579,72 @@ MESHIOPLUSPLUS_API void write_z88(const std::string& rPath, const Mesh& rMesh, b
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/include/meshioplusplus/formats/z88.hpp =====
+// ===== begin src/cpp/include/meshioplusplus/formats/zarr.hpp =====
+/**
+ * @file formats/zarr.hpp
+ * @brief Zarr v3 stores in PhysicsNeMo's mesh layout (`physicsnemo.mesh.io.from_zarr`).
+ *
+ * A store is a directory: a root group with the attribute `physicsnemo_mesh_type`,
+ * arrays `points` and `cells`, and the groups `point_data`, `cell_data` and
+ * `global_data`. The mesh in it is a `.pmsh`'s (`formats/pmsh.hpp`).
+ *
+ *  - **Reads** Zarr v3 (the core specification) from a local directory: regular chunk
+ *    grids, both chunk key encodings, the codecs `bytes`, `zstd`, `gzip`, `crc32c` and
+ *    `sharding_indexed`. Another codec (`blosc`, `transpose`), a Zarr v2 store and a
+ *    `zstd` or `gzip` chunk in a build without that library are refused by name.
+ *  - **Writes** chunks of whole rows compressed with Zstandard, and uncompressed ones in
+ *    a build without it, with the metadata consolidated as zarr-python does.
+ *
+ * Python twin, over zarr-python: `src/python/meshioplusplus/zarr/_zarr.py`. See
+ * doc/formats/zarr.md.
+ */
+
+// System includes
+#include <cstdint>
+#include <string>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+/// Options of `write_zarr`.
+struct ZarrWriteOptions {
+    /// The topological dimension to keep, 0 to 3; -1 is the highest one present.
+    std::int32_t mManifoldDim = -1;
+    /// Points as 32-bit reals, PhysicsNeMo's own convention.
+    bool mFloat32 = true;
+    /// Rows per chunk.
+    std::int64_t mChunkRows = 200000;
+    /// Zstandard's level; 0 writes uncompressed chunks.
+    std::int32_t mZstdLevel = 3;
+};
+
+/**
+ * @brief Read a Zarr store in PhysicsNeMo's mesh layout.
+ * @param rPath The directory.
+ * @param pReport Receives what was dropped or retyped; null logs the notes instead.
+ * @return The mesh, as `read_pmsh` returns it.
+ * @throws ReadError if it is no such store or is damaged, or has a codec, a data type or a
+ *         Zarr version that only zarr-python reads.
+ */
+MESHIOPLUSPLUS_API Mesh read_zarr(const std::string& rPath, StoreReport* pReport = nullptr);
+
+/**
+ * @brief Write a mesh as a Zarr v3 store in PhysicsNeMo's mesh layout.
+ * @param rPath The directory; an existing store there is replaced, anything else refused.
+ * @param rMesh The mesh.
+ * @param rOptions The dimension to keep, the points' precision, the chunks and their
+ *        compression.
+ * @param pNotes Receives one sentence for each thing dropped; null logs them instead.
+ * @throws WriteError when @p rPath is something else or cannot be written.
+ */
+MESHIOPLUSPLUS_API void write_zarr(const std::string& rPath, const Mesh& rMesh,
+                                   const ZarrWriteOptions& rOptions = {},
+                                   std::vector<std::string>* pNotes = nullptr);
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/include/meshioplusplus/formats/zarr.hpp =====
 // ===== begin src/cpp/include/meshioplusplus/kratos_bridge.hpp =====
 /**
  * @file kratos_bridge.hpp
@@ -77221,6 +77365,98 @@ inline std::size_t attach_side_of(Mesh& rMesh, const std::set<std::size_t>& rFac
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/side_of_tagging.hpp =====
+// ===== begin src/cpp/src/detail/simplex_store.hpp =====
+/**
+ * @file detail/simplex_store.hpp
+ * @brief What PhysicsNeMo's `.pmsh` and `.zarr` mesh stores share: a mesh reduced to one
+ * simplex kind and named arrays, and the files of a store that is a directory.
+ *
+ * Core-private. The reduction is the Python bridge's `_to_physicsnemo_payload`.
+ */
+
+// System includes
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+/// The three data groups, in the order a store declares them.
+inline constexpr const char* kStoreGroups[] = {"point_data", "cell_data", "global_data"};
+
+/// A mesh of one simplex kind.
+struct SimplexPayload {
+    /// `(n, dim)`, Float32 or Float64.
+    NDArray mPoints;
+    /// `(m, k)` Int64, k nodes per cell; `(0, 1)` for a point cloud.
+    NDArray mCells;
+    /// The arrays of each of `kStoreGroups`, by name.
+    std::vector<std::pair<std::string, NDArray>> mGroups[3];
+    /// Those of them that are of truth values, held as UInt8.
+    std::set<std::string> mBools[3];
+    /// What was dropped.
+    std::vector<std::string> mNotes;
+};
+
+/**
+ * @brief Reduce a mesh to the simplices of one dimension.
+ * @param rMesh The mesh.
+ * @param ManifoldDim 0 to 3, or -1 for the highest dimension present.
+ * @param Float32 Points as Float32.
+ * @throws WriteError if the mesh has no cells of that dimension, or its points too few
+ *         coordinates.
+ */
+SimplexPayload simplex_payload(const Mesh& rMesh, std::int32_t ManifoldDim, bool Float32);
+
+/// The mesh of a payload that was read.
+Mesh simplex_payload_mesh(SimplexPayload& rPayload, const char* pFormat);
+
+/**
+ * @brief Names for arrays that become files or directories.
+ *
+ * A separator or a control character becomes `_` (and, on Windows, what its file names
+ * cannot hold), `.`, `..` and a name of @p rReserved get a `_` at the end, and so does
+ * one that is taken. Each change is a note.
+ */
+void store_safe_names(SimplexPayload& rPayload, const std::vector<std::string>& rReserved);
+
+/// Whether @p rName is one file or directory name and nothing else.
+bool store_is_name(std::string_view Name);
+
+/// Make @p rRoot an empty directory: an earlier store (with @p pMarker in it) is removed.
+void store_prepare(const std::filesystem::path& rRoot, const char* pMarker, const char* pFormat);
+
+/// The JSON document in a file.
+JsonValue store_read_json(const std::filesystem::path& rPath, const char* pFormat);
+
+/// Write the bytes of a file, creating its directory.
+void store_write_file(const std::filesystem::path& rPath, std::string_view Bytes,
+                      const char* pFormat);
+
+/// Hand the notes to the caller, or log them.
+void store_tell(std::vector<std::string>& rNotes, std::vector<std::string>* pNotes,
+                const char* pFormat);
+
+/// IEEE half precision, little-endian, as Float32.
+void store_half_to_float(const unsigned char* pSrc, std::size_t Count, float* pDst);
+
+/// The product of @p rShape and @p ItemSize, or ReadError when it overflows.
+std::size_t store_nbytes(const std::vector<std::size_t>& rShape, std::size_t ItemSize,
+                         const char* pFormat);
+
+/// An array's `shape` member.
+std::vector<std::size_t> store_shape(const JsonValue* pShape, const char* pFormat,
+                                     const std::string& rName);
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/simplex_store.hpp =====
 // ===== begin src/cpp/src/detail/simplexify.hpp =====
 /**
  * @file detail/simplexify.hpp
@@ -153519,6 +153755,29 @@ ProvenanceReadResult scan_provenance_text(std::string_view text) {
     return out;
 }
 
+namespace {
+
+/// The block in the `meshioplusplus:provenance` attribute of a Zarr store's root.
+ProvenanceReadResult prov_scan_zarr(const std::filesystem::path& rMeta) {
+    std::string text;
+    try {
+        const JsonValue root = store_read_json(rMeta, "zarr");
+        const JsonValue* p_attributes = root.IsObject() ? root.Find("attributes") : nullptr;
+        const JsonValue* p_lines = p_attributes && p_attributes->IsObject()
+                                       ? p_attributes->Find("meshioplusplus:provenance")
+                                       : nullptr;
+        if (p_lines && p_lines->IsArray())
+            for (const JsonValue& r_line : p_lines->mItems)
+                text += r_line.mString + "\n";
+    } catch (const ReadError&) {
+        // Ignored: this enriches a summary, and must not be able to fail one.
+        return {};
+    }
+    return scan_provenance_text(text);
+}
+
+}  // namespace
+
 ProvenanceReadResult read_provenance_lines(const std::string& rPath, std::size_t max_bytes) {
     // An Elmer mesh directory keeps its block in `mesh.names` (a `mesh.header`
     // path stands for its directory); any other directory has no head bytes.
@@ -153529,6 +153788,9 @@ ProvenanceReadResult read_provenance_lines(const std::string& rPath, std::size_t
         if (dir.filename() == "mesh.header" && fs::is_regular_file(dir, ec))
             dir = dir.has_parent_path() ? dir.parent_path() : fs::path(".");
         if (fs::is_directory(dir, ec)) {
+            // A Zarr store keeps it in the attributes of its root, which are JSON.
+            if (fs::is_regular_file(dir / "zarr.json", ec))
+                return prov_scan_zarr(dir / "zarr.json");
             const fs::path names = dir / "mesh.names";
             return fs::is_regular_file(names, ec) ? read_provenance_lines(names.string(), max_bytes)
                                                   : ProvenanceReadResult{};
@@ -158991,6 +159253,371 @@ ScreenedPoissonResult screened_poisson(const PointKnn& rCloud, const std::vector
 
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/detail/screened_poisson.cpp =====
+// ===== begin src/cpp/src/detail/simplex_store.cpp =====
+#include <algorithm>
+#include <bit>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <set>
+#include <system_error>
+
+// Project includes
+
+namespace meshioplusplus::detail {
+
+namespace {
+
+/// How the markers of arrays of truth values (`string_field.hpp`) call each group.
+constexpr const char* kStoreBoolPlaces[] = {"point", "cell", "field"};
+
+constexpr const char* kSimplexOfDim[] = {"vertex", "line", "triangle", "tetra"};
+
+int sstore_dim(const std::string& rType) {
+    const auto& r_dims = topological_dimension();
+    const auto it = r_dims.find(rType.starts_with("polygon") ? std::string("polygon") : rType);
+    if (it != r_dims.end())
+        return it->second;
+    return rType.starts_with("polyhedron") ? 3 : -1;
+}
+
+NDArray sstore_copy(const NDArray& rA) {
+    NDArray out = NDArray::Uninit(rA.Dtype(), rA.Shape());
+    if (rA.Nbytes() != 0)
+        std::memcpy(out.Data(), rA.Data(), rA.Nbytes());
+    return out;
+}
+
+/// The rows of several arrays one after another; they agree in type and row shape.
+NDArray sstore_concat(const std::vector<const NDArray*>& rParts, const std::string& rName) {
+    std::vector<std::size_t> shape = rParts.front()->Shape();
+    for (std::size_t i = 1; i < rParts.size(); ++i) {
+        const std::vector<std::size_t>& r_other = rParts[i]->Shape();
+        if (rParts[i]->Dtype() != rParts.front()->Dtype() || r_other.size() != shape.size() ||
+            !std::equal(r_other.begin() + 1, r_other.end(), shape.begin() + 1))
+            throw Unsupported("cell_data '" + rName + "' differs between blocks in type or width");
+        shape[0] += r_other[0];
+    }
+    NDArray out = NDArray::Uninit(rParts.front()->Dtype(), shape);
+    std::byte* p_to = out.Data();
+    for (const NDArray* p_part : rParts) {
+        if (p_part->Nbytes() != 0)
+            std::memcpy(p_to, p_part->Data(), p_part->Nbytes());
+        p_to += p_part->Nbytes();
+    }
+    return out;
+}
+
+/// Truth values as one byte each.
+NDArray sstore_bytes(const NDArray& rValues) {
+    NDArray out = NDArray::Uninit(DType::UInt8, rValues.Shape());
+    for (std::size_t i = 0; i < out.Size(); ++i)
+        out.As<std::uint8_t>()[i] = read_int(rValues, i) != 0 ? 1 : 0;
+    return out;
+}
+
+/// The point and cell blocks of @p rMesh with only simplices at @p Dim, when they are not.
+Mesh sstore_simplices(const Mesh& rMesh) {
+    ConvertCellsOptions options;
+    options.mMode = ConvertCellsMode::Linearize;
+    const ConvertCellsResult linear = convert_cells(rMesh, options);
+    options.mMode = ConvertCellsMode::Simplexify;
+    return convert_cells(linear.mMesh, options).mMesh;
+}
+
+void sstore_collect(const Mesh& rMesh, int Target, bool Float32, SimplexPayload& rOut) {
+    const std::string simplex = kSimplexOfDim[Target];
+    std::vector<std::size_t> kept;
+    std::string dropped;
+    std::size_t rows = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cells = rMesh.Cells(b);
+        if (cells.Type() == simplex) {
+            kept.push_back(b);
+            rows += cells.NumCells();
+            continue;
+        }
+        dropped += (dropped.empty() ? "" : ", ") + std::string(cells.Type()) + " x " +
+                   std::to_string(cells.NumCells());
+    }
+    if (!dropped.empty())
+        rOut.mNotes.emplace_back("physicsnemo.mesh.Mesh is single-manifold-dim; dropped " + dropped +
+                                 " -- export each dimension as its own Mesh");
+    if (kept.empty() && rMesh.NumCellBlocks() != 0)
+        rOut.mNotes.emplace_back("no cells at the selected dimension survive; points only");
+
+    const std::size_t width = kept.empty() ? 1 : static_cast<std::size_t>(Target) + 1;
+    rOut.mCells = NDArray::Uninit(DType::Int64, {rows, width});
+    std::int64_t* p_cell = rOut.mCells.As<std::int64_t>();
+    for (const std::size_t b : kept) {
+        const auto cells = rMesh.Cells(b);
+        const Int64View view(cells.Conn());
+        p_cell = std::copy_n(view.Data(), cells.Conn().Size(), p_cell);
+    }
+
+    const auto add = [&](std::size_t Group, const std::string& rName, NDArray Values) {
+        if (is_bool_array(rMesh, kStoreBoolPlaces[Group], rName)) {
+            rOut.mBools[Group].insert(rName);
+            if (Values.Dtype() != DType::UInt8)  // a backend that widens integers
+                Values = sstore_bytes(Values);
+        }
+        rOut.mGroups[Group].emplace_back(rName, std::move(Values));
+    };
+    for (const std::string& r_name : rMesh.PointDataNames())
+        add(0, r_name, sstore_copy(rMesh.PointData(r_name)));
+    if (!kept.empty())
+        for (const std::string& r_name : rMesh.CellDataNames()) {
+            std::vector<const NDArray*> parts;
+            parts.reserve(kept.size());
+            for (const std::size_t b : kept)
+                parts.push_back(&rMesh.CellData(r_name, b));
+            add(1, r_name, sstore_concat(parts, r_name));
+        }
+    for (const std::string& r_name : rMesh.FieldDataNames()) {
+        if (is_string_or_bool_meta_key(rMesh, r_name))
+            continue;
+        if (rMesh.HasFieldData(string_offsets_key(r_name)))
+            rOut.mNotes.push_back("field_data '" + r_name + "' is non-numeric and was dropped");
+        else
+            add(2, r_name, sstore_copy(rMesh.FieldData(r_name)));
+    }
+
+    std::set<std::string> regions;
+    for (std::size_t r = 0; r < rMesh.NumRegions(); ++r)
+        regions.insert(rMesh.Region(r).mName);
+    if (!regions.empty()) {
+        std::string names;
+        for (const std::string& r_name : regions)
+            names += (names.empty() ? "'" : ", '") + r_name + "'";
+        rOut.mNotes.push_back("regions [" + names +
+                              "] have no physicsnemo.mesh slot and were dropped -- encode "
+                              "membership as features via graph_sample's one-hots");
+    }
+
+    const NDArray& r_points = rMesh.Points();
+    const DoubleView points(r_points);
+    rOut.mPoints = NDArray::Uninit(Float32 ? DType::Float32 : DType::Float64, r_points.Shape());
+    if (Float32)
+        std::transform(points.Data(), points.Data() + r_points.Size(), rOut.mPoints.As<float>(),
+                       [](double v) { return static_cast<float>(v); });
+    else
+        std::copy_n(points.Data(), r_points.Size(), rOut.mPoints.As<double>());
+}
+
+}  // namespace
+
+SimplexPayload simplex_payload(const Mesh& rMesh, std::int32_t ManifoldDim, bool Float32) {
+    std::set<int> dims;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const std::string type(rMesh.Cells(b).Type());
+        const int dim = sstore_dim(type);
+        if (dim < 0)
+            throw Unsupported("the dimension of cell type '" + type + "' is unknown");
+        dims.insert(dim);
+    }
+    int target = dims.empty() ? 0 : *dims.rbegin();
+    if (ManifoldDim != -1) {
+        if (ManifoldDim < 0 || ManifoldDim > 3)
+            throw WriteError("meshio++: to_physicsnemo: manifold_dim must be 'auto' or 0..3, not " +
+                             std::to_string(ManifoldDim));
+        target = ManifoldDim;
+        if (!dims.empty() && !dims.contains(target))
+            throw WriteError("meshio++: to_physicsnemo: the mesh has no dimension-" +
+                             std::to_string(target) + " cells");
+    }
+    if (target > static_cast<int>(rMesh.PointDim()))
+        throw WriteError("meshio++: to_physicsnemo: manifold dimension " + std::to_string(target) +
+                         " exceeds the spatial dimension " + std::to_string(rMesh.PointDim()) +
+                         " -- a tetra Mesh needs 3-D points (physicsnemo.mesh.Mesh's own "
+                         "constraint)");
+
+    SimplexPayload out;
+    const std::string simplex = kSimplexOfDim[target];
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const std::string type(rMesh.Cells(b).Type());
+        if (sstore_dim(type) != target || type == simplex)
+            continue;
+        out.mNotes.push_back("non-" + simplex + " dimension-" + std::to_string(target) +
+                             " cells were tessellated (linearize + simplexify); cell_data rows "
+                             "replicated to children");
+        sstore_collect(sstore_simplices(rMesh), target, Float32, out);
+        return out;
+    }
+    sstore_collect(rMesh, target, Float32, out);
+    return out;
+}
+
+Mesh simplex_payload_mesh(SimplexPayload& rPayload, const char* pFormat) {
+    const std::string format = std::string("meshio++: ") + pFormat + ": ";
+    if (rPayload.mPoints.Ndim() != 2)
+        throw ReadError(format + "points is not a table of coordinates");
+    Mesh mesh;
+    const std::size_t num_points = rPayload.mPoints.Shape()[0];
+    mesh.AssignPoints(std::move(rPayload.mPoints));
+    std::size_t num_cells = 0;
+    if (rPayload.mCells.Size() != 0) {
+        const std::vector<std::size_t>& r_shape = rPayload.mCells.Shape();
+        const std::size_t width = r_shape.size() == 2 ? r_shape[1] : 0;
+        if (width < 1 || width > 4)
+            throw ReadError(format + "cells with " + std::to_string(width) +
+                            " nodes per row map to no simplex (vertex/line/triangle/tetra)");
+        num_cells = r_shape[0];
+        const std::int64_t* p_node = rPayload.mCells.As<std::int64_t>();
+        if (!std::all_of(p_node, p_node + rPayload.mCells.Size(), [&](std::int64_t n) {
+                return n >= 0 && static_cast<std::uint64_t>(n) < num_points;
+            }))
+            throw ReadError(format + "a cell names a point that is not there");
+        mesh.AddCellBlock(kSimplexOfDim[width - 1], std::move(rPayload.mCells));
+    }
+    const std::size_t rows[] = {num_points, num_cells};
+    for (std::size_t g = 0; g < 2; ++g)
+        for (const auto& [name, values] : rPayload.mGroups[g])
+            if (values.Ndim() == 0 || values.Shape()[0] != rows[g])
+                throw ReadError(format + kStoreGroups[g] + " '" + name + "' has not " +
+                                std::to_string(rows[g]) + " rows");
+    for (auto& [name, values] : rPayload.mGroups[0])
+        mesh.AddPointData(name, std::move(values));
+    if (num_cells != 0)
+        for (auto& [name, values] : rPayload.mGroups[1]) {
+            std::vector<NDArray> blocks;
+            blocks.push_back(std::move(values));
+            mesh.AddCellData(name, std::move(blocks));
+        }
+    for (auto& [name, values] : rPayload.mGroups[2])
+        mesh.AddFieldData(name, std::move(values));
+    for (std::size_t g = 0; g < 3; ++g)
+        if (g != 1 || num_cells != 0)
+            for (const std::string& r_name : rPayload.mBools[g])
+                set_bool_marker(mesh, kStoreBoolPlaces[g], r_name);
+    return mesh;
+}
+
+bool store_is_name(std::string_view Name) {
+    return !Name.empty() && Name != "." && Name != ".." &&
+           Name.find_first_of(std::string_view("/\\\0", 3)) == std::string_view::npos;
+}
+
+void store_safe_names(SimplexPayload& rPayload, const std::vector<std::string>& rReserved) {
+#ifdef _WIN32
+    constexpr std::string_view kForbidden = "/\\<>:\"|?*";
+#else
+    constexpr std::string_view kForbidden = "/\\";
+#endif
+    for (std::size_t g = 0; g < 3; ++g) {
+        std::set<std::string> taken(rReserved.begin(), rReserved.end());
+        std::set<std::string> bools;
+        for (auto& [name, values] : rPayload.mGroups[g]) {
+            std::string safe = name;
+            for (char& r_c : safe)
+                if (static_cast<unsigned char>(r_c) < 0x20 ||
+                    kForbidden.find(r_c) != std::string_view::npos)
+                    r_c = '_';
+            while (safe.empty() || safe == "." || safe == ".." || taken.contains(safe))
+                safe += '_';
+            taken.insert(safe);
+            if (rPayload.mBools[g].contains(name))
+                bools.insert(safe);
+            if (safe == name)
+                continue;
+            rPayload.mNotes.push_back(std::string(kStoreGroups[g]) + " '" + name +
+                                      "' is stored as '" + safe +
+                                      "': the names of a store are file names");
+            name = safe;
+        }
+        rPayload.mBools[g] = std::move(bools);
+    }
+}
+
+void store_prepare(const std::filesystem::path& rRoot, const char* pMarker, const char* pFormat) {
+    std::error_code error;
+    if (std::filesystem::exists(rRoot, error)) {
+        if (!std::filesystem::is_directory(rRoot, error) ||
+            !std::filesystem::is_regular_file(rRoot / pMarker, error))
+            throw WriteError(std::string("meshio++: ") + pFormat + ": '" + rRoot.string() +
+                             "' exists and is not a " + pFormat + " store (no " + pMarker +
+                             "); refusing to remove it");
+        std::filesystem::remove_all(rRoot, error);
+    }
+    if (!error)
+        std::filesystem::create_directories(rRoot, error);
+    if (error)
+        throw WriteError(std::string("meshio++: ") + pFormat + ": cannot create '" +
+                         rRoot.string() + "': " + error.message());
+}
+
+JsonValue store_read_json(const std::filesystem::path& rPath, const char* pFormat) {
+    const FileSource source =
+        open_source(rPath.string(),
+                    std::string("meshio++: ") + pFormat + ": cannot open '" + rPath.string() + "'");
+    return parse_json(source.View(), pFormat);
+}
+
+void store_write_file(const std::filesystem::path& rPath, std::string_view Bytes,
+                      const char* pFormat) {
+    std::error_code error;
+    std::filesystem::create_directories(rPath.parent_path(), error);
+    auto out = make_classic_ofstream(rPath, std::ios::binary);
+    out.write(Bytes.data(), static_cast<std::streamsize>(Bytes.size()));
+    out.close();
+    if (!out)
+        throw WriteError(std::string("meshio++: ") + pFormat + ": cannot write '" + rPath.string() +
+                         "'");
+}
+
+void store_tell(std::vector<std::string>& rNotes, std::vector<std::string>* pNotes,
+                const char* pFormat) {
+    if (pNotes) {
+        pNotes->insert(pNotes->end(), rNotes.begin(), rNotes.end());
+        return;
+    }
+    for (const std::string& r_note : rNotes)
+        log::warn("{}: {}", pFormat, r_note);
+}
+
+void store_half_to_float(const unsigned char* pSrc, std::size_t Count, float* pDst) {
+    for (std::size_t i = 0; i < Count; ++i) {
+        const auto half = static_cast<std::uint32_t>(pSrc[2 * i] | (pSrc[2 * i + 1] << 8));
+        const std::uint32_t sign = (half & 0x8000U) << 16;
+        const std::uint32_t exponent = (half >> 10) & 0x1FU;
+        const std::uint32_t mantissa = half & 0x3FFU;
+        if (exponent == 0) {
+            // Zero and the subnormals: mantissa * 2^-24, exact in a float.
+            const float value = static_cast<float>(mantissa) / 16777216.0F;
+            pDst[i] = sign ? -value : value;
+            continue;
+        }
+        const std::uint32_t wide = exponent == 31 ? 255U : exponent + 112U;
+        pDst[i] = std::bit_cast<float>(sign | (wide << 23) | (mantissa << 13));
+    }
+}
+
+std::size_t store_nbytes(const std::vector<std::size_t>& rShape, std::size_t ItemSize,
+                         const char* pFormat) {
+    std::size_t out = ItemSize;
+    for (const std::size_t n : rShape) {
+        if (n != 0 && out > std::numeric_limits<std::ptrdiff_t>::max() / n)
+            throw ReadError(std::string("meshio++: ") + pFormat + ": an array is too large");
+        out *= n;
+    }
+    return out;
+}
+
+std::vector<std::size_t> store_shape(const JsonValue* pShape, const char* pFormat,
+                                     const std::string& rName) {
+    std::vector<std::size_t> out;
+    bool ok = pShape && pShape->IsArray() && pShape->mItems.size() <= 32;
+    if (ok)
+        for (const JsonValue& r_extent : pShape->mItems) {
+            ok = ok && r_extent.IsNumber() && r_extent.mIsInteger && r_extent.mInteger >= 0;
+            out.push_back(ok ? static_cast<std::size_t>(r_extent.mInteger) : 0);
+        }
+    if (!ok)
+        throw ReadError(std::string("meshio++: ") + pFormat + ": '" + rName + "' has no shape");
+    return out;
+}
+
+}  // namespace meshioplusplus::detail
+// ===== end src/cpp/src/detail/simplex_store.cpp =====
 // ===== begin src/cpp/src/detail/size_field_utils.cpp =====
 #include <cmath>
 #include <cstddef>
@@ -277672,6 +278299,266 @@ void write_ply(const std::string& rPath, const Mesh& rMesh, bool binary, bool sk
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/ply.cpp =====
+// ===== begin src/cpp/src/formats/pmsh.cpp =====
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <set>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+namespace fs = std::filesystem;
+using detail::JsonValue;
+
+constexpr const char* kPmshMeshType = "<class 'physicsnemo.mesh.mesh.Mesh'>";
+constexpr const char* kPmshDictType = "<class 'tensordict._td.TensorDict'>";
+
+/// A dtype's `str(torch.dtype)`.
+struct PmshDtype {
+    DType mDtype;
+    const char* mName;
+};
+constexpr std::array<PmshDtype, 7> kPmshDtypes = {{{DType::Float32, "torch.float32"},
+                                                   {DType::Float64, "torch.float64"},
+                                                   {DType::Int8, "torch.int8"},
+                                                   {DType::Int16, "torch.int16"},
+                                                   {DType::Int32, "torch.int32"},
+                                                   {DType::Int64, "torch.int64"},
+                                                   {DType::UInt8, "torch.uint8"}}};
+
+[[noreturn]] void pmsh_fail(const std::string& rWhat) {
+    throw ReadError("meshio++: pmsh: " + rWhat);
+}
+
+/// Bytes between the blob's little-endian order and this machine's.
+void pmsh_order(std::byte* pData, std::size_t Count, std::size_t ItemSize) {
+    if constexpr (std::endian::native == std::endian::big)
+        for (std::size_t i = 0; i < Count; ++i)
+            detail::bswap_inplace(reinterpret_cast<char*>(pData) + i * ItemSize,
+                                  static_cast<int>(ItemSize));
+}
+
+/// One array of a store, from its entry in the `meta.json` of @p rDir.
+NDArray pmsh_read_leaf(const fs::path& rDir, const std::string& rName, const JsonValue& rEntry,
+                       std::set<std::string>& rBools, std::set<std::string>& rHalves) {
+    if (!detail::store_is_name(rName))
+        pmsh_fail("'" + rName + "' cannot be the name of an array");
+    const std::vector<std::size_t> shape = detail::store_shape(rEntry.Find("shape"), "pmsh", rName);
+    const JsonValue* p_type = rEntry.Find("dtype");
+    const std::string torch = p_type && p_type->IsString() ? p_type->mString : "";
+    const bool half = torch == "torch.float16";
+    DType dtype = half ? DType::Float32 : DType::UInt8;
+    if (half) {
+        rHalves.insert(rName);
+    } else if (torch == "torch.bool") {
+        rBools.insert(rName);
+    } else {
+        const PmshDtype* p_found = nullptr;
+        for (const PmshDtype& r_known : kPmshDtypes)
+            if (torch == r_known.mName)
+                p_found = &r_known;
+        if (!p_found)
+            pmsh_fail("unknown dtype '" + torch + "' for '" + rName + "'");
+        dtype = p_found->mDtype;
+    }
+    const std::size_t stored = half ? 2 : dtype_size(dtype);
+    const std::size_t nbytes = detail::store_nbytes(shape, stored, "pmsh");
+
+    const fs::path path = rDir / (rName + ".memmap");
+    std::error_code error;
+    if (!fs::is_regular_file(path, error)) {
+        // tensordict stores no blob for an empty tensor; any other absence is a loss.
+        if (nbytes != 0)
+            pmsh_fail("'" + path.string() + "' is missing but its meta declares a non-empty shape");
+        return NDArray::Uninit(dtype, shape);
+    }
+    const detail::FileSource source =
+        detail::open_source(path.string(), "meshio++: pmsh: cannot open '" + path.string() + "'");
+    if (source.View().size() < nbytes)
+        pmsh_fail("'" + path.string() + "' has " + std::to_string(source.View().size()) +
+                  " bytes where its meta declares " + std::to_string(nbytes));
+    NDArray out = NDArray::Uninit(dtype, shape);
+    if (half) {
+        detail::store_half_to_float(reinterpret_cast<const unsigned char*>(source.View().data()),
+                                    out.Size(), out.As<float>());
+    } else if (nbytes != 0) {
+        std::memcpy(out.Data(), source.View().data(), nbytes);
+        pmsh_order(out.Data(), out.Size(), stored);
+    }
+    return out;
+}
+
+JsonValue pmsh_meta(const fs::path& rDir) {
+    std::error_code error;
+    if (!fs::is_regular_file(rDir / "meta.json", error))
+        pmsh_fail("'" + rDir.string() + "' has no meta.json");
+    JsonValue meta = detail::store_read_json(rDir / "meta.json", "pmsh");
+    if (!meta.IsObject())
+        pmsh_fail("'" + rDir.string() + "' has a meta.json that is no object");
+    return meta;
+}
+
+/// An array's entry in a `meta.json`, as tensordict writes it.
+JsonValue pmsh_leaf_entry(const NDArray& rValues, const std::string& rName, bool IsBool = false) {
+    const char* p_torch = nullptr;
+    for (const PmshDtype& r_known : kPmshDtypes)
+        if (rValues.Dtype() == r_known.mDtype)
+            p_torch = r_known.mName;
+    if (!p_torch)
+        throw WriteError("meshio++: pmsh: the dtype of '" + rName +
+                         "' has no torch counterpart (an unsigned integer wider than 8 bits)");
+    if (IsBool)
+        p_torch = "torch.bool";
+    JsonValue shape = JsonValue::Array();
+    for (const std::size_t n : rValues.Shape())
+        shape.Push(JsonValue::Integer(static_cast<std::int64_t>(n)));
+    JsonValue entry = JsonValue::Object();
+    entry.Add("device", JsonValue::String("cpu"));
+    entry.Add("shape", std::move(shape));
+    entry.Add("dtype", JsonValue::String(p_torch));
+    entry.Add("is_nested", JsonValue::Boolean(false));
+    return entry;
+}
+
+void pmsh_write_blob(const fs::path& rDir, const std::string& rName, NDArray& rValues) {
+    if (rValues.Size() == 0)
+        return;
+    pmsh_order(rValues.Data(), rValues.Size(), dtype_size(rValues.Dtype()));
+    detail::store_write_file(
+        rDir / (rName + ".memmap"),
+        std::string_view(reinterpret_cast<const char*>(rValues.Data()), rValues.Nbytes()), "pmsh");
+}
+
+void pmsh_write_meta(const fs::path& rDir, const JsonValue& rMeta) {
+    detail::store_write_file(rDir / "meta.json", detail::write_json(rMeta, 0), "pmsh");
+}
+
+}  // namespace
+
+Mesh read_pmsh(const std::string& rPath, StoreReport* pReport) {
+    const fs::path root(rPath);
+    std::error_code error;
+    if (!fs::is_directory(root, error))
+        pmsh_fail("'" + rPath +
+                  "' is not a directory; a .pmsh store is a directory of memory-mapped arrays, "
+                  "not a single file");
+    // The name says what the directory is for, its contents which codec it uses.
+    if (fs::is_regular_file(root / "zarr.json", error))
+        return read_zarr(rPath, pReport);
+
+    const JsonValue declared = pmsh_meta(root);
+    const JsonValue* p_type = declared.Find("_type");
+    if (!p_type || p_type->mString != kPmshMeshType)
+        pmsh_fail("'" + rPath + "' declares _type '" + (p_type ? p_type->mString : "") +
+                  "'; only \"" + kPmshMeshType + "\" is supported (a .pdmsh DomainMesh is not)");
+
+    const fs::path inner = root / "_tensordict";
+    const JsonValue meta = pmsh_meta(inner);
+    const JsonValue* p_points = meta.Find("points");
+    if (!p_points)
+        pmsh_fail("'" + rPath + "' declares no points array");
+
+    StoreReport report;
+    detail::SimplexPayload payload;
+    std::set<std::string> halves;
+    std::set<std::string> bools;
+    payload.mPoints = pmsh_read_leaf(inner, "points", *p_points, bools, halves);
+    if (const JsonValue* p_cells = meta.Find("cells")) {
+        payload.mCells = pmsh_read_leaf(inner, "cells", *p_cells, bools, halves);
+        if (payload.mCells.Dtype() != DType::Int64)
+            pmsh_fail("cells is not an int64 array");
+    }
+    for (std::size_t g = 0; g < 3; ++g) {
+        const fs::path dir = inner / detail::kStoreGroups[g];
+        if (!fs::is_regular_file(dir / "meta.json", error))
+            continue;
+        const JsonValue group = pmsh_meta(dir);
+        halves.clear();
+        for (const auto& [name, entry] : group.mMembers) {
+            if (!entry.IsObject())
+                continue;  // the group's own shape, device and type
+            if (!entry.Find("shape") || !entry.Find("dtype")) {
+                report.mNotes.push_back(std::string("'") + detail::kStoreGroups[g] + "/" + name +
+                                        "' is a nested group; meshio++ data dictionaries are "
+                                        "flat, so it was dropped");
+                continue;
+            }
+            payload.mGroups[g].emplace_back(
+                name, pmsh_read_leaf(dir, name, entry, payload.mBools[g], halves));
+        }
+        for (const std::string& r_name : halves)
+            report.mRetyped.push_back({detail::kStoreGroups[g], r_name, "float16"});
+    }
+    Mesh mesh = detail::simplex_payload_mesh(payload, "pmsh");
+    detail::store_tell(report.mNotes, pReport ? &pReport->mNotes : nullptr, "pmsh");
+    if (pReport)
+        pReport->mRetyped = std::move(report.mRetyped);
+    return mesh;
+}
+
+void write_pmsh(const std::string& rPath, const Mesh& rMesh, const PmshWriteOptions& rOptions,
+                std::vector<std::string>* pNotes) {
+    detail::SimplexPayload payload =
+        detail::simplex_payload(rMesh, rOptions.mManifoldDim, rOptions.mFloat32);
+    detail::store_safe_names(payload, {"shape", "device", "_type"});
+
+    // Every entry first: an array that cannot be written must not cost an earlier store.
+    JsonValue meta = JsonValue::Object();
+    meta.Add("points", pmsh_leaf_entry(payload.mPoints, "points"));
+    meta.Add("cells", pmsh_leaf_entry(payload.mCells, "cells"));
+    const std::size_t rows[] = {payload.mPoints.Shape()[0], payload.mCells.Shape()[0]};
+    std::vector<JsonValue> groups;
+    for (std::size_t g = 0; g < 3; ++g) {
+        JsonValue group_entry = JsonValue::Object();
+        group_entry.Add("type", JsonValue::String("TensorDict"));
+        meta.Add(detail::kStoreGroups[g], std::move(group_entry));
+        JsonValue group = JsonValue::Object();
+        for (const auto& [name, values] : payload.mGroups[g])
+            group.Add(name, pmsh_leaf_entry(values, name, payload.mBools[g].contains(name)));
+        JsonValue batch = JsonValue::Array();
+        if (g < 2)
+            batch.Push(JsonValue::Integer(static_cast<std::int64_t>(rows[g])));
+        group.Add("shape", std::move(batch));
+        group.Add("device", JsonValue::String("cpu"));
+        group.Add("_type", JsonValue::String(kPmshDictType));
+        groups.push_back(std::move(group));
+    }
+    meta.Add("shape", JsonValue::Array());
+    meta.Add("device", JsonValue::String("cpu"));
+    meta.Add("_type", JsonValue::String(kPmshDictType));
+
+    const fs::path root(rPath);
+    detail::store_prepare(root, "meta.json", "pmsh");
+    JsonValue type = JsonValue::Object();
+    type.Add("_type", JsonValue::String(kPmshMeshType));
+    pmsh_write_meta(root, type);
+    const fs::path inner = root / "_tensordict";
+    pmsh_write_meta(inner, meta);
+    pmsh_write_blob(inner, "points", payload.mPoints);
+    pmsh_write_blob(inner, "cells", payload.mCells);
+    for (std::size_t g = 0; g < 3; ++g) {
+        const fs::path dir = inner / detail::kStoreGroups[g];
+        pmsh_write_meta(dir, groups[g]);
+        for (auto& [name, values] : payload.mGroups[g])
+            pmsh_write_blob(dir, name, values);
+    }
+    detail::store_tell(payload.mNotes, pNotes, "pmsh");
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/pmsh.cpp =====
 // ===== begin src/cpp/src/formats/pvd.cpp =====
 #include <algorithm>
 #include <cmath>
@@ -313035,6 +313922,779 @@ void write_z88(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
 
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/z88.cpp =====
+// ===== begin src/cpp/src/formats/zarr.cpp =====
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <limits>
+#include <map>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#ifdef MESHIOPLUSPLUS_HAS_ZSTD
+#include <zstd.h>
+#endif
+
+// Project includes
+
+namespace meshioplusplus {
+
+namespace {
+
+namespace fs = std::filesystem;
+using detail::JsonValue;
+
+constexpr const char* kZarrType = "physicsnemo_mesh_type";
+constexpr const char* kZarrDataset = "meshioplusplus_dataset";
+constexpr const char* kZarrProvenance = "meshioplusplus:provenance";
+
+[[noreturn]] void zarr_fail(const std::string& rWhat) {
+    throw ReadError("meshio++: zarr: " + rWhat);
+}
+[[noreturn]] void zarr_unsupported(const std::string& rWhat) {
+    throw ReadError("meshio++: zarr: " + rWhat);
+}
+
+/// Data types by their Zarr names; `bool` and `float16` are read as another.
+struct ZarrType {
+    const char* mName;
+    DType mDtype;
+    std::size_t mStored;  ///< Bytes of one value in the store.
+};
+constexpr std::array<ZarrType, 12> kZarrTypes = {{{"float32", DType::Float32, 4},
+                                                  {"float64", DType::Float64, 8},
+                                                  {"int8", DType::Int8, 1},
+                                                  {"int16", DType::Int16, 2},
+                                                  {"int32", DType::Int32, 4},
+                                                  {"int64", DType::Int64, 8},
+                                                  {"uint8", DType::UInt8, 1},
+                                                  {"uint16", DType::UInt16, 2},
+                                                  {"uint32", DType::UInt32, 4},
+                                                  {"uint64", DType::UInt64, 8},
+                                                  {"bool", DType::UInt8, 1},
+                                                  {"float16", DType::Float32, 2}}};
+
+/// CRC-32C (Castagnoli) of some bytes.
+std::uint32_t zarr_crc32c(std::string_view Bytes) {
+    static const std::array<std::uint32_t, 256> table = [] {
+        std::array<std::uint32_t, 256> out{};
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            std::uint32_t crc = i;
+            for (int bit = 0; bit < 8; ++bit)
+                crc = (crc >> 1) ^ ((crc & 1U) ? 0x82F63B78U : 0U);
+            out[i] = crc;
+        }
+        return out;
+    }();
+    std::uint32_t crc = 0xFFFFFFFFU;
+    for (const char c : Bytes)
+        crc = table[(crc ^ static_cast<unsigned char>(c)) & 0xFFU] ^ (crc >> 8);
+    return ~crc;
+}
+
+/// How a chunk becomes bytes: the array-to-bytes codec, then the bytes-to-bytes ones.
+struct ZarrCodecs {
+    bool mSwap = false;
+    /// Sharding: the chunk is a file of inner chunks with an index of where each is.
+    bool mSharded = false;
+    std::vector<std::size_t> mInnerShape;
+    /// The inner chunks' codecs, and the index's (at most one of each: a tree by vector).
+    std::vector<ZarrCodecs> mInner;
+    std::vector<ZarrCodecs> mIndex;
+    bool mIndexAtEnd = true;
+    /// `zstd`, `gzip` or `crc32c`, in encoding order.
+    std::vector<std::string> mBytes;
+};
+
+const JsonValue& zarr_member(const JsonValue& rObject, const char* pKey,
+                             const std::string& rWhere) {
+    const JsonValue* p_found = rObject.IsObject() ? rObject.Find(pKey) : nullptr;
+    if (!p_found)
+        zarr_fail("'" + rWhere + "' has no " + pKey);
+    return *p_found;
+}
+
+std::string zarr_text(const JsonValue* pValue) {
+    return pValue && pValue->IsString() ? pValue->mString : std::string();
+}
+
+ZarrCodecs zarr_codecs(const JsonValue& rList, const std::string& rWhere, int Depth = 0) {
+    ZarrCodecs out;
+    bool serialized = false;
+    if (!rList.IsArray() || Depth > 4)
+        zarr_fail("'" + rWhere + "' has no list of codecs");
+    for (const JsonValue& r_codec : rList.mItems) {
+        const std::string name =
+            r_codec.IsString() ? r_codec.mString
+                               : zarr_text(r_codec.IsObject() ? r_codec.Find("name") : nullptr);
+        const JsonValue* p_config = r_codec.IsObject() ? r_codec.Find("configuration") : nullptr;
+        const JsonValue none = JsonValue::Object();
+        const JsonValue& r_config = p_config && p_config->IsObject() ? *p_config : none;
+        if (!serialized && (name == "bytes" || name == "sharding_indexed")) {
+            serialized = true;
+            if (name == "bytes") {
+                const bool big = zarr_text(r_config.Find("endian")) == "big";
+                out.mSwap = big != (std::endian::native == std::endian::big);
+                continue;
+            }
+            out.mSharded = true;
+            out.mInnerShape = detail::store_shape(r_config.Find("chunk_shape"), "zarr", rWhere);
+            out.mInner.push_back(
+                zarr_codecs(zarr_member(r_config, "codecs", rWhere), rWhere, Depth + 1));
+            out.mIndex.push_back(
+                zarr_codecs(zarr_member(r_config, "index_codecs", rWhere), rWhere, Depth + 1));
+            out.mIndexAtEnd = zarr_text(r_config.Find("index_location")) != "start";
+        } else if (serialized && (name == "zstd" || name == "gzip" || name == "crc32c")) {
+            out.mBytes.push_back(name);
+        } else {
+            zarr_unsupported("'" + rWhere + "' uses the codec '" + name +
+                             "', which the native reader has not (bytes, sharding_indexed, zstd, "
+                             "gzip and crc32c); zarr-python reads it");
+        }
+    }
+    if (!serialized)
+        zarr_fail("'" + rWhere + "' has no codec that makes bytes of an array");
+    if (std::count_if(out.mBytes.begin(), out.mBytes.end(),
+                      [](const std::string& r_name) { return r_name != "crc32c"; }) > 1)
+        zarr_unsupported("'" + rWhere + "' compresses its chunks twice");
+    return out;
+}
+
+/// The bytes before the bytes-to-bytes codecs; @p Expected is their number.
+std::string zarr_decompress(const ZarrCodecs& rCodecs, std::string_view Bytes, std::size_t Expected,
+                            const std::string& rWhere) {
+    std::string held;
+    for (std::size_t i = rCodecs.mBytes.size(); i-- > 0;) {
+        const std::string& r_name = rCodecs.mBytes[i];
+        if (r_name == "crc32c") {
+            if (Bytes.size() < 4)
+                zarr_fail("a chunk of '" + rWhere + "' ends before its checksum");
+            const auto stored = static_cast<std::uint32_t>(detail::read_uint_le(
+                reinterpret_cast<const unsigned char*>(Bytes.data()) + Bytes.size() - 4, 4));
+            Bytes.remove_suffix(4);
+            if (zarr_crc32c(Bytes) != stored)
+                zarr_fail("a chunk of '" + rWhere + "' does not match its checksum");
+            continue;
+        }
+        // A checksum written before the compression is inside it.
+        const std::size_t inside =
+            Expected + 4 * static_cast<std::size_t>(std::count(
+                               rCodecs.mBytes.begin(),
+                               rCodecs.mBytes.begin() + static_cast<std::ptrdiff_t>(i), "crc32c"));
+        if (r_name == "zstd") {
+            if (!detail::vtk_codec_available(detail::VtkCodec::ZSTD))
+                zarr_unsupported("'" + rWhere +
+                                 "' is compressed with zstd, and this build has no Zstandard "
+                                 "(MESHIOPLUSPLUS_WITH_ZSTD)");
+            const std::vector<unsigned char> raw = detail::vtk_codec_decompress_block(
+                detail::VtkCodec::ZSTD, reinterpret_cast<const unsigned char*>(Bytes.data()),
+                Bytes.size(), inside);
+            held.assign(raw.begin(), raw.end());
+        } else {
+            if (!detail::zlib_available())
+                zarr_unsupported("'" + rWhere +
+                                 "' is compressed with gzip, and this build has no zlib "
+                                 "(MESHIOPLUSPLUS_WITH_ZLIB)");
+            held = detail::zlib_inflate(Bytes, 31, nullptr, "zarr");
+        }
+        Bytes = held;
+    }
+    if (Bytes.size() != Expected)
+        zarr_fail("a chunk of '" + rWhere + "' has " + std::to_string(Bytes.size()) +
+                  " bytes, not " + std::to_string(Expected));
+    return std::string(Bytes);
+}
+
+/// An array being read: its values as the store holds them, in this machine's order.
+struct ZarrArray {
+    std::string mWhere;
+    std::vector<std::size_t> mShape;
+    std::size_t mItem = 1;
+    std::byte* mpOut = nullptr;
+    /// One value, which a chunk that is not there is made of.
+    std::array<std::byte, 8> mFill{};
+};
+
+/// Calls `f(index)` for every index of a grid of @p rCounts, the last dimension fastest.
+template <class F>
+void zarr_each(const std::vector<std::size_t>& rCounts, const F& rF) {
+    std::size_t total = 1;
+    for (const std::size_t n : rCounts)
+        total *= n;
+    std::vector<std::size_t> index(rCounts.size(), 0);
+    for (std::size_t i = 0; i < total; ++i) {
+        rF(index);
+        for (std::size_t d = index.size(); d-- > 0;) {
+            if (++index[d] < rCounts[d])
+                break;
+            index[d] = 0;
+        }
+    }
+}
+
+/// Copies the values of a chunk (null: the fill value) at @p rOrigin into the array,
+/// without what is past its end.
+void zarr_place(const ZarrArray& rArray, const std::vector<std::size_t>& rOrigin,
+                const std::vector<std::size_t>& rChunk, const std::byte* pValues, bool Swap) {
+    const std::size_t rank = rArray.mShape.size();
+    std::vector<std::size_t> rows;  // what of the chunk is inside, but for the last dimension
+    for (std::size_t d = 0; d < rank; ++d) {
+        if (rOrigin[d] >= rArray.mShape[d])
+            return;
+        rows.push_back(std::min(rChunk[d], rArray.mShape[d] - rOrigin[d]));
+    }
+    std::size_t run = 1;
+    if (rank != 0) {
+        run = rows.back();
+        rows.pop_back();
+    }
+    zarr_each(rows, [&](const std::vector<std::size_t>& rIndex) {
+        std::size_t to = 0;
+        std::size_t from = 0;
+        for (std::size_t d = 0; d < rank; ++d) {
+            const std::size_t i = d + 1 < rank ? rIndex[d] : 0;
+            to = to * rArray.mShape[d] + rOrigin[d] + i;
+            from = from * rChunk[d] + i;
+        }
+        std::byte* p_to = rArray.mpOut + to * rArray.mItem;
+        if (pValues)
+            std::memcpy(p_to, pValues + from * rArray.mItem, run * rArray.mItem);
+        for (std::size_t i = 0; i < run; ++i, p_to += rArray.mItem) {
+            if (!pValues)
+                std::memcpy(p_to, rArray.mFill.data(), rArray.mItem);
+            else if (Swap)
+                detail::bswap_inplace(reinterpret_cast<char*>(p_to),
+                                      static_cast<int>(rArray.mItem));
+        }
+    });
+}
+
+std::vector<std::size_t> zarr_grid(const std::vector<std::size_t>& rShape,
+                                   const std::vector<std::size_t>& rChunk,
+                                   const std::string& rWhere) {
+    if (rShape.size() != rChunk.size())
+        zarr_fail("the chunks of '" + rWhere + "' have another rank than the array");
+    std::vector<std::size_t> out;
+    for (std::size_t d = 0; d < rShape.size(); ++d) {
+        if (rChunk[d] == 0)
+            zarr_fail("'" + rWhere + "' has chunks of no size");
+        out.push_back(rShape[d] / rChunk[d] + (rShape[d] % rChunk[d] != 0 ? 1 : 0));
+    }
+    return out;
+}
+
+void zarr_decode(const ZarrArray& rArray, const ZarrCodecs& rCodecs,
+                 const std::vector<std::size_t>& rOrigin, const std::vector<std::size_t>& rChunk,
+                 std::string_view Bytes) {
+    if (!rCodecs.mSharded) {
+        const std::string raw = zarr_decompress(
+            rCodecs, Bytes, detail::store_nbytes(rChunk, rArray.mItem, "zarr"), rArray.mWhere);
+        zarr_place(rArray, rOrigin, rChunk, reinterpret_cast<const std::byte*>(raw.data()),
+                   rCodecs.mSwap);
+        return;
+    }
+    // Sharding. `mBytes` would apply to the whole shard; zarr-python writes none there.
+    if (!rCodecs.mBytes.empty())
+        zarr_unsupported("'" + rArray.mWhere + "' compresses whole shards");
+    const std::vector<std::size_t> grid = zarr_grid(rChunk, rCodecs.mInnerShape, rArray.mWhere);
+    const ZarrCodecs& r_index = rCodecs.mIndex.front();
+    std::size_t index_size = detail::store_nbytes(grid, 16, "zarr");
+    const std::size_t raw_size = index_size;
+    for (const std::string& r_name : r_index.mBytes) {
+        if (r_name != "crc32c")
+            zarr_unsupported("the shard index of '" + rArray.mWhere + "' is compressed");
+        index_size += 4;
+    }
+    if (r_index.mSharded || index_size > Bytes.size())
+        zarr_fail("a shard of '" + rArray.mWhere + "' is shorter than its index");
+    std::string index = zarr_decompress(
+        r_index, Bytes.substr(rCodecs.mIndexAtEnd ? Bytes.size() - index_size : 0, index_size),
+        raw_size, rArray.mWhere);
+    std::size_t at = 0;
+    zarr_each(grid, [&](const std::vector<std::size_t>& rIndex) {
+        std::array<std::uint64_t, 2> place{};
+        std::memcpy(place.data(), index.data() + at, 16);
+        at += 16;
+        if (r_index.mSwap)
+            for (std::uint64_t& r_value : place)
+                r_value = detail::bswap64(r_value);
+        std::vector<std::size_t> origin(rOrigin);
+        for (std::size_t d = 0; d < origin.size(); ++d)
+            origin[d] += rIndex[d] * rCodecs.mInnerShape[d];
+        constexpr std::uint64_t kMissing = std::numeric_limits<std::uint64_t>::max();
+        if (place[0] == kMissing && place[1] == kMissing) {
+            zarr_place(rArray, origin, rCodecs.mInnerShape, nullptr, false);
+            return;
+        }
+        if (place[0] > Bytes.size() || place[1] > Bytes.size() - place[0])
+            zarr_fail("a shard of '" + rArray.mWhere + "' ends before one of its chunks");
+        zarr_decode(
+            rArray, rCodecs.mInner.front(), origin, rCodecs.mInnerShape,
+            Bytes.substr(static_cast<std::size_t>(place[0]), static_cast<std::size_t>(place[1])));
+    });
+}
+
+/// The fill value's bytes as the store would hold them, in this machine's order.
+std::array<std::byte, 8> zarr_fill(const JsonValue* pValue, const ZarrType& rType,
+                                   const std::string& rWhere) {
+    std::array<std::byte, 8> out{};
+    if (!pValue || pValue->IsNull())
+        return out;
+    const auto store = [&]<class T>(T Value) { std::memcpy(out.data(), &Value, sizeof(T)); };
+    const std::string_view type(rType.mName);
+    if (pValue->IsBool()) {
+        store(static_cast<std::uint8_t>(pValue->mBool ? 1 : 0));
+        return out;
+    }
+    double value = pValue->mNumber;
+    if (pValue->IsString()) {
+        const std::string& r_text = pValue->mString;
+        if (r_text == "NaN")
+            value = std::numeric_limits<double>::quiet_NaN();
+        else if (r_text == "Infinity" || r_text == "-Infinity")
+            value = (r_text[0] == '-' ? -1.0 : 1.0) * std::numeric_limits<double>::infinity();
+        else
+            zarr_unsupported("'" + rWhere + "' has the fill value '" + r_text + "'");
+    } else if (!pValue->IsNumber()) {
+        zarr_fail("'" + rWhere + "' has no usable fill value");
+    }
+    if (type == "float64") {
+        store(value);
+    } else if (type == "float32") {
+        store(static_cast<float>(value));
+    } else if (type == "float16") {
+        if (value != 0.0)
+            zarr_unsupported("'" + rWhere + "' is float16 with a fill value");
+    } else if (!pValue->IsNumber() || !pValue->mIsInteger) {
+        zarr_fail("'" + rWhere + "' has a fill value that is no integer");
+    } else {
+        // Two's complement: the low bytes are the value of any narrower type.
+        const auto bits = static_cast<std::uint64_t>(pValue->mInteger);
+        for (std::size_t i = 0; i < rType.mStored; ++i) {
+            const std::size_t at =
+                std::endian::native == std::endian::little ? i : rType.mStored - 1 - i;
+            out[at] = static_cast<std::byte>((bits >> (8 * i)) & 0xFFU);
+        }
+    }
+    return out;
+}
+
+/// The bytes of every file under a directory.
+std::uint64_t zarr_size_on_disk(const fs::path& rDir) {
+    std::uint64_t total = 0;
+    std::error_code error;
+    for (fs::recursive_directory_iterator it(rDir, error), end; !error && it != end;
+         it.increment(error))
+        if (it->is_regular_file(error))
+            total += it->file_size(error);
+    return total;
+}
+
+JsonValue zarr_node(const fs::path& rDir, const std::string& rWhere) {
+    JsonValue node = detail::store_read_json(rDir / "zarr.json", "zarr");
+    const JsonValue& r_format = zarr_member(node, "zarr_format", rWhere);
+    if (!r_format.mIsInteger || r_format.mInteger != 3)
+        zarr_unsupported("'" + rWhere + "' is not of Zarr version 3");
+    return node;
+}
+
+NDArray zarr_read_array(const fs::path& rDir, const JsonValue& rNode, const std::string& rWhere,
+                        bool& rIsBool, bool& rIsHalf) {
+    const JsonValue& r_type = zarr_member(rNode, "data_type", rWhere);
+    const ZarrType* p_type = nullptr;
+    for (const ZarrType& r_known : kZarrTypes)
+        if (r_type.IsString() && r_type.mString == r_known.mName)
+            p_type = &r_known;
+    if (!p_type)
+        zarr_unsupported("'" + rWhere + "' has the data type " + detail::write_json(r_type, 0) +
+                         ", which a mesh cannot hold");
+    const std::string_view type(p_type->mName);
+    rIsBool = type == "bool";
+    rIsHalf = type == "float16";
+
+    ZarrArray array;
+    array.mWhere = rWhere;
+    array.mShape = detail::store_shape(rNode.Find("shape"), "zarr", rWhere);
+    array.mItem = p_type->mStored;
+    array.mFill = zarr_fill(rNode.Find("fill_value"), *p_type, rWhere);
+
+    const JsonValue& r_grid = zarr_member(rNode, "chunk_grid", rWhere);
+    if (zarr_text(r_grid.Find("name")) != "regular")
+        zarr_unsupported("'" + rWhere + "' has no regular chunk grid");
+    const std::vector<std::size_t> chunk = detail::store_shape(
+        zarr_member(r_grid, "configuration", rWhere).Find("chunk_shape"), "zarr", rWhere);
+    const ZarrCodecs codecs = zarr_codecs(zarr_member(rNode, "codecs", rWhere), rWhere);
+
+    const JsonValue& r_keys = zarr_member(rNode, "chunk_key_encoding", rWhere);
+    const std::string encoding = zarr_text(r_keys.Find("name"));
+    if (encoding != "default" && encoding != "v2")
+        zarr_unsupported("'" + rWhere + "' has the chunk key encoding '" + encoding + "'");
+    const JsonValue* p_keys = r_keys.Find("configuration");
+    std::string separator =
+        zarr_text(p_keys && p_keys->IsObject() ? p_keys->Find("separator") : nullptr);
+    if (separator.empty())
+        separator = encoding == "v2" ? "." : "/";
+    if (separator != "." && separator != "/")
+        zarr_fail("'" + rWhere + "' has the chunk key separator '" + separator + "'");
+
+    // Chunks may be missing (they are the fill value), so the files do not bound the array.
+    // What compression can reach does.
+    const std::size_t nbytes = detail::store_nbytes(array.mShape, array.mItem, "zarr");
+    if (nbytes > (std::size_t{1} << 28) && nbytes / 65536 > zarr_size_on_disk(rDir))
+        zarr_fail("'" + rWhere + "' declares far more than its chunks can hold");
+    const bool half = type == "float16";
+    std::vector<std::byte> halves(half ? nbytes : 0);
+    NDArray out = NDArray::Uninit(p_type->mDtype, array.mShape);
+    array.mpOut = half ? halves.data() : out.Data();
+    if (nbytes == 0)
+        return out;
+
+    const std::vector<std::size_t> grid = zarr_grid(array.mShape, chunk, rWhere);
+    std::vector<std::vector<std::size_t>> chunks;
+    zarr_each(grid, [&](const std::vector<std::size_t>& rIndex) { chunks.push_back(rIndex); });
+    parallel_for(
+        chunks.size(),
+        [&](std::size_t c) {
+            std::string key = encoding == "v2" ? "" : "c";
+            std::vector<std::size_t> origin(chunks[c]);
+            for (std::size_t d = 0; d < origin.size(); ++d) {
+                key += (key.empty() ? "" : separator) + std::to_string(origin[d]);
+                origin[d] *= chunk[d];
+            }
+            const fs::path path = rDir / (key.empty() ? "0" : key);
+            std::error_code error;
+            if (!fs::is_regular_file(path, error)) {
+                zarr_place(array, origin, chunk, nullptr, false);
+                return;
+            }
+            const detail::FileSource source = detail::open_source(
+                path.string(), "meshio++: zarr: cannot open '" + path.string() + "'");
+            zarr_decode(array, codecs, origin, chunk, source.View());
+        },
+        1);
+    if (half)
+        detail::store_half_to_float(reinterpret_cast<const unsigned char*>(halves.data()),
+                                    out.Size(), out.As<float>());
+    return out;
+}
+
+/// The names of a group's members, sorted.
+std::vector<std::string> zarr_members(const fs::path& rDir) {
+    std::vector<std::string> out;
+    std::error_code error;
+    for (fs::directory_iterator it(rDir, error), end; !error && it != end; it.increment(error))
+        if (fs::is_regular_file(it->path() / "zarr.json", error))
+            out.push_back(it->path().filename().string());
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+bool zarr_is_array(const JsonValue& rNode) {
+    return zarr_text(rNode.Find("node_type")) == "array";
+}
+
+void zarr_check_root(const JsonValue& rRoot, const std::string& rPath) {
+    const JsonValue* p_attributes = rRoot.Find("attributes");
+    if (!p_attributes || !p_attributes->IsObject())
+        return;
+    if (p_attributes->Find(kZarrDataset))
+        zarr_fail("'" + rPath +
+                  "' is a write_dataset() training dataset (one subgroup per mesh, tabular "
+                  "columns), not a single mesh; read it with the tooling in doc/ml.md instead");
+    const JsonValue* p_type = p_attributes->Find(kZarrType);
+    const std::string type = zarr_text(p_type);
+    if (type == "DomainMesh")
+        zarr_fail("'" + rPath +
+                  "' holds a physicsnemo DomainMesh (an interior mesh plus named boundaries); "
+                  "meshio++ reads a single Mesh store");
+    if (p_type && type != "Mesh")
+        zarr_fail("'" + rPath + "' declares " + kZarrType + "='" + type +
+                  "'; only 'Mesh' is supported");
+}
+
+// --- writing -----------------------------------------------------------------------------
+
+JsonValue zarr_named(const char* pName, JsonValue Configuration) {
+    JsonValue out = JsonValue::Object();
+    out.Add("name", JsonValue::String(pName));
+    out.Add("configuration", std::move(Configuration));
+    return out;
+}
+
+JsonValue zarr_integers(const std::vector<std::size_t>& rValues) {
+    JsonValue out = JsonValue::Array();
+    for (const std::size_t n : rValues)
+        out.Push(JsonValue::Integer(static_cast<std::int64_t>(n)));
+    return out;
+}
+
+/// A store being written: every node's metadata, which the root repeats.
+struct ZarrWriter {
+    fs::path mRoot;
+    std::int64_t mChunkRows = 0;
+    int mLevel = 0;
+    std::vector<std::pair<std::string, JsonValue>> mNodes;
+
+    void Node(const std::string& rPath, JsonValue Node) {
+        detail::store_write_file(mRoot / rPath / "zarr.json", detail::write_json(Node, 2), "zarr");
+        mNodes.emplace_back(rPath, std::move(Node));
+    }
+
+    void Chunk(const fs::path& rPath, std::string_view Bytes) const {
+#ifdef MESHIOPLUSPLUS_HAS_ZSTD
+        if (mLevel > 0) {
+            std::string packed(ZSTD_compressBound(Bytes.size()), '\0');
+            const std::size_t written =
+                ZSTD_compress(packed.data(), packed.size(), Bytes.data(), Bytes.size(), mLevel);
+            if (ZSTD_isError(written))
+                throw WriteError(std::string("meshio++: zarr: zstd compression failed: ") +
+                                 ZSTD_getErrorName(written));
+            packed.resize(written);
+            detail::store_write_file(rPath, packed, "zarr");
+            return;
+        }
+#endif
+        detail::store_write_file(rPath, Bytes, "zarr");
+    }
+
+    void Array(const std::string& rPath, const NDArray& rValues, bool IsBool = false) {
+        const std::vector<std::size_t>& r_shape = rValues.Shape();
+        const std::size_t rows = r_shape.empty() ? 1 : r_shape[0];
+        std::vector<std::size_t> chunk(r_shape);
+        if (!chunk.empty())
+            chunk[0] = std::min<std::size_t>(static_cast<std::size_t>(mChunkRows),
+                                             std::max<std::size_t>(rows, 1));
+        const ZarrType* p_type = nullptr;
+        for (const ZarrType& r_known : kZarrTypes)
+            if (!p_type && r_known.mDtype == rValues.Dtype())
+                p_type = &r_known;
+
+        JsonValue grid = JsonValue::Object();
+        // A chunk needs a size in every dimension, though an array may have none.
+        std::vector<std::size_t> declared(chunk);
+        for (std::size_t& r_extent : declared)
+            r_extent = std::max<std::size_t>(r_extent, 1);
+        grid.Add("chunk_shape", zarr_integers(declared));
+        JsonValue keys = JsonValue::Object();
+        keys.Add("separator", JsonValue::String("/"));
+        JsonValue bytes = JsonValue::Object();
+        bytes.Add("endian", JsonValue::String("little"));
+        JsonValue codecs = JsonValue::Array();
+        if (dtype_size(rValues.Dtype()) == 1) {
+            JsonValue plain = JsonValue::Object();
+            plain.Add("name", JsonValue::String("bytes"));
+            codecs.Push(std::move(plain));
+        } else {
+            codecs.Push(zarr_named("bytes", std::move(bytes)));
+        }
+        if (mLevel > 0) {
+            JsonValue zstd = JsonValue::Object();
+            zstd.Add("level", JsonValue::Integer(mLevel));
+            zstd.Add("checksum", JsonValue::Boolean(false));
+            codecs.Push(zarr_named("zstd", std::move(zstd)));
+        }
+        const bool real = rValues.Dtype() == DType::Float32 || rValues.Dtype() == DType::Float64;
+        JsonValue node = JsonValue::Object();
+        node.Add("shape", zarr_integers(r_shape));
+        node.Add("data_type", JsonValue::String(IsBool ? "bool" : p_type->mName));
+        node.Add("chunk_grid", zarr_named("regular", std::move(grid)));
+        node.Add("chunk_key_encoding", zarr_named("default", std::move(keys)));
+        node.Add("fill_value", IsBool ? JsonValue::Boolean(false)
+                               : real ? JsonValue::Number(0.0)
+                                      : JsonValue::Integer(0));
+        node.Add("codecs", std::move(codecs));
+        node.Add("attributes", JsonValue::Object());
+        node.Add("zarr_format", JsonValue::Integer(3));
+        node.Add("node_type", JsonValue::String("array"));
+        node.Add("storage_transformers", JsonValue::Array());
+        Node(rPath, std::move(node));
+        if (rValues.Size() == 0)
+            return;
+
+        const std::size_t item = dtype_size(rValues.Dtype());
+        std::string swapped;
+        const char* p_values = reinterpret_cast<const char*>(rValues.Data());
+        if constexpr (std::endian::native == std::endian::big) {
+            swapped.assign(p_values, rValues.Nbytes());
+            for (std::size_t i = 0; i < rValues.Size(); ++i)
+                detail::bswap_inplace(swapped.data() + i * item, static_cast<int>(item));
+            p_values = swapped.data();
+        }
+        std::string key = "c";
+        if (!r_shape.empty())
+            key += "/";
+        std::string tail;
+        for (std::size_t d = 1; d < r_shape.size(); ++d)
+            tail += "/0";
+        const std::size_t row = rValues.Nbytes() / rows;
+        const std::size_t step = chunk.empty() ? 1 : chunk[0];
+        std::string padded;
+        for (std::size_t r = 0, c = 0; r < rows; r += step, ++c) {
+            std::string_view part(p_values + r * row, std::min(step, rows - r) * row);
+            if (part.size() < step * row) {
+                padded.assign(step * row, '\0');  // chunks are stored whole
+                std::copy(part.begin(), part.end(), padded.begin());
+                part = padded;
+            }
+            Chunk(mRoot / rPath / (r_shape.empty() ? key : key + std::to_string(c) + tail), part);
+        }
+    }
+
+    /// The root's metadata, with every other node's in it (`consolidate_metadata`).
+    void Root(JsonValue Attributes) {
+        std::stable_sort(mNodes.begin(), mNodes.end(), [](const auto& rA, const auto& rB) {
+            const auto depth = [](const std::string& r_path) {
+                return std::count(r_path.begin(), r_path.end(), '/');
+            };
+            return depth(rA.first) < depth(rB.first);
+        });
+        JsonValue metadata = JsonValue::Object();
+        for (auto& [path, node] : mNodes) {
+            if (!zarr_is_array(node))
+                node.Add("consolidated_metadata", Consolidated(JsonValue::Object()));
+            metadata.Add(path, std::move(node));
+        }
+        JsonValue root = Group(std::move(Attributes));
+        root.Add("consolidated_metadata", Consolidated(std::move(metadata)));
+        detail::store_write_file(mRoot / "zarr.json", detail::write_json(root, 2), "zarr");
+    }
+
+    static JsonValue Consolidated(JsonValue Metadata) {
+        JsonValue out = JsonValue::Object();
+        out.Add("kind", JsonValue::String("inline"));
+        out.Add("must_understand", JsonValue::Boolean(false));
+        out.Add("metadata", std::move(Metadata));
+        return out;
+    }
+
+    static JsonValue Group(JsonValue Attributes) {
+        JsonValue out = JsonValue::Object();
+        out.Add("attributes", std::move(Attributes));
+        out.Add("zarr_format", JsonValue::Integer(3));
+        out.Add("node_type", JsonValue::String("group"));
+        return out;
+    }
+};
+
+/// The sidecar attribute tensordict's own reader wants.
+JsonValue zarr_tensordict(const std::vector<std::size_t>& rBatch) {
+    JsonValue out = JsonValue::Object();
+    out.Add("batch_size", zarr_integers(rBatch));
+    out.Add("version", JsonValue::Integer(1));
+    return out;
+}
+
+}  // namespace
+
+Mesh read_zarr(const std::string& rPath, StoreReport* pReport) {
+    const fs::path root(rPath);
+    std::error_code error;
+    if (!fs::is_directory(root, error))
+        zarr_fail("'" + rPath +
+                  "' is not a directory; a zarr store is a directory of chunked arrays, not a "
+                  "single file");
+    if (!fs::is_regular_file(root / "zarr.json", error)) {
+        if (fs::is_regular_file(root / ".zgroup", error))
+            zarr_unsupported("'" + rPath + "' is a Zarr v2 store; the native reader takes v3");
+        zarr_fail("'" + rPath + "' has no zarr.json");
+    }
+    zarr_check_root(zarr_node(root, rPath), rPath);
+
+    StoreReport report;
+    detail::SimplexPayload payload;
+    bool is_bool = false;
+    bool is_half = false;
+    const auto top = [&](const char* pName, NDArray& rOut) {
+        if (!fs::is_regular_file(root / pName / "zarr.json", error))
+            return false;
+        const JsonValue node = zarr_node(root / pName, pName);
+        if (!zarr_is_array(node))
+            zarr_fail("'" + std::string(pName) + "' is not an array");
+        rOut = zarr_read_array(root / pName, node, pName, is_bool, is_half);
+        return true;
+    };
+    if (!top("points", payload.mPoints))
+        zarr_fail("'" + rPath + "' has no points array");
+    if (top("cells", payload.mCells) && payload.mCells.Dtype() != DType::Int64)
+        zarr_unsupported("the cells of '" + rPath + "' are not of int64");
+
+    for (std::size_t g = 0; g < 3; ++g) {
+        const std::string group = detail::kStoreGroups[g];
+        for (const std::string& r_name : zarr_members(root / group)) {
+            const std::string where = group + "/" + r_name;
+            const JsonValue node = zarr_node(root / group / r_name, where);
+            if (!zarr_is_array(node)) {
+                report.mNotes.push_back("'" + where +
+                                        "' is a nested group; meshio++ data dictionaries are "
+                                        "flat, so it was dropped");
+                continue;
+            }
+            payload.mGroups[g].emplace_back(
+                r_name, zarr_read_array(root / group / r_name, node, where, is_bool, is_half));
+            if (is_bool)
+                payload.mBools[g].insert(r_name);
+            if (is_half)
+                report.mRetyped.push_back({detail::kStoreGroups[g], r_name, "float16"});
+        }
+    }
+    Mesh mesh = detail::simplex_payload_mesh(payload, "zarr");
+    detail::store_tell(report.mNotes, pReport ? &pReport->mNotes : nullptr, "zarr");
+    if (pReport)
+        pReport->mRetyped = std::move(report.mRetyped);
+    return mesh;
+}
+
+void write_zarr(const std::string& rPath, const Mesh& rMesh, const ZarrWriteOptions& rOptions,
+                std::vector<std::string>* pNotes) {
+    if (rOptions.mChunkRows < 1)
+        throw WriteError("meshio++: zarr: chunk_rows must be at least 1");
+    if (rOptions.mZstdLevel < 0 || rOptions.mZstdLevel > 22)
+        throw WriteError("meshio++: zarr: zstd_level must be 0 to 22");
+    detail::SimplexPayload payload =
+        detail::simplex_payload(rMesh, rOptions.mManifoldDim, rOptions.mFloat32);
+    detail::store_safe_names(payload, {"zarr.json"});
+
+    const fs::path root(rPath);
+    detail::store_prepare(root, "zarr.json", "zarr");
+    ZarrWriter writer;
+    writer.mRoot = root;
+    writer.mChunkRows = rOptions.mChunkRows;
+    writer.mLevel = detail::vtk_codec_available(detail::VtkCodec::ZSTD) ? rOptions.mZstdLevel : 0;
+    const std::vector<std::size_t> batches[] = {
+        {payload.mPoints.Shape()[0]}, {payload.mCells.Shape()[0]}, {}};
+    for (std::size_t g = 0; g < 3; ++g) {
+        JsonValue attributes = JsonValue::Object();
+        attributes.Add("__tensordict__", zarr_tensordict(batches[g]));
+        writer.Node(detail::kStoreGroups[g], ZarrWriter::Group(std::move(attributes)));
+    }
+    writer.Array("points", payload.mPoints);
+    writer.Array("cells", payload.mCells);
+    for (std::size_t g = 0; g < 3; ++g)
+        for (const auto& [name, values] : payload.mGroups[g])
+            writer.Array(std::string(detail::kStoreGroups[g]) + "/" + name, values,
+                         payload.mBools[g].contains(name));
+
+    JsonValue attributes = JsonValue::Object();
+    attributes.Add(kZarrType, JsonValue::String("Mesh"));
+    attributes.Add("__tensordict__", zarr_tensordict({}));
+    JsonValue provenance = JsonValue::Array();
+    for (const std::string& r_line : detail::provenance_lines(detail::SlotTier::Block))
+        provenance.Push(JsonValue::String(r_line));
+    attributes.Add(kZarrProvenance, std::move(provenance));
+    writer.Root(std::move(attributes));
+    detail::store_tell(payload.mNotes, pNotes, "zarr");
+}
+
+}  // namespace meshioplusplus
+// ===== end src/cpp/src/formats/zarr.cpp =====
 // ===== begin src/cpp/src/mesh_backend_check.cpp =====
 /**
  * @file mesh_backend_check.cpp
@@ -402966,13 +404626,13 @@ bool seq_is_d3plot_member(const std::filesystem::path& rPath) {
         rPath.parent_path() / rPath.filename().string().substr(0, 6), ec);
 }
 
-bool seq_is_bp_directory(const std::string& rName) {
-    if (rName.size() < 3)
-        return false;
-    std::string ext = rName.substr(rName.size() - 3);
+/// Whether a directory is one sample by its suffix: a DOLFINx VTX file, or one of
+/// PhysicsNeMo's stores (`DIRECTORY_FORMAT_SUFFIXES` of `_sequence.py`).
+bool seq_is_store_directory(const std::string& rName) {
+    std::string ext = std::filesystem::path(rName).extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext == ".bp";
+    return ext == ".bp" || ext == ".pmsh" || ext == ".zarr";
 }
 
 std::vector<std::string> seq_glob(const std::string& rPattern) {
@@ -402998,7 +404658,7 @@ std::vector<std::string> seq_glob(const std::string& rPattern) {
         // so are an Elmer mesh directory and an AMReX plotfile, which have no suffix
         // and are known by their files. Other directories, OpenFOAM cases included,
         // are not.
-        if (!is_file && !seq_is_bp_directory(name)) {
+        if (!is_file && !seq_is_store_directory(name)) {
             const std::string format = sniff_format(entry.path().string());
             if (format != "elmer" && format != "amrex")
                 continue;
@@ -408106,6 +409766,11 @@ std::string sniff_directory(const std::filesystem::path& rDir) {
         return "vtx";
     if (is_amrex_header(rDir / "Header"))
         return "amrex";
+    // A Zarr store, and PhysicsNeMo's memory map: the metadata of each says so.
+    if (is_file(rDir / "zarr.json") || is_file(rDir / ".zgroup"))
+        return "zarr";
+    if (is_file(rDir / "meta.json") && is_dir(rDir / "_tensordict"))
+        return "pmsh";
     bool elmer = is_file(rDir / "mesh.header") || is_partitioning(rDir);
     for (auto it = fs::directory_iterator(rDir, ec);
          !elmer && !ec && it != fs::directory_iterator(); it.increment(ec))
@@ -426031,9 +427696,9 @@ detail::Compression registry_compression(const std::string& rPath) {
 // decompressed copy in a temporary directory would lose them, so a compressed
 // one is refused by name rather than read half.
 bool registry_is_multi_file(const std::string& rFormat) {
-    static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
-                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
-                                         "pvti",   "pvtr",     "pvts",    "amrex"};
+    static const char* const kMulti[] = {
+        "tetgen", "triangle", "ensight", "gid",  "elmer", "pvd",   "pvtu", "pvtp",
+        "vtx",    "openfoam", "pvti",    "pvtr", "pvts",  "amrex", "pmsh", "zarr"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -426223,6 +427888,13 @@ const std::vector<RegistryRow>& registry_rows() {
          .mWrite = meshioplusplus::write_amrex,
          .mReadEx = meshioplusplus::read_amrex,
          .mMetadata = meshioplusplus::read_amrex_metadata},
+        // PhysicsNeMo's two mesh stores, directories as well, found by their suffix.
+        {.mName = "pmsh",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pmsh(path); },
+         .mWrite = [](const std::string& p, const Mesh& m) { meshioplusplus::write_pmsh(p, m); }},
+        {.mName = "zarr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_zarr(path); },
+         .mWrite = [](const std::string& p, const Mesh& m) { meshioplusplus::write_zarr(p, m); }},
         {.mName = "febio",
          .mRead = [](const std::string& path) { return meshioplusplus::read_febio(path); },
          .mWrite = meshioplusplus::write_febio,
@@ -426994,6 +428666,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".post.bin", "gid"},
         {".post.h5", "gid"},
         {".ply", "ply"},
+        {".pmsh", "pmsh"},
         {".igs", "iges"},
         {".iges", "iges"},
         {".scad", "openscad"},
@@ -427092,6 +428765,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".exii", "exodus"},
         {".gen", "exodus"},
         {".nc", "ugrid_nc"},
+        {".zarr", "zarr"},
     };
     return m;
 }

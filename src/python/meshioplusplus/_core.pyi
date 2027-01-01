@@ -399,6 +399,8 @@ __all__: list[str] = [
     "plot3d_write",
     "ply_read",
     "ply_write",
+    "pmsh_read",
+    "pmsh_write",
     "point_data_to_cell_data",
     "points_to_ip",
     "poly_to_tet",
@@ -607,6 +609,8 @@ __all__: list[str] = [
     "xyz_write",
     "z88_read",
     "z88_write",
+    "zarr_read",
+    "zarr_write",
 ]
 
 class CancelToken:
@@ -3303,6 +3307,13 @@ def ply_read(arg0: str) -> typing.Any: ...
 def ply_write(
     path: str, mesh: typing.Any, binary: bool = True, skin: bool = True
 ) -> None: ...
+def pmsh_read(path: str) -> tuple[typing.Any, list[str], list]: ...
+def pmsh_write(
+    path: str,
+    mesh: typing.Any,
+    manifold_dim: typing.SupportsInt | typing.SupportsIndex = -1,
+    float32: bool = True,
+) -> list[str]: ...
 def point_data_to_cell_data(
     mesh: typing.Any,
     names: collections.abc.Sequence[str] = [],
@@ -4541,6 +4552,15 @@ def xyz_read(
 def xyz_write(path: str, mesh: typing.Any, float_fmt: str = "") -> None: ...
 def z88_read(path: str, results: bool = True) -> typing.Any: ...
 def z88_write(path: str, mesh: typing.Any, stubs: bool = False) -> None: ...
+def zarr_read(path: str) -> tuple[typing.Any, list[str], list]: ...
+def zarr_write(
+    path: str,
+    mesh: typing.Any,
+    manifold_dim: typing.SupportsInt | typing.SupportsIndex = -1,
+    float32: bool = True,
+    chunk_rows: typing.SupportsInt | typing.SupportsIndex = 200000,
+    zstd_level: typing.SupportsInt | typing.SupportsIndex = 3,
+) -> list[str]: ...
 
 __cpp_core__: bool = True
 __has_adios2__: bool = False

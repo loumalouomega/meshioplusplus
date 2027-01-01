@@ -1073,16 +1073,14 @@ def roadmap_map():
                 ("4.1 registries", "M"),
                 ("4.18 hosted MCP", "S"),
                 ("4.7 split wheels: Windows", "M"),
-                ("4.14 C++ module (design first)", "M"),
                 ("4.25 pipeline schema", "S"),
             ],
-            [(0, 1), (3, 4)],
+            [(0, 1), (2, 3)],
         ),
         (
             "§4 interop and apps",
             [
                 ("4.9 native MCP (design first)", "L"),
-                ("4.15 zarr/pmsh (design first)", "M"),
             ],
             [],
         ),

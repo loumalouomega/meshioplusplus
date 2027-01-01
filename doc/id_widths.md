@@ -118,7 +118,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `xplt` | rounded | rounded |
 | `xyz` | double | dropped |
 | `z88` | dropped | dropped |
-| `zarr` | not observed | not observed |
+| `zarr` | exact int64 | exact int64 |
 
 ## Node and element ids
 

@@ -58,6 +58,7 @@
 #include "meshioplusplus/formats/femap.hpp"
 #include "meshioplusplus/formats/libmesh.hpp"
 #include "meshioplusplus/formats/z88.hpp"
+#include "meshioplusplus/formats/zarr.hpp"
 #include "meshioplusplus/formats/radioss.hpp"
 #include "meshioplusplus/formats/radioss_anim.hpp"
 #include "meshioplusplus/formats/radioss_th.hpp"
@@ -112,6 +113,7 @@
 #include "meshioplusplus/formats/permas.hpp"
 #include "meshioplusplus/formats/pyfr.hpp"
 #include "meshioplusplus/formats/ply.hpp"
+#include "meshioplusplus/formats/pmsh.hpp"
 #include "meshioplusplus/formats/stl.hpp"
 #include "meshioplusplus/formats/su2.hpp"
 #include "meshioplusplus/formats/svg.hpp"
@@ -179,9 +181,9 @@ detail::Compression registry_compression(const std::string& rPath) {
 // decompressed copy in a temporary directory would lose them, so a compressed
 // one is refused by name rather than read half.
 bool registry_is_multi_file(const std::string& rFormat) {
-    static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
-                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
-                                         "pvti",   "pvtr",     "pvts",    "amrex"};
+    static const char* const kMulti[] = {
+        "tetgen", "triangle", "ensight", "gid",  "elmer", "pvd",   "pvtu", "pvtp",
+        "vtx",    "openfoam", "pvti",    "pvtr", "pvts",  "amrex", "pmsh", "zarr"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -371,6 +373,13 @@ const std::vector<RegistryRow>& registry_rows() {
          .mWrite = meshioplusplus::write_amrex,
          .mReadEx = meshioplusplus::read_amrex,
          .mMetadata = meshioplusplus::read_amrex_metadata},
+        // PhysicsNeMo's two mesh stores, directories as well, found by their suffix.
+        {.mName = "pmsh",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pmsh(path); },
+         .mWrite = [](const std::string& p, const Mesh& m) { meshioplusplus::write_pmsh(p, m); }},
+        {.mName = "zarr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_zarr(path); },
+         .mWrite = [](const std::string& p, const Mesh& m) { meshioplusplus::write_zarr(p, m); }},
         {.mName = "febio",
          .mRead = [](const std::string& path) { return meshioplusplus::read_febio(path); },
          .mWrite = meshioplusplus::write_febio,
@@ -1142,6 +1151,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".post.bin", "gid"},
         {".post.h5", "gid"},
         {".ply", "ply"},
+        {".pmsh", "pmsh"},
         {".igs", "iges"},
         {".iges", "iges"},
         {".scad", "openscad"},
@@ -1240,6 +1250,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".exii", "exodus"},
         {".gen", "exodus"},
         {".nc", "ugrid_nc"},
+        {".zarr", "zarr"},
     };
     return m;
 }
