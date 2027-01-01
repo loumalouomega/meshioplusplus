@@ -252,6 +252,7 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Breaking:** OFF faces that name a vertex the file does not have are refused instead of giving an unusable mesh, and a file without faces has no empty triangle block.
 - **Fixed:** an OFF file with colors after its faces could not be read, and one with colors after its vertices under a plain `OFF` header had the colors taken for coordinates.
 - **Fixed:** a comment line between the rows of a block ended the read of a PERMAS file, in both engines, and of a Medit or Netgen file in the Python readers, as did blank lines at the end of an ASCII STL file; an element naming an unknown node raises `ReadError` in PERMAS.
+- **Breaking:** the PERMAS reader undoes the node order the writer applies to `triangle6`, `quad9`, `tetra10` and `wedge15` cells, which came back with their nodes scrambled. Its Python twin no longer refuses `TYPE = X` with blanks or a `$NSET`/`$ESET` block.
 
 ## v23.1.1 (2026-12-27)
 

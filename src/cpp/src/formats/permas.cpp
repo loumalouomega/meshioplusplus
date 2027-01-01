@@ -74,8 +74,8 @@ const std::unordered_map<std::string, std::string>& meshio_to_permas() {
     return m;
 }
 
-// write-side meshio -> permas node reorders for second-order elements
-const std::vector<int>* write_reorder(const std::string& rType) {
+// The place in meshio++'s order of each node of a PERMAS element, where they differ.
+const std::vector<int>* permas_node_order(const std::string& rType) {
     static const std::vector<int> tria6 = {0, 3, 1, 4, 2, 5};
     static const std::vector<int> tet10 = {0, 4, 1, 5, 2, 6, 7, 8, 9, 3};
     static const std::vector<int> quad9 = {0, 4, 1, 7, 8, 5, 3, 6, 2};
@@ -198,11 +198,15 @@ Mesh read_permas(const std::string& rPath) {
             for (const auto& row : rows)
                 if (row.size() != k)
                     throw ReadError("PERMAS: elements of one block with different node counts");
+            const std::vector<int>* order = permas_node_order(cell_type);
+            if (order != nullptr && !rows.empty() && k != order->size())
+                throw ReadError("PERMAS: a " + etype + " element does not have " +
+                                std::to_string(order->size()) + " nodes");
             NDArray data(DType::Int64, {rows.size(), k});
             std::int64_t* dp = data.As<std::int64_t>();
             for (std::size_t r = 0; r < rows.size(); ++r)
                 for (std::size_t j = 0; j < k; ++j)
-                    dp[r * k + j] = rows[r][j];  // NOSONAR(cpp:S3519)
+                    dp[r * k + (order ? (*order)[j] : j)] = rows[r][j];  // NOSONAR(cpp:S3519)
             mesh.AddCellBlock(cell_type, std::move(data));
         }
         // all other keywords (NSET/ESET/...) are ignored
@@ -254,7 +258,7 @@ void write_permas(const std::string& rPath, const Mesh& rMesh) {
             throw WriteError("PERMAS: unsupported cell type " + cb.Type());
         f << "!\n";
         f << "$ELEMENT TYPE=" << tit->second << "\n";
-        const std::vector<int>* reorder = write_reorder(cb.Type());
+        const std::vector<int>* reorder = permas_node_order(cb.Type());
         const NDArray& conn = cb.Conn();
         const detail::Int64View indices(conn);
         const std::size_t ncols = detail::cols(conn);

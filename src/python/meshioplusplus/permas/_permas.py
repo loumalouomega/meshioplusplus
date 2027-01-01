@@ -55,6 +55,14 @@ permas_to_meshio_type = {
 }
 meshio_to_permas_type = {v: k for k, v in permas_to_meshio_type.items()}
 
+#: The place in meshio++'s order of each node of a PERMAS element.
+_ORDER = {
+    "triangle6": [0, 3, 1, 4, 2, 5],
+    "tetra10": [0, 4, 1, 5, 2, 6, 7, 8, 9, 3],
+    "quad9": [0, 4, 1, 7, 8, 5, 3, 6, 2],
+    "wedge15": [0, 6, 1, 7, 2, 8, 9, 10, 11, 3, 12, 4, 13, 5, 14],
+}
+
 
 def read(filename):
     """Reads a PERMAS dat file."""
@@ -64,13 +72,7 @@ def read(filename):
 
 
 def read_buffer(f):
-    # Initialize the optional data fields
     cells = []
-    nsets = {}
-    elsets = {}
-    field_data = {}
-    cell_data = {}
-    point_data = {}
 
     while True:
         line = f.readline()
@@ -88,27 +90,11 @@ def read_buffer(f):
         elif keyword.startswith("ELEMENT"):
             key, idx = _read_cells(f, keyword, point_gids)
             cells.append(CellBlock(key, idx))
-        elif keyword.startswith("NSET"):
-            params_map = get_param_map(keyword, required_keys=["NSET"])
-            setids = read_set(f, params_map)
-            name = params_map["NSET"]
-            if name not in nsets:
-                nsets[name] = []
-            nsets[name].append(setids)
-        elif keyword.startswith("ESET"):
-            params_map = get_param_map(keyword, required_keys=["ESET"])
-            setids = read_set(f, params_map)
-            name = params_map["ESET"]
-            if name not in elsets:
-                elsets[name] = []
-            elsets[name].append(setids)
         else:
             # There are just too many PERMAS keywords to explicitly skip them.
             pass
 
-    return Mesh(
-        points, cells, point_data=point_data, cell_data=cell_data, field_data=field_data
-    )
+    return Mesh(points, cells)
 
 
 def _read_nodes(f):
@@ -133,11 +119,7 @@ def _read_nodes(f):
 
 
 def _read_cells(f, line0, point_gids):
-    sline = line0.split(" ")[1:]
-    etype_sline = sline[0]
-    if "TYPE" not in etype_sline:
-        raise ReadError(etype_sline)
-    etype = etype_sline.split("=")[1].strip()
+    etype = (line0.partition("=")[2].split() or [""])[0]
     if etype not in permas_to_meshio_type:
         raise ReadError(f"Element type not available: {etype}")
     cell_type = permas_to_meshio_type[etype]
@@ -162,69 +144,14 @@ def _read_cells(f, line0, point_gids):
             cells.append(idx)
             idx = []
     f.seek(last_pos)
-    return cell_type, np.array(cells)
-
-
-def get_param_map(word, required_keys=None):
-    """
-    get the optional arguments on a line
-
-    Example
-    -------
-    >>> iline = 0
-    >>> word = 'elset,instance=dummy2,generate'
-    >>> params = get_param_map(iline, word, required_keys=['instance'])
-    params = {
-        'elset' : None,
-        'instance' : 'dummy2,
-        'generate' : None,
-    }
-    """
-    if required_keys is None:
-        required_keys = []
-    words = word.split(",")
-    param_map = {}
-    for wordi in words:
-        if "=" not in wordi:
-            key = wordi.strip()
-            value = None
-        else:
-            sword = wordi.split("=")
-            if len(sword) != 2:
-                raise ReadError(sword)
-            key = sword[0].strip()
-            value = sword[1].strip()
-        param_map[key] = value
-
-    msg = ""
-    for key in required_keys:
-        if key not in param_map:
-            msg += f"{key} not found in {word}\n"
-    if msg:
-        raise RuntimeError(msg)
-    return param_map
-
-
-def read_set(f, params_map):
-    set_ids = []
-    while True:
-        last_pos = f.tell()
-        line = f.readline()
-        if line.startswith("$"):
-            break
-        set_ids += [int(k) for k in line.strip().strip(" ").split(" ")]
-    f.seek(last_pos)
-
-    if "generate" in params_map:
-        if len(set_ids) != 3:
-            raise ReadError(set_ids)
-        set_ids = np.arange(set_ids[0], set_ids[1], set_ids[2])
-    else:
-        try:
-            set_ids = np.unique(np.array(set_ids, dtype="int32"))
-        except ValueError:
-            raise
-    return set_ids
+    order = _ORDER.get(cell_type)
+    if order is None or not cells:
+        return cell_type, np.array(cells)
+    if any(len(cell) != len(order) for cell in cells):
+        raise ReadError(f"PERMAS: a {etype} element does not have {len(order)} nodes")
+    data = np.empty((len(cells), len(order)), dtype=int)
+    data[:, order] = cells
+    return cell_type, data
 
 
 def write(filename, mesh):
@@ -246,47 +173,14 @@ def write(filename, mesh):
         for k, x in enumerate(points):
             f.write(f"{k + 1} {x[0]} {x[1]} {x[2]}\n")
         eid = 0
-        tria6_order = [0, 3, 1, 4, 2, 5]
-        tet10_order = [0, 4, 1, 5, 2, 6, 7, 8, 9, 3]
-        quad9_order = [0, 4, 1, 7, 8, 5, 3, 6, 2]
-        wedge15_order = [0, 6, 1, 7, 2, 8, 9, 10, 11, 3, 12, 4, 13, 5, 14]
         for cell_block in mesh.cells:
             node_idcs = cell_block.data
             f.write("!\n")
             f.write("$ELEMENT TYPE=" + meshio_to_permas_type[cell_block.type] + "\n")
-            if cell_block.type == "tetra10":
-                for row in node_idcs:
-                    eid += 1
-                    mylist = row.tolist()
-                    mylist = [mylist[i] for i in tet10_order]
-                    nids_strs = (str(nid + 1) for nid in mylist)
-                    f.write(str(eid) + " " + " ".join(nids_strs) + "\n")
-            elif cell_block.type == "triangle6":
-                for row in node_idcs:
-                    eid += 1
-                    mylist = row.tolist()
-                    mylist = [mylist[i] for i in tria6_order]
-                    nids_strs = (str(nid + 1) for nid in mylist)
-                    f.write(str(eid) + " " + " ".join(nids_strs) + "\n")
-            elif cell_block.type == "quad9":
-                for row in node_idcs:
-                    eid += 1
-                    mylist = row.tolist()
-                    mylist = [mylist[i] for i in quad9_order]
-                    nids_strs = (str(nid + 1) for nid in mylist)
-                    f.write(str(eid) + " " + " ".join(nids_strs) + "\n")
-            elif cell_block.type == "wedge15":
-                for row in node_idcs:
-                    eid += 1
-                    mylist = row.tolist()
-                    mylist = [mylist[i] for i in wedge15_order]
-                    nids_strs = (str(nid + 1) for nid in mylist)
-                    f.write(str(eid) + " " + " ".join(nids_strs) + "\n")
-            else:
-                for row in node_idcs:
-                    eid += 1
-                    nids_strs = (str(nid + 1) for nid in row.tolist())
-                    f.write(str(eid) + " " + " ".join(nids_strs) + "\n")
+            order = _ORDER.get(cell_block.type, slice(None))
+            for row in np.asarray(node_idcs)[:, order] + 1:
+                eid += 1
+                f.write(" ".join(map(str, [eid, *row.tolist()])) + "\n")
         f.write("$END STRUCTURE\n")
         f.write("$EXIT COMPONENT\n")
         f.write("$FIN\n")

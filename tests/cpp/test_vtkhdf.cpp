@@ -1081,8 +1081,6 @@ TEST(Vtkhdf, OverlappingAmrRefusesATetrahedralMesh) {
                  meshioplusplus::WriteError);
 }
 
-#endif  // MESHIOPLUSPLUS_HAS_HDF5
-
 // ---------------------------------------------------------------------------
 // tables, structured grids, block names, pixels and voxels
 // ---------------------------------------------------------------------------
@@ -1242,3 +1240,5 @@ TEST(Vtkhdf, PixelsAndVoxelsAreQuadsAndHexahedra) {
     EXPECT_EQ(vtkhdf_test_ints(m.Cells(0).Conn()), (I64Vec{0, 1, 3, 2, 4, 5, 7, 6}));
     EXPECT_EQ(vtkhdf_test_ints(m.Cells(1).Conn()), (I64Vec{0, 1, 3, 2}));
 }
+
+#endif  // MESHIOPLUSPLUS_HAS_HDF5

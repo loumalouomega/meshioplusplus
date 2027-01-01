@@ -26,6 +26,7 @@
 #include <string>
 #include <vector>
 
+#include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/abaqus.hpp"
@@ -68,7 +69,8 @@ Plate-A.Corner, Plate-B.2
 )";
 
 std::filesystem::path abq_assembly_write(const std::string& rName, const std::string& rText) {
-    const auto path = std::filesystem::temp_directory_path() / rName;
+    // Unique, since ctest runs the tests side by side.
+    const std::filesystem::path path = mt::temp_path("_" + rName);
     std::ofstream(path) << rText;
     return path;
 }
