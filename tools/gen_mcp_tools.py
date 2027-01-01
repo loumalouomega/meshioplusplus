@@ -78,9 +78,7 @@ def _step_tool(name, schema, config, op, keys, problems):
         if isinstance(default, int) and default > 2**53:
             continue  # no step takes one; it is the step's own default
         known = keys[key]
-        # What the C++ engine does without the key, where that is not the default.
-        native = known.get("cpp_default", known.get("default"))
-        if "kind" not in known or native != default:
+        if "kind" not in known or known.get("default") != default:
             defaults[key] = default
     return args, defaults
 

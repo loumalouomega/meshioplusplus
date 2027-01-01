@@ -2,11 +2,24 @@
 # Pinned: a new release is checked before it becomes the reference. pyNastran 1.4
 # wants numpy 1.
 -r build.in
+aiohttp
+ansys-mapdl-reader==0.56.0
 ezdxf==1.4.5
+fsspec
 gmsh==5.0.0
 h5py
+lasso-python==2.0.3
+lib3mf==2.5.0
 netCDF4
+nibabel==5.4.2
+prov==3.3.1
+pybaqus==0.2.13
+pye57==0.7.0
 pyNastran==1.4.1
 pypcd4==1.5.1
 pytest-xdist
+pyuff==2.5.8
+roc-validator==0.14.0
+scikit-fem==13.1.0
 vtk
+xugrid==0.15.3

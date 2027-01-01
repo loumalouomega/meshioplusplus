@@ -326,3 +326,43 @@ TEST(Tetgen, SmeshMarkersAndBadFacetsAreRead) {
     EXPECT_THROW(meshioplusplus::read_tetgen(path), meshioplusplus::ReadError);
     std::filesystem::remove(path);
 }
+
+TEST(Tetgen, BlocksAreOneTableAndComponentsAreColumns) {
+    mt::Mesh mesh;
+    meshioplusplus::NDArray points =
+        meshioplusplus::NDArray::Uninit(meshioplusplus::DType::Float64, {5, 3});
+    meshioplusplus::NDArray vector =
+        meshioplusplus::NDArray::Uninit(meshioplusplus::DType::Float64, {5, 2});
+    for (std::size_t i = 0; i < 15; ++i)
+        points.As<double>()[i] = static_cast<double>(i * i % 7);
+    for (std::size_t i = 0; i < 10; ++i)
+        vector.As<double>()[i] = 0.5 + static_cast<double>(i);
+    mesh.AssignPoints(std::move(points));
+    mesh.AddPointData("v", std::move(vector));
+    std::vector<meshioplusplus::NDArray> fraction;
+    for (std::int64_t b = 0; b < 2; ++b) {
+        meshioplusplus::NDArray conn =
+            meshioplusplus::NDArray::Uninit(meshioplusplus::DType::Int64, {1, 4});
+        for (std::int64_t k = 0; k < 4; ++k)
+            conn.As<std::int64_t>()[k] = b + k;
+        mesh.AddCellBlock("tetra", std::move(conn));
+        fraction.push_back(meshioplusplus::NDArray::Uninit(meshioplusplus::DType::Float64, {1}));
+        fraction.back().As<double>()[0] = 0.75 + static_cast<double>(b);
+    }
+    mesh.AddCellData("fraction", std::move(fraction));
+
+    const std::string path = mt::temp_path(".node");
+    meshioplusplus::write_tetgen(path, mesh);
+    const mt::Mesh back = meshioplusplus::read_tetgen(path);
+    ASSERT_EQ(back.NumCellBlocks(), 1u);
+    ASSERT_EQ(back.Cells(0).NumCells(), 2u);
+    EXPECT_EQ(back.Cells(0).Conn().As<std::int64_t>()[4], 1);
+    // No scalar array, so no marker column.
+    EXPECT_FALSE(back.HasPointData("tetgen:ref"));
+    for (std::size_t i = 0; i < 5; ++i) {
+        EXPECT_EQ(back.PointData("tetgen:attr1").As<double>()[i], 0.5 + 2.0 * i);
+        EXPECT_EQ(back.PointData("tetgen:attr2").As<double>()[i], 1.5 + 2.0 * i);
+    }
+    EXPECT_EQ(back.CellData("tetgen:ref", 0).As<double>()[0], 0.75);
+    EXPECT_EQ(back.CellData("tetgen:ref", 0).As<double>()[1], 1.75);
+}

@@ -1450,10 +1450,18 @@ def _read_mixed_section(section, sname, count):
     return out
 
 
+def _check_compression(compression):
+    if compression not in (None, False, "gzip"):
+        raise WriteError(
+            f"CGNS: compression must be None or 'gzip', got {compression!r}"
+        )
+
+
 @_provenance.slotless_writer
 def write(filename, mesh, compression="gzip", compression_opts=4):
     import h5py
 
+    _check_compression(compression)
     gzip_kwargs = {}
     if compression not in (None, False):
         gzip_kwargs = {
@@ -2251,6 +2259,7 @@ class SeriesWriter:
 
     def __init__(self, filename, compression="gzip", compression_opts=4):
         self._path = str(filename)
+        _check_compression(compression)
         self._compression = compression
         self._opts = compression_opts
         self._times = []

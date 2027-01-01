@@ -35,7 +35,7 @@ A `.smesh` (TetGen's [surface mesh](https://wias-berlin.de/software/tetgen/fform
 
 **`.ele`**: header `ntets 4 nattrs`, then rows `idx n0 n1 n2 n3 attr1..attrK`. Connectivity is shifted by the `.node` file's detected index base (not hardcoded), so files using either 0- or 1-based numbering read correctly.
 
-Write: for `.node`, attribute/marker keys are partitioned into at most one "ref" key (the first `point_data` key containing the substring `":ref"`, or else the first key present) plus the remaining keys as plain attributes; header comments record the attribute/marker names. Ref columns use plain `{}` (`str()`) formatting in the Python writer, not the float format string — the C++ writer instead special-cases exact-integer values to print as plain integers, falling back to `%.16e` otherwise, a refinement that can format float-valued refs slightly differently between the two backends. For `.ele`, the same "first `:ref`-containing key floats to the front" rule applies to `cell_data` keys, and **each `tetra` cell block gets its own header line with its own index counting restarting at 0** — a mesh with multiple `tetra` blocks would therefore produce duplicate element ids across blocks (TetGen expects globally unique ids).
+Write: for `.node`, the point data are split into at most one "ref" (marker) column, the first scalar array whose name contains `":ref"` or else the first scalar one, and attribute columns for the rest, in name order; an array with several components takes one column per component. Header comments record the names (`v[0], v[1], v[2]` for a vector). Marker columns print whole numbers as integers and any other value as `%.16e`. For `.ele`, the cell data take one column per component in the same way, with the first scalar `:ref` array in front, and every `tetra` block goes into the one table the format has, its elements numbered on from block to block; a block without an array's data has 0 there.
 
 ## Cell types
 
@@ -45,13 +45,13 @@ Write: for `.node`, attribute/marker keys are partitioned into at most one "ref"
 
 - `point_data["tetgen:attr{k}"]` — the k-th node attribute column (`tetgen:attr1`, `tetgen:attr2`, ...).
 - `point_data["tetgen:ref"]` / `"tetgen:ref2"` / ... — boundary marker columns.
-- `cell_data["tetgen:ref"]` / `"tetgen:ref2"` / ... — region attribute columns (a single-element list, since TetGen only has one cell block).
+- `cell_data["tetgen:ref"]` / `"tetgen:ref2"` / ... — region attribute columns (a single-element list, since TetGen only has one cell block): `int64`, or `float64` for a column with a fractional value.
 
 ## Quirks & limitations
 
 - The format spans two files and **cannot** be read from or written to a buffer.
 - Node index base auto-detection plus the consecutive-numbering check means a `.node` file with gaps in its index sequence is rejected outright, not silently accepted with holes.
-- Writing multiple `tetra` blocks resets the element-id counter per block — a genuine round-trip risk for multi-block meshes (uncommon in practice, since TetGen conventionally produces exactly one tetrahedron block).
+- Several `tetra` blocks come back as one, and a vector as its components' columns (`tetgen:attr1`, `tetgen:attr2`, ...): the format has neither.
 
 ## Notes
 

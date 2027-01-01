@@ -95,3 +95,51 @@ def test_smesh_refuses_volume_cells_and_bad_facets(tmp_path):
     for read in (meshioplusplus.read, _tetgen.read):
         with pytest.raises(meshioplusplus.ReadError):
             read(bad)
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+@pytest.mark.parametrize("format_name", ["tetgen", "triangle"])
+def test_data_of_every_shape_survives(engine, format_name, tmp_path):
+    """A vector is one column per component, a fraction stays one, and several
+    blocks are one table numbered through. All three went wrong in the core:
+    component 1 of node 0 was written for node 1, 0.75 became 0, and a second
+    block had a header and numbers of its own, which no reader takes."""
+    import importlib
+
+    import numpy as np
+
+    public = importlib.import_module(f"meshioplusplus.{format_name}")
+    twin = importlib.import_module(f"meshioplusplus.{format_name}._{format_name}")
+    write = twin.write if engine == "python" else public.write
+    dim, kind = (3, "tetra") if format_name == "tetgen" else (2, "triangle")
+    rng = np.random.default_rng(4)
+    points = rng.random((6, dim))
+    first, second = np.arange(dim + 1)[None], np.arange(6 - dim - 1, 6)[None]
+    vector, scalar = rng.random((6, 3)), np.arange(6.0)
+    mesh = meshioplusplus.Mesh(
+        points,
+        [(kind, first), (kind, second)],
+        point_data={"a": vector, "b": scalar},
+        cell_data={
+            "fraction": [np.array([0.75]), np.array([-1.5])],
+            "pair": [np.array([[1.0, 2.0]]), np.array([[3.0, 4.5]])],
+            "x:ref": [np.array([7]), np.array([8])],
+        },
+    )
+    write(tmp_path / "m.node", mesh)
+    for read in (public.read, twin.read):
+        back = read(tmp_path / "m.node")
+        (block,) = back.cells
+        assert np.array_equal(block.data, np.concatenate([first, second]))
+        assert np.array_equal(back.points, points)
+        columns = [back.point_data[f"{format_name}:attr{k}"] for k in (1, 2, 3)]
+        assert np.array_equal(np.stack(columns, axis=1), vector)
+        assert np.array_equal(back.point_data[f"{format_name}:ref"], scalar)
+        names = [f"{format_name}:ref{k}" for k in ("", 2, 3, 4)]
+        got = [back.cell_data[name][0].tolist() for name in names]
+        assert got == [[7, 8], [0.75, -1.5], [1, 3], [2, 4.5]]
+    other = tmp_path / "other"
+    other.mkdir()
+    (public.write if engine == "python" else twin.write)(other / "m.node", mesh)
+    for name in ("m.node", "m.ele"):
+        assert (other / name).read_bytes() == (tmp_path / name).read_bytes()

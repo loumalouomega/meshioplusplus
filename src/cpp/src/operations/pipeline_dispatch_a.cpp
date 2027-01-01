@@ -508,7 +508,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         opts.mRecordLevels = pipe_flag(rStep, "RecordLevels", false);
         opts.mRecordHierarchy = pipe_flag(rStep, "RecordHierarchy", false);
         opts.mUndoGreenFirst = pipe_flag(rStep, "UndoGreenFirst", false);
-        opts.mClosure = refine_closure_from_name(pipe_text(rStep, "Closure", ""));
+        opts.mClosure = refine_closure_from_name(pipe_text(rStep, "Closure", "redgreen"));
         opts.mCells = pipe_ivec(rStep, "Cells");
         opts.mRegion = pipe_text(rStep, "Region", "");
         opts.mPredicateArray = pipe_text(rStep, "Array", "");
@@ -584,7 +584,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         // By name: a registered graph partitioner ("metis", "scotch") resolves too.
         opts.mMethodName = pipe_text(rStep, "Method", "auto");
         opts.mImbalance = pipe_number(rStep, "Imbalance", 0.03);
-        opts.mMode = partition_mode_from_name(pipe_text(rStep, "Mode", ""));
+        opts.mMode = partition_mode_from_name(pipe_text(rStep, "Mode", "eco"));
         opts.mSeed = static_cast<int>(pipe_number(rStep, "Seed", 0));
         opts.mWeightsKey = pipe_text(rStep, "WeightsKey", "");
         opts.mConnectedParts = pipe_flag(rStep, "ConnectedParts", false);
@@ -896,8 +896,8 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         // mesh straight through with one new array attached.
         GradientOptions opts;
         opts.mArrayName = pipe_text(rStep, "Array", "");
-        opts.mOperator = gradient_operator_from_name(pipe_text(rStep, "Operator", ""));
-        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", ""));
+        opts.mOperator = gradient_operator_from_name(pipe_text(rStep, "Operator", "gradient"));
+        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", "green-gauss"));
         opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "cell"));
         opts.mOutputName = pipe_text(rStep, "Output", "");
         const int gcomp = static_cast<int>(pipe_number(rStep, "Component", -1.0));
@@ -918,7 +918,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         // mesh straight through with one new (n,9) array attached.
         HessianOptions opts;
         opts.mArrayName = pipe_text(rStep, "Array", "");
-        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", ""));
+        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", "green-gauss"));
         opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "cell"));
         opts.mOutputName = pipe_text(rStep, "Output", "");
         opts.mOverwrite = true;

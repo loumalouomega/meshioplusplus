@@ -191,7 +191,7 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
 ### 3.11 Coverage and test depth **S**
 
 - **3.11.4 Examples that run.** Python notebooks (`example/python/*.ipynb`), `pytest --codeblocks README.md doc/` (`codeblocks` job), advisory `notebooks-julia`, `notebooks-r`, and `notebooks-octave` jobs, and `notebooks-cpp` (the C++ notebooks compiled as programs by `tools/check_cpp_notebooks.py`) and `notebooks-xeus` (on their own kernel) jobs are wired in `.github/workflows/notebooks.yml`. **S**
-- **3.11.5 Low-coverage production hotspots ranked by SonarCloud.** Direct in-process `_vtx.py` tests (`tests/python/test_vtx_python_twin.py`) are landed using mock `adios2` stand-ins so `_vtx.py` is covered even when `_core` carries ADIOS2. **S**
+- **3.11.5 Low-coverage production hotspots ranked by SonarCloud.** The six files (`_vtx.py`, `_abaqus.py`, `_vtkhdf.py`, `external_mesher.cpp`, `measure.cpp`, `pipeline.cpp`) have tests for what was uncovered, every pipeline step runs in both engines (`tests/python/test_pipeline_every_step.py`), and the coverage job installs the libraries whose tests it skipped (ADIOS2, nibabel, pye57 and others). Left: confirm at least 80% on each in SonarCloud after a `master` scan. **S**
 
 Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#311-coverage-and-test-depth).
 

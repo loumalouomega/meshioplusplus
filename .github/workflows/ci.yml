@@ -3239,8 +3239,10 @@ jobs:
   # --------------------------------------------------------------------------
   # Files read and written by the programs they are for: CalculiX runs the
   # Abaqus decks, FreeFEM integrates over its meshes, pyNastran reads the decks
-  # and .op2 results, Gmsh its own formats, ezdxf audits the drawings and pypcd4
-  # reads the clouds. The tests skip where a program is missing; the variable
+  # and .op2 results, Gmsh its own formats, ezdxf audits the drawings, pypcd4
+  # reads the clouds, and nibabel, pyuff, pye57, pybaqus, lasso-python,
+  # pymapdl-reader, lib3mf, xugrid, scikit-fem, prov and roc-validator take the
+  # formats they are for. The tests skip where a program is missing; the variable
   # below fails every skip, so this job cannot go green without them. Pinned in
   # requirements/crosscheck.in: a new release is checked before it is taken.
   # --------------------------------------------------------------------------
@@ -3278,10 +3280,19 @@ jobs:
         env:
           MESHIOPLUSPLUS_FAIL_ON_SKIP: "1"
         run: >-
-          python -m pytest -n 4 tests/python/test_abaqus.py tests/python/test_dxf.py
-          tests/python/test_freefem.py tests/python/test_gmsh.py
-          tests/python/test_lagrange_gmsh_order.py tests/python/test_nastran.py
+          python -m pytest -n 4 tests/python/test_abaqus.py
+          tests/python/test_abaqus_fil_write.py tests/python/test_ansys_rst.py
+          tests/python/test_dxf.py tests/python/test_e57.py
+          tests/python/test_freefem.py tests/python/test_freesurfer.py
+          tests/python/test_gifti.py tests/python/test_gmsh.py
+          tests/python/test_interop_phase3.py
+          tests/python/test_lagrange_gmsh_order.py
+          tests/python/test_lsdyna_binout_write.py
+          tests/python/test_lsdyna_d3plot.py tests/python/test_nastran.py
           tests/python/test_nastran_op2_write.py tests/python/test_pcd.py
+          tests/python/test_prov_export.py tests/python/test_remote_input.py
+          tests/python/test_threemf.py tests/python/test_threemf_corpus.py
+          tests/python/test_ugrid_nc.py tests/python/test_unv.py
 
   # --------------------------------------------------------------------------
   # The MCP server with its extra installed. The default `test` matrix keeps

@@ -168,7 +168,12 @@ def write(filename, mesh, float_fmt=".16e", binary=False, cad_json=None):
         else:
             sidecar = cad_json
         _cad_json.write(sidecar, mesh, brep=brep)
-    if not binary and not is_buffer(filename, "w") and not _has_mdpa_extras(mesh):
+    if (
+        float_fmt == ".16e"  # the only one the C++ writer has
+        and not binary
+        and not is_buffer(filename, "w")
+        and not _has_mdpa_extras(mesh)
+    ):
         try:
             _core.mdpa_write(str(filename), mesh)
             return

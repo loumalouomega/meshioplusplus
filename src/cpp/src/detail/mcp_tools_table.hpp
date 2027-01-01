@@ -296,7 +296,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"method", "Method"}},
          R"({})",
-         R"({"Method":"rcm"})",
+         R"({})",
          R"({})"},
         {"clean",
          "Clean a mesh: optionally weld coincident points, then drop\ndegenerate cells, "
@@ -752,7 +752,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"operator", "Operator"}, {"method", "Method"}, {"location", "Location"},
           {"output", "Output"}, {"component", "Component"}},
          R"({})",
-         R"({"Operator":"gradient","Method":"green-gauss"})",
+         R"({})",
          R"({})"},
         {"hessian",
          "Hessian (second derivative) of a scalar point_data field -- gradient's companion one "
@@ -768,7 +768,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
           {"method", "Method"}, {"location", "Location"}, {"output", "Output"}},
          R"({})",
-         R"({"Method":"green-gauss"})",
+         R"({})",
          R"({})"},
         {"curvature",
          "Per-vertex mean (H) and Gaussian (K) curvature of a surface mesh --\nthe signed "
@@ -2449,7 +2449,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"method", "Method"}, {"marking", "Marking"}, {"marking_value", "MarkingValue"},
           {"output", "Output"}, {"marked", "Marked"}},
          R"({})",
-         R"({"Method":"zz","Marking":"none"})",
+         R"({})",
          R"({})"},
         {"error_size",
          "A per-point size field from a per-cell error indicator (roadmap 6.10.2), by the "
@@ -3700,7 +3700,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"output_format", "@output_format"}, {"mode", "Mode"},
           {"record_parent_ids", "RecordParentIds"}, {"order", "Order"}, {"full", "Full"}},
          R"({})",
-         R"({"Mode":"linearize","Order":2})",
+         R"({"Order":2})",
          R"({})"},
         {"subdivide_surface",
          "Apply smooth Loop (triangles) or Catmull-Clark (polygonal -> quads)\nsubdivision to a "
@@ -3895,7 +3895,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"region", "Region"}, {"closure", "Closure"}, {"record_levels", "RecordLevels"},
           {"record_hierarchy", "RecordHierarchy"}, {"undo_green_first", "UndoGreenFirst"}},
          R"({})",
-         R"({"Closure":"redgreen"})",
+         R"({})",
          R"({})"},
         {"undo_green",
          "Restore fine's transitional (green) cells to their original parent, read verbatim from "
@@ -4414,7 +4414,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"output_dir", "@output_dir"}, {"name_template", "@name_template"},
           {"connected_parts", "ConnectedParts"}},
          R"({})",
-         R"({"Mode":"eco","RecordIds":false,"GhostLayers":0})",
+         R"({"RecordIds":false,"GhostLayers":0})",
          R"({})"},
         {"filter_points",
          "Remove outliers from and thin a point cloud; steps run in order and\nare off at 0: "
@@ -4495,7 +4495,7 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"arrays", "Names"}, {"scope", "Scope"}, {"lo", "Lo"}, {"hi", "Hi"},
           {"nan_policy", "NanPolicy"}, {"nan_replacement", "NanReplacement"}, {"suffix", "Suffix"}},
          R"({})",
-         R"({"Mode":"clamp","Scope":"component","NanPolicy":"ignore"})",
+         R"({})",
          R"({})"},
         {"tensor_invariants",
          "von Mises / principal / hydrostatic / deviatoric of a symmetric\n(6-component) or "

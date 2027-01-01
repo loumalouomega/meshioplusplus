@@ -107,16 +107,17 @@ def test_items_in_other_parts_are_placed(read):
     assert np.allclose(second.min(axis=0) - first.min(axis=0), [110, 0, 0], atol=1e-3)
 
 
-@pytest.mark.parametrize("name", sorted(READ))
+# lib3mf refuses these two for their slices, which meshio++ does not read.
+_SLICES = {"2ProductionBoxes_OneSliceFile.3mf", "MultiSliceStack_TwoFiles.3mf"}
+
+
+@pytest.mark.parametrize("name", sorted(set(READ) - _SLICES))
 def test_lib3mf_agrees(name):
     lib3mf = pytest.importorskip("lib3mf")
     model = lib3mf.get_wrapper().CreateModel()
     reader = model.QueryReader("3mf")
     reader.SetStrictModeActive(False)
-    try:
-        reader.ReadFromFile(str(HERE / name))
-    except lib3mf.Lib3MF.ELib3MFException as exc:
-        pytest.skip(f"lib3mf 2 refuses the file's slices: {exc}")
+    reader.ReadFromFile(str(HERE / name))
     box = model.GetOutbox()
     points = _quiet(_threemf.read, HERE / name).points
     assert np.allclose(points.min(axis=0), list(box.MinCoordinate), atol=1e-4)

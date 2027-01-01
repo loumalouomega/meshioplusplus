@@ -213,7 +213,7 @@ def _write_buffer(f, file_type, mesh):
     # it has to be before and after each record
     fortran_header = None
     if file_type["type"] == "F":
-        fortran_header = np.array([nitems.nbytes])
+        fortran_header = np.array([nitems.size * np.dtype(itype).itemsize])
         _write_section(f, file_type, fortran_header, itype)
 
     _write_section(f, file_type, nitems, itype)
@@ -223,14 +223,14 @@ def _write_buffer(f, file_type, mesh):
         _write_section(f, file_type, fortran_header, itype)
 
         # start next record
-        fortran_header = mesh.points.nbytes
-        for cell_block in mesh.cells:
-            fortran_header += cell_block.data.nbytes
+        fortran_header = mesh.points.size * np.dtype(ftype).itemsize
+        for key, at in ugrid_meshio_id.items():
+            if at >= 0:
+                fortran_header += mesh.cells[at].data.size * np.dtype(itype).itemsize
         # boundary tags
-        if ugrid_counts["triangle"] > 0:
-            fortran_header += ugrid_counts["triangle"] * np.dtype(itype).itemsize
-        if ugrid_counts["quad"] > 0:
-            fortran_header += ugrid_counts["quad"] * np.dtype(itype).itemsize
+        fortran_header += (ugrid_counts["triangle"] + ugrid_counts["quad"]) * np.dtype(
+            itype
+        ).itemsize
         fortran_header = np.array([fortran_header])
         _write_section(f, file_type, fortran_header, itype)
 
@@ -248,12 +248,6 @@ def _write_buffer(f, file_type, mesh):
         if ugrid_counts[key] == 0:
             continue
 
-        # pick out cell data
-        # for data in mesh.cell_data.values():
-        #     if data.dtype in [np.int8, np.int16, np.int32, np.int64]:
-        #         labels = data
-        #         break
-
         # pick out cell_data
         labels_key, other = _pick_first_int_data(mesh.cell_data)
         if labels_key and other:
@@ -262,7 +256,7 @@ def _write_buffer(f, file_type, mesh):
                 f'Picking {labels_key}, skipping {", ".join(other)}.'
             )
         labels = (
-            mesh.cell_data[labels_key]
+            np.asarray(mesh.cell_data[labels_key][ugrid_meshio_id[key]])
             if labels_key
             else np.ones(ugrid_counts[key], dtype=int)
         )

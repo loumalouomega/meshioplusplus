@@ -355,9 +355,20 @@ Mesh read_tetgen(const std::string& rPath) {
     // region attributes: tetgen:ref, tetgen:ref2, ...
     for (int k = 0; k < ele_attrs; ++k) {
         std::string name = "tetgen:ref" + (k == 0 ? std::string() : std::to_string(k + 1));
-        NDArray a(DType::Int64, {static_cast<std::size_t>(num_tets)});
+        // Region numbers are integers; the attributes of other writers need not be.
+        bool whole = true;
+        for (std::int64_t i = 0; i < num_tets && whole; ++i) {
+            const auto token = ef.mData[static_cast<std::size_t>(i * ecol + 5 + k)];
+            const double v = detail::parse_double_prefix(token);
+            whole = v == std::trunc(v) && std::fabs(v) < 9.2e18;
+        }
+        NDArray a(whole ? DType::Int64 : DType::Float64, {static_cast<std::size_t>(num_tets)});
         for (std::int64_t i = 0; i < num_tets; ++i)
-            a.As<std::int64_t>()[i] = eat(i, 5 + k);
+            if (whole)
+                a.As<std::int64_t>()[i] = eat(i, 5 + k);
+            else
+                a.As<double>()[i] = detail::parse_double_prefix(
+                    ef.mData[static_cast<std::size_t>(i * ecol + 5 + k)]);
         std::vector<NDArray> blocks;
         blocks.push_back(std::move(a));
         mesh.AddCellData(std::move(name), std::move(blocks));
@@ -390,94 +401,35 @@ void write_tetgen(const std::string& rPath, const Mesh& rMesh) {
         if (!fh)
             throw WriteError("Could not open file for writing: " + node_path);
 
-        // Split point_data into one ref key and the remaining attribute keys,
-        // mirroring meshioplusplus.tetgen.write.
-        std::vector<std::string> attr_keys;
-        std::vector<std::string> ref_keys;
-        detail::node_table_split_keys(rMesh, attr_keys, ref_keys);
-        const std::size_t nattr = attr_keys.size();
-        const std::size_t nref = ref_keys.size();
-
+        std::vector<detail::NodeTableArray> attrs, refs;
+        detail::node_table_split_arrays(rMesh, attrs, refs);
         fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-        if (nattr + nref > 0) {
-            fh << "# attribute and marker names: ";
-            bool first = true;
-            for (const auto& k : attr_keys) {
-                fh << (first ? "" : ", ") << k;
-                first = false;
-            }
-            for (const auto& k : ref_keys) {
-                fh << (first ? "" : ", ") << k;
-                first = false;
-            }
-            fh << "\n";
+        if (attrs.size() + refs.size() > 0) {
+            std::vector<detail::NodeTableArray> all = attrs;
+            all.insert(all.end(), refs.begin(), refs.end());
+            fh << "# attribute and marker names: " << detail::node_table_column_names(all) << "\n";
         }
-        fh << npoints << " 3 " << nattr << " " << nref << "\n";
-
-        detail::node_table_write_rows<3>(fh, rMesh, attr_keys, ref_keys);
+        fh << npoints << " 3 " << detail::node_table_num_columns(attrs) << " " << refs.size()
+           << "\n";
+        detail::node_table_write_rows<3>(fh, rMesh, attrs, refs);
     }
 
-    // ---- ele file ----
+    // ---- ele file: one table, whatever the number of tetra blocks ----
     {
         auto fh = detail::make_classic_ofstream(ele_path, std::ios::binary);
         if (!fh)
             throw WriteError("Could not open file for writing: " + ele_path);
-
-        // Cell-data attribute keys, with the first ":ref" key moved to front.
-        std::vector<std::string> attr_keys =
-            rMesh.CellDataNames();  // sorted: deterministic column order
-        if (!attr_keys.empty()) {
-            std::string ref;
-            for (const auto& k : attr_keys)
-                if (k.find(":ref") != std::string::npos) {
-                    ref = k;
-                    break;
-                }
-            if (!ref.empty()) {
-                attr_keys.erase(std::remove(attr_keys.begin(), attr_keys.end(), ref),
-                                attr_keys.end());
-                attr_keys.insert(attr_keys.begin(), ref);
-            }
-        }
-        const std::size_t nattr = attr_keys.size();
-
+        const std::vector<detail::NodeTableArray> arrays =
+            detail::node_table_cell_arrays(rMesh, "tetra");
+        std::size_t ntets = 0;
+        for (const auto cb : rMesh.CellRange())
+            if (cb.Type() == "tetra")
+                ntets += cb.NumCells();
         fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-        if (nattr > 0) {
-            fh << "# attribute names: ";
-            bool first = true;
-            for (const auto& k : attr_keys) {
-                fh << (first ? "" : ", ") << k;
-                first = false;
-            }
-            fh << "\n";
-        }
-
-        for (std::size_t ci = 0; ci < rMesh.NumCellBlocks(); ++ci) {
-            const auto cb = rMesh.Cells(ci);
-            if (cb.Type() != "tetra")
-                continue;
-            const NDArray& conn_array = cb.Conn();
-            std::int64_t n = static_cast<std::int64_t>(detail::rows(conn_array));
-            const detail::Int64View conn(conn_array);
-            // A key without data for this block writes 0, so its view stays empty.
-            std::vector<std::optional<detail::Int64View>> attrs(attr_keys.size());
-            for (std::size_t a = 0; a < attr_keys.size(); ++a)
-                if (ci < rMesh.CellDataNumBlocks(attr_keys[a]))
-                    attrs[a].emplace(rMesh.CellData(attr_keys[a], ci));
-            fh << n << " 4 " << nattr << "\n";
-            for (std::int64_t i = 0; i < n; ++i) {
-                fh << i;
-                for (int c = 0; c < 4; ++c)
-                    fh << " " << conn[static_cast<std::size_t>(i * 4 + c)];
-                for (const auto& attr : attrs) {
-                    if (attr)
-                        fh << " " << (*attr)[static_cast<std::size_t>(i)];
-                    else
-                        fh << " 0";
-                }
-                fh << "\n";
-            }
-        }
+        if (!arrays.empty())
+            fh << "# attribute names: " << detail::node_table_column_names(arrays) << "\n";
+        fh << ntets << " 4 " << detail::node_table_num_columns(arrays) << "\n";
+        detail::node_table_write_cells(fh, rMesh, "tetra", 4, arrays);
     }
 }
 

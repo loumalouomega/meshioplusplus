@@ -163,8 +163,6 @@ def test_every_literal_default_read_matches_the_spec(engine):
         entry = spec[op][key]
         if "kind" not in entry:
             continue  # read with several defaults by design (Generate's shapes)
-        if engine == "cpp" and kind == "text" and default == entry.get("cpp_default"):
-            continue  # C++ passes "" and the name lookup picks the same default
         if kind != entry["kind"] or not _same(kind, entry["default"], default):
             wrong.append(
                 f"{op}.{key} (line {line}): {kind} {default!r}, "

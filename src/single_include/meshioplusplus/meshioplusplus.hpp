@@ -79220,10 +79220,12 @@ std::vector<std::int64_t> read_ints(int Ncid, int Varid, const char* pWho = "net
 // System includes
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -79245,26 +79247,69 @@ inline void node_table_write_marker(std::ostream& rOs, double v) {
 }
 
 /**
- * @brief Split point_data keys into attribute columns and at most one marker
- * column (the first ":ref" key, or else the first key).
+ * @brief A data array of a table: a name and how many columns it takes, one per component.
  */
-inline void node_table_split_keys(const Mesh& rMesh, std::vector<std::string>& rAttrKeys,
-                                  std::vector<std::string>& rRefKeys) {
-    rAttrKeys = rMesh.PointDataNames();  // sorted: deterministic column order
-    if (rAttrKeys.empty())
-        return;
-    for (const auto& k : rAttrKeys)
-        if (k.find(":ref") != std::string::npos) {
-            rRefKeys.push_back(k);
-            break;
+struct NodeTableArray {
+    std::string mName;
+    std::size_t mWidth = 1;
+};
+
+/// The values @p rArray holds for each of @p Rows rows (1 for an empty table).
+inline std::size_t node_table_width(const NDArray& rArray, std::size_t Rows) {
+    return Rows == 0 ? 1 : std::max<std::size_t>(rArray.Size() / Rows, 1);
+}
+
+/// The columns @p rArrays take together.
+inline std::size_t node_table_num_columns(const std::vector<NodeTableArray>& rArrays) {
+    std::size_t n = 0;
+    for (const auto& array : rArrays)
+        n += array.mWidth;
+    return n;
+}
+
+/// The names of the columns, comma separated: `t`, or `v[0], v[1], v[2]` for a vector.
+inline std::string node_table_column_names(const std::vector<NodeTableArray>& rArrays) {
+    std::string out;
+    for (const auto& array : rArrays)
+        for (std::size_t c = 0; c < array.mWidth; ++c) {
+            out += out.empty() ? "" : ", ";
+            out += array.mName;
+            if (array.mWidth > 1)
+                out += "[" + std::to_string(c) + "]";
         }
-    if (!rRefKeys.empty()) {
-        rAttrKeys.erase(std::remove(rAttrKeys.begin(), rAttrKeys.end(), rRefKeys[0]),
-                        rAttrKeys.end());
-    } else {
-        rRefKeys.push_back(rAttrKeys.front());
-        rAttrKeys.erase(rAttrKeys.begin());
-    }
+    return out;
+}
+
+/// Where the first scalar array whose name holds `:ref` is in @p rArrays, or its size.
+inline std::size_t node_table_find_ref(const std::vector<NodeTableArray>& rArrays) {
+    return static_cast<std::size_t>(std::find_if(rArrays.begin(), rArrays.end(),
+                                                 [](const NodeTableArray& rArray) {
+                                                     return rArray.mWidth == 1 &&
+                                                            rArray.mName.find(":ref") !=
+                                                                std::string::npos;
+                                                 }) -
+                                    rArrays.begin());
+}
+
+/**
+ * @brief Split the point data into attribute columns and at most one marker
+ * column (the first scalar ":ref" array, or else the first scalar one).
+ */
+inline void node_table_split_arrays(const Mesh& rMesh, std::vector<NodeTableArray>& rAttrs,
+                                    std::vector<NodeTableArray>& rRefs) {
+    // The names are sorted: a deterministic column order.
+    for (const auto& name : rMesh.PointDataNames())
+        rAttrs.push_back({name, node_table_width(rMesh.PointData(name), rMesh.NumPoints())});
+    std::size_t at = node_table_find_ref(rAttrs);
+    if (at == rAttrs.size())
+        at = static_cast<std::size_t>(
+            std::find_if(rAttrs.begin(), rAttrs.end(),
+                         [](const NodeTableArray& rArray) { return rArray.mWidth == 1; }) -
+            rAttrs.begin());
+    if (at == rAttrs.size())
+        return;
+    rRefs.push_back(rAttrs[at]);
+    rAttrs.erase(rAttrs.begin() + static_cast<std::ptrdiff_t>(at));
 }
 
 /**
@@ -79274,35 +79319,94 @@ inline void node_table_split_keys(const Mesh& rMesh, std::vector<std::string>& r
  */
 template <int Dim>
 void node_table_write_rows(std::ostream& rOs, const Mesh& rMesh,
-                           const std::vector<std::string>& rAttrKeys,
-                           const std::vector<std::string>& rRefKeys) {
+                           const std::vector<NodeTableArray>& rAttrs,
+                           const std::vector<NodeTableArray>& rRefs) {
     const NDArray& points = rMesh.Points();
-    const std::int64_t np = static_cast<std::int64_t>(rMesh.NumPoints());
+    const std::size_t np = rMesh.NumPoints();
     char fbuf[40];
     const DoubleView point_values(points);
     // One view per attribute / reference array, made before the row loop.
-    std::vector<std::optional<DoubleView>> attrs(rAttrKeys.size());
-    for (std::size_t a = 0; a < rAttrKeys.size(); ++a)
-        attrs[a].emplace(rMesh.PointData(rAttrKeys[a]));
-    std::vector<std::optional<DoubleView>> refs(rRefKeys.size());
-    for (std::size_t a = 0; a < rRefKeys.size(); ++a)
-        refs[a].emplace(rMesh.PointData(rRefKeys[a]));
-    for (std::int64_t i = 0; i < np; ++i) {
+    std::vector<std::optional<DoubleView>> attrs(rAttrs.size());
+    for (std::size_t a = 0; a < rAttrs.size(); ++a)
+        attrs[a].emplace(rMesh.PointData(rAttrs[a].mName));
+    std::vector<std::optional<DoubleView>> refs(rRefs.size());
+    for (std::size_t a = 0; a < rRefs.size(); ++a)
+        refs[a].emplace(rMesh.PointData(rRefs[a].mName));
+    for (std::size_t i = 0; i < np; ++i) {
         rOs << i;
-        for (int c = 0; c < Dim; ++c) {
-            snprintf_c(fbuf, sizeof(fbuf), "%.16e",
-                       point_values[static_cast<std::size_t>(i * Dim + c)]);
+        for (std::size_t c = 0; c < Dim; ++c) {
+            snprintf_c(fbuf, sizeof(fbuf), "%.16e", point_values[i * Dim + c]);
             rOs << " " << fbuf;
         }
-        for (const auto& attr : attrs) {
-            snprintf_c(fbuf, sizeof(fbuf), "%.16e", (*attr)[static_cast<std::size_t>(i)]);
-            rOs << " " << fbuf;
-        }
+        for (std::size_t a = 0; a < attrs.size(); ++a)
+            for (std::size_t c = 0; c < rAttrs[a].mWidth; ++c) {
+                snprintf_c(fbuf, sizeof(fbuf), "%.16e", (*attrs[a])[i * rAttrs[a].mWidth + c]);
+                rOs << " " << fbuf;
+            }
         for (const auto& ref : refs) {
             rOs << " ";
-            node_table_write_marker(rOs, (*ref)[static_cast<std::size_t>(i)]);
+            node_table_write_marker(rOs, (*ref)[i]);
         }
         rOs << "\n";
+    }
+}
+
+/**
+ * @brief The cell data of an `.ele` table over the blocks of @p rType, the
+ * first scalar ":ref" array in front.
+ */
+inline std::vector<NodeTableArray> node_table_cell_arrays(const Mesh& rMesh,
+                                                          const std::string& rType) {
+    std::vector<NodeTableArray> out;
+    for (const auto& name : rMesh.CellDataNames()) {  // sorted
+        NodeTableArray array{name, 1};
+        for (std::size_t b = 0; b < rMesh.NumCellBlocks() && b < rMesh.CellDataNumBlocks(name); ++b)
+            if (const auto cb = rMesh.Cells(b); cb.Type() == rType)
+                array.mWidth = std::max(array.mWidth,
+                                        node_table_width(rMesh.CellData(name, b), cb.NumCells()));
+        out.push_back(std::move(array));
+    }
+    if (const std::size_t at = node_table_find_ref(out); at < out.size())
+        std::rotate(out.begin(), out.begin() + static_cast<std::ptrdiff_t>(at),
+                    out.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+    return out;
+}
+
+/**
+ * @brief Write the `.ele` rows of every block of @p rType, numbered on from
+ * block to block: index, @p NodesPerCell nodes and the columns of @p rArrays
+ * through `node_table_write_marker` (0 where a block has none).
+ */
+inline void node_table_write_cells(std::ostream& rOs, const Mesh& rMesh, const std::string& rType,
+                                   std::size_t NodesPerCell,
+                                   const std::vector<NodeTableArray>& rArrays) {
+    std::size_t id = 0;
+    for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
+        const auto cb = rMesh.Cells(b);
+        if (cb.Type() != rType)
+            continue;
+        const Int64View conn(cb.Conn());
+        const std::size_t n = cb.NumCells();
+        std::vector<std::optional<DoubleView>> values(rArrays.size());
+        for (std::size_t a = 0; a < rArrays.size(); ++a)
+            if (b < rMesh.CellDataNumBlocks(rArrays[a].mName))
+                if (const NDArray& array = rMesh.CellData(rArrays[a].mName, b);
+                    array.Size() == n * rArrays[a].mWidth)
+                    values[a].emplace(array);
+        for (std::size_t i = 0; i < n; ++i) {
+            rOs << id++;
+            for (std::size_t c = 0; c < NodesPerCell; ++c)
+                rOs << " " << conn[i * NodesPerCell + c];
+            for (std::size_t a = 0; a < values.size(); ++a)
+                for (std::size_t c = 0; c < rArrays[a].mWidth; ++c) {
+                    rOs << " ";
+                    if (values[a])
+                        node_table_write_marker(rOs, (*values[a])[i * rArrays[a].mWidth + c]);
+                    else
+                        rOs << "0";
+                }
+            rOs << "\n";
+        }
     }
 }
 
@@ -303538,9 +303642,20 @@ Mesh read_tetgen(const std::string& rPath) {
     // region attributes: tetgen:ref, tetgen:ref2, ...
     for (int k = 0; k < ele_attrs; ++k) {
         std::string name = "tetgen:ref" + (k == 0 ? std::string() : std::to_string(k + 1));
-        NDArray a(DType::Int64, {static_cast<std::size_t>(num_tets)});
+        // Region numbers are integers; the attributes of other writers need not be.
+        bool whole = true;
+        for (std::int64_t i = 0; i < num_tets && whole; ++i) {
+            const auto token = ef.mData[static_cast<std::size_t>(i * ecol + 5 + k)];
+            const double v = detail::parse_double_prefix(token);
+            whole = v == std::trunc(v) && std::fabs(v) < 9.2e18;
+        }
+        NDArray a(whole ? DType::Int64 : DType::Float64, {static_cast<std::size_t>(num_tets)});
         for (std::int64_t i = 0; i < num_tets; ++i)
-            a.As<std::int64_t>()[i] = eat(i, 5 + k);
+            if (whole)
+                a.As<std::int64_t>()[i] = eat(i, 5 + k);
+            else
+                a.As<double>()[i] = detail::parse_double_prefix(
+                    ef.mData[static_cast<std::size_t>(i * ecol + 5 + k)]);
         std::vector<NDArray> blocks;
         blocks.push_back(std::move(a));
         mesh.AddCellData(std::move(name), std::move(blocks));
@@ -303573,94 +303688,35 @@ void write_tetgen(const std::string& rPath, const Mesh& rMesh) {
         if (!fh)
             throw WriteError("Could not open file for writing: " + node_path);
 
-        // Split point_data into one ref key and the remaining attribute keys,
-        // mirroring meshioplusplus.tetgen.write.
-        std::vector<std::string> attr_keys;
-        std::vector<std::string> ref_keys;
-        detail::node_table_split_keys(rMesh, attr_keys, ref_keys);
-        const std::size_t nattr = attr_keys.size();
-        const std::size_t nref = ref_keys.size();
-
+        std::vector<detail::NodeTableArray> attrs, refs;
+        detail::node_table_split_arrays(rMesh, attrs, refs);
         fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-        if (nattr + nref > 0) {
-            fh << "# attribute and marker names: ";
-            bool first = true;
-            for (const auto& k : attr_keys) {
-                fh << (first ? "" : ", ") << k;
-                first = false;
-            }
-            for (const auto& k : ref_keys) {
-                fh << (first ? "" : ", ") << k;
-                first = false;
-            }
-            fh << "\n";
+        if (attrs.size() + refs.size() > 0) {
+            std::vector<detail::NodeTableArray> all = attrs;
+            all.insert(all.end(), refs.begin(), refs.end());
+            fh << "# attribute and marker names: " << detail::node_table_column_names(all) << "\n";
         }
-        fh << npoints << " 3 " << nattr << " " << nref << "\n";
-
-        detail::node_table_write_rows<3>(fh, rMesh, attr_keys, ref_keys);
+        fh << npoints << " 3 " << detail::node_table_num_columns(attrs) << " " << refs.size()
+           << "\n";
+        detail::node_table_write_rows<3>(fh, rMesh, attrs, refs);
     }
 
-    // ---- ele file ----
+    // ---- ele file: one table, whatever the number of tetra blocks ----
     {
         auto fh = detail::make_classic_ofstream(ele_path, std::ios::binary);
         if (!fh)
             throw WriteError("Could not open file for writing: " + ele_path);
-
-        // Cell-data attribute keys, with the first ":ref" key moved to front.
-        std::vector<std::string> attr_keys =
-            rMesh.CellDataNames();  // sorted: deterministic column order
-        if (!attr_keys.empty()) {
-            std::string ref;
-            for (const auto& k : attr_keys)
-                if (k.find(":ref") != std::string::npos) {
-                    ref = k;
-                    break;
-                }
-            if (!ref.empty()) {
-                attr_keys.erase(std::remove(attr_keys.begin(), attr_keys.end(), ref),
-                                attr_keys.end());
-                attr_keys.insert(attr_keys.begin(), ref);
-            }
-        }
-        const std::size_t nattr = attr_keys.size();
-
+        const std::vector<detail::NodeTableArray> arrays =
+            detail::node_table_cell_arrays(rMesh, "tetra");
+        std::size_t ntets = 0;
+        for (const auto cb : rMesh.CellRange())
+            if (cb.Type() == "tetra")
+                ntets += cb.NumCells();
         fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-        if (nattr > 0) {
-            fh << "# attribute names: ";
-            bool first = true;
-            for (const auto& k : attr_keys) {
-                fh << (first ? "" : ", ") << k;
-                first = false;
-            }
-            fh << "\n";
-        }
-
-        for (std::size_t ci = 0; ci < rMesh.NumCellBlocks(); ++ci) {
-            const auto cb = rMesh.Cells(ci);
-            if (cb.Type() != "tetra")
-                continue;
-            const NDArray& conn_array = cb.Conn();
-            std::int64_t n = static_cast<std::int64_t>(detail::rows(conn_array));
-            const detail::Int64View conn(conn_array);
-            // A key without data for this block writes 0, so its view stays empty.
-            std::vector<std::optional<detail::Int64View>> attrs(attr_keys.size());
-            for (std::size_t a = 0; a < attr_keys.size(); ++a)
-                if (ci < rMesh.CellDataNumBlocks(attr_keys[a]))
-                    attrs[a].emplace(rMesh.CellData(attr_keys[a], ci));
-            fh << n << " 4 " << nattr << "\n";
-            for (std::int64_t i = 0; i < n; ++i) {
-                fh << i;
-                for (int c = 0; c < 4; ++c)
-                    fh << " " << conn[static_cast<std::size_t>(i * 4 + c)];
-                for (const auto& attr : attrs) {
-                    if (attr)
-                        fh << " " << (*attr)[static_cast<std::size_t>(i)];
-                    else
-                        fh << " 0";
-                }
-                fh << "\n";
-            }
-        }
+        if (!arrays.empty())
+            fh << "# attribute names: " << detail::node_table_column_names(arrays) << "\n";
+        fh << ntets << " 4 " << detail::node_table_num_columns(arrays) << "\n";
+        detail::node_table_write_cells(fh, rMesh, "tetra", 4, arrays);
     }
 }
 
@@ -305059,16 +305115,17 @@ Mesh triangle_read_poly(const std::string& rPath, const std::string& rStem) {
 }
 
 void triangle_write_node_ele(const std::string& rStem, const Mesh& rMesh) {
-    std::vector<std::string> attr_keys, ref_keys;
-    detail::node_table_split_keys(rMesh, attr_keys, ref_keys);
+    std::vector<detail::NodeTableArray> attrs, refs;
+    detail::node_table_split_arrays(rMesh, attrs, refs);
 
     {
         auto fh = detail::make_classic_ofstream(rStem + ".node", std::ios::binary);
         if (!fh)
             throw WriteError("Could not open file for writing: " + rStem + ".node");
         fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-        fh << rMesh.NumPoints() << " 2 " << attr_keys.size() << " " << ref_keys.size() << "\n";
-        detail::node_table_write_rows<2>(fh, rMesh, attr_keys, ref_keys);
+        fh << rMesh.NumPoints() << " 2 " << detail::node_table_num_columns(attrs) << " "
+           << refs.size() << "\n";
+        detail::node_table_write_rows<2>(fh, rMesh, attrs, refs);
     }
 
     // Collect the triangle blocks (must all share one type).
@@ -305083,104 +305140,39 @@ void triangle_write_node_ele(const std::string& rStem, const Mesh& rMesh) {
         ne += cb.NumCells();
     }
 
-    std::vector<std::string> cell_attr_keys = rMesh.CellDataNames();
-    if (!cell_attr_keys.empty()) {
-        std::string ref;
-        for (const auto& k : cell_attr_keys)
-            if (k.find(":ref") != std::string::npos) {
-                ref = k;
-                break;
-            }
-        if (!ref.empty()) {
-            cell_attr_keys.erase(std::remove(cell_attr_keys.begin(), cell_attr_keys.end(), ref),
-                                 cell_attr_keys.end());
-            cell_attr_keys.insert(cell_attr_keys.begin(), ref);
-        }
-    }
-
     auto fh = detail::make_classic_ofstream(rStem + ".ele", std::ios::binary);
     if (!fh)
         throw WriteError("Could not open file for writing: " + rStem + ".ele");
     fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
     const std::size_t npc = tri_type == "triangle6" ? 6 : 3;
-    fh << ne << " " << npc << " " << cell_attr_keys.size() << "\n";
-    std::int64_t id = 0;
-    for (std::size_t ci = 0; ci < rMesh.NumCellBlocks(); ++ci) {
-        const auto cb = rMesh.Cells(ci);
-        if (cb.Type() != tri_type)
-            continue;
-        const detail::Int64View conn(cb.Conn());
-        const std::int64_t n = static_cast<std::int64_t>(cb.NumCells());
-        // A key without data for this block writes 0, so its view stays empty.
-        std::vector<std::optional<detail::DoubleView>> attrs(cell_attr_keys.size());
-        for (std::size_t a = 0; a < cell_attr_keys.size(); ++a)
-            if (ci < rMesh.CellDataNumBlocks(cell_attr_keys[a]))
-                attrs[a].emplace(rMesh.CellData(cell_attr_keys[a], ci));
-        for (std::int64_t i = 0; i < n; ++i) {
-            fh << id++;
-            for (std::size_t c = 0; c < npc; ++c)
-                fh << " " << conn[static_cast<std::size_t>(i * static_cast<std::int64_t>(npc)) + c];
-            for (const auto& attr : attrs) {
-                fh << " ";
-                if (attr)
-                    detail::node_table_write_marker(fh, (*attr)[static_cast<std::size_t>(i)]);
-                else
-                    fh << "0";
-            }
-            fh << "\n";
-        }
-    }
+    const std::vector<detail::NodeTableArray> arrays =
+        detail::node_table_cell_arrays(rMesh, tri_type);
+    fh << ne << " " << npc << " " << detail::node_table_num_columns(arrays) << "\n";
+    detail::node_table_write_cells(fh, rMesh, tri_type, npc, arrays);
 }
 
 void triangle_write_poly(const std::string& rPath, const Mesh& rMesh) {
-    std::vector<std::string> attr_keys, ref_keys;
-    detail::node_table_split_keys(rMesh, attr_keys, ref_keys);
+    std::vector<detail::NodeTableArray> attrs, refs;
+    detail::node_table_split_arrays(rMesh, attrs, refs);
 
-    // Segment markers: the first ":ref" cell_data key, when present.
-    std::string seg_ref;
-    for (const auto& k : rMesh.CellDataNames())
-        if (k.find(":ref") != std::string::npos) {
-            seg_ref = k;
-            break;
-        }
+    // Segment markers: the first scalar ":ref" cell data, when present.
+    std::vector<detail::NodeTableArray> markers = detail::node_table_cell_arrays(rMesh, "line");
+    markers.resize(detail::node_table_find_ref(markers) == 0 && !markers.empty() ? 1 : 0);
 
     auto fh = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!fh)
         throw WriteError("Could not open file for writing: " + rPath);
     fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-    fh << rMesh.NumPoints() << " 2 " << attr_keys.size() << " " << ref_keys.size() << "\n";
-    detail::node_table_write_rows<2>(fh, rMesh, attr_keys, ref_keys);
+    fh << rMesh.NumPoints() << " 2 " << detail::node_table_num_columns(attrs) << " " << refs.size()
+       << "\n";
+    detail::node_table_write_rows<2>(fh, rMesh, attrs, refs);
 
     std::size_t ns = 0;
     for (const auto cb : rMesh.CellRange())
         if (cb.Type() == "line")
             ns += cb.NumCells();
-    fh << ns << " " << (seg_ref.empty() ? 0 : 1) << "\n";
-    std::int64_t id = 0;
-    for (std::size_t ci = 0; ci < rMesh.NumCellBlocks(); ++ci) {
-        const auto cb = rMesh.Cells(ci);
-        if (cb.Type() != "line")
-            continue;
-        const detail::Int64View conn(cb.Conn());
-        const std::int64_t n = static_cast<std::int64_t>(cb.NumCells());
-        std::optional<detail::DoubleView> seg_values;
-        if (!seg_ref.empty() && ci < rMesh.CellDataNumBlocks(seg_ref))
-            seg_values.emplace(rMesh.CellData(seg_ref, ci));
-        for (std::int64_t i = 0; i < n; ++i) {
-            fh << id++ << " " << conn[static_cast<std::size_t>(i * 2)] << " "
-               << conn[static_cast<std::size_t>(i * 2 + 1)];
-            if (!seg_ref.empty()) {
-                fh << " ";
-                if (seg_values)
-                    // guarded by the enclosing if
-                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-                    detail::node_table_write_marker(fh, (*seg_values)[static_cast<std::size_t>(i)]);
-                else
-                    fh << "0";
-            }
-            fh << "\n";
-        }
-    }
+    fh << ns << " " << markers.size() << "\n";
+    detail::node_table_write_cells(fh, rMesh, "line", 2, markers);
     fh << "0\n";  // holes
 }
 
@@ -392143,7 +392135,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         opts.mRecordLevels = pipe_flag(rStep, "RecordLevels", false);
         opts.mRecordHierarchy = pipe_flag(rStep, "RecordHierarchy", false);
         opts.mUndoGreenFirst = pipe_flag(rStep, "UndoGreenFirst", false);
-        opts.mClosure = refine_closure_from_name(pipe_text(rStep, "Closure", ""));
+        opts.mClosure = refine_closure_from_name(pipe_text(rStep, "Closure", "redgreen"));
         opts.mCells = pipe_ivec(rStep, "Cells");
         opts.mRegion = pipe_text(rStep, "Region", "");
         opts.mPredicateArray = pipe_text(rStep, "Array", "");
@@ -392219,7 +392211,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         // By name: a registered graph partitioner ("metis", "scotch") resolves too.
         opts.mMethodName = pipe_text(rStep, "Method", "auto");
         opts.mImbalance = pipe_number(rStep, "Imbalance", 0.03);
-        opts.mMode = partition_mode_from_name(pipe_text(rStep, "Mode", ""));
+        opts.mMode = partition_mode_from_name(pipe_text(rStep, "Mode", "eco"));
         opts.mSeed = static_cast<int>(pipe_number(rStep, "Seed", 0));
         opts.mWeightsKey = pipe_text(rStep, "WeightsKey", "");
         opts.mConnectedParts = pipe_flag(rStep, "ConnectedParts", false);
@@ -392531,8 +392523,8 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         // mesh straight through with one new array attached.
         GradientOptions opts;
         opts.mArrayName = pipe_text(rStep, "Array", "");
-        opts.mOperator = gradient_operator_from_name(pipe_text(rStep, "Operator", ""));
-        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", ""));
+        opts.mOperator = gradient_operator_from_name(pipe_text(rStep, "Operator", "gradient"));
+        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", "green-gauss"));
         opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "cell"));
         opts.mOutputName = pipe_text(rStep, "Output", "");
         const int gcomp = static_cast<int>(pipe_number(rStep, "Component", -1.0));
@@ -392553,7 +392545,7 @@ std::optional<Mesh> pipe_try_dispatch_a(Mesh& mesh, const PipelineStep& rStep,
         // mesh straight through with one new (n,9) array attached.
         HessianOptions opts;
         opts.mArrayName = pipe_text(rStep, "Array", "");
-        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", ""));
+        opts.mMethod = gradient_method_from_name(pipe_text(rStep, "Method", "green-gauss"));
         opts.mLocation = data_location_from_name(pipe_text(rStep, "Location", "cell"));
         opts.mOutputName = pipe_text(rStep, "Output", "");
         opts.mOverwrite = true;
@@ -394253,8 +394245,8 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         // marking) array attached.
         ErrorOptions opts;
         opts.mArrayName = pipe_text(rStep, "Array", "");
-        opts.mMethod = error_method_from_name(pipe_text(rStep, "Method", ""));
-        opts.mMarking = error_marking_from_name(pipe_text(rStep, "Marking", ""));
+        opts.mMethod = error_method_from_name(pipe_text(rStep, "Method", "zz"));
+        opts.mMarking = error_marking_from_name(pipe_text(rStep, "Marking", "none"));
         opts.mMarkingValue = pipe_number(rStep, "MarkingValue", 0.0);
         opts.mOutputName = pipe_text(rStep, "Output", "");
         opts.mMarkedName = pipe_text(rStep, "Marked", "");
@@ -394960,7 +394952,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         return pipe_apply_transform(mesh, rStep, rReport);
     if (op == "ConvertCells") {
         ConvertCellsOptions opts;
-        opts.mMode = convert_cells_mode_from_name(pipe_text(rStep, "Mode", ""));
+        opts.mMode = convert_cells_mode_from_name(pipe_text(rStep, "Mode", "linearize"));
         opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
         const int order = static_cast<int>(pipe_number(rStep, "Order", 0));
         opts.mOrder = order > 0 ? order : (opts.mMode == ConvertCellsMode::Reduce ? 1 : 2);
@@ -395112,7 +395104,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         return out;
     }
     if (op == "Reorder") {
-        auto result = reorder(mesh, reorder_method_from_name(pipe_text(rStep, "Method", "")));
+        auto result = reorder(mesh, reorder_method_from_name(pipe_text(rStep, "Method", "rcm")));
         pipe_push_step(rReport, rStep);
         return std::move(result.mMesh);
     }
@@ -395155,13 +395147,13 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
     }
     if (op == "DataCondition") {
         DataConditionOptions opts;
-        opts.mode = condition_mode_from_name(pipe_text(rStep, "Mode", ""));
+        opts.mode = condition_mode_from_name(pipe_text(rStep, "Mode", "clamp"));
         opts.location = data_location_from_name(pipe_text(rStep, "Location", "point"));
         opts.names = pipe_svec(rStep, "Names");
-        opts.scope = condition_scope_from_name(pipe_text(rStep, "Scope", ""));
+        opts.scope = condition_scope_from_name(pipe_text(rStep, "Scope", "component"));
         opts.lo = pipe_number(rStep, "Lo", 0.0);
         opts.hi = pipe_number(rStep, "Hi", 1.0);
-        opts.nan_policy = nan_policy_from_name(pipe_text(rStep, "NanPolicy", ""));
+        opts.nan_policy = nan_policy_from_name(pipe_text(rStep, "NanPolicy", "ignore"));
         opts.nan_replacement = pipe_number(rStep, "NanReplacement", 0.0);
         opts.suffix = pipe_text(rStep, "Suffix", "");
         Mesh out = data_condition(mesh, opts);
@@ -395189,7 +395181,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         if (op == "ToCell") {
             out = point_data_to_cell_data(mesh, opts);
         } else {
-            opts.weight = cell_point_weight_from_name(pipe_text(rStep, "Weight", ""));
+            opts.weight = cell_point_weight_from_name(pipe_text(rStep, "Weight", "uniform"));
             out = cell_data_to_point_data(mesh, opts);
         }
         pipe_push_step(rReport, rStep);

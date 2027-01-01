@@ -177,7 +177,7 @@ A consumer's strict build must not break on the headers: `tools/check_headers.py
 | Duplication, cognitive complexity, hotspots | SonarCloud and `tools/dup_report.py` | Whole-project metrics, no clang-tidy equivalent |
 | Data-flow and memory (`clang-analyzer-*`, GCC `-fanalyzer`) | Scheduled analyzer job (roadmap 3.10.2) | Slow and noisy on C++; kept off pull requests |
 | Sanitizers, fuzzing, coverage | Their own jobs | Dynamic, not static |
-| Written files in other programs | The `crosscheck` job of `ci.yml` | Dynamic too: CalculiX, FreeFEM, pyNastran, Gmsh, ezdxf and pypcd4 read the files meshio++ writes, and a skipped test fails (`MESHIOPLUSPLUS_FAIL_ON_SKIP=1`) |
+| Written files in other programs | The `crosscheck` job of `ci.yml` | Dynamic too: CalculiX, FreeFEM, pyNastran, Gmsh, ezdxf, pypcd4, nibabel, pyuff, pye57, pybaqus, lasso-python, pymapdl-reader, lib3mf, xugrid, scikit-fem, prov and roc-validator read the files meshio++ writes or give the values its readers are checked against, and a skipped test fails (`MESHIOPLUSPLUS_FAIL_ON_SKIP=1`) |
 | Python lint and typing | `pre-commit`, mypy | Not clang-tidy's concern |
 
 clice (roadmap 3.23) would run clang-tidy's checks, so it owns no family of its own.

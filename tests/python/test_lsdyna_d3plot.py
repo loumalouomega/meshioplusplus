@@ -102,9 +102,7 @@ def _same(a, b):
 @pytest.mark.parametrize("path", FAMILIES, ids=[_id(p) for p in FAMILIES])
 @pytest.mark.parametrize("step", [0, 1, -1])
 def test_engines_agree_on_every_family(path, step):
-    n = len(py_d3plot.time_values(path))
-    if step >= n:
-        pytest.skip("fewer states")
+    step = min(step, len(py_d3plot.time_values(path)) - 1)
     _same(
         meshioplusplus.lsdyna_d3plot.read(path, time_step=step),
         py_d3plot.read(path, time_step=step),
@@ -879,6 +877,25 @@ def test_written_family_keeps_what_the_reader_returns(tmp_path, name, double):
     assert (core / "d3plot").read_bytes() == (twin / "d3plot").read_bytes()
     for read in (meshioplusplus.read, py_d3plot.read):
         _same_state(source, read(str(core / "d3plot")))
+
+
+def test_the_public_writer_passes_double_on(tmp_path):
+    """``write(double=True)`` gave the flag to the core as its file size limit, so
+    the file had single precision."""
+    source = py_d3plot.read(str(_FIXTURES / "lasso" / "d3plot_beamip" / "d3plot"))
+    for double in (False, True):
+        folder, twin = tmp_path / f"{double}", tmp_path / f"twin-{double}"
+        folder.mkdir()
+        twin.mkdir()
+        meshioplusplus.lsdyna_d3plot.write(folder / "d3plot", source, double=double)
+        py_write.write(str(twin / "d3plot"), source, double=double)
+        assert [p.name for p in folder.iterdir()] == ["d3plot"]
+        data = (folder / "d3plot").read_bytes()
+        assert data == (twin / "d3plot").read_bytes()
+        # The file type (1, a d3plot), the twelfth word of the header.
+        assert struct.unpack_from(
+            "<q" if double else "<i", data, 88 if double else 44
+        ) == (1,)
 
 
 def test_written_higher_order_cells_round_trip(tmp_path):

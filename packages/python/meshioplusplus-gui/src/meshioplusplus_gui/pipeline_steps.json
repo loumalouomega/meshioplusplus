@@ -175,7 +175,6 @@
           "name": "Closure",
           "kind": "text",
           "default": "redgreen",
-          "cpp_default": "",
           "description": "Non-conforming refinement closure strategy (e.g. redgreen or mixed_green)."
         },
         {
@@ -354,7 +353,6 @@
           "name": "Mode",
           "kind": "text",
           "default": "eco",
-          "cpp_default": "",
           "description": "Mode parameter."
         },
         {
@@ -604,14 +602,12 @@
           "name": "Operator",
           "kind": "text",
           "default": "gradient",
-          "cpp_default": "",
           "description": "Operator parameter."
         },
         {
           "name": "Method",
           "kind": "text",
           "default": "green-gauss",
-          "cpp_default": "",
           "description": "Algorithm variant name."
         },
         {
@@ -655,7 +651,6 @@
           "name": "Method",
           "kind": "text",
           "default": "green-gauss",
-          "cpp_default": "",
           "description": "Algorithm variant name."
         },
         {
@@ -4938,14 +4933,12 @@
           "name": "Method",
           "kind": "text",
           "default": "zz",
-          "cpp_default": "",
           "description": "Algorithm variant name."
         },
         {
           "name": "Marking",
           "kind": "text",
           "default": "none",
-          "cpp_default": "",
           "description": "Marking parameter."
         },
         {
@@ -6814,7 +6807,6 @@
           "name": "Mode",
           "kind": "text",
           "default": "linearize",
-          "cpp_default": "",
           "description": "Mode parameter."
         },
         {
@@ -7173,7 +7165,6 @@
           "name": "Method",
           "kind": "text",
           "default": "rcm",
-          "cpp_default": "",
           "description": "Algorithm variant name."
         }
       ],
@@ -7355,7 +7346,6 @@
           "name": "Mode",
           "kind": "text",
           "default": "clamp",
-          "cpp_default": "",
           "description": "Mode parameter."
         },
         {
@@ -7372,7 +7362,6 @@
           "name": "Scope",
           "kind": "text",
           "default": "component",
-          "cpp_default": "",
           "description": "Scope parameter."
         },
         {
@@ -7391,7 +7380,6 @@
           "name": "NanPolicy",
           "kind": "text",
           "default": "ignore",
-          "cpp_default": "",
           "description": "Nan Policy parameter."
         },
         {
@@ -7488,7 +7476,6 @@
           "name": "Weight",
           "kind": "text",
           "default": "uniform",
-          "cpp_default": "",
           "description": "Weight parameter."
         }
       ],

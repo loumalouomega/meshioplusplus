@@ -196,7 +196,8 @@ TEST(Pipeline, TetrahedralizeFillsTheSurface) {
         // The native octree backend, always built: the boundary fitted.
         PipelineReport fitted;
         Mesh out = meshioplusplus::apply_pipeline_step(
-            clone_mesh(sphere), step("Tetrahedralize", {{"Backend", std::string("octree")}}), fitted);
+            clone_mesh(sphere), step("Tetrahedralize", {{"Backend", std::string("octree")}}),
+            fitted);
         ASSERT_EQ(fitted.mSteps.size(), 1u);
         const auto& c = fitted.mSteps[0].mCounters;
         EXPECT_GT(c[0].second, 0.0);
@@ -205,10 +206,10 @@ TEST(Pipeline, TetrahedralizeFillsTheSurface) {
         EXPECT_TRUE(out.HasCellData(meshioplusplus::kTetrahedralizeRegion));
     }
     if (!meshioplusplus::tetrahedralize_has_netgen()) {
-        EXPECT_THROW(
-            meshioplusplus::apply_pipeline_step(
-                clone_mesh(sphere), step("Tetrahedralize", {{"Backend", std::string("netgen")}}), report),
-            meshioplusplus::Unsupported);
+        EXPECT_THROW(meshioplusplus::apply_pipeline_step(
+                         clone_mesh(sphere),
+                         step("Tetrahedralize", {{"Backend", std::string("netgen")}}), report),
+                     meshioplusplus::Unsupported);
         return;
     }
     Mesh out = meshioplusplus::apply_pipeline_step(
@@ -823,6 +824,205 @@ TEST(Pipeline, StepValidationErrors) {
                  std::invalid_argument);
 }
 
+/// The refusal @p rCall ends in, or "accepted".
+template <class TCall>
+std::string refusal(const TCall& rCall) {
+    try {
+        rCall();
+    } catch (const std::exception& r_err) {
+        return r_err.what();
+    }
+    return "accepted";
+}
+
+TEST(Pipeline, EveryMistypedParameterIsNamed) {
+    using Numbers = std::vector<double>;
+    using Texts = std::vector<std::string>;
+    const std::vector<std::pair<PipelineStep, std::string>> cases = {
+        {step("Partition", {{"Method", 3.0}}), "parameter 'Method' must be a string"},
+        {step("Transform", {{"Translate", true}}), "'Translate' must be an array of numbers"},
+        {step("Transform", {{"Scale", Numbers{1.0, 2.0}}}), "'Scale' expects one number or an"},
+        {step("Transform", {{"Matrix", Numbers{1.0}}}), "'Matrix' expects 16 values"},
+        {step("GeodesicDistance", {{"Sources", Numbers{0.5}}}), "'Sources' must hold integers"},
+        {step("GeodesicDistance", {{"Sources", true}}), "'Sources' must be an array of integers"},
+        {step("DataDrop", {{"Point", 1.0}}), "'Point' must be an array of strings"},
+        {step("DataRename", {{"Point", Texts{"t"}}}), "must be 'OLD:NEW'"},
+        {step("FitPrimitives", {{"Types", Texts{"blob"}}}), "unknown primitive type 'blob'"},
+        {step("RefinePatches", {{"RansacSeed", -1.0}}), "'RansacSeed' must be an integer in"},
+        {step("RefinePatches", {{"RansacSeed", 0.5}}), "'RansacSeed' must be an integer in"},
+        {step("RefinePatches", {{"RansacSeed", std::int64_t(-1)}}), "must be an integer in"},
+        {step("RefinePatches", {{"RansacSeed", std::string("a")}}), "must be an integer in"},
+        {step("Snapshot", {{"Path", std::string("x.png")}, {"Background", std::string("red")}}),
+         "'Background' must be #rrggbb, #rrggbbaa or none"},
+        {step("Snapshot", {{"Path", std::string("x.png")}, {"Background", std::string("#12345g")}}),
+         "'Background' must be #rrggbb, #rrggbbaa or none"},
+        {step("Snapshot", {{"Path", std::string("x.png")}, {"Shading", std::string("matte")}}),
+         "'Shading' must be one of none, flat, smooth, not 'matte'"},
+        {step("Snapshot", {{"Path", std::string("x.png")}, {"Cutaway", Numbers{1.0, 2.0}}}),
+         "'Cutaway' must be one or two planes of six numbers each"},
+        {step("Adapt", {{"Frozen", std::string("nope")}}), "names no point region 'nope'"},
+    };
+    for (const auto& [bad, why] : cases) {
+        const std::string got = refusal([&, &r_bad = bad] {
+            PipelineReport report;
+            meshioplusplus::apply_pipeline_step(mt::tri_mesh(), r_bad, report);
+        });
+        EXPECT_NE(got.find(why), std::string::npos) << got;
+        EXPECT_NE(got.find(bad.mOp), std::string::npos) << got;
+    }
+}
+
+TEST(Pipeline, NumbersAndListsAreReadInEverySpelling) {
+    PipelineReport report;
+    // A row-major matrix: x and y swapped, then moved by 2 along z.
+    const Mesh moved = meshioplusplus::apply_pipeline_step(
+        mt::tri_mesh(),
+        step("Transform", {{"Matrix", std::vector<double>{0, 1, 0, 0, 1, 0, 0, 0,  //
+                                                          0, 0, 1, 2, 0, 0, 0, 1}}}),
+        report);
+    const Mesh tri = mt::tri_mesh();
+    for (std::size_t i = 0; i < tri.NumPoints(); ++i) {
+        const double* a = tri.Points().As<double>() + 3 * i;
+        const double* b = moved.Points().As<double>() + 3 * i;
+        EXPECT_EQ(b[0], a[1]);
+        EXPECT_EQ(b[1], a[0]);
+        EXPECT_EQ(b[2], a[2] + 2.0);
+    }
+    // Whole doubles are integers, and integers are numbers.
+    for (const meshioplusplus::PipelineValue& r_sources :
+         {meshioplusplus::PipelineValue(std::vector<double>{0.0, 1.0}),
+          meshioplusplus::PipelineValue(std::vector<std::int64_t>{0, 1})}) {
+        const Mesh far = meshioplusplus::apply_pipeline_step(
+            mt::tri_mesh(), step("GeodesicDistance", {{"Sources", r_sources}}), report);
+        EXPECT_EQ(far.NumPoints(), tri.NumPoints());
+    }
+    const Mesh shifted = meshioplusplus::apply_pipeline_step(
+        mt::tri_mesh(), step("Transform", {{"Translate", std::vector<std::int64_t>{1, 0, 0}}}),
+        report);
+    EXPECT_EQ(shifted.Points().As<double>()[0], tri.Points().As<double>()[0] + 1.0);
+}
+
+TEST(Pipeline, ASnapshotTakesEveryViewKey) {
+    const std::string path = mt::temp_path(".png");
+    PipelineReport report;
+    Mesh mesh = mt::tri_mesh();
+    meshioplusplus::NDArray t =
+        meshioplusplus::NDArray::Uninit(meshioplusplus::DType::Float64, {mesh.NumPoints()});
+    for (std::size_t i = 0; i < mesh.NumPoints(); ++i)
+        t.As<double>()[i] = static_cast<double>(i);
+    mesh.AddPointData("t", std::move(t));
+    meshioplusplus::apply_pipeline_step(
+        std::move(mesh),
+        step("Snapshot", {{"Path", path},
+                          {"Width", 40.0},
+                          {"Height", 30.0},
+                          {"Perspective", true},
+                          {"Background", std::string("none")},
+                          {"FillColor", std::string("#A0b0C0")},
+                          {"StreamColor", std::string("#a0B0c080")},
+                          {"ColorBy", std::string("t")},
+                          {"Component", 0.0},
+                          {"VMin", 0.0},
+                          {"VMax", 2.0},
+                          {"ClipLow", 1.0},
+                          {"ClipHigh", 99.0},
+                          {"Cutaway", std::vector<double>{0, 0, 0, 0, 0, 1}}}),
+        report);
+    EXPECT_TRUE(std::filesystem::exists(path));
+    ASSERT_EQ(report.mSteps.size(), 1u);
+}
+
+/// A run over the unit cube's B-rep of @p Steps, without the full `MeshCad` suites.
+PipelineReport run_cube(std::vector<PipelineStep> Steps) {
+    Pipeline pipe;
+    pipe.mVersion = 2;
+    pipe.mInput.mPath = (std::filesystem::path(__FILE__).parent_path() / ".." / "python" /
+                         "meshes" / "cad_json" / "unit_cube.cad.json")
+                            .string();
+    pipe.mOutput.mPath = mt::temp_path(".vtu");
+    pipe.mSteps = std::move(Steps);
+    return meshioplusplus::run_pipeline(pipe);
+}
+
+TEST(Pipeline, AModelStepTakesEverySpelling) {
+    const auto counter = [](const PipelineReport& rReport, const std::string& rName) {
+        for (const auto& [name, value] : rReport.mSteps.back().mCounters)
+            if (name == rName)
+                return value;
+        return -1.0;
+    };
+    const PipelineReport plain = run_cube({step("MeshCadSurface", {{"TargetSize", 0.5}})});
+    EXPECT_EQ(counter(plain, "NumFaces"), 6.0);
+    EXPECT_EQ(counter(plain, "NumOpenEdges"), 0.0);
+    const PipelineReport quads = run_cube(
+        {step("IgaRefine", {{"Subdivisions", 2.0}, {"Elevate", std::vector<std::int64_t>{1}}}),
+         step("MeshCadSurface", {{"TargetSize", 0.5},
+                                 {"SmoothMethod", std::string("odt")},
+                                 {"SmoothIterations", 2.0},
+                                 {"Metric", std::string("varying")},
+                                 {"FaceSizes", std::vector<double>{0, 0.25}},
+                                 {"Quads", std::string("dominant")},
+                                 {"QuadPairs", std::string("greedy")}})});
+    EXPECT_GT(counter(quads, "NumQuads"), 0.0);
+    const std::vector<std::pair<PipelineStep, std::string>> refused = {
+        {step("MeshCadSurface"), "'TargetSize' is required"},
+        {step("MeshCadSurface", {{"TargetSize", 0.5}, {"SmoothMethod", std::string("x")}}),
+         "'SmoothMethod' must be 'laplacian' or 'odt'"},
+        {step("MeshCadSurface", {{"TargetSize", 0.5}, {"Metric", std::string("x")}}),
+         "'Metric' must be 'mean' or 'varying'"},
+        {step("MeshCadSurface", {{"TargetSize", 0.5}, {"Quads", std::string("x")}}),
+         "'Quads' must be 'none', 'dominant' or 'all'"},
+        {step("MeshCadSurface", {{"TargetSize", 0.5}, {"QuadPairs", std::string("x")}}),
+         "'QuadPairs' must be 'matching' or 'greedy'"},
+        {step("MeshCadSurface", {{"TargetSize", 0.5}, {"FaceSizes", std::vector<double>{1}}}),
+         "'FaceSizes' must list index, size pairs"},
+        {step("MeshCadSurface",
+              {{"TargetSize", 0.5}, {"EdgeSizes", std::vector<double>{0.5, 0.1}}}),
+         "'EdgeSizes': an index must be an integer"},
+        {step("IgaRefine", {{"Subdivisions", std::vector<std::int64_t>{1, 1, 1, 1}}}),
+         "'Subdivisions' must be a number or 1 to 3 integers"},
+    };
+    for (const auto& [bad, why] : refused) {
+        const std::string got = refusal([&, &r_bad = bad] { run_cube({r_bad}); });
+        EXPECT_NE(got.find(why), std::string::npos) << got;
+    }
+}
+
+TEST(Pipeline, RunsAreRefusedBeforeAnythingIsRead) {
+    const auto run = [](int Version, std::string In, std::string Out,
+                        std::vector<PipelineStep> Steps) {
+        return refusal([&] {
+            Pipeline pipe;
+            pipe.mVersion = Version;
+            pipe.mInput.mPath = std::move(In);
+            pipe.mOutput.mPath = std::move(Out);
+            pipe.mSteps = std::move(Steps);
+            meshioplusplus::run_pipeline(pipe);
+        });
+    };
+    const auto inputs = [](const char* pOp, std::vector<std::string> Paths) {
+        return step(pOp, {{"Inputs", std::move(Paths)}});
+    };
+    const std::vector<std::pair<std::string, std::string>> cases = {
+        {run(3, "in.vtu", "out.vtu", {}), "unsupported Version 3"},
+        {run(1, "", "out.vtu", {}), "Input.Path is required"},
+        {run(1, "in.vtu", "", {}), "Output.Path is required"},
+        {run(2, "in.vtu", "out{x}.vtu", {}), "unsupported Version 2 output token"},
+        {run(2, "in.vtu", "out.vtu", {step("Split")}), "Split must be terminal"},
+        {run(2, "in.vtu", "out.vtu", {step("Partition", {{"GhostLayers", 1.0}})}),
+         "require partition fan-out"},
+        {run(1, "in.vtu", "{key}.vtu", {}), "requires Version 2 and a terminal"},
+        {run(2, "in.vtu", "{part}.vtu", {step("Clean")}), "needs {key} for Split or {part}"},
+        {run(2, "in.vtu", "{part}{x}.vtu", {step("Partition")}), "unsupported Output.Pattern"},
+        {run(2, "in.vtu", "out.vtu", {step("Merge", {{"Nope", 1.0}})}), "unknown key 'Nope'"},
+        {run(2, "in.vtu", "out.vtu", {step("Merge")}), "requires at least one path"},
+        {run(2, "in.vtu", "out.vtu", {inputs("Interpolate", {"a", "b"})}), "exactly one path"},
+        {run(2, "in.vtu", "out.vtu", {inputs("Merge", {""})}), "paths must not be empty"},
+    };
+    for (const auto& [got, why] : cases)
+        EXPECT_NE(got.find(why), std::string::npos) << got;
+}
+
 // ---------------------------------------------------------------------------
 // The JSON front-end.
 // ---------------------------------------------------------------------------
@@ -950,7 +1150,8 @@ TEST(PipelineJson, GenerateNeedsNoInput) {
         "Version": 1,
         "Operations": [{"Op": "Generate", "Shape": "box", "Dims": [2, 2, 2],
                         "CellType": "tetra", "Order": 2}],
-        "Output": {"Path": ")" + out_path + R"("}
+        "Output": {"Path": ")" +
+                             out_path + R"("}
     })";
     const PipelineReport report = meshioplusplus::run_pipeline_json(text);
     ASSERT_EQ(report.mSteps.size(), 1u);

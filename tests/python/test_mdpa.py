@@ -3060,3 +3060,10 @@ def test_data_as_kratos_reads_it(tmp_path, write):
     for name in ("TEMPERATURE", "VELOCITY"):
         np.testing.assert_array_equal(back.point_data[name], mesh.point_data[name])
     assert "TEMPERATURE_fixed_status" not in back.point_data
+
+
+def test_float_fmt_reaches_the_file(tmp_path):
+    """The C++ writer has one number format and dropped ``float_fmt``."""
+    path = tmp_path / "m.mdpa"
+    meshioplusplus.mdpa.write(path, helpers.tri_mesh, float_fmt=".3f")
+    assert "1.000 1.000 0.000" in path.read_text()

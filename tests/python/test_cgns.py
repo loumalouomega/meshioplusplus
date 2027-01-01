@@ -1239,3 +1239,13 @@ def test_regions_of_the_earlier_layout_are_still_read(tmp_path):
     readers = [_cgns.read] + ([_core.cgns_read] if _HAS_HDF5 else [])
     for read in readers:
         assert _region_rows(read(str(p))) == _region_rows(_regions_mesh())
+
+
+def test_an_unknown_compression_is_refused(tmp_path):
+    """``compression="none"`` used to give a gzip file."""
+    path = tmp_path / "m.cgns"
+    with pytest.raises(meshioplusplus.WriteError, match="None or 'gzip', got 'none'"):
+        meshioplusplus.cgns.write(path, helpers.tri_mesh, compression="none")
+    with pytest.raises(meshioplusplus.WriteError, match="None or 'gzip', got 'none'"):
+        meshioplusplus.cgns.SeriesWriter(path, compression="none")
+    assert not path.exists()
