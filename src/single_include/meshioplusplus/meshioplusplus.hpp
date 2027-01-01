@@ -73282,10 +73282,10 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"sniff",
-         "Identify a mesh file's format from its leading bytes (a directory: the\nfiles it holds)"
-         " and its extension.",
-         R"({"type":"object","properties":{"input_path":{"type":"string"}},"required":["input_pa)"
-         R"(th"]})",
+         "Identify a mesh file's format from its leading bytes (a directory: the\nfiles it "
+         "holds) and its extension.",
+         R"({"type":"object","properties":{"input_path":{"type":"string"}},"required":[")"
+         R"(input_path"]})",
          "",
          {},
          R"({})",
@@ -73294,16 +73294,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"detect",
          "Rank every format a file could be: certain (a content signature\nmatched), likely (the "
          "extension names it and its metadata reads) or\nguess (the extension alone).",
-         R"({"type":"object","properties":{"input_path":{"type":"string"}},"required":["input_pa)"
-         R"(th"]})",
+         R"({"type":"object","properties":{"input_path":{"type":"string"}},"required":[")"
+         R"(input_path"]})",
          "",
          {},
          R"({})",
          R"({})",
          R"({})"},
         {"info",
-         "Fast file summary without loading heavy arrays: point/cell counts,\ncell blocks, data-a"
-         "rray names, named regions, time steps, format.",
+         "Fast file summary without loading heavy arrays: point/cell counts,\ncell blocks, "
+         "data-array names, named regions, time steps, format.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"file_format":{"anyOf")"
          R"(:[{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path"]})",
          "",
@@ -73313,33 +73313,33 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"stats",
          "Geometric statistics: bounding box, centroid, total area, signed and\nunsigned volume, "
-         "per-type cell counts, inverted-cell count. ghosts is\nkeep|drop for the halo of a .pvtu"
-         "/.pvtp/.pvd.",
+         "per-type cell counts, inverted-cell count. ghosts is\nkeep|drop for the halo of a "
+         ".pvtu/.pvtp/.pvd.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"file_format":{"anyOf")"
          R"(:[{"type":"string"},{"type":"null"}],"default":null},"time_step":{"type":"integer",")"
-         R"(default":0},"piece":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null},"g)"
-         R"(hosts":{"type":"string","default":"keep"}},"required":["input_path"]})",
+         R"(default":0},"piece":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null},")"
+         R"(ghosts":{"type":"string","default":"keep"}},"required":["input_path"]})",
          "",
          {},
          R"({})",
          R"({})",
          R"({})"},
         {"quality",
-         "Mesh-quality metrics (scaled jacobian, aspect ratio, skewness,\nangles, ...) as per-met"
-         "ric min/max/mean + histograms. Pass output_path\nto also write a mesh copy carrying qua"
-         "lity:<metric> cell data.",
+         "Mesh-quality metrics (scaled jacobian, aspect ratio, skewness,\nangles, ...) as "
+         "per-metric min/max/mean + histograms. Pass output_path\nto also write a mesh copy "
+         "carrying quality:<metric> cell data.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"file_format":{"anyOf")"
          R"(:[{"type":"string"},{"type":"null"}],"default":null},"output_path":{"anyOf":[{"type")"
-         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"strin)"
-         R"(g"},{"type":"null"}],"default":null}},"required":["input_path"]})",
+         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path"]})",
          "",
          {},
          R"({})",
          R"({})",
          R"({})"},
         {"data_info",
-         "Describe every point/cell/field data array: dtype, shape, components,\nmin/max/mean (wh"
-         "ole-array and per component), NaN/Inf counts.",
+         "Describe every point/cell/field data array: dtype, shape, components,\nmin/max/mean "
+         "(whole-array and per component), NaN/Inf counts.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"file_format":{"anyOf")"
          R"(:[{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path"]})",
          "",
@@ -73348,25 +73348,26 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"deform_arap",
-         "As-rigid-as-possible deformation (Sorkine and Alexa 2007): the handles\ngo where asked,"
-         " the fixed points stay, and the rest follows by turning\nrather than by shearing, so a "
-         "bent bar keeps its section.\n\nHandles are handle_points (0-based) with handle_position"
-         "s ([x, y, z]\neach), and every point whose row of the displacement point data\nhandle_a"
-         "rray is finite. Triangles, and tetrahedra when the mesh has a\nvolume cell; quads and p"
-         "olygons need triangulating first. Stops when no\npoint moves by more than tolerance tim"
-         "es the diagonal in a step.\nReports num_nodes_moved, max_displacement, num_inverted, nu"
-         "m_handles,\nnum_fixed, num_free, iterations, converged and energy.",
+         "As-rigid-as-possible deformation (Sorkine and Alexa 2007): the handles\ngo where "
+         "asked, the fixed points stay, and the rest follows by turning\nrather than by "
+         "shearing, so a bent bar keeps its section.\n\nHandles are handle_points (0-based) with "
+         "handle_positions ([x, y, z]\neach), and every point whose row of the displacement "
+         "point data\nhandle_array is finite. Triangles, and tetrahedra when the mesh has "
+         "a\nvolume cell; quads and polygons need triangulating first. Stops when no\npoint "
+         "moves by more than tolerance times the diagonal in a step.\nReports num_nodes_moved, "
+         "max_displacement, num_inverted, num_handles,\nnum_fixed, num_free, iterations, "
+         "converged and energy.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"handle_points":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"ty)"
-         R"(pe":"null"}],"default":null},"handle_positions":{"anyOf":[{"type":"array","items":{")"
-         R"(type":"array","items":{"type":"number"}}},{"type":"null"}],"default":null},"handle_a)"
-         R"(rray":{"type":"string","default":""},"fixed_region":{"type":"string","default":""},")"
-         R"(fixed_points":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":"null"}])"
-         R"(,"default":null},"max_iterations":{"type":"integer","default":25},"tolerance":{"type)"
-         R"(":"number","default":1e-05},"spokes_and_rims":{"type":"boolean","default":true},"inp)"
-         R"(ut_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_form)"
-         R"(at":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["input)"
-         R"(_path","output_path"]})",
+         R"("string"},"handle_points":{"anyOf":[{"type":"array","items":{"type":"integer"}},{")"
+         R"(type":"null"}],"default":null},"handle_positions":{"anyOf":[{"type":"array","items":)"
+         R"({"type":"array","items":{"type":"number"}}},{"type":"null"}],"default":null},")"
+         R"(handle_array":{"type":"string","default":""},"fixed_region":{"type":"string",")"
+         R"(default":""},"fixed_points":{"anyOf":[{"type":"array","items":{"type":"integer"}},{")"
+         R"(type":"null"}],"default":null},"max_iterations":{"type":"integer","default":25},")"
+         R"(tolerance":{"type":"number","default":1e-05},"spokes_and_rims":{"type":"boolean",")"
+         R"(default":true},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default")"
+         R"(:null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}})"
+         R"(,"required":["input_path","output_path"]})",
          "DeformArap",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"handle_points", "HandlePoints"},
           {"handle_positions", "HandlePositions"}, {"handle_array", "HandleArray"},
@@ -73380,12 +73381,12 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"deform_cage",
          "Carry a mesh of any kind along from a cage, a closed surface of triangles about it, to "
          "the same triangles over moved points.",
-         R"({"type":"object","properties":{"input_path":{"type":"string"},"cage_path":{"type":"s)"
-         R"(tring"},"cage_deformed_path":{"type":"string"},"output_path":{"type":"string"},"coor)"
-         R"(dinates":{"type":"string","default":"mean_value"},"input_format":{"anyOf":[{"type":")"
-         R"(string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string")"
-         R"(},{"type":"null"}],"default":null}},"required":["input_path","cage_path","cage_defor)"
-         R"(med_path","output_path"]})",
+         R"({"type":"object","properties":{"input_path":{"type":"string"},"cage_path":{"type":")"
+         R"(string"},"cage_deformed_path":{"type":"string"},"output_path":{"type":"string"},")"
+         R"(coordinates":{"type":"string","default":"mean_value"},"input_format":{"anyOf":[{")"
+         R"(type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path","cage_path",")"
+         R"(cage_deformed_path","output_path"]})",
          "DeformCage",
          {{"input_path", "@input"}, {"cage_path", "Cage"}, {"cage_deformed_path", "CageDeformed"},
           {"output_path", "@output"}, {"coordinates", "Coordinates"},
@@ -73413,87 +73414,89 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"diff",
-         "Compare two mesh files. Returns a verdict (identical / equal within\ntolerance / differ"
-         "ent), an `equal` boolean, and per-section detail.",
+         "Compare two mesh files. Returns a verdict (identical / equal within\ntolerance / "
+         "different), an `equal` boolean, and per-section detail.",
          R"({"type":"object","properties":{"path_a":{"type":"string"},"path_b":{"type":"string"})"
          R"(,"format_a":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"format_b":)"
          R"({"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"atol":{"type":"number")"
-         R"(,"default":1e-12},"rtol":{"type":"number","default":1e-09},"unordered":{"type":"bool)"
-         R"(ean","default":false},"max_reported":{"type":"integer","default":10}},"required":["p)"
-         R"(ath_a","path_b"]})",
+         R"(,"default":1e-12},"rtol":{"type":"number","default":1e-09},"unordered":{"type":")"
+         R"(boolean","default":false},"max_reported":{"type":"integer","default":10}},"required")"
+         R"(:["path_a","path_b"]})",
          "",
          {},
          R"({})",
          R"({})",
          R"({})"},
         {"convert",
-         "Convert a mesh between formats (formats inferred from extensions unless given). grid_fu"
-         "nctions ({name: path}) reads MFEM .gf fields onto an MFEM .mesh input; patran_results ("
-         "{name: path}) reads Patran 2.5 result files (.nod/.dis nodal, .els element) onto a Patr"
-         "an neutral input; write_grid_functions writes the data of an MFEM output as <stem>.<nam"
-         "e>.gf files beside it; elmer_halo adds ElmerGrid's -halo layer to the partitioning an E"
-         "lmer output writes from partition:part. points_only/arrays/time_step narrow the read; p"
-         "iece keeps one partition/block of a partitioned file (VTKHDF, .pvtu/.pvtp, a CGNS base,"
-         " or one part of a .pvd step) instead of the merged mesh; ghosts=drop removes the ghost "
-         "cells (halo) of a .pvtu/.pvtp/.pvd. mode selects ascii|binary output where the format s"
-         "upports it, or raw_appended (VTU: raw binary in one <AppendedData> section, no base64);"
-         " compression selects zlib|lz4|zstd|lzma (VTU/VTP block codecs), gzip (CGNS/H5M/VTKHDF/X"
-         "DMF), lzf (PCD binary_compressed) or 'none' to decompress. MDPA-to-MDPA preserves neste"
-         "d geometry/constraint membership as raw file ids; constraints remain opaque, and other "
-         "output formats may drop that side-channel content. Gmsh input versions 2.2/4.0/4.1, inc"
-         "luding periodic links, use the native reader. Gmsh output is 4.1, or 2.2 via gmsh22; bo"
-         "th preserve periodic links. Serial VTK XML inputs (VTU/VTP/VTS/VTR/VTI) accept appended"
-         " raw/base64 arrays natively; Multiple pieces concatenate without welding; VTP/VTS/VTR/V"
-         "TI retain inline output. Legacy VTK structured datasets also read natively. XDMF time-s"
-         "eries reads preserve fixed shared point/cell/side regions. An MFEM NURBS input keeps it"
-         "s patches, so an MFEM output is written back as the NURBS mesh; write_nurbs=False write"
-         "s the sampled cells instead, True refuses anything else. heal (STEP/IGES) heals the sha"
-         "pe before it is read (ShapeFix_Shape, then sewing at sew_tolerance, a length; 0 is 1e-5"
-         " of the bounding-box diagonal, and a positive value sews without heal). cad_geometry (S"
-         "TEP) is brep (needs OpenCASCADE), tessellated (the triangles an AP242 file stores) or a"
-         "uto. share_faces (VTU/VTKHDF output) stores a polyhedron face shared by two cells once:"
-         " smaller, but only recent VTK reads it.",
+         "Convert a mesh between formats (formats inferred from extensions unless given). "
+         "grid_functions ({name: path}) reads MFEM .gf fields onto an MFEM .mesh input; "
+         "patran_results ({name: path}) reads Patran 2.5 result files (.nod/.dis nodal, .els "
+         "element) onto a Patran neutral input; write_grid_functions writes the data of an MFEM "
+         "output as <stem>.<name>.gf files beside it; elmer_halo adds ElmerGrid's -halo layer to "
+         "the partitioning an Elmer output writes from partition:part. "
+         "points_only/arrays/time_step narrow the read; piece keeps one partition/block of a "
+         "partitioned file (VTKHDF, .pvtu/.pvtp, a CGNS base, or one part of a .pvd step) "
+         "instead of the merged mesh; ghosts=drop removes the ghost cells (halo) of a "
+         ".pvtu/.pvtp/.pvd. mode selects ascii|binary output where the format supports it, or "
+         "raw_appended (VTU: raw binary in one <AppendedData> section, no base64); compression "
+         "selects zlib|lz4|zstd|lzma (VTU/VTP block codecs), gzip (CGNS/H5M/VTKHDF/XDMF), lzf "
+         "(PCD binary_compressed) or 'none' to decompress. MDPA-to-MDPA preserves nested "
+         "geometry/constraint membership as raw file ids; constraints remain opaque, and other "
+         "output formats may drop that side-channel content. Gmsh input versions 2.2/4.0/4.1, "
+         "including periodic links, use the native reader. Gmsh output is 4.1, or 2.2 via "
+         "gmsh22; both preserve periodic links. Serial VTK XML inputs (VTU/VTP/VTS/VTR/VTI) "
+         "accept appended raw/base64 arrays natively; Multiple pieces concatenate without "
+         "welding; VTP/VTS/VTR/VTI retain inline output. Legacy VTK structured datasets also "
+         "read natively. XDMF time-series reads preserve fixed shared point/cell/side regions. "
+         "An MFEM NURBS input keeps its patches, so an MFEM output is written back as the NURBS "
+         "mesh; write_nurbs=False writes the sampled cells instead, True refuses anything else. "
+         "heal (STEP/IGES) heals the shape before it is read (ShapeFix_Shape, then sewing at "
+         "sew_tolerance, a length; 0 is 1e-5 of the bounding-box diagonal, and a positive value "
+         "sews without heal). cad_geometry (STEP) is brep (needs OpenCASCADE), tessellated (the "
+         "triangles an AP242 file stores) or auto. share_faces (VTU/VTKHDF output) stores a "
+         "polyhedron face shared by two cells once: smaller, but only recent VTK reads it.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"poin)"
-         R"(ts_only":{"type":"boolean","default":false},"arrays":{"anyOf":[{"type":"array","item)"
-         R"(s":{"type":"string"}},{"type":"null"}],"default":null},"time_step":{"type":"integer")"
-         R"(,"default":0},"mode":{"type":"string","default":"auto"},"compression":{"anyOf":[{"ty)"
-         R"(pe":"string"},{"type":"null"}],"default":null},"piece":{"anyOf":[{"type":"integer"},)"
-         R"({"type":"null"}],"default":null},"ghosts":{"type":"string","default":"keep"}},"requi)"
-         R"(red":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(points_only":{"type":"boolean","default":false},"arrays":{"anyOf":[{"type":"array",")"
+         R"(items":{"type":"string"}},{"type":"null"}],"default":null},"time_step":{"type":")"
+         R"(integer","default":0},"mode":{"type":"string","default":"auto"},"compression":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"piece":{"anyOf":[{"type")"
+         R"(:"integer"},{"type":"null"}],"default":null},"ghosts":{"type":"string","default":")"
+         R"(keep"}},"required":["input_path","output_path"]})",
          "",
          {},
          R"({})",
          R"({})",
          R"({})"},
         {"pipeline",
-         "Run a settings.json operation pipeline: read Input.Path, apply the\nOperations chain (T"
-         "ransform/Gradient/Refine/Clean/... -- PascalCase\nops and keys, see doc/pipeline.md), w"
-         "rite Output.Path. Version 2 adds\nMerge/Interpolate/UndoGreen Inputs and terminal Split"
-         "/Partition outputs\nthrough Output.Pattern ({key}/{part}); a CAD JSON/STEP/IGES/MFEM NU"
-         "RBS\nInput carries its model to MeshCadSurface/IgaSample/IgaRefine steps\nuntil another"
-         " step changes the mesh; all auxiliary inputs and every\nexpanded output, including syml"
-         "inks, are checked against the sandbox.\nOutput.Codec='lzf' selects PCD compressed binar"
-         "y; ASCII is incompatible.\ninput_path/output_path override the paths in the settings fi"
-         "le; both\nthe settings file and the paths inside it stay inside the sandbox\nroot when "
-         "one is configured.",
-         R"({"type":"object","properties":{"settings_path":{"type":"string"},"input_path":{"anyO)"
-         R"(f":[{"type":"string"},{"type":"null"}],"default":null},"output_path":{"anyOf":[{"typ)"
-         R"(e":"string"},{"type":"null"}],"default":null}},"required":["settings_path"]})",
+         "Run a settings.json operation pipeline: read Input.Path, apply the\nOperations chain "
+         "(Transform/Gradient/Refine/Clean/... -- PascalCase\nops and keys, see "
+         "doc/pipeline.md), write Output.Path. Version 2 adds\nMerge/Interpolate/UndoGreen "
+         "Inputs and terminal Split/Partition outputs\nthrough Output.Pattern ({key}/{part}); a "
+         "CAD JSON/STEP/IGES/MFEM NURBS\nInput carries its model to "
+         "MeshCadSurface/IgaSample/IgaRefine steps\nuntil another step changes the mesh; all "
+         "auxiliary inputs and every\nexpanded output, including symlinks, are checked against "
+         "the sandbox.\nOutput.Codec='lzf' selects PCD compressed binary; ASCII is "
+         "incompatible.\ninput_path/output_path override the paths in the settings file; "
+         "both\nthe settings file and the paths inside it stay inside the sandbox\nroot when one "
+         "is configured.",
+         R"({"type":"object","properties":{"settings_path":{"type":"string"},"input_path":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_path":{"anyOf":[{)"
+         R"("type":"string"},{"type":"null"}],"default":null}},"required":["settings_path"]})",
          "",
          {},
          R"({})",
          R"({})",
          R"({})"},
         {"extract_surface",
-         "Extract the boundary surface (3D volume -> boundary faces, 2D\nsurface -> boundary edge"
-         "s).",
+         "Extract the boundary surface (3D volume -> boundary faces, 2D\nsurface -> boundary "
+         "edges).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"reco)"
-         R"(rd_parent_ids":{"type":"boolean","default":false}},"required":["input_path","output_)"
-         R"(path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(record_parent_ids":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "ExtractSurface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"record_parent_ids", "RecordParentIds"}},
@@ -73503,9 +73506,10 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"extract_skin",
          "Extract the outer skin of a volume mesh (optionally linearized).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"line)"
-         R"(arize":{"type":"boolean","default":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(linearize":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "ExtractSkin",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"linearize", "Linearize"}},
@@ -73513,12 +73517,12 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"reorder",
-         "Renumber nodes and cells (method: rcm | morton | hilbert). The\nreport includes the ban"
-         "dwidth before and after.",
+         "Renumber nodes and cells (method: rcm | morton | hilbert). The\nreport includes the "
+         "bandwidth before and after.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"meth)"
-         R"(od":{"type":"string","default":"rcm"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(method":{"type":"string","default":"rcm"}},"required":["input_path","output_path"]})",
          "Reorder",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"method", "Method"}},
@@ -73526,20 +73530,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Method":"rcm"})",
          R"({})"},
         {"clean",
-         "Clean a mesh: optionally weld coincident points, then drop\ndegenerate cells, duplicate"
-         " cells and orphan points. Reports counts.\nrtol replaces atol by a fraction of the boun"
-         "ding-box diagonal;\ndegenerate_area is the area or volume at or below which a cell is\n"
-         "dropped; point_data_merge (first | mean) sets the floating-point data\nof a welded poin"
-         "t.",
+         "Clean a mesh: optionally weld coincident points, then drop\ndegenerate cells, "
+         "duplicate cells and orphan points. Reports counts.\nrtol replaces atol by a fraction "
+         "of the bounding-box diagonal;\ndegenerate_area is the area or volume at or below which "
+         "a cell is\ndropped; point_data_merge (first | mean) sets the floating-point data\nof a "
+         "welded point.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"weld)"
-         R"(":{"type":"boolean","default":false},"atol":{"type":"number","default":1e-08},"remov)"
-         R"(e_orphans":{"type":"boolean","default":true},"drop_degenerate":{"type":"boolean","de)"
-         R"(fault":true},"drop_duplicate_cells":{"type":"boolean","default":true},"rtol":{"anyOf)"
-         R"(":[{"type":"number"},{"type":"null"}],"default":null},"degenerate_area":{"anyOf":[{")"
-         R"(type":"number"},{"type":"null"}],"default":null},"point_data_merge":{"type":"string")"
-         R"(,"default":"first"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(weld":{"type":"boolean","default":false},"atol":{"type":"number","default":1e-08},")"
+         R"(remove_orphans":{"type":"boolean","default":true},"drop_degenerate":{"type":")"
+         R"(boolean","default":true},"drop_duplicate_cells":{"type":"boolean","default":true},")"
+         R"(rtol":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"degenerate_area")"
+         R"(:{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"point_data_merge":{")"
+         R"(type":"string","default":"first"}},"required":["input_path","output_path"]})",
          "Clean",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"weld", "Weld"}, {"atol", "Atol"},
@@ -73550,24 +73554,24 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"crop",
-         "Crop to a bounding box (bbox: [xmin,ymin,zmin,xmax,ymax,zmax]), a\nhalf-space (plane_or"
-         "igin + plane_normal, keeps the +normal side), or a\ncell_data predicate (where_array + "
-         "where_compare in <, <=, >, >=, ==, !=\n+ where_value). Give exactly one. A non-finite c"
-         "ell value never matches\nthe predicate. mode 'all' keeps cells with every node inside, "
-         "'any' with\nany node inside -- it applies to bbox/plane only, since a cell_data value\n"
-         "is already one per cell. Inside/outside a surface composes: run\ndistance_to_surface wi"
-         "th location='center', then crop on 'sdf:distance'\n< 0.",
+         "Crop to a bounding box (bbox: [xmin,ymin,zmin,xmax,ymax,zmax]), a\nhalf-space "
+         "(plane_origin + plane_normal, keeps the +normal side), or a\ncell_data predicate "
+         "(where_array + where_compare in <, <=, >, >=, ==, !=\n+ where_value). Give exactly "
+         "one. A non-finite cell value never matches\nthe predicate. mode 'all' keeps cells with "
+         "every node inside, 'any' with\nany node inside -- it applies to bbox/plane only, since "
+         "a cell_data value\nis already one per cell. Inside/outside a surface composes: "
+         "run\ndistance_to_surface with location='center', then crop on 'sdf:distance'\n< 0.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"bbox)"
-         R"(":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":nu)"
-         R"(ll},"plane_origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"nul)"
-         R"(l"}],"default":null},"plane_normal":{"anyOf":[{"type":"array","items":{"type":"numbe)"
-         R"(r"}},{"type":"null"}],"default":null},"where_array":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null},"where_compare":{"type":"string","default":"<"},"where_)"
-         R"(value":{"type":"number","default":0.0},"mode":{"type":"string","default":"all"},"rec)"
-         R"(ord_ids":{"type":"boolean","default":false}},"required":["input_path","output_path"])"
-         R"(})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(bbox":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"plane_origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{)"
+         R"("type":"null"}],"default":null},"plane_normal":{"anyOf":[{"type":"array","items":{")"
+         R"(type":"number"}},{"type":"null"}],"default":null},"where_array":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"where_compare":{"type":"string","default")"
+         R"(:"<"},"where_value":{"type":"number","default":0.0},"mode":{"type":"string",")"
+         R"(default":"all"},"record_ids":{"type":"boolean","default":false}},"required":[")"
+         R"(input_path","output_path"]})",
          "Crop",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"bbox", "Bbox"}, {"plane_origin", "Point"},
@@ -73577,18 +73581,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"slice",
-         "Planar cross-section: the true intersection with a plane, one\ntopological dimension be"
-         "low the input (default plane: z = 0). chain\nwalks a surface's line section into polyli"
-         "nes (section:chain and\nsection:closed cell data), dropping chains shorter than min_len"
-         "gth.",
+         "Planar cross-section: the true intersection with a plane, one\ntopological dimension "
+         "below the input (default plane: z = 0). chain\nwalks a surface's line section into "
+         "polylines (section:chain and\nsection:closed cell data), dropping chains shorter than "
+         "min_length.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"orig)"
-         R"(in":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":)"
-         R"(null},"normal":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}])"
-         R"(,"default":null},"record_parent_ids":{"type":"boolean","default":false},"chain":{"ty)"
-         R"(pe":"boolean","default":false},"min_length":{"type":"number","default":0.0}},"requir)"
-         R"(ed":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"normal":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type")"
+         R"(:"null"}],"default":null},"record_parent_ids":{"type":"boolean","default":false},")"
+         R"(chain":{"type":"boolean","default":false},"min_length":{"type":"number","default":0.)"
+         R"(0}},"required":["input_path","output_path"]})",
          "Slice",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"origin", "Point"}, {"normal", "Normal"},
@@ -73597,16 +73601,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Point":[0.0,0.0,0.0],"Normal":[0.0,0.0,1.0]})",
          R"({})"},
         {"sections",
-         "Chained line sections of a surface at the parallel planes\nn . x = offsets[k] (n the un"
-         "it direction, default +z), merged into one\nline mesh with section:offset, section:chai"
-         "n and section:closed cell\ndata; the drawing profiles of a scanned part.",
+         "Chained line sections of a surface at the parallel planes\nn . x = offsets[k] (n the "
+         "unit direction, default +z), merged into one\nline mesh with section:offset, "
+         "section:chain and section:closed cell\ndata; the drawing profiles of a scanned part.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"offsets":{"type":"array","items":{"type":"number"}},"input_format":{"anyO)"
-         R"(f":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"t)"
-         R"(ype":"string"},{"type":"null"}],"default":null},"direction":{"anyOf":[{"type":"array)"
-         R"(","items":{"type":"number"}},{"type":"null"}],"default":null},"min_length":{"type":")"
-         R"(number","default":0.0},"record_parent_ids":{"type":"boolean","default":false}},"requ)"
-         R"(ired":["input_path","output_path","offsets"]})",
+         R"("string"},"offsets":{"type":"array","items":{"type":"number"}},"input_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":)"
+         R"([{"type":"string"},{"type":"null"}],"default":null},"direction":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"min_length":{")"
+         R"(type":"number","default":0.0},"record_parent_ids":{"type":"boolean","default":false})"
+         R"(},"required":["input_path","output_path","offsets"]})",
          "Sections",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"offsets", "Offsets"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -73616,18 +73620,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"remove_islands",
-         "Drop a scan's crumbs: the connected components (by shared edges,\nor points) whose boun"
-         "ding-box diagonal, area or cell count is below a\nthreshold, relative to the whole mesh"
-         " by default (min_diagonal 0.01).\ndry_run labels islands:component and islands:removed "
-         "instead. Reports\nnum_components, num_removed, num_cells_removed, num_points_removed\na"
-         "nd per component its cells, diagonal, area and whether it goes.",
+         "Drop a scan's crumbs: the connected components (by shared edges,\nor points) whose "
+         "bounding-box diagonal, area or cell count is below a\nthreshold, relative to the whole "
+         "mesh by default (min_diagonal 0.01).\ndry_run labels islands:component and "
+         "islands:removed instead. Reports\nnum_components, num_removed, num_cells_removed, "
+         "num_points_removed\nand per component its cells, diagonal, area and whether it goes.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"connectivity":{"type":"string","default":"edge"},"min_diagonal":{"type":")"
-         R"(number","default":0.01},"min_area":{"type":"number","default":0.0},"min_cells":{"typ)"
-         R"(e":"integer","default":0},"relative":{"type":"boolean","default":true},"dry_run":{"t)"
-         R"(ype":"boolean","default":false},"input_format":{"anyOf":[{"type":"string"},{"type":")"
-         R"(null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}])"
-         R"(,"default":null}},"required":["input_path","output_path"]})",
+         R"(number","default":0.01},"min_area":{"type":"number","default":0.0},"min_cells":{")"
+         R"(type":"integer","default":0},"relative":{"type":"boolean","default":true},"dry_run":)"
+         R"({"type":"boolean","default":false},"input_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null}},"required":["input_path","output_path"]})",
          "RemoveIslands",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"connectivity", "Connectivity"},
           {"min_diagonal", "MinDiagonal"}, {"min_area", "MinArea"}, {"min_cells", "MinCells"},
@@ -73637,13 +73641,13 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"flip_normals",
-         "Reverse the winding of every cell, or of a cell region's, with no\npoint moved; Side re"
-         "gions move with their cells. Reports num_flipped.",
+         "Reverse the winding of every cell, or of a cell region's, with no\npoint moved; Side "
+         "regions move with their cells. Reports num_flipped.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"region":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"inp)"
-         R"(ut_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_form)"
-         R"(at":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["input)"
-         R"(_path","output_path"]})",
+         R"("string"},"region":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["input_path","output_path"]})",
          "FlipNormals",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"region", "Region"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"}},
@@ -73651,16 +73655,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"clip",
-         "Cut a surface by the plane through origin normal to normal, keep\nthe side below it (or"
-         " \"above\"), split the triangles across it at the\ncrossings slice computes, and cap th"
-         "e cut's closed loops so a closed\npart stays closed. Reports num_kept, num_split, num_c"
-         "ap_triangles,\nnum_loops, num_open_chains and warnings.",
+         "Cut a surface by the plane through origin normal to normal, keep\nthe side below it "
+         "(or \"above\"), split the triangles across it at the\ncrossings slice computes, and "
+         "cap the cut's closed loops so a closed\npart stays closed. Reports num_kept, "
+         "num_split, num_cap_triangles,\nnum_loops, num_open_chains and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"origin":{"type":"array","items":{"type":"number"}},"normal":{"type":"arra)"
-         R"(y","items":{"type":"number"}},"keep":{"type":"string","default":"below"},"cap":{"typ)"
-         R"(e":"boolean","default":true},"input_format":{"anyOf":[{"type":"string"},{"type":"nul)"
-         R"(l"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"d)"
-         R"(efault":null}},"required":["input_path","output_path","origin","normal"]})",
+         R"("string"},"origin":{"type":"array","items":{"type":"number"}},"normal":{"type":")"
+         R"(array","items":{"type":"number"}},"keep":{"type":"string","default":"below"},"cap":{)"
+         R"("type":"boolean","default":true},"input_format":{"anyOf":[{"type":"string"},{"type":)"
+         R"("null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"})"
+         R"(],"default":null}},"required":["input_path","output_path","origin","normal"]})",
          "Clip",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"origin", "Origin"},
           {"normal", "Normal"}, {"keep", "Keep"}, {"cap", "Cap"},
@@ -73669,23 +73673,24 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"profile_solid",
-         "Build a solid from a fit_curves sketch (input_path) by features\napplied in order, thro"
-         "ugh a CAD provider (OpenCASCADE): first an\nextrusion ({\"kind\": \"extrude\", \"distan"
-         "ce\": d}, 0 runs to scan_path's\nextent, \"symmetric\" half each way) or a revolution ("
-         "{\"kind\":\n\"revolve\", \"axis_origin\", \"axis_direction\", \"angle\"}), then fillets"
-         "\n({\"kind\": \"fillet\", \"radius\"}), chamfers ({\"kind\": \"chamfer\",\n\"distance\""
-         "}) or a shell ({\"kind\": \"shell\", \"distance\": wall}) on\nevery edge; features may "
-         "also be text such as\n\"extrude:10;fillet:0.5\". Writes the tessellation (output_path) "
-         "and\nSTEP (step_path). Reports volume, area, num_faces, valid, provider,\nproviders and"
-         " warnings. Features are text, in order: `extrude:D` or `revolve:OX,OY,OZ:DX,DY,DZ:ANGLE"
-         "`, then `fillet:R`, `chamfer:D` or `shell:W`, separated by `;`.",
+         "Build a solid from a fit_curves sketch (input_path) by features\napplied in order, "
+         "through a CAD provider (OpenCASCADE): first an\nextrusion ({\"kind\": \"extrude\", "
+         "\"distance\": d}, 0 runs to scan_path's\nextent, \"symmetric\" half each way) or a "
+         "revolution ({\"kind\":\n\"revolve\", \"axis_origin\", \"axis_direction\", \"angle\"}), "
+         "then fillets\n({\"kind\": \"fillet\", \"radius\"}), chamfers ({\"kind\": "
+         "\"chamfer\",\n\"distance\"}) or a shell ({\"kind\": \"shell\", \"distance\": wall}) "
+         "on\nevery edge; features may also be text such as\n\"extrude:10;fillet:0.5\". Writes "
+         "the tessellation (output_path) and\nSTEP (step_path). Reports volume, area, num_faces, "
+         "valid, provider,\nproviders and warnings. Features are text, in order: `extrude:D` or "
+         "`revolve:OX,OY,OZ:DX,DY,DZ:ANGLE`, then `fillet:R`, `chamfer:D` or `shell:W`, "
+         "separated by `;`.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"features":{"type":"string"},"step_path":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"scan_path":{"anyOf":[{"type":"string"},{"type":"null"}])"
-         R"(,"default":null},"provider":{"type":"string","default":""},"deflection":{"type":"num)"
-         R"(ber","default":0.0},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"def)"
-         R"(ault":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":n)"
-         R"(ull}},"required":["input_path","output_path","features"]})",
+         R"("string"},"features":{"type":"string"},"step_path":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"scan_path":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"provider":{"type":"string","default":""},"deflection":{")"
+         R"(type":"number","default":0.0},"input_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}])"
+         R"(,"default":null}},"required":["input_path","output_path","features"]})",
          "ProfileSolid",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"features", "Features"},
           {"step_path", "Step"}, {"scan_path", "Scan"}, {"provider", "Provider"},
@@ -73695,23 +73700,23 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"constrain_primitives",
-         "Fit related primitives of a fit_primitives skin together: coaxial\ngroups, parallel and"
-         " perpendicular planes, equal radii, as\nfit_cad's constrain_primitives does, with force"
-         " and forbid lists of\n[patch_a, patch_b, relation] (coaxial, parallel, perpendicular,\n"
-         "equal_radius; patches by segment:patch label) and angle (degrees)\nand distance toleran"
-         "ces (negative keeps the pass's own). Reports\nnum_constrained, num_groups, face_toleran"
-         "ce, relations (each\npatch_a, patch_b, relation, angle_deg, distance, forced) and unmet"
-         ".",
+         "Fit related primitives of a fit_primitives skin together: coaxial\ngroups, parallel "
+         "and perpendicular planes, equal radii, as\nfit_cad's constrain_primitives does, with "
+         "force and forbid lists of\n[patch_a, patch_b, relation] (coaxial, parallel, "
+         "perpendicular,\nequal_radius; patches by segment:patch label) and angle (degrees)\nand "
+         "distance tolerances (negative keeps the pass's own). Reports\nnum_constrained, "
+         "num_groups, face_tolerance, relations (each\npatch_a, patch_b, relation, angle_deg, "
+         "distance, forced) and unmet.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"face_tolerance":{"type":"number","default":0.0},"angle_tolerance":{"type")"
-         R"(:"number","default":-1.0},"distance_tolerance":{"type":"number","default":-1.0},"min)"
-         R"(_fraction":{"type":"number","default":-1.0},"force":{"anyOf":[{"type":"array","items)"
-         R"(":{"type":"array","items":{"anyOf":[{"type":"integer"},{"type":"string"}]}}},{"type")"
-         R"(:"null"}],"default":null},"forbid":{"anyOf":[{"type":"array","items":{"type":"array")"
-         R"(,"items":{"anyOf":[{"type":"integer"},{"type":"string"}]}}},{"type":"null"}],"defaul)"
-         R"(t":null},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null})"
-         R"(,"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"requ)"
-         R"(ired":["input_path","output_path"]})",
+         R"(:"number","default":-1.0},"distance_tolerance":{"type":"number","default":-1.0},")"
+         R"(min_fraction":{"type":"number","default":-1.0},"force":{"anyOf":[{"type":"array",")"
+         R"(items":{"type":"array","items":{"anyOf":[{"type":"integer"},{"type":"string"}]}}},{")"
+         R"(type":"null"}],"default":null},"forbid":{"anyOf":[{"type":"array","items":{"type":")"
+         R"(array","items":{"anyOf":[{"type":"integer"},{"type":"string"}]}}},{"type":"null"}],")"
+         R"(default":null},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default")"
+         R"(:null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}})"
+         R"(,"required":["input_path","output_path"]})",
          "ConstrainPrimitives",
          {{"input_path", "@input"}, {"output_path", "@output"},
           {"face_tolerance", "FaceTolerance"}, {"angle_tolerance", "AngleTolerance"},
@@ -73722,19 +73727,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"face_support",
-         "Class each face of a fit_cad re-mesh (solid_path) by how much of\nit the scan supports:"
-         " measured (at least measured_share of its area\nwithin tolerance of the scan), inferred"
-         " (below inferred_share: no\nscan near) or partial; scan cells marked by hole_data (repa"
-         "ir's\nfills) count as unmeasured. Reports face_share, face_class,\nnum_measured, num_pa"
-         "rtial, num_inferred, share_within and\ntolerance; output_path writes the solid with fit"
-         "_cad:face_support.",
-         R"({"type":"object","properties":{"solid_path":{"type":"string"},"scan_path":{"type":"s)"
-         R"(tring"},"output_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
-         R"(tolerance":{"type":"number","default":0.0},"measured_share":{"type":"number","defaul)"
-         R"(t":0.9},"inferred_share":{"type":"number","default":0.1},"hole_data":{"type":"string)"
-         R"(","default":"repair:hole"},"input_format":{"anyOf":[{"type":"string"},{"type":"null")"
-         R"(}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"def)"
-         R"(ault":null}},"required":["solid_path","scan_path"]})",
+         "Class each face of a fit_cad re-mesh (solid_path) by how much of\nit the scan "
+         "supports: measured (at least measured_share of its area\nwithin tolerance of the "
+         "scan), inferred (below inferred_share: no\nscan near) or partial; scan cells marked by "
+         "hole_data (repair's\nfills) count as unmeasured. Reports face_share, "
+         "face_class,\nnum_measured, num_partial, num_inferred, share_within and\ntolerance; "
+         "output_path writes the solid with fit_cad:face_support.",
+         R"({"type":"object","properties":{"solid_path":{"type":"string"},"scan_path":{"type":")"
+         R"(string"},"output_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},)"
+         R"("tolerance":{"type":"number","default":0.0},"measured_share":{"type":"number",")"
+         R"(default":0.9},"inferred_share":{"type":"number","default":0.1},"hole_data":{"type":")"
+         R"(string","default":"repair:hole"},"input_format":{"anyOf":[{"type":"string"},{"type":)"
+         R"("null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"})"
+         R"(],"default":null}},"required":["solid_path","scan_path"]})",
          "FaceSupport",
          {{"solid_path", "@input"}, {"scan_path", "Scan"}, {"output_path", "@output"},
           {"tolerance", "Tolerance"}, {"measured_share", "MeasuredShare"},
@@ -73744,22 +73749,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"recognize_holes",
-         "Read the drilled holes off a fit_primitives skin and the grids and\nbolt circles they m"
-         "ake. solid_path is its fit_cad result (optional:\nsays which patches became faces and, "
-         "after face_support, which the\nscan supports). tolerance is in the mesh's units (0: thr"
-         "ee times the\nlargest patch tolerance), angle_tolerance in degrees. Reports holes\n(kin"
-         "d through, blind, counterbore or unclassified with a reason;\naxis, centre, diameter, d"
-         "epth, steps, residual, support, pattern,\npatches, faces), patterns (model grid, circle"
-         ", or ambiguous when both\nexplain the same holes; members, missing, outliers, grid, cir"
-         "cle),\nnum_classified, num_bosses, tolerance and units; output_path writes\nthe skin wi"
-         "th hole:id, hole:kind and hole:pattern.",
+         "Read the drilled holes off a fit_primitives skin and the grids and\nbolt circles they "
+         "make. solid_path is its fit_cad result (optional:\nsays which patches became faces "
+         "and, after face_support, which the\nscan supports). tolerance is in the mesh's units "
+         "(0: three times the\nlargest patch tolerance), angle_tolerance in degrees. Reports "
+         "holes\n(kind through, blind, counterbore or unclassified with a reason;\naxis, centre, "
+         "diameter, depth, steps, residual, support, pattern,\npatches, faces), patterns (model "
+         "grid, circle, or ambiguous when both\nexplain the same holes; members, missing, "
+         "outliers, grid, circle),\nnum_classified, num_bosses, tolerance and units; output_path "
+         "writes\nthe skin with hole:id, hole:kind and hole:pattern.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"solid_path":{"anyOf":)"
          R"([{"type":"string"},{"type":"null"}],"default":null},"output_path":{"anyOf":[{"type":)"
          R"("string"},{"type":"null"}],"default":null},"tolerance":{"type":"number","default":0.)"
-         R"(0},"angle_tolerance":{"type":"number","default":1.0},"units":{"type":"string","defau)"
-         R"(lt":""},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},)"
-         R"("output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"requi)"
-         R"(red":["input_path"]})",
+         R"(0},"angle_tolerance":{"type":"number","default":1.0},"units":{"type":"string",")"
+         R"(default":""},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},)"
+         R"("required":["input_path"]})",
          "RecognizeHoles",
          {{"input_path", "@input"}, {"solid_path", "Solid"}, {"output_path", "@output"},
           {"tolerance", "Tolerance"}, {"angle_tolerance", "AngleTolerance"}, {"units", "Units"},
@@ -73768,23 +73773,23 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"fit_cad_iterate",
-         "Reverse-engineer a closed scan in rounds: segment, fit_primitives\nand fit_cad, stoppin"
-         "g when the share of the scan within tolerance of\nthe solid reaches target_within (and "
-         "the explained area\ntarget_explained), at no improvement or after max_rounds, else\nre-"
-         "segmenting the worst faces' patches finer. part_class (analytic,\ncast, freeform) sets "
-         "the target (0.90, 0.85, 0.75) and tolerances.\nWrites the best solid (output_path, and "
-         "step_path as STEP). Reports\nrounds, best_round, target_met, stop_reason and the face s"
-         "upport.",
+         "Reverse-engineer a closed scan in rounds: segment, fit_primitives\nand fit_cad, "
+         "stopping when the share of the scan within tolerance of\nthe solid reaches "
+         "target_within (and the explained area\ntarget_explained), at no improvement or after "
+         "max_rounds, else\nre-segmenting the worst faces' patches finer. part_class "
+         "(analytic,\ncast, freeform) sets the target (0.90, 0.85, 0.75) and tolerances.\nWrites "
+         "the best solid (output_path, and step_path as STEP). Reports\nrounds, best_round, "
+         "target_met, stop_reason and the face support.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"step_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
-         R"(part_class":{"type":"string","default":"any"},"target_within":{"type":"number","defa)"
-         R"(ult":0.0},"target_explained":{"type":"number","default":0.0},"segment_tolerance":{"t)"
-         R"(ype":"number","default":0.0},"fit_tolerance":{"type":"number","default":0.0},"max_ro)"
-         R"(unds":{"type":"integer","default":4},"worst_faces":{"type":"integer","default":3},"r)"
-         R"(efine_factor":{"type":"number","default":0.25},"backend":{"type":"string","default":)"
-         R"("auto"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},)"
-         R"("output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"requi)"
-         R"(red":["input_path","output_path"]})",
+         R"(part_class":{"type":"string","default":"any"},"target_within":{"type":"number",")"
+         R"(default":0.0},"target_explained":{"type":"number","default":0.0},"segment_tolerance")"
+         R"(:{"type":"number","default":0.0},"fit_tolerance":{"type":"number","default":0.0},")"
+         R"(max_rounds":{"type":"integer","default":4},"worst_faces":{"type":"integer","default")"
+         R"(:3},"refine_factor":{"type":"number","default":0.25},"backend":{"type":"string",")"
+         R"(default":"auto"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "FitCadIterate",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"step_path", "Step"},
           {"part_class", "PartClass"}, {"target_within", "TargetWithin"},
@@ -73797,15 +73802,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"offset_surface",
-         "Offset a triangle and quad surface: each point moves along its\noffset direction (bound"
-         "ary_layer's) by distance over the least cosine\nto its faces, so every face's plane mov"
-         "es by distance (positive along\nthe faces' normals). Keeps the connectivity, data and r"
-         "egions.\nReports num_not_visible, num_clamped, num_folded, max_move and\nwarnings.",
+         "Offset a triangle and quad surface: each point moves along its\noffset direction "
+         "(boundary_layer's) by distance over the least cosine\nto its faces, so every face's "
+         "plane moves by distance (positive along\nthe faces' normals). Keeps the connectivity, "
+         "data and regions.\nReports num_not_visible, num_clamped, num_folded, max_move "
+         "and\nwarnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"distance":{"type":"number"},"smooth_iterations":{"type":"integer","defaul)"
-         R"(t":0},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"o)"
-         R"(utput_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"require)"
-         R"(d":["input_path","output_path","distance"]})",
+         R"("string"},"distance":{"type":"number"},"smooth_iterations":{"type":"integer",")"
+         R"(default":0},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},)"
+         R"("required":["input_path","output_path","distance"]})",
          "OffsetSurface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"distance", "Distance"},
           {"smooth_iterations", "SmoothIterations"}, {"input_format", "@input_format"},
@@ -73814,16 +73820,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"thicken",
-         "Turn a surface into a closed shell thickness thick: side\n\"inward\" (the surface and i"
-         "ts offset by -thickness), \"outward\" or\n\"both\" (+-thickness/2); the lower layer is "
-         "reversed and the boundary\nedges are joined by quads (thicken:side cell data 0 upper, 1"
-         " lower, 2\nrim). Reports num_rim_quads, num_folded, max_move and warnings.",
+         "Turn a surface into a closed shell thickness thick: side\n\"inward\" (the surface and "
+         "its offset by -thickness), \"outward\" or\n\"both\" (+-thickness/2); the lower layer "
+         "is reversed and the boundary\nedges are joined by quads (thicken:side cell data 0 "
+         "upper, 1 lower, 2\nrim). Reports num_rim_quads, num_folded, max_move and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"thickness":{"type":"number"},"side":{"type":"string","default":"inward"},)"
          R"("smooth_iterations":{"type":"integer","default":0},"input_format":{"anyOf":[{"type":)"
-         R"("string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string)"
-         R"("},{"type":"null"}],"default":null}},"required":["input_path","output_path","thickne)"
-         R"(ss"]})",
+         R"("string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path","output_path",")"
+         R"(thickness"]})",
          "Thicken",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"thickness", "Thickness"},
           {"side", "Side"}, {"smooth_iterations", "SmoothIterations"},
@@ -73832,13 +73838,13 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"hollow",
-         "Give a closed surface an inner wall: the surface plus its offset\nby -wall, reversed (a"
-         "n open surface is refused). Reports num_folded,\nmax_move and warnings.",
+         "Give a closed surface an inner wall: the surface plus its offset\nby -wall, reversed "
+         "(an open surface is refused). Reports num_folded,\nmax_move and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"wall":{"type":"number"},"smooth_iterations":{"type":"integer","default":0)"
-         R"(},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"outpu)"
-         R"(t_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":[)"
-         R"("input_path","output_path","wall"]})",
+         R"("string"},"wall":{"type":"number"},"smooth_iterations":{"type":"integer","default":)"
+         R"(0},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["input_path","output_path","wall"]})",
          "Hollow",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"wall", "Wall"},
           {"smooth_iterations", "SmoothIterations"}, {"input_format", "@input_format"},
@@ -73847,21 +73853,21 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"measure",
-         "Measure a scan by a spec (a dict, its JSON text, or a JSON file's\npath): elements fitt"
-         "ed (\"fit\": plane, sphere, cylinder, cone or auto,\non a cell \"region\", from \"seeds"
-         "\" [[x, y, z]], or a segment \"patch\"),\nconstructed (\"construct\": intersection, axi"
-         "s, centre, apex,\nmid_plane, projection, plane_through; \"of\": [names]) or literal\n("
-         "\"point\"); dimensions (distance, angle between two elements, with\nnominal and toleran"
-         "ce) and tolerances (flatness, cylindricity,\nsphericity, circularity, parallelism, perp"
-         "endicularity, angularity\nwith basic_angle, coaxiality, concentricity; feature, datum, "
-         "limit),\nand the form criterion. Reports elements, dimensions, tolerances\n(each value "
-         "and pass), num_fail and warnings; output_path writes the\nmesh with its element table ("
-         "measure:table) and measure:<name>\nregions.",
-         R"({"type":"object","properties":{"input_path":{"type":"string"},"spec":{"anyOf":[{"typ)"
-         R"(e":"object","additionalProperties":true},{"type":"string"}]},"output_path":{"anyOf":)"
-         R"([{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[{"type")"
-         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"strin)"
-         R"(g"},{"type":"null"}],"default":null}},"required":["input_path","spec"]})",
+         "Measure a scan by a spec (a dict, its JSON text, or a JSON file's\npath): elements "
+         "fitted (\"fit\": plane, sphere, cylinder, cone or auto,\non a cell \"region\", from "
+         "\"seeds\" [[x, y, z]], or a segment \"patch\"),\nconstructed (\"construct\": "
+         "intersection, axis, centre, apex,\nmid_plane, projection, plane_through; \"of\": "
+         "[names]) or literal\n(\"point\"); dimensions (distance, angle between two elements, "
+         "with\nnominal and tolerance) and tolerances (flatness, cylindricity,\nsphericity, "
+         "circularity, parallelism, perpendicularity, angularity\nwith basic_angle, coaxiality, "
+         "concentricity; feature, datum, limit),\nand the form criterion. Reports elements, "
+         "dimensions, tolerances\n(each value and pass), num_fail and warnings; output_path "
+         "writes the\nmesh with its element table (measure:table) and measure:<name>\nregions.",
+         R"({"type":"object","properties":{"input_path":{"type":"string"},"spec":{"anyOf":[{")"
+         R"(type":"object","additionalProperties":true},{"type":"string"}]},"output_path":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[)"
+         R"({"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type")"
+         R"(:"string"},{"type":"null"}],"default":null}},"required":["input_path","spec"]})",
          "Measure",
          {{"input_path", "@input"}, {"spec", "Spec"}, {"output_path", "@output"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"}},
@@ -73870,15 +73876,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"align_datums",
          "The 3-2-1 datum alignment of a measured mesh (measure): the\nprimary element (a plane, "
-         "or an axis) sets Z, the secondary X, and\norigin (a point-like element, or a third plan"
-         "e meeting the other two)\nthe origin. Writes the moved mesh, its element table with it,"
-         " and\nreports the 4x4 matrix transform applies.",
+         "or an axis) sets Z, the secondary X, and\norigin (a point-like element, or a third "
+         "plane meeting the other two)\nthe origin. Writes the moved mesh, its element table "
+         "with it, and\nreports the 4x4 matrix transform applies.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"primary":{"type":"string"},"secondary":{"type":"string"},"origin":{"anyOf)"
-         R"(":[{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[{"typ)"
-         R"(e":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"str)"
-         R"(ing"},{"type":"null"}],"default":null}},"required":["input_path","output_path","prim)"
-         R"(ary","secondary"]})",
+         R"("string"},"primary":{"type":"string"},"secondary":{"type":"string"},"origin":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[)"
+         R"({"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type")"
+         R"(:"string"},{"type":"null"}],"default":null}},"required":["input_path","output_path",)"
+         R"("primary","secondary"]})",
          "AlignDatums",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"primary", "Primary"},
           {"secondary", "Secondary"}, {"origin", "Origin"}, {"input_format", "@input_format"},
@@ -73888,21 +73894,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"silhouette",
          "The outline of a surface (or a volume mesh's skin) seen along normal\n(default 0,0,1): "
-         "projected and unioned exactly, as closed loops with\nits holes, in the plane at the par"
-         "t's lowest point. clearance > 0\ngrows it (a loose fit), < 0 shrinks it (a press fit), "
-         "corners turning\nby less than round_angle rounded with arcs; extrude returns the closed"
-         "\nsurface of the prism over it instead (a nest or a jig). Reports\nnum_loops, num_outer"
-         ", num_holes, num_triangles, area, perimeter,\nmin_height, max_height and warnings; outp"
-         "ut_path writes the chained\nline mesh (ready for fit_curves) or the prism.",
+         "projected and unioned exactly, as closed loops with\nits holes, in the plane at the "
+         "part's lowest point. clearance > 0\ngrows it (a loose fit), < 0 shrinks it (a press "
+         "fit), corners turning\nby less than round_angle rounded with arcs; extrude returns the "
+         "closed\nsurface of the prism over it instead (a nest or a jig). Reports\nnum_loops, "
+         "num_outer, num_holes, num_triangles, area, perimeter,\nmin_height, max_height and "
+         "warnings; output_path writes the chained\nline mesh (ready for fit_curves) or the "
+         "prism.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"anyOf")"
-         R"(:[{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[{"type)"
-         R"(":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"stri)"
-         R"(ng"},{"type":"null"}],"default":null},"normal":{"anyOf":[{"type":"array","items":{"t)"
-         R"(ype":"number"}},{"type":"null"}],"default":null},"clearance":{"type":"number","defau)"
-         R"(lt":0.0},"round_angle":{"type":"number","default":180.0},"arc_segments":{"type":"int)"
-         R"(eger","default":64},"extrude":{"type":"boolean","default":false},"region":{"anyOf":[)"
-         R"({"type":"string"},{"type":"null"}],"default":null},"merge_tolerance":{"type":"number)"
-         R"(","default":1e-09}},"required":["input_path"]})",
+         R"(:[{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[{")"
+         R"(type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"normal":{"anyOf":[{"type":"array","items")"
+         R"(:{"type":"number"}},{"type":"null"}],"default":null},"clearance":{"type":"number",")"
+         R"(default":0.0},"round_angle":{"type":"number","default":180.0},"arc_segments":{"type")"
+         R"(:"integer","default":64},"extrude":{"type":"boolean","default":false},"region":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"merge_tolerance":{"type")"
+         R"(:"number","default":1e-09}},"required":["input_path"]})",
          "Silhouette",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"normal", "Normal"}, {"clearance", "Clearance"},
@@ -73912,21 +73919,21 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"fit_curves",
-         "Lines, arcs and circles from a chained line mesh (slice with chain,\nor sections): each"
-         " chain split into the runs a line or a circular arc\nexplains within tolerance (0: 1e-3"
-         " of the diagonal), in its section\nplane's 2-D frame; snap_angle snaps lines onto the a"
-         "xes or diagonals.\nReports pieces (type, start, end, centre, radius, sweep, residual,\n"
-         "num_points, chain, frame), frames (4x4: e1, e2, normal, origin\ncolumns), num_lines, nu"
-         "m_arcs, num_circles, max_residual, tolerance\nand warnings; output_path writes the mesh"
-         " with sketch:piece and the\nsketch:* field data.",
+         "Lines, arcs and circles from a chained line mesh (slice with chain,\nor sections): "
+         "each chain split into the runs a line or a circular arc\nexplains within tolerance (0: "
+         "1e-3 of the diagonal), in its section\nplane's 2-D frame; snap_angle snaps lines onto "
+         "the axes or diagonals.\nReports pieces (type, start, end, centre, radius, sweep, "
+         "residual,\nnum_points, chain, frame), frames (4x4: e1, e2, normal, origin\ncolumns), "
+         "num_lines, num_arcs, num_circles, max_residual, tolerance\nand warnings; output_path "
+         "writes the mesh with sketch:piece and the\nsketch:* field data.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"anyOf")"
-         R"(:[{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[{"type)"
-         R"(":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"stri)"
-         R"(ng"},{"type":"null"}],"default":null},"tolerance":{"type":"number","default":0.0},"s)"
-         R"(nap_angle":{"type":"number","default":0.0},"normal":{"anyOf":[{"type":"array","items)"
-         R"(":{"type":"number"}},{"type":"null"}],"default":null},"min_arc_points":{"type":"inte)"
-         R"(ger","default":4},"min_arc_sweep":{"type":"number","default":5.0}},"required":["inpu)"
-         R"(t_path"]})",
+         R"(:[{"type":"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[{")"
+         R"(type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"tolerance":{"type":"number","default":0.)"
+         R"(0},"snap_angle":{"type":"number","default":0.0},"normal":{"anyOf":[{"type":"array",")"
+         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"min_arc_points":{"type":)"
+         R"("integer","default":4},"min_arc_sweep":{"type":"number","default":5.0}},"required":[)"
+         R"("input_path"]})",
          "FitCurves",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"tolerance", "Tolerance"},
@@ -73936,21 +73943,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"isosurface",
-         "Contour a point_data scalar at one or more isovalues; the output\ncarries iso:value / i"
-         "so:index cell data per contour. method=\"tetra\"\n(default) cuts marching tetrahedra; "
-         "\"dual\" puts one vertex in each\ncell the surface crosses, which gives well-shaped fac"
-         "es and keeps the\ncreases and corners of the field. gradient (dual only) names the\n3-c"
-         "omponent point data of the field's gradient, else it is estimated.\nReports num_vertice"
-         "s_pulled (dual vertices pulled back because their\nfaces crossed others) and num_crossi"
-         "ng_faces (faces that still do).\nSee doc/isosurface.md.",
+         "Contour a point_data scalar at one or more isovalues; the output\ncarries iso:value / "
+         "iso:index cell data per contour. method=\"tetra\"\n(default) cuts marching tetrahedra; "
+         "\"dual\" puts one vertex in each\ncell the surface crosses, which gives well-shaped "
+         "faces and keeps the\ncreases and corners of the field. gradient (dual only) names "
+         "the\n3-component point data of the field's gradient, else it is estimated.\nReports "
+         "num_vertices_pulled (dual vertices pulled back because their\nfaces crossed others) "
+         "and num_crossing_faces (faces that still do).\nSee doc/isosurface.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"array":{"type":"string"},"isovalues":{"anyOf":[{"type":"array","items":{")"
-         R"(type":"number"}},{"type":"number"}]},"input_format":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"nu)"
-         R"(ll"}],"default":null},"component":{"anyOf":[{"type":"integer"},{"type":"null"}],"def)"
-         R"(ault":null},"record_parent_ids":{"type":"boolean","default":false},"method":{"type":)"
-         R"("string","default":"tetra"},"gradient":{"anyOf":[{"type":"string"},{"type":"null"}],)"
-         R"("default":null}},"required":["input_path","output_path","array","isovalues"]})",
+         R"(type":"number"}},{"type":"number"}]},"input_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"component":{"anyOf":[{"type":"integer"},{"type":"null"}],")"
+         R"(default":null},"record_parent_ids":{"type":"boolean","default":false},"method":{")"
+         R"(type":"string","default":"tetra"},"gradient":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null}},"required":["input_path","output_path","array","isovalues"])"
+         R"(})",
          "Isosurface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"isovalues", "Isovalues"}, {"input_format", "@input_format"},
@@ -73962,13 +73970,13 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"gradient",
          "Gradient, divergence or curl of a point_data field.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"nul)"
-         R"(l"}],"default":null},"operator":{"type":"string","default":"gradient"},"method":{"ty)"
-         R"(pe":"string","default":"green-gauss"},"location":{"type":"string","default":"cell"},)"
-         R"("output":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"component":{")"
-         R"(anyOf":[{"type":"integer"},{"type":"null"}],"default":null}},"required":["input_path)"
-         R"(","output_path","array"]})",
+         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"operator":{"type":"string","default":"gradient"},"method":{)"
+         R"("type":"string","default":"green-gauss"},"location":{"type":"string","default":")"
+         R"(cell"},"output":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(component":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null}},"required")"
+         R"(:["input_path","output_path","array"]})",
          "Gradient",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -73978,14 +73986,14 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Operator":"gradient","Method":"green-gauss"})",
          R"({})"},
         {"hessian",
-         "Hessian (second derivative) of a scalar point_data field -- gradient's companion one or"
-         "der further, for curvature-based adaptive refinement.",
+         "Hessian (second derivative) of a scalar point_data field -- gradient's companion one "
+         "order further, for curvature-based adaptive refinement.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"nul)"
-         R"(l"}],"default":null},"method":{"type":"string","default":"green-gauss"},"location":{)"
-         R"("type":"string","default":"cell"},"output":{"anyOf":[{"type":"string"},{"type":"null)"
-         R"("}],"default":null}},"required":["input_path","output_path","array"]})",
+         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"method":{"type":"string","default":"green-gauss"},")"
+         R"(location":{"type":"string","default":"cell"},"output":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null}},"required":["input_path","output_path","array"]})",
          "Hessian",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -73994,32 +74002,33 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Method":"green-gauss"})",
          R"({})"},
         {"curvature",
-         "Per-vertex mean (H) and Gaussian (K) curvature of a surface mesh --\nthe signed distanc"
-         "e's natural companion as a node feature: sdf says\nhow far a point is from the surface,"
-         " this says how the surface bends\nthere.\n\nK is the angle defect and H the cotangent L"
-         "aplace-Beltrami operator,\nthe estimators the discrete-differential-geometry convergenc"
-         "e results\nare about. Writes curvature:mean and curvature:gaussian, optionally\ncurvatu"
-         "re:area (the dual area each was divided by) and\ncurvature:principal ((n,2), k1 >= k2)."
-         " Triangles come from the same\nfan convert_cells(simplexify) uses, so a quad mesh's cur"
-         "vature is the\ncurvature of its canonical triangulation; a volume or polyhedron block\n"
-         "is refused by name pointing at extract_surface and a higher-order one\npointing at line"
-         "arize. dual_area is \"mixed-voronoi\" (default, better\non an irregular tessellation) o"
-         "r \"barycentric\" (cruder but\nbranch-free). Boundary vertices are NaN unless include_b"
-         "oundary, and\nisolated ones always; both are counted. total_angle_defect is the\noracle"
-         ": on a CLOSED surface it is 2*pi*chi exactly -- 4*pi for\nanything sphere-like -- whate"
-         "ver the tessellation and whichever dual\narea, so a value that is not that means the in"
-         "put is not closed or the\nresult is not sane. H's sign is orientation-dependent and K's"
-         " is not,\nso check quality.inconsistent_pairs before trusting a sign: a nonzero\ncount "
-         "means facets disagree about which side is out and H is\nsign-flipped in patches. This n"
-         "ever repairs its input.",
+         "Per-vertex mean (H) and Gaussian (K) curvature of a surface mesh --\nthe signed "
+         "distance's natural companion as a node feature: sdf says\nhow far a point is from the "
+         "surface, this says how the surface bends\nthere.\n\nK is the angle defect and H the "
+         "cotangent Laplace-Beltrami operator,\nthe estimators the "
+         "discrete-differential-geometry convergence results\nare about. Writes curvature:mean "
+         "and curvature:gaussian, optionally\ncurvature:area (the dual area each was divided by) "
+         "and\ncurvature:principal ((n,2), k1 >= k2). Triangles come from the same\nfan "
+         "convert_cells(simplexify) uses, so a quad mesh's curvature is the\ncurvature of its "
+         "canonical triangulation; a volume or polyhedron block\nis refused by name pointing at "
+         "extract_surface and a higher-order one\npointing at linearize. dual_area is "
+         "\"mixed-voronoi\" (default, better\non an irregular tessellation) or \"barycentric\" "
+         "(cruder but\nbranch-free). Boundary vertices are NaN unless include_boundary, "
+         "and\nisolated ones always; both are counted. total_angle_defect is the\noracle: on a "
+         "CLOSED surface it is 2*pi*chi exactly -- 4*pi for\nanything sphere-like -- whatever "
+         "the tessellation and whichever dual\narea, so a value that is not that means the input "
+         "is not closed or the\nresult is not sane. H's sign is orientation-dependent and K's is "
+         "not,\nso check quality.inconsistent_pairs before trusting a sign: a nonzero\ncount "
+         "means facets disagree about which side is out and H is\nsign-flipped in patches. This "
+         "never repairs its input.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"mean)"
-         R"(":{"type":"boolean","default":true},"gaussian":{"type":"boolean","default":true},"du)"
-         R"(al_area":{"type":"string","default":"mixed-voronoi"},"include_boundary":{"type":"boo)"
-         R"(lean","default":false},"record_area":{"type":"boolean","default":false},"record_prin)"
-         R"(cipal":{"type":"boolean","default":false},"region":{"type":"string","default":""}},")"
-         R"(required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(mean":{"type":"boolean","default":true},"gaussian":{"type":"boolean","default":true})"
+         R"(,"dual_area":{"type":"string","default":"mixed-voronoi"},"include_boundary":{"type":)"
+         R"("boolean","default":false},"record_area":{"type":"boolean","default":false},")"
+         R"(record_principal":{"type":"boolean","default":false},"region":{"type":"string",")"
+         R"(default":""}},"required":["input_path","output_path"]})",
          "Curvature",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"mean", "Mean"}, {"gaussian", "Gaussian"},
@@ -74031,30 +74040,31 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"normals",
          "Point and cell normals of a surface mesh, optionally splitting\nvertices at creases so "
-         "every point carries exactly one normal.\n\nA vertex normal is a property of a smooth pa"
-         "tch, not of a position: at\nthe edge of a cube the one position has three normals. With"
-         "\nsplit_angle unset the result is one smooth normal per point -- the\nangle- (weight \""
-         "angle\", default) or area- (weight \"area\") weighted\nmean of the incident faces. With"
-         " split_angle set to a number of degrees\nin [0, 180] the corners around a vertex are gr"
-         "ouped into smooth fans\nand every fan beyond the first gets its own copy of the point,"
-         "\nappended after the original points; cells keep their numbering,\npoint_data is gather"
-         "ed by row and a copy joins its source's point\nregions. Writes `normals` as point data "
-         "(n, 3) and, with cell_normals,\nas cell data; record_parent_ids adds normals:parent_poi"
-         "nt. A `.pcd` or\n`.xyz` output then carries the normal columns. Triangles come from the"
-         "\nsame fan convert_cells(simplexify) uses; a volume or polyhedron block\nis refused by "
-         "name pointing at extract_surface and a higher-order one\npointing at linearize. Never r"
-         "eorients: a nonzero\nquality.inconsistent_pairs means some normals average faces that\n"
-         "disagree about which side is out, and a split always cuts at such an\nedge; run repair "
-         "first. Reports num_added_points, num_split_points,\nnum_isolated / num_undefined (point"
-         "s whose normal is NaN) and\nnum_degenerate.",
+         "every point carries exactly one normal.\n\nA vertex normal is a property of a smooth "
+         "patch, not of a position: at\nthe edge of a cube the one position has three normals. "
+         "With\nsplit_angle unset the result is one smooth normal per point -- the\nangle- "
+         "(weight \"angle\", default) or area- (weight \"area\") weighted\nmean of the incident "
+         "faces. With split_angle set to a number of degrees\nin [0, 180] the corners around a "
+         "vertex are grouped into smooth fans\nand every fan beyond the first gets its own copy "
+         "of the point,\nappended after the original points; cells keep their "
+         "numbering,\npoint_data is gathered by row and a copy joins its source's "
+         "point\nregions. Writes `normals` as point data (n, 3) and, with cell_normals,\nas cell "
+         "data; record_parent_ids adds normals:parent_point. A `.pcd` or\n`.xyz` output then "
+         "carries the normal columns. Triangles come from the\nsame fan "
+         "convert_cells(simplexify) uses; a volume or polyhedron block\nis refused by name "
+         "pointing at extract_surface and a higher-order one\npointing at linearize. Never "
+         "reorients: a nonzero\nquality.inconsistent_pairs means some normals average faces "
+         "that\ndisagree about which side is out, and a split always cuts at such an\nedge; run "
+         "repair first. Reports num_added_points, num_split_points,\nnum_isolated / "
+         "num_undefined (points whose normal is NaN) and\nnum_degenerate.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"poin)"
-         R"(t_normals":{"type":"boolean","default":true},"cell_normals":{"type":"boolean","defau)"
-         R"(lt":false},"weight":{"type":"string","default":"angle"},"split_angle":{"anyOf":[{"ty)"
-         R"(pe":"number"},{"type":"null"}],"default":null},"record_parent_ids":{"type":"boolean")"
-         R"(,"default":false},"region":{"type":"string","default":""}},"required":["input_path",)"
-         R"("output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(point_normals":{"type":"boolean","default":true},"cell_normals":{"type":"boolean",")"
+         R"(default":false},"weight":{"type":"string","default":"angle"},"split_angle":{"anyOf":)"
+         R"([{"type":"number"},{"type":"null"}],"default":null},"record_parent_ids":{"type":")"
+         R"(boolean","default":false},"region":{"type":"string","default":""}},"required":[")"
+         R"(input_path","output_path"]})",
          "Normals",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"point_normals", "PointNormals"},
@@ -74064,24 +74074,25 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"feature_edges",
-         "The sharp, open, non-manifold and inconsistently wound edges of a\nsurface -- or, for a"
-         " volume mesh, of its boundary skin -- written as a\nmesh of `line` cells over the input"
-         "'s points.\n\nEach edge shared by two faces is compared by the dihedral angle\nbetween "
-         "their normals: above feature_angle degrees (0-180, default 30)\nit is a feature edge. A"
-         "n edge used by one face is a boundary edge, by\nthree or more non-manifold, and a pair "
-         "that walks the edge the same\nway is inconsistent (its angle is measured after reorient"
-         "ing one\nface). Each category can be switched off. The output carries cell data\nfeatur"
-         "e:kind (1 feature, 2 boundary, 3 non-manifold, 4 inconsistent)\nand feature:angle (degr"
-         "ees, NaN where undefined); region restricts to\na named cell region. Reports num_edges "
-         "written and num_feature /\nnum_boundary / num_non_manifold / num_inconsistent over the "
-         "whole\nsurface. This is the crease test decimate and smooth pin nodes with.",
+         "The sharp, open, non-manifold and inconsistently wound edges of a\nsurface -- or, for "
+         "a volume mesh, of its boundary skin -- written as a\nmesh of `line` cells over the "
+         "input's points.\n\nEach edge shared by two faces is compared by the dihedral "
+         "angle\nbetween their normals: above feature_angle degrees (0-180, default 30)\nit is a "
+         "feature edge. An edge used by one face is a boundary edge, by\nthree or more "
+         "non-manifold, and a pair that walks the edge the same\nway is inconsistent (its angle "
+         "is measured after reorienting one\nface). Each category can be switched off. The "
+         "output carries cell data\nfeature:kind (1 feature, 2 boundary, 3 non-manifold, 4 "
+         "inconsistent)\nand feature:angle (degrees, NaN where undefined); region restricts "
+         "to\na named cell region. Reports num_edges written and num_feature /\nnum_boundary / "
+         "num_non_manifold / num_inconsistent over the whole\nsurface. This is the crease test "
+         "decimate and smooth pin nodes with.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"feat)"
-         R"(ure_angle":{"type":"number","default":30.0},"feature":{"type":"boolean","default":tr)"
-         R"(ue},"boundary":{"type":"boolean","default":true},"non_manifold":{"type":"boolean","d)"
-         R"(efault":true},"inconsistent":{"type":"boolean","default":true},"region":{"type":"str)"
-         R"(ing","default":""}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(feature_angle":{"type":"number","default":30.0},"feature":{"type":"boolean",")"
+         R"(default":true},"boundary":{"type":"boolean","default":true},"non_manifold":{"type":")"
+         R"(boolean","default":true},"inconsistent":{"type":"boolean","default":true},"region":{)"
+         R"("type":"string","default":""}},"required":["input_path","output_path"]})",
          "FeatureEdges",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"feature_angle", "FeatureAngle"},
@@ -74091,29 +74102,32 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"segment",
-         "Split a surface into smooth patches -- the first step of turning a\ntriangle skin (an S"
-         "TL, a scan) into a CAD model.\n\nA patch grows from its lowest-numbered cell across eve"
-         "ry edge two\ncells share whose dihedral angle is at most feature_angle degrees\n(defaul"
-         "t 30); open, non-manifold and sharp edges are never crossed.\nnormal_tolerance (degrees"
-         ") also bounds a cell's normal against its\nseed's, and curvature_tolerance (1/length) i"
-         "ts curvature estimate\nagainst the patch's mean so far -- both off at 0. Patches with f"
-         "ewer than\nmin_patch_cells cells merge into the neighbour sharing the most edges.\nThe "
-         "mesh is written unchanged plus cell data segment:patch, field data\nsegment:adjacency ("
-         "rows a, b, shared edges) and one cell region per\npatch named <prefix>:<k>. Reports num"
-         "_patches, num_merged,\nnum_feature_edges, num_boundary_edges and num_non_manifold_edges"
-         ".\nmethod=\"primitive\" ends a patch where the surface its facets lie on\nchanges inste"
-         "ad: a smooth area one plane, sphere, cylinder, cone or\ntorus explains is one patch, an"
-         "y other is split into the regions\nprimitives explain within tolerance (relative to the"
-         " diagonal), so a\nfillet comes apart from the planes it is tangent to -- what a\nCAD-ex"
-         "ported STL wants. Feed the output to fit_primitives.",
+         "Split a surface into smooth patches -- the first step of turning a\ntriangle skin (an "
+         "STL, a scan) into a CAD model.\n\nA patch grows from its lowest-numbered cell across "
+         "every edge two\ncells share whose dihedral angle is at most feature_angle "
+         "degrees\n(default 30); open, non-manifold and sharp edges are never "
+         "crossed.\nnormal_tolerance (degrees) also bounds a cell's normal against its\nseed's, "
+         "and curvature_tolerance (1/length) its curvature estimate\nagainst the patch's mean so "
+         "far -- both off at 0. Patches with fewer than\nmin_patch_cells cells merge into the "
+         "neighbour sharing the most edges.\nThe mesh is written unchanged plus cell data "
+         "segment:patch, field data\nsegment:adjacency (rows a, b, shared edges) and one cell "
+         "region per\npatch named <prefix>:<k>. Reports num_patches, "
+         "num_merged,\nnum_feature_edges, num_boundary_edges and "
+         "num_non_manifold_edges.\nmethod=\"primitive\" ends a patch where the surface its "
+         "facets lie on\nchanges instead: a smooth area one plane, sphere, cylinder, cone "
+         "or\ntorus explains is one patch, any other is split into the regions\nprimitives "
+         "explain within tolerance (relative to the diagonal), so a\nfillet comes apart from the "
+         "planes it is tangent to -- what a\nCAD-exported STL wants. Feed the output to "
+         "fit_primitives.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"feat)"
-         R"(ure_angle":{"type":"number","default":30.0},"normal_tolerance":{"type":"number","def)"
-         R"(ault":0.0},"curvature_tolerance":{"type":"number","default":0.0},"min_patch_cells":{)"
-         R"("type":"integer","default":1},"region":{"type":"string","default":""},"prefix":{"typ)"
-         R"(e":"string","default":"patch"},"method":{"type":"string","default":"angle"},"toleran)"
-         R"(ce":{"type":"number","default":0.001}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(feature_angle":{"type":"number","default":30.0},"normal_tolerance":{"type":"number",)"
+         R"("default":0.0},"curvature_tolerance":{"type":"number","default":0.0},")"
+         R"(min_patch_cells":{"type":"integer","default":1},"region":{"type":"string","default":)"
+         R"(""},"prefix":{"type":"string","default":"patch"},"method":{"type":"string","default")"
+         R"(:"angle"},"tolerance":{"type":"number","default":0.001}},"required":["input_path",")"
+         R"(output_path"]})",
          "Segment",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"feature_angle", "FeatureAngle"},
@@ -74124,41 +74138,43 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"select",
-         "Write one named region -- a boundary-condition patch, a contact\nsurface, a material zo"
-         "ne -- so a solver deck or find_interface can\nname it. The mesh is otherwise written un"
-         "changed; a region of the same\nname and kind is replaced.\n\nkind is 'cell' (global cel"
-         "l ids), 'point', or 'side' ((cell, local\nfacet) pairs: faces of the 3-D cells, or edge"
-         "s of the 2-D cells when\nthere are none; boundary facets only unless boundary_only=fals"
-         "e).\nEvery criterion given must pass, and at least one is required: bbox\n[xmin,ymin,zm"
-         "in,xmax,ymax,zmax], a half-space (plane_origin +\nplane_normal, the +normal side), a ba"
-         "ll (sphere_center +\nsphere_radius), a data comparison (where_array on point_data for\n"
-         "points, cell_data for cells and sides, where_compare in <, <=, >, >=,\n==, !=, where_va"
-         "lue), a quality comparison (quality_metric such as\nscaled_jacobian or min_dihedral, qu"
-         "ality_compare, quality_value;\ncells and sides only), the k-th node-connected component"
-         " (0-based, as\nsplit numbers its pieces), and seed [x,y,z]: a patch grown from the\nfac"
-         "et nearest it across edges no sharper than feature_angle degrees,\nwithin normal_tolera"
-         "nce of the seed's normal (0 = off). mode 'all',\n'any' or 'centroid' says how a cell or"
-         " side reduces its nodes for the\nbox, plane and ball. Reports num_candidates, num_selec"
-         "ted, num_grown\n(-1 without a seed) and num_components (-1 without that criterion).",
+         "Write one named region -- a boundary-condition patch, a contact\nsurface, a material "
+         "zone -- so a solver deck or find_interface can\nname it. The mesh is otherwise written "
+         "unchanged; a region of the same\nname and kind is replaced.\n\nkind is 'cell' (global "
+         "cell ids), 'point', or 'side' ((cell, local\nfacet) pairs: faces of the 3-D cells, or "
+         "edges of the 2-D cells when\nthere are none; boundary facets only unless "
+         "boundary_only=false).\nEvery criterion given must pass, and at least one is required: "
+         "bbox\n[xmin,ymin,zmin,xmax,ymax,zmax], a half-space (plane_origin +\nplane_normal, the "
+         "+normal side), a ball (sphere_center +\nsphere_radius), a data comparison (where_array "
+         "on point_data for\npoints, cell_data for cells and sides, where_compare in <, <=, >, "
+         ">=,\n==, !=, where_value), a quality comparison (quality_metric such "
+         "as\nscaled_jacobian or min_dihedral, quality_compare, quality_value;\ncells and sides "
+         "only), the k-th node-connected component (0-based, as\nsplit numbers its pieces), and "
+         "seed [x,y,z]: a patch grown from the\nfacet nearest it across edges no sharper than "
+         "feature_angle degrees,\nwithin normal_tolerance of the seed's normal (0 = off). mode "
+         "'all',\n'any' or 'centroid' says how a cell or side reduces its nodes for the\nbox, "
+         "plane and ball. Reports num_candidates, num_selected, num_grown\n(-1 without a seed) "
+         "and num_components (-1 without that criterion).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"name":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null)"
-         R"("}],"default":null},"kind":{"type":"string","default":"cell"},"bbox":{"anyOf":[{"typ)"
-         R"(e":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"plane_origin)"
-         R"(":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":nu)"
-         R"(ll},"plane_normal":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"nul)"
-         R"(l"}],"default":null},"sphere_center":{"anyOf":[{"type":"array","items":{"type":"numb)"
-         R"(er"}},{"type":"null"}],"default":null},"sphere_radius":{"anyOf":[{"type":"number"},{)"
-         R"("type":"null"}],"default":null},"where_array":{"anyOf":[{"type":"string"},{"type":"n)"
-         R"(ull"}],"default":null},"where_compare":{"type":"string","default":"<"},"where_value")"
-         R"(:{"type":"number","default":0.0},"quality_metric":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"quality_compare":{"type":"string","default":"<"},"qualit)"
-         R"(y_value":{"type":"number","default":0.0},"component":{"anyOf":[{"type":"integer"},{")"
-         R"(type":"null"}],"default":null},"seed":{"anyOf":[{"type":"array","items":{"type":"num)"
-         R"(ber"}},{"type":"null"}],"default":null},"feature_angle":{"type":"number","default":3)"
-         R"(0.0},"normal_tolerance":{"type":"number","default":0.0},"mode":{"type":"string","def)"
-         R"(ault":"all"},"boundary_only":{"type":"boolean","default":true},"tag":{"type":"intege)"
-         R"(r","default":-1}},"required":["input_path","output_path","name"]})",
+         R"("string"},"name":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"kind":{"type":"string","default":"cell"},"bbox":{"anyOf":[{)"
+         R"("type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},")"
+         R"(plane_origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],)"
+         R"("default":null},"plane_normal":{"anyOf":[{"type":"array","items":{"type":"number"}},)"
+         R"({"type":"null"}],"default":null},"sphere_center":{"anyOf":[{"type":"array","items":{)"
+         R"("type":"number"}},{"type":"null"}],"default":null},"sphere_radius":{"anyOf":[{"type")"
+         R"(:"number"},{"type":"null"}],"default":null},"where_array":{"anyOf":[{"type":"string")"
+         R"(},{"type":"null"}],"default":null},"where_compare":{"type":"string","default":"<"},")"
+         R"(where_value":{"type":"number","default":0.0},"quality_metric":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"quality_compare":{"type":"string",")"
+         R"(default":"<"},"quality_value":{"type":"number","default":0.0},"component":{"anyOf":[)"
+         R"({"type":"integer"},{"type":"null"}],"default":null},"seed":{"anyOf":[{"type":"array")"
+         R"(,"items":{"type":"number"}},{"type":"null"}],"default":null},"feature_angle":{"type")"
+         R"(:"number","default":30.0},"normal_tolerance":{"type":"number","default":0.0},"mode":)"
+         R"({"type":"string","default":"all"},"boundary_only":{"type":"boolean","default":true},)"
+         R"("tag":{"type":"integer","default":-1}},"required":["input_path","output_path","name")"
+         R"(]})",
          "Select",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"name", "Name"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -74173,40 +74189,42 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"fit_primitives",
-         "Fit a plane, sphere, cylinder, cone or torus to each patch of a\nsurface and report how"
-         " well it fits -- a recovered radius, axis or\nplane normal is a measurement.\n\nPatches"
-         " are the integer cell-data label patch_data (segment:patch,\nwritten by the segment too"
-         "l; \"\" fits the whole surface as one patch).\nA type is accepted when its RMS orthogon"
-         "al distance is at most\ntolerance (a fraction of the patch's bounding-box diagonal unle"
-         "ss\nrelative is false) and at least min_inlier_fraction of the points lie\nwithin it; t"
-         "he first accepted of plane, sphere, cylinder, cone, torus\nwins (types narrows the list"
-         "), else the patch is reported unfitted\nwith its best residual. The mesh is written wit"
-         "h cell data fit:type /\nfit:rms / fit:max and field data fit:patch_*; the report lists "
-         "each\npatch's type, params (x, y, z, ax, ay, az, r1, r2, angle_deg, 0), rms,\nmax and f"
-         "raction, the form error and extremes, sigma, num_used and\nnum_rejected, plus counts pe"
-         "r type.\n\nregion fits one named cell region as one patch; seeds (a list of\n[x, y, z])"
-         " grows a feature from the facet nearest each point across\nedges below feature_angle wh"
-         "ile one primitive of types explains it,\npeels rim faces turning more than rim_angle fr"
-         "om the fit, fits it as\none patch and writes its cells as the cell region output_region"
-         "\n(num_feature_cells). used_points \"3sigma\"/\"2sigma\"/\"1sigma\" refits on\nthe poin"
-         "ts within k RMS distances until the set stops changing;\n\"auto\" is \"3sigma\" with a "
-         "region or seeds, \"all\" otherwise.\ncriterion \"minimum_zone\" (the narrowest zone hol"
-         "ding every point, as\nGD&T form tolerances are defined), \"min_circumscribed\" or\n\"ma"
-         "x_inscribed\" (a shaft's or a hole's envelope) refits planes,\nspheres and cylinders un"
-         "der that reference.",
+         "Fit a plane, sphere, cylinder, cone or torus to each patch of a\nsurface and report "
+         "how well it fits -- a recovered radius, axis or\nplane normal is a "
+         "measurement.\n\nPatches are the integer cell-data label patch_data "
+         "(segment:patch,\nwritten by the segment tool; \"\" fits the whole surface as one "
+         "patch).\nA type is accepted when its RMS orthogonal distance is at most\ntolerance (a "
+         "fraction of the patch's bounding-box diagonal unless\nrelative is false) and at least "
+         "min_inlier_fraction of the points lie\nwithin it; the first accepted of plane, sphere, "
+         "cylinder, cone, torus\nwins (types narrows the list), else the patch is reported "
+         "unfitted\nwith its best residual. The mesh is written with cell data fit:type "
+         "/\nfit:rms / fit:max and field data fit:patch_*; the report lists each\npatch's type, "
+         "params (x, y, z, ax, ay, az, r1, r2, angle_deg, 0), rms,\nmax and fraction, the form "
+         "error and extremes, sigma, num_used and\nnum_rejected, plus counts per type.\n\nregion "
+         "fits one named cell region as one patch; seeds (a list of\n[x, y, z]) grows a feature "
+         "from the facet nearest each point across\nedges below feature_angle while one "
+         "primitive of types explains it,\npeels rim faces turning more than rim_angle from the "
+         "fit, fits it as\none patch and writes its cells as the cell region "
+         "output_region\n(num_feature_cells). used_points \"3sigma\"/\"2sigma\"/\"1sigma\" "
+         "refits on\nthe points within k RMS distances until the set stops changing;\n\"auto\" "
+         "is \"3sigma\" with a region or seeds, \"all\" otherwise.\ncriterion \"minimum_zone\" "
+         "(the narrowest zone holding every point, as\nGD&T form tolerances are defined), "
+         "\"min_circumscribed\" or\n\"max_inscribed\" (a shaft's or a hole's envelope) refits "
+         "planes,\nspheres and cylinders under that reference.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"patc)"
-         R"(h_data":{"type":"string","default":"segment:patch"},"tolerance":{"type":"number","de)"
-         R"(fault":0.001},"relative":{"type":"boolean","default":true},"min_inlier_fraction":{"t)"
-         R"(ype":"number","default":0.9},"types":{"anyOf":[{"type":"array","items":{"type":"stri)"
-         R"(ng"}},{"type":"null"}],"default":null},"max_iterations":{"type":"integer","default":)"
-         R"(50},"region":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"seeds":{")"
-         R"(anyOf":[{"type":"array","items":{"type":"array","items":{"type":"number"}}},{"type":)"
-         R"("null"}],"default":null},"feature_angle":{"type":"number","default":30.0},"rim_angle)"
-         R"(":{"type":"number","default":15.0},"output_region":{"type":"string","default":"fit:f)"
-         R"(eature"},"used_points":{"type":"string","default":"auto"},"criterion":{"type":"strin)"
-         R"(g","default":"least_squares"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(patch_data":{"type":"string","default":"segment:patch"},"tolerance":{"type":"number")"
+         R"(,"default":0.001},"relative":{"type":"boolean","default":true},"min_inlier_fraction")"
+         R"(:{"type":"number","default":0.9},"types":{"anyOf":[{"type":"array","items":{"type":")"
+         R"(string"}},{"type":"null"}],"default":null},"max_iterations":{"type":"integer",")"
+         R"(default":50},"region":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(seeds":{"anyOf":[{"type":"array","items":{"type":"array","items":{"type":"number"}}})"
+         R"(,{"type":"null"}],"default":null},"feature_angle":{"type":"number","default":30.0},")"
+         R"(rim_angle":{"type":"number","default":15.0},"output_region":{"type":"string",")"
+         R"(default":"fit:feature"},"used_points":{"type":"string","default":"auto"},"criterion")"
+         R"(:{"type":"string","default":"least_squares"}},"required":["input_path","output_path")"
+         R"(]})",
          "FitPrimitives",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"patch_data", "PatchData"},
@@ -74220,21 +74238,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"refine_patches",
-         "Refine a segmentation until one plane, sphere, cylinder, cone or torus explains each pa"
-         "tch -- between segment and fit_primitives / fit_cad, so more of a skin becomes real CAD"
-         " faces (a fillet strip a plane claimed, a cylinder cut in two, a cylinder inside a free"
-         "form patch). The surface must carry segment:patch: run `segment` first.",
+         "Refine a segmentation until one plane, sphere, cylinder, cone or torus explains each "
+         "patch -- between segment and fit_primitives / fit_cad, so more of a skin becomes real "
+         "CAD faces (a fillet strip a plane claimed, a cylinder cut in two, a cylinder inside a "
+         "freeform patch). The surface must carry segment:patch: run `segment` first.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"feat)"
-         R"(ure_angle":{"type":"number","default":30.0},"tolerance":{"type":"number","default":0)"
-         R"(.001},"relative":{"type":"boolean","default":true},"normal_weight":{"type":"number",)"
-         R"("default":1.0},"epsilon":{"type":"number","default":0.001},"max_iterations":{"type":)"
-         R"("integer","default":10},"min_patch_cells":{"type":"integer","default":3},"ransac_see)"
-         R"(d":{"type":"integer","default":7882833615064607531},"types":{"anyOf":[{"type":"array)"
-         R"(","items":{"type":"string"}},{"type":"null"}],"default":null},"allow_split":{"type":)"
-         R"("boolean","default":true},"allow_merge":{"type":"boolean","default":true},"prefix":{)"
-         R"("type":"string","default":"patch"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(feature_angle":{"type":"number","default":30.0},"tolerance":{"type":"number",")"
+         R"(default":0.001},"relative":{"type":"boolean","default":true},"normal_weight":{"type")"
+         R"(:"number","default":1.0},"epsilon":{"type":"number","default":0.001},")"
+         R"(max_iterations":{"type":"integer","default":10},"min_patch_cells":{"type":"integer",)"
+         R"("default":3},"ransac_seed":{"type":"integer","default":7882833615064607531},"types":)"
+         R"({"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default":)"
+         R"(null},"allow_split":{"type":"boolean","default":true},"allow_merge":{"type":")"
+         R"(boolean","default":true},"prefix":{"type":"string","default":"patch"}},"required":[")"
+         R"(input_path","output_path"]})",
          "RefinePatches",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"feature_angle", "FeatureAngle"},
@@ -74247,16 +74266,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"iga_refine",
          "Refine every patch of a NURBS model exactly -- the isogeometric counterpart of refine, "
-         "acting on the control net and knot vectors, not on a sampling. Works on an MFEM NURBS m"
-         "esh, Kratos CAD JSON, STEP or IGES (the model a reader keeps beside its cells).",
+         "acting on the control net and knot vectors, not on a sampling. Works on an MFEM NURBS "
+         "mesh, Kratos CAD JSON, STEP or IGES (the model a reader keeps beside its cells).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"subd)"
-         R"(ivisions":{"anyOf":[{"type":"integer"},{"type":"array","items":{"type":"integer"}}],)"
-         R"("default":1},"elevate":{"anyOf":[{"type":"integer"},{"type":"array","items":{"type":)"
-         R"("integer"}}],"default":0},"sample_subdivisions":{"type":"integer","default":0},"trim)"
-         R"(_samples":{"type":"integer","default":16},"edges":{"type":"boolean","default":true},)"
-         R"("trim":{"type":"boolean","default":true}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(subdivisions":{"anyOf":[{"type":"integer"},{"type":"array","items":{"type":"integer")"
+         R"(}}],"default":1},"elevate":{"anyOf":[{"type":"integer"},{"type":"array","items":{")"
+         R"(type":"integer"}}],"default":0},"sample_subdivisions":{"type":"integer","default":0})"
+         R"(,"trim_samples":{"type":"integer","default":16},"edges":{"type":"boolean","default":)"
+         R"(true},"trim":{"type":"boolean","default":true}},"required":["input_path",")"
+         R"(output_path"]})",
          "IgaRefine",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"subdivisions", "Subdivisions"},
@@ -74267,20 +74287,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"(Trim":true})",
          R"({})"},
         {"iga_sample",
-         "Sample a NURBS model (MFEM NURBS mesh, Kratos CAD JSON, STEP, IGES) into Lagrange cells"
-         ": the exact rational geometry at the lattice of each knot-span cell, subdivisions cells"
-         " per span and direction (0 is automatic: one per span, about 16 per direction on a trim"
-         "med face; an MFEM model with its patch topology samples as the MFEM reader does). A NUR"
-         "BS mesh gets one block of the highest degree's quad/hexahedron/ line cells, the NURBS f"
-         "ields as point data and iga:patch / iga:span cell data; a B-rep is sampled as read_cad_"
-         "json does (trim_samples per knot span for the clip, edges for the 3-D edge curves, trim"
-         "=false to keep every cell).",
+         "Sample a NURBS model (MFEM NURBS mesh, Kratos CAD JSON, STEP, IGES) into Lagrange "
+         "cells: the exact rational geometry at the lattice of each knot-span cell, subdivisions "
+         "cells per span and direction (0 is automatic: one per span, about 16 per direction on "
+         "a trimmed face; an MFEM model with its patch topology samples as the MFEM reader "
+         "does). A NURBS mesh gets one block of the highest degree's quad/hexahedron/ line "
+         "cells, the NURBS fields as point data and iga:patch / iga:span cell data; a B-rep is "
+         "sampled as read_cad_json does (trim_samples per knot span for the clip, edges for the "
+         "3-D edge curves, trim=false to keep every cell).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"subd)"
-         R"(ivisions":{"type":"integer","default":0},"trim_samples":{"type":"integer","default":)"
-         R"(16},"edges":{"type":"boolean","default":true},"trim":{"type":"boolean","default":tru)"
-         R"(e}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(subdivisions":{"type":"integer","default":0},"trim_samples":{"type":"integer",")"
+         R"(default":16},"edges":{"type":"boolean","default":true},"trim":{"type":"boolean",")"
+         R"(default":true}},"required":["input_path","output_path"]})",
          "IgaSample",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"subdivisions", "Subdivisions"},
@@ -74290,13 +74310,13 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"region_adjacency",
          "Write conforming facets shared by Cell regions, or by cell blocks\nwhen fewer than two "
-         "Cell regions exist. Reports total facets/measure\nand writes parent-cell/facet ids with"
-         " per-facet length or area.",
+         "Cell regions exist. Reports total facets/measure\nand writes parent-cell/facet ids "
+         "with per-facet length or area.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"regi)"
-         R"(ons":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default")"
-         R"(:null}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(regions":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "RegionAdjacency",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"regions", "Regions"}},
@@ -74304,17 +74324,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"find_interface",
-         "Write conforming or proximity-matched interface facets between two Cell regions. Option"
-         "ally read part B from a second mesh file. The report includes side-region `(cell, facet"
-         ")` pairs for each input.",
+         "Write conforming or proximity-matched interface facets between two Cell regions. "
+         "Optionally read part B from a second mesh file. The report includes side-region "
+         "`(cell, facet)` pairs for each input.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"region_a":{"type":"string"},"region_b":{"type":"string"},"input_format":{)"
          R"("anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf")"
-         R"(:[{"type":"string"},{"type":"null"}],"default":null},"mode":{"type":"string","defaul)"
-         R"(t":"conforming"},"master":{"type":"string","default":"a"},"gap_tolerance":{"type":"n)"
-         R"(umber","default":0.0},"angle_tolerance":{"type":"number","default":30.0},"overlap_to)"
-         R"(lerance":{"type":"number","default":0.0}},"required":["input_path","output_path","re)"
-         R"(gion_a","region_b"]})",
+         R"(:[{"type":"string"},{"type":"null"}],"default":null},"mode":{"type":"string",")"
+         R"(default":"conforming"},"master":{"type":"string","default":"a"},"gap_tolerance":{")"
+         R"(type":"number","default":0.0},"angle_tolerance":{"type":"number","default":30.0},")"
+         R"(overlap_tolerance":{"type":"number","default":0.0}},"required":["input_path",")"
+         R"(output_path","region_a","region_b"]})",
          "FindInterface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"region_a", "RegionA"},
           {"region_b", "RegionB"}, {"input_format", "@input_format"},
@@ -74325,14 +74345,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"split_interface",
-         "Duplicate point fans along a Side region, optionally adding cohesive cells. `side_entri"
-         "es` can be the `(cell, facet)` list returned by `find_interface`; polyhedron inputs are"
-         " rejected.",
+         "Duplicate point fans along a Side region, optionally adding cohesive cells. "
+         "`side_entries` can be the `(cell, facet)` list returned by `find_interface`; "
+         "polyhedron inputs are rejected.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"side_region":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null})"
-         R"(,"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output)"
-         R"(_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"add_cohesive")"
-         R"(:{"type":"boolean","default":false}},"required":["input_path","output_path"]})",
+         R"(,"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(add_cohesive":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "SplitInterface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"side_region", "Region"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -74341,13 +74362,14 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"hausdorff",
-         "The Hausdorff distance between the surfaces of two mesh files (a\nvolume mesh contribut"
-         "es its skin): how far apart they are at their\nworst. Each surface is sampled -- its ve"
-         "rtices, plus with\nface_samples = s > 0 the centroids of the s*s sub-triangles of every"
-         "\ntriangle -- and each sample's unsigned distance to the other surface\nmeasured. Verte"
-         "x sampling alone is exact when the farthest point is a\nvertex and a lower bound otherw"
-         "ise. Reports distance, the one-sided\na_to_b / b_to_a maxima with their means and RMS, "
-         "the sample counts and\nthe worst sample of each side; with max_distance, also passed.",
+         "The Hausdorff distance between the surfaces of two mesh files (a\nvolume mesh "
+         "contributes its skin): how far apart they are at their\nworst. Each surface is sampled "
+         "-- its vertices, plus with\nface_samples = s > 0 the centroids of the s*s "
+         "sub-triangles of every\ntriangle -- and each sample's unsigned distance to the other "
+         "surface\nmeasured. Vertex sampling alone is exact when the farthest point is a\nvertex "
+         "and a lower bound otherwise. Reports distance, the one-sided\na_to_b / b_to_a maxima "
+         "with their means and RMS, the sample counts and\nthe worst sample of each side; with "
+         "max_distance, also passed.",
          R"({"type":"object","properties":{"path_a":{"type":"string"},"path_b":{"type":"string"})"
          R"(,"format_a":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"format_b":)"
          R"({"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"face_samples":{"type":)"
@@ -74360,21 +74382,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"check_conformity",
-         "Whether a mesh is conforming: every two cells meet in a whole\nshared face, edge or cor"
-         "ner with the same point ids.\n\nExamines the volume cells (else the 2-D cells). Reports"
-         "\nnum_hanging_nodes (a point on a volume cell's face or edge that the\ncell does not us"
-         "e), num_t_junctions (the same on a 2-D cell's edge),\nnum_partial_overlaps (unmatched f"
-         "acets in one plane overlapping over a\npositive area), num_unwelded_facets (coincident "
-         "facets with different\npoint ids), num_boundary_facets, num_non_manifold_facets, confor"
-         "ming,\nwarnings and interface_mode: \"conforming\", \"weld\" (merge the\ncoincident poi"
-         "nts first) or \"proximity\" -- the find_interface mode\nthat suits the mesh. tolerance "
-         "is a fraction of the examined facets'\nbounding-box diagonal. Pass output_path to write"
-         " the mesh with\nconformity:hanging point_data (1 hanging node, 2 T-junction).",
+         "Whether a mesh is conforming: every two cells meet in a whole\nshared face, edge or "
+         "corner with the same point ids.\n\nExamines the volume cells (else the 2-D cells). "
+         "Reports\nnum_hanging_nodes (a point on a volume cell's face or edge that the\ncell "
+         "does not use), num_t_junctions (the same on a 2-D cell's edge),\nnum_partial_overlaps "
+         "(unmatched facets in one plane overlapping over a\npositive area), num_unwelded_facets "
+         "(coincident facets with different\npoint ids), num_boundary_facets, "
+         "num_non_manifold_facets, conforming,\nwarnings and interface_mode: \"conforming\", "
+         "\"weld\" (merge the\ncoincident points first) or \"proximity\" -- the find_interface "
+         "mode\nthat suits the mesh. tolerance is a fraction of the examined "
+         "facets'\nbounding-box diagonal. Pass output_path to write the mesh "
+         "with\nconformity:hanging point_data (1 hanging node, 2 T-junction).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"anyOf")"
          R"(:[{"type":"string"},{"type":"null"}],"default":null},"file_format":{"anyOf":[{"type")"
-         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"strin)"
-         R"(g"},{"type":"null"}],"default":null},"tolerance":{"type":"number","default":1e-09}},)"
-         R"("required":["input_path"]})",
+         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"tolerance":{"type":"number","default":1e-)"
+         R"(09}},"required":["input_path"]})",
          "CheckConformity",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"file_format", "@input_format"},
           {"output_format", "@output_format"}, {"tolerance", "Tolerance"}},
@@ -74382,16 +74405,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({"AttachFlags":true})"},
         {"check_tetrahedra",
-         "Whether the tetrahedra of a mesh are usable. Examines the tetra and\ntetra10 cells (a q"
-         "uadratic one by its four corners) and reports\nnum_tetrahedra, num_inverted (signed vol"
-         "ume below minus the tolerance),\nnum_degenerate (volume within it), num_overlaps (pairs"
-         " of tetrahedra\nsharing a face, used by no other, whose opposite nodes lie on the same"
-         "\nside of it), min_volume, max_volume, valid and warnings. The tolerance is\nzero_volum"
-         "e_factor times the longest edge cubed plus the effect of six\nsignificant digits of wri"
-         "tten coordinates. The mesh is not changed.",
+         "Whether the tetrahedra of a mesh are usable. Examines the tetra and\ntetra10 cells (a "
+         "quadratic one by its four corners) and reports\nnum_tetrahedra, num_inverted (signed "
+         "volume below minus the tolerance),\nnum_degenerate (volume within it), num_overlaps "
+         "(pairs of tetrahedra\nsharing a face, used by no other, whose opposite nodes lie on "
+         "the same\nside of it), min_volume, max_volume, valid and warnings. The tolerance "
+         "is\nzero_volume_factor times the longest edge cubed plus the effect of "
+         "six\nsignificant digits of written coordinates. The mesh is not changed.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"file_format":{"anyOf")"
-         R"(:[{"type":"string"},{"type":"null"}],"default":null},"zero_volume_factor":{"type":"n)"
-         R"(umber","default":1e-06}},"required":["input_path"]})",
+         R"(:[{"type":"string"},{"type":"null"}],"default":null},"zero_volume_factor":{"type":")"
+         R"(number","default":1e-06}},"required":["input_path"]})",
          "CheckTetrahedra",
          {{"input_path", "@input"}, {"file_format", "@input_format"},
           {"zero_volume_factor", "ZeroVolumeFactor"}},
@@ -74399,13 +74422,13 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"diagnose",
-         "What is wrong with a mesh, in one report: call it before and after a repair. The mesh i"
-         "s not changed.",
+         "What is wrong with a mesh, in one report: call it before and after a repair. The mesh "
+         "is not changed.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"file_format":{"anyOf")"
-         R"(:[{"type":"string"},{"type":"null"}],"default":null},"tolerance":{"type":"number","d)"
-         R"(efault":1e-09},"relative":{"type":"boolean","default":true},"check_intersections":{")"
-         R"(type":"boolean","default":true},"needle_ratio":{"type":"number","default":0.01},"cap)"
-         R"(_angle":{"type":"number","default":177.0}},"required":["input_path"]})",
+         R"(:[{"type":"string"},{"type":"null"}],"default":null},"tolerance":{"type":"number",")"
+         R"(default":1e-09},"relative":{"type":"boolean","default":true},"check_intersections":{)"
+         R"("type":"boolean","default":true},"needle_ratio":{"type":"number","default":0.01},")"
+         R"(cap_angle":{"type":"number","default":177.0}},"required":["input_path"]})",
          "Diagnose",
          {{"input_path", "@input"}, {"file_format", "@input_format"}, {"tolerance", "Tolerance"},
           {"relative", "Relative"}, {"check_intersections", "CheckIntersections"},
@@ -74414,20 +74437,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"split_non_manifold",
-         "Cut a surface apart where it is not manifold. Edges used by more\nthan two faces are cu"
-         "t so that at most two faces share each, and points\nwhose faces form several fans get o"
-         "ne copy per fan. No face is added or\nremoved and nothing moves. Reports num_non_manifo"
-         "ld_edges_before,\nnum_non_manifold_vertices_before, their _after, num_vertices_split,\n"
-         "num_points_added, num_edges_cut, defects_remain, examples, skipped and\nwarnings. Optio"
-         "ns: vertices: split the points whose faces form several\nfans; edges: split the edges u"
-         "sed by more than two faces;\nrecord_parent_ids: attach repair:parent_cell and repair:so"
-         "urce_point.",
+         "Cut a surface apart where it is not manifold. Edges used by more\nthan two faces are "
+         "cut so that at most two faces share each, and points\nwhose faces form several fans "
+         "get one copy per fan. No face is added or\nremoved and nothing moves. Reports "
+         "num_non_manifold_edges_before,\nnum_non_manifold_vertices_before, their _after, "
+         "num_vertices_split,\nnum_points_added, num_edges_cut, defects_remain, examples, "
+         "skipped and\nwarnings. Options: vertices: split the points whose faces form "
+         "several\nfans; edges: split the edges used by more than two faces;\nrecord_parent_ids: "
+         "attach repair:parent_cell and repair:source_point.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"vert)"
-         R"(ices":{"type":"boolean","default":true},"edges":{"type":"boolean","default":true},"r)"
-         R"(ecord_parent_ids":{"type":"boolean","default":false}},"required":["input_path","outp)"
-         R"(ut_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(vertices":{"type":"boolean","default":true},"edges":{"type":"boolean","default":)"
+         R"(true},"record_parent_ids":{"type":"boolean","default":false}},"required":[")"
+         R"(input_path","output_path"]})",
          "SplitNonManifold",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"vertices", "Vertices"}, {"edges", "Edges"},
@@ -74436,30 +74459,31 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"fill_holes",
-         "Close the holes of a surface with patches. Each hole is closed by\nthe triangulation of"
-         " its rim that bends least, refined to the density\nof the rim and faired, after Liepa ("
-         "2003). Reports num_holes,\nnum_holes_filled, num_holes_skipped, num_faces_added, num_po"
-         "ints_added,\nnum_boundary_edges_before, num_boundary_edges_after, defects_remain,\nexam"
-         "ples, skipped and warnings. Options: max_hole_edges: the most edges\na hole may have to"
-         " be closed; 0 for no limit; max_hole_size: the\nlongest bounding-box diagonal of a hole"
-         " to close; 0 for no limit;\nrelative: max_hole_size is a fraction of the mesh's boundin"
-         "g-box\ndiagonal; fill_style: how a hole is filled: fan, flat or curved;\nrefine: refine"
-         " the patch to the density of the rim; density: the\nhigher, the finer the patch; keep_b"
-         "oundaries: regions whose holes stay\nopen: side regions, cell regions of lines or point"
-         " regions; fill_value:\nthe floating-point data of the new cells; NaN when not given;\nr"
-         "egion_for_new_cells: the cell region the new cells join;\nrecord_parent_ids: attach rep"
-         "air:parent_cell and repair:source_point.",
+         "Close the holes of a surface with patches. Each hole is closed by\nthe triangulation "
+         "of its rim that bends least, refined to the density\nof the rim and faired, after "
+         "Liepa (2003). Reports num_holes,\nnum_holes_filled, num_holes_skipped, "
+         "num_faces_added, num_points_added,\nnum_boundary_edges_before, "
+         "num_boundary_edges_after, defects_remain,\nexamples, skipped and warnings. Options: "
+         "max_hole_edges: the most edges\na hole may have to be closed; 0 for no limit; "
+         "max_hole_size: the\nlongest bounding-box diagonal of a hole to close; 0 for no "
+         "limit;\nrelative: max_hole_size is a fraction of the mesh's bounding-box\ndiagonal; "
+         "fill_style: how a hole is filled: fan, flat or curved;\nrefine: refine the patch to "
+         "the density of the rim; density: the\nhigher, the finer the patch; keep_boundaries: "
+         "regions whose holes stay\nopen: side regions, cell regions of lines or point regions; "
+         "fill_value:\nthe floating-point data of the new cells; NaN when not "
+         "given;\nregion_for_new_cells: the cell region the new cells join;\nrecord_parent_ids: "
+         "attach repair:parent_cell and repair:source_point.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"max_)"
-         R"(hole_edges":{"type":"integer","default":100},"max_hole_size":{"type":"number","defau)"
-         R"(lt":0.1},"relative":{"type":"boolean","default":true},"fill_style":{"type":"string",)"
-         R"("default":"curved"},"refine":{"type":"boolean","default":true},"density":{"type":"nu)"
-         R"(mber","default":1.4142135623730951},"keep_boundaries":{"anyOf":[{"type":"array","ite)"
-         R"(ms":{"type":"string"}},{"type":"null"}],"default":null},"fill_value":{"anyOf":[{"typ)"
-         R"(e":"number"},{"type":"null"}],"default":null},"region_for_new_cells":{"anyOf":[{"typ)"
-         R"(e":"string"},{"type":"null"}],"default":null},"record_parent_ids":{"type":"boolean",)"
-         R"("default":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(max_hole_edges":{"type":"integer","default":100},"max_hole_size":{"type":"number",")"
+         R"(default":0.1},"relative":{"type":"boolean","default":true},"fill_style":{"type":")"
+         R"(string","default":"curved"},"refine":{"type":"boolean","default":true},"density":{")"
+         R"(type":"number","default":1.4142135623730951},"keep_boundaries":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"string"}},{"type":"null"}],"default":null},"fill_value":{")"
+         R"(anyOf":[{"type":"number"},{"type":"null"}],"default":null},"region_for_new_cells":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"record_parent_ids":{")"
+         R"(type":"boolean","default":false}},"required":["input_path","output_path"]})",
          "FillHoles",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"max_hole_edges", "MaxHoleEdges"},
@@ -74471,16 +74495,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"fix_cell_orientation",
-         "Turn the mirrored volume cells of a mesh right side out. A volume\ncell whose corners a"
-         "re all inside out is renumbered. A cell with\ncorners of both signs is tangled: it is l"
-         "eft alone and counted, for\nuntangle. Reports num_cells_checked, num_mirrored_before,\n"
-         "num_mirrored_after, num_flipped, num_tangled, num_flat, defects_remain,\nexamples, skip"
-         "ped and warnings. Options: types: the cell types to look\nat; all when not given.",
+         "Turn the mirrored volume cells of a mesh right side out. A volume\ncell whose corners "
+         "are all inside out is renumbered. A cell with\ncorners of both signs is tangled: it is "
+         "left alone and counted, for\nuntangle. Reports num_cells_checked, "
+         "num_mirrored_before,\nnum_mirrored_after, num_flipped, num_tangled, num_flat, "
+         "defects_remain,\nexamples, skipped and warnings. Options: types: the cell types to "
+         "look\nat; all when not given.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"type)"
-         R"(s":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default":n)"
-         R"(ull}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(types":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "FixCellOrientation",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"types", "Types"}},
@@ -74488,23 +74513,23 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"stitch",
-         "Join the boundary edges of a surface that lie on each other.\nBoundary edges that run o"
-         "pposite ways between the same places within\nthe tolerance are joined, the lower point "
-         "staying, and edges are cut\nwhere a boundary point lies on them (T-junctions). Reports"
-         "\nnum_boundary_edges_before, num_boundary_edges_after,\nnum_edges_stitched, num_points_"
-         "merged, num_t_junctions_split,\nnum_pairs_refused, num_same_direction, rounds, defects_"
-         "remain,\nexamples, skipped and warnings. Options: tolerance: how far apart two\npoints "
-         "may be to be joined; relative: tolerance is a fraction of the\nbounding-box diagonal; t"
-         "_junctions: cut edges where a boundary point\nlies on them; only_within_component: join"
-         " only edges of one connected\ncomponent; record_parent_ids: attach repair:parent_cell a"
-         "nd\nrepair:source_point.",
+         "Join the boundary edges of a surface that lie on each other.\nBoundary edges that run "
+         "opposite ways between the same places within\nthe tolerance are joined, the lower "
+         "point staying, and edges are cut\nwhere a boundary point lies on them (T-junctions). "
+         "Reports\nnum_boundary_edges_before, num_boundary_edges_after,\nnum_edges_stitched, "
+         "num_points_merged, num_t_junctions_split,\nnum_pairs_refused, num_same_direction, "
+         "rounds, defects_remain,\nexamples, skipped and warnings. Options: tolerance: how far "
+         "apart two\npoints may be to be joined; relative: tolerance is a fraction of "
+         "the\nbounding-box diagonal; t_junctions: cut edges where a boundary point\nlies on "
+         "them; only_within_component: join only edges of one connected\ncomponent; "
+         "record_parent_ids: attach repair:parent_cell and\nrepair:source_point.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"tole)"
-         R"(rance":{"type":"number","default":1e-06},"relative":{"type":"boolean","default":true)"
-         R"(},"t_junctions":{"type":"boolean","default":true},"only_within_component":{"type":"b)"
-         R"(oolean","default":false},"record_parent_ids":{"type":"boolean","default":false}},"re)"
-         R"(quired":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(tolerance":{"type":"number","default":1e-06},"relative":{"type":"boolean","default":)"
+         R"(true},"t_junctions":{"type":"boolean","default":true},"only_within_component":{")"
+         R"(type":"boolean","default":false},"record_parent_ids":{"type":"boolean","default":)"
+         R"(false}},"required":["input_path","output_path"]})",
          "Stitch",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"tolerance", "Tolerance"},
@@ -74516,24 +74541,24 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"remove_degenerate_faces",
          "Remove the needles and caps of a triangle surface. Needles are\ncollapsed and caps are "
-         "flipped or cut away, where that keeps the\nsurface manifold and turns no face over. Rep"
-         "orts num_needles_before,\nnum_caps_before, num_needles_after, num_caps_after,\nnum_edge"
-         "s_collapsed, num_edges_flipped, num_faces_removed,\nnum_points_removed, iterations, def"
-         "ects_remain, examples, skipped and\nwarnings. Options: needle_ratio: a triangle whose s"
-         "hortest edge is\nbelow this fraction of its longest is a needle; cap_angle: a triangle"
-         "\nwith an angle of at least this, in degrees, is a cap; max_iterations:\nrounds at most"
-         "; preserve_boundary: keep the boundary where it is;\npreserve_features: keep the edges "
-         "where the faces meet at more than\nfeature_angle; feature_angle: the angle of a feature"
-         " edge, in degrees;\nrecord_parent_ids: attach repair:parent_cell and repair:source_poin"
-         "t.",
+         "flipped or cut away, where that keeps the\nsurface manifold and turns no face over. "
+         "Reports num_needles_before,\nnum_caps_before, num_needles_after, "
+         "num_caps_after,\nnum_edges_collapsed, num_edges_flipped, "
+         "num_faces_removed,\nnum_points_removed, iterations, defects_remain, examples, skipped "
+         "and\nwarnings. Options: needle_ratio: a triangle whose shortest edge is\nbelow this "
+         "fraction of its longest is a needle; cap_angle: a triangle\nwith an angle of at least "
+         "this, in degrees, is a cap; max_iterations:\nrounds at most; preserve_boundary: keep "
+         "the boundary where it is;\npreserve_features: keep the edges where the faces meet at "
+         "more than\nfeature_angle; feature_angle: the angle of a feature edge, in "
+         "degrees;\nrecord_parent_ids: attach repair:parent_cell and repair:source_point.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"need)"
-         R"(le_ratio":{"type":"number","default":0.01},"cap_angle":{"type":"number","default":17)"
-         R"(7.0},"max_iterations":{"type":"integer","default":10},"preserve_boundary":{"type":"b)"
-         R"(oolean","default":true},"preserve_features":{"type":"boolean","default":true},"featu)"
-         R"(re_angle":{"type":"number","default":30.0},"record_parent_ids":{"type":"boolean","de)"
-         R"(fault":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(needle_ratio":{"type":"number","default":0.01},"cap_angle":{"type":"number",")"
+         R"(default":177.0},"max_iterations":{"type":"integer","default":10},"preserve_boundary")"
+         R"(:{"type":"boolean","default":true},"preserve_features":{"type":"boolean","default":)"
+         R"(true},"feature_angle":{"type":"number","default":30.0},"record_parent_ids":{"type":")"
+         R"(boolean","default":false}},"required":["input_path","output_path"]})",
          "RemoveDegenerateFaces",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"needle_ratio", "NeedleRatio"},
@@ -74544,24 +74569,25 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"resolve_self_intersections",
-         "Cut the self-intersections out of a surface and close the gaps. The\nfaces that pass th"
-         "rough each other and the faces round them are removed\nand patched, in rounds, while th"
-         "at lowers the number of intersecting\npairs. This is no union of bodies: a component th"
-         "at would lose more\nthan half of its faces is left alone. Reports num_pairs_before,\nnu"
-         "m_pairs_after, num_faces_removed, num_faces_added, num_points_added,\niterations, defec"
-         "ts_remain, examples, skipped and warnings. Options:\nring: rings of faces to remove rou"
-         "nd the intersecting ones;\nmax_iterations: rounds at most; max_hole_edges: the most edg"
-         "es a hole\nmay have to be closed; 0 for no limit; fill_value: the floating-point\ndata "
-         "of the new cells; NaN when not given; region_for_new_cells: the\ncell region the new ce"
-         "lls join; record_parent_ids: attach\nrepair:parent_cell and repair:source_point.",
+         "Cut the self-intersections out of a surface and close the gaps. The\nfaces that pass "
+         "through each other and the faces round them are removed\nand patched, in rounds, while "
+         "that lowers the number of intersecting\npairs. This is no union of bodies: a component "
+         "that would lose more\nthan half of its faces is left alone. Reports "
+         "num_pairs_before,\nnum_pairs_after, num_faces_removed, num_faces_added, "
+         "num_points_added,\niterations, defects_remain, examples, skipped and warnings. "
+         "Options:\nring: rings of faces to remove round the intersecting ones;\nmax_iterations: "
+         "rounds at most; max_hole_edges: the most edges a hole\nmay have to be closed; 0 for no "
+         "limit; fill_value: the floating-point\ndata of the new cells; NaN when not given; "
+         "region_for_new_cells: the\ncell region the new cells join; record_parent_ids: "
+         "attach\nrepair:parent_cell and repair:source_point.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"ring)"
-         R"(":{"type":"integer","default":1},"max_iterations":{"type":"integer","default":10},"m)"
-         R"(ax_hole_edges":{"type":"integer","default":100},"fill_value":{"anyOf":[{"type":"numb)"
-         R"(er"},{"type":"null"}],"default":null},"region_for_new_cells":{"anyOf":[{"type":"stri)"
-         R"(ng"},{"type":"null"}],"default":null},"record_parent_ids":{"type":"boolean","default)"
-         R"(":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(ring":{"type":"integer","default":1},"max_iterations":{"type":"integer","default":)"
+         R"(10},"max_hole_edges":{"type":"integer","default":100},"fill_value":{"anyOf":[{"type")"
+         R"(:"number"},{"type":"null"}],"default":null},"region_for_new_cells":{"anyOf":[{"type")"
+         R"(:"string"},{"type":"null"}],"default":null},"record_parent_ids":{"type":"boolean",")"
+         R"(default":false}},"required":["input_path","output_path"]})",
          "ResolveSelfIntersections",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"ring", "Ring"},
@@ -74572,41 +74598,43 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"wrap",
-         "A new closed manifold surface round what a surface encloses. For\nsurfaces past mending"
-         ": soups, overlapping bodies, large holes. The new\nsurface follows the winding number o"
-         "f the input, or a distance to it\nwith an offset. It has no data and no regions of the "
-         "input unless\ntransfer_data is set. With local, only the places with defects are\nrebui"
-         "lt and every other cell stays as it is. Reports num_points,\nnum_faces, num_components,"
-         " num_projected, num_projection_refused,\nnum_lattice_cells, with sharp_edges num_featur"
-         "e_points, with\ntransfer_data num_faces_far; with local num_places, num_places_left,\nn"
-         "um_faces_removed, num_faces_added, num_points_added,\nnum_defects_before, num_defects_a"
-         "fter, iterations, defects_remain,\nexamples, skipped and warnings. Options: cell_size: "
-         "the size of the\nlattice cells at the input; offset: everything within this distance of"
-         "\nthe input counts as inside; relative: cell_size and offset are\nfractions of the boun"
-         "ding-box diagonal; isovalue: the winding number\nthat counts as inside, between 0 and 1"
-         "; project: move the points onto\nthe input where it is near (not with an offset); max_c"
-         "ells: the most\nlattice cells to make; sharp_edges: put points on the edges and corners"
-         "\nof the input; feature_angle: the least angle between two faces that\nmakes the edge b"
-         "etween them sharp, in degrees; close_gaps: fill the\ngaps up to this width without maki"
-         "ng the rest thicker; 0 for none; in\nthe units of cell_size; transfer_data: give the ne"
-         "w cells and points\nthe data and the cell regions of the nearest input; local: rebuild "
-         "only\nthe places with defects and keep every other cell; rings: with local:\nrings of c"
-         "ells round a defect to rebuild as well; max_hole_size: with\nlocal: the longest boundin"
-         "g-box diagonal of a hole to close, in the\nunits of cell_size; 0 for no limit; keep_bou"
-         "ndaries: with local:\nregions whose holes stay open: side regions, cell regions of line"
-         "s or\npoint regions.",
+         "A new closed manifold surface round what a surface encloses. For\nsurfaces past "
+         "mending: soups, overlapping bodies, large holes. The new\nsurface follows the winding "
+         "number of the input, or a distance to it\nwith an offset. It has no data and no "
+         "regions of the input unless\ntransfer_data is set. With local, only the places with "
+         "defects are\nrebuilt and every other cell stays as it is. Reports "
+         "num_points,\nnum_faces, num_components, num_projected, "
+         "num_projection_refused,\nnum_lattice_cells, with sharp_edges num_feature_points, "
+         "with\ntransfer_data num_faces_far; with local num_places, "
+         "num_places_left,\nnum_faces_removed, num_faces_added, "
+         "num_points_added,\nnum_defects_before, num_defects_after, iterations, "
+         "defects_remain,\nexamples, skipped and warnings. Options: cell_size: the size of "
+         "the\nlattice cells at the input; offset: everything within this distance of\nthe input "
+         "counts as inside; relative: cell_size and offset are\nfractions of the bounding-box "
+         "diagonal; isovalue: the winding number\nthat counts as inside, between 0 and 1; "
+         "project: move the points onto\nthe input where it is near (not with an offset); "
+         "max_cells: the most\nlattice cells to make; sharp_edges: put points on the edges and "
+         "corners\nof the input; feature_angle: the least angle between two faces that\nmakes "
+         "the edge between them sharp, in degrees; close_gaps: fill the\ngaps up to this width "
+         "without making the rest thicker; 0 for none; in\nthe units of cell_size; "
+         "transfer_data: give the new cells and points\nthe data and the cell regions of the "
+         "nearest input; local: rebuild only\nthe places with defects and keep every other cell; "
+         "rings: with local:\nrings of cells round a defect to rebuild as well; max_hole_size: "
+         "with\nlocal: the longest bounding-box diagonal of a hole to close, in the\nunits of "
+         "cell_size; 0 for no limit; keep_boundaries: with local:\nregions whose holes stay "
+         "open: side regions, cell regions of lines or\npoint regions.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"cell)"
-         R"(_size":{"type":"number","default":0.01},"offset":{"type":"number","default":0.0},"re)"
-         R"(lative":{"type":"boolean","default":true},"isovalue":{"type":"number","default":0.5})"
-         R"(,"project":{"type":"boolean","default":true},"max_cells":{"type":"integer","default")"
-         R"(:20000000},"sharp_edges":{"type":"boolean","default":false},"feature_angle":{"type":)"
-         R"("number","default":30.0},"close_gaps":{"type":"number","default":0.0},"transfer_data)"
-         R"(":{"type":"boolean","default":false},"local":{"type":"boolean","default":false},"rin)"
-         R"(gs":{"type":"integer","default":1},"max_hole_size":{"type":"number","default":0.1},")"
-         R"(keep_boundaries":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null")"
-         R"(}],"default":null}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(cell_size":{"type":"number","default":0.01},"offset":{"type":"number","default":0.0})"
+         R"(,"relative":{"type":"boolean","default":true},"isovalue":{"type":"number","default":)"
+         R"(0.5},"project":{"type":"boolean","default":true},"max_cells":{"type":"integer",")"
+         R"(default":20000000},"sharp_edges":{"type":"boolean","default":false},"feature_angle":)"
+         R"({"type":"number","default":30.0},"close_gaps":{"type":"number","default":0.0},")"
+         R"(transfer_data":{"type":"boolean","default":false},"local":{"type":"boolean",")"
+         R"(default":false},"rings":{"type":"integer","default":1},"max_hole_size":{"type":")"
+         R"(number","default":0.1},"keep_boundaries":{"anyOf":[{"type":"array","items":{"type":")"
+         R"(string"}},{"type":"null"}],"default":null}},"required":["input_path","output_path"]})",
          "Wrap",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"cell_size", "CellSize"}, {"offset", "Offset"},
@@ -74619,54 +74647,55 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"repair_ladder",
-         "Repair a surface in rounds of steps, with a diagnosis before and\nafter. The steps repe"
-         "at while diagnose counts fewer defects and at most\nmax_rounds times; a round that make"
-         "s things worse is taken back. With a\nfallback, what the rounds leave is wrapped, and t"
-         "hat is kept when it\nhas fewer defects. Reports before and after (as diagnose), steps,"
-         "\nrounds and fully_repaired. Options: steps: the steps of a round, in\norder: clean, sp"
-         "lit_non_manifold, orient, stitch, fill_holes,\norient_outward, remove_degenerate_faces,"
-         " resolve_self_intersections,\nremove_islands, remove_orphans; the default ones when not"
-         " given;\nmax_rounds: rounds at most; weld_tolerance: the distance within which\npoints "
-         "are joined; relative: weld_tolerance is a fraction of the\nbounding-box diagonal; check"
-         "_intersections: count self-intersections in\nthe diagnoses; resolve_self_intersections:"
-         " add that step to the default\nones; remove_islands: add that step to the default ones;"
-         "\nstitch_tolerance: stitch's tolerance, as a fraction of the bounding-box\ndiagonal; ma"
-         "x_hole_edges: the most edges a hole may have to be closed;\n0 for no limit; max_hole_si"
-         "ze: the largest hole to close, as a fraction\nof the mesh's bounding-box diagonal; 0 fo"
-         "r no limit; fill_style: how a\nhole is filled: fan, flat or curved; keep_boundaries: re"
-         "gions whose\nholes stay open: side regions, cell regions of lines or point regions;\nne"
-         "edle_ratio: a triangle whose shortest edge is below this fraction of\nits longest is a "
-         "needle; cap_angle: a triangle with an angle of at\nleast this, in degrees, is a cap; fe"
-         "ature_angle: the angle of an edge\nthat remove_degenerate_faces keeps, in degrees; ring"
-         ": rings of faces\nthat resolve_self_intersections removes; min_island_diagonal:\nremove"
-         "_islands drops the components below this fraction of the mesh's\nbounding-box diagonal;"
-         " fill_value: the floating-point data of the new\ncells; NaN when not given; region_for_"
-         "new_cells: the cell region the\nnew cells join; record_parent_ids: attach repair:parent"
-         "_cell and\nrepair:source_point; fallback: what to do when the rounds leave\ndefects: no"
-         "ne, local (wrap the places that have some) or full (wrap the\nwhole surface); fallback_"
-         "cell_size: the lattice cells of the fallback,\nas a fraction of the bounding-box diagon"
-         "al; fallback_sharp_edges: put\npoints on the edges and corners of the input in the fall"
-         "back.",
+         "Repair a surface in rounds of steps, with a diagnosis before and\nafter. The steps "
+         "repeat while diagnose counts fewer defects and at most\nmax_rounds times; a round that "
+         "makes things worse is taken back. With a\nfallback, what the rounds leave is wrapped, "
+         "and that is kept when it\nhas fewer defects. Reports before and after (as diagnose), "
+         "steps,\nrounds and fully_repaired. Options: steps: the steps of a round, in\norder: "
+         "clean, split_non_manifold, orient, stitch, fill_holes,\norient_outward, "
+         "remove_degenerate_faces, resolve_self_intersections,\nremove_islands, remove_orphans; "
+         "the default ones when not given;\nmax_rounds: rounds at most; weld_tolerance: the "
+         "distance within which\npoints are joined; relative: weld_tolerance is a fraction of "
+         "the\nbounding-box diagonal; check_intersections: count self-intersections in\nthe "
+         "diagnoses; resolve_self_intersections: add that step to the default\nones; "
+         "remove_islands: add that step to the default ones;\nstitch_tolerance: stitch's "
+         "tolerance, as a fraction of the bounding-box\ndiagonal; max_hole_edges: the most edges "
+         "a hole may have to be closed;\n0 for no limit; max_hole_size: the largest hole to "
+         "close, as a fraction\nof the mesh's bounding-box diagonal; 0 for no limit; fill_style: "
+         "how a\nhole is filled: fan, flat or curved; keep_boundaries: regions whose\nholes stay "
+         "open: side regions, cell regions of lines or point regions;\nneedle_ratio: a triangle "
+         "whose shortest edge is below this fraction of\nits longest is a needle; cap_angle: a "
+         "triangle with an angle of at\nleast this, in degrees, is a cap; feature_angle: the "
+         "angle of an edge\nthat remove_degenerate_faces keeps, in degrees; ring: rings of "
+         "faces\nthat resolve_self_intersections removes; min_island_diagonal:\nremove_islands "
+         "drops the components below this fraction of the mesh's\nbounding-box diagonal; "
+         "fill_value: the floating-point data of the new\ncells; NaN when not given; "
+         "region_for_new_cells: the cell region the\nnew cells join; record_parent_ids: attach "
+         "repair:parent_cell and\nrepair:source_point; fallback: what to do when the rounds "
+         "leave\ndefects: none, local (wrap the places that have some) or full (wrap the\nwhole "
+         "surface); fallback_cell_size: the lattice cells of the fallback,\nas a fraction of the "
+         "bounding-box diagonal; fallback_sharp_edges: put\npoints on the edges and corners of "
+         "the input in the fallback.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"step)"
-         R"(s":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default":n)"
-         R"(ull},"max_rounds":{"type":"integer","default":3},"weld_tolerance":{"type":"number",")"
-         R"(default":1e-09},"relative":{"type":"boolean","default":true},"check_intersections":{)"
-         R"("type":"boolean","default":true},"resolve_self_intersections":{"type":"boolean","def)"
-         R"(ault":false},"remove_islands":{"type":"boolean","default":false},"stitch_tolerance":)"
-         R"({"type":"number","default":1e-06},"max_hole_edges":{"type":"integer","default":100},)"
-         R"("max_hole_size":{"type":"number","default":0.1},"fill_style":{"type":"string","defau)"
-         R"(lt":"curved"},"keep_boundaries":{"anyOf":[{"type":"array","items":{"type":"string"}})"
-         R"(,{"type":"null"}],"default":null},"needle_ratio":{"type":"number","default":0.01},"c)"
-         R"(ap_angle":{"type":"number","default":177.0},"feature_angle":{"type":"number","defaul)"
-         R"(t":30.0},"ring":{"type":"integer","default":1},"min_island_diagonal":{"type":"number)"
-         R"(","default":0.01},"fill_value":{"anyOf":[{"type":"number"},{"type":"null"}],"default)"
-         R"(":null},"region_for_new_cells":{"anyOf":[{"type":"string"},{"type":"null"}],"default)"
-         R"(":null},"record_parent_ids":{"type":"boolean","default":false},"fallback":{"type":"s)"
-         R"(tring","default":"none"},"fallback_cell_size":{"type":"number","default":0.01},"fall)"
-         R"(back_sharp_edges":{"type":"boolean","default":false}},"required":["input_path","outp)"
-         R"(ut_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(steps":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],")"
+         R"(default":null},"max_rounds":{"type":"integer","default":3},"weld_tolerance":{"type":)"
+         R"("number","default":1e-09},"relative":{"type":"boolean","default":true},")"
+         R"(check_intersections":{"type":"boolean","default":true},"resolve_self_intersections":)"
+         R"({"type":"boolean","default":false},"remove_islands":{"type":"boolean","default":)"
+         R"(false},"stitch_tolerance":{"type":"number","default":1e-06},"max_hole_edges":{"type")"
+         R"(:"integer","default":100},"max_hole_size":{"type":"number","default":0.1},")"
+         R"(fill_style":{"type":"string","default":"curved"},"keep_boundaries":{"anyOf":[{"type")"
+         R"(:"array","items":{"type":"string"}},{"type":"null"}],"default":null},"needle_ratio":)"
+         R"({"type":"number","default":0.01},"cap_angle":{"type":"number","default":177.0},")"
+         R"(feature_angle":{"type":"number","default":30.0},"ring":{"type":"integer","default":)"
+         R"(1},"min_island_diagonal":{"type":"number","default":0.01},"fill_value":{"anyOf":[{")"
+         R"(type":"number"},{"type":"null"}],"default":null},"region_for_new_cells":{"anyOf":[{")"
+         R"(type":"string"},{"type":"null"}],"default":null},"record_parent_ids":{"type":")"
+         R"(boolean","default":false},"fallback":{"type":"string","default":"none"},")"
+         R"(fallback_cell_size":{"type":"number","default":0.01},"fallback_sharp_edges":{"type":)"
+         R"("boolean","default":false}},"required":["input_path","output_path"]})",
          "RepairLadder",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"steps", "Steps"}, {"max_rounds", "MaxRounds"},
@@ -74686,14 +74715,14 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"find_intersections",
-         "Where a surface intersects itself, or where it and a second surface (other_path) interp"
-         "enetrate or touch.",
+         "Where a surface intersects itself, or where it and a second surface (other_path) "
+         "interpenetrate or touch.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"anyOf")"
          R"(:[{"type":"string"},{"type":"null"}],"default":null},"file_format":{"anyOf":[{"type")"
-         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"strin)"
-         R"(g"},{"type":"null"}],"default":null},"other_path":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"region":{"type":"string","default":""},"region_other":{")"
-         R"(type":"string","default":""}},"required":["input_path"]})",
+         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"other_path":{"anyOf":[{"type":"string"},{)"
+         R"("type":"null"}],"default":null},"region":{"type":"string","default":""},")"
+         R"(region_other":{"type":"string","default":""}},"required":["input_path"]})",
          "FindIntersections",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"file_format", "@input_format"},
           {"output_format", "@output_format"}, {"other_path", "Other"}, {"region", "Region"},
@@ -74706,15 +74735,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          "along its normal.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"anyOf")"
          R"(:[{"type":"string"},{"type":"null"}],"default":null},"file_format":{"anyOf":[{"type")"
-         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"strin)"
-         R"(g"},{"type":"null"}],"default":null},"other_path":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"direction":{"type":"string","default":"auto"},"max_dista)"
-         R"(nce":{"type":"number","default":0.0},"min_thickness":{"anyOf":[{"type":"number"},{"t)"
-         R"(ype":"null"}],"default":null},"region":{"type":"string","default":""},"region_other")"
-         R"(:{"type":"string","default":""},"method":{"type":"string","default":"ray"},"cone_ang)"
-         R"(le":{"type":"number","default":15.0},"cone_rays":{"type":"integer","default":16},"tw)"
-         R"(o_sided":{"type":"boolean","default":false},"max_normal_deviation":{"type":"number",)"
-         R"("default":90.0}},"required":["input_path"]})",
+         R"(:"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"other_path":{"anyOf":[{"type":"string"},{)"
+         R"("type":"null"}],"default":null},"direction":{"type":"string","default":"auto"},")"
+         R"(max_distance":{"type":"number","default":0.0},"min_thickness":{"anyOf":[{"type":")"
+         R"(number"},{"type":"null"}],"default":null},"region":{"type":"string","default":""},")"
+         R"(region_other":{"type":"string","default":""},"method":{"type":"string","default":")"
+         R"(ray"},"cone_angle":{"type":"number","default":15.0},"cone_rays":{"type":"integer",")"
+         R"(default":16},"two_sided":{"type":"boolean","default":false},"max_normal_deviation":{)"
+         R"("type":"number","default":90.0}},"required":["input_path"]})",
          "Thickness",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"file_format", "@input_format"},
           {"output_format", "@output_format"}, {"other_path", "Other"},
@@ -74726,30 +74755,31 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"deviation",
-         "Signed deviation of every point of a scan (input_path) from a reference surface (refere"
-         "nce_path): positive outside it (excess material), negative inside (missing material). W"
-         "ith patch, measure against that patch label's fitted primitive of a mesh fit_primitives"
-         " wrote instead. max_normal_angle is the far-side rule: a reference triangle whose norma"
-         "l turns away from the scan point's by more is skipped, so a thin wall is not measured t"
-         "o its back face (180 turns it off). Reports num_points, num_measured, min, max, mean, r"
-         "ms, sigma, percentiles (p1, p5, p50, p95, p99), histogram_edges and histogram_counts (b"
-         "ins over range_min..range_max, default +-max|d|), num_outside_range, share_within (with"
-         "in +-tolerance), suggested_range, num_without_normal and warnings; with min_share also "
-         "passed. Pass output_path to write the scan with deviation:distance point data. register"
-         " registers the scan to the reference first (an automatic start, point-to-plane ICP, ada"
-         "ptive trimming): the written scan is then the registered one, and the report adds regis"
-         "tered, matrix and registration_rms. element measures against an element of the referenc"
-         "e's element table (measure) instead: a plane, sphere, cylinder or cone.",
-         R"({"type":"object","properties":{"input_path":{"type":"string"},"reference_path":{"typ)"
-         R"(e":"string"},"output_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":nu)"
-         R"(ll},"file_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"outp)"
-         R"(ut_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"patch":{"an)"
-         R"(yOf":[{"type":"integer"},{"type":"null"}],"default":null},"tolerance":{"type":"numbe)"
-         R"(r","default":0.0},"min_share":{"anyOf":[{"type":"number"},{"type":"null"}],"default")"
-         R"(:null},"bins":{"type":"integer","default":20},"max_normal_angle":{"type":"number","d)"
-         R"(efault":90.0},"reference_region":{"type":"string","default":""},"register":{"type":")"
-         R"(boolean","default":false},"element":{"anyOf":[{"type":"string"},{"type":"null"}],"de)"
-         R"(fault":null}},"required":["input_path","reference_path"]})",
+         "Signed deviation of every point of a scan (input_path) from a reference surface "
+         "(reference_path): positive outside it (excess material), negative inside (missing "
+         "material). With patch, measure against that patch label's fitted primitive of a mesh "
+         "fit_primitives wrote instead. max_normal_angle is the far-side rule: a reference "
+         "triangle whose normal turns away from the scan point's by more is skipped, so a thin "
+         "wall is not measured to its back face (180 turns it off). Reports num_points, "
+         "num_measured, min, max, mean, rms, sigma, percentiles (p1, p5, p50, p95, p99), "
+         "histogram_edges and histogram_counts (bins over range_min..range_max, default "
+         "+-max|d|), num_outside_range, share_within (within +-tolerance), suggested_range, "
+         "num_without_normal and warnings; with min_share also passed. Pass output_path to write "
+         "the scan with deviation:distance point data. register registers the scan to the "
+         "reference first (an automatic start, point-to-plane ICP, adaptive trimming): the "
+         "written scan is then the registered one, and the report adds registered, matrix and "
+         "registration_rms. element measures against an element of the reference's element table "
+         "(measure) instead: a plane, sphere, cylinder or cone.",
+         R"({"type":"object","properties":{"input_path":{"type":"string"},"reference_path":{")"
+         R"(type":"string"},"output_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default")"
+         R"(:null},"file_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"patch":)"
+         R"({"anyOf":[{"type":"integer"},{"type":"null"}],"default":null},"tolerance":{"type":")"
+         R"(number","default":0.0},"min_share":{"anyOf":[{"type":"number"},{"type":"null"}],")"
+         R"(default":null},"bins":{"type":"integer","default":20},"max_normal_angle":{"type":")"
+         R"(number","default":90.0},"reference_region":{"type":"string","default":""},"register")"
+         R"(:{"type":"boolean","default":false},"element":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null}},"required":["input_path","reference_path"]})",
          "Deviation",
          {{"input_path", "@input"}, {"reference_path", "Reference"}, {"output_path", "@output"},
           {"file_format", "@input_format"}, {"output_format", "@output_format"},
@@ -74760,18 +74790,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"deviation_regions",
-         "Connected regions (cells joined across shared edges) of a measured\nsurface whose devia"
-         "tion, the mean of each cell's corners' field\nvalues, lies beyond +tolerance (excess ma"
-         "terial) or -tolerance\n(missing material). Each is written as the cell region\n<prefix>"
-         "excess_<k> or <prefix>missing_<k>, with the cell data\ndeviation:region. Reports region"
-         "s (name, sign, num_cells, area,\nextreme, mean, volume, centroid, bounds; largest |volu"
-         "me| first),\nnum_excess, num_missing, num_dropped (below min_area) and warnings.",
+         "Connected regions (cells joined across shared edges) of a measured\nsurface whose "
+         "deviation, the mean of each cell's corners' field\nvalues, lies beyond +tolerance "
+         "(excess material) or -tolerance\n(missing material). Each is written as the cell "
+         "region\n<prefix>excess_<k> or <prefix>missing_<k>, with the cell "
+         "data\ndeviation:region. Reports regions (name, sign, num_cells, area,\nextreme, mean, "
+         "volume, centroid, bounds; largest |volume| first),\nnum_excess, num_missing, "
+         "num_dropped (below min_area) and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"tolerance":{"type":"number"},"file_format":{"anyOf":[{"type":"string"},{")"
          R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
-         R"(null"}],"default":null},"field":{"type":"string","default":"deviation:distance"},"pr)"
-         R"(efix":{"type":"string","default":"deviation:"},"min_area":{"type":"number","default")"
-         R"(:0.0}},"required":["input_path","output_path","tolerance"]})",
+         R"(null"}],"default":null},"field":{"type":"string","default":"deviation:distance"},")"
+         R"(prefix":{"type":"string","default":"deviation:"},"min_area":{"type":"number",")"
+         R"(default":0.0}},"required":["input_path","output_path","tolerance"]})",
          "DeviationRegions",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"tolerance", "Tolerance"},
           {"file_format", "@input_format"}, {"output_format", "@output_format"},
@@ -74780,17 +74811,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"exaggerate",
-         "A copy of a measured surface with each point displaced along its\nangle-weighted normal"
-         " by scale times its deviation (field), clamped\nto +-clamp (0: the 95th percentile of |"
-         "d| rounded up to two\nsignificant figures) and averaged over the points within\nsmooth_"
-         "fraction of the bounding-box diagonal: a mesh for a figure or\nan animation. Reports cl"
-         "amp, radius, num_moved and warnings.",
+         "A copy of a measured surface with each point displaced along its\nangle-weighted "
+         "normal by scale times its deviation (field), clamped\nto +-clamp (0: the 95th "
+         "percentile of |d| rounded up to two\nsignificant figures) and averaged over the points "
+         "within\nsmooth_fraction of the bounding-box diagonal: a mesh for a figure or\nan "
+         "animation. Reports clamp, radius, num_moved and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"file_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null})"
-         R"(,"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"field)"
-         R"(":{"type":"string","default":"deviation:distance"},"scale":{"type":"number","default)"
-         R"(":10.0},"clamp":{"type":"number","default":0.0},"smooth_fraction":{"type":"number",")"
-         R"(default":0.01}},"required":["input_path","output_path"]})",
+         R"(,"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(field":{"type":"string","default":"deviation:distance"},"scale":{"type":"number",")"
+         R"(default":10.0},"clamp":{"type":"number","default":0.0},"smooth_fraction":{"type":")"
+         R"(number","default":0.01}},"required":["input_path","output_path"]})",
          "Exaggerate",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"file_format", "@input_format"},
           {"output_format", "@output_format"}, {"field", "Field"}, {"scale", "Scale"},
@@ -74799,18 +74830,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"bake_texture",
-         "Bake a point or cell array into an RGBA texture through point_data uv (run parameterize"
-         " first): each 2-D cell drawn in texture space, the value mapped through cmap over vmin."
-         ".vmax. The mesh is written with the texture (embedded in glTF, a .mtl/.png beside OBJ) "
-         "and the PNG to image_path when given. Reports vmin, vmax, covered_pixels and warnings.",
+         "Bake a point or cell array into an RGBA texture through point_data uv (run "
+         "parameterize first): each 2-D cell drawn in texture space, the value mapped through "
+         "cmap over vmin..vmax. The mesh is written with the texture (embedded in glTF, a "
+         ".mtl/.png beside OBJ) and the PNG to image_path when given. Reports vmin, vmax, "
+         "covered_pixels and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"nul)"
-         R"(l"}],"default":null},"width":{"type":"integer","default":512},"height":{"type":"inte)"
-         R"(ger","default":512},"cmap":{"type":"string","default":"viridis"},"vmin":{"anyOf":[{")"
-         R"(type":"number"},{"type":"null"}],"default":null},"vmax":{"anyOf":[{"type":"number"},)"
-         R"({"type":"null"}],"default":null},"component":{"anyOf":[{"type":"integer"},{"type":"n)"
-         R"(ull"}],"default":null}},"required":["input_path","output_path","array"]})",
+         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"width":{"type":"integer","default":512},"height":{"type":")"
+         R"(integer","default":512},"cmap":{"type":"string","default":"viridis"},"vmin":{"anyOf")"
+         R"(:[{"type":"number"},{"type":"null"}],"default":null},"vmax":{"anyOf":[{"type":")"
+         R"(number"},{"type":"null"}],"default":null},"component":{"anyOf":[{"type":"integer"},{)"
+         R"("type":"null"}],"default":null}},"required":["input_path","output_path","array"]})",
          "BakeTexture",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -74820,20 +74852,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"colorize",
-         "Bake a point or cell data field into UInt8 red, green and blue data\nthrough a colormap"
-         " (viridis, coolwarm, turbo, ...): the vertex or face\ncolours a PLY file carries and gl"
-         "TF takes with color_by \"rgb\". vmin\nand vmax set the range (default the field's min a"
-         "nd max; symmetric\n+-max|v|), steps of 2 or more bands it at fixed steps, nan_color\nco"
-         "lours non-finite values. Reports vmin, vmax and location.",
+         "Bake a point or cell data field into UInt8 red, green and blue data\nthrough a "
+         "colormap (viridis, coolwarm, turbo, ...): the vertex or face\ncolours a PLY file "
+         "carries and glTF takes with color_by \"rgb\". vmin\nand vmax set the range (default "
+         "the field's min and max; symmetric\n+-max|v|), steps of 2 or more bands it at fixed "
+         "steps, nan_color\ncolours non-finite values. Reports vmin, vmax and location.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"field":{"type":"string"},"file_format":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null)"
-         R"("}],"default":null},"cmap":{"type":"string","default":"viridis"},"vmin":{"anyOf":[{")"
-         R"(type":"number"},{"type":"null"}],"default":null},"vmax":{"anyOf":[{"type":"number"},)"
-         R"({"type":"null"}],"default":null},"symmetric":{"type":"boolean","default":false},"ste)"
-         R"(ps":{"type":"integer","default":0},"nan_color":{"type":"string","default":"#808080"})"
-         R"(,"component":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null}},"require)"
-         R"(d":["input_path","output_path","field"]})",
+         R"("string"},"field":{"type":"string"},"file_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"cmap":{"type":"string","default":"viridis"},"vmin":{"anyOf")"
+         R"(:[{"type":"number"},{"type":"null"}],"default":null},"vmax":{"anyOf":[{"type":")"
+         R"(number"},{"type":"null"}],"default":null},"symmetric":{"type":"boolean","default":)"
+         R"(false},"steps":{"type":"integer","default":0},"nan_color":{"type":"string","default")"
+         R"(:"#808080"},"component":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":)"
+         R"(null}},"required":["input_path","output_path","field"]})",
          "Colorize",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"field", "Field"},
           {"file_format", "@input_format"}, {"output_format", "@output_format"}, {"cmap", "Cmap"},
@@ -74843,44 +74875,45 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"repair",
-         "Repair a surface mesh's orientation, holes and pinched vertices --\nthe three defects `"
-         "clean` does not touch (it welds, drops degenerate\nand duplicate cells, and prunes orph"
-         "ans; it never rewinds a triangle\nor closes a hole).\n\nThe passes run in order: weld ("
-         "opt-in, `weld_tolerance`) ->\ntriangulate (quads and polygons fan exactly as convert_ce"
-         "lls\nsimplexify does, blocks staying 1:1) -> split bowties (a vertex whose\ntriangle st"
-         "ar is edge-disconnected is duplicated, geometry unchanged)\n-> orient (a BFS per connec"
-         "ted component by the TOPOLOGICAL half-edge\nrule -- two triangles sharing an edge agree"
-         " iff they traverse it in\nopposite directions, which is exact where a normal-angle test"
-         "\nmis-orients across a sharp crease; fewest flips wins ties) -> fill\nholes (every trac"
-         "eable boundary loop of at most max_hole_edges edges,\n`<= 0` for no limit, gets one cen"
-         "troid point and one triangle per loop\nedge, wound to AGREE with the surrounding surfac"
-         "e) -> orient outward\n(every closed component whose signed volume is negative is flippe"
-         "d\nwhole). Lower-dimensional blocks (boundary lines) ride along; fill\ntriangles land i"
-         "n one trailing triangle block, added only when there\nis one, so a closed input keeps i"
-         "ts block count.\n\nReports the input's and the output's defect counts, so what was fixe"
-         "d\nand what remains are both visible. Non-manifold EDGES (used by three or\nmore triang"
-         "les) are neither split nor crossed -- they are counted;\nnested cavities are not detect"
-         "ed, so every closed component is\noriented outward on its own. Point, Cell and Side reg"
-         "ions survive (a\nsplit copy joins its source's; an edge a flip renumbers is found again"
-         "\nby its nodes).\n\nfill_style picks how a hole is filled: \"fan\" (one centroid point,"
-         "\nthe default), \"flat\" (minimum-area, refined to the rim's edge\ndensity, membrane-fa"
-         "ired) or \"curved\" (thin-plate-faired, continuing\nthe surface's curvature; roadmap 7."
-         "8.6); refine=false keeps the last\ntwo from adding points. max_hole_size leaves holes o"
-         "pen above that\nfraction of the bounding-box diagonal. orient (\"none\", \"consistent\""
-         " or\n\"outward\") replaces the two orientation flags; \"outward\" also turns a\ncavity'"
-         "s wall inward. See repair_ladder for a repair in rounds that\nalso cuts non-manifold ed"
-         "ges, stitches and diagnoses.",
+         "Repair a surface mesh's orientation, holes and pinched vertices --\nthe three defects "
+         "`clean` does not touch (it welds, drops degenerate\nand duplicate cells, and prunes "
+         "orphans; it never rewinds a triangle\nor closes a hole).\n\nThe passes run in order: "
+         "weld (opt-in, `weld_tolerance`) ->\ntriangulate (quads and polygons fan exactly as "
+         "convert_cells\nsimplexify does, blocks staying 1:1) -> split bowties (a vertex "
+         "whose\ntriangle star is edge-disconnected is duplicated, geometry unchanged)\n-> "
+         "orient (a BFS per connected component by the TOPOLOGICAL half-edge\nrule -- two "
+         "triangles sharing an edge agree iff they traverse it in\nopposite directions, which is "
+         "exact where a normal-angle test\nmis-orients across a sharp crease; fewest flips wins "
+         "ties) -> fill\nholes (every traceable boundary loop of at most max_hole_edges "
+         "edges,\n`<= 0` for no limit, gets one centroid point and one triangle per loop\nedge, "
+         "wound to AGREE with the surrounding surface) -> orient outward\n(every closed "
+         "component whose signed volume is negative is flipped\nwhole). Lower-dimensional blocks "
+         "(boundary lines) ride along; fill\ntriangles land in one trailing triangle block, "
+         "added only when there\nis one, so a closed input keeps its block count.\n\nReports the "
+         "input's and the output's defect counts, so what was fixed\nand what remains are both "
+         "visible. Non-manifold EDGES (used by three or\nmore triangles) are neither split nor "
+         "crossed -- they are counted;\nnested cavities are not detected, so every closed "
+         "component is\noriented outward on its own. Point, Cell and Side regions survive "
+         "(a\nsplit copy joins its source's; an edge a flip renumbers is found again\nby its "
+         "nodes).\n\nfill_style picks how a hole is filled: \"fan\" (one centroid point,\nthe "
+         "default), \"flat\" (minimum-area, refined to the rim's edge\ndensity, membrane-faired) "
+         "or \"curved\" (thin-plate-faired, continuing\nthe surface's curvature; roadmap 7.8.6); "
+         "refine=false keeps the last\ntwo from adding points. max_hole_size leaves holes open "
+         "above that\nfraction of the bounding-box diagonal. orient (\"none\", \"consistent\" "
+         "or\n\"outward\") replaces the two orientation flags; \"outward\" also turns "
+         "a\ncavity's wall inward. See repair_ladder for a repair in rounds that\nalso cuts "
+         "non-manifold edges, stitches and diagnoses.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"fix_)"
-         R"(orientation":{"type":"boolean","default":true},"orient_outward":{"type":"boolean","d)"
-         R"(efault":true},"fill_holes":{"type":"boolean","default":true},"split_non_manifold":{")"
-         R"(type":"boolean","default":true},"max_hole_edges":{"type":"integer","default":10},"we)"
-         R"(ld_tolerance":{"type":"number","default":0.0},"record_provenance":{"type":"boolean",)"
-         R"("default":false},"fill_style":{"type":"string","default":"fan"},"orient":{"anyOf":[{)"
-         R"("type":"string"},{"type":"null"}],"default":null},"max_hole_size":{"type":"number",")"
-         R"(default":0.0},"refine":{"type":"boolean","default":true}},"required":["input_path",")"
-         R"(output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(fix_orientation":{"type":"boolean","default":true},"orient_outward":{"type":")"
+         R"(boolean","default":true},"fill_holes":{"type":"boolean","default":true},")"
+         R"(split_non_manifold":{"type":"boolean","default":true},"max_hole_edges":{"type":")"
+         R"(integer","default":10},"weld_tolerance":{"type":"number","default":0.0},")"
+         R"(record_provenance":{"type":"boolean","default":false},"fill_style":{"type":"string",)"
+         R"("default":"fan"},"orient":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"max_hole_size":{"type":"number","default":0.0},"refine":{"type":"boolean",")"
+         R"(default":true}},"required":["input_path","output_path"]})",
          "Repair",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"fix_orientation", "FixOrientation"},
@@ -74893,33 +74926,35 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"sobolev_deform",
-         "Sobolev (Helmholtz-filtered) deformation: smooth a raw per-point\ndisplacement field th"
-         "rough the mesh's own P1 finite-element operators,\nthen move the points by the smoothed"
-         " field.\n\nSolves (M + l^2 K) u = M d per ambient component and sets x' = x + u,\nwith "
-         "K the P1 stiffness matrix assembled from the simplex edge Gram\nmatrix, M a uniform ver"
-         "tex mass and l = length_scale -- a\nscreened-Poisson low-pass filter whose cutoff wavel"
-         "ength is l, which\nis what turns a jagged per-node displacement (a shape gradient, a\ns"
-         "cattered measurement, a model's raw output) into one a mesh can\nfollow without tanglin"
-         "g. length_scale = 0 applies the raw field at the\nfree points.\n\n`array` names the (n,"
-         " dim) point_data displacement. Every cell block\nat the mesh's top topological dimensio"
-         "n must be a linear simplex --\nline, triangle or tetra -- since that is what the assemb"
-         "ly is defined\non; a quadratic block is refused naming linearize, anything else\nnaming"
-         " convert_cells(simplexify). Lower-dimensional blocks ride along,\nand a point in no top"
-         "-dimensional cell receives its raw displacement.\n\nNothing is pinned by default: an un"
-         "fixed boundary carries the natural\nNeumann condition, so a constant displacement is pr"
-         "eserved exactly.\nfixed_points_array (an integer/bool point_data mask) and fix_boundary"
-         "\nimpose zero-Dirichlet rows instead. Non-convergence within\nmax_iterations is reporte"
-         "d through `converged` with the last iterate\nreturned -- a partially smoothed field is "
-         "still usable, and `residual`\nsays how far it got. This is a pure coordinate move: conn"
-         "ectivity,\nevery data array, regions and property sets pass through.",
+         "Sobolev (Helmholtz-filtered) deformation: smooth a raw per-point\ndisplacement field "
+         "through the mesh's own P1 finite-element operators,\nthen move the points by the "
+         "smoothed field.\n\nSolves (M + l^2 K) u = M d per ambient component and sets x' = x + "
+         "u,\nwith K the P1 stiffness matrix assembled from the simplex edge Gram\nmatrix, M a "
+         "uniform vertex mass and l = length_scale -- a\nscreened-Poisson low-pass filter whose "
+         "cutoff wavelength is l, which\nis what turns a jagged per-node displacement (a shape "
+         "gradient, a\nscattered measurement, a model's raw output) into one a mesh can\nfollow "
+         "without tangling. length_scale = 0 applies the raw field at the\nfree "
+         "points.\n\n`array` names the (n, dim) point_data displacement. Every cell block\nat "
+         "the mesh's top topological dimension must be a linear simplex --\nline, triangle or "
+         "tetra -- since that is what the assembly is defined\non; a quadratic block is refused "
+         "naming linearize, anything else\nnaming convert_cells(simplexify). Lower-dimensional "
+         "blocks ride along,\nand a point in no top-dimensional cell receives its raw "
+         "displacement.\n\nNothing is pinned by default: an unfixed boundary carries the "
+         "natural\nNeumann condition, so a constant displacement is preserved "
+         "exactly.\nfixed_points_array (an integer/bool point_data mask) and "
+         "fix_boundary\nimpose zero-Dirichlet rows instead. Non-convergence "
+         "within\nmax_iterations is reported through `converged` with the last iterate\nreturned "
+         "-- a partially smoothed field is still usable, and `residual`\nsays how far it got. "
+         "This is a pure coordinate move: connectivity,\nevery data array, regions and property "
+         "sets pass through.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"array":{"type":"string"},"length_scale":{"type":"number"},"input_format":)"
-         R"({"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf)"
-         R"(":[{"type":"string"},{"type":"null"}],"default":null},"fixed_points_array":{"type":")"
-         R"(string","default":""},"fix_boundary":{"type":"boolean","default":false},"record_filt)"
-         R"(ered":{"type":"boolean","default":false},"max_iterations":{"type":"integer","default)"
-         R"(":128},"tolerance":{"type":"number","default":1e-10}},"required":["input_path","outp)"
-         R"(ut_path","array","length_scale"]})",
+         R"({"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"fixed_points_array":{")"
+         R"(type":"string","default":""},"fix_boundary":{"type":"boolean","default":false},")"
+         R"(record_filtered":{"type":"boolean","default":false},"max_iterations":{"type":")"
+         R"(integer","default":128},"tolerance":{"type":"number","default":1e-10}},"required":[")"
+         R"(input_path","output_path","array","length_scale"]})",
          "SobolevDeform",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"length_scale", "LengthScale"}, {"input_format", "@input_format"},
@@ -74931,19 +74966,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"prepare_metric",
          "The metric toolbox, no MMG needed: intersect several anisotropic\nmetric fields (point "
-         "data, 6 components in 3-D or 3 in 2-D, as\nmetric_from_hessian writes) so one mesh reso"
-         "lves every field,\nnormalise to target_vertices (L^p, norm = p, 0 = infinity), clamp\ns"
-         "izes to [hmin, hmax] and grade (gradation = largest size growth per\nunit length, > 1)."
-         " Writes point data `output` for adapt. Reports\ncomplexity_before/after (about the vert"
-         "ex count), num_graded,\nsweeps.",
+         "data, 6 components in 3-D or 3 in 2-D, as\nmetric_from_hessian writes) so one mesh "
+         "resolves every field,\nnormalise to target_vertices (L^p, norm = p, 0 = infinity), "
+         "clamp\nsizes to [hmin, hmax] and grade (gradation = largest size growth per\nunit "
+         "length, > 1). Writes point data `output` for adapt. Reports\ncomplexity_before/after "
+         "(about the vertex count), num_graded,\nsweeps.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"arrays":{"type":"array","items":{"type":"string"}},"output":{"type":"stri)"
-         R"(ng","default":"metric"},"target_vertices":{"type":"number","default":0.0},"norm":{"t)"
-         R"(ype":"number","default":2.0},"hmin":{"type":"number","default":0.0},"hmax":{"type":")"
-         R"(number","default":0.0},"gradation":{"type":"number","default":0.0},"input_format":{")"
-         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":)"
-         R"([{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path","outpu)"
-         R"(t_path","arrays"]})",
+         R"("string"},"arrays":{"type":"array","items":{"type":"string"}},"output":{"type":")"
+         R"(string","default":"metric"},"target_vertices":{"type":"number","default":0.0},"norm")"
+         R"(:{"type":"number","default":2.0},"hmin":{"type":"number","default":0.0},"hmax":{")"
+         R"(type":"number","default":0.0},"gradation":{"type":"number","default":0.0},")"
+         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["input_path","output_path","arrays"]})",
          "PrepareMetric",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"arrays", "Arrays"},
           {"output", "Output"}, {"target_vertices", "TargetVertices"}, {"norm", "Norm"},
@@ -74953,22 +74988,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"error_metric",
-         "Recover the Hessian of a point field patch by patch and turn it into the\nanisotropic m"
-         "etric that spends target_vertices where the interpolation\nerror is, ready for adapt. a"
-         "rray: the one-component point field.\ntarget_vertices: the vertex count to aim at. norm"
-         ": the L^p norm of the\nerror (at least 1); 0 is infinity. hmin: the smallest size asked"
-         "; 0\nopen. hmax: the largest; 0 is the mesh's diagonal. gradation: the\nlargest growth "
-         "per unit length (> 1); 0 skips. output: the metric's\npoint-data name. overwrite: repla"
-         "ce an existing array of that name.\nReports complexity, max_anisotropy, num_graded, num"
-         "_unrecovered. See\ndoc/error_metric.md.",
+         "Recover the Hessian of a point field patch by patch and turn it into the\nanisotropic "
+         "metric that spends target_vertices where the interpolation\nerror is, ready for adapt. "
+         "array: the one-component point field.\ntarget_vertices: the vertex count to aim at. "
+         "norm: the L^p norm of the\nerror (at least 1); 0 is infinity. hmin: the smallest size "
+         "asked; 0\nopen. hmax: the largest; 0 is the mesh's diagonal. gradation: the\nlargest "
+         "growth per unit length (> 1); 0 skips. output: the metric's\npoint-data name. "
+         "overwrite: replace an existing array of that name.\nReports complexity, "
+         "max_anisotropy, num_graded, num_unrecovered. See\ndoc/error_metric.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"array":{"type":"string"},"target_vertices":{"type":"number"},"norm":{"typ)"
-         R"(e":"number","default":2.0},"hmin":{"type":"number","default":0.0},"hmax":{"type":"nu)"
-         R"(mber","default":0.0},"gradation":{"type":"number","default":0.0},"output":{"type":"s)"
-         R"(tring","default":"metric"},"overwrite":{"type":"boolean","default":false},"input_for)"
-         R"(mat":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{")"
-         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path")"
-         R"(,"output_path","array","target_vertices"]})",
+         R"("string"},"array":{"type":"string"},"target_vertices":{"type":"number"},"norm":{")"
+         R"(type":"number","default":2.0},"hmin":{"type":"number","default":0.0},"hmax":{"type":)"
+         R"("number","default":0.0},"gradation":{"type":"number","default":0.0},"output":{"type")"
+         R"(:"string","default":"metric"},"overwrite":{"type":"boolean","default":false},")"
+         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["input_path","output_path","array","target_vertices"]})",
          "ErrorMetric",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"target_vertices", "TargetVertices"}, {"norm", "Norm"}, {"hmin", "Hmin"},
@@ -74979,20 +75014,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"check_curved_jacobian",
-         "Bound the Jacobian determinant of every cell of orders 1 to 4 by its\nBernstein coeffic"
-         "ients, splitting the cell until its sign is proved,\nand attach the cell data curved:bo"
-         "und, curved:sampled, curved:scaled\nand curved:status. attach: attach the four curved:*"
-         " cell data. tighten:\nclose the gap between the two bounds of valid cells to a hundredt"
-         "h,\ninstead of stopping at the proof. max_parts: parts a cell may be split\ninto before"
-         " it is left undecided. Reports num_checked, num_valid,\nnum_invalid, num_undecided, num"
-         "_skipped, worst_cell, min_bound,\nmin_sampled, min_scaled and warnings. See doc/untangl"
-         "e_curved.md.",
+         "Bound the Jacobian determinant of every cell of orders 1 to 4 by its\nBernstein "
+         "coefficients, splitting the cell until its sign is proved,\nand attach the cell data "
+         "curved:bound, curved:sampled, curved:scaled\nand curved:status. attach: attach the "
+         "four curved:* cell data. tighten:\nclose the gap between the two bounds of valid cells "
+         "to a hundredth,\ninstead of stopping at the proof. max_parts: parts a cell may be "
+         "split\ninto before it is left undecided. Reports num_checked, num_valid,\nnum_invalid, "
+         "num_undecided, num_skipped, worst_cell, min_bound,\nmin_sampled, min_scaled and "
+         "warnings. See doc/untangle_curved.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"attach":{"type":"boolean","default":true},"tighten":{"type":"boolean","de)"
-         R"(fault":false},"max_parts":{"type":"integer","default":4096},"input_format":{"anyOf":)"
-         R"([{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type)"
-         R"(":"string"},{"type":"null"}],"default":null}},"required":["input_path","output_path")"
-         R"(]})",
+         R"("string"},"attach":{"type":"boolean","default":true},"tighten":{"type":"boolean",")"
+         R"(default":false},"max_parts":{"type":"integer","default":4096},"input_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":)"
+         R"([{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path",")"
+         R"(output_path"]})",
          "CheckCurvedJacobian",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"attach", "Attach"},
           {"tighten", "Tighten"}, {"max_parts", "MaxParts"}, {"input_format", "@input_format"},
@@ -75002,22 +75037,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"untangle_curved",
          "Move the nodes on the edges and faces and inside curved cells, then the inner corners, "
-         "by a moving log barrier until every cell's Jacobian determinant is proved positive. fix"
-         "_boundary: keep the points on the mesh's boundary. frozen_data: one-component point dat"
-         "a; the points where it is not zero stay. move_corners: move inner corners too, once the"
-         " other nodes have settled. target: the least Bernstein coefficient to reach, as a part "
-         "of the straight cell's determinant; in [0, 1). max_iterations: sweeps at most for each "
-         "of the two rounds. rings: rings of cells around one short of the target whose nodes mov"
-         "e. Reports num_checked, num_skipped, num_invalid_before, num_invalid_after, num_moved, "
-         "iterations, min_scaled_before, min_scaled_after, max_displacement and warnings. See doc"
-         "/untangle_curved.md.",
+         "by a moving log barrier until every cell's Jacobian determinant is proved positive. "
+         "fix_boundary: keep the points on the mesh's boundary. frozen_data: one-component point "
+         "data; the points where it is not zero stay. move_corners: move inner corners too, once "
+         "the other nodes have settled. target: the least Bernstein coefficient to reach, as a "
+         "part of the straight cell's determinant; in [0, 1). max_iterations: sweeps at most for "
+         "each of the two rounds. rings: rings of cells around one short of the target whose "
+         "nodes move. Reports num_checked, num_skipped, num_invalid_before, num_invalid_after, "
+         "num_moved, iterations, min_scaled_before, min_scaled_after, max_displacement and "
+         "warnings. See doc/untangle_curved.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"fix_boundary":{"type":"boolean","default":true},"move_corners":{"type":"b)"
-         R"(oolean","default":true},"target":{"type":"number","default":0.1},"max_iterations":{")"
-         R"(type":"integer","default":100},"rings":{"type":"integer","default":1},"input_format")"
-         R"(:{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyO)"
-         R"(f":[{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path","ou)"
-         R"(tput_path"]})",
+         R"("string"},"fix_boundary":{"type":"boolean","default":true},"move_corners":{"type":")"
+         R"(boolean","default":true},"target":{"type":"number","default":0.1},"max_iterations":{)"
+         R"("type":"integer","default":100},"rings":{"type":"integer","default":1},")"
+         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["input_path","output_path"]})",
          "UntangleCurved",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"fix_boundary", "FixBoundary"},
           {"move_corners", "MoveCorners"}, {"target", "Target"},
@@ -75027,33 +75062,34 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"sweep_path",
-         "Carry a profile of triangles and quads (or of lines) along a rail in frames that do not"
-         " twist, into wedges and hexahedra (or quads). rail_path: a mesh file with one chain of "
-         "line cells, or rail_points: its points as [x, y, z] lists. smooth_rail: run the cubic s"
-         "pline through the rail's points instead of the polyline. subdivisions: levels added ins"
-         "ide every rail segment. scale_start: the profile's scale at the rail's start. scale_end"
-         ": the profile's scale at the rail's end. twist: the profile's turn about the rail from "
-         "start to end, in degrees. closed: join the rail's end to its start. cap_ends: close the"
-         " ends of a swept closed loop of lines with triangles. up: the direction the profile's x"
-         " axis starts out nearest to; zero picks an axis. in_place: the profile already stands a"
-         "t the rail's first point. allow_folded: return folded cells, counted, instead of refusi"
-         "ng them. record_layers: attach sweep_path:layer cell data. max_cells: refuse more profi"
-         "le cells times layers; 0 or less has no limit. Reports num_layers, num_cells, num_hexah"
-         "edra, num_wedges, num_quads, num_cap_triangles, num_flipped, num_folded, length, holono"
-         "my, min_scaled_jacobian and warnings. See doc/sweep_path.md.",
+         "Carry a profile of triangles and quads (or of lines) along a rail in frames that do "
+         "not twist, into wedges and hexahedra (or quads). rail_path: a mesh file with one chain "
+         "of line cells, or rail_points: its points as [x, y, z] lists. smooth_rail: run the "
+         "cubic spline through the rail's points instead of the polyline. subdivisions: levels "
+         "added inside every rail segment. scale_start: the profile's scale at the rail's start. "
+         "scale_end: the profile's scale at the rail's end. twist: the profile's turn about the "
+         "rail from start to end, in degrees. closed: join the rail's end to its start. "
+         "cap_ends: close the ends of a swept closed loop of lines with triangles. up: the "
+         "direction the profile's x axis starts out nearest to; zero picks an axis. in_place: "
+         "the profile already stands at the rail's first point. allow_folded: return folded "
+         "cells, counted, instead of refusing them. record_layers: attach sweep_path:layer cell "
+         "data. max_cells: refuse more profile cells times layers; 0 or less has no limit. "
+         "Reports num_layers, num_cells, num_hexahedra, num_wedges, num_quads, "
+         "num_cap_triangles, num_flipped, num_folded, length, holonomy, min_scaled_jacobian and "
+         "warnings. See doc/sweep_path.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"rail_points":{"anyOf":[{"type":"array","items":{"type":"array","items":{")"
          R"(type":"number"}}},{"type":"null"}],"default":null},"smooth_rail":{"type":"boolean",")"
          R"(default":false},"subdivisions":{"type":"integer","default":0},"scale_start":{"type":)"
          R"("number","default":1.0},"scale_end":{"type":"number","default":1.0},"twist":{"type":)"
-         R"("number","default":0.0},"closed":{"type":"boolean","default":false},"cap_ends":{"typ)"
-         R"(e":"boolean","default":true},"up":{"anyOf":[{"type":"array","items":{"type":"number")"
-         R"(}},{"type":"null"}],"default":null},"in_place":{"type":"boolean","default":false},"a)"
-         R"(llow_folded":{"type":"boolean","default":false},"record_layers":{"type":"boolean","d)"
-         R"(efault":false},"max_cells":{"type":"integer","default":20000000},"input_format":{"an)"
-         R"(yOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{)"
-         R"("type":"string"},{"type":"null"}],"default":null}},"required":["input_path","output_)"
-         R"(path"]})",
+         R"("number","default":0.0},"closed":{"type":"boolean","default":false},"cap_ends":{")"
+         R"(type":"boolean","default":true},"up":{"anyOf":[{"type":"array","items":{"type":")"
+         R"(number"}},{"type":"null"}],"default":null},"in_place":{"type":"boolean","default":)"
+         R"(false},"allow_folded":{"type":"boolean","default":false},"record_layers":{"type":")"
+         R"(boolean","default":false},"max_cells":{"type":"integer","default":20000000},")"
+         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["input_path","output_path"]})",
          "SweepPath",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"rail_points", "RailPoints"},
           {"smooth_rail", "SmoothRail"}, {"subdivisions", "Subdivisions"},
@@ -75066,23 +75102,24 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"sweep_hex",
-         "Sweep the cells of the source cap to the target cap inside a skin\nwhose wall is layers"
-         " of quads. source: the cell region of the source\ncap. target: the cell region of the t"
-         "arget cap; empty when the target\nis open. wall: the cell region of the wall; empty tak"
-         "es every other\nsurface cell. copy_target: put the source's cells on the target even\nw"
-         "here its own match. untangle: move the inner points when a cell comes\nout with a corne"
-         "r that is not positive. record_layers: attach\nsweep_hex:layer cell data. max_cells: re"
-         "fuse more cells than this; 0 or\nless has no limit. Reports num_layers, num_loops, num_"
-         "hexahedra,\nnum_wedges, num_new_points, num_inverted_placed, num_inverted,\nmin_scaled_"
-         "jacobian, target_copied and warnings. See\ndoc/sweep_hex.md.",
+         "Sweep the cells of the source cap to the target cap inside a skin\nwhose wall is "
+         "layers of quads. source: the cell region of the source\ncap. target: the cell region "
+         "of the target cap; empty when the target\nis open. wall: the cell region of the wall; "
+         "empty takes every other\nsurface cell. copy_target: put the source's cells on the "
+         "target even\nwhere its own match. untangle: move the inner points when a cell "
+         "comes\nout with a corner that is not positive. record_layers: attach\nsweep_hex:layer "
+         "cell data. max_cells: refuse more cells than this; 0 or\nless has no limit. Reports "
+         "num_layers, num_loops, num_hexahedra,\nnum_wedges, num_new_points, "
+         "num_inverted_placed, num_inverted,\nmin_scaled_jacobian, target_copied and warnings. "
+         "See\ndoc/sweep_hex.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"source":{"type":"string","default":"source"},"target":{"type":"string","d)"
-         R"(efault":"target"},"wall":{"type":"string","default":""},"copy_target":{"type":"boole)"
-         R"(an","default":false},"untangle":{"type":"boolean","default":true},"record_layers":{")"
-         R"(type":"boolean","default":false},"max_cells":{"type":"integer","default":20000000},")"
-         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_f)"
-         R"(ormat":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["in)"
-         R"(put_path","output_path"]})",
+         R"("string"},"source":{"type":"string","default":"source"},"target":{"type":"string",")"
+         R"(default":"target"},"wall":{"type":"string","default":""},"copy_target":{"type":")"
+         R"(boolean","default":false},"untangle":{"type":"boolean","default":true},")"
+         R"(record_layers":{"type":"boolean","default":false},"max_cells":{"type":"integer",")"
+         R"(default":20000000},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "SweepHex",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"source", "Source"},
           {"target", "Target"}, {"wall", "Wall"}, {"copy_target", "CopyTarget"},
@@ -75092,25 +75129,26 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"clean_quads",
-         "Remove doublets and flat boundary corners and lower the irregular\npoints of a quad sur"
-         "face by local moves, with creases, borders and\nregions held. doublets: merge pairs of "
-         "quads that share two edges.\nflat_corners: fold away quads with a flat boundary corner."
-         " valence:\ncollapse, open and swap to lower the valence defect. feature_angle: the\ndih"
-         "edral angle, in degrees, above which an edge is a crease.\nflat_corner_angle: a boundar"
-         "y corner of at least this many degrees is\nflat. min_quality: the least corner scaled J"
-         "acobian a move may leave,\nor the worst there before; in [0, 1). max_iterations: passes"
-         " at most.\nReports num_doublets, num_flat_corners, num_collapsed, num_opened,\nnum_swap"
-         "ped, num_doublets_left, num_irregular_before,\nnum_irregular_after, defect_before, defe"
-         "ct_after, iterations,\nmin_quality_before, min_quality_after and warnings. See\ndoc/cle"
-         "an_quads.md.",
+         "Remove doublets and flat boundary corners and lower the irregular\npoints of a quad "
+         "surface by local moves, with creases, borders and\nregions held. doublets: merge pairs "
+         "of quads that share two edges.\nflat_corners: fold away quads with a flat boundary "
+         "corner. valence:\ncollapse, open and swap to lower the valence defect. feature_angle: "
+         "the\ndihedral angle, in degrees, above which an edge is a crease.\nflat_corner_angle: "
+         "a boundary corner of at least this many degrees is\nflat. min_quality: the least "
+         "corner scaled Jacobian a move may leave,\nor the worst there before; in [0, 1). "
+         "max_iterations: passes at most.\nReports num_doublets, num_flat_corners, "
+         "num_collapsed, num_opened,\nnum_swapped, num_doublets_left, "
+         "num_irregular_before,\nnum_irregular_after, defect_before, defect_after, "
+         "iterations,\nmin_quality_before, min_quality_after and warnings. "
+         "See\ndoc/clean_quads.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"doublets":{"type":"boolean","default":true},"flat_corners":{"type":"boole)"
-         R"(an","default":true},"valence":{"type":"boolean","default":true},"feature_angle":{"ty)"
-         R"(pe":"number","default":30.0},"flat_corner_angle":{"type":"number","default":165.0},")"
-         R"(min_quality":{"type":"number","default":0.2},"max_iterations":{"type":"integer","def)"
-         R"(ault":20},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"req)"
-         R"(uired":["input_path","output_path"]})",
+         R"("string"},"doublets":{"type":"boolean","default":true},"flat_corners":{"type":")"
+         R"(boolean","default":true},"valence":{"type":"boolean","default":true},"feature_angle")"
+         R"(:{"type":"number","default":30.0},"flat_corner_angle":{"type":"number","default":)"
+         R"(165.0},"min_quality":{"type":"number","default":0.2},"max_iterations":{"type":")"
+         R"(integer","default":20},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "CleanQuads",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"doublets", "Doublets"},
           {"flat_corners", "FlatCorners"}, {"valence", "Valence"},
@@ -75121,22 +75159,23 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"pillow_hex",
-         "Double the points of the skin of a set of hexahedra, shrink the set\naway from it and f"
-         "ill the gap with one hexahedron per face, then\noptimise around the sheet. region: a ce"
-         "ll or side region to pillow;\nempty for the whole skin. thickness: the sheet's thicknes"
-         "s over the\nshortest edge at a point; in (0, 0.5). iterations: rounds of\noptimisation;"
-         " 0 leaves the points where they were put. rings: edges\nfrom the sheet the optimisation"
-         " reaches. hold_interfaces: keep the\npoints between cells of different cell regions or "
-         "blocks. record_layer:\nattach pillow:layer cell data. Reports num_pillows, num_new_poin"
-         "ts,\nnum_added, num_multi_face_before, num_multi_face_after,\nmin_scaled_jacobian_befor"
-         "e, min_scaled_jacobian_after and warnings. See\ndoc/pillow_hex.md.",
+         "Double the points of the skin of a set of hexahedra, shrink the set\naway from it and "
+         "fill the gap with one hexahedron per face, then\noptimise around the sheet. region: a "
+         "cell or side region to pillow;\nempty for the whole skin. thickness: the sheet's "
+         "thickness over the\nshortest edge at a point; in (0, 0.5). iterations: rounds "
+         "of\noptimisation; 0 leaves the points where they were put. rings: edges\nfrom the "
+         "sheet the optimisation reaches. hold_interfaces: keep the\npoints between cells of "
+         "different cell regions or blocks. record_layer:\nattach pillow:layer cell data. "
+         "Reports num_pillows, num_new_points,\nnum_added, num_multi_face_before, "
+         "num_multi_face_after,\nmin_scaled_jacobian_before, min_scaled_jacobian_after and "
+         "warnings. See\ndoc/pillow_hex.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"region":{"type":"string","default":""},"thickness":{"type":"number","defa)"
-         R"(ult":0.3},"iterations":{"type":"integer","default":3},"rings":{"type":"integer","def)"
-         R"(ault":4},"hold_interfaces":{"type":"boolean","default":true},"record_layer":{"type":)"
-         R"("boolean","default":false},"input_format":{"anyOf":[{"type":"string"},{"type":"null")"
-         R"(}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"def)"
-         R"(ault":null}},"required":["input_path","output_path"]})",
+         R"("string"},"region":{"type":"string","default":""},"thickness":{"type":"number",")"
+         R"(default":0.3},"iterations":{"type":"integer","default":3},"rings":{"type":"integer",)"
+         R"("default":4},"hold_interfaces":{"type":"boolean","default":true},"record_layer":{")"
+         R"(type":"boolean","default":false},"input_format":{"anyOf":[{"type":"string"},{"type":)"
+         R"("null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"})"
+         R"(],"default":null}},"required":["input_path","output_path"]})",
          "PillowHex",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"region", "Region"},
           {"thickness", "Thickness"}, {"iterations", "Iterations"}, {"rings", "Rings"},
@@ -75146,25 +75185,26 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"vortex_criteria",
-         "Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall\nshear stress of"
-         " a velocity field from one gradient per cell, into\nvortex:* arrays. velocity: the 2- o"
-         "r 3-component point field. criteria:\nof q, lambda2, delta, enstrophy, helicity, wall_s"
-         "hear, all; none is\nevery one but wall_shear. method: \"green-gauss\" or \"least-square"
-         "s\".\nlocation: where the criteria go: \"cell\" or \"point\". viscosity: the\ndynamic v"
-         "iscosity of the wall shear. wall_regions: the side regions that\nare walls; none is eve"
-         "ry outer facet. wall_facets: also return the walls\nas cells, with their own stress. ov"
-         "erwrite: replace existing vortex:*\narrays. Reports num_skipped, num_fallback, num_wall"
-         "_facets,\nnum_wall_skipped, wall_area, wall_force. See doc/vortex_criteria.md.",
+         "Compute Q, lambda2, Delta, enstrophy, normalized helicity and the wall\nshear stress "
+         "of a velocity field from one gradient per cell, into\nvortex:* arrays. velocity: the "
+         "2- or 3-component point field. criteria:\nof q, lambda2, delta, enstrophy, helicity, "
+         "wall_shear, all; none is\nevery one but wall_shear. method: \"green-gauss\" or "
+         "\"least-squares\".\nlocation: where the criteria go: \"cell\" or \"point\". viscosity: "
+         "the\ndynamic viscosity of the wall shear. wall_regions: the side regions that\nare "
+         "walls; none is every outer facet. wall_facets: also return the walls\nas cells, with "
+         "their own stress. overwrite: replace existing vortex:*\narrays. Reports num_skipped, "
+         "num_fallback, num_wall_facets,\nnum_wall_skipped, wall_area, wall_force. See "
+         "doc/vortex_criteria.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"velocity":{"type":"string"},"criteria":{"anyOf":[{"type":"array","items":)"
-         R"({"type":"string"}},{"type":"null"}],"default":null},"method":{"type":"string","defau)"
-         R"(lt":"green-gauss"},"location":{"type":"string","default":"cell"},"viscosity":{"type")"
-         R"(:"number","default":1.0},"wall_regions":{"anyOf":[{"type":"array","items":{"type":"s)"
-         R"(tring"}},{"type":"null"}],"default":null},"wall_facets":{"type":"boolean","default":)"
-         R"(false},"overwrite":{"type":"boolean","default":false},"input_format":{"anyOf":[{"typ)"
-         R"(e":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"str)"
-         R"(ing"},{"type":"null"}],"default":null}},"required":["input_path","output_path","velo)"
-         R"(city"]})",
+         R"({"type":"string"}},{"type":"null"}],"default":null},"method":{"type":"string",")"
+         R"(default":"green-gauss"},"location":{"type":"string","default":"cell"},"viscosity":{")"
+         R"(type":"number","default":1.0},"wall_regions":{"anyOf":[{"type":"array","items":{")"
+         R"(type":"string"}},{"type":"null"}],"default":null},"wall_facets":{"type":"boolean",")"
+         R"(default":false},"overwrite":{"type":"boolean","default":false},"input_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":)"
+         R"([{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path",")"
+         R"(output_path","velocity"]})",
          "VortexCriteria",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"velocity", "Velocity"},
           {"criteria", "Criteria"}, {"method", "Method"}, {"location", "Location"},
@@ -75175,25 +75215,26 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"vector_field_topology",
-         "Find the zeroes of a vector field, classify each by the eigenvalues of\nits Jacobian an"
-         "d trace the separatrices of the saddles, as a mesh of\nvertices and lines. array: the 2"
-         "- or 3-component point field. tolerance:\nthe relative residual Newton stops at. max_it"
-         "erations: Newton steps at\nmost. merge_tolerance: zeroes closer than this share of the "
-         "diagonal are\none. center_tolerance: the growth of a center, as a share of its\nrotatio"
-         "n. offset: where lines start off a saddle, as a share of the\ndiagonal. max_length: the"
-         " longest line, in diagonals. max_steps: steps\nper line; 0 is 20000. separatrices: trac"
-         "e the separatrices of the\nsaddles. Reports num_attracting_nodes, num_repelling_nodes,"
-         "\nnum_attracting_foci, num_repelling_foci, num_saddles, num_centers,\nnum_degenerate, n"
-         "um_separatrices, num_connected, num_skipped. See\ndoc/vector_field_topology.md.",
+         "Find the zeroes of a vector field, classify each by the eigenvalues of\nits Jacobian "
+         "and trace the separatrices of the saddles, as a mesh of\nvertices and lines. array: "
+         "the 2- or 3-component point field. tolerance:\nthe relative residual Newton stops at. "
+         "max_iterations: Newton steps at\nmost. merge_tolerance: zeroes closer than this share "
+         "of the diagonal are\none. center_tolerance: the growth of a center, as a share of "
+         "its\nrotation. offset: where lines start off a saddle, as a share of the\ndiagonal. "
+         "max_length: the longest line, in diagonals. max_steps: steps\nper line; 0 is 20000. "
+         "separatrices: trace the separatrices of the\nsaddles. Reports num_attracting_nodes, "
+         "num_repelling_nodes,\nnum_attracting_foci, num_repelling_foci, num_saddles, "
+         "num_centers,\nnum_degenerate, num_separatrices, num_connected, num_skipped. "
+         "See\ndoc/vector_field_topology.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"array":{"type":"string"},"tolerance":{"type":"number","default":1e-10},"m)"
-         R"(ax_iterations":{"type":"integer","default":50},"merge_tolerance":{"type":"number","d)"
-         R"(efault":1e-06},"center_tolerance":{"type":"number","default":0.01},"offset":{"type":)"
-         R"("number","default":0.001},"max_length":{"type":"number","default":2.0},"max_steps":{)"
-         R"("type":"integer","default":0},"separatrices":{"type":"boolean","default":true},"inpu)"
-         R"(t_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_forma)"
-         R"(t":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["input_)"
-         R"(path","output_path","array"]})",
+         R"("string"},"array":{"type":"string"},"tolerance":{"type":"number","default":1e-10},")"
+         R"(max_iterations":{"type":"integer","default":50},"merge_tolerance":{"type":"number",")"
+         R"(default":1e-06},"center_tolerance":{"type":"number","default":0.01},"offset":{"type")"
+         R"(:"number","default":0.001},"max_length":{"type":"number","default":2.0},"max_steps":)"
+         R"({"type":"integer","default":0},"separatrices":{"type":"boolean","default":true},")"
+         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["input_path","output_path","array"]})",
          "VectorFieldTopology",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"tolerance", "Tolerance"}, {"max_iterations", "MaxIterations"},
@@ -75205,20 +75246,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"helmholtz_hodge",
-         "Split a vector field on triangles or tetrahedra into a gradient, a curl\nand a harmonic"
-         " part, orthogonal to each other, with the potential and\nthe stream function. array: th"
-         "e vector field, or an edge form. location:\n\"point\", \"cell\", or \"field\" for one v"
-         "alue per edge. star: \"cotan\",\n\"circumcentric\" or \"barycentric\". tolerance: the r"
-         "elative residual\niterative solves stop at. overwrite: replace existing output arrays."
-         "\nReports energy, energy_exact, energy_coexact, energy_harmonic,\nnum_edges, num_clampe"
-         "d. See doc/dec_operators.md.",
+         "Split a vector field on triangles or tetrahedra into a gradient, a curl\nand a "
+         "harmonic part, orthogonal to each other, with the potential and\nthe stream function. "
+         "array: the vector field, or an edge form. location:\n\"point\", \"cell\", or \"field\" "
+         "for one value per edge. star: \"cotan\",\n\"circumcentric\" or \"barycentric\". "
+         "tolerance: the relative residual\niterative solves stop at. overwrite: replace "
+         "existing output arrays.\nReports energy, energy_exact, energy_coexact, "
+         "energy_harmonic,\nnum_edges, num_clamped. See doc/dec_operators.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"array":{"type":"string"},"location":{"type":"string","default":"point"},")"
          R"(star":{"type":"string","default":"cotan"},"tolerance":{"type":"number","default":1e-)"
          R"(13},"overwrite":{"type":"boolean","default":false},"input_format":{"anyOf":[{"type":)"
-         R"("string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string)"
-         R"("},{"type":"null"}],"default":null}},"required":["input_path","output_path","array"])"
-         R"(})",
+         R"("string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path","output_path",")"
+         R"(array"]})",
          "HelmholtzHodge",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"location", "Location"}, {"star", "Star"}, {"tolerance", "Tolerance"},
@@ -75230,18 +75271,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"untangle",
          "Repair inverted tetrahedra, hexahedra, wedges and pyramids by moving nodes (Escobar et "
          "al.'s untangling functional), keeping the connectivity -- after a large morph, or in a "
-         "result file from an explicit run. By default only nodes within `rings` edge rings of an"
-         " inverted cell move and the boundary stays fixed; smooth=true untangles and smooths eve"
-         "rything. `frozen` names a point_set or point-data mask of nodes to keep. Reports num_in"
-         "verted_before/after, min_quality_before/after (least corner scaled Jacobian), sweeps, m"
-         "oves, and num_quadratic_checked and num_quadratic_invalid: quadratic cells are checked,"
-         " not moved.",
+         "result file from an explicit run. By default only nodes within `rings` edge rings of "
+         "an inverted cell move and the boundary stays fixed; smooth=true untangles and smooths "
+         "everything. `frozen` names a point_set or point-data mask of nodes to keep. Reports "
+         "num_inverted_before/after, min_quality_before/after (least corner scaled Jacobian), "
+         "sweeps, moves, and num_quadratic_checked and num_quadratic_invalid: quadratic cells "
+         "are checked, not moved.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"fix_boundary":{"type":"boolean","default":true},"rings":{"type":"integer")"
-         R"(,"default":2},"smooth":{"type":"boolean","default":false},"max_sweeps":{"type":"inte)"
-         R"(ger","default":100},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"def)"
-         R"(ault":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":n)"
-         R"(ull}},"required":["input_path","output_path"]})",
+         R"(,"default":2},"smooth":{"type":"boolean","default":false},"max_sweeps":{"type":")"
+         R"(integer","default":100},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],)"
+         R"("default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "Untangle",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"fix_boundary", "FixBoundary"},
           {"rings", "Rings"}, {"smooth", "Smooth"}, {"max_sweeps", "MaxSweeps"},
@@ -75250,21 +75291,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"morph",
-         "Boundary-driven mesh morphing (shape optimisation, fluid-structure\nmesh motion): the c"
-         "onstrained points -- the boundary unless\nfix_boundary is false, plus the point_set or "
-         "nonzero point-data array\nnamed by `constrained` -- move by the point-data displacement"
-         " `array`\nexactly; every other point moves by its harmonic extension with\nJacobian-bas"
-         "ed stiffening (small cells move nearly rigidly). Give\nboundary points that stay put a "
-         "zero displacement. Larger motions:\nmore `steps`. A result with inverted cells fails un"
-         "less\nallow_inverted. Reports num_constrained, num_free, num_inverted,\nmax_displacemen"
-         "t, converged.",
+         "Boundary-driven mesh morphing (shape optimisation, fluid-structure\nmesh motion): the "
+         "constrained points -- the boundary unless\nfix_boundary is false, plus the point_set "
+         "or nonzero point-data array\nnamed by `constrained` -- move by the point-data "
+         "displacement `array`\nexactly; every other point moves by its harmonic extension "
+         "with\nJacobian-based stiffening (small cells move nearly rigidly). Give\nboundary "
+         "points that stay put a zero displacement. Larger motions:\nmore `steps`. A result with "
+         "inverted cells fails unless\nallow_inverted. Reports num_constrained, num_free, "
+         "num_inverted,\nmax_displacement, converged.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"array":{"type":"string"},"fix_boundary":{"type":"boolean","default":true})"
-         R"(,"constrained":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"stiffen)"
-         R"(ing":{"type":"number","default":1.0},"steps":{"type":"integer","default":1},"allow_i)"
-         R"(nverted":{"type":"boolean","default":false},"input_format":{"anyOf":[{"type":"string)"
-         R"("},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null}},"required":["input_path","output_path","array"]})",
+         R"(,"constrained":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(stiffening":{"type":"number","default":1.0},"steps":{"type":"integer","default":1},")"
+         R"(allow_inverted":{"type":"boolean","default":false},"input_format":{"anyOf":[{"type":)"
+         R"("string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path","output_path",")"
+         R"(array"]})",
          "Morph",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"fix_boundary", "FixBoundary"}, {"constrained", "ConstrainedArray"},
@@ -75274,19 +75316,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"laplacian_eigenmodes",
-         "The lowest eigenpairs of a triangle surface's Laplace-Beltrami\noperator (cotangent sti"
-         "ffness against lumped mass, Neumann on a\nboundary): writes point data laplacian:modes "
-         "(n, num_modes),\nM-orthonormal, and field data laplacian:eigenvalues, ascending -- a\ns"
-         "pectral positional encoding for graph networks, or a shape\ndescriptor. Quads and polyg"
-         "ons are refused naming convert_cells\nsimplexify, volumes naming extract_surface. intri"
-         "nsic_delaunay\nsolves on the intrinsic Delaunay triangulation (needle triangles). Repor"
-         "ts eigenvalues,\niterations, max_residual, converged.",
+         "The lowest eigenpairs of a triangle surface's Laplace-Beltrami\noperator (cotangent "
+         "stiffness against lumped mass, Neumann on a\nboundary): writes point data "
+         "laplacian:modes (n, num_modes),\nM-orthonormal, and field data laplacian:eigenvalues, "
+         "ascending -- a\nspectral positional encoding for graph networks, or a "
+         "shape\ndescriptor. Quads and polygons are refused naming convert_cells\nsimplexify, "
+         "volumes naming extract_surface. intrinsic_delaunay\nsolves on the intrinsic Delaunay "
+         "triangulation (needle triangles). Reports eigenvalues,\niterations, max_residual, "
+         "converged.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"num_modes":{"type":"integer","default":10},"tolerance":{"type":"number",")"
-         R"(default":1e-08},"max_iterations":{"type":"integer","default":0},"input_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{")"
-         R"(type":"string"},{"type":"null"}],"default":null},"intrinsic_delaunay":{"type":"boole)"
-         R"(an","default":false}},"required":["input_path","output_path"]})",
+         R"(default":1e-08},"max_iterations":{"type":"integer","default":0},"input_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":)"
+         R"([{"type":"string"},{"type":"null"}],"default":null},"intrinsic_delaunay":{"type":")"
+         R"(boolean","default":false}},"required":["input_path","output_path"]})",
          "LaplacianEigenmodes",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"num_modes", "NumModes"},
           {"tolerance", "Tolerance"}, {"max_iterations", "MaxIterations"},
@@ -75296,29 +75339,30 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"register_rigid",
-         "Rigid registration by iterative closest points: the 4x4 matrix (rows) laying the source"
-         "'s points onto the target -- its surface when it has surface cells, else its points -- "
-         "e.g. a scan onto its design. method \"point_to_point\" or \"point_to_plane\" (tangent p"
-         "lanes, fewer iterations; a point-cloud target needs normals point data, see estimate_no"
-         "rmals). max_distance > 0 drops pairs farther apart (outliers). ICP finds the nearest op"
-         "timum, so the two should start roughly aligned -- or initial=\"auto\": the best of the "
-         "24 candidates laying the two principal frames onto each other, coarse ICP from each (an"
-         "y start; symmetric_check warns when the part looks symmetric). source_region / target_r"
-         "egion restrict the pairs to cell regions (the part, not its fixture); adaptive_trim dro"
-         "ps pairs beyond that multiple of the median pair distance. With output_path the moved s"
-         "ource is written too. Reports matrix, initial_rms, rms, iterations, num_pairs, converge"
-         "d, num_rejected, candidate_rms, chosen_candidate, warnings.",
+         "Rigid registration by iterative closest points: the 4x4 matrix (rows) laying the "
+         "source's points onto the target -- its surface when it has surface cells, else its "
+         "points -- e.g. a scan onto its design. method \"point_to_point\" or \"point_to_plane\" "
+         "(tangent planes, fewer iterations; a point-cloud target needs normals point data, see "
+         "estimate_normals). max_distance > 0 drops pairs farther apart (outliers). ICP finds "
+         "the nearest optimum, so the two should start roughly aligned -- or initial=\"auto\": "
+         "the best of the 24 candidates laying the two principal frames onto each other, coarse "
+         "ICP from each (any start; symmetric_check warns when the part looks symmetric). "
+         "source_region / target_region restrict the pairs to cell regions (the part, not its "
+         "fixture); adaptive_trim drops pairs beyond that multiple of the median pair distance. "
+         "With output_path the moved source is written too. Reports matrix, initial_rms, rms, "
+         "iterations, num_pairs, converged, num_rejected, candidate_rms, chosen_candidate, "
+         "warnings.",
          R"({"type":"object","properties":{"source_path":{"type":"string"},"target_path":{"type")"
-         R"(:"string"},"output_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"method":{"type":"string","default":"point_to_point"},"max_iterations":{"type":"in)"
-         R"(teger","default":50},"tolerance":{"type":"number","default":1e-10},"max_distance":{")"
-         R"(type":"number","default":0.0},"rotate_data":{"type":"boolean","default":false},"sour)"
-         R"(ce_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_form)"
-         R"(at":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"initial":{"type":")"
-         R"(string","default":"identity"},"symmetric_check":{"type":"boolean","default":false},")"
-         R"(source_region":{"type":"string","default":""},"target_region":{"type":"string","defa)"
-         R"(ult":""},"adaptive_trim":{"type":"number","default":0.0}},"required":["source_path",)"
-         R"("target_path"]})",
+         R"(:"string"},"output_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"method":{"type":"string","default":"point_to_point"},"max_iterations":{"type")"
+         R"(:"integer","default":50},"tolerance":{"type":"number","default":1e-10},")"
+         R"(max_distance":{"type":"number","default":0.0},"rotate_data":{"type":"boolean",")"
+         R"(default":false},"source_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"initial":{"type":"string","default":"identity"},"symmetric_check":{")"
+         R"(type":"boolean","default":false},"source_region":{"type":"string","default":""},")"
+         R"(target_region":{"type":"string","default":""},"adaptive_trim":{"type":"number",")"
+         R"(default":0.0}},"required":["source_path","target_path"]})",
          "RegisterRigid",
          {{"source_path", "@input"}, {"target_path", "Target"}, {"output_path", "@output"},
           {"method", "Method"}, {"max_iterations", "MaxIterations"}, {"tolerance", "Tolerance"},
@@ -75331,19 +75375,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"register_landmarks",
-         "The rigid motion laying picked points ([[x, y, z], ...], three or\nmore, the sources no"
-         "t collinear) onto their targets: the weighted Horn\nsolve in closed form, a start for r"
-         "egister_rigid. With input_path and\noutput_path the moved mesh is written too. Reports "
-         "matrix, residuals\nand rms.",
-         R"({"type":"object","properties":{"source_points":{"type":"array","items":{"type":"arra)"
-         R"(y","items":{"type":"number"}}},"target_points":{"type":"array","items":{"type":"arra)"
-         R"(y","items":{"type":"number"}}},"weights":{"anyOf":[{"type":"array","items":{"type":")"
-         R"(number"}},{"type":"null"}],"default":null},"input_path":{"anyOf":[{"type":"string"},)"
-         R"({"type":"null"}],"default":null},"output_path":{"anyOf":[{"type":"string"},{"type":")"
-         R"(null"}],"default":null},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],)"
-         R"("default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"defaul)"
-         R"(t":null},"rotate_data":{"type":"boolean","default":false}},"required":["source_point)"
-         R"(s","target_points","input_path","output_path"]})",
+         "The rigid motion laying picked points ([[x, y, z], ...], three or\nmore, the sources "
+         "not collinear) onto their targets: the weighted Horn\nsolve in closed form, a start "
+         "for register_rigid. With input_path and\noutput_path the moved mesh is written too. "
+         "Reports matrix, residuals\nand rms.",
+         R"({"type":"object","properties":{"source_points":{"type":"array","items":{"type":")"
+         R"(array","items":{"type":"number"}}},"target_points":{"type":"array","items":{"type":")"
+         R"(array","items":{"type":"number"}}},"weights":{"anyOf":[{"type":"array","items":{")"
+         R"(type":"number"}},{"type":"null"}],"default":null},"input_path":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"output_path":{"anyOf":[{"type":"string"},)"
+         R"({"type":"null"}],"default":null},"input_format":{"anyOf":[{"type":"string"},{"type":)"
+         R"("null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"})"
+         R"(],"default":null},"rotate_data":{"type":"boolean","default":false}},"required":[")"
+         R"(source_points","target_points","input_path","output_path"]})",
          "RegisterLandmarks",
          {{"source_points", "SourcePoints"}, {"target_points", "TargetPoints"},
           {"weights", "Weights"}, {"input_path", "@input"}, {"output_path", "@output"},
@@ -75355,15 +75399,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"auto_align",
          "Pose a scan from itself alone: on its largest flat face, or a\ncylindrical part on the "
          "end of its axis, from an area-weighted\nhistogram of its facet normals (an open scan's "
-         "opening counts as a\nface). The result sits on z = 0, centred on the Z axis. Reports\nm"
-         "atrix, mode (\"face\" or \"axis\"), primary, secondary, share,\nface_share, axis_share,"
-         " opening_area and warnings alongside the mesh\nsummary.",
+         "opening counts as a\nface). The result sits on z = 0, centred on the Z axis. "
+         "Reports\nmatrix, mode (\"face\" or \"axis\"), primary, secondary, share,\nface_share, "
+         "axis_share, opening_area and warnings alongside the mesh\nsummary.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"angl)"
-         R"(e_tolerance":{"type":"number","default":10.0},"subdivisions":{"type":"integer","defa)"
-         R"(ult":3},"region":{"type":"string","default":""},"rotate_vector_data":{"type":"boolea)"
-         R"(n","default":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(angle_tolerance":{"type":"number","default":10.0},"subdivisions":{"type":"integer",")"
+         R"(default":3},"region":{"type":"string","default":""},"rotate_vector_data":{"type":")"
+         R"(boolean","default":false}},"required":["input_path","output_path"]})",
          "AutoAlign",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"angle_tolerance", "AngleTolerance"},
@@ -75373,20 +75417,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"estimate_normals",
-         "Normals of a point cloud (a PLY, PCD or XYZ scan, or any mesh's\npoints): a plane fitte"
-         "d to each point and its k nearest neighbours,\nwritten as `normals` point data (the col"
-         "umns the PCD and XYZ writers\nemit). orientation: \"consistent\" (propagated along a sp"
-         "anning tree of\nthe neighbour graph, then each piece turned outward; a flat patch\nface"
-         "s +z), \"viewpoint\" (towards `viewpoint`, the scanner) or \"none\".\nrecord_variation "
-         "adds normals:variation (0 on a plane). Points with\nno plane in their neighbourhood get"
-         " NaN. Reports num_degenerate and\nnum_components.",
+         "Normals of a point cloud (a PLY, PCD or XYZ scan, or any mesh's\npoints): a plane "
+         "fitted to each point and its k nearest neighbours,\nwritten as `normals` point data "
+         "(the columns the PCD and XYZ writers\nemit). orientation: \"consistent\" (propagated "
+         "along a spanning tree of\nthe neighbour graph, then each piece turned outward; a flat "
+         "patch\nfaces +z), \"viewpoint\" (towards `viewpoint`, the scanner) or "
+         "\"none\".\nrecord_variation adds normals:variation (0 on a plane). Points with\nno "
+         "plane in their neighbourhood get NaN. Reports num_degenerate and\nnum_components.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"k":{"type":"integer","default":16},"orientation":{"type":"string","defaul)"
-         R"(t":"consistent"},"viewpoint":{"anyOf":[{"type":"array","items":{"type":"number"}},{")"
-         R"(type":"null"}],"default":null},"record_variation":{"type":"boolean","default":false})"
-         R"(,"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output)"
-         R"(_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":[")"
-         R"(input_path","output_path"]})",
+         R"("string"},"k":{"type":"integer","default":16},"orientation":{"type":"string",")"
+         R"(default":"consistent"},"viewpoint":{"anyOf":[{"type":"array","items":{"type":")"
+         R"(number"}},{"type":"null"}],"default":null},"record_variation":{"type":"boolean",")"
+         R"(default":false},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "EstimateNormals",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"k", "K"},
           {"orientation", "Orientation"}, {"viewpoint", "Viewpoint"},
@@ -75397,33 +75441,34 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"reconstruct_surface",
          "A triangle surface through an oriented point cloud (a PLY, PCD or\nXYZ scan): the zero "
-         "level set of the signed distance to the samples'\ntangent planes (Hoppe et al. 1992), c"
-         "ut by marching tetrahedra on a\nband of lattice cells about the samples. `normals` name"
-         "s the point\ndata (estimated when absent unless estimate_normals is false, with\nnormal"
-         "s_k neighbours); k tangent planes are blended per lattice node\n(1 is Hoppe's field). c"
-         "ell_size 0 takes the extent over `resolution`\nwhen given, else the sample spacing; max"
-         "_distance 0 trims at twice\nthe larger of spacing and cell size, which keeps an open sc"
-         "an open.\n\nmethod \"screened_poisson\" (Kazhdan and Hoppe 2013) closes the surface\nin"
-         "stead, on an octree down to level depth (4 to 20) split where more\nthan samples_per_no"
-         "de samples fall, with point_weight pulling the field\nto 0 at the samples; it writes th"
-         "e point data reconstruct:density, low\nwhere the surface was invented. \"ball_pivoting"
-         "\" (Bernardini et al. 1999)\nmakes triangles between the samples themselves with balls "
-         "of the\nascending radii (1.5, 3 and 6 spacings when none), leaving holes a ball\nfalls "
-         "through.\n\nReports num_samples, spacing, cell_size, max_distance,\nnum_lattice_points,"
-         " num_undefined, num_triangles, num_components,\nestimated_normals, depth, num_leaves, i"
-         "so_value, radii and\nnum_unused.",
+         "level set of the signed distance to the samples'\ntangent planes (Hoppe et al. 1992), "
+         "cut by marching tetrahedra on a\nband of lattice cells about the samples. `normals` "
+         "names the point\ndata (estimated when absent unless estimate_normals is false, "
+         "with\nnormals_k neighbours); k tangent planes are blended per lattice node\n(1 is "
+         "Hoppe's field). cell_size 0 takes the extent over `resolution`\nwhen given, else the "
+         "sample spacing; max_distance 0 trims at twice\nthe larger of spacing and cell size, "
+         "which keeps an open scan open.\n\nmethod \"screened_poisson\" (Kazhdan and Hoppe 2013) "
+         "closes the surface\ninstead, on an octree down to level depth (4 to 20) split where "
+         "more\nthan samples_per_node samples fall, with point_weight pulling the field\nto 0 at "
+         "the samples; it writes the point data reconstruct:density, low\nwhere the surface was "
+         "invented. \"ball_pivoting\" (Bernardini et al. 1999)\nmakes triangles between the "
+         "samples themselves with balls of the\nascending radii (1.5, 3 and 6 spacings when "
+         "none), leaving holes a ball\nfalls through.\n\nReports num_samples, spacing, "
+         "cell_size, max_distance,\nnum_lattice_points, num_undefined, num_triangles, "
+         "num_components,\nestimated_normals, depth, num_leaves, iso_value, radii "
+         "and\nnum_unused.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"normals":{"type":"string","default":"normals"},"k":{"type":"integer","def)"
-         R"(ault":8},"cell_size":{"type":"number","default":0.0},"resolution":{"type":"integer",)"
-         R"("default":0},"max_distance":{"type":"number","default":0.0},"estimate_normals":{"typ)"
-         R"(e":"boolean","default":true},"normals_k":{"type":"integer","default":16},"max_cells")"
-         R"(:{"type":"integer","default":20000000},"input_format":{"anyOf":[{"type":"string"},{")"
-         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
-         R"(null"}],"default":null},"method":{"type":"string","default":"tangent_plane"},"depth")"
-         R"(:{"type":"integer","default":8},"point_weight":{"type":"number","default":4.0},"samp)"
-         R"(les_per_node":{"type":"number","default":1.5},"radii":{"anyOf":[{"type":"array","ite)"
-         R"(ms":{"type":"number"}},{"type":"null"}],"default":null}},"required":["input_path","o)"
-         R"(utput_path"]})",
+         R"("string"},"normals":{"type":"string","default":"normals"},"k":{"type":"integer",")"
+         R"(default":8},"cell_size":{"type":"number","default":0.0},"resolution":{"type":")"
+         R"(integer","default":0},"max_distance":{"type":"number","default":0.0},")"
+         R"(estimate_normals":{"type":"boolean","default":true},"normals_k":{"type":"integer",")"
+         R"(default":16},"max_cells":{"type":"integer","default":20000000},"input_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":)"
+         R"([{"type":"string"},{"type":"null"}],"default":null},"method":{"type":"string",")"
+         R"(default":"tangent_plane"},"depth":{"type":"integer","default":8},"point_weight":{")"
+         R"(type":"number","default":4.0},"samples_per_node":{"type":"number","default":1.5},")"
+         R"(radii":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null}},"required":["input_path","output_path"]})",
          "ReconstructSurface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"normals", "Normals"},
           {"k", "K"}, {"cell_size", "CellSize"}, {"resolution", "Resolution"},
@@ -75437,15 +75482,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"convex_hull",
          "The convex hull of a file's points (a scan, a point cloud, or any\nmesh: its cells are "
-         "ignored). 3-D: a closed triangle surface wound\noutward; 2-D (the x, y footprint): a co"
-         "unter-clockwise line loop.\ndimension is 2, 3, or 0 to decide from the points. Only ext"
-         "reme\npoints are vertices; each carries hull:point_id (its 0-based input\npoint). Exact"
-         " predicates, so coplanar points are handled without a\ntolerance. Reports dimension, nu"
-         "m_vertices, num_facets, area (enclosed\nin 2-D, surface in 3-D), volume and perimeter.",
+         "ignored). 3-D: a closed triangle surface wound\noutward; 2-D (the x, y footprint): a "
+         "counter-clockwise line loop.\ndimension is 2, 3, or 0 to decide from the points. Only "
+         "extreme\npoints are vertices; each carries hull:point_id (its 0-based input\npoint). "
+         "Exact predicates, so coplanar points are handled without a\ntolerance. Reports "
+         "dimension, num_vertices, num_facets, area (enclosed\nin 2-D, surface in 3-D), volume "
+         "and perimeter.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"dimension":{"type":"integer","default":0},"input_format":{"anyOf":[{"type)"
-         R"(":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"stri)"
-         R"(ng"},{"type":"null"}],"default":null}},"required":["input_path","output_path"]})",
+         R"("string"},"dimension":{"type":"integer","default":0},"input_format":{"anyOf":[{")"
+         R"(type":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path","output_path"]})",
          "ConvexHull",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"dimension", "Dimension"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"}},
@@ -75453,22 +75499,23 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"delaunay_2d",
-         "The Delaunay triangulation of a file's points in the x, y plane:\nscattered xyz/pcd poi"
-         "nts turned into a terrain (each point keeps its\nz and point data). One counter-clockwi"
-         "se triangle block covering the\nconvex hull; a point coinciding in x, y with an earlier"
-         " one is left\nout. constraints keeps the file's line cells as edges; alpha drops the\nt"
-         "riangles of a larger circumradius; max_size and min_angle (degrees,\nup to 60) add at m"
-         "ost max_points points until no edge is longer and\nno angle smaller, except where two c"
-         "onstraints force it. Reports\nnum_triangles, num_duplicates, num_boundary, num_trimmed,"
-         " num_unused,\nnum_constraint_edges, num_added, num_forced, num_unresolved,\nleast_angle"
-         ", longest_edge and warnings. See doc/hull.md.",
+         "The Delaunay triangulation of a file's points in the x, y plane:\nscattered xyz/pcd "
+         "points turned into a terrain (each point keeps its\nz and point data). One "
+         "counter-clockwise triangle block covering the\nconvex hull; a point coinciding in x, y "
+         "with an earlier one is left\nout. constraints keeps the file's line cells as edges; "
+         "alpha drops the\ntriangles of a larger circumradius; max_size and min_angle "
+         "(degrees,\nup to 60) add at most max_points points until no edge is longer and\nno "
+         "angle smaller, except where two constraints force it. Reports\nnum_triangles, "
+         "num_duplicates, num_boundary, num_trimmed, num_unused,\nnum_constraint_edges, "
+         "num_added, num_forced, num_unresolved,\nleast_angle, longest_edge and warnings. See "
+         "doc/hull.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"max_)"
-         R"(size":{"type":"number","default":0.0},"min_angle":{"type":"number","default":0.0},"a)"
-         R"(lpha":{"type":"number","default":0.0},"constraints":{"type":"boolean","default":fals)"
-         R"(e},"max_points":{"type":"integer","default":1000000}},"required":["input_path","outp)"
-         R"(ut_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(max_size":{"type":"number","default":0.0},"min_angle":{"type":"number","default":0.)"
+         R"(0},"alpha":{"type":"number","default":0.0},"constraints":{"type":"boolean","default")"
+         R"(:false},"max_points":{"type":"integer","default":1000000}},"required":["input_path",)"
+         R"("output_path"]})",
          "Delaunay2D",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"max_size", "MaxSize"}, {"min_angle", "MinAngle"},
@@ -75478,15 +75525,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"delaunay_3d",
          "The Delaunay tetrahedra of a file's points: every point kept with\nits data, one tetra "
-         "block covering the convex hull, independent of the\norder of the points; a point coinci"
-         "ding with an earlier one is in no\ntetrahedron. alpha drops the tetrahedra of a larger "
-         "circumradius, so a\npoint cloud gives a body. Reports num_tetrahedra, num_duplicates,\n"
-         "num_trimmed, num_unused, num_hull_facets, num_boundary_facets,\nnum_open_edges, num_non"
-         "_manifold_edges, volume and warnings.\nC++-core-only. See doc/hull.md.",
+         "block covering the convex hull, independent of the\norder of the points; a point "
+         "coinciding with an earlier one is in no\ntetrahedron. alpha drops the tetrahedra of a "
+         "larger circumradius, so a\npoint cloud gives a body. Reports num_tetrahedra, "
+         "num_duplicates,\nnum_trimmed, num_unused, num_hull_facets, "
+         "num_boundary_facets,\nnum_open_edges, num_non_manifold_edges, volume and "
+         "warnings.\nC++-core-only. See doc/hull.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"alph)"
-         R"(a":{"type":"number","default":0.0}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(alpha":{"type":"number","default":0.0}},"required":["input_path","output_path"]})",
          "Delaunay3D",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"alpha", "Alpha"}},
@@ -75494,25 +75542,26 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"convert_coordinates",
-         "Cylindrical or spherical components about an axis, for rotating\nmachinery and pressure"
-         " vessels, or CRS reprojection when system='crs'.\nThe points stay put for cylindrical/s"
-         "pherical; record_coordinates\nattaches coords:cylindrical (r, theta, z) or coords:spher"
-         "ical (r, theta\npolar from the axis, phi) point data, and each array in `arrays` --\npo"
-         "int or cell data, a vector (n, 3) or a tensor (n, 9)/(n, 3, 3) -- is\nrewritten in the "
-         "local basis of its point (a cell's at its centroid);\ninverse=true converts local compo"
-         "nents back to Cartesian. The axis\n(default +z) passes through origin; angles are measu"
-         "red from reference\nprojected off the axis. Reports num_arrays and num_singular.",
+         "Cylindrical or spherical components about an axis, for rotating\nmachinery and "
+         "pressure vessels, or CRS reprojection when system='crs'.\nThe points stay put for "
+         "cylindrical/spherical; record_coordinates\nattaches coords:cylindrical (r, theta, z) "
+         "or coords:spherical (r, theta\npolar from the axis, phi) point data, and each array in "
+         "`arrays` --\npoint or cell data, a vector (n, 3) or a tensor (n, 9)/(n, 3, 3) -- "
+         "is\nrewritten in the local basis of its point (a cell's at its "
+         "centroid);\ninverse=true converts local components back to Cartesian. The "
+         "axis\n(default +z) passes through origin; angles are measured from "
+         "reference\nprojected off the axis. Reports num_arrays and num_singular.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"system":{"type":"string","default":"cylindrical"},"axis":{"anyOf":[{"type)"
-         R"(":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"origin":{"any)"
-         R"(Of":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"re)"
-         R"(ference":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"defa)"
-         R"(ult":null},"arrays":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"nu)"
-         R"(ll"}],"default":null},"inverse":{"type":"boolean","default":false},"record_coordinat)"
-         R"(es":{"type":"boolean","default":true},"target_crs":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"input_format":{"anyOf":[{"type":"string"},{"type":"null)"
-         R"("}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"de)"
-         R"(fault":null}},"required":["input_path","output_path"]})",
+         R"("string"},"system":{"type":"string","default":"cylindrical"},"axis":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"origin":{)"
+         R"("anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null})"
+         R"(,"reference":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"arrays":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type")"
+         R"(:"null"}],"default":null},"inverse":{"type":"boolean","default":false},")"
+         R"(record_coordinates":{"type":"boolean","default":true},"target_crs":{"anyOf":[{"type")"
+         R"(:"string"},{"type":"null"}],"default":null},"input_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string")"
+         R"(},{"type":"null"}],"default":null}},"required":["input_path","output_path"]})",
          "ConvertCoordinates",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"system", "System"},
           {"axis", "Axis"}, {"origin", "Origin"}, {"reference", "Reference"},
@@ -75523,26 +75572,27 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"geodesic_distance",
-         "Geodesic distance on a triangle surface: the distance along the\nsurface from the sourc"
-         "e points to every point, written as point_data\ngeodesic:distance, by the heat method ("
-         "Crane et al. 2013) -- a short\nheat flow from the sources (time time_factor * h^2, h th"
-         "e mean edge\nlength), its normalised gradient, and a Poisson solve.\n\nSources are poin"
-         "t ids (0-based) and/or the points of a region\n(source_region). The surface is the mesh"
-         "'s triangle blocks; a volume,\nquad, polygon or higher-order cell is refused naming the"
-         " operation that\nmakes triangles. A point in no triangle, or in a piece with no source,"
-         "\ngets NaN (num_unreached). The method is first-order accurate (about 1%\non a sphere a"
-         "t h = 0.03); a larger time_factor smooths it.\nintrinsic_delaunay solves on the intrins"
-         "ic Delaunay triangulation, for\nneedle triangles. Reports\nnum_sources, num_unreached, "
-         "num_degenerate, max_distance, time_step,\nheat_iterations, poisson_iterations and conve"
-         "rged.",
+         "Geodesic distance on a triangle surface: the distance along the\nsurface from the "
+         "source points to every point, written as point_data\ngeodesic:distance, by the heat "
+         "method (Crane et al. 2013) -- a short\nheat flow from the sources (time time_factor * "
+         "h^2, h the mean edge\nlength), its normalised gradient, and a Poisson "
+         "solve.\n\nSources are point ids (0-based) and/or the points of a "
+         "region\n(source_region). The surface is the mesh's triangle blocks; a volume,\nquad, "
+         "polygon or higher-order cell is refused naming the operation that\nmakes triangles. A "
+         "point in no triangle, or in a piece with no source,\ngets NaN (num_unreached). The "
+         "method is first-order accurate (about 1%\non a sphere at h = 0.03); a larger "
+         "time_factor smooths it.\nintrinsic_delaunay solves on the intrinsic Delaunay "
+         "triangulation, for\nneedle triangles. Reports\nnum_sources, num_unreached, "
+         "num_degenerate, max_distance, time_step,\nheat_iterations, poisson_iterations and "
+         "converged.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"sources":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":"n)"
-         R"(ull"}],"default":null},"source_region":{"type":"string","default":""},"input_format")"
-         R"(:{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{"anyO)"
-         R"(f":[{"type":"string"},{"type":"null"}],"default":null},"time_factor":{"type":"number)"
-         R"(","default":1.0},"tolerance":{"type":"number","default":1e-10},"max_iterations":{"ty)"
-         R"(pe":"integer","default":0},"intrinsic_delaunay":{"type":"boolean","default":false}},)"
-         R"("required":["input_path","output_path"]})",
+         R"("string"},"sources":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":")"
+         R"(null"}],"default":null},"source_region":{"type":"string","default":""},")"
+         R"(input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(time_factor":{"type":"number","default":1.0},"tolerance":{"type":"number","default":)"
+         R"(1e-10},"max_iterations":{"type":"integer","default":0},"intrinsic_delaunay":{"type":)"
+         R"("boolean","default":false}},"required":["input_path","output_path"]})",
          "GeodesicDistance",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"sources", "Sources"},
           {"source_region", "SourceRegion"}, {"input_format", "@input_format"},
@@ -75553,24 +75603,25 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"streamlines",
-         "Streamlines of a 2- or 3-component point_data vector field, as a new mesh of line segme"
-         "nts, traced by the field's own velocity (dx/dt = v) over the mesh's cells (a volume in "
-         "its volume, a surface on its surface). Writes point_data IntegrationTime (negative back"
-         "ward), Speed, SeedId and the field itself, and cell_data SeedId. Seeds: about `seeds` s"
-         "implex centroids, or explicit seed_points [[x, y, z], ...] (a seed outside the mesh mak"
-         "es no line). direction: both|forward|backward. integrator: rk4 (fixed step) or rk45 (ad"
-         "aptive Dormand-Prince). max_length is a fraction of the mesh diagonal per direction; a "
-         "line stops where it leaves the mesh, the speed falls to terminal_speed, the length or m"
-         "ax_steps is reached. Reports num_lines, num_seeds_outside and dim.",
+         "Streamlines of a 2- or 3-component point_data vector field, as a new mesh of line "
+         "segments, traced by the field's own velocity (dx/dt = v) over the mesh's cells (a "
+         "volume in its volume, a surface on its surface). Writes point_data IntegrationTime "
+         "(negative backward), Speed, SeedId and the field itself, and cell_data SeedId. Seeds: "
+         "about `seeds` simplex centroids, or explicit seed_points [[x, y, z], ...] (a seed "
+         "outside the mesh makes no line). direction: both|forward|backward. integrator: rk4 "
+         "(fixed step) or rk45 (adaptive Dormand-Prince). max_length is a fraction of the mesh "
+         "diagonal per direction; a line stops where it leaves the mesh, the speed falls to "
+         "terminal_speed, the length or max_steps is reached. Reports num_lines, "
+         "num_seeds_outside and dim.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"array":{"type":"string"},"seeds":{"type":"integer","default":40},"directi)"
-         R"(on":{"type":"string","default":"both"},"integrator":{"type":"string","default":"rk4")"
-         R"(},"step":{"type":"number","default":0.0},"max_length":{"type":"number","default":0.5)"
-         R"(},"max_steps":{"type":"integer","default":0},"terminal_speed":{"type":"number","defa)"
-         R"(ult":0.0},"tolerance":{"type":"number","default":1e-06},"input_format":{"anyOf":[{"t)"
-         R"(ype":"string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"s)"
-         R"(tring"},{"type":"null"}],"default":null}},"required":["input_path","output_path","ar)"
-         R"(ray"]})",
+         R"("string"},"array":{"type":"string"},"seeds":{"type":"integer","default":40},")"
+         R"(direction":{"type":"string","default":"both"},"integrator":{"type":"string",")"
+         R"(default":"rk4"},"step":{"type":"number","default":0.0},"max_length":{"type":"number")"
+         R"(,"default":0.5},"max_steps":{"type":"integer","default":0},"terminal_speed":{"type":)"
+         R"("number","default":0.0},"tolerance":{"type":"number","default":1e-06},"input_format")"
+         R"(:{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["input_path")"
+         R"(,"output_path","array"]})",
          "Streamlines",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"seeds", "Seeds"}, {"direction", "Direction"}, {"integrator", "Integrator"},
@@ -75582,27 +75633,28 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"parameterize",
          "A UV atlas of a triangle surface: point_data uv, two texture\ncoordinates per point in "
-         "the unit square, which the OBJ (vt), glTF\n(TEXCOORD_0) and USD (primvars:st) writers t"
-         "urn into texture\ncoordinates.\n\nEach edge-connected piece that is a disc is one chart"
-         "; a closed or holed\npiece is cut into discs, and one that folds or whose L2 stretch ex"
-         "ceeds\nmax_stretch is halved (up to max_depth times). Charts are flattened by\nleast-sq"
-         "uares conformal maps (else mean-value coordinates) with no\nflipped triangle, keep thei"
-         "r area, and are shelf-packed padding *\nsqrt(area) apart. Points on seams are split (po"
-         "int_data\nparameterize:parent_point names the input point; the first copy keeps\nits in"
-         "dex); cell_data parameterize:chart gives each triangle's chart.\nThe surface is the mes"
-         "h's triangle blocks; a volume, quad, polygon or\nhigher-order cell is refused naming th"
-         "e operation that makes triangles.\nmethod \"slim\" (Rabinovich et al. 2017) flattens wi"
-         "th less stretch, in\nfewer charts, in at most slim_iterations steps a chart; pack_metho"
-         "d\n\"skyline\" fills the square better than \"shelf\".\nReports num_charts, num_flipped"
-         ", stretch (1 keeps lengths),\npacking_efficiency, num_seam_points and distortion (the m"
-         "ean symmetric\nDirichlet energy, 1 for an isometry).",
+         "the unit square, which the OBJ (vt), glTF\n(TEXCOORD_0) and USD (primvars:st) writers "
+         "turn into texture\ncoordinates.\n\nEach edge-connected piece that is a disc is one "
+         "chart; a closed or holed\npiece is cut into discs, and one that folds or whose L2 "
+         "stretch exceeds\nmax_stretch is halved (up to max_depth times). Charts are flattened "
+         "by\nleast-squares conformal maps (else mean-value coordinates) with no\nflipped "
+         "triangle, keep their area, and are shelf-packed padding *\nsqrt(area) apart. Points on "
+         "seams are split (point_data\nparameterize:parent_point names the input point; the "
+         "first copy keeps\nits index); cell_data parameterize:chart gives each triangle's "
+         "chart.\nThe surface is the mesh's triangle blocks; a volume, quad, polygon "
+         "or\nhigher-order cell is refused naming the operation that makes triangles.\nmethod "
+         "\"slim\" (Rabinovich et al. 2017) flattens with less stretch, in\nfewer charts, in at "
+         "most slim_iterations steps a chart; pack_method\n\"skyline\" fills the square better "
+         "than \"shelf\".\nReports num_charts, num_flipped, stretch (1 keeps "
+         "lengths),\npacking_efficiency, num_seam_points and distortion (the mean "
+         "symmetric\nDirichlet energy, 1 for an isometry).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"padd)"
-         R"(ing":{"type":"number","default":0.02},"max_depth":{"type":"integer","default":8},"ma)"
-         R"(x_stretch":{"type":"number","default":2.0},"method":{"type":"string","default":"lscm)"
-         R"("},"slim_iterations":{"type":"integer","default":20},"pack_method":{"type":"string",)"
-         R"("default":"shelf"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(padding":{"type":"number","default":0.02},"max_depth":{"type":"integer","default":8})"
+         R"(,"max_stretch":{"type":"number","default":2.0},"method":{"type":"string","default":")"
+         R"(lscm"},"slim_iterations":{"type":"integer","default":20},"pack_method":{"type":")"
+         R"(string","default":"shelf"}},"required":["input_path","output_path"]})",
          "Parameterize",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"padding", "Padding"}, {"max_depth", "MaxDepth"},
@@ -75612,16 +75664,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"estimate_error",
-         "Recovery-based error indicator of a point_data field, plus optional marking of cells fo"
-         "r refinement.",
+         "Recovery-based error indicator of a point_data field, plus optional marking of cells "
+         "for refinement.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":"nul)"
-         R"(l"}],"default":null},"method":{"type":"string","default":"zz"},"marking":{"type":"st)"
-         R"(ring","default":"none"},"marking_value":{"type":"number","default":0.0},"output":{"a)"
-         R"(nyOf":[{"type":"string"},{"type":"null"}],"default":null},"marked":{"anyOf":[{"type")"
-         R"(:"string"},{"type":"null"}],"default":null}},"required":["input_path","output_path",)"
-         R"("array"]})",
+         R"("string"},"array":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"method":{"type":"string","default":"zz"},"marking":{"type":)"
+         R"("string","default":"none"},"marking_value":{"type":"number","default":0.0},"output":)"
+         R"({"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"marked":{"anyOf":[{")"
+         R"(type":"string"},{"type":"null"}],"default":null}},"required":["input_path",")"
+         R"(output_path","array"]})",
          "EstimateError",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"array", "Array"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -75631,15 +75683,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Method":"zz","Marking":"none"})",
          R"({})"},
         {"error_size",
-         "A per-point size field from a per-cell error indicator (roadmap 6.10.2), by the adaptiv"
-         "e procedure of Zienkiewicz and Zhu (1987).",
+         "A per-point size field from a per-cell error indicator (roadmap 6.10.2), by the "
+         "adaptive procedure of Zienkiewicz and Zhu (1987).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"target_error":{"type":"number"},"input_format":{"anyOf":[{"type":"string")"
-         R"(},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"error_array":{"type":"string","default":"error:zz"},"or)"
-         R"(der":{"type":"number","default":1.0},"min_size":{"type":"number","default":0.0},"max)"
-         R"(_size":{"type":"number","default":0.0},"output":{"type":"string","default":"size"}},)"
-         R"("required":["input_path","output_path","target_error"]})",
+         R"(},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"error_array":{"type":"string","default":"error:zz"},)"
+         R"("order":{"type":"number","default":1.0},"min_size":{"type":"number","default":0.0},")"
+         R"(max_size":{"type":"number","default":0.0},"output":{"type":"string","default":"size")"
+         R"(}},"required":["input_path","output_path","target_error"]})",
          "ErrorSize",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"target_error", "TargetError"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -75649,18 +75701,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"rectangle",
-         "Generate a regular 2-D grid of dims=(nx, ny) quads or triangles at\nz = origin[2]. spli"
-         "t (triangles) is zigzag, up, down or center; order=2\ngives quad8/triangle6 cells. The "
-         "mesh carries side regions xmin, xmax,\nymin, ymax. Reads no input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":"ar)"
-         R"(ray","items":{"type":"integer"}},{"type":"null"}],"default":null},"size":{"anyOf":[{)"
-         R"("type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"origin":)"
-         R"({"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null)"
-         R"(},"cell_type":{"type":"string","default":"quad"},"split":{"type":"string","default":)"
-         R"("zigzag"},"order":{"type":"integer","default":1},"max_cells":{"type":"integer","defa)"
-         R"(ult":20000000},"complete":{"type":"boolean","default":false}},"required":["output_pa)"
-         R"(th"]})",
+         "Generate a regular 2-D grid of dims=(nx, ny) quads or triangles at\nz = origin[2]. "
+         "split (triangles) is zigzag, up, down or center; order=2\ngives quad8/triangle6 cells. "
+         "The mesh carries side regions xmin, xmax,\nymin, ymax. Reads no input mesh: it creates "
+         "one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":)"
+         R"("array","items":{"type":"integer"}},{"type":"null"}],"default":null},"size":{"anyOf")"
+         R"(:[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},")"
+         R"(origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"cell_type":{"type":"string","default":"quad"},"split":{"type":")"
+         R"(string","default":"zigzag"},"order":{"type":"integer","default":1},"max_cells":{")"
+         R"(type":"integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"dims", "Dims"},
           {"size", "Size"}, {"origin", "Origin"}, {"cell_type", "CellType"}, {"split", "Split"},
@@ -75669,18 +75722,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"CellType":"quad"})",
          R"({})"},
         {"box",
-         "Generate a regular 3-D grid of dims=(nx, ny, nz) hexahedra, tetrahedra\n(six Kuhn tetra"
-         "hedra per cell) or wedges. order=2 gives hexahedron20,\ntetra10 or wedge15 cells. The m"
-         "esh carries side regions xmin, xmax, ymin,\nymax, zmin, zmax. Reads no input mesh: it c"
-         "reates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":"ar)"
-         R"(ray","items":{"type":"integer"}},{"type":"null"}],"default":null},"size":{"anyOf":[{)"
-         R"("type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"origin":)"
-         R"({"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null)"
-         R"(},"cell_type":{"type":"string","default":"hexahedron"},"order":{"type":"integer","de)"
-         R"(fault":1},"max_cells":{"type":"integer","default":20000000},"complete":{"type":"bool)"
-         R"(ean","default":false}},"required":["output_path"]})",
+         "Generate a regular 3-D grid of dims=(nx, ny, nz) hexahedra, tetrahedra\n(six Kuhn "
+         "tetrahedra per cell) or wedges. order=2 gives hexahedron20,\ntetra10 or wedge15 cells. "
+         "The mesh carries side regions xmin, xmax, ymin,\nymax, zmin, zmax. Reads no input "
+         "mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":)"
+         R"("array","items":{"type":"integer"}},{"type":"null"}],"default":null},"size":{"anyOf")"
+         R"(:[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},")"
+         R"(origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"cell_type":{"type":"string","default":"hexahedron"},"order":{"type":)"
+         R"("integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete":)"
+         R"({"type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"dims", "Dims"},
           {"size", "Size"}, {"origin", "Origin"}, {"cell_type", "CellType"}, {"order", "Order"},
@@ -75689,16 +75742,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"CellType":"hexahedron"})",
          R"({})"},
         {"disk",
-         "Generate a disk of quads (an n x n grid pushed onto the disk) or\ntriangles (n rings, 6"
-         " n^2 triangles). order=2 curves the rim. The mesh\ncarries a side region rim. Reads no "
-         "input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"n":{"type":"integer","default":8},"center":{"anyOf":[{"type":"array",")"
-         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"stri)"
-         R"(ng","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type":"in)"
-         R"(teger","default":20000000},"complete":{"type":"boolean","default":false}},"required")"
-         R"(:["output_path"]})",
+         "Generate a disk of quads (an n x n grid pushed onto the disk) or\ntriangles (n rings, "
+         "6 n^2 triangles). order=2 curves the rim. The mesh\ncarries a side region rim. Reads "
+         "no input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"n":{"type":"integer","default":8},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{")"
+         R"(type":"string","default":"quad"},"order":{"type":"integer","default":1},"max_cells":)"
+         R"({"type":"integer","default":20000000},"complete":{"type":"boolean","default":false}})"
+         R"(,"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"n", "N"}, {"center", "Center"}, {"cell_type", "CellType"}, {"order", "Order"},
@@ -75707,16 +75760,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"N":8,"CellType":"quad"})",
          R"({})"},
         {"uv_sphere",
-         "Generate a latitude/longitude sphere surface with nu points per ring and\nnv bands, ori"
-         "ented outward. cell_type is triangle, or quad with triangle\ncaps. order=2 puts the mid"
-         "-edge nodes on the sphere. Reads no input mesh:\nit creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"nu":{"type":"integer","default":16},"nv":{"type":"integer","default":8)"
-         R"(},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"de)"
-         R"(fault":null},"cell_type":{"type":"string","default":"triangle"},"order":{"type":"int)"
-         R"(eger","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{"ty)"
-         R"(pe":"boolean","default":false}},"required":["output_path"]})",
+         "Generate a latitude/longitude sphere surface with nu points per ring and\nnv bands, "
+         "oriented outward. cell_type is triangle, or quad with triangle\ncaps. order=2 puts the "
+         "mid-edge nodes on the sphere. Reads no input mesh:\nit creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"nu":{"type":"integer","default":16},"nv":{"type":"integer",")"
+         R"(default":8},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":")"
+         R"(null"}],"default":null},"cell_type":{"type":"string","default":"triangle"},"order":{)"
+         R"("type":"integer","default":1},"max_cells":{"type":"integer","default":20000000},")"
+         R"(complete":{"type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"nu", "Nu"}, {"nv", "Nv"}, {"center", "Center"}, {"cell_type", "CellType"},
@@ -75725,15 +75778,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"Nu":16,"Nv":8,"CellType":"triangle"})",
          R"({})"},
         {"icosa_sphere",
-         "Generate a sphere surface from an icosahedron split in four\n`subdivisions` times (20 *"
-         " 4^subdivisions triangles), oriented outward.\norder=2 puts the mid-edge nodes on the s"
-         "phere. Reads no input mesh: it\ncreates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"subdivisions":{"type":"integer","default":2},"center":{"anyOf":[{"type)"
-         R"(":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type)"
-         R"(":"integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete)"
-         R"(":{"type":"boolean","default":false}},"required":["output_path"]})",
+         "Generate a sphere surface from an icosahedron split in four\n`subdivisions` times (20 "
+         "* 4^subdivisions triangles), oriented outward.\norder=2 puts the mid-edge nodes on the "
+         "sphere. Reads no input mesh: it\ncreates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"subdivisions":{"type":"integer","default":2},"center":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{")"
+         R"(type":"integer","default":1},"max_cells":{"type":"integer","default":20000000},")"
+         R"(complete":{"type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"subdivisions", "Subdivisions"}, {"center", "Center"}, {"order", "Order"},
@@ -75742,17 +75795,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"Subdivisions":2})",
          R"({})"},
         {"cylinder",
-         "Generate a solid cylinder along z: hexahedra (the disk grid, extruded)\nor wedges. orde"
-         "r=2 curves the side. The mesh carries side regions side,\ntop and bottom. Reads no inpu"
-         "t mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"height":{"type":"number","default":1.0},"nxy":{"type":"integer","defau)"
-         R"(lt":8},"nz":{"type":"integer","default":8},"center":{"anyOf":[{"type":"array","items)"
-         R"(":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"string",")"
-         R"(default":"hexahedron"},"order":{"type":"integer","default":1},"max_cells":{"type":"i)"
-         R"(nteger","default":20000000},"complete":{"type":"boolean","default":false}},"required)"
-         R"(":["output_path"]})",
+         "Generate a solid cylinder along z: hexahedra (the disk grid, extruded)\nor wedges. "
+         "order=2 curves the side. The mesh carries side regions side,\ntop and bottom. Reads no "
+         "input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"height":{"type":"number","default":1.0},"nxy":{"type":"integer",")"
+         R"(default":8},"nz":{"type":"integer","default":8},"center":{"anyOf":[{"type":"array",")"
+         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":")"
+         R"(string","default":"hexahedron"},"order":{"type":"integer","default":1},"max_cells":{)"
+         R"("type":"integer","default":20000000},"complete":{"type":"boolean","default":false}},)"
+         R"("required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"height", "Height"}, {"nxy", "Nxy"}, {"nz", "Nz"}, {"center", "Center"},
@@ -75762,16 +75815,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"Nxy":8,"Nz":8,"CellType":"hexahedron"})",
          R"({})"},
         {"reference_triangle",
-         "Generate the reference triangle (0,0) (1,0) (0,1), scaled by size and\nrefined into n*n"
-         " triangles in barycentric lattice order. The mesh carries\nside regions ymin, xmin and "
-         "hypotenuse. Reads no input mesh: it creates\none.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer","defau)"
-         R"(lt":4},"size":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],)"
-         R"("default":null},"origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type)"
-         R"(":"null"}],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type)"
-         R"(":"integer","default":20000000},"complete":{"type":"boolean","default":false}},"requ)"
-         R"(ired":["output_path"]})",
+         "Generate the reference triangle (0,0) (1,0) (0,1), scaled by size and\nrefined into "
+         "n*n triangles in barycentric lattice order. The mesh carries\nside regions ymin, xmin "
+         "and hypotenuse. Reads no input mesh: it creates\none.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer",")"
+         R"(default":4},"size":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":")"
+         R"(null"}],"default":null},"origin":{"anyOf":[{"type":"array","items":{"type":"number"})"
+         R"(},{"type":"null"}],"default":null},"order":{"type":"integer","default":1},")"
+         R"(max_cells":{"type":"integer","default":20000000},"complete":{"type":"boolean",")"
+         R"(default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"n", "N"},
           {"size", "Size"}, {"origin", "Origin"}, {"order", "Order"}, {"max_cells", "MaxCells"},
@@ -75780,16 +75833,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"N":4})",
          R"({})"},
         {"ngon",
-         "Generate a regular polygon of `sides` sides fanned from its centre\n(rings=1), or refin"
-         "ed into `rings` rings of triangles. The mesh carries a\nside region rim. Reads no input"
-         " mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"sides":{"type":"integer","d)"
-         R"(efault":6},"radius":{"type":"number","default":1.0},"rings":{"type":"integer","defau)"
-         R"(lt":1},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"})"
-         R"(],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type":"intege)"
-         R"(r","default":20000000},"complete":{"type":"boolean","default":false}},"required":["o)"
-         R"(utput_path"]})",
+         "Generate a regular polygon of `sides` sides fanned from its centre\n(rings=1), or "
+         "refined into `rings` rings of triangles. The mesh carries a\nside region rim. Reads no "
+         "input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"sides":{"type":"integer")"
+         R"(,"default":6},"radius":{"type":"number","default":1.0},"rings":{"type":"integer",")"
+         R"(default":1},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":")"
+         R"(null"}],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type":")"
+         R"(integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"sides", "Sides"},
           {"radius", "Radius"}, {"rings", "Rings"}, {"center", "Center"}, {"order", "Order"},
@@ -75799,17 +75852,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"annulus",
          "Generate an annulus of ntheta x nr quads or triangles, or a sector of\n`angle` radians "
-         "whose two end rays stay separate node chains (the seam\npair periodic links). order=2 c"
-         "urves the rims. The mesh carries side\nregions inner, outer and, for a sector, start an"
-         "d end. Reads no input\nmesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"inner_radius":{"type":"numb)"
-         R"(er","default":0.5},"outer_radius":{"type":"number","default":1.0},"ntheta":{"type":")"
-         R"(integer","default":16},"nr":{"type":"integer","default":4},"angle":{"type":"number",)"
-         R"("default":6.283185307179586},"center":{"anyOf":[{"type":"array","items":{"type":"num)"
-         R"(ber"}},{"type":"null"}],"default":null},"cell_type":{"type":"string","default":"quad)"
-         R"("},"order":{"type":"integer","default":1},"max_cells":{"type":"integer","default":20)"
-         R"(000000},"complete":{"type":"boolean","default":false}},"required":["output_path"]})",
+         "whose two end rays stay separate node chains (the seam\npair periodic links). order=2 "
+         "curves the rims. The mesh carries side\nregions inner, outer and, for a sector, start "
+         "and end. Reads no input\nmesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"inner_radius":{"type":")"
+         R"(number","default":0.5},"outer_radius":{"type":"number","default":1.0},"ntheta":{")"
+         R"(type":"integer","default":16},"nr":{"type":"integer","default":4},"angle":{"type":")"
+         R"(number","default":6.283185307179586},"center":{"anyOf":[{"type":"array","items":{")"
+         R"(type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"string",")"
+         R"(default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type":")"
+         R"(integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"},
           {"inner_radius", "InnerRadius"}, {"outer_radius", "OuterRadius"}, {"ntheta", "Ntheta"},
@@ -75819,17 +75873,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Ntheta":16,"Nr":4,"CellType":"quad"})",
          R"({})"},
         {"lshape",
-         "Generate the L-shaped domain: the square of side `size` minus its\nfourth quadrant, wit"
-         "h the re-entrant corner at the centre (a singular\nsolution for refine and error estima"
-         "tion). The mesh carries side regions\nxmin, xmax, ymin, ymax, notch_x and notch_y. Read"
-         "s no input mesh: it\ncreates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer","defau)"
-         R"(lt":4},"size":{"type":"number","default":2.0},"center":{"anyOf":[{"type":"array","it)"
-         R"(ems":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"string)"
-         R"(","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type":"inte)"
-         R"(ger","default":20000000},"complete":{"type":"boolean","default":false}},"required":[)"
-         R"("output_path"]})",
+         "Generate the L-shaped domain: the square of side `size` minus its\nfourth quadrant, "
+         "with the re-entrant corner at the centre (a singular\nsolution for refine and error "
+         "estimation). The mesh carries side regions\nxmin, xmax, ymin, ymax, notch_x and "
+         "notch_y. Reads no input mesh: it\ncreates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer",")"
+         R"(default":4},"size":{"type":"number","default":2.0},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{")"
+         R"(type":"string","default":"quad"},"order":{"type":"integer","default":1},"max_cells":)"
+         R"({"type":"integer","default":20000000},"complete":{"type":"boolean","default":false}})"
+         R"(,"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"n", "N"},
           {"size", "Size"}, {"center", "Center"}, {"cell_type", "CellType"}, {"order", "Order"},
@@ -75838,18 +75892,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"N":4,"Size":2.0,"CellType":"quad"})",
          R"({})"},
         {"plate_with_hole",
-         "Generate a square plate of side `size` around a circular hole of\n`radius`, in four qua"
-         "d blocks (the stress-concentration benchmark).\norder=2 makes the hole circular. The me"
-         "sh carries side regions hole, xmin,\nxmax, ymin and ymax. Reads no input mesh: it creat"
-         "es one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":0.25},"size":{"type":"number","default":1.0},"nt":{"type":"integer","default)"
-         R"(":8},"nr":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array","items":)"
-         R"({"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"string","de)"
-         R"(fault":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type":"integer",)"
-         R"("default":20000000},"complete":{"type":"boolean","default":false}},"required":["outp)"
-         R"(ut_path"]})",
+         "Generate a square plate of side `size` around a circular hole of\n`radius`, in four "
+         "quad blocks (the stress-concentration benchmark).\norder=2 makes the hole circular. "
+         "The mesh carries side regions hole, xmin,\nxmax, ymin and ymax. Reads no input mesh: "
+         "it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":0.25},"size":{"type":"number","default":1.0},"nt":{"type":"integer",")"
+         R"(default":8},"nr":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array",")"
+         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":")"
+         R"(string","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type")"
+         R"(:"integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"size", "Size"}, {"nt", "Nt"}, {"nr", "Nr"}, {"center", "Center"},
@@ -75859,15 +75913,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":0.25,"Size":1.0,"Nt":8,"Nr":4,"CellType":"quad"})",
          R"({})"},
         {"honeycomb",
-         "Generate a tiling of pointy-top hexagons (dims = nx, ny) as one\npolygon block, a param"
-         "etric fixture for the ragged polygon paths. The\nmesh carries a side region boundary. R"
-         "eads no input mesh: it creates\none.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":"ar)"
-         R"(ray","items":{"type":"integer"}},{"type":"null"}],"default":null},"edge":{"type":"nu)"
-         R"(mber","default":1.0},"origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{)"
-         R"("type":"null"}],"default":null},"max_cells":{"type":"integer","default":20000000}},")"
-         R"(required":["output_path"]})",
+         "Generate a tiling of pointy-top hexagons (dims = nx, ny) as one\npolygon block, a "
+         "parametric fixture for the ragged polygon paths. The\nmesh carries a side region "
+         "boundary. Reads no input mesh: it creates\none.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":)"
+         R"("array","items":{"type":"integer"}},{"type":"null"}],"default":null},"edge":{"type":)"
+         R"("number","default":1.0},"origin":{"anyOf":[{"type":"array","items":{"type":"number"})"
+         R"(},{"type":"null"}],"default":null},"max_cells":{"type":"integer","default":20000000})"
+         R"(},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"dims", "Dims"},
           {"edge", "Edge"}, {"origin", "Origin"}, {"max_cells", "MaxCells"}},
@@ -75875,13 +75929,13 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"reference_cells",
-         "Generate one cell of each requested type in reference coordinates, side\nby side (every"
-         " supported type when types is omitted). pairs=True gives two\ncells sharing a facet, fo"
-         "r linear types. Reads no input mesh: it creates\none.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"types":{"anyOf":[{"type":"a)"
-         R"(rray","items":{"type":"string"}},{"type":"null"}],"default":null},"pairs":{"type":"b)"
-         R"(oolean","default":false}},"required":["output_path"]})",
+         "Generate one cell of each requested type in reference coordinates, side\nby side "
+         "(every supported type when types is omitted). pairs=True gives two\ncells sharing a "
+         "facet, for linear types. Reads no input mesh: it creates\none.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"types":{"anyOf":[{"type")"
+         R"(:"array","items":{"type":"string"}},{"type":"null"}],"default":null},"pairs":{"type")"
+         R"(:"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"types", "Types"},
           {"pairs", "Pairs"}},
@@ -75889,16 +75943,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"line",
-         "Generate a straight segment of n line cells from start to end (default\nthe origin to ("
-         "1, 0, 0)), a 1-D and beam-format fixture. The mesh\ncarries point regions start and end"
-         ". Reads no input mesh: it creates\none.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer","defau)"
-         R"(lt":8},"start":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}])"
-         R"(,"default":null},"end":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":)"
-         R"("null"}],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type":)"
-         R"("integer","default":20000000},"complete":{"type":"boolean","default":false}},"requir)"
-         R"(ed":["output_path"]})",
+         "Generate a straight segment of n line cells from start to end (default\nthe origin to "
+         "(1, 0, 0)), a 1-D and beam-format fixture. The mesh\ncarries point regions start and "
+         "end. Reads no input mesh: it creates\none.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer",")"
+         R"(default":8},"start":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":")"
+         R"(null"}],"default":null},"end":{"anyOf":[{"type":"array","items":{"type":"number"}},{)"
+         R"("type":"null"}],"default":null},"order":{"type":"integer","default":1},"max_cells":{)"
+         R"("type":"integer","default":20000000},"complete":{"type":"boolean","default":false}},)"
+         R"("required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"n", "N"},
           {"start", "Start"}, {"end", "End"}, {"order", "Order"}, {"max_cells", "MaxCells"},
@@ -75907,15 +75961,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"N":8})",
          R"({})"},
         {"circle",
-         "Generate a closed polyline of n line cells on a circle in the z =\ncenter[2] plane, the"
-         " seam welded. order=2 puts the mid-edge nodes on the\narc. Reads no input mesh: it crea"
-         "tes one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"n":{"type":"integer","default":16},"center":{"anyOf":[{"type":"array",)"
-         R"("items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type":"integer)"
-         R"(","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{"type":)"
-         R"("boolean","default":false}},"required":["output_path"]})",
+         "Generate a closed polyline of n line cells on a circle in the z =\ncenter[2] plane, "
+         "the seam welded. order=2 puts the mid-edge nodes on the\narc. Reads no input mesh: it "
+         "creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"n":{"type":"integer","default":16},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type":")"
+         R"(integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{)"
+         R"("type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"n", "N"}, {"center", "Center"}, {"order", "Order"}, {"max_cells", "MaxCells"},
@@ -75924,16 +75978,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"N":16})",
          R"({})"},
         {"helix",
-         "Generate a helix (a spring) of n line cells around the z axis: turns\nturns rising pitc"
-         "h per turn. The mesh carries point regions start and\nend. Reads no input mesh: it crea"
-         "tes one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"pitch":{"type":"number","default":1.0},"turns":{"type":"number","defau)"
-         R"(lt":2.0},"n":{"type":"integer","default":32},"center":{"anyOf":[{"type":"array","ite)"
-         R"(ms":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type":"integer","d)"
-         R"(efault":1},"max_cells":{"type":"integer","default":20000000},"complete":{"type":"boo)"
-         R"(lean","default":false}},"required":["output_path"]})",
+         "Generate a helix (a spring) of n line cells around the z axis: turns\nturns rising "
+         "pitch per turn. The mesh carries point regions start and\nend. Reads no input mesh: it "
+         "creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"pitch":{"type":"number","default":1.0},"turns":{"type":"number",")"
+         R"(default":2.0},"n":{"type":"integer","default":32},"center":{"anyOf":[{"type":"array")"
+         R"(,"items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type":")"
+         R"(integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{)"
+         R"("type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"pitch", "Pitch"}, {"turns", "Turns"}, {"n", "N"}, {"center", "Center"},
@@ -75942,13 +75996,13 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"N":32})",
          R"({})"},
         {"sphere_points",
-         "Generate n points on a sphere on a Fibonacci lattice, as vertex cells: a\npoint-cloud f"
-         "ixture without poles or seams. Reads no input mesh: it\ncreates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer","defau)"
-         R"(lt":100},"radius":{"type":"number","default":1.0},"center":{"anyOf":[{"type":"array")"
-         R"(,"items":{"type":"number"}},{"type":"null"}],"default":null},"max_cells":{"type":"in)"
-         R"(teger","default":20000000}},"required":["output_path"]})",
+         "Generate n points on a sphere on a Fibonacci lattice, as vertex cells: a\npoint-cloud "
+         "fixture without poles or seams. Reads no input mesh: it\ncreates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer",")"
+         R"(default":100},"radius":{"type":"number","default":1.0},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"max_cells":{")"
+         R"(type":"integer","default":20000000}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"n", "N"},
           {"radius", "Radius"}, {"center", "Center"}, {"max_cells", "MaxCells"}},
@@ -75956,15 +76010,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"N":100,"Radius":1.0})",
          R"({})"},
         {"box_points",
-         "Generate n points drawn uniformly in a box from splitmix64 seeded with\nseed, as vertex"
-         " cells: the same cloud on every platform and binding.\nReads no input mesh: it creates "
-         "one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer","defau)"
-         R"(lt":100},"size":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"})"
-         R"(],"default":null},"origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"ty)"
-         R"(pe":"null"}],"default":null},"seed":{"type":"integer","default":0},"max_cells":{"typ)"
-         R"(e":"integer","default":20000000}},"required":["output_path"]})",
+         "Generate n points drawn uniformly in a box from splitmix64 seeded with\nseed, as "
+         "vertex cells: the same cloud on every platform and binding.\nReads no input mesh: it "
+         "creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer",")"
+         R"(default":100},"size":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":")"
+         R"(null"}],"default":null},"origin":{"anyOf":[{"type":"array","items":{"type":"number"})"
+         R"(},{"type":"null"}],"default":null},"seed":{"type":"integer","default":0},"max_cells")"
+         R"(:{"type":"integer","default":20000000}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"n", "N"},
           {"size", "Size"}, {"origin", "Origin"}, {"seed", "Seed"}, {"max_cells", "MaxCells"}},
@@ -75975,12 +76029,12 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          "Generate a sphere surface from a regular tetrahedron split in four\nsubdivisions times "
          "(4 * 4**subdivisions triangles), the most uneven\nseed: a mesh-quality probe. Reads no "
          "input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"subdivisions":{"type":"integer","default":3},"center":{"anyOf":[{"type)"
-         R"(":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type)"
-         R"(":"integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete)"
-         R"(":{"type":"boolean","default":false}},"required":["output_path"]})",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"subdivisions":{"type":"integer","default":3},"center":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{")"
+         R"(type":"integer","default":1},"max_cells":{"type":"integer","default":20000000},")"
+         R"(complete":{"type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"subdivisions", "Subdivisions"}, {"center", "Center"}, {"order", "Order"},
@@ -75989,15 +76043,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"Subdivisions":3})",
          R"({})"},
         {"octa_sphere",
-         "Generate a sphere surface from a regular octahedron split in four\nsubdivisions times ("
-         "8 * 4**subdivisions triangles), with the six axis\npoints exact. Reads no input mesh: i"
-         "t creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"subdivisions":{"type":"integer","default":2},"center":{"anyOf":[{"type)"
-         R"(":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type)"
-         R"(":"integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete)"
-         R"(":{"type":"boolean","default":false}},"required":["output_path"]})",
+         "Generate a sphere surface from a regular octahedron split in four\nsubdivisions times "
+         "(8 * 4**subdivisions triangles), with the six axis\npoints exact. Reads no input mesh: "
+         "it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"subdivisions":{"type":"integer","default":2},"center":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{")"
+         R"(type":"integer","default":1},"max_cells":{"type":"integer","default":20000000},")"
+         R"(complete":{"type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"subdivisions", "Subdivisions"}, {"center", "Center"}, {"order", "Order"},
@@ -76006,15 +76060,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"Subdivisions":2})",
          R"({})"},
         {"cube_sphere",
-         "Generate a sphere surface from a cube's six faces of n x n quads (or\ntriangles) pushed"
-         " radially onto the sphere. Reads no input mesh: it\ncreates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"n":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array",")"
-         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"stri)"
-         R"(ng","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type":"in)"
-         R"(teger","default":20000000},"complete":{"type":"boolean","default":false}},"required")"
-         R"(:["output_path"]})",
+         "Generate a sphere surface from a cube's six faces of n x n quads (or\ntriangles) "
+         "pushed radially onto the sphere. Reads no input mesh: it\ncreates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"n":{"type":"integer","default":4},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{")"
+         R"(type":"string","default":"quad"},"order":{"type":"integer","default":1},"max_cells":)"
+         R"({"type":"integer","default":20000000},"complete":{"type":"boolean","default":false}})"
+         R"(,"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"n", "N"}, {"center", "Center"}, {"cell_type", "CellType"}, {"order", "Order"},
@@ -76023,14 +76077,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"N":4,"CellType":"quad"})",
          R"({})"},
         {"geo_sphere",
-         "Generate a geodesic sphere of frequency n: every icosahedron face cut\ninto an n x n tr"
-         "iangle lattice (20 n**2 triangles) on the sphere. Reads\nno input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"n":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array",")"
-         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type":"integer")"
-         R"(,"default":1},"max_cells":{"type":"integer","default":20000000},"complete":{"type":")"
-         R"(boolean","default":false}},"required":["output_path"]})",
+         "Generate a geodesic sphere of frequency n: every icosahedron face cut\ninto an n x n "
+         "triangle lattice (20 n**2 triangles) on the sphere. Reads\nno input mesh: it creates "
+         "one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"n":{"type":"integer","default":4},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type":")"
+         R"(integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{)"
+         R"("type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"n", "N"}, {"center", "Center"}, {"order", "Order"}, {"max_cells", "MaxCells"},
@@ -76039,17 +76094,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"N":4})",
          R"({})"},
         {"torus",
-         "Generate a torus around the z axis, periodic both ways and welded: genus\none (Euler ch"
-         "aracteristic zero), with negative Gaussian curvature on the\ninner rim. Reads no input "
-         "mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"major_radius":{"type":"numb)"
-         R"(er","default":1.0},"minor_radius":{"type":"number","default":0.25},"nu":{"type":"int)"
-         R"(eger","default":32},"nv":{"type":"integer","default":16},"center":{"anyOf":[{"type":)"
-         R"("array","items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"ty)"
-         R"(pe":"string","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{")"
-         R"(type":"integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
-         R"(required":["output_path"]})",
+         "Generate a torus around the z axis, periodic both ways and welded: genus\none (Euler "
+         "characteristic zero), with negative Gaussian curvature on the\ninner rim. Reads no "
+         "input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"major_radius":{"type":")"
+         R"(number","default":1.0},"minor_radius":{"type":"number","default":0.25},"nu":{"type":)"
+         R"("integer","default":32},"nv":{"type":"integer","default":16},"center":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},")"
+         R"(cell_type":{"type":"string","default":"quad"},"order":{"type":"integer","default":1})"
+         R"(,"max_cells":{"type":"integer","default":20000000},"complete":{"type":"boolean",")"
+         R"(default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"},
           {"major_radius", "MajorRadius"}, {"minor_radius", "MinorRadius"}, {"nu", "Nu"},
@@ -76059,17 +76114,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Nu":32,"Nv":16,"CellType":"quad"})",
          R"({})"},
         {"moebius",
-         "Generate a Moebius band with num_twists half-twists: an odd count has no\nconsistent or"
-         "ientation (the compute_normals inconsistent_pairs probe).\nThe mesh carries a side regi"
-         "on boundary. Reads no input mesh: it creates\none.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"width":{"type":"number","default":0.5},"nu":{"type":"integer","default)"
-         R"(":32},"nv":{"type":"integer","default":4},"num_twists":{"type":"integer","default":1)"
-         R"(},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"de)"
-         R"(fault":null},"cell_type":{"type":"string","default":"quad"},"order":{"type":"integer)"
-         R"(","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{"type":)"
-         R"("boolean","default":false}},"required":["output_path"]})",
+         "Generate a Moebius band with num_twists half-twists: an odd count has no\nconsistent "
+         "orientation (the compute_normals inconsistent_pairs probe).\nThe mesh carries a side "
+         "region boundary. Reads no input mesh: it creates\none.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"width":{"type":"number","default":0.5},"nu":{"type":"integer",")"
+         R"(default":32},"nv":{"type":"integer","default":4},"num_twists":{"type":"integer",")"
+         R"(default":1},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":")"
+         R"(null"}],"default":null},"cell_type":{"type":"string","default":"quad"},"order":{")"
+         R"(type":"integer","default":1},"max_cells":{"type":"integer","default":20000000},")"
+         R"(complete":{"type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"width", "Width"}, {"nu", "Nu"}, {"nv", "Nv"}, {"num_twists", "NumTwists"},
@@ -76079,16 +76134,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"Nu":32,"Nv":4,"NumTwists":1,"CellType":"quad"})",
          R"({})"},
         {"tube",
-         "Generate an open cylinder surface around the z axis, oriented outward.\nThe mesh carrie"
-         "s side regions bottom and top. Reads no input mesh: it\ncreates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"height":{"type":"number","default":1.0},"ntheta":{"type":"integer","de)"
-         R"(fault":16},"nz":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array","i)"
-         R"(tems":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"strin)"
-         R"(g","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type":"int)"
-         R"(eger","default":20000000},"complete":{"type":"boolean","default":false}},"required":)"
-         R"(["output_path"]})",
+         "Generate an open cylinder surface around the z axis, oriented outward.\nThe mesh "
+         "carries side regions bottom and top. Reads no input mesh: it\ncreates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"height":{"type":"number","default":1.0},"ntheta":{"type":"integer",)"
+         R"("default":16},"nz":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array")"
+         R"(,"items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":")"
+         R"(string","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type")"
+         R"(:"integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"height", "Height"}, {"ntheta", "Ntheta"}, {"nz", "Nz"}, {"center", "Center"},
@@ -76099,16 +76154,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"cone",
          "Generate a closed cone surface, the base disk at center and the apex\nheight above it, "
-         "the rim a sharp edge (a feature_edges probe). The mesh\ncarries cell regions side and b"
-         "ase. Reads no input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"height":{"type":"number","default":1.0},"ntheta":{"type":"integer","de)"
-         R"(fault":16},"nz":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array","i)"
-         R"(tems":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"strin)"
-         R"(g","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type":"int)"
-         R"(eger","default":20000000},"complete":{"type":"boolean","default":false}},"required":)"
-         R"(["output_path"]})",
+         "the rim a sharp edge (a feature_edges probe). The mesh\ncarries cell regions side and "
+         "base. Reads no input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"height":{"type":"number","default":1.0},"ntheta":{"type":"integer",)"
+         R"("default":16},"nz":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array")"
+         R"(,"items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":")"
+         R"(string","default":"quad"},"order":{"type":"integer","default":1},"max_cells":{"type")"
+         R"(:"integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"height", "Height"}, {"ntheta", "Ntheta"}, {"nz", "Nz"}, {"center", "Center"},
@@ -76118,16 +76173,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"Ntheta":16,"Nz":4,"CellType":"quad"})",
          R"({})"},
         {"capsule",
-         "Generate a capsule: a cylinder of length height closed by two\nhemispheres, smooth wher"
-         "e they meet. Reads no input mesh: it creates\none.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":0.5},"height":{"type":"number","default":1.0},"ntheta":{"type":"integer","de)"
-         R"(fault":16},"nz":{"type":"integer","default":4},"ncap":{"type":"integer","default":4})"
-         R"(,"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"def)"
-         R"(ault":null},"cell_type":{"type":"string","default":"quad"},"order":{"type":"integer")"
-         R"(,"default":1},"max_cells":{"type":"integer","default":20000000},"complete":{"type":")"
-         R"(boolean","default":false}},"required":["output_path"]})",
+         "Generate a capsule: a cylinder of length height closed by two\nhemispheres, smooth "
+         "where they meet. Reads no input mesh: it creates\none.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":0.5},"height":{"type":"number","default":1.0},"ntheta":{"type":"integer",)"
+         R"("default":16},"nz":{"type":"integer","default":4},"ncap":{"type":"integer","default")"
+         R"(:4},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"cell_type":{"type":"string","default":"quad"},"order":{"type":")"
+         R"(integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{)"
+         R"("type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"height", "Height"}, {"ntheta", "Ntheta"}, {"nz", "Nz"}, {"ncap", "Ncap"},
@@ -76137,17 +76192,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":0.5,"Ntheta":16,"Nz":4,"Ncap":4,"CellType":"quad"})",
          R"({})"},
         {"box_surface",
-         "Generate the boundary of a box as a closed surface, each face a grid,\noriented outward"
-         ". The mesh carries cell regions xmin ... zmax, one per\nface. Reads no input mesh: it c"
-         "reates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":"ar)"
-         R"(ray","items":{"type":"integer"}},{"type":"null"}],"default":null},"size":{"anyOf":[{)"
-         R"("type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"origin":)"
-         R"({"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null)"
-         R"(},"cell_type":{"type":"string","default":"quad"},"order":{"type":"integer","default")"
-         R"(:1},"max_cells":{"type":"integer","default":20000000},"complete":{"type":"boolean",")"
-         R"(default":false}},"required":["output_path"]})",
+         "Generate the boundary of a box as a closed surface, each face a grid,\noriented "
+         "outward. The mesh carries cell regions xmin ... zmax, one per\nface. Reads no input "
+         "mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"dims":{"anyOf":[{"type":)"
+         R"("array","items":{"type":"integer"}},{"type":"null"}],"default":null},"size":{"anyOf")"
+         R"(:[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},")"
+         R"(origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"cell_type":{"type":"string","default":"quad"},"order":{"type":")"
+         R"(integer","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{)"
+         R"("type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"dims", "Dims"},
           {"size", "Size"}, {"origin", "Origin"}, {"cell_type", "CellType"}, {"order", "Order"},
@@ -76156,14 +76211,14 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"CellType":"quad"})",
          R"({})"},
         {"platonic",
-         "Generate a platonic solid's surface with one cell per face: tetrahedron,\noctahedron or"
-         " icosahedron (triangles), cube (quads) or dodecahedron (a\npolygon block of pentagons)."
-         " Reads no input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"name":{"type":"string","def)"
-         R"(ault":"icosahedron"},"radius":{"type":"number","default":1.0},"center":{"anyOf":[{"t)"
-         R"(ype":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"max_cells")"
-         R"(:{"type":"integer","default":20000000}},"required":["output_path"]})",
+         "Generate a platonic solid's surface with one cell per face: tetrahedron,\noctahedron "
+         "or icosahedron (triangles), cube (quads) or dodecahedron (a\npolygon block of "
+         "pentagons). Reads no input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"name":{"type":"string",")"
+         R"(default":"icosahedron"},"radius":{"type":"number","default":1.0},"center":{"anyOf":[)"
+         R"({"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},")"
+         R"(max_cells":{"type":"integer","default":20000000}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"name", "Name"},
           {"radius", "Radius"}, {"center", "Center"}, {"max_cells", "MaxCells"}},
@@ -76171,16 +76226,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0})",
          R"({})"},
         {"ball",
-         "Generate a solid ball of hexahedra (or tetra) by the seven-block\nbutterfly, so no cell"
-         " degenerates at the centre; n cells from the centre\nto the surface. The mesh carries a"
-         " side region surface. Reads no input\nmesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number","d)"
-         R"(efault":1.0},"n":{"type":"integer","default":4},"center":{"anyOf":[{"type":"array",")"
-         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"stri)"
-         R"(ng","default":"hexahedron"},"order":{"type":"integer","default":1},"max_cells":{"typ)"
-         R"(e":"integer","default":20000000},"complete":{"type":"boolean","default":false}},"req)"
-         R"(uired":["output_path"]})",
+         "Generate a solid ball of hexahedra (or tetra) by the seven-block\nbutterfly, so no "
+         "cell degenerates at the centre; n cells from the centre\nto the surface. The mesh "
+         "carries a side region surface. Reads no input\nmesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"radius":{"type":"number")"
+         R"(,"default":1.0},"n":{"type":"integer","default":4},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{")"
+         R"(type":"string","default":"hexahedron"},"order":{"type":"integer","default":1},")"
+         R"(max_cells":{"type":"integer","default":20000000},"complete":{"type":"boolean",")"
+         R"(default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"radius", "Radius"},
           {"n", "N"}, {"center", "Center"}, {"cell_type", "CellType"}, {"order", "Order"},
@@ -76189,17 +76244,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Radius":1.0,"N":4,"CellType":"hexahedron"})",
          R"({})"},
         {"spherical_shell",
-         "Generate a thick spherical shell of hexahedra between two radii, nr\nlayers graded by r"
-         "atio (each layer's thickness over the one inside it).\nThe mesh carries side regions in"
-         "ner and outer. Reads no input mesh: it\ncreates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"inner_radius":{"type":"numb)"
-         R"(er","default":0.5},"outer_radius":{"type":"number","default":1.0},"n":{"type":"integ)"
-         R"(er","default":4},"nr":{"type":"integer","default":2},"ratio":{"type":"number","defau)"
-         R"(lt":1.0},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null)"
-         R"("}],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type":"inte)"
-         R"(ger","default":20000000},"complete":{"type":"boolean","default":false}},"required":[)"
-         R"("output_path"]})",
+         "Generate a thick spherical shell of hexahedra between two radii, nr\nlayers graded by "
+         "ratio (each layer's thickness over the one inside it).\nThe mesh carries side regions "
+         "inner and outer. Reads no input mesh: it\ncreates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"inner_radius":{"type":")"
+         R"(number","default":0.5},"outer_radius":{"type":"number","default":1.0},"n":{"type":")"
+         R"(integer","default":4},"nr":{"type":"integer","default":2},"ratio":{"type":"number",")"
+         R"(default":1.0},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":)"
+         R"("null"}],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type":)"
+         R"("integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"},
           {"inner_radius", "InnerRadius"}, {"outer_radius", "OuterRadius"}, {"n", "N"},
@@ -76209,18 +76264,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"N":4,"Nr":2})",
          R"({})"},
         {"pipe",
-         "Generate a thick-walled pipe of hexahedra around the z axis, nr layers\nthrough the wal"
-         "l graded by ratio. The mesh carries side regions inner,\nouter, bottom and top. Reads n"
-         "o input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"inner_radius":{"type":"numb)"
-         R"(er","default":0.5},"outer_radius":{"type":"number","default":1.0},"height":{"type":")"
-         R"(number","default":1.0},"ntheta":{"type":"integer","default":16},"nr":{"type":"intege)"
-         R"(r","default":2},"nz":{"type":"integer","default":4},"ratio":{"type":"number","defaul)"
-         R"(t":1.0},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null")"
-         R"(}],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type":"integ)"
-         R"(er","default":20000000},"complete":{"type":"boolean","default":false}},"required":[")"
-         R"(output_path"]})",
+         "Generate a thick-walled pipe of hexahedra around the z axis, nr layers\nthrough the "
+         "wall graded by ratio. The mesh carries side regions inner,\nouter, bottom and top. "
+         "Reads no input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"inner_radius":{"type":")"
+         R"(number","default":0.5},"outer_radius":{"type":"number","default":1.0},"height":{")"
+         R"(type":"number","default":1.0},"ntheta":{"type":"integer","default":16},"nr":{"type":)"
+         R"("integer","default":2},"nz":{"type":"integer","default":4},"ratio":{"type":"number",)"
+         R"("default":1.0},"center":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type")"
+         R"(:"null"}],"default":null},"order":{"type":"integer","default":1},"max_cells":{"type")"
+         R"(:"integer","default":20000000},"complete":{"type":"boolean","default":false}},")"
+         R"(required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"},
           {"inner_radius", "InnerRadius"}, {"outer_radius", "OuterRadius"}, {"height", "Height"},
@@ -76232,15 +76287,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"fichera",
          "Generate the Fichera corner: the cube of side size minus its positive\noctant, the 3-D "
-         "L-shape with a re-entrant vertex at the centre. The mesh\ncarries side regions xmin ..."
-         " zmax, notch_x, notch_y and notch_z. Reads\nno input mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer","defau)"
-         R"(lt":2},"size":{"type":"number","default":2.0},"center":{"anyOf":[{"type":"array","it)"
-         R"(ems":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{"type":"string)"
-         R"(","default":"hexahedron"},"order":{"type":"integer","default":1},"max_cells":{"type")"
-         R"(:"integer","default":20000000},"complete":{"type":"boolean","default":false}},"requi)"
-         R"(red":["output_path"]})",
+         "L-shape with a re-entrant vertex at the centre. The mesh\ncarries side regions xmin "
+         "... zmax, notch_x, notch_y and notch_z. Reads\nno input mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"n":{"type":"integer",")"
+         R"(default":2},"size":{"type":"number","default":2.0},"center":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"number"}},{"type":"null"}],"default":null},"cell_type":{")"
+         R"(type":"string","default":"hexahedron"},"order":{"type":"integer","default":1},")"
+         R"(max_cells":{"type":"integer","default":20000000},"complete":{"type":"boolean",")"
+         R"(default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"}, {"n", "N"},
           {"size", "Size"}, {"center", "Center"}, {"cell_type", "CellType"}, {"order", "Order"},
@@ -76249,15 +76304,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"N":2,"Size":2.0,"CellType":"hexahedron"})",
          R"({})"},
         {"solid_torus",
-         "Generate a solid torus of hexahedra: the squircle disk swept around the\nz axis and wel"
-         "ded. The mesh carries a side region surface. Reads no\ninput mesh: it creates one.",
-         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{"any)"
-         R"(Of":[{"type":"string"},{"type":"null"}],"default":null},"major_radius":{"type":"numb)"
-         R"(er","default":1.0},"minor_radius":{"type":"number","default":0.25},"n":{"type":"inte)"
-         R"(ger","default":4},"nu":{"type":"integer","default":32},"center":{"anyOf":[{"type":"a)"
-         R"(rray","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{"type":"i)"
-         R"(nteger","default":1},"max_cells":{"type":"integer","default":20000000},"complete":{")"
-         R"(type":"boolean","default":false}},"required":["output_path"]})",
+         "Generate a solid torus of hexahedra: the squircle disk swept around the\nz axis and "
+         "welded. The mesh carries a side region surface. Reads no\ninput mesh: it creates one.",
+         R"({"type":"object","properties":{"output_path":{"type":"string"},"output_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"major_radius":{"type":")"
+         R"(number","default":1.0},"minor_radius":{"type":"number","default":0.25},"n":{"type":")"
+         R"(integer","default":4},"nu":{"type":"integer","default":32},"center":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"order":{")"
+         R"(type":"integer","default":1},"max_cells":{"type":"integer","default":20000000},")"
+         R"(complete":{"type":"boolean","default":false}},"required":["output_path"]})",
          "Generate",
          {{"output_path", "@output"}, {"output_format", "@output_format"},
           {"major_radius", "MajorRadius"}, {"minor_radius", "MinorRadius"}, {"n", "N"},
@@ -76267,23 +76322,23 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"N":4,"Nu":32})",
          R"({})"},
         {"voxelize",
-         "Build a regular hexahedron grid around a mesh. Give exactly one of\nresolution (nx, ny,"
-         " nz; nx, ny selects 2-D quad pixels around a planar\npolyline, in plane 'xy', 'xz' or '"
-         "yz', 'auto' taking the axis of zero\nextent) or cell_size. fill='all' keeps the whole b"
-         "ounding\nbox, 'surface' keeps only cells a triangle passes through, and 'inside'\nkeeps"
-         " only cells whose centre is inside the surface. Reports the lattice\norigin/spacing/dim"
-         "s and how many cells were kept.",
+         "Build a regular hexahedron grid around a mesh. Give exactly one of\nresolution (nx, "
+         "ny, nz; nx, ny selects 2-D quad pixels around a planar\npolyline, in plane 'xy', 'xz' "
+         "or 'yz', 'auto' taking the axis of zero\nextent) or cell_size. fill='all' keeps the "
+         "whole bounding\nbox, 'surface' keeps only cells a triangle passes through, and "
+         "'inside'\nkeeps only cells whose centre is inside the surface. Reports the "
+         "lattice\norigin/spacing/dims and how many cells were kept.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"reso)"
-         R"(lution":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":"null"}],"defa)"
-         R"(ult":null},"cell_size":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},)"
-         R"("bounds":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"defa)"
-         R"(ult":null},"padding":{"type":"number","default":0.0},"padding_relative":{"type":"num)"
-         R"(ber","default":0.0},"fill":{"type":"string","default":"all"},"attach_occupancy":{"ty)"
-         R"(pe":"boolean","default":false},"max_cells":{"type":"integer","default":20000000},"si)"
-         R"(gn":{"type":"string","default":"pseudonormal"},"plane":{"type":"string","default":"a)"
-         R"(uto"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(resolution":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":"null"}],")"
+         R"(default":null},"cell_size":{"anyOf":[{"type":"number"},{"type":"null"}],"default":)"
+         R"(null},"bounds":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}])"
+         R"(,"default":null},"padding":{"type":"number","default":0.0},"padding_relative":{")"
+         R"(type":"number","default":0.0},"fill":{"type":"string","default":"all"},")"
+         R"(attach_occupancy":{"type":"boolean","default":false},"max_cells":{"type":"integer",")"
+         R"(default":20000000},"sign":{"type":"string","default":"pseudonormal"},"plane":{"type")"
+         R"(:"string","default":"auto"}},"required":["input_path","output_path"]})",
          "Voxelize",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"resolution", "Resolution"},
@@ -76295,34 +76350,36 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"octree",
-         "Build an octree (3-D, hexahedra) or quadtree (2-D, quads) around a mesh\nskin: leaves a"
-         "re fine only where the skin is. A closed polyline of line\ncells (or the boundary of a "
-         "2-D surface mesh) gives a quadtree, a surface\nan octree. Leaves are split while the sk"
-         "in cuts them (or lies within\nsample_distance) down to max_level; balance 'none'/'face'"
-         "/'full' enforces\n2:1 size ratios. fill='all'/'surface'/'inside' keeps as for voxelize."
-         "\nWrites octree:level and octree:cut cell data and octree:hanging point\ndata, and repo"
-         "rts leaf counts, hanging nodes and the root lattice.\ntransition='polyhedra' or 'templa"
-         "tes' makes the output conforming (no\nhanging nodes); snap=True moves the outer nodes o"
-         "nto the skin (fill must\nbe 'surface' or 'inside') and reports num_snapped/num_refused;"
-         "\nsurface_level, curvature_threshold, feature_angle and size_array refine\nbeyond the c"
-         "ut leaves; plane chooses the plane of a 2-D skin.",
+         "Build an octree (3-D, hexahedra) or quadtree (2-D, quads) around a mesh\nskin: leaves "
+         "are fine only where the skin is. A closed polyline of line\ncells (or the boundary of "
+         "a 2-D surface mesh) gives a quadtree, a surface\nan octree. Leaves are split while the "
+         "skin cuts them (or lies within\nsample_distance) down to max_level; balance "
+         "'none'/'face'/'full' enforces\n2:1 size ratios. fill='all'/'surface'/'inside' keeps as "
+         "for voxelize.\nWrites octree:level and octree:cut cell data and octree:hanging "
+         "point\ndata, and reports leaf counts, hanging nodes and the root "
+         "lattice.\ntransition='polyhedra' or 'templates' makes the output conforming "
+         "(no\nhanging nodes); snap=True moves the outer nodes onto the skin (fill must\nbe "
+         "'surface' or 'inside') and reports num_snapped/num_refused;\nsurface_level, "
+         "curvature_threshold, feature_angle and size_array refine\nbeyond the cut leaves; plane "
+         "chooses the plane of a 2-D skin.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"root)"
-         R"(_cells":{"type":"array","items":{"type":"integer"},"default":[1,1,1]},"min_level":{")"
-         R"(type":"integer","default":0},"max_level":{"type":"integer","default":4},"bounds":{"a)"
-         R"(nyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},")"
-         R"(padding":{"type":"number","default":0.0},"padding_relative":{"type":"number","defaul)"
-         R"(t":0.0},"dimension":{"type":"integer","default":0},"sample_distance":{"type":"number)"
-         R"(","default":0.0},"balance":{"type":"string","default":"face"},"fill":{"type":"string)"
-         R"(","default":"all"},"attach_distance":{"type":"boolean","default":false},"even_odd":{)"
-         R"("type":"boolean","default":false},"max_cells":{"type":"integer","default":20000000},)"
-         R"("sign":{"type":"string","default":"pseudonormal"},"transition":{"type":"string","def)"
-         R"(ault":"hanging"},"snap":{"type":"boolean","default":false},"surface_level":{"anyOf":)"
-         R"([{"type":"integer"},{"type":"null"}],"default":null},"curvature_threshold":{"type":")"
-         R"(number","default":0.0},"feature_angle":{"type":"number","default":0.0},"size_array":)"
-         R"({"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"plane":{"type":"string)"
-         R"(","default":"auto"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(root_cells":{"type":"array","items":{"type":"integer"},"default":[1,1,1]},")"
+         R"(min_level":{"type":"integer","default":0},"max_level":{"type":"integer","default":4})"
+         R"(,"bounds":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"padding":{"type":"number","default":0.0},"padding_relative":{"type":)"
+         R"("number","default":0.0},"dimension":{"type":"integer","default":0},"sample_distance")"
+         R"(:{"type":"number","default":0.0},"balance":{"type":"string","default":"face"},"fill")"
+         R"(:{"type":"string","default":"all"},"attach_distance":{"type":"boolean","default":)"
+         R"(false},"even_odd":{"type":"boolean","default":false},"max_cells":{"type":"integer",")"
+         R"(default":20000000},"sign":{"type":"string","default":"pseudonormal"},"transition":{")"
+         R"(type":"string","default":"hanging"},"snap":{"type":"boolean","default":false},")"
+         R"(surface_level":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null},")"
+         R"(curvature_threshold":{"type":"number","default":0.0},"feature_angle":{"type":")"
+         R"(number","default":0.0},"size_array":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"plane":{"type":"string","default":"auto"}},"required":["input_path",)"
+         R"("output_path"]})",
          "Octree",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"root_cells", "RootCells"},
@@ -76338,63 +76395,67 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"RootCells":[1,1,1]})",
          R"({})"},
         {"octree_mesh",
-         "Mesh the inside of a skin (any closed or slightly dirty surface:\nSTL/OBJ/PLY/...) on a"
-         " 2:1-balanced octree. output='castellated' gives\nthe inside leaves as hexahedra with t"
-         "he 'inside' and 'boundary_cells'\ncell regions, the 'surrogate_boundary' side region (f"
-         "aces between\ninside and outside leaves) and sdf:distance / sdf:closest_point at the\nn"
-         "odes, for embedded and Shifted Boundary Method solvers; output='tet'\n(default) conform"
-         "ing graded tetrahedra fitted to the skin; output='hex'\nall-hexahedra. Leaves are at mo"
-         "st max_size, and near the skin the\nsmallest of the curvature size (curvature_angle deg"
-         "rees per leaf), the\nfeature size along edges sharper than feature_angle, the thickness"
-         " over\ngap_cells and size_array, never below min_size (0: derived from the\nskin's diag"
-         "onal). Inside is the fast winding number above\nwinding_threshold, so holes and self-in"
-         "tersections are tolerated.\nskin_grading='uniform' keeps the skin at one level (the stu"
-         "ffing angle\nguarantee). fill='all'/'inside'/'cover' chooses the castellated leaves.\nh"
-         "ex_grading='graded' grades the hexahedra with the octree (dual\ntransition schemes) ins"
-         "tead of one grid at the skin's size;\nhex_balance='weak' balances that octree across fa"
-         "ces only.\nWhen a hexahedron's scaled Jacobian is under 0.2, hex_retries other\ngrids a"
-         "re tried and the best result kept (num_hex_retries).\nThe tetrahedral output ends with "
-         "a volume fix (volume_fix, default on):\ndegenerate tetrahedra (volume under zero_volume"
-         "_factor of the longest\nedge cubed) are collapsed, flat caps (cap_flatness) dropped or "
-         "split,\nslivers (crossing_margin, crossing_gap) split at the crossing of their\nedges, "
-         "inverted ones untangled or reordered, and overlaps counted.\nReports the frame, leaf an"
-         "d cell counts, the quality (dihedral angles,\nscaled Jacobian, histograms), feature rec"
-         "overy, the volume-fix counts\n(num_collapsed, num_caps_removed, num_split, num_slivers,"
-         "\nnum_untangled, num_reordered, num_overlaps), timings and warnings.",
+         "Mesh the inside of a skin (any closed or slightly dirty surface:\nSTL/OBJ/PLY/...) on "
+         "a 2:1-balanced octree. output='castellated' gives\nthe inside leaves as hexahedra with "
+         "the 'inside' and 'boundary_cells'\ncell regions, the 'surrogate_boundary' side region "
+         "(faces between\ninside and outside leaves) and sdf:distance / sdf:closest_point at "
+         "the\nnodes, for embedded and Shifted Boundary Method solvers; output='tet'\n(default) "
+         "conforming graded tetrahedra fitted to the skin; output='hex'\nall-hexahedra. Leaves "
+         "are at most max_size, and near the skin the\nsmallest of the curvature size "
+         "(curvature_angle degrees per leaf), the\nfeature size along edges sharper than "
+         "feature_angle, the thickness over\ngap_cells and size_array, never below min_size (0: "
+         "derived from the\nskin's diagonal). Inside is the fast winding number "
+         "above\nwinding_threshold, so holes and self-intersections are "
+         "tolerated.\nskin_grading='uniform' keeps the skin at one level (the stuffing "
+         "angle\nguarantee). fill='all'/'inside'/'cover' chooses the castellated "
+         "leaves.\nhex_grading='graded' grades the hexahedra with the octree (dual\ntransition "
+         "schemes) instead of one grid at the skin's size;\nhex_balance='weak' balances that "
+         "octree across faces only.\nWhen a hexahedron's scaled Jacobian is under 0.2, "
+         "hex_retries other\ngrids are tried and the best result kept (num_hex_retries).\nThe "
+         "tetrahedral output ends with a volume fix (volume_fix, default on):\ndegenerate "
+         "tetrahedra (volume under zero_volume_factor of the longest\nedge cubed) are collapsed, "
+         "flat caps (cap_flatness) dropped or split,\nslivers (crossing_margin, crossing_gap) "
+         "split at the crossing of their\nedges, inverted ones untangled or reordered, and "
+         "overlaps counted.\nReports the frame, leaf and cell counts, the quality (dihedral "
+         "angles,\nscaled Jacobian, histograms), feature recovery, the volume-fix "
+         "counts\n(num_collapsed, num_caps_removed, num_split, num_slivers,\nnum_untangled, "
+         "num_reordered, num_overlaps), timings and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"outp)"
-         R"(ut":{"type":"string","default":"tet"},"min_size":{"type":"number","default":0.0},"ma)"
-         R"(x_size":{"type":"number","default":0.0},"max_level":{"type":"integer","default":-1},)"
-         R"("bounds":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"defa)"
-         R"(ult":null},"padding":{"type":"number","default":0.0},"padding_relative":{"type":"num)"
-         R"(ber","default":0.1},"curvature_angle":{"type":"number","default":15.0},"feature_angl)"
-         R"(e":{"type":"number","default":30.0},"corner_angle":{"type":"number","default":30.0},)"
-         R"("feature_size":{"type":"number","default":0.0},"gap_cells":{"type":"number","default)"
-         R"(":2.0},"gap_outside":{"type":"boolean","default":false},"size_array":{"anyOf":[{"typ)"
-         R"(e":"string"},{"type":"null"}],"default":null},"surface_region":{"anyOf":[{"type":"st)"
-         R"(ring"},{"type":"null"}],"default":null},"grading_layers":{"type":"integer","default")"
-         R"(:1},"skin_grading":{"type":"string","default":"graded"},"surface_size":{"type":"numb)"
-         R"(er","default":0.0},"winding_threshold":{"type":"number","default":0.5},"winding_beta)"
-         R"(":{"type":"number","default":2.0},"conformity":{"type":"string","default":"stuffing")"
-         R"(},"alpha_long":{"type":"number","default":0.24799},"alpha_short":{"type":"number","d)"
-         R"(efault":0.40173},"preserve_features":{"type":"boolean","default":true},"fit_iteratio)"
-         R"(ns":{"type":"integer","default":5},"dihedral_floor_guard":{"type":"boolean","default)"
-         R"(":true},"fill":{"type":"string","default":"inside"},"keep_outside":{"type":"boolean")"
-         R"(,"default":false},"attach_distance":{"type":"boolean","default":true},"attach_qualit)"
-         R"(y":{"type":"boolean","default":false},"pillow":{"type":"boolean","default":true},"he)"
-         R"(x_grading":{"type":"string","default":"uniform"},"untangle_iterations":{"type":"inte)"
-         R"(ger","default":50},"max_cells":{"type":"integer","default":20000000},"max_tets":{"ty)"
-         R"(pe":"integer","default":100000000},"volume_fix":{"type":"boolean","default":true},"z)"
-         R"(ero_volume_factor":{"type":"number","default":1e-06},"cap_flatness":{"type":"number")"
-         R"(,"default":0.01},"crossing_margin":{"type":"number","default":0.01},"crossing_gap":{)"
-         R"("type":"number","default":0.05},"hex_retries":{"type":"integer","default":4},"hex_ba)"
-         R"(lance":{"type":"string","default":"strong"},"post_adapt":{"type":"boolean","default")"
-         R"(:false},"adapt_hmin":{"type":"number","default":0.0},"adapt_hmax":{"type":"number",")"
-         R"(default":0.0},"adapt_hgrad":{"type":"number","default":1.3},"adapt_hausd":{"type":"n)"
-         R"(umber","default":0.0},"adapt_max_iterations":{"type":"integer","default":10},"adapt_)"
-         R"(preserve_boundary":{"type":"boolean","default":false},"adapt_boundary_sizing":{"type)"
-         R"(":"string","default":"input"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output":{"type":"string","default":"tet"},"min_size":{"type":"number","default":0.0})"
+         R"(,"max_size":{"type":"number","default":0.0},"max_level":{"type":"integer","default":)"
+         R"(-1},"bounds":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"padding":{"type":"number","default":0.0},"padding_relative":{"type":)"
+         R"("number","default":0.1},"curvature_angle":{"type":"number","default":15.0},")"
+         R"(feature_angle":{"type":"number","default":30.0},"corner_angle":{"type":"number",")"
+         R"(default":30.0},"feature_size":{"type":"number","default":0.0},"gap_cells":{"type":")"
+         R"(number","default":2.0},"gap_outside":{"type":"boolean","default":false},"size_array")"
+         R"(:{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"surface_region":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"grading_layers":{"type":)"
+         R"("integer","default":1},"skin_grading":{"type":"string","default":"graded"},")"
+         R"(surface_size":{"type":"number","default":0.0},"winding_threshold":{"type":"number",")"
+         R"(default":0.5},"winding_beta":{"type":"number","default":2.0},"conformity":{"type":")"
+         R"(string","default":"stuffing"},"alpha_long":{"type":"number","default":0.24799},")"
+         R"(alpha_short":{"type":"number","default":0.40173},"preserve_features":{"type":")"
+         R"(boolean","default":true},"fit_iterations":{"type":"integer","default":5},")"
+         R"(dihedral_floor_guard":{"type":"boolean","default":true},"fill":{"type":"string",")"
+         R"(default":"inside"},"keep_outside":{"type":"boolean","default":false},")"
+         R"(attach_distance":{"type":"boolean","default":true},"attach_quality":{"type":")"
+         R"(boolean","default":false},"pillow":{"type":"boolean","default":true},"hex_grading":{)"
+         R"("type":"string","default":"uniform"},"untangle_iterations":{"type":"integer",")"
+         R"(default":50},"max_cells":{"type":"integer","default":20000000},"max_tets":{"type":")"
+         R"(integer","default":100000000},"volume_fix":{"type":"boolean","default":true},")"
+         R"(zero_volume_factor":{"type":"number","default":1e-06},"cap_flatness":{"type":")"
+         R"(number","default":0.01},"crossing_margin":{"type":"number","default":0.01},")"
+         R"(crossing_gap":{"type":"number","default":0.05},"hex_retries":{"type":"integer",")"
+         R"(default":4},"hex_balance":{"type":"string","default":"strong"},"post_adapt":{"type":)"
+         R"("boolean","default":false},"adapt_hmin":{"type":"number","default":0.0},"adapt_hmax")"
+         R"(:{"type":"number","default":0.0},"adapt_hgrad":{"type":"number","default":1.3},")"
+         R"(adapt_hausd":{"type":"number","default":0.0},"adapt_max_iterations":{"type":")"
+         R"(integer","default":10},"adapt_preserve_boundary":{"type":"boolean","default":false},)"
+         R"("adapt_boundary_sizing":{"type":"string","default":"input"}},"required":[")"
+         R"(input_path","output_path"]})",
          "OctreeMesh",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"output", "Output"}, {"min_size", "MinSize"},
@@ -76428,97 +76489,101 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"mesh_cad_surface",
          "Triangulate the faces of a CAD model (Kratos CAD JSON; STEP and IGES where OpenCASCADE "
          "is linked) into one conforming surface mesh with edges of about target_size, without a "
-         "CAD kernel: every B-rep edge is sampled once and shared by the faces that use it (so cl"
-         "osed solids come out watertight), and each face is a constrained Delaunay triangulation"
-         " of its parameter domain lifted onto its surface. max_chordal_deviation caps the sagitt"
-         "a of the boundary segments (0: off); min_points_per_edge puts at least that many points"
-         " inside every edge; tolerance (0: 1e-7 of the model's size) decides degenerate edges an"
-         "d pairs trims no edge names when match_unreferenced_trims. The output has one triangle "
-         "block with cad:face cell data and a face:<k> cell region per face (record_face_ids) and"
-         " a line block of the edges with cad:edge (edges). A face that cannot be meshed is left "
-         "out and reported (status, reason) rather than meshed wrong; strict=True makes that an e"
-         "rror. Reports the counts (failed faces, open, non-manifold and misoriented edges), the "
-         "extreme angles and edge lengths, max_edge_gap, one record per face and the warnings. mi"
-         "n_angle (degrees, under 60; 0: off) refines every face by Delaunay refinement until its"
-         " triangles' smallest angles on the surface reach it (guaranteed up to 20.7 away from co"
-         "rners under 60 degrees, a target with a reported shortfall above); the corners under 60"
-         " degrees and the poles that keep triangles below it are listed per face (corners, below"
-         "_bound, bound_deg), with num_refinement_points, num_faces_below_bound and an angle_hist"
-         "ogram of 10-degree bins. smooth_iterations passes of guarded smoothing (smooth_method '"
-         "laplacian' or 'odt') move interior points only where no triangle inverts and no star's "
-         "smallest angle drops. order 2 or 3 writes curved triangle6 or triangle10 elements (line"
-         "3, line4 for the edges) whose nodes lie on the surface and the edges; an element whose "
-         "Jacobian is not positive everywhere is written straight-sided and counted in num_curved"
-         "_straightened. curvature_deviation (0: off) sizes curved regions so a triangle sits at "
-         "most that far from the surface, and cells_across_gaps (0: off) puts at least that many "
-         "elements across a thin wall or a gap: both through one size field over the whole model,"
-         " measured on a first uniform mesh, never above target_size, whose growth grading limits"
-         " (a ratio above 1; 0: 1.5). pole_rings (0 to 8; 0: the fan) places that many rings of p"
-         "oints around each pole so its triangles are graded and meet min_angle. face_sizes and e"
-         "dge_sizes ({\"index\": size}, 0-based into the B-rep's faces and edges) and a backgroun"
-         "d mesh (background_path, its point_data background_array the size at its points) give s"
-         "izes that join the same field and only refine; each face's limited_by_edges names the e"
-         "dges finer than its given size allows. metric \"varying\" follows each face's metric as"
-         " it varies instead of its mean; virtual_edges samples chains of short edges meeting smo"
-         "othly as one, listed in virtual_edges. reparam_condition_number (0: off; else above 1; "
-         "any order) meshes a face whose metric's condition number over its unrefined triangulati"
-         "on passes it in a flattening of that triangulation (a conformal map, or mean-value coor"
-         "dinates on a circle), every point still on the surface, listed in reparametrised (condi"
-         "tion_number, condition_number_disc, taken, method 'conformal', 'mean_value' or 'annulus"
-         "' (a band between two circles), reason); model_tolerances accepts the gaps the model de"
-         "clares in its edges' and vertices' extras (a STEP or IGES read writes OpenCASCADE's) an"
-         "d the file's tolerances.model_tolerance, which also pairs trims no edge names, listed i"
-         "n tolerance_uses; virtual_faces (any order) meshes a face narrower than target_size wit"
-         "h the neighbour it meets tangentially along the most edge, a chain of slivers joining t"
-         "he group the first forms, each triangle keeping its own face, listed in merged_faces (m"
-         "odel_tolerances and virtual_faces are on by default since v19.0.0); a metric_background"
-         "_path mesh whose 9-component point_data metric_array is a field's Hessian (hessian writ"
-         "es \"<array>:hessian\"), or whose 1-component one is the field itself (its Hessian then"
-         " taken), with the target interpolation error metric_error, sizes the triangles by the a"
-         "nisotropic metric R |L| R^T / (8 metric_error) (Loseille and Alauzet 2011), triangles s"
-         "tretching where the field varies in one direction only (any order; min_metric_angle rep"
-         "orts the least corner angle in the metric); lop_corners protects every acute corner by "
-         "corner lopping (Pav and Walkington 2005) in place of concentric shells, only with refin"
-         "ement, listed in lopped_corners (angle_deg, lfs0, lop_radius, turning_deg, stated_bound"
-         "_deg, num_forced, min_forced_deg, within_two_radii, guaranteed, reason): the angle boun"
-         "d the paper proves on a planar face, and whether the run meets it. untangle (order 2 or"
-         " 3) moves a face's own high-order nodes on the surface to untangle a folded curved elem"
-         "ent before it is straightened (Toulorge et al. 2013), then slides the nodes on the mode"
-         "l's edges (quads' nodes too), counted in num_untangled. quads 'dominant' recombines eac"
-         "h face's triangles in pairs into a quad block beside the triangles left; 'all' splits t"
-         "he quad-dominant mesh of twice the size (its size sources, a metric included, asked for"
-         " twice their size) through its edges' midpoints into quads only, and takes no virtual_e"
-         "dges; with order 2 or 3 either writes curved quad9 or quad16 beside triangle6 or triang"
-         "le10; quad_pairs 'matching' (the default, a maximum matching, Blossom-quad) or 'greedy'"
-         " (best pair first) pairs them; reported as num_quads, num_leftover_triangles and min_qu"
-         "ad_scaled_jacobian. heal (STEP/IGES) heals the shape before it is read (ShapeFix_Shape,"
-         " then sewing at sew_tolerance; 0 is automatic, a positive value sews without heal).",
+         "CAD kernel: every B-rep edge is sampled once and shared by the faces that use it (so "
+         "closed solids come out watertight), and each face is a constrained Delaunay "
+         "triangulation of its parameter domain lifted onto its surface. max_chordal_deviation "
+         "caps the sagitta of the boundary segments (0: off); min_points_per_edge puts at least "
+         "that many points inside every edge; tolerance (0: 1e-7 of the model's size) decides "
+         "degenerate edges and pairs trims no edge names when match_unreferenced_trims. The "
+         "output has one triangle block with cad:face cell data and a face:<k> cell region per "
+         "face (record_face_ids) and a line block of the edges with cad:edge (edges). A face "
+         "that cannot be meshed is left out and reported (status, reason) rather than meshed "
+         "wrong; strict=True makes that an error. Reports the counts (failed faces, open, "
+         "non-manifold and misoriented edges), the extreme angles and edge lengths, "
+         "max_edge_gap, one record per face and the warnings. min_angle (degrees, under 60; 0: "
+         "off) refines every face by Delaunay refinement until its triangles' smallest angles on "
+         "the surface reach it (guaranteed up to 20.7 away from corners under 60 degrees, a "
+         "target with a reported shortfall above); the corners under 60 degrees and the poles "
+         "that keep triangles below it are listed per face (corners, below_bound, bound_deg), "
+         "with num_refinement_points, num_faces_below_bound and an angle_histogram of 10-degree "
+         "bins. smooth_iterations passes of guarded smoothing (smooth_method 'laplacian' or "
+         "'odt') move interior points only where no triangle inverts and no star's smallest "
+         "angle drops. order 2 or 3 writes curved triangle6 or triangle10 elements (line3, line4 "
+         "for the edges) whose nodes lie on the surface and the edges; an element whose Jacobian "
+         "is not positive everywhere is written straight-sided and counted in "
+         "num_curved_straightened. curvature_deviation (0: off) sizes curved regions so a "
+         "triangle sits at most that far from the surface, and cells_across_gaps (0: off) puts "
+         "at least that many elements across a thin wall or a gap: both through one size field "
+         "over the whole model, measured on a first uniform mesh, never above target_size, whose "
+         "growth grading limits (a ratio above 1; 0: 1.5). pole_rings (0 to 8; 0: the fan) "
+         "places that many rings of points around each pole so its triangles are graded and meet "
+         "min_angle. face_sizes and edge_sizes ({\"index\": size}, 0-based into the B-rep's "
+         "faces and edges) and a background mesh (background_path, its point_data "
+         "background_array the size at its points) give sizes that join the same field and only "
+         "refine; each face's limited_by_edges names the edges finer than its given size allows. "
+         "metric \"varying\" follows each face's metric as it varies instead of its mean; "
+         "virtual_edges samples chains of short edges meeting smoothly as one, listed in "
+         "virtual_edges. reparam_condition_number (0: off; else above 1; any order) meshes a "
+         "face whose metric's condition number over its unrefined triangulation passes it in a "
+         "flattening of that triangulation (a conformal map, or mean-value coordinates on a "
+         "circle), every point still on the surface, listed in reparametrised (condition_number, "
+         "condition_number_disc, taken, method 'conformal', 'mean_value' or 'annulus' (a band "
+         "between two circles), reason); model_tolerances accepts the gaps the model declares in "
+         "its edges' and vertices' extras (a STEP or IGES read writes OpenCASCADE's) and the "
+         "file's tolerances.model_tolerance, which also pairs trims no edge names, listed in "
+         "tolerance_uses; virtual_faces (any order) meshes a face narrower than target_size with "
+         "the neighbour it meets tangentially along the most edge, a chain of slivers joining "
+         "the group the first forms, each triangle keeping its own face, listed in merged_faces "
+         "(model_tolerances and virtual_faces are on by default since v19.0.0); a "
+         "metric_background_path mesh whose 9-component point_data metric_array is a field's "
+         "Hessian (hessian writes \"<array>:hessian\"), or whose 1-component one is the field "
+         "itself (its Hessian then taken), with the target interpolation error metric_error, "
+         "sizes the triangles by the anisotropic metric R |L| R^T / (8 metric_error) (Loseille "
+         "and Alauzet 2011), triangles stretching where the field varies in one direction only "
+         "(any order; min_metric_angle reports the least corner angle in the metric); "
+         "lop_corners protects every acute corner by corner lopping (Pav and Walkington 2005) in "
+         "place of concentric shells, only with refinement, listed in lopped_corners (angle_deg, "
+         "lfs0, lop_radius, turning_deg, stated_bound_deg, num_forced, min_forced_deg, "
+         "within_two_radii, guaranteed, reason): the angle bound the paper proves on a planar "
+         "face, and whether the run meets it. untangle (order 2 or 3) moves a face's own "
+         "high-order nodes on the surface to untangle a folded curved element before it is "
+         "straightened (Toulorge et al. 2013), then slides the nodes on the model's edges "
+         "(quads' nodes too), counted in num_untangled. quads 'dominant' recombines each face's "
+         "triangles in pairs into a quad block beside the triangles left; 'all' splits the "
+         "quad-dominant mesh of twice the size (its size sources, a metric included, asked for "
+         "twice their size) through its edges' midpoints into quads only, and takes no "
+         "virtual_edges; with order 2 or 3 either writes curved quad9 or quad16 beside triangle6 "
+         "or triangle10; quad_pairs 'matching' (the default, a maximum matching, Blossom-quad) "
+         "or 'greedy' (best pair first) pairs them; reported as num_quads, "
+         "num_leftover_triangles and min_quad_scaled_jacobian. heal (STEP/IGES) heals the shape "
+         "before it is read (ShapeFix_Shape, then sewing at sew_tolerance; 0 is automatic, a "
+         "positive value sews without heal).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"target_size":{"type":"number"},"input_format":{"anyOf":[{"type":"string"})"
-         R"(,{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"max_chordal_deviation":{"type":"number","default":0.0},")"
-         R"(min_points_per_edge":{"type":"integer","default":0},"tolerance":{"type":"number","de)"
-         R"(fault":0.0},"record_face_ids":{"type":"boolean","default":true},"edges":{"type":"boo)"
-         R"(lean","default":true},"match_unreferenced_trims":{"type":"boolean","default":true},")"
-         R"(strict":{"type":"boolean","default":false},"max_points":{"type":"integer","default":)"
-         R"(50000000},"min_angle":{"type":"number","default":0.0},"smooth_iterations":{"type":"i)"
-         R"(nteger","default":0},"smooth_method":{"type":"string","default":"laplacian"},"order")"
-         R"(:{"type":"integer","default":1},"curvature_deviation":{"type":"number","default":0.0)"
-         R"(},"cells_across_gaps":{"type":"number","default":0.0},"grading":{"type":"number","de)"
-         R"(fault":0.0},"pole_rings":{"type":"integer","default":0},"face_sizes":{"anyOf":[{"typ)"
-         R"(e":"object","additionalProperties":{"type":"number"}},{"type":"null"}],"default":nul)"
-         R"(l},"edge_sizes":{"anyOf":[{"type":"object","additionalProperties":{"type":"number"}})"
-         R"(,{"type":"null"}],"default":null},"background_path":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null},"background_array":{"type":"string","default":"size"},")"
-         R"(metric":{"type":"string","default":"mean"},"virtual_edges":{"type":"boolean","defaul)"
-         R"(t":false},"reparam_condition_number":{"type":"number","default":0.0},"model_toleranc)"
-         R"(es":{"type":"boolean","default":true},"virtual_faces":{"type":"boolean","default":tr)"
-         R"(ue},"lop_corners":{"type":"boolean","default":false},"metric_background_path":{"anyO)"
-         R"(f":[{"type":"string"},{"type":"null"}],"default":null},"metric_array":{"type":"strin)"
-         R"(g","default":""},"metric_error":{"type":"number","default":0.0},"untangle":{"type":")"
-         R"(boolean","default":false},"quads":{"type":"string","default":"none"},"quad_pairs":{")"
-         R"(type":"string","default":"matching"}},"required":["input_path","output_path","target)"
-         R"(_size"]})",
+         R"(,{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"max_chordal_deviation":{"type":"number","default":0.)"
+         R"(0},"min_points_per_edge":{"type":"integer","default":0},"tolerance":{"type":"number")"
+         R"(,"default":0.0},"record_face_ids":{"type":"boolean","default":true},"edges":{"type":)"
+         R"("boolean","default":true},"match_unreferenced_trims":{"type":"boolean","default":)"
+         R"(true},"strict":{"type":"boolean","default":false},"max_points":{"type":"integer",")"
+         R"(default":50000000},"min_angle":{"type":"number","default":0.0},"smooth_iterations":{)"
+         R"("type":"integer","default":0},"smooth_method":{"type":"string","default":"laplacian")"
+         R"(},"order":{"type":"integer","default":1},"curvature_deviation":{"type":"number",")"
+         R"(default":0.0},"cells_across_gaps":{"type":"number","default":0.0},"grading":{"type":)"
+         R"("number","default":0.0},"pole_rings":{"type":"integer","default":0},"face_sizes":{")"
+         R"(anyOf":[{"type":"object","additionalProperties":{"type":"number"}},{"type":"null"}],)"
+         R"("default":null},"edge_sizes":{"anyOf":[{"type":"object","additionalProperties":{")"
+         R"(type":"number"}},{"type":"null"}],"default":null},"background_path":{"anyOf":[{")"
+         R"(type":"string"},{"type":"null"}],"default":null},"background_array":{"type":"string")"
+         R"(,"default":"size"},"metric":{"type":"string","default":"mean"},"virtual_edges":{")"
+         R"(type":"boolean","default":false},"reparam_condition_number":{"type":"number",")"
+         R"(default":0.0},"model_tolerances":{"type":"boolean","default":true},"virtual_faces":{)"
+         R"("type":"boolean","default":true},"lop_corners":{"type":"boolean","default":false},")"
+         R"(metric_background_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null})"
+         R"(,"metric_array":{"type":"string","default":""},"metric_error":{"type":"number",")"
+         R"(default":0.0},"untangle":{"type":"boolean","default":false},"quads":{"type":"string")"
+         R"(,"default":"none"},"quad_pairs":{"type":"string","default":"matching"}},"required":[)"
+         R"("input_path","output_path","target_size"]})",
          "MeshCadSurface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"target_size", "TargetSize"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -76539,35 +76604,36 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"metric_array", "MetricArray"}, {"metric_error", "MetricError"},
           {"untangle", "Untangle"}, {"quads", "Quads"}, {"quad_pairs", "QuadPairs"}},
          R"({})",
-         R"({"MaxChordalDeviation":0.0,"MinPointsPerEdge":0,"Tolerance":0.0,"RecordFaceIds":true)"
-         R"(,"Edges":true,"MatchUnreferencedTrims":true,"Strict":false,"MaxPoints":50000000,"Min)"
-         R"(Angle":0.0,"SmoothIterations":0,"Order":1,"CurvatureDeviation":0.0,"CellsAcrossGaps")"
-         R"(:0.0,"Grading":0.0,"PoleRings":0,"ReparamConditionNumber":0.0})",
+         R"({"MaxChordalDeviation":0.0,"MinPointsPerEdge":0,"Tolerance":0.0,"RecordFaceIds":)"
+         R"(true,"Edges":true,"MatchUnreferencedTrims":true,"Strict":false,"MaxPoints":50000000,)"
+         R"("MinAngle":0.0,"SmoothIterations":0,"Order":1,"CurvatureDeviation":0.0,")"
+         R"(CellsAcrossGaps":0.0,"Grading":0.0,"PoleRings":0,"ReparamConditionNumber":0.0})",
          R"({})"},
         {"boundary_layer",
          "Grow prismatic boundary layers from a triangle and quad surface\n(roadmap 6.9): wedges "
-         "from triangles and hexahedra from quads along\neach point's most normal normal (Aubry a"
-         "nd L\303\266hner 2009), the first\nfirst_height thick and each next growth times the on"
-         "e before (against\nthe faces' normals with reverse), stopped at collision_fraction of t"
-         "he\ndistance to the surface ahead, smoothed smooth_iterations times; the\npoints of a c"
-         "ell that would fold are halved max_shrink times and then\ncollapsed into pyramids and t"
-         "etrahedra (collapse=\"points\") or their\ntop layer dropped (collapse=\"layers\"), so n"
-         "o cell is written folded.\nnormal_smooth_iterations Laplacian passes smooth the growth"
-         "\ndirections; front_check tests the last layer's faces against each\nother and the surf"
-         "ace. The wall and the cap come out as faces with\nboundary_layer:layer cell data. Repor"
-         "ts num_cells, num_wedges,\nnum_hexahedra, num_pyramids, num_tetrahedra, num_shrunk,\nnu"
-         "m_collapsed, num_not_visible, num_fewer_layers,\nnum_front_crossings, min_scaled_jacobi"
-         "an, min_thickness,\nmax_thickness and cap_closed.",
+         "from triangles and hexahedra from quads along\neach point's most normal normal (Aubry "
+         "and L\303\266hner 2009), the first\nfirst_height thick and each next growth times the "
+         "one before (against\nthe faces' normals with reverse), stopped at collision_fraction "
+         "of the\ndistance to the surface ahead, smoothed smooth_iterations times; the\npoints "
+         "of a cell that would fold are halved max_shrink times and then\ncollapsed into "
+         "pyramids and tetrahedra (collapse=\"points\") or their\ntop layer dropped "
+         "(collapse=\"layers\"), so no cell is written folded.\nnormal_smooth_iterations "
+         "Laplacian passes smooth the growth\ndirections; front_check tests the last layer's "
+         "faces against each\nother and the surface. The wall and the cap come out as faces "
+         "with\nboundary_layer:layer cell data. Reports num_cells, num_wedges,\nnum_hexahedra, "
+         "num_pyramids, num_tetrahedra, num_shrunk,\nnum_collapsed, num_not_visible, "
+         "num_fewer_layers,\nnum_front_crossings, min_scaled_jacobian, "
+         "min_thickness,\nmax_thickness and cap_closed.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"first_height":{"type":"number"},"input_format":{"anyOf":[{"type":"string")"
-         R"(},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"typ)"
-         R"(e":"null"}],"default":null},"num_layers":{"type":"integer","default":3},"growth":{"t)"
-         R"(ype":"number","default":1.2},"reverse":{"type":"boolean","default":false},"collision)"
-         R"(_fraction":{"type":"number","default":0.45},"smooth_iterations":{"type":"integer","d)"
-         R"(efault":5},"max_shrink":{"type":"integer","default":6},"collapse":{"type":"string",")"
-         R"(default":"points"},"normal_smooth_iterations":{"type":"integer","default":0},"front_)"
-         R"(check":{"type":"boolean","default":true}},"required":["input_path","output_path","fi)"
-         R"(rst_height"]})",
+         R"(},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{")"
+         R"(type":"null"}],"default":null},"num_layers":{"type":"integer","default":3},"growth":)"
+         R"({"type":"number","default":1.2},"reverse":{"type":"boolean","default":false},")"
+         R"(collision_fraction":{"type":"number","default":0.45},"smooth_iterations":{"type":")"
+         R"(integer","default":5},"max_shrink":{"type":"integer","default":6},"collapse":{"type")"
+         R"(:"string","default":"points"},"normal_smooth_iterations":{"type":"integer","default")"
+         R"(:0},"front_check":{"type":"boolean","default":true}},"required":["input_path",")"
+         R"(output_path","first_height"]})",
          "BoundaryLayer",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"first_height", "FirstHeight"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -76579,23 +76645,24 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"extrude",
-         "Sweep a surface into a volume, or a curve into a surface, along a\nvector (roadmap 3.1."
-         "2): triangles to wedges, quads to hexahedra, lines\n(when there are no 2-D cells) to qu"
-         "ads, in num_layers layers spaced\nuniformly, by a geometric ratio, or at explicit offse"
-         "ts (fractions of\ndirection, increasing, ending at 1). direction (default [0, 0, 1]) is"
-         "\nthe whole displacement; faces are turned to point along it. The\noutput holds the swe"
-         "pt cells only, with Side regions bottom, top and\nside, and the input's regions and dat"
-         "a carried; record_layers adds\nextrude:layer cell data. Reports num_cells, num_hexahedr"
-         "a, num_wedges,\nnum_pyramids, num_tetrahedra, num_quads, num_triangles, num_flipped,\nm"
-         "in_scaled_jacobian and warnings.",
+         "Sweep a surface into a volume, or a curve into a surface, along a\nvector (roadmap "
+         "3.1.2): triangles to wedges, quads to hexahedra, lines\n(when there are no 2-D cells) "
+         "to quads, in num_layers layers spaced\nuniformly, by a geometric ratio, or at explicit "
+         "offsets (fractions of\ndirection, increasing, ending at 1). direction (default [0, 0, "
+         "1]) is\nthe whole displacement; faces are turned to point along it. The\noutput holds "
+         "the swept cells only, with Side regions bottom, top and\nside, and the input's regions "
+         "and data carried; record_layers adds\nextrude:layer cell data. Reports num_cells, "
+         "num_hexahedra, num_wedges,\nnum_pyramids, num_tetrahedra, num_quads, num_triangles, "
+         "num_flipped,\nmin_scaled_jacobian and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"dire)"
-         R"(ction":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"defaul)"
-         R"(t":null},"num_layers":{"type":"integer","default":1},"ratio":{"type":"number","defau)"
-         R"(lt":1.0},"offsets":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"nul)"
-         R"(l"}],"default":null},"record_layers":{"type":"boolean","default":false},"max_cells":)"
-         R"({"type":"integer","default":20000000}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(direction":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"num_layers":{"type":"integer","default":1},"ratio":{"type":"number",)"
+         R"("default":1.0},"offsets":{"anyOf":[{"type":"array","items":{"type":"number"}},{")"
+         R"(type":"null"}],"default":null},"record_layers":{"type":"boolean","default":false},")"
+         R"(max_cells":{"type":"integer","default":20000000}},"required":["input_path",")"
+         R"(output_path"]})",
          "Extrude",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"direction", "Direction"},
@@ -76606,20 +76673,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"revolve",
          "Sweep a surface (or a curve) around an axis (roadmap 3.1.3):\naxis (default [0, 1, 0]) "
-         "through axis_point (default the origin),\nangle degrees (right-hand rule; 360 closes th"
-         "e turn) in num_layers\nsteps. Points within tolerance (a fraction of the bounding-box\n"
-         "diagonal) of the axis stay put, so the cells around them collapse\ninto pyramids, tetra"
-         "hedra and wedges. Side regions start, end (a\npartial turn) and side. Reports the extru"
-         "de counts, num_on_axis,\nfull, min_scaled_jacobian and warnings.",
+         "through axis_point (default the origin),\nangle degrees (right-hand rule; 360 closes "
+         "the turn) in num_layers\nsteps. Points within tolerance (a fraction of the "
+         "bounding-box\ndiagonal) of the axis stay put, so the cells around them collapse\ninto "
+         "pyramids, tetrahedra and wedges. Side regions start, end (a\npartial turn) and side. "
+         "Reports the extrude counts, num_on_axis,\nfull, min_scaled_jacobian and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"axis)"
-         R"(":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":nu)"
-         R"(ll},"axis_point":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null")"
-         R"(}],"default":null},"angle":{"type":"number","default":360.0},"num_layers":{"type":"i)"
-         R"(nteger","default":16},"tolerance":{"type":"number","default":1e-09},"record_layers":)"
-         R"({"type":"boolean","default":false},"max_cells":{"type":"integer","default":20000000})"
-         R"(},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(axis":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"axis_point":{"anyOf":[{"type":"array","items":{"type":"number"}},{")"
+         R"(type":"null"}],"default":null},"angle":{"type":"number","default":360.0},")"
+         R"(num_layers":{"type":"integer","default":16},"tolerance":{"type":"number","default":)"
+         R"(1e-09},"record_layers":{"type":"boolean","default":false},"max_cells":{"type":")"
+         R"(integer","default":20000000}},"required":["input_path","output_path"]})",
          "Revolve",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"axis", "Axis"}, {"axis_point", "AxisPoint"},
@@ -76629,22 +76696,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"mirror",
-         "Reflect a mesh across the plane through origin (default the\norigin) with normal (defau"
-         "lt [1, 0, 0]), every cell right side out\n(roadmap 3.2.5; a reflecting transform leaves"
-         " them inverted). With\nkeep_original the input followed by its image, the points on the"
-         "\nplane shared when weld (default); reflect_vector_data reflects float\nvector and tens"
-         "or data. plane=\"auto\" mirrors across the mesh's own\nsymmetry plane (find_symmetry_pl"
-         "ane), reported as plane. Reports\nnum_flipped_cells, num_points_on_plane, num_dropped_c"
-         "ells,\nnum_dropped_sides and warnings.",
+         "Reflect a mesh across the plane through origin (default the\norigin) with normal "
+         "(default [1, 0, 0]), every cell right side out\n(roadmap 3.2.5; a reflecting transform "
+         "leaves them inverted). With\nkeep_original the input followed by its image, the points "
+         "on the\nplane shared when weld (default); reflect_vector_data reflects float\nvector "
+         "and tensor data. plane=\"auto\" mirrors across the mesh's own\nsymmetry plane "
+         "(find_symmetry_plane), reported as plane. Reports\nnum_flipped_cells, "
+         "num_points_on_plane, num_dropped_cells,\nnum_dropped_sides and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"orig)"
-         R"(in":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"default":)"
-         R"(null},"normal":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}])"
-         R"(,"default":null},"keep_original":{"type":"boolean","default":false},"weld":{"type":")"
-         R"(boolean","default":true},"tolerance":{"type":"number","default":1e-09},"reflect_vect)"
-         R"(or_data":{"type":"boolean","default":false},"plane":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(origin":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"normal":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type")"
+         R"(:"null"}],"default":null},"keep_original":{"type":"boolean","default":false},"weld":)"
+         R"({"type":"boolean","default":true},"tolerance":{"type":"number","default":1e-09},")"
+         R"(reflect_vector_data":{"type":"boolean","default":false},"plane":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path","output_path"]})",
          "Mirror",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"origin", "Point"}, {"normal", "Normal"},
@@ -76654,42 +76721,44 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"tetrahedralize",
-         "Fill a closed, manifold, consistently oriented triangle surface\n(a mesh_cad_surface re"
-         "sult, a boundary layer's cap) with tetrahedra\n(roadmap 6.7). backend \"netgen\" keeps "
-         "its triangles and points\nexactly; \"native\", always built, keeps them without Netgen,"
-         " and where\nit must add a point on the surface reports boundary_subdivided;\n\"octree\""
-         ", always built too, fits the boundary\nwithin the reported hausdorff_to_surface; \"auto"
-         "\" (default) takes\nNetgen when built in, else octree with a warning; \"tetgen\" and \""
-         "gmsh\"\nrun those installed programs on the surface as separate processes,\nits triangl"
-         "es kept (checked); \"ftetwild\" runs the installed fTetWild\nthe same way, its boundary"
-         " fitted within its envelope and the\ndistance reported (boundary_preserved false). Each"
-         " shell bounds a\nregion (a box inside a box gives two), meshed on its own. max_size and"
-         " max_volume (0: none) bound the\ntetrahedra, grading (0 to 1) is how fast the size grow"
-         "s inward,\noptimize_steps the backend's volume optimisation passes; face_array\n(cad:fa"
-         "ce) is carried to the triangles; post_optimize runs\noptimize_volume on each region aft"
-         "erwards (worst-element objective,\nthe boundary and the points kept); strict_boundary r"
-         "efuses a result\nwhose boundary triangles had to be divided; resolve_intersections\nmen"
-         "ds a surface that crosses itself first, rather than refuse it, and\nreports surface_cha"
-         "nged, num_intersections_resolved and\nsurface_deviation; split_surface lets backend \"n"
-         "ative\" put points on\nthe surface's edges where that clears a flat tetrahedron (the sh"
-         "ape\nstays, the triangles are divided). backend \"netgen\" in a build\nwithout it (the "
-         "meshioplusplus-netgen package, or\n-DMESHIOPLUSPLUS_WITH_NETGEN in a source build) retu"
-         "rns an error naming\nboth. Reports num_tetrahedra, num_points,\nnum_new_points, num_reg"
-         "ions, num_boundary_triangles,\nboundary_preserved, hausdorff_to_surface, min_dihedral_d"
-         "eg,\nmax_dihedral_deg, volume, backend, num_boundary_points_added,\nboundary_subdivided"
-         ", num_flat_tetrahedra (a dihedral angle under 1\ndegree), num_forced_flat_tetrahedra (t"
-         "hose the surface forces), warnings, netgen_available and\nbackends_available (every bac"
-         "kend name besides auto).",
+         "Fill a closed, manifold, consistently oriented triangle surface\n(a mesh_cad_surface "
+         "result, a boundary layer's cap) with tetrahedra\n(roadmap 6.7). backend \"netgen\" "
+         "keeps its triangles and points\nexactly; \"native\", always built, keeps them without "
+         "Netgen, and where\nit must add a point on the surface reports "
+         "boundary_subdivided;\n\"octree\", always built too, fits the boundary\nwithin the "
+         "reported hausdorff_to_surface; \"auto\" (default) takes\nNetgen when built in, else "
+         "octree with a warning; \"tetgen\" and \"gmsh\"\nrun those installed programs on the "
+         "surface as separate processes,\nits triangles kept (checked); \"ftetwild\" runs the "
+         "installed fTetWild\nthe same way, its boundary fitted within its envelope and "
+         "the\ndistance reported (boundary_preserved false). Each shell bounds a\nregion (a box "
+         "inside a box gives two), meshed on its own. max_size and max_volume (0: none) bound "
+         "the\ntetrahedra, grading (0 to 1) is how fast the size grows inward,\noptimize_steps "
+         "the backend's volume optimisation passes; face_array\n(cad:face) is carried to the "
+         "triangles; post_optimize runs\noptimize_volume on each region afterwards "
+         "(worst-element objective,\nthe boundary and the points kept); strict_boundary refuses "
+         "a result\nwhose boundary triangles had to be divided; resolve_intersections\nmends a "
+         "surface that crosses itself first, rather than refuse it, and\nreports "
+         "surface_changed, num_intersections_resolved and\nsurface_deviation; split_surface lets "
+         "backend \"native\" put points on\nthe surface's edges where that clears a flat "
+         "tetrahedron (the shape\nstays, the triangles are divided). backend \"netgen\" in a "
+         "build\nwithout it (the meshioplusplus-netgen package, or\n-DMESHIOPLUSPLUS_WITH_NETGEN "
+         "in a source build) returns an error naming\nboth. Reports num_tetrahedra, "
+         "num_points,\nnum_new_points, num_regions, num_boundary_triangles,\nboundary_preserved, "
+         "hausdorff_to_surface, min_dihedral_deg,\nmax_dihedral_deg, volume, backend, "
+         "num_boundary_points_added,\nboundary_subdivided, num_flat_tetrahedra (a dihedral angle "
+         "under 1\ndegree), num_forced_flat_tetrahedra (those the surface forces), warnings, "
+         "netgen_available and\nbackends_available (every backend name besides auto).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"back)"
-         R"(end":{"type":"string","default":"auto"},"max_size":{"type":"number","default":0.0},")"
-         R"(max_volume":{"type":"number","default":0.0},"grading":{"type":"number","default":0.3)"
-         R"(},"optimize_steps":{"type":"integer","default":3},"max_cells":{"type":"integer","def)"
-         R"(ault":50000000},"face_array":{"type":"string","default":"cad:face"},"post_optimize":)"
-         R"({"type":"boolean","default":false},"strict_boundary":{"type":"boolean","default":fal)"
-         R"(se},"resolve_intersections":{"type":"boolean","default":false},"split_surface":{"typ)"
-         R"(e":"boolean","default":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(backend":{"type":"string","default":"auto"},"max_size":{"type":"number","default":0.)"
+         R"(0},"max_volume":{"type":"number","default":0.0},"grading":{"type":"number","default")"
+         R"(:0.3},"optimize_steps":{"type":"integer","default":3},"max_cells":{"type":"integer",)"
+         R"("default":50000000},"face_array":{"type":"string","default":"cad:face"},")"
+         R"(post_optimize":{"type":"boolean","default":false},"strict_boundary":{"type":")"
+         R"(boolean","default":false},"resolve_intersections":{"type":"boolean","default":false})"
+         R"(,"split_surface":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "Tetrahedralize",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"backend", "Backend"}, {"max_size", "MaxSize"},
@@ -76700,28 +76769,29 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"resolve_intersections", "ResolveIntersections"}, {"split_surface", "SplitSurface"}},
          R"({})",
          R"({"MaxSize":0.0,"MaxVolume":0.0,"Grading":0.3,"OptimizeSteps":3,"MaxCells":50000000,")"
-         R"(FaceArray":"cad:face","PostOptimize":false,"StrictBoundary":false,"ResolveIntersecti)"
-         R"(ons":false,"SplitSurface":false})",
+         R"(FaceArray":"cad:face","PostOptimize":false,"StrictBoundary":false,")"
+         R"(ResolveIntersections":false,"SplitSurface":false})",
          R"({})"},
         {"remesh_quads",
-         "Remesh a triangle surface into field-aligned quads (roadmap\n7.7.3) through an installe"
-         "d QuadriFlow or Instant Meshes, run as a\nseparate process: a sphere comes out all quad"
-         "s, with no pole of poor\nquads as recombining a mesher's triangles leaves. target_faces"
-         " (0:\nhalf the triangles) is the number asked for; backend \"auto\"\n(QuadriFlow, else "
-         "Instant Meshes), \"quadriflow\" or \"instant_meshes\";\nsharp keeps sharp edges, bounda"
-         "ry (default true) an open surface's\nboundary, adaptive lets the size follow curvature,"
-         " dominant allows\ntriangles (Instant Meshes), seed repeats a run. No remesher installed"
-         "\nreturns an error naming the programs. Reports num_quads,\nnum_triangles, num_points, "
-         "min_scaled_jacobian,\nmean_scaled_jacobian, hausdorff_to_surface (to the input), backen"
-         "d,\nwarnings and backends_available.",
+         "Remesh a triangle surface into field-aligned quads (roadmap\n7.7.3) through an "
+         "installed QuadriFlow or Instant Meshes, run as a\nseparate process: a sphere comes out "
+         "all quads, with no pole of poor\nquads as recombining a mesher's triangles leaves. "
+         "target_faces (0:\nhalf the triangles) is the number asked for; backend "
+         "\"auto\"\n(QuadriFlow, else Instant Meshes), \"quadriflow\" or "
+         "\"instant_meshes\";\nsharp keeps sharp edges, boundary (default true) an open "
+         "surface's\nboundary, adaptive lets the size follow curvature, dominant "
+         "allows\ntriangles (Instant Meshes), seed repeats a run. No remesher installed\nreturns "
+         "an error naming the programs. Reports num_quads,\nnum_triangles, num_points, "
+         "min_scaled_jacobian,\nmean_scaled_jacobian, hausdorff_to_surface (to the input), "
+         "backend,\nwarnings and backends_available.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"targ)"
-         R"(et_faces":{"type":"integer","default":0},"backend":{"type":"string","default":"auto")"
-         R"(},"sharp":{"type":"boolean","default":false},"boundary":{"type":"boolean","default":)"
-         R"(true},"adaptive":{"type":"boolean","default":false},"dominant":{"type":"boolean","de)"
-         R"(fault":false},"seed":{"type":"integer","default":0},"max_cells":{"type":"integer","d)"
-         R"(efault":50000000}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(target_faces":{"type":"integer","default":0},"backend":{"type":"string","default":")"
+         R"(auto"},"sharp":{"type":"boolean","default":false},"boundary":{"type":"boolean",")"
+         R"(default":true},"adaptive":{"type":"boolean","default":false},"dominant":{"type":")"
+         R"(boolean","default":false},"seed":{"type":"integer","default":0},"max_cells":{"type":)"
+         R"("integer","default":50000000}},"required":["input_path","output_path"]})",
          "RemeshQuads",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"target_faces", "TargetFaces"},
@@ -76729,31 +76799,32 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
           {"adaptive", "Adaptive"}, {"dominant", "Dominant"}, {"seed", "Seed"},
           {"max_cells", "MaxCells"}},
          R"({})",
-         R"({"TargetFaces":0,"Sharp":false,"Boundary":true,"Adaptive":false,"Dominant":false,"Se)"
-         R"(ed":0,"MaxCells":50000000})",
+         R"({"TargetFaces":0,"Sharp":false,"Boundary":true,"Adaptive":false,"Dominant":false,")"
+         R"(Seed":0,"MaxCells":50000000})",
          R"({})"},
         {"cut_level_set",
-         "Cut a mesh by level sets through CutCells (doc/cut.md) and write\nthe part the selectio"
-         "n picks: the pieces of the cut cells (every cell\nfamily, quadratic level sets on trian"
-         "gle6/tetra10) and, with\ninclude_uncut, the whole cells inside. level_sets are scalar\n"
-         "point_data arrays; planes are six numbers each (origin, then normal),\nnamed plane0, pl"
-         "ane1, ...; selection is an expression over the names\nsuch as \"phi < 0\", \"phi = 0\" "
-         "(the interface) or \"a < 0 and b > 0\"\n(empty: \"<first> < 0\"). backend \"lut\" gives"
-         " straight pieces,\n\"quadrays\" curved Lagrange pieces of degree, \"auto\" picks quadra"
-         "ys for\na quadratic level set. Point data is interpolated, cell data and cell\nregions "
-         "follow each piece's parent (cut:parent_cell). Without\nCutCells it returns an error nam"
-         "ing MESHIOPLUSPLUS_WITH_CUTCELLS.\nReports num_cells, num_cut_cells, num_uncut_cells, n"
-         "um_pieces,\ndimension, measure, selection, backend, warnings and\ncutcells_available.",
+         "Cut a mesh by level sets through CutCells (doc/cut.md) and write\nthe part the "
+         "selection picks: the pieces of the cut cells (every cell\nfamily, quadratic level sets "
+         "on triangle6/tetra10) and, with\ninclude_uncut, the whole cells inside. level_sets are "
+         "scalar\npoint_data arrays; planes are six numbers each (origin, then normal),\nnamed "
+         "plane0, plane1, ...; selection is an expression over the names\nsuch as \"phi < 0\", "
+         "\"phi = 0\" (the interface) or \"a < 0 and b > 0\"\n(empty: \"<first> < 0\"). backend "
+         "\"lut\" gives straight pieces,\n\"quadrays\" curved Lagrange pieces of degree, "
+         "\"auto\" picks quadrays for\na quadratic level set. Point data is interpolated, cell "
+         "data and cell\nregions follow each piece's parent (cut:parent_cell). Without\nCutCells "
+         "it returns an error naming MESHIOPLUSPLUS_WITH_CUTCELLS.\nReports num_cells, "
+         "num_cut_cells, num_uncut_cells, num_pieces,\ndimension, measure, selection, backend, "
+         "warnings and\ncutcells_available.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"leve)"
-         R"(l_sets":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"defau)"
-         R"(lt":null},"planes":{"anyOf":[{"type":"array","items":{"type":"array","items":{"type")"
-         R"(:"number"}}},{"type":"null"}],"default":null},"selection":{"type":"string","default")"
-         R"(:""},"include_uncut":{"type":"boolean","default":true},"backend":{"type":"string","d)"
-         R"(efault":"auto"},"degree":{"type":"integer","default":2},"triangulate":{"type":"boole)"
-         R"(an","default":false},"record_parent_ids":{"type":"boolean","default":true}},"require)"
-         R"(d":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(level_sets":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],")"
+         R"(default":null},"planes":{"anyOf":[{"type":"array","items":{"type":"array","items":{")"
+         R"(type":"number"}}},{"type":"null"}],"default":null},"selection":{"type":"string",")"
+         R"(default":""},"include_uncut":{"type":"boolean","default":true},"backend":{"type":")"
+         R"(string","default":"auto"},"degree":{"type":"integer","default":2},"triangulate":{")"
+         R"(type":"boolean","default":false},"record_parent_ids":{"type":"boolean","default":)"
+         R"(true}},"required":["input_path","output_path"]})",
          "CutLevelSet",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"level_sets", "LevelSets"}, {"planes", "Planes"},
@@ -76764,21 +76835,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"IncludeUncut":true,"Degree":2,"Triangulate":false,"RecordParentIds":true})",
          R"({})"},
         {"project_to_cad",
-         "Move a mesh's points back onto the CAD model it was made from\n(roadmap 6.10.1): a poin"
-         "t on one edge's lines (cad:edge) onto that\nedge, on two or more (a corner) onto the lo"
-         "west, a point whose cells\nname one face (cad:face) onto its surface by Newton point in"
-         "version;\na point on two faces and no edge stays. model_path is a CAD JSON,\nSTEP or IG"
-         "ES file. A point farther than max_distance (0: no limit)\nstays. Reports num_projected,"
-         " num_on_edges, num_on_curves (of those\non edges, onto the edge's own 3-D curve), num_c"
-         "orners,\nnum_ambiguous, num_too_far, num_failed, num_outside_trim (projections\noutside"
-         " their face's trims, kept, never clamped), max_move and\noutside_trim.",
+         "Move a mesh's points back onto the CAD model it was made from\n(roadmap 6.10.1): a "
+         "point on one edge's lines (cad:edge) onto that\nedge, on two or more (a corner) onto "
+         "the lowest, a point whose cells\nname one face (cad:face) onto its surface by Newton "
+         "point inversion;\na point on two faces and no edge stays. model_path is a CAD "
+         "JSON,\nSTEP or IGES file. A point farther than max_distance (0: no limit)\nstays. "
+         "Reports num_projected, num_on_edges, num_on_curves (of those\non edges, onto the "
+         "edge's own 3-D curve), num_corners,\nnum_ambiguous, num_too_far, num_failed, "
+         "num_outside_trim (projections\noutside their face's trims, kept, never clamped), "
+         "max_move and\noutside_trim.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"model_path":{"type":")"
          R"(string"},"output_path":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},)"
          R"({"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type")"
-         R"(:"null"}],"default":null},"face_array":{"type":"string","default":"cad:face"},"edge_)"
-         R"(array":{"type":"string","default":"cad:edge"},"max_distance":{"type":"number","defau)"
-         R"(lt":0.0},"trim_samples":{"type":"integer","default":16}},"required":["input_path","m)"
-         R"(odel_path","output_path"]})",
+         R"(:"null"}],"default":null},"face_array":{"type":"string","default":"cad:face"},")"
+         R"(edge_array":{"type":"string","default":"cad:edge"},"max_distance":{"type":"number",")"
+         R"(default":0.0},"trim_samples":{"type":"integer","default":16}},"required":[")"
+         R"(input_path","model_path","output_path"]})",
          "ProjectToCad",
          {{"input_path", "@input"}, {"model_path", "Model"}, {"output_path", "@output"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -76789,26 +76861,26 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"compute_sdf",
          "Generate a grid over a surface and fill it with signed distances --\nthe one call that "
-         "turns a surface into a field. structure='voxel' is a\ndense lattice sized by resolution"
-         " (nx, ny, nz) or cell_size, exactly one\nof which must be given; structure='octree' ref"
-         "ines near the surface\ninstead and sizes itself from root_resolution and max_depth, so "
-         "passing\nresolution or cell_size with it is an error. An octree's output is\n1-irregula"
-         "r (it has hanging nodes). Reports the root dims, the finest\nspacing, the octree depth "
-         "and the surface's watertightness. Write the\nresult as .vti to keep the grid header; no"
-         " other format carries it.",
+         "turns a surface into a field. structure='voxel' is a\ndense lattice sized by "
+         "resolution (nx, ny, nz) or cell_size, exactly one\nof which must be given; "
+         "structure='octree' refines near the surface\ninstead and sizes itself from "
+         "root_resolution and max_depth, so passing\nresolution or cell_size with it is an "
+         "error. An octree's output is\n1-irregular (it has hanging nodes). Reports the root "
+         "dims, the finest\nspacing, the octree depth and the surface's watertightness. Write "
+         "the\nresult as .vti to keep the grid header; no other format carries it.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"stru)"
-         R"(cture":{"type":"string","default":"voxel"},"resolution":{"anyOf":[{"type":"array","i)"
-         R"(tems":{"type":"integer"}},{"type":"null"}],"default":null},"cell_size":{"anyOf":[{"t)"
-         R"(ype":"number"},{"type":"null"}],"default":null},"bounds":{"anyOf":[{"type":"array",")"
-         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"padding":{"type":"number)"
-         R"(","default":0.0},"padding_relative":{"type":"number","default":0.1},"root_resolution)"
-         R"(":{"type":"integer","default":8},"max_depth":{"type":"integer","default":4},"band_ce)"
-         R"(lls":{"type":"number","default":1.0},"max_cells":{"type":"integer","default":2000000)"
-         R"(0},"sign":{"type":"string","default":"pseudonormal"},"location":{"type":"string","de)"
-         R"(fault":"corner"},"band":{"type":"number","default":0.0}},"required":["input_path","o)"
-         R"(utput_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(structure":{"type":"string","default":"voxel"},"resolution":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"integer"}},{"type":"null"}],"default":null},"cell_size":{")"
+         R"(anyOf":[{"type":"number"},{"type":"null"}],"default":null},"bounds":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"number"}},{"type":"null"}],"default":null},"padding":)"
+         R"({"type":"number","default":0.0},"padding_relative":{"type":"number","default":0.1},")"
+         R"(root_resolution":{"type":"integer","default":8},"max_depth":{"type":"integer",")"
+         R"(default":4},"band_cells":{"type":"number","default":1.0},"max_cells":{"type":")"
+         R"(integer","default":20000000},"sign":{"type":"string","default":"pseudonormal"},")"
+         R"(location":{"type":"string","default":"corner"},"band":{"type":"number","default":0.)"
+         R"(0}},"required":["input_path","output_path"]})",
          "ComputeSdf",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"structure", "Structure"},
@@ -76821,21 +76893,21 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"transform",
-         "Affine-transform point coordinates: translate [dx,dy,dz], scale\n(scalar or [sx,sy,sz])"
-         ", rotate (axis + degrees), an explicit 4x4\nmatrix, or a uniform unit-scale factor. rot"
-         "ate_vector_data also\nrotates 3-vector/9-tensor point data.",
+         "Affine-transform point coordinates: translate [dx,dy,dz], scale\n(scalar or "
+         "[sx,sy,sz]), rotate (axis + degrees), an explicit 4x4\nmatrix, or a uniform unit-scale "
+         "factor. rotate_vector_data also\nrotates 3-vector/9-tensor point data.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"tran)"
-         R"(slate":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"defaul)"
-         R"(t":null},"scale":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"numbe)"
-         R"(r"},{"type":"null"}],"default":null},"rotate_axis":{"anyOf":[{"type":"array","items")"
-         R"(:{"type":"number"}},{"type":"null"}],"default":null},"rotate_degrees":{"anyOf":[{"ty)"
-         R"(pe":"number"},{"type":"null"}],"default":null},"matrix":{"anyOf":[{"type":"array","i)"
-         R"(tems":{"type":"array","items":{"type":"number"}}},{"type":"null"}],"default":null},")"
-         R"(scale_units":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"rotate_ve)"
-         R"(ctor_data":{"type":"boolean","default":false}},"required":["input_path","output_path)"
-         R"("]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(translate":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],")"
+         R"(default":null},"scale":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":)"
+         R"("number"},{"type":"null"}],"default":null},"rotate_axis":{"anyOf":[{"type":"array",")"
+         R"(items":{"type":"number"}},{"type":"null"}],"default":null},"rotate_degrees":{"anyOf")"
+         R"(:[{"type":"number"},{"type":"null"}],"default":null},"matrix":{"anyOf":[{"type":")"
+         R"(array","items":{"type":"array","items":{"type":"number"}}},{"type":"null"}],")"
+         R"(default":null},"scale_units":{"anyOf":[{"type":"number"},{"type":"null"}],"default":)"
+         R"(null},"rotate_vector_data":{"type":"boolean","default":false}},"required":[")"
+         R"(input_path","output_path"]})",
          "Transform",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"translate", "Translate"}, {"scale", "Scale"},
@@ -76845,15 +76917,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"RotateData":false})",
          R"({})"},
         {"convert_cells",
-         "Convert the element representation: linearize (drop higher-order\nnodes), simplexify (s"
-         "plit into triangles/tets), elevate (promote to\ntarget polynomial order, serendipity or"
-         " full-Lagrange), or reduce.",
+         "Convert the element representation: linearize (drop higher-order\nnodes), simplexify "
+         "(split into triangles/tets), elevate (promote to\ntarget polynomial order, serendipity "
+         "or full-Lagrange), or reduce.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"mode)"
-         R"(":{"type":"string","default":"linearize"},"record_parent_ids":{"type":"boolean","def)"
-         R"(ault":false},"order":{"type":"integer","default":2},"full":{"type":"boolean","defaul)"
-         R"(t":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(mode":{"type":"string","default":"linearize"},"record_parent_ids":{"type":"boolean",)"
+         R"("default":false},"order":{"type":"integer","default":2},"full":{"type":"boolean",")"
+         R"(default":false}},"required":["input_path","output_path"]})",
          "ConvertCells",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"mode", "Mode"},
@@ -76862,15 +76934,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Mode":"linearize","Order":2})",
          R"({})"},
         {"subdivide_surface",
-         "Apply smooth Loop (triangles) or Catmull-Clark (polygonal -> quads)\nsubdivision to a s"
-         "urface mesh with Hoppe crease/boundary preservation.",
+         "Apply smooth Loop (triangles) or Catmull-Clark (polygonal -> quads)\nsubdivision to a "
+         "surface mesh with Hoppe crease/boundary preservation.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"sche)"
-         R"(me":{"type":"string","default":"loop"},"levels":{"type":"integer","default":1},"crea)"
-         R"(se_angle":{"type":"number","default":60.0},"preserve_boundary":{"type":"boolean","de)"
-         R"(fault":true},"interpolate_point_data":{"type":"boolean","default":true},"record_pare)"
-         R"(nt_ids":{"type":"boolean","default":false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(scheme":{"type":"string","default":"loop"},"levels":{"type":"integer","default":1},")"
+         R"(crease_angle":{"type":"number","default":60.0},"preserve_boundary":{"type":"boolean")"
+         R"(,"default":true},"interpolate_point_data":{"type":"boolean","default":true},")"
+         R"(record_parent_ids":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "SubdivideSurface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"scheme", "Scheme"}, {"levels", "Levels"},
@@ -76881,13 +76954,14 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"convert_units",
-         "Convert mesh coordinates and declared physical fields\n(field_data['meshio:unit:<array>"
-         "']) to a consistent unit system\n(SI, mm-t-s, mm-kg-ms, cm-g-s, mm-g-ms).",
+         "Convert mesh coordinates and declared physical "
+         "fields\n(field_data['meshio:unit:<array>']) to a consistent unit system\n(SI, mm-t-s, "
+         "mm-kg-ms, cm-g-s, mm-g-ms).",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"syst)"
-         R"(em":{"type":"string","default":"SI"},"strict":{"type":"boolean","default":true}},"re)"
-         R"(quired":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(system":{"type":"string","default":"SI"},"strict":{"type":"boolean","default":true}})"
+         R"(,"required":["input_path","output_path"]})",
          "ConvertUnits",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"system", "System"}, {"strict", "Strict"}},
@@ -76895,14 +76969,14 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"mesh_boolean",
-         "Compute a watertight surface boolean (union, difference, or intersection) on two closed"
-         " triangle meshes through a registered BooleanProvider.",
-         R"({"type":"object","properties":{"input_path_a":{"type":"string"},"input_path_b":{"typ)"
-         R"(e":"string"},"output_path":{"type":"string"},"op":{"type":"string","default":"union")"
-         R"(},"backend":{"type":"string","default":""},"input_format_a":{"anyOf":[{"type":"strin)"
-         R"(g"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"t)"
-         R"(ype":"null"}],"default":null}},"required":["input_path_a","input_path_b","output_pat)"
-         R"(h"]})",
+         "Compute a watertight surface boolean (union, difference, or intersection) on two "
+         "closed triangle meshes through a registered BooleanProvider.",
+         R"({"type":"object","properties":{"input_path_a":{"type":"string"},"input_path_b":{")"
+         R"(type":"string"},"output_path":{"type":"string"},"op":{"type":"string","default":")"
+         R"(union"},"backend":{"type":"string","default":""},"input_format_a":{"anyOf":[{"type":)"
+         R"("string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null}},"required":["input_path_a","input_path_b")"
+         R"(,"output_path"]})",
          "MeshBoolean",
          {{"input_path_a", "@input"}, {"input_path_b", "Inputs"}, {"output_path", "@output"},
           {"op", "Operation"}, {"backend", "Backend"}, {"input_format_a", "@input_format"},
@@ -76912,20 +76986,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"tessellate",
          "Isoparametric subdivision of a mesh's curved cells (quad9, quad8,\ntriangle6, tetra10, "
-         "hexahedron27) onto a levels-divisions-per-axis\nreference lattice mapped through each c"
-         "ell's own shape functions;\nevery other cell (linear types, hexahedron20, wedge/pyramid"
-         ",\nVTK-Lagrange, ragged/polyhedron) passes through unchanged. curved=\nFalse disables c"
-         "urved handling entirely (a full no-op). fields=True\ninterpolates point_data/broadcasts"
-         " cell_data onto the output.\nAttaches tessellate:source_point/source_cell/sub_index pro"
-         "venance\n(a synthetic point's source_point is -1); record_stencil also\nattaches tessel"
-         "late:stencil/weights so the tessellation can be\nreconstructed (Tessellation.from_mesh)"
-         " after a file round trip.",
+         "hexahedron27) onto a levels-divisions-per-axis\nreference lattice mapped through each "
+         "cell's own shape functions;\nevery other cell (linear types, hexahedron20, "
+         "wedge/pyramid,\nVTK-Lagrange, ragged/polyhedron) passes through unchanged. "
+         "curved=\nFalse disables curved handling entirely (a full no-op). "
+         "fields=True\ninterpolates point_data/broadcasts cell_data onto the output.\nAttaches "
+         "tessellate:source_point/source_cell/sub_index provenance\n(a synthetic point's "
+         "source_point is -1); record_stencil also\nattaches tessellate:stencil/weights so the "
+         "tessellation can be\nreconstructed (Tessellation.from_mesh) after a file round trip.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"leve)"
-         R"(ls":{"type":"integer","default":2},"curved":{"type":"boolean","default":true},"field)"
-         R"(s":{"type":"boolean","default":true},"record_stencil":{"type":"boolean","default":fa)"
-         R"(lse}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(levels":{"type":"integer","default":2},"curved":{"type":"boolean","default":true},")"
+         R"(fields":{"type":"boolean","default":true},"record_stencil":{"type":"boolean",")"
+         R"(default":false}},"required":["input_path","output_path"]})",
          "Tessellate",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"levels", "Levels"}, {"curved", "Curved"},
@@ -76938,10 +77012,10 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          "connected to a new interior point. No\nper-type template table is needed -- it handles "
          "tabulated types and\nexisting polyhedron blocks uniformly. Automatically conforming.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"reco)"
-         R"(rd_parent_ids":{"type":"boolean","default":false}},"required":["input_path","output_)"
-         R"(path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(record_parent_ids":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "Subdivide",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"record_parent_ids", "RecordParentIds"}},
@@ -76949,19 +77023,20 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"agglomerate",
-         "Polyhedrally coarsen: merge groups of cells into single larger\npolyhedral cells via gr"
-         "eedy seed-and-grow over the shared-face dual.\nNon-volume blocks pass through unchanged"
-         "; points are never pruned or\nrenumbered (clean with remove_orphans=True is the follow-"
-         "up for\nthat). merge_coplanar_faces fuses the coplanar faces two groups (or a\ngroup an"
-         "d the boundary) share into one polygon, within coplanar_angle\ndegrees; min_sphericity "
-         "(0 = off) refuses an absorption that would make\na group less round than that. Reports "
-         "num_faces_merged and\nnum_rejected. See doc/agglomerate.md.",
+         "Polyhedrally coarsen: merge groups of cells into single larger\npolyhedral cells via "
+         "greedy seed-and-grow over the shared-face dual.\nNon-volume blocks pass through "
+         "unchanged; points are never pruned or\nrenumbered (clean with remove_orphans=True is "
+         "the follow-up for\nthat). merge_coplanar_faces fuses the coplanar faces two groups (or "
+         "a\ngroup and the boundary) share into one polygon, within coplanar_angle\ndegrees; "
+         "min_sphericity (0 = off) refuses an absorption that would make\na group less round "
+         "than that. Reports num_faces_merged and\nnum_rejected. See doc/agglomerate.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"targ)"
-         R"(et_group_size":{"type":"integer","default":8},"merge_coplanar_faces":{"type":"boolea)"
-         R"(n","default":false},"coplanar_angle":{"type":"number","default":1.0},"min_sphericity)"
-         R"(":{"type":"number","default":0.0}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(target_group_size":{"type":"integer","default":8},"merge_coplanar_faces":{"type":")"
+         R"(boolean","default":false},"coplanar_angle":{"type":"number","default":1.0},")"
+         R"(min_sphericity":{"type":"number","default":0.0}},"required":["input_path",")"
+         R"(output_path"]})",
          "Agglomerate",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"target_group_size", "TargetGroupSize"},
@@ -76971,27 +77046,28 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"tet_to_poly",
-         "Convert a tetrahedral mesh into its polyhedral (median) dual: one\npolyhedron per verte"
-         "x, bounded by the ring of tetrahedron and triangle\ncentroids around each edge and, on "
-         "the boundary, by the boundary\ntriangles' pieces, fused while their normals differ by a"
-         "t most\nfeature_angle degrees (so feature edges and corners survive). A vertex\non an i"
-         "nterface between tetra blocks gets one cell per block. Each\ntetra block becomes a poly"
-         "hedron block, each triangle block a polygon\nblock of its dual faces; other blocks are "
-         "dropped. cell_data is\nvolume-weighted (floats) or the largest tet's value (integers);"
-         "\npoint_data_to_cell_data copies each vertex's point data onto its cells;\nrecord_verte"
-         "x_ids adds dual:vertex. dual=\"voronoi\" builds the vertices'\nVoronoi cells instead, c"
-         "lipped by the skin and the interfaces, whose\nshared faces are orthogonal to the line o"
-         "f their vertices (two-point\nflux schemes need that); collapse_edges (0 to 0.5, 0 = off"
-         ") then\ncollapses edges shorter than that share of the median edge. Reports\nnum_new_po"
-         "ints, num_boundary_faces, num_split_vertices and, for the\nVoronoi dual, num_parts, num"
-         "_non_convex, num_collapsed_edges and\nmax_tilt_deg. See doc/tet_poly.md.",
+         "Convert a tetrahedral mesh into its polyhedral (median) dual: one\npolyhedron per "
+         "vertex, bounded by the ring of tetrahedron and triangle\ncentroids around each edge "
+         "and, on the boundary, by the boundary\ntriangles' pieces, fused while their normals "
+         "differ by at most\nfeature_angle degrees (so feature edges and corners survive). A "
+         "vertex\non an interface between tetra blocks gets one cell per block. Each\ntetra "
+         "block becomes a polyhedron block, each triangle block a polygon\nblock of its dual "
+         "faces; other blocks are dropped. cell_data is\nvolume-weighted (floats) or the largest "
+         "tet's value (integers);\npoint_data_to_cell_data copies each vertex's point data onto "
+         "its cells;\nrecord_vertex_ids adds dual:vertex. dual=\"voronoi\" builds the "
+         "vertices'\nVoronoi cells instead, clipped by the skin and the interfaces, "
+         "whose\nshared faces are orthogonal to the line of their vertices (two-point\nflux "
+         "schemes need that); collapse_edges (0 to 0.5, 0 = off) then\ncollapses edges shorter "
+         "than that share of the median edge. Reports\nnum_new_points, num_boundary_faces, "
+         "num_split_vertices and, for the\nVoronoi dual, num_parts, num_non_convex, "
+         "num_collapsed_edges and\nmax_tilt_deg. See doc/tet_poly.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"feat)"
-         R"(ure_angle":{"type":"number","default":1.0},"point_data_to_cell_data":{"type":"boolea)"
-         R"(n","default":false},"record_vertex_ids":{"type":"boolean","default":false},"dual":{")"
-         R"(type":"string","default":"median"},"collapse_edges":{"type":"number","default":0.0}})"
-         R"(,"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(feature_angle":{"type":"number","default":1.0},"point_data_to_cell_data":{"type":")"
+         R"(boolean","default":false},"record_vertex_ids":{"type":"boolean","default":false},")"
+         R"(dual":{"type":"string","default":"median"},"collapse_edges":{"type":"number",")"
+         R"(default":0.0}},"required":["input_path","output_path"]})",
          "TetToPoly",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"feature_angle", "FeatureAngle"},
@@ -77002,16 +77078,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"poly_to_tet",
-         "Decompose a polyhedral (or mixed) mesh into tetrahedra:\nconvert_cells(mode=\"simplexif"
-         "y\"), except that a polyhedron that already\nis a tetrahedron becomes that one tetra wi"
-         "th no new points. Other\npolyhedra use the volume-conserving corner-average fan; hexahe"
-         "dra,\nwedges and pyramids the fixed templates. Reports num_exact_tets and\nnum_fanned_c"
-         "ells. See doc/tet_poly.md.",
+         "Decompose a polyhedral (or mixed) mesh into "
+         "tetrahedra:\nconvert_cells(mode=\"simplexify\"), except that a polyhedron that "
+         "already\nis a tetrahedron becomes that one tetra with no new points. Other\npolyhedra "
+         "use the volume-conserving corner-average fan; hexahedra,\nwedges and pyramids the "
+         "fixed templates. Reports num_exact_tets and\nnum_fanned_cells. See doc/tet_poly.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"reco)"
-         R"(rd_parent_ids":{"type":"boolean","default":false}},"required":["input_path","output_)"
-         R"(path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(record_parent_ids":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "PolyToTet",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"record_parent_ids", "RecordParentIds"}},
@@ -77019,30 +77095,31 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"refine",
-         "Refine: subdivide cells into congruent same-type children, `levels` times. With no sele"
-         "ctor every cell is refined; give at most one of `cells` (global block-major indices), `"
-         "region` (a cell region selects its cells, a point region every cell touching it) or `wh"
-         "ere` (a threshold on a scalar cell_data array, e.g. \"quality:scaled_jacobian < 0.3\") "
-         "and only those are, with the resulting hanging nodes resolved by `closure` \342\200\224"
-         " \"redgreen\" keeps that local, \"propagate\" reaches the whole connected component, \""
-         "balanced\" keeps the hanging nodes and only enforces 2:1 balance (the output is then NO"
-         "T conforming; the constrained nodes are reported in refine:hanging), and \"mixed_green"
-         "\" closes quads locally into triangles and hexahedra into pyramids and tetrahedra (one "
-         "block of a single type, one level). `record_levels` attaches refine:level. `record_hier"
-         "archy` attaches refine:cell_id/refine:parent_id -- the persistent parent/child hierarch"
-         "y a multigrid caller resolves across the sequence of meshes it keeps; also forces refin"
-         "e:entity to be attached even when the closure leaves no hanging node. `undo_green_first"
-         "` undoes the input's green closures first, from its own hierarchy, so an adaptive loop "
+         "Refine: subdivide cells into congruent same-type children, `levels` times. With no "
+         "selector every cell is refined; give at most one of `cells` (global block-major "
+         "indices), `region` (a cell region selects its cells, a point region every cell "
+         "touching it) or `where` (a threshold on a scalar cell_data array, e.g. "
+         "\"quality:scaled_jacobian < 0.3\") and only those are, with the resulting hanging "
+         "nodes resolved by `closure` \342\200\224 \"redgreen\" keeps that local, \"propagate\" "
+         "reaches the whole connected component, \"balanced\" keeps the hanging nodes and only "
+         "enforces 2:1 balance (the output is then NOT conforming; the constrained nodes are "
+         "reported in refine:hanging), and \"mixed_green\" closes quads locally into triangles "
+         "and hexahedra into pyramids and tetrahedra (one block of a single type, one level). "
+         "`record_levels` attaches refine:level. `record_hierarchy` attaches "
+         "refine:cell_id/refine:parent_id -- the persistent parent/child hierarchy a multigrid "
+         "caller resolves across the sequence of meshes it keeps; also forces refine:entity to "
+         "be attached even when the closure leaves no hanging node. `undo_green_first` undoes "
+         "the input's green closures first, from its own hierarchy, so an adaptive loop "
          "re-refines from their parents.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"leve)"
-         R"(ls":{"type":"integer","default":1},"cells":{"anyOf":[{"type":"array","items":{"type")"
-         R"(:"integer"}},{"type":"null"}],"default":null},"region":{"anyOf":[{"type":"string"},{)"
-         R"("type":"null"}],"default":null},"closure":{"type":"string","default":"redgreen"},"re)"
-         R"(cord_levels":{"type":"boolean","default":false},"record_hierarchy":{"type":"boolean")"
-         R"(,"default":false},"undo_green_first":{"type":"boolean","default":false}},"required":)"
-         R"(["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(levels":{"type":"integer","default":1},"cells":{"anyOf":[{"type":"array","items":{")"
+         R"(type":"integer"}},{"type":"null"}],"default":null},"region":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"closure":{"type":"string","default":")"
+         R"(redgreen"},"record_levels":{"type":"boolean","default":false},"record_hierarchy":{")"
+         R"(type":"boolean","default":false},"undo_green_first":{"type":"boolean","default":)"
+         R"(false}},"required":["input_path","output_path"]})",
          "Refine",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"levels", "Levels"}, {"cells", "Cells"},
@@ -77053,15 +77130,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"undo_green",
          "Restore fine's transitional (green) cells to their original parent, read verbatim from "
-         "coarse (the mesh a prior refine() call with record_hierarchy=True, record_levels=True w"
-         "as run on), or with no coarse_path from fine's own refine:cell_id/parent_id hierarchy -"
-         "- undoes refine's known quality-degradation issue with repeated selective passes over t"
-         "he same region. Reports num_groups_undone/num_cells_removed.",
+         "coarse (the mesh a prior refine() call with record_hierarchy=True, record_levels=True "
+         "was run on), or with no coarse_path from fine's own refine:cell_id/parent_id hierarchy "
+         "-- undoes refine's known quality-degradation issue with repeated selective passes over "
+         "the same region. Reports num_groups_undone/num_cells_removed.",
          R"({"type":"object","properties":{"fine_path":{"type":"string"},"output_path":{"type":")"
          R"(string"},"coarse_path":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},)"
-         R"("fine_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output_f)"
-         R"(ormat":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["fi)"
-         R"(ne_path","output_path","coarse_path"]})",
+         R"("fine_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},")"
+         R"(required":["fine_path","output_path","coarse_path"]})",
          "UndoGreen",
          {{"fine_path", "@input"}, {"output_path", "@output"}, {"coarse_path", "Inputs"},
           {"fine_format", "@input_format"}, {"output_format", "@output_format"}},
@@ -77069,23 +77146,24 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"decimate",
-         "Decimate a surface mesh by quadric edge collapse. Give exactly one\nstopping criterion:"
-         " ratio (fraction of faces to KEEP), target_faces,\nmax_error, or max_deviation (the lar"
-         "gest two-sided distance from the\ninput on a coverage share of samples: the lightest me"
-         "sh within it);\nmax_faces caps any of them (alone, it is the target). Reports\nfaces/po"
-         "ints removed and rejections, with max_deviation or max_faces\nalso deviation, deviation"
-         "_met and rounds.",
+         "Decimate a surface mesh by quadric edge collapse. Give exactly one\nstopping "
+         "criterion: ratio (fraction of faces to KEEP), target_faces,\nmax_error, or "
+         "max_deviation (the largest two-sided distance from the\ninput on a coverage share of "
+         "samples: the lightest mesh within it);\nmax_faces caps any of them (alone, it is the "
+         "target). Reports\nfaces/points removed and rejections, with max_deviation or "
+         "max_faces\nalso deviation, deviation_met and rounds.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"rati)"
-         R"(o":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"target_faces":{"any)"
-         R"(Of":[{"type":"integer"},{"type":"null"}],"default":null},"max_error":{"anyOf":[{"typ)"
-         R"(e":"number"},{"type":"null"}],"default":null},"placement":{"type":"string","default")"
-         R"(:"optimal"},"preserve_boundary":{"type":"boolean","default":true},"preserve_features)"
-         R"(":{"type":"boolean","default":true},"feature_angle":{"type":"number","default":30.0})"
-         R"(,"max_deviation":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"cover)"
-         R"(age":{"type":"number","default":0.999},"max_faces":{"anyOf":[{"type":"integer"},{"ty)"
-         R"(pe":"null"}],"default":null}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(ratio":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"target_faces":{)"
+         R"("anyOf":[{"type":"integer"},{"type":"null"}],"default":null},"max_error":{"anyOf":[{)"
+         R"("type":"number"},{"type":"null"}],"default":null},"placement":{"type":"string",")"
+         R"(default":"optimal"},"preserve_boundary":{"type":"boolean","default":true},")"
+         R"(preserve_features":{"type":"boolean","default":true},"feature_angle":{"type":")"
+         R"(number","default":30.0},"max_deviation":{"anyOf":[{"type":"number"},{"type":"null"}])"
+         R"(,"default":null},"coverage":{"type":"number","default":0.999},"max_faces":{"anyOf":[)"
+         R"({"type":"integer"},{"type":"null"}],"default":null}},"required":["input_path",")"
+         R"(output_path"]})",
          "Decimate",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"ratio", "Ratio"},
@@ -77097,19 +77175,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"decimate_volume",
-         "Decimate a tetrahedral mesh by quadric-error tet-edge collapse. Give\nexactly one stopp"
-         "ing criterion: ratio (fraction of tets to KEEP),\ntarget_cells, or max_error. Boundary "
-         "vertices participate by default\n(preserve_boundary=False, unlike surface decimate). Re"
-         "ports\ntets/points removed and rejections.",
+         "Decimate a tetrahedral mesh by quadric-error tet-edge collapse. Give\nexactly one "
+         "stopping criterion: ratio (fraction of tets to KEEP),\ntarget_cells, or max_error. "
+         "Boundary vertices participate by default\n(preserve_boundary=False, unlike surface "
+         "decimate). Reports\ntets/points removed and rejections.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"rati)"
-         R"(o":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"target_cells":{"any)"
-         R"(Of":[{"type":"integer"},{"type":"null"}],"default":null},"max_error":{"anyOf":[{"typ)"
-         R"(e":"number"},{"type":"null"}],"default":null},"placement":{"type":"string","default")"
-         R"(:"optimal"},"preserve_boundary":{"type":"boolean","default":false},"preserve_feature)"
-         R"(s":{"type":"boolean","default":true},"feature_angle":{"type":"number","default":30.0)"
-         R"(}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(ratio":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"target_cells":{)"
+         R"("anyOf":[{"type":"integer"},{"type":"null"}],"default":null},"max_error":{"anyOf":[{)"
+         R"("type":"number"},{"type":"null"}],"default":null},"placement":{"type":"string",")"
+         R"(default":"optimal"},"preserve_boundary":{"type":"boolean","default":false},")"
+         R"(preserve_features":{"type":"boolean","default":true},"feature_angle":{"type":")"
+         R"(number","default":30.0}},"required":["input_path","output_path"]})",
          "DecimateVolume",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"ratio", "Ratio"},
@@ -77120,37 +77198,37 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"adapt",
-         "Remesh a simplicial mesh with MMG (needs a build with MESHIOPLUSPLUS_WITH_MMG; otherwis"
-         "e returns error_type NotImplementedError and mmg_available False). mmg3d for tetrahedra"
-         ", mmg2d for a planar triangle mesh, mmgs for another triangle surface. Give at most one"
-         " of hsiz (constant edge size), size (point_data name of a size field) and metric (point"
-         "_data name of a six-component, three in 2-D, metric in Medit .sol order); none lets MMG"
-         " size from the mesh. hmin/hmax bound the edge sizes, hausd bounds how far the boundary "
-         "moves, hgrad/hgradreq set the gradation, angle_detection (45 degrees; None turns it off"
-         ") finds ridges. optim/noinsert/noswap/nomove/nosurf/nreg/opnbdy are MMG's switches. fro"
-         "zen names a point region MMG must keep; required names regions whose entities it must k"
-         "eep; local maps a region to {\"hmin\", \"hmax\", \"hausd\"}. Cell and side regions and "
-         "a medit:ref array come back under their names; other point/cell data is dropped (use in"
-         "terpolate), field_data is carried. Reports status (\"success\" or \"low_failure\"), lib"
-         "rary, num_points_in/out, num_elements_in/out, quality (aspect ratio min/mean/max/histog"
-         "ram) and warnings.",
+         "Remesh a simplicial mesh with MMG (needs a build with MESHIOPLUSPLUS_WITH_MMG; "
+         "otherwise returns error_type NotImplementedError and mmg_available False). mmg3d for "
+         "tetrahedra, mmg2d for a planar triangle mesh, mmgs for another triangle surface. Give "
+         "at most one of hsiz (constant edge size), size (point_data name of a size field) and "
+         "metric (point_data name of a six-component, three in 2-D, metric in Medit .sol order); "
+         "none lets MMG size from the mesh. hmin/hmax bound the edge sizes, hausd bounds how far "
+         "the boundary moves, hgrad/hgradreq set the gradation, angle_detection (45 degrees; "
+         "None turns it off) finds ridges. optim/noinsert/noswap/nomove/nosurf/nreg/opnbdy are "
+         "MMG's switches. frozen names a point region MMG must keep; required names regions "
+         "whose entities it must keep; local maps a region to {\"hmin\", \"hmax\", \"hausd\"}. "
+         "Cell and side regions and a medit:ref array come back under their names; other "
+         "point/cell data is dropped (use interpolate), field_data is carried. Reports status "
+         "(\"success\" or \"low_failure\"), library, num_points_in/out, num_elements_in/out, "
+         "quality (aspect ratio min/mean/max/histogram) and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"hsiz)"
-         R"(":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"size":{"anyOf":[{"ty)"
-         R"(pe":"string"},{"type":"null"}],"default":null},"metric":{"anyOf":[{"type":"string"},)"
-         R"({"type":"null"}],"default":null},"hmin":{"anyOf":[{"type":"number"},{"type":"null"}])"
-         R"(,"default":null},"hmax":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null})"
-         R"(,"hausd":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hgrad":{"anyO)"
-         R"(f":[{"type":"number"},{"type":"null"}],"default":null},"hgradreq":{"anyOf":[{"type":)"
-         R"("number"},{"type":"null"}],"default":null},"angle_detection":{"anyOf":[{"type":"numb)"
-         R"(er"},{"type":"null"}],"default":45.0},"optim":{"type":"boolean","default":false},"no)"
-         R"(insert":{"type":"boolean","default":false},"noswap":{"type":"boolean","default":fals)"
-         R"(e},"nomove":{"type":"boolean","default":false},"nosurf":{"type":"boolean","default":)"
-         R"(false},"nreg":{"type":"boolean","default":false},"opnbdy":{"type":"boolean","default)"
-         R"(":false},"frozen":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"requ)"
-         R"(ired":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default)"
-         R"(":null}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(hsiz":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"size":{"anyOf":[)"
+         R"({"type":"string"},{"type":"null"}],"default":null},"metric":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"hmin":{"anyOf":[{"type":"number"},{"type")"
+         R"(:"null"}],"default":null},"hmax":{"anyOf":[{"type":"number"},{"type":"null"}],")"
+         R"(default":null},"hausd":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},)"
+         R"("hgrad":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hgradreq":{")"
+         R"(anyOf":[{"type":"number"},{"type":"null"}],"default":null},"angle_detection":{")"
+         R"(anyOf":[{"type":"number"},{"type":"null"}],"default":45.0},"optim":{"type":"boolean")"
+         R"(,"default":false},"noinsert":{"type":"boolean","default":false},"noswap":{"type":")"
+         R"(boolean","default":false},"nomove":{"type":"boolean","default":false},"nosurf":{")"
+         R"(type":"boolean","default":false},"nreg":{"type":"boolean","default":false},"opnbdy":)"
+         R"({"type":"boolean","default":false},"frozen":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"required":{"anyOf":[{"type":"array","items":{"type":")"
+         R"(string"}},{"type":"null"}],"default":null}},"required":["input_path","output_path"]})",
          "Adapt",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"hsiz", "Hsiz"}, {"size", "Size"},
@@ -77164,34 +77242,34 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"("NoSurf":false,"Nreg":false,"Opnbdy":false})",
          R"({})"},
         {"discretize_levelset",
-         "Embed the isovalue of the point_data level set `level_set` (a signed distance, say) con"
-         "formally in a simplicial mesh and remesh both sides with MMG (needs a build with MESHIO"
-         "PLUSPLUS_WITH_MMG; otherwise returns error_type NotImplementedError and mmg_available F"
-         "alse): mmg3d, mmg2d or mmgs by the mesh, as adapt. The elements carry cell_data medit:r"
-         "ef (3 inside, below the isovalue; 2 outside) and the cell regions inside/outside; the i"
-         "nterface is the side region interface, on the inside elements. materials lists [ref, sp"
-         "lit, ref_inside, ref_outside] over the input's medit:ref (MMG's multi-material mode: sp"
-         "lit 0 keeps the cells whole); remove_small_components is MMG's rmc volume fraction. The"
-         " other MMG parameters are adapt's. The input's side regions come back, its cell regions"
-         " do not. Reports as adapt.",
+         "Embed the isovalue of the point_data level set `level_set` (a signed distance, say) "
+         "conformally in a simplicial mesh and remesh both sides with MMG (needs a build with "
+         "MESHIOPLUSPLUS_WITH_MMG; otherwise returns error_type NotImplementedError and "
+         "mmg_available False): mmg3d, mmg2d or mmgs by the mesh, as adapt. The elements carry "
+         "cell_data medit:ref (3 inside, below the isovalue; 2 outside) and the cell regions "
+         "inside/outside; the interface is the side region interface, on the inside elements. "
+         "materials lists [ref, split, ref_inside, ref_outside] over the input's medit:ref "
+         "(MMG's multi-material mode: split 0 keeps the cells whole); remove_small_components is "
+         "MMG's rmc volume fraction. The other MMG parameters are adapt's. The input's side "
+         "regions come back, its cell regions do not. Reports as adapt.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"level_set":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},{)"
          R"("type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type":)"
-         R"("null"}],"default":null},"isovalue":{"type":"number","default":0.0},"materials":{"an)"
-         R"(yOf":[{"type":"array","items":{"type":"array","items":{"type":"integer"}}},{"type":")"
-         R"(null"}],"default":null},"remove_small_components":{"anyOf":[{"type":"number"},{"type)"
-         R"(":"null"}],"default":null},"hmin":{"anyOf":[{"type":"number"},{"type":"null"}],"defa)"
-         R"(ult":null},"hmax":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"haus)"
-         R"(d":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hgrad":{"anyOf":[{")"
-         R"(type":"number"},{"type":"null"}],"default":null},"hgradreq":{"anyOf":[{"type":"numbe)"
-         R"(r"},{"type":"null"}],"default":null},"angle_detection":{"anyOf":[{"type":"number"},{)"
-         R"("type":"null"}],"default":45.0},"optim":{"type":"boolean","default":false},"noinsert)"
-         R"(":{"type":"boolean","default":false},"noswap":{"type":"boolean","default":false},"no)"
-         R"(move":{"type":"boolean","default":false},"nosurf":{"type":"boolean","default":false})"
-         R"(,"nreg":{"type":"boolean","default":false},"opnbdy":{"type":"boolean","default":fals)"
-         R"(e},"frozen":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"required":)"
-         R"({"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default":null)"
-         R"(}},"required":["input_path","output_path","level_set"]})",
+         R"("null"}],"default":null},"isovalue":{"type":"number","default":0.0},"materials":{")"
+         R"(anyOf":[{"type":"array","items":{"type":"array","items":{"type":"integer"}}},{"type")"
+         R"(:"null"}],"default":null},"remove_small_components":{"anyOf":[{"type":"number"},{")"
+         R"(type":"null"}],"default":null},"hmin":{"anyOf":[{"type":"number"},{"type":"null"}],")"
+         R"(default":null},"hmax":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},")"
+         R"(hausd":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hgrad":{"anyOf")"
+         R"(:[{"type":"number"},{"type":"null"}],"default":null},"hgradreq":{"anyOf":[{"type":")"
+         R"(number"},{"type":"null"}],"default":null},"angle_detection":{"anyOf":[{"type":")"
+         R"(number"},{"type":"null"}],"default":45.0},"optim":{"type":"boolean","default":false})"
+         R"(,"noinsert":{"type":"boolean","default":false},"noswap":{"type":"boolean","default":)"
+         R"(false},"nomove":{"type":"boolean","default":false},"nosurf":{"type":"boolean",")"
+         R"(default":false},"nreg":{"type":"boolean","default":false},"opnbdy":{"type":"boolean")"
+         R"(,"default":false},"frozen":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"required":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null")"
+         R"(}],"default":null}},"required":["input_path","output_path","level_set"]})",
          "DiscretizeLevelset",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"level_set", "LevelSet"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -77206,32 +77284,32 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"("NoSurf":false,"Nreg":false,"Opnbdy":false})",
          R"({})"},
         {"mesh_domain",
-         "Triangulate the planar domain the line cells of a mesh bound with MMG's MMG2D_mmg2dmesh"
-         " (needs a build with MESHIOPLUSPLUS_WITH_MMG; otherwise returns error_type NotImplement"
-         "edError and mmg_available False). hsiz is a constant edge size, size a point_data size "
-         "field on the boundary points. MMG meshes every region the lines enclose, each a cell re"
-         "gion subdomain:<k>; it has no notion of a hole, so holes lists one [x, y] point inside "
-         "each region to leave out. The lines' cell regions also come back as side regions of the"
-         " triangles. The other MMG parameters are adapt's. Reports as adapt plus num_subdomains "
-         "and num_holes.",
+         "Triangulate the planar domain the line cells of a mesh bound with MMG's "
+         "MMG2D_mmg2dmesh (needs a build with MESHIOPLUSPLUS_WITH_MMG; otherwise returns "
+         "error_type NotImplementedError and mmg_available False). hsiz is a constant edge size, "
+         "size a point_data size field on the boundary points. MMG meshes every region the lines "
+         "enclose, each a cell region subdomain:<k>; it has no notion of a hole, so holes lists "
+         "one [x, y] point inside each region to leave out. The lines' cell regions also come "
+         "back as side regions of the triangles. The other MMG parameters are adapt's. Reports "
+         "as adapt plus num_subdomains and num_holes.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"hsiz)"
-         R"(":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"size":{"anyOf":[{"ty)"
-         R"(pe":"string"},{"type":"null"}],"default":null},"holes":{"anyOf":[{"type":"array","it)"
-         R"(ems":{"type":"array","items":{"type":"number"}}},{"type":"null"}],"default":null},"h)"
-         R"(min":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hmax":{"anyOf":[{)"
-         R"("type":"number"},{"type":"null"}],"default":null},"hausd":{"anyOf":[{"type":"number")"
-         R"(},{"type":"null"}],"default":null},"hgrad":{"anyOf":[{"type":"number"},{"type":"null)"
-         R"("}],"default":null},"hgradreq":{"anyOf":[{"type":"number"},{"type":"null"}],"default)"
-         R"(":null},"angle_detection":{"anyOf":[{"type":"number"},{"type":"null"}],"default":45.)"
-         R"(0},"optim":{"type":"boolean","default":false},"noinsert":{"type":"boolean","default")"
-         R"(:false},"noswap":{"type":"boolean","default":false},"nomove":{"type":"boolean","defa)"
-         R"(ult":false},"nosurf":{"type":"boolean","default":false},"nreg":{"type":"boolean","de)"
-         R"(fault":false},"opnbdy":{"type":"boolean","default":false},"frozen":{"anyOf":[{"type")"
-         R"(:"string"},{"type":"null"}],"default":null},"required":{"anyOf":[{"type":"array","it)"
-         R"(ems":{"type":"string"}},{"type":"null"}],"default":null}},"required":["input_path",")"
-         R"(output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(hsiz":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"size":{"anyOf":[)"
+         R"({"type":"string"},{"type":"null"}],"default":null},"holes":{"anyOf":[{"type":"array")"
+         R"(,"items":{"type":"array","items":{"type":"number"}}},{"type":"null"}],"default":)"
+         R"(null},"hmin":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hmax":{")"
+         R"(anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hausd":{"anyOf":[{"type")"
+         R"(:"number"},{"type":"null"}],"default":null},"hgrad":{"anyOf":[{"type":"number"},{")"
+         R"(type":"null"}],"default":null},"hgradreq":{"anyOf":[{"type":"number"},{"type":"null")"
+         R"(}],"default":null},"angle_detection":{"anyOf":[{"type":"number"},{"type":"null"}],")"
+         R"(default":45.0},"optim":{"type":"boolean","default":false},"noinsert":{"type":")"
+         R"(boolean","default":false},"noswap":{"type":"boolean","default":false},"nomove":{")"
+         R"(type":"boolean","default":false},"nosurf":{"type":"boolean","default":false},"nreg":)"
+         R"({"type":"boolean","default":false},"opnbdy":{"type":"boolean","default":false},")"
+         R"(frozen":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"required":{")"
+         R"(anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default":null}})"
+         R"(,"required":["input_path","output_path"]})",
          "MeshDomain",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"hsiz", "Hsiz"}, {"size", "Size"},
@@ -77245,31 +77323,32 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"("NoSurf":false,"Nreg":false,"Opnbdy":false})",
          R"({})"},
         {"move",
-         "Move a tetrahedral or planar triangle mesh by the point_data vector `displacement` of t"
-         "he boundary facets of the regions `moving` (cell or side regions), remeshing as it defo"
-         "rms with MMG's Lagrangian mode (MMG3D_mmg3dmov, MMG2D_mmg2dmov). MMG extends the displa"
-         "cement inward by linear elasticity (the ELAS library) and keeps the rest of the boundar"
-         "y in place, so the displacement given elsewhere is not read. lagrangian is MMG's lag: 0"
-         " moves only, 1 also swaps, 2 also inserts and collapses. Needs a build with MESHIOPLUSP"
-         "LUS_WITH_MMG and an MMG built with ELAS; otherwise returns error_type NotImplementedErr"
-         "or with mmg_available and mmg_elas_available. The other MMG parameters are adapt's. Rep"
-         "orts as adapt.",
+         "Move a tetrahedral or planar triangle mesh by the point_data vector `displacement` of "
+         "the boundary facets of the regions `moving` (cell or side regions), remeshing as it "
+         "deforms with MMG's Lagrangian mode (MMG3D_mmg3dmov, MMG2D_mmg2dmov). MMG extends the "
+         "displacement inward by linear elasticity (the ELAS library) and keeps the rest of the "
+         "boundary in place, so the displacement given elsewhere is not read. lagrangian is "
+         "MMG's lag: 0 moves only, 1 also swaps, 2 also inserts and collapses. Needs a build "
+         "with MESHIOPLUSPLUS_WITH_MMG and an MMG built with ELAS; otherwise returns error_type "
+         "NotImplementedError with mmg_available and mmg_elas_available. The other MMG "
+         "parameters are adapt's. Reports as adapt.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"displacement":{"type":"string"},"moving":{"type":"array","items":{"type":)"
-         R"("string"}},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":nul)"
-         R"(l},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"lag)"
-         R"(rangian":{"type":"integer","default":1},"hmin":{"anyOf":[{"type":"number"},{"type":")"
-         R"(null"}],"default":null},"hmax":{"anyOf":[{"type":"number"},{"type":"null"}],"default)"
-         R"(":null},"hausd":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hgrad")"
-         R"(:{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hgradreq":{"anyOf":[{)"
-         R"("type":"number"},{"type":"null"}],"default":null},"angle_detection":{"anyOf":[{"type)"
-         R"(":"number"},{"type":"null"}],"default":45.0},"optim":{"type":"boolean","default":fal)"
-         R"(se},"noinsert":{"type":"boolean","default":false},"noswap":{"type":"boolean","defaul)"
-         R"(t":false},"nomove":{"type":"boolean","default":false},"nosurf":{"type":"boolean","de)"
-         R"(fault":false},"nreg":{"type":"boolean","default":false},"opnbdy":{"type":"boolean",")"
-         R"(default":false},"frozen":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"required":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],")"
-         R"(default":null}},"required":["input_path","output_path","displacement","moving"]})",
+         R"("string"}},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(lagrangian":{"type":"integer","default":1},"hmin":{"anyOf":[{"type":"number"},{")"
+         R"(type":"null"}],"default":null},"hmax":{"anyOf":[{"type":"number"},{"type":"null"}],")"
+         R"(default":null},"hausd":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},)"
+         R"("hgrad":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},"hgradreq":{")"
+         R"(anyOf":[{"type":"number"},{"type":"null"}],"default":null},"angle_detection":{")"
+         R"(anyOf":[{"type":"number"},{"type":"null"}],"default":45.0},"optim":{"type":"boolean")"
+         R"(,"default":false},"noinsert":{"type":"boolean","default":false},"noswap":{"type":")"
+         R"(boolean","default":false},"nomove":{"type":"boolean","default":false},"nosurf":{")"
+         R"(type":"boolean","default":false},"nreg":{"type":"boolean","default":false},"opnbdy":)"
+         R"({"type":"boolean","default":false},"frozen":{"anyOf":[{"type":"string"},{"type":")"
+         R"(null"}],"default":null},"required":{"anyOf":[{"type":"array","items":{"type":")"
+         R"(string"}},{"type":"null"}],"default":null}},"required":["input_path","output_path",")"
+         R"(displacement","moving"]})",
          "Move",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"displacement", "Displacement"},
           {"moving", "Moving"}, {"input_format", "@input_format"},
@@ -77283,30 +77362,31 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"("NoSurf":false,"Nreg":false,"Opnbdy":false})",
          R"({})"},
         {"remesh",
-         "Replace a surface mesh's triangulation with a new,\nnear-uniformly-sized, well-shaped o"
-         "ne at num_clusters vertices\n(approximated centroidal Voronoi diagram clustering). Unli"
-         "ke every\nother resolution-changing tool, the output has NO correspondence to\nthe inpu"
-         "t -- point_data/cell_data/named regions are dropped,\nfield_data is carried; use interp"
-         "olate/conservative_interpolate to\ntransfer a field onto the result. metric is \"isotro"
-         "pic\" (default,\nfast, rounds sharp features), \"quadric\" (Garland-Heckbert error,\npr"
-         "eserves sharp edges/corners), or \"anisotropic\" (clusters shaped by\na local curvature"
-         " tensor, elongated along low-curvature directions --\nsee max_anisotropy). gradation is"
-         " the curvature-gradation exponent\ngamma in the item weight area * kappa**gamma (0.0 de"
-         "fault disables\ngradation). preserve_boundary (default True) seeds and pins the\ninput'"
-         "s open boundary and emits a line dual cell along it, a no-op\non a closed mesh. max_ani"
-         "sotropy (default 4.0) is, under\nmetric=\"anisotropic\", the maximum ratio between the "
-         "two in-plane\ntarget edge lengths a curvature tensor may request; 1.0 recovers\nthe iso"
-         "tropic shape; an error to set away from the default under\nany other metric.",
+         "Replace a surface mesh's triangulation with a new,\nnear-uniformly-sized, well-shaped "
+         "one at num_clusters vertices\n(approximated centroidal Voronoi diagram clustering). "
+         "Unlike every\nother resolution-changing tool, the output has NO correspondence to\nthe "
+         "input -- point_data/cell_data/named regions are dropped,\nfield_data is carried; use "
+         "interpolate/conservative_interpolate to\ntransfer a field onto the result. metric is "
+         "\"isotropic\" (default,\nfast, rounds sharp features), \"quadric\" (Garland-Heckbert "
+         "error,\npreserves sharp edges/corners), or \"anisotropic\" (clusters shaped by\na "
+         "local curvature tensor, elongated along low-curvature directions --\nsee "
+         "max_anisotropy). gradation is the curvature-gradation exponent\ngamma in the item "
+         "weight area * kappa**gamma (0.0 default disables\ngradation). preserve_boundary "
+         "(default True) seeds and pins the\ninput's open boundary and emits a line dual cell "
+         "along it, a no-op\non a closed mesh. max_anisotropy (default 4.0) is, "
+         "under\nmetric=\"anisotropic\", the maximum ratio between the two in-plane\ntarget edge "
+         "lengths a curvature tensor may request; 1.0 recovers\nthe isotropic shape; an error to "
+         "set away from the default under\nany other metric.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"num_clusters":{"type":"integer"},"input_format":{"anyOf":[{"type":"string)"
-         R"("},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null},"subdivide":{"anyOf":[{"type":"integer"},{"type":"null")"
-         R"(}],"default":null},"subsample_ratio":{"type":"number","default":10.0},"max_subdivide)"
-         R"(":{"type":"integer","default":4},"max_iterations":{"type":"integer","default":100},")"
-         R"(max_repair_passes":{"type":"integer","default":10},"metric":{"type":"string","defaul)"
-         R"(t":"isotropic"},"gradation":{"type":"number","default":0.0},"preserve_boundary":{"ty)"
-         R"(pe":"boolean","default":true},"max_anisotropy":{"type":"number","default":4.0}},"req)"
-         R"(uired":["input_path","output_path","num_clusters"]})",
+         R"("string"},"num_clusters":{"type":"integer"},"input_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string")"
+         R"(},{"type":"null"}],"default":null},"subdivide":{"anyOf":[{"type":"integer"},{"type":)"
+         R"("null"}],"default":null},"subsample_ratio":{"type":"number","default":10.0},")"
+         R"(max_subdivide":{"type":"integer","default":4},"max_iterations":{"type":"integer",")"
+         R"(default":100},"max_repair_passes":{"type":"integer","default":10},"metric":{"type":")"
+         R"(string","default":"isotropic"},"gradation":{"type":"number","default":0.0},")"
+         R"(preserve_boundary":{"type":"boolean","default":true},"max_anisotropy":{"type":")"
+         R"(number","default":4.0}},"required":["input_path","output_path","num_clusters"]})",
          "Remesh",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"num_clusters", "NumClusters"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -77319,27 +77399,28 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"remesh_volume",
-         "Retetrahedralize a volume mesh (or closed surface) at a chosen\nresolution by isosurfac"
-         "e stuffing -- the volumetric sibling of remesh.\nGive exactly one of resolution (nx, ny"
-         ", nz) or cell_size. Like remesh,\nthe output has NO correspondence to the input -- poin"
-         "t_data/cell_data/\nnamed regions are dropped, field_data is carried. method=\"stuffing"
-         "\"\n(default) fills the cut cells from the stencils of Labelle and\nShewchuk, so every "
-         "dihedral angle lies between 10.7 and 164.8 degrees\nand the boundary is closed and mani"
-         "fold; \"cut\" (the default before\nv24.0.0) warps the lattice and cuts it, where warp_f"
-         "raction (0-1, 0.35,\nfor this method alone) trades a chance of non-manifold boundary ed"
-         "ges\nfor better boundary tetrahedra. Reports num_tets,\nnum_vertices_warped, num_warp_r"
-         "efused, num_non_manifold_edges,\nmin_dihedral, max_dihedral and warnings.",
+         "Retetrahedralize a volume mesh (or closed surface) at a chosen\nresolution by "
+         "isosurface stuffing -- the volumetric sibling of remesh.\nGive exactly one of "
+         "resolution (nx, ny, nz) or cell_size. Like remesh,\nthe output has NO correspondence "
+         "to the input -- point_data/cell_data/\nnamed regions are dropped, field_data is "
+         "carried. method=\"stuffing\"\n(default) fills the cut cells from the stencils of "
+         "Labelle and\nShewchuk, so every dihedral angle lies between 10.7 and 164.8 "
+         "degrees\nand the boundary is closed and manifold; \"cut\" (the default "
+         "before\nv24.0.0) warps the lattice and cuts it, where warp_fraction (0-1, 0.35,\nfor "
+         "this method alone) trades a chance of non-manifold boundary edges\nfor better boundary "
+         "tetrahedra. Reports num_tets,\nnum_vertices_warped, num_warp_refused, "
+         "num_non_manifold_edges,\nmin_dihedral, max_dihedral and warnings.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"reso)"
-         R"(lution":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":"null"}],"defa)"
-         R"(ult":null},"cell_size":{"anyOf":[{"type":"number"},{"type":"null"}],"default":null},)"
-         R"("bounds":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}],"defa)"
-         R"(ult":null},"padding":{"type":"number","default":0.0},"padding_relative":{"type":"num)"
-         R"(ber","default":0.1},"max_cells":{"type":"integer","default":20000000},"max_tets":{"t)"
-         R"(ype":"integer","default":20000000},"warp_fraction":{"type":"number","default":0.35},)"
-         R"("watertight_check":{"type":"string","default":"warn"},"method":{"type":"string","def)"
-         R"(ault":"stuffing"}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(resolution":{"anyOf":[{"type":"array","items":{"type":"integer"}},{"type":"null"}],")"
+         R"(default":null},"cell_size":{"anyOf":[{"type":"number"},{"type":"null"}],"default":)"
+         R"(null},"bounds":{"anyOf":[{"type":"array","items":{"type":"number"}},{"type":"null"}])"
+         R"(,"default":null},"padding":{"type":"number","default":0.0},"padding_relative":{")"
+         R"(type":"number","default":0.1},"max_cells":{"type":"integer","default":20000000},")"
+         R"(max_tets":{"type":"integer","default":20000000},"warp_fraction":{"type":"number",")"
+         R"(default":0.35},"watertight_check":{"type":"string","default":"warn"},"method":{")"
+         R"(type":"string","default":"stuffing"}},"required":["input_path","output_path"]})",
          "RemeshVolume",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"resolution", "Resolution"},
@@ -77352,30 +77433,30 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})"},
         {"optimize_volume",
          "ODT-remesh a tetrahedral mesh: raise its worst element quality by\nrelocating vertices "
-         "AND changing connectivity.\nobjective=\"worst\" (the default) raises the least dihedral"
-         " angle and\nnever lowers it -- guarded ODT relocation, 2-3 flips, edge removal and\nmul"
-         "ti-face removal over rings of up to max_ring_size tets, and\nworst-cell smoothing; \"en"
-         "ergy\" is the ODT energy with scaled-Jacobian\nflips, which can lower it. insert_vertic"
-         "es adds a point inside the\ncavity of each cell under improve_below degrees, and reconn"
-         "ect\nre-tetrahedralizes a small cavity around it without a point (\"worst\" only; repor"
-         "ted\nas num_inserted and num_reconnected). Reports the flip counts, num_edge_removals,"
-         "\nnum_multi_face_removals, num_worst_smoothed, and the least scaled\nJacobian and dihed"
-         "ral angle (min_dihedral_before/after) in and out.\nThe genuine \"ODT remeshing\" siblin"
-         "g of remesh_volume (which generates a\nfresh lattice mesh) and of smooth method=\"odt\""
-         " (which only moves points\non fixed connectivity). Tet-only and C++-core-only. The poin"
-         "t set is\ninvariant (inserted points are appended), so point_data and named Point regio"
-         "ns carry; cell_data and\nCell/Side regions are dropped. With preserve_boundary the boun"
-         "dary\nsurface is exactly preserved.",
+         "AND changing connectivity.\nobjective=\"worst\" (the default) raises the least "
+         "dihedral angle and\nnever lowers it -- guarded ODT relocation, 2-3 flips, edge removal "
+         "and\nmulti-face removal over rings of up to max_ring_size tets, and\nworst-cell "
+         "smoothing; \"energy\" is the ODT energy with scaled-Jacobian\nflips, which can lower "
+         "it. insert_vertices adds a point inside the\ncavity of each cell under improve_below "
+         "degrees, and reconnect\nre-tetrahedralizes a small cavity around it without a point "
+         "(\"worst\" only; reported\nas num_inserted and num_reconnected). Reports the flip "
+         "counts, num_edge_removals,\nnum_multi_face_removals, num_worst_smoothed, and the least "
+         "scaled\nJacobian and dihedral angle (min_dihedral_before/after) in and out.\nThe "
+         "genuine \"ODT remeshing\" sibling of remesh_volume (which generates a\nfresh lattice "
+         "mesh) and of smooth method=\"odt\" (which only moves points\non fixed connectivity). "
+         "Tet-only and C++-core-only. The point set is\ninvariant (inserted points are "
+         "appended), so point_data and named Point regions carry; cell_data and\nCell/Side "
+         "regions are dropped. With preserve_boundary the boundary\nsurface is exactly preserved.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"max_)"
-         R"(iterations":{"type":"integer","default":10},"relocate":{"type":"boolean","default":t)"
-         R"(rue},"flip":{"type":"boolean","default":true},"preserve_boundary":{"type":"boolean",)"
-         R"("default":true},"min_improvement":{"type":"number","default":1e-06},"objective":{"ty)"
-         R"(pe":"string","default":"worst"},"max_ring_size":{"type":"integer","default":7},"inse)"
-         R"(rt_vertices":{"type":"boolean","default":false},"reconnect":{"type":"boolean","defau)"
-         R"(lt":false},"improve_below":{"type":"number","default":20.0}},"required":["input_path)"
-         R"(","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(max_iterations":{"type":"integer","default":10},"relocate":{"type":"boolean",")"
+         R"(default":true},"flip":{"type":"boolean","default":true},"preserve_boundary":{"type":)"
+         R"("boolean","default":true},"min_improvement":{"type":"number","default":1e-06},")"
+         R"(objective":{"type":"string","default":"worst"},"max_ring_size":{"type":"integer",")"
+         R"(default":7},"insert_vertices":{"type":"boolean","default":false},"reconnect":{"type")"
+         R"(:"boolean","default":false},"improve_below":{"type":"number","default":20.0}},")"
+         R"(required":["input_path","output_path"]})",
          "OptimizeVolume",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"max_iterations", "MaxIterations"},
@@ -77387,35 +77468,36 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"adapt_surface",
-         "Remesh a surface (triangles, quadrilaterals or polygons in,\ntriangles out) into fewer,"
-         " better-shaped triangles: each iteration\ncollapses edges shorter than 4/5 of the targe"
-         "t size, splits those\nlonger than 4/3, swaps and smooths, never leaving the input by mo"
-         "re\nthan hausd (default 1e-3 of the diagonal). sizing \"geometry\" (default)\ntakes the"
-         " size from the curvature, up to hmax where flat; \"input\"\nkeeps the input's own resol"
-         "ution; size_array names a point field.\nhgrad bounds how fast the size grows. Corners s"
-         "tay, ridge vertices\nslide along their chain; material_arrays (cell data), regions and "
-         "the\nrim are kept. A last pass works towards min_angle degrees; what stays\nunder it is"
-         " counted in num_below_min_angle. Reports the counts, the\nedits, the refusals by guard,"
-         " the angles, max_deviation, the areas,\ntimings and warnings. It bounds the distance, n"
-         "ot self-intersection,\nunless avoid_intersections refuses edits whose triangles would m"
-         "eet\nothers (counted in num_rejected_by_intersection).\nC++-core-only. See doc/adapt_su"
-         "rface.md.",
+         "Remesh a surface (triangles, quadrilaterals or polygons in,\ntriangles out) into "
+         "fewer, better-shaped triangles: each iteration\ncollapses edges shorter than 4/5 of "
+         "the target size, splits those\nlonger than 4/3, swaps and smooths, never leaving the "
+         "input by more\nthan hausd (default 1e-3 of the diagonal). sizing \"geometry\" "
+         "(default)\ntakes the size from the curvature, up to hmax where flat; \"input\"\nkeeps "
+         "the input's own resolution; size_array names a point field.\nhgrad bounds how fast the "
+         "size grows. Corners stay, ridge vertices\nslide along their chain; material_arrays "
+         "(cell data), regions and the\nrim are kept. A last pass works towards min_angle "
+         "degrees; what stays\nunder it is counted in num_below_min_angle. Reports the counts, "
+         "the\nedits, the refusals by guard, the angles, max_deviation, the areas,\ntimings and "
+         "warnings. It bounds the distance, not self-intersection,\nunless avoid_intersections "
+         "refuses edits whose triangles would meet\nothers (counted in "
+         "num_rejected_by_intersection).\nC++-core-only. See doc/adapt_surface.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"hmin)"
-         R"(":{"type":"number","default":0.0},"hmax":{"type":"number","default":0.0},"hgrad":{"t)"
-         R"(ype":"number","default":1.3},"hausd":{"type":"number","default":0.0},"hausd_relative)"
-         R"(":{"type":"boolean","default":false},"size_array":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"sizing":{"type":"string","default":"geometry"},"min_angl)"
-         R"(e":{"type":"number","default":30.0},"feature_angle":{"type":"number","default":30.0})"
-         R"(,"corner_angle":{"type":"number","default":30.0},"max_normal_deviation":{"type":"num)"
-         R"(ber","default":30.0},"preserve_boundary":{"type":"boolean","default":false},"preserv)"
-         R"(e_features":{"type":"boolean","default":true},"max_iterations":{"type":"integer","de)"
-         R"(fault":10},"material_arrays":{"anyOf":[{"type":"array","items":{"type":"string"}},{")"
-         R"(type":"null"}],"default":null},"collapse":{"type":"boolean","default":true},"split":)"
-         R"({"type":"boolean","default":true},"swap":{"type":"boolean","default":true},"smooth":)"
-         R"({"type":"boolean","default":true},"avoid_intersections":{"type":"boolean","default":)"
-         R"(false}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(hmin":{"type":"number","default":0.0},"hmax":{"type":"number","default":0.0},"hgrad")"
+         R"(:{"type":"number","default":1.3},"hausd":{"type":"number","default":0.0},")"
+         R"(hausd_relative":{"type":"boolean","default":false},"size_array":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"sizing":{"type":"string","default":")"
+         R"(geometry"},"min_angle":{"type":"number","default":30.0},"feature_angle":{"type":")"
+         R"(number","default":30.0},"corner_angle":{"type":"number","default":30.0},")"
+         R"(max_normal_deviation":{"type":"number","default":30.0},"preserve_boundary":{"type":")"
+         R"(boolean","default":false},"preserve_features":{"type":"boolean","default":true},")"
+         R"(max_iterations":{"type":"integer","default":10},"material_arrays":{"anyOf":[{"type":)"
+         R"("array","items":{"type":"string"}},{"type":"null"}],"default":null},"collapse":{")"
+         R"(type":"boolean","default":true},"split":{"type":"boolean","default":true},"swap":{")"
+         R"(type":"boolean","default":true},"smooth":{"type":"boolean","default":true},")"
+         R"(avoid_intersections":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(output_path"]})",
          "AdaptSurface",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"hmin", "Hmin"}, {"hmax", "Hmax"},
@@ -77433,39 +77515,40 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"adapt_volume",
          "Remesh a valid but over-refined tetrahedral mesh (typically\noctree_mesh's tet output) "
          "into fewer, better-shaped tetrahedra: each\niteration collapses edges shorter than 4/5 "
-         "of the target size, splits\nthose longer than 4/3, swaps (2-3, 3-2, edge and multi-face"
-         " removal)\nand smooths (ODT or AMIPS inside; tangential moves projected back on\nthe bo"
-         "undary). The size field keeps the boundary's own resolution\n(raised by hmin) and grade"
-         "s inside to hmax at gradation hgrad; the\nboundary stays within hausd of the input's (d"
-         "efault 1e-3 of the\ndiagonal). Corners stay, ridge vertices slide along their chain,\ns"
-         "urface vertices within their patch; material interfaces, regions and\nside tags are kep"
-         "t, other cell_data dropped. Every edit is guarded by\nexact orientation tests and the q"
-         "uality floor quality_min.\npreserve_boundary freezes the boundary bit for bit; boundary"
-         "_sizing\n\"geometry\" sizes the boundary by curvature (hmax where flat, as MMG\ndoes) i"
-         "nstead of keeping its resolution. insert_vertices and reconnect\nfinish with a pass ove"
-         "r the cells under improve_below degrees (see\noptimize_volume). Reports the counts\nbef"
-         "ore/after, the edits, the refusals by guard (num_rejected_by_*),\nthe dihedral range, m"
-         "ax_boundary_deviation (the symmetric Hausdorff\ndistance to the input boundary), the vo"
-         "lumes, region_volume_change and\ntimings. Tet-only and C++-core-only. See doc/adapt_vol"
-         "ume.md.",
+         "of the target size, splits\nthose longer than 4/3, swaps (2-3, 3-2, edge and "
+         "multi-face removal)\nand smooths (ODT or AMIPS inside; tangential moves projected back "
+         "on\nthe boundary). The size field keeps the boundary's own resolution\n(raised by "
+         "hmin) and grades inside to hmax at gradation hgrad; the\nboundary stays within hausd "
+         "of the input's (default 1e-3 of the\ndiagonal). Corners stay, ridge vertices slide "
+         "along their chain,\nsurface vertices within their patch; material interfaces, regions "
+         "and\nside tags are kept, other cell_data dropped. Every edit is guarded by\nexact "
+         "orientation tests and the quality floor quality_min.\npreserve_boundary freezes the "
+         "boundary bit for bit; boundary_sizing\n\"geometry\" sizes the boundary by curvature "
+         "(hmax where flat, as MMG\ndoes) instead of keeping its resolution. insert_vertices and "
+         "reconnect\nfinish with a pass over the cells under improve_below degrees "
+         "(see\noptimize_volume). Reports the counts\nbefore/after, the edits, the refusals by "
+         "guard (num_rejected_by_*),\nthe dihedral range, max_boundary_deviation (the symmetric "
+         "Hausdorff\ndistance to the input boundary), the volumes, region_volume_change "
+         "and\ntimings. Tet-only and C++-core-only. See doc/adapt_volume.md.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"hmin)"
-         R"(":{"type":"number","default":0.0},"hmax":{"type":"number","default":0.0},"hgrad":{"t)"
-         R"(ype":"number","default":1.3},"hausd":{"type":"number","default":0.0},"hausd_relative)"
-         R"(":{"type":"boolean","default":false},"size_array":{"anyOf":[{"type":"string"},{"type)"
-         R"(":"null"}],"default":null},"curvature_sizing":{"type":"boolean","default":false},"fe)"
-         R"(ature_angle":{"type":"number","default":30.0},"corner_angle":{"type":"number","defau)"
-         R"(lt":30.0},"max_normal_deviation":{"type":"number","default":30.0},"preserve_boundary)"
-         R"(":{"type":"boolean","default":false},"preserve_features":{"type":"boolean","default")"
-         R"(:true},"quality_metric":{"type":"string","default":"min_dihedral"},"quality_min":{"t)"
-         R"(ype":"number","default":-1.0},"max_iterations":{"type":"integer","default":10},"targ)"
-         R"(et_min_dihedral":{"type":"number","default":0.0},"collapse":{"type":"boolean","defau)"
-         R"(lt":true},"split":{"type":"boolean","default":true},"swap":{"type":"boolean","defaul)"
-         R"(t":true},"smooth":{"type":"boolean","default":true},"boundary_sizing":{"type":"strin)"
-         R"(g","default":"input"},"insert_vertices":{"type":"boolean","default":false},"reconnec)"
-         R"(t":{"type":"boolean","default":false},"improve_below":{"type":"number","default":20.)"
-         R"(0}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(hmin":{"type":"number","default":0.0},"hmax":{"type":"number","default":0.0},"hgrad")"
+         R"(:{"type":"number","default":1.3},"hausd":{"type":"number","default":0.0},")"
+         R"(hausd_relative":{"type":"boolean","default":false},"size_array":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"curvature_sizing":{"type":"boolean",")"
+         R"(default":false},"feature_angle":{"type":"number","default":30.0},"corner_angle":{")"
+         R"(type":"number","default":30.0},"max_normal_deviation":{"type":"number","default":30.)"
+         R"(0},"preserve_boundary":{"type":"boolean","default":false},"preserve_features":{")"
+         R"(type":"boolean","default":true},"quality_metric":{"type":"string","default":")"
+         R"(min_dihedral"},"quality_min":{"type":"number","default":-1.0},"max_iterations":{")"
+         R"(type":"integer","default":10},"target_min_dihedral":{"type":"number","default":0.0},)"
+         R"("collapse":{"type":"boolean","default":true},"split":{"type":"boolean","default":)"
+         R"(true},"swap":{"type":"boolean","default":true},"smooth":{"type":"boolean","default":)"
+         R"(true},"boundary_sizing":{"type":"string","default":"input"},"insert_vertices":{")"
+         R"(type":"boolean","default":false},"reconnect":{"type":"boolean","default":false},")"
+         R"(improve_below":{"type":"number","default":20.0}},"required":["input_path",")"
+         R"(output_path"]})",
          "AdaptVolume",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"hmin", "Hmin"}, {"hmax", "Hmax"},
@@ -77483,18 +77566,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"smooth",
-         "Smooth point coordinates (taubin, the feature-preserving default;\nlaplacian; or odt, o"
-         "ptimal-Delaunay-triangulation smoothing, tet-only\nand C++-core-only with no pure-Pytho"
-         "n fallback). Pure coordinate move;\nboundary and feature nodes pinned by default. lambd"
-         "a_factor < 0 means\nthe method's own default.",
+         "Smooth point coordinates (taubin, the feature-preserving default;\nlaplacian; or odt, "
+         "optimal-Delaunay-triangulation smoothing, tet-only\nand C++-core-only with no "
+         "pure-Python fallback). Pure coordinate move;\nboundary and feature nodes pinned by "
+         "default. lambda_factor < 0 means\nthe method's own default.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"meth)"
-         R"(od":{"type":"string","default":"taubin"},"iterations":{"type":"integer","default":10)"
-         R"(},"lambda_factor":{"type":"number","default":-1.0},"mu":{"type":"number","default":-)"
-         R"(0.34},"fix_boundary":{"type":"boolean","default":true},"preserve_features":{"type":")"
-         R"(boolean","default":true},"feature_angle":{"type":"number","default":30.0},"guard_inv)"
-         R"(ersion":{"type":"boolean","default":true}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(method":{"type":"string","default":"taubin"},"iterations":{"type":"integer",")"
+         R"(default":10},"lambda_factor":{"type":"number","default":-1.0},"mu":{"type":"number",)"
+         R"("default":-0.34},"fix_boundary":{"type":"boolean","default":true},")"
+         R"(preserve_features":{"type":"boolean","default":true},"feature_angle":{"type":")"
+         R"(number","default":30.0},"guard_inversion":{"type":"boolean","default":true}},")"
+         R"(required":["input_path","output_path"]})",
          "Smooth",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"method", "Method"}, {"iterations", "Iterations"},
@@ -77507,12 +77591,12 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
         {"merge",
          "Merge two or more mesh files into one; weld=true fuses coincident\npoints within atol. "
          "data_policy: intersection | fill.",
-         R"({"type":"object","properties":{"input_paths":{"type":"array","items":{"type":"string)"
-         R"("}},"output_path":{"type":"string"},"output_format":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null},"weld":{"type":"boolean","default":false},"atol":{"type)"
-         R"(":"number","default":1e-08},"source_tag":{"type":"boolean","default":true},"data_pol)"
-         R"(icy":{"type":"string","default":"intersection"},"drop_duplicate_cells":{"type":"bool)"
-         R"(ean","default":false}},"required":["input_paths","output_path"]})",
+         R"({"type":"object","properties":{"input_paths":{"type":"array","items":{"type":")"
+         R"(string"}},"output_path":{"type":"string"},"output_format":{"anyOf":[{"type":"string")"
+         R"(},{"type":"null"}],"default":null},"weld":{"type":"boolean","default":false},"atol":)"
+         R"({"type":"number","default":1e-08},"source_tag":{"type":"boolean","default":true},")"
+         R"(data_policy":{"type":"string","default":"intersection"},"drop_duplicate_cells":{")"
+         R"(type":"boolean","default":false}},"required":["input_paths","output_path"]})",
          "Merge",
          {{"input_paths", "@inputs"}, {"output_path", "@output"},
           {"output_format", "@output_format"}, {"weld", "Weld"}, {"atol", "Atol"},
@@ -77522,14 +77606,15 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"split",
-         "Split into submeshes (by: type | component | tag | region | regions;\ntag names an inte"
-         "ger cell-data array). Writes one file per piece into\noutput_dir (default: the input's "
-         "directory) and returns their paths.",
-         R"({"type":"object","properties":{"input_path":{"type":"string"},"input_format":{"anyOf)"
-         R"(":[{"type":"string"},{"type":"null"}],"default":null},"by":{"type":"string","default)"
-         R"(":"type"},"tag":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"output)"
-         R"(_dir":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"name_template":{)"
-         R"("type":"string","default":"{stem}_{key}.vtu"}},"required":["input_path"]})",
+         "Split into submeshes (by: type | component | tag | region | regions;\ntag names an "
+         "integer cell-data array). Writes one file per piece into\noutput_dir (default: the "
+         "input's directory) and returns their paths.",
+         R"({"type":"object","properties":{"input_path":{"type":"string"},"input_format":{")"
+         R"(anyOf":[{"type":"string"},{"type":"null"}],"default":null},"by":{"type":"string",")"
+         R"(default":"type"},"tag":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},)"
+         R"("output_dir":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(name_template":{"type":"string","default":"{stem}_{key}.vtu"}},"required":[")"
+         R"(input_path"]})",
          "Split",
          {{"input_path", "@input"}, {"input_format", "@input_format"}, {"by", "By"},
           {"tag", "Tag"}, {"output_dir", "@output_dir"}, {"name_template", "@name_template"}},
@@ -77537,20 +77622,22 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"By":"type"})",
          R"({})"},
         {"partition",
-         "Partition into exactly nparts balanced pieces (method: auto | sfc |\nkahip, or a regist"
-         "ered graph partitioner such as metis | scotch;\nconnected_parts makes every non-empty p"
-         "art one facet-connected piece).\nWrites one file per part and returns their paths; a\nn"
-         "ame_template ending in .pvtu/.pvtp with no {part} writes one\nparallel index over every"
-         " part instead (halo layers kept as\nvtkGhostType) and also returns its path as `index`.",
-         R"({"type":"object","properties":{"input_path":{"type":"string"},"nparts":{"type":"inte)"
-         R"(ger"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"m)"
-         R"(ethod":{"type":"string","default":"auto"},"imbalance":{"type":"number","default":0.0)"
-         R"(3},"mode":{"type":"string","default":"eco"},"seed":{"type":"integer","default":0},"r)"
-         R"(ecord_ids":{"type":"boolean","default":false},"ghost_layers":{"type":"integer","defa)"
-         R"(ult":0},"weights":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"outp)"
-         R"(ut_dir":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"name_template")"
-         R"(:{"type":"string","default":"{stem}_part{part}.vtu"},"connected_parts":{"type":"bool)"
-         R"(ean","default":false}},"required":["input_path","nparts"]})",
+         "Partition into exactly nparts balanced pieces (method: auto | sfc |\nkahip, or a "
+         "registered graph partitioner such as metis | scotch;\nconnected_parts makes every "
+         "non-empty part one facet-connected piece).\nWrites one file per part and returns their "
+         "paths; a\nname_template ending in .pvtu/.pvtp with no {part} writes one\nparallel "
+         "index over every part instead (halo layers kept as\nvtkGhostType) and also returns its "
+         "path as `index`.",
+         R"({"type":"object","properties":{"input_path":{"type":"string"},"nparts":{"type":")"
+         R"(integer"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"method":{"type":"string","default":"auto"},"imbalance":{"type":"number",")"
+         R"(default":0.03},"mode":{"type":"string","default":"eco"},"seed":{"type":"integer",")"
+         R"(default":0},"record_ids":{"type":"boolean","default":false},"ghost_layers":{"type":")"
+         R"(integer","default":0},"weights":{"anyOf":[{"type":"string"},{"type":"null"}],")"
+         R"(default":null},"output_dir":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"name_template":{"type":"string","default":"{stem}_part{part}.vtu"},")"
+         R"(connected_parts":{"type":"boolean","default":false}},"required":["input_path",")"
+         R"(nparts"]})",
          "Partition",
          {{"input_path", "@input"}, {"nparts", "Nparts"}, {"input_format", "@input_format"},
           {"method", "Method"}, {"imbalance", "Imbalance"}, {"mode", "Mode"}, {"seed", "Seed"},
@@ -77561,19 +77648,19 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Mode":"eco","RecordIds":false,"GhostLayers":0})",
          R"({})"},
         {"filter_points",
-         "Remove outliers from and thin a point cloud; steps run in order and\nare off at 0: stat"
-         "istical outlier removal (statistical_k neighbours,\nstd_ratio), radius outlier removal "
-         "(radius, min_neighbors), voxel\nthinning (voxel_size; voxel_mode 'nearest' or 'average'"
-         ") and\nPoisson-disk thinning (min_distance). Writes the surviving points; the\nreport c"
-         "ounts what each step removed.",
+         "Remove outliers from and thin a point cloud; steps run in order and\nare off at 0: "
+         "statistical outlier removal (statistical_k neighbours,\nstd_ratio), radius outlier "
+         "removal (radius, min_neighbors), voxel\nthinning (voxel_size; voxel_mode 'nearest' or "
+         "'average') and\nPoisson-disk thinning (min_distance). Writes the surviving points; "
+         "the\nreport counts what each step removed.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"stat)"
-         R"(istical_k":{"type":"integer","default":0},"std_ratio":{"type":"number","default":1.0)"
-         R"(},"radius":{"type":"number","default":0.0},"min_neighbors":{"type":"integer","defaul)"
-         R"(t":4},"voxel_size":{"type":"number","default":0.0},"min_distance":{"type":"number",")"
-         R"(default":0.0},"voxel_mode":{"type":"string","default":"nearest"}},"required":["input)"
-         R"(_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(statistical_k":{"type":"integer","default":0},"std_ratio":{"type":"number","default")"
+         R"(:1.0},"radius":{"type":"number","default":0.0},"min_neighbors":{"type":"integer",")"
+         R"(default":4},"voxel_size":{"type":"number","default":0.0},"min_distance":{"type":")"
+         R"(number","default":0.0},"voxel_mode":{"type":"string","default":"nearest"}},")"
+         R"(required":["input_path","output_path"]})",
          "FilterPoints",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"statistical_k", "StatisticalK"},
@@ -77583,16 +77670,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"StatisticalK":0,"MinNeighbors":4})",
          R"({})"},
         {"interpolate",
-         "Sample the source mesh's data arrays onto the target mesh's geometry (method: nearest |"
-         " barycentric); writes the target copy with the sampled arrays attached.",
+         "Sample the source mesh's data arrays onto the target mesh's geometry (method: nearest "
+         "| barycentric); writes the target copy with the sampled arrays attached.",
          R"({"type":"object","properties":{"source_path":{"type":"string"},"target_path":{"type")"
-         R"(:"string"},"output_path":{"type":"string"},"target_format":{"anyOf":[{"type":"string)"
-         R"("},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"ty)"
-         R"(pe":"null"}],"default":null},"method":{"type":"string","default":"nearest"},"arrays")"
-         R"(:{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],"default":nul)"
-         R"(l},"extrapolate":{"type":"boolean","default":false},"default_value":{"type":"number")"
-         R"(,"default":0.0},"on_conflict":{"type":"string","default":"error"}},"required":["sour)"
-         R"(ce_path","target_path","output_path"]})",
+         R"(:"string"},"output_path":{"type":"string"},"target_format":{"anyOf":[{"type":")"
+         R"(string"},{"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string")"
+         R"(},{"type":"null"}],"default":null},"method":{"type":"string","default":"nearest"},")"
+         R"(arrays":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}],")"
+         R"(default":null},"extrapolate":{"type":"boolean","default":false},"default_value":{")"
+         R"(type":"number","default":0.0},"on_conflict":{"type":"string","default":"error"}},")"
+         R"(required":["source_path","target_path","output_path"]})",
          "Interpolate",
          {{"source_path", "Inputs"}, {"target_path", "@input"}, {"output_path", "@output"},
           {"target_format", "@input_format"}, {"output_format", "@output_format"},
@@ -77602,17 +77689,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"data_calc",
-         "Evaluate an arithmetic expression over data arrays into a new array (operators + - * /,"
-         " functions abs/sqrt/min/max/norm and exp/log/log10/ sin/cos/tan/asin/acos/atan/atan2/si"
-         "nh/cosh/tanh/floor/ceil/sign/pow and dot/cross/det/trace/transpose/mag/matmul/outer/inv"
-         " and the mesh-aware grad/div/curl (of a point_data array) and area()/volume()/size(); b"
-         "ack-tick-quote names with spaces, e.g. \"speed = norm(velocity)\").",
+         "Evaluate an arithmetic expression over data arrays into a new array (operators + - * "
+         "/, functions abs/sqrt/min/max/norm and exp/log/log10/ "
+         "sin/cos/tan/asin/acos/atan/atan2/sinh/cosh/tanh/floor/ceil/sign/pow and "
+         "dot/cross/det/trace/transpose/mag/matmul/outer/inv and the mesh-aware grad/div/curl "
+         "(of a point_data array) and area()/volume()/size(); back-tick-quote names with spaces, "
+         "e.g. \"speed = norm(velocity)\").",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
          R"("string"},"expression":{"type":"string"},"input_format":{"anyOf":[{"type":"string"},)"
          R"({"type":"null"}],"default":null},"output_format":{"anyOf":[{"type":"string"},{"type")"
          R"(:"null"}],"default":null},"location":{"type":"string","default":"point"},"overwrite")"
-         R"(:{"type":"boolean","default":false}},"required":["input_path","output_path","express)"
-         R"(ion"]})",
+         R"(:{"type":"boolean","default":false}},"required":["input_path","output_path",")"
+         R"(expression"]})",
          "DataCalc",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"expression", "Expr"},
           {"input_format", "@input_format"}, {"output_format", "@output_format"},
@@ -77621,17 +77709,17 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({})",
          R"({})"},
         {"data_condition",
-         "Condition data values: clamp to [lo, hi], normalize into [lo, hi], or standardize (zero"
-         " mean, unit std). scope: component | magnitude.",
+         "Condition data values: clamp to [lo, hi], normalize into [lo, hi], or standardize "
+         "(zero mean, unit std). scope: component | magnitude.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"oper)"
-         R"(ation":{"type":"string","default":"clamp"},"location":{"type":"string","default":"po)"
-         R"(int"},"arrays":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":"null"}])"
-         R"(,"default":null},"scope":{"type":"string","default":"component"},"lo":{"type":"numbe)"
-         R"(r","default":0.0},"hi":{"type":"number","default":1.0},"nan_policy":{"type":"string")"
-         R"(,"default":"ignore"},"nan_replacement":{"type":"number","default":0.0},"suffix":{"ty)"
-         R"(pe":"string","default":""}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(operation":{"type":"string","default":"clamp"},"location":{"type":"string","default")"
+         R"(:"point"},"arrays":{"anyOf":[{"type":"array","items":{"type":"string"}},{"type":")"
+         R"(null"}],"default":null},"scope":{"type":"string","default":"component"},"lo":{"type")"
+         R"(:"number","default":0.0},"hi":{"type":"number","default":1.0},"nan_policy":{"type":")"
+         R"(string","default":"ignore"},"nan_replacement":{"type":"number","default":0.0},")"
+         R"(suffix":{"type":"string","default":""}},"required":["input_path","output_path"]})",
          "DataCondition",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"operation", "Mode"}, {"location", "Location"},
@@ -77641,18 +77729,18 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
          R"({"Mode":"clamp","Scope":"component","NanPolicy":"ignore"})",
          R"({})"},
         {"tensor_invariants",
-         "von Mises / principal / hydrostatic / deviatoric of a symmetric\n(6-component) or gener"
-         "al 3x3 (9-component) tensor array. outputs: any\nof mises | principal | hydrostatic | d"
-         "eviatoric (default: these four) or the\nopt-in trace | determinant | invariants | inver"
-         "se | eigenvectors.",
+         "von Mises / principal / hydrostatic / deviatoric of a symmetric\n(6-component) or "
+         "general 3x3 (9-component) tensor array. outputs: any\nof mises | principal | "
+         "hydrostatic | deviatoric (default: these four) or the\nopt-in trace | determinant | "
+         "invariants | inverse | eigenvectors.",
          R"({"type":"object","properties":{"input_path":{"type":"string"},"output_path":{"type":)"
-         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null)"
-         R"(},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},"loca)"
-         R"(tion":{"type":"string","default":"point"},"arrays":{"anyOf":[{"type":"array","items")"
-         R"(:{"type":"string"}},{"type":"null"}],"default":null},"outputs":{"anyOf":[{"type":"ar)"
-         R"(ray","items":{"type":"string"}},{"type":"null"}],"default":null},"prefix":{"type":"s)"
-         R"(tring","default":""},"suffix":{"type":"string","default":""},"overwrite":{"type":"bo)"
-         R"(olean","default":true}},"required":["input_path","output_path"]})",
+         R"("string"},"input_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":)"
+         R"(null},"output_format":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null},")"
+         R"(location":{"type":"string","default":"point"},"arrays":{"anyOf":[{"type":"array",")"
+         R"(items":{"type":"string"}},{"type":"null"}],"default":null},"outputs":{"anyOf":[{")"
+         R"(type":"array","items":{"type":"string"}},{"type":"null"}],"default":null},"prefix":{)"
+         R"("type":"string","default":""},"suffix":{"type":"string","default":""},"overwrite":{")"
+         R"(type":"boolean","default":true}},"required":["input_path","output_path"]})",
          "TensorInvariants",
          {{"input_path", "@input"}, {"output_path", "@output"}, {"input_format", "@input_format"},
           {"output_format", "@output_format"}, {"location", "Location"}, {"arrays", "Names"},
@@ -77668,16 +77756,16 @@ inline const std::vector<McpToolRow>& mcp_tool_table() {
 
 /// What `initialize` tells the model, unless the host says something else.
 inline const char* mcp_default_instructions() {
-    return "meshio++ mesh I/O and processing. All tools are file-path based:\nthey read mesh file"
-           "s (40+ formats: VTK/VTU/VTP, Gmsh, Exodus, MED, Abaqus,\nSTL, OBJ, PLY, XDMF, CGNS, ."
-           "..), operate, and write output files, returning a\nJSON report. Start with `formats` "
-           "to see supported formats, `info` for a fast\nfile summary, and `convert` to translate"
-           " between formats. Inspection tools\n(`stats`, `quality`, `data_info`, `regions`, `dif"
-           "f`) return reports without\nwriting anything. Mesh operations (clean, refine, decimat"
-           "e, smooth, slice,\npartition, ...) take input_path/output_path. Paths may be confined"
-           " to a root\ndirectory by the server's --root option. Parsed inputs are cached between"
-           "\ncalls and re-read whenever the file changes, so asking several questions of\none fi"
-           "le is cheap.";
+    return "meshio++ mesh I/O and processing. All tools are file-path based:\nthey read mesh "
+           "files (40+ formats: VTK/VTU/VTP, Gmsh, Exodus, MED, Abaqus,\nSTL, OBJ, PLY, XDMF, "
+           "CGNS, ...), operate, and write output files, returning a\nJSON report. Start with "
+           "`formats` to see supported formats, `info` for a fast\nfile summary, and `convert` "
+           "to translate between formats. Inspection tools\n(`stats`, `quality`, `data_info`, "
+           "`regions`, `diff`) return reports without\nwriting anything. Mesh operations (clean, "
+           "refine, decimate, smooth, slice,\npartition, ...) take input_path/output_path. Paths "
+           "may be confined to a root\ndirectory by the server's --root option. Parsed inputs "
+           "are cached between\ncalls and re-read whenever the file changes, so asking several "
+           "questions of\none file is cheap.";
 }
 
 /// Formats whose reader follows other files, which the entry file's identity does

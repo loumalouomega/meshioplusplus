@@ -180,8 +180,9 @@ def _unsafe_formats():
 
 
 def _literal(text, indent):
-    """A C++ string literal, split so no line passes 100 columns."""
-    pieces, cur = [], ""
+    """A C++ string literal, split after a space so no line passes 100
+    columns."""
+    pieces, cur, words = [], "", 0
     for byte in text.encode("utf-8"):
         char = chr(byte)
         if byte < 32 or byte > 126:
@@ -189,9 +190,12 @@ def _literal(text, indent):
         elif char in '\\"':
             char = "\\" + char
         if len(cur) + len(char) > 96 - indent:
-            pieces.append(cur)
-            cur = ""
+            words = words or len(cur)
+            pieces.append(cur[:words])
+            cur, words = cur[words:], 0
         cur += char
+        if char == " ":
+            words = len(cur)
     pieces.append(cur)
     return ("\n" + " " * indent).join(f'"{p}"' for p in pieces)
 
@@ -200,7 +204,8 @@ def _json(value, indent):
     """A JSON value as raw C++ string literals of at most 100 columns."""
     text = json.dumps(value, separators=(",", ":"))
     size = 93 - indent
-    pieces = [text[i : i + size] for i in range(0, len(text), size)]
+    # Broken after punctuation where there is any, so no word is cut in two.
+    pieces = re.findall(rf".{{1,{size - 1}}}\W|.{{1,{size}}}", text)
     return ("\n" + " " * indent).join(f'R"({p})"' for p in pieces)
 
 
