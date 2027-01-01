@@ -11,7 +11,7 @@ The [Abaqus](https://help.3ds.com/2024/english/dssimulia_established/SIMACAEMODR
 
 ## Reading & writing
 
-Native comma fields and data-section rows are source views, with nested include buffers kept alive through parsing and returned names/sets copied into owned storage. Lenient native numeric prefixes and trailing-empty comma semantics are unchanged; see the [deck-token evidence](../benchmarks.md#remaining-deck-token-views). This does not extend the Python reference's cross-include id-map behavior.
+Native comma fields and data-section rows are source views, with nested include buffers kept alive through parsing and returned names/sets copied into owned storage. Lenient native numeric prefixes and trailing-empty comma semantics are unchanged; see the [deck-token evidence](../benchmarks.md#remaining-deck-token-views).
 
 The native reader views mapped/buffered source lines, keeping each include source alive through its recursive parse. Data-section rows, names and returned arrays remain owned. Writer bytes and parsing behavior are unchanged; see the [deck-line comparison](../benchmarks.md#abaqus-ansys-coded-databases-marc-nastran-and-netgen-deck-line-batch).
 
@@ -30,11 +30,11 @@ meshioplusplus.abaqus.write("out.inp", mesh,
 
 ## File structure
 
-Comment lines start `**`; keyword lines start `*`. A keyword is extracted as `line.partition(",")[0].strip().replace("*","").upper()`. Recognized: `NODE`, `ELEMENT`, `NSET`, `ELSET`, `SURFACE`, `INCLUDE`, and `PART`/`ASSEMBLY`/`INSTANCE` (below); anything else is simply skipped line-by-line (not block-skipped) until the next `*` line.
+Comment lines start `**` and may stand anywhere, also between the data lines of a keyword; keyword lines start `*`. Recognized: `NODE`, `ELEMENT`, `NSET`, `ELSET`, `SURFACE`, `INCLUDE`, and `PART`/`ASSEMBLY`/`INSTANCE` (below); any other keyword is skipped with its data lines. Keywords, parameters, element types and set names are read in any case, and both engines follow the same rules.
 
-- `*NODE`: comma-separated `id, x, y, [z]` rows.
-- `*ELEMENT, TYPE=<abaqus_type>[, ELSET=<name>]`: comma-separated integer rows flattened into one token stream, then split into fixed-width records of `(node count for TYPE) + 1` (element id + node ids). An inline `ELSET=` also registers a `cell_sets` entry spanning that whole block.
-- `*NSET, NSET=<name>[, GENERATE]` / `*ELSET, ELSET=<name>[, GENERATE]`: member ids, or (with `GENERATE`) exactly 3 ids `start, end, step` expanded via `np.arange`. `*ELSET` may also reference **other set names** (non-numeric first token), resolved recursively.
+- `*NODE[, NSET=<name>][, SYSTEM=C]`: comma-separated `id, x, y, [z]` rows; `SYSTEM=C` gives them as `R, θ, Z` with θ in degrees, and `NSET=` names a point set of them. Nodes in spherical coordinates (`SYSTEM=S`) or in the local axes of a `*SYSTEM` are refused.
+- `*ELEMENT, TYPE=<abaqus_type>[, ELSET=<name>]`: comma-separated integer rows flattened into one token stream, then split into fixed-width records of `(node count for TYPE) + 1` (element id + node ids). An inline `ELSET=` adds the card's elements to that set.
+- `*NSET, NSET=<name>[, GENERATE]` / `*ELSET, ELSET=<name>[, GENERATE]`: member ids, or (with `GENERATE`) 3 ids `start, end, step`. Either may also name **other sets**, among ids or alone, defined before or after it. A name used again adds to the set, as in Abaqus. `*NSET, NSET=<name>, ELSET=<set>` holds the nodes of that set's elements. Ids the deck does not define are left out.
 - `*INCLUDE, INPUT=<path>`: recursively reads and merges another `.inp` file (path resolved relative to the current file's directory if not found as-is).
 
 ## Parts, assembly and instances
@@ -69,11 +69,9 @@ The reverse map (meshio++ → Abaqus) is lossy: several Abaqus names collapse to
 ## Quirks & limitations
 
 - `translate_cell_names=False` bypasses the lookup table entirely and writes the meshio++ type string as-is; useful for pass-through of unsupported types, but has no C++ equivalent (the C++ writer always looks up the table and throws if the type isn't found).
-- `GENERATE` sets require exactly 3 numbers (`start,end,step`) or raise `ReadError`.
-- `*ELSET` can reference other set names transitively, including elsets implicitly created by an inline `ELEMENT ... ELSET=`.
-- The C++ reader handles `*NSET`/`*ELSET` (including `GENERATE`, references to other set names, and the implicit set of `*ELEMENT, ELSET=`) and `*INCLUDE` (resolved relative to the including file, nested at most 8 deep), so these files no longer fall back to the Python reader.
-- The C++ writer is only attempted when `float_fmt == ".16e"`, `translate_cell_names == True`, and the mesh has **no** `point_sets`/ `cell_sets`.
-- The C++ reader's Abaqus-type lookup tries the upper-cased type string first, then falls back to the as-written (case-sensitive) string — a leniency the Python reader (a plain case-sensitive dict lookup) doesn't have.
+- `GENERATE` sets need the 3 numbers `start,end,step` or raise `ReadError`, as does a set that reaches itself through another.
+- `*INCLUDE`s nest at most 8 deep.
+- The C++ writer is only attempted when `float_fmt == ".16e"` and `translate_cell_names == True`.
 
 ## Notes
 

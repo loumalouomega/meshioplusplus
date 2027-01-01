@@ -24,7 +24,7 @@ meshioplusplus.permas.write("out.post", mesh)
 
 ## File structure
 
-Lines starting `!` are comments and are skipped. A keyword line is `$KEYWORD[=...]` (leading `$` stripped, upper-cased for matching).
+Lines starting `!` are comments and are skipped, also between the rows of a block. A keyword line is `$KEYWORD[=...]` (leading `$` stripped, upper-cased for matching).
 
 - `$COOR...` → node block: lines `<gid> <x> <y> <z...>` (split on single spaces — multiple consecutive spaces create empty tokens, which are not filtered here), read until a `$`/`!` line, building a `gid → running index` map.
 - `$ELEMENT TYPE=<permas type>` → element block: lines are `<running_index> <node gid> <node gid> ...`, resolved through the node-gid map. PERMAS uses a **trailing `!` as a line-continuation marker**: node ids accumulate across lines until one does *not* end in `!`, at which point the accumulated ids are emitted as one completed cell.

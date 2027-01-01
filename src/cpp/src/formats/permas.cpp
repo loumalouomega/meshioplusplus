@@ -134,8 +134,12 @@ Mesh read_permas(const std::string& rPath) {
         if (kw.starts_with("COOR")) {
             while (pos < n) {
                 const std::string_view l = lines[pos];
-                if (!l.empty() && (l[0] == '!' || l[0] == '$'))
+                if (!l.empty() && l[0] == '$')
                     break;
+                if (!l.empty() && l[0] == '!') {  // a comment between the rows
+                    ++pos;
+                    continue;
+                }
                 const auto e = permas_split_ws(l);
                 if (e.empty()) {
                     ++pos;
@@ -171,16 +175,19 @@ Mesh read_permas(const std::string& rPath) {
                 if (!l.empty() && l[0] == '$')
                     break;
                 const auto e = permas_split_ws(l);
-                if (e.empty()) {
+                if (e.empty() || l[0] == '!') {
                     ++pos;
                     continue;
                 }
-                // A trailing "!" marks a continuation; the standalone "!"
-                // separator line between blocks just yields no nodes.
+                // A trailing "!" marks a continuation.
                 bool continued = (e.back() == "!");
                 std::size_t last = continued ? e.size() - 1 : e.size();
-                for (std::size_t j = 1; j < last; ++j)
-                    acc.push_back(point_gids.at(detail::strtoll_token(e[j])));
+                for (std::size_t j = 1; j < last; ++j) {
+                    const auto node = point_gids.find(detail::strtoll_token(e[j]));
+                    if (node == point_gids.end())
+                        throw ReadError("PERMAS: unknown node " + std::string(e[j]));
+                    acc.push_back(node->second);
+                }
                 if (!continued) {
                     rows.push_back(std::move(acc));
                     acc.clear();

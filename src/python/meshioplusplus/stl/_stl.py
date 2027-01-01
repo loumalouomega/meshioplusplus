@@ -71,6 +71,8 @@ def iter_loadtxt(
 
         for line in infile:
             line = line.decode().strip()
+            if not line:
+                continue
             if line.startswith(comments):
                 if solids is not None and line.startswith("solid"):
                     solids.append((line[5:].strip(), nrows // 4))

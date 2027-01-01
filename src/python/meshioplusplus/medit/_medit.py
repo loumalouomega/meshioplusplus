@@ -5,6 +5,7 @@ Latest official up-to-date documentation and a reference C implementation at
 """
 
 import struct
+import tempfile
 from ctypes import c_double, c_float
 
 import numpy as np
@@ -20,12 +21,27 @@ from ..medit_sol._medit_sol import components as _sol_components
 from ._medit_internal import medit_codes
 
 
+def _without_comments(f):
+    """``f``, or a temporary file without its comments: ``numpy.fromfile`` reads the
+    rows, and stops at one."""
+    text = f.read()
+    f.seek(0)
+    if "#" not in text:
+        return f
+    plain = tempfile.TemporaryFile("w+", encoding="utf-8")
+    plain.writelines(
+        line.partition("#")[0] + "\n" for line in text.splitlines() if line[:1] != "#"
+    )
+    plain.seek(0)
+    return plain
+
+
 def read(filename):
     if str(filename)[-1] == "b":
         with open_file(filename, "rb") as f:
             return read_binary_buffer(f)
-    with open_file(filename) as f:
-        return read_ascii_buffer(f)
+    with open_file(filename) as f, _without_comments(f) as plain:
+        return read_ascii_buffer(plain)
 
 
 def _produce_dtype(string_type, dim, itype, ftype):

@@ -1,6 +1,6 @@
 # OFF (`.off`)
 
-The [Object File Format](https://segeval.cs.princeton.edu/public/off_format.html): a minimal ASCII surface format — a vertex/face/edge count header, the vertex coordinates, then one line per face (leading vertex count + indices).
+The [Object File Format](https://segeval.cs.princeton.edu/public/off_format.html): a small ASCII surface format — a vertex/face/edge count header, the vertex coordinates, then one line per face (leading vertex count + indices), with normals and colors where a file has them.
 
 | | |
 |---|---|
@@ -20,26 +20,37 @@ meshioplusplus.off.write("out.off", mesh)
 
 `write` takes no keyword arguments.
 
-The native reader uses `TextStream` over a mapped or buffered [`FileSource`](../mmap.md), preserving classic-locale stream extraction and returning owned arrays. Writer bytes are unchanged; see the [text-I/O measurements](../benchmarks.md#off-medit-xyz-and-unv-second-reader-batch).
+The native reader works on line views of a mapped or buffered [`FileSource`](../mmap.md) and returns owned arrays.
 
 ## File structure
 
 ```
-OFF
+[ST][C][N]OFF
 <nverts> <nfaces> <nedges>
-x y z                    # nverts lines
-n i0 i1 ... i(n-1)       # nfaces lines: leading vertex count + indices
+x y z [nx ny nz] [color] [s t]   # nverts lines
+n i0 i1 ... i(n-1) [color]       # nfaces lines: leading vertex count + indices
 ```
 
-The first line must be exactly `"OFF"` (`ReadError` otherwise). The counts line's edge count is parsed but discarded. Faces are grouped by vertex count into `triangle` (3), `quad` (4), or `polygon` (any other count ≥ 3) cell blocks — a run of same-count faces stays in one block until the count changes, mirroring the OBJ reader. A leading count below 3 raises `ReadError`.
+`#` starts a comment anywhere. The header says what each vertex carries: `N` a normal, `C` a color, `ST` texture coordinates, always in the order of the second line. As the [format](http://www.geomview.org/docs/html/OFF.html) allows, the keyword may be missing and the counts may share its line; `OFF5 1 0`, which the ModelNet files have, is read too. The edge count may be missing and is not used.
+
+A color is one value (an index into a color map), or three or four (RGB or RGBA, integers from 0 to 255 or reals from 0 to 1), to the end of the line; a vertex color is read without the `C` as well, since many programs leave it out. Values may also break across lines in any way, as the format allows; then only what the header announces is read, and no face colors.
+
+Faces are grouped by vertex count into `vertex` (1), `line` (2), `triangle` (3), `quad` (4), or `polygon` (any larger count) cell blocks — a run of same-count faces stays in one block until the count changes, mirroring the OBJ reader. A vertex index outside the file's vertices raises `ReadError`, as do binary files and the `4OFF`/`nOFF` files of other dimensions.
 
 ## Cell types
 
-`triangle`, `quad`, `polygon` (a `polygon` block written back out must be rectangular — every face in the block the same vertex count; the writer's Python reference also accepts a ragged `polygon` block, since it can iterate row-by-row). Any other cell type is skipped on write with a warning.
+`vertex`, `line`, `triangle`, `quad`, `polygon` (a `polygon` block written back out must be rectangular — every face in the block the same vertex count; the writer's Python reference also accepts a ragged `polygon` block, since it can iterate row-by-row). Any other cell type is skipped on write with a warning.
 
 ## Data mapping
 
-None — OFF carries no point_data, cell_data, or field_data; `Mesh(points, cells)` only.
+| Mesh data | In the file |
+|---|---|
+| `point_data["off:normal"]` (n × 3) | the normals of a `NOFF` file |
+| `point_data["off:color"]` (n, n × 3 or n × 4) | the vertex colors, as written |
+| `point_data["off:texture"]` (n × 2) | the texture coordinates of a `STOFF` file |
+| `cell_data["off:color"]` (n, n × 3 or n × 4) | the face colors, as written; NaN where a face has none or has fewer values |
+
+All are `float64`, and all are written back. Real colors keep a decimal point (`1.0`), since `1` would mean 1 of 255. Other data is not written.
 
 ## Quirks & limitations
 

@@ -30,6 +30,10 @@ def _fast_forward_over_blank_lines(f):
     return line, is_eof
 
 
+def _count(f):
+    return int(_fast_forward_over_blank_lines(f)[0])
+
+
 netgen_codims = {"materials": 0, "bcnames": 1, "cd2names": 2, "cd3names": 3}
 
 
@@ -143,7 +147,7 @@ def _read_cells(f, netgen_cell_type, cells, cells_index, skip_every_other_line=F
     else:
         raise ValueError(f"Unknown Netgen cell section '{netgen_cell_type}'")
 
-    num_cells = int(f.readline())
+    num_cells = _count(f)
     tmap = netgen_to_meshio_type[dim]
 
     for _ in range(num_cells):
@@ -202,9 +206,9 @@ def _write_cells(f, cell_block, index=None):
 
 
 def _skip_block(f):
-    n = int(f.readline())
+    n = _count(f)
     for _ in range(n):
-        f.readline()
+        _fast_forward_over_blank_lines(f)
 
 
 def _write_codim_domain_data(f, mesh, cells_index, dim, codim):
@@ -262,17 +266,17 @@ def read_buffer(f):
             break
 
         elif line == "dimension":
-            dimension = int(f.readline())
+            dimension = _count(f)
         elif line == "geomtype":
-            geomtype = int(f.readline())
+            geomtype = _count(f)
             if geomtype not in [0, 1, 10, 11, 12, 13]:
                 warn(f"Unknown geomtype in Netgen mesh: {geomtype}")
 
         elif line == "points":
-            num_points = int(f.readline())
+            num_points = _count(f)
             check_count(num_points, f, "points", 2)
             if num_points > 0:
-                points = np.loadtxt(f, max_rows=num_points)
+                points = np.loadtxt(f, max_rows=num_points, ndmin=2)
                 if dimension != 3:
                     points = points[:, :dimension]
 
@@ -296,23 +300,23 @@ def read_buffer(f):
 
         elif line in netgen_codims.keys():
             edim = dimension - netgen_codims[line]
-            num_entries = int(f.readline())
+            num_entries = _count(f)
             for _ in range(num_entries):
-                line = f.readline().split()
+                line = _fast_forward_over_blank_lines(f)[0].split()
                 if len(line) != 2:
                     continue
                 idx, name = line
                 field_data[name] = [int(idx), edim]
 
         elif line == "identifications":
-            num_entries = int(f.readline())
+            num_entries = _count(f)
             if num_entries > 0:
                 identifications = np.loadtxt(
                     f, max_rows=num_entries, dtype=int
                 ).reshape(num_entries, 3)
 
         elif line == "identificationtypes":
-            num_entries = int(f.readline())
+            num_entries = _count(f)
             if num_entries > 0:
                 identificationtypes = np.loadtxt(f, max_rows=1, dtype=int).reshape(
                     1, num_entries

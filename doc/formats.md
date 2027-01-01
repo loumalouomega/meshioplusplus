@@ -76,7 +76,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`netgen`](./formats/netgen.md) | `.vol`, `.vol.gz` | ✓ | ✓ | — | [8/8 cells · data F](./conformance.md#netgen) |
 | [`neuroglancer`](./formats/neuroglancer.md) | (no extension) | ✓ | ✓ | — | [1/8 cells · no data](./conformance.md#neuroglancer) |
 | [`obj`](./formats/obj.md) | `.obj` | ✓ | ✓ | — | [4/8 cells · no data · regions C](./conformance.md#obj) |
-| [`off`](./formats/off.md) | `.off` | ✓ | ✓ | — | [2/8 cells · no data](./conformance.md#off) |
+| [`off`](./formats/off.md) | `.off` | ✓ | ✓ | — | [4/8 cells · no data](./conformance.md#off) |
 | [`openfoam`](./formats/openfoam.md) | `.foam` | ✓ | ✓ | — | [4/8 cells · data PC · regions CPS](./conformance.md#openfoam) |
 | [`patran`](./formats/patran.md) | `.pat`, `.out` | ✓ | ✓ | — | [7/8 cells · no data · regions CP](./conformance.md#patran) |
 | [`las`](./formats/las.md) | `.las` | ✓ (1.2 to 1.4, point formats 0 to 10) | ✓ (1.4, formats 6 to 8) | — | [1/8 cells · no data](./conformance.md#las) |

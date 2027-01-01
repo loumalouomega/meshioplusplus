@@ -242,6 +242,16 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Breaking:** real values of UGRID files equal to `_FillValue` or `missing_value` are NaN instead of the fill number, and the `bounds` of the coordinates are no longer cell data.
 - **Fixed:** UGRID variables that name no mesh, as MDAL (QGIS) writes its results, were dropped without a word.
 - **Added:** a warning when a 3-D [Selafin](doc/formats/selafin.md) file holds no elevations and its points all get z = 0.
+- **Breaking:** in an [Abaqus](doc/formats/abaqus.md) deck without parts, an `*NSET` or `*ELSET` name used again adds to the set instead of replacing it, as in Abaqus and as decks with parts already did; names ignore case. A cell set over several blocks that the Python writer had written lost all but its last block when read back.
+- **Breaking:** Abaqus nodes in spherical coordinates or in the local axes of a `*SYSTEM` are refused; their coordinates were read as if rectangular.
+- **Added:** Abaqus `*NODE, NSET=` and `*NSET, ELSET=` sets, cylindrical nodes (`*NODE, SYSTEM=C`), which were read as rectangular, and sets that name sets defined later.
+- **Fixed:** an Abaqus `**` comment between the data lines of a `*NODE`, `*ELEMENT` or set ended it, so the lines after it were lost.
+- **Fixed:** the Python Abaqus reader put the set of an `*ELEMENT, ELSET=` in the wrong cell block when an earlier block had none, and failed on lower-case element types, sets of sets, several `*NODE` cards and Fortran `D` exponents.
+- **Fixed:** an Abaqus deck whose sets name each other twice over could take for ever.
+- **Added:** [OFF](doc/formats/off.md) colors, normals and texture coordinates (`COFF`, `NOFF`, `STOFF` and colors after the faces) as `off:` data, read and written; `vertex` and `line` cells; comments between rows; counts on the header's line, as in the ModelNet files; files without the keyword or the edge count.
+- **Breaking:** OFF faces that name a vertex the file does not have are refused instead of giving an unusable mesh, and a file without faces has no empty triangle block.
+- **Fixed:** an OFF file with colors after its faces could not be read, and one with colors after its vertices under a plain `OFF` header had the colors taken for coordinates.
+- **Fixed:** a comment line between the rows of a block ended the read of a PERMAS file, in both engines, and of a Medit or Netgen file in the Python readers, as did blank lines at the end of an ASCII STL file; an element naming an unknown node raises `ReadError` in PERMAS.
 
 ## v23.1.1 (2026-12-27)
 

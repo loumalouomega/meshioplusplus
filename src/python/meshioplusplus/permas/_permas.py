@@ -118,11 +118,11 @@ def _read_nodes(f):
     while True:
         last_pos = f.tell()
         line = f.readline()
-        if line.startswith("!"):
+        if line.startswith("$") or line == "":
             break
-        if line.startswith("$"):
-            break
-        entries = line.strip().split(" ")
+        entries = line.split()
+        if not entries or line.startswith("!"):  # a comment between the rows
+            continue
         gid, x = entries[0], entries[1:]
         point_gids[int(gid)] = index
         points.append([float(xx) for xx in x])
@@ -147,10 +147,18 @@ def _read_cells(f, line0, point_gids):
         line = f.readline()
         if line.startswith("$") or line == "":
             break
-        line = line.strip()
+        entries = line.split()
+        if not entries or line.startswith("!"):  # a comment between the rows
+            continue
+        continued = entries[-1] == "!"
+        if continued:
+            entries.pop()
         # the first item is just a running index
-        idx += [point_gids[int(k)] for k in filter(None, line.split(" ")[1:])]
-        if not line.endswith("!"):
+        try:
+            idx += [point_gids[int(k)] for k in entries[1:]]
+        except KeyError as exc:
+            raise ReadError(f"PERMAS: unknown node {exc}") from None
+        if not continued:
             cells.append(idx)
             idx = []
     f.seek(last_pos)

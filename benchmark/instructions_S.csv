@@ -70,7 +70,7 @@ read_nastran_sparse,10368,63133160
 read_medit,10368,21676213
 write_gmsh,10368,44035500
 write_vtu_base64,10368,86829407
-write_off,10368,5633224
+write_off,10368,3877148
 write_stl,10368,18490597
 optimize_volume,10368,4049409977
 optimize_volume_cavities,10368,4517512696

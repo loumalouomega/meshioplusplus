@@ -1162,7 +1162,12 @@ SPEC: dict[str, dict] = {
         "note": "A cell region is a `usemtl` material (the faces in none get one more, `material0`).",
     },
     "off": {
-        "cells": {"triangle": "exact", "quad": "exact"},
+        "cells": {
+            "vertex": "exact",
+            "line": "exact",
+            "triangle": "exact",
+            "quad": "exact",
+        },
         "points": "exact",
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},

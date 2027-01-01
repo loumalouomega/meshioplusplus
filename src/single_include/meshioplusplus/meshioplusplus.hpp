@@ -192550,6 +192550,7 @@ void FileSource::MoveFrom(FileSource&& rOther) noexcept {
 }  // namespace meshioplusplus::detail
 // ===== end src/cpp/src/file_source.cpp =====
 // ===== begin src/cpp/src/formats/abaqus.cpp =====
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
@@ -192559,10 +192560,12 @@ void FileSource::MoveFrom(FileSource&& rOther) noexcept {
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -192661,14 +192664,15 @@ struct AbqBlock {
     std::vector<std::int64_t> mElementIds;  // the file's element ids, in row order
 };
 
-/// An `*NSET`/`*ELSET` of a part, instance or assembly body, as written: its ids and the
-/// set names (or, in an assembly, `<instance>.<id or set>`) it references.
+/// An `*NSET`/`*ELSET` as written: its ids and the set names (or, in an assembly,
+/// `<instance>.<id or set>`) it references.
 struct AbqRawSet {
     std::string mName;
     bool mNode = false;
     std::string mInstance;  ///< The `INSTANCE=` parameter of an assembly-level set.
     std::vector<std::int64_t> mIds;
     std::vector<std::string> mRefs;
+    std::string mElset;  ///< `*NSET, ELSET=`: the nodes of that set's elements.
 };
 
 // Abaqus resolves duplicate IDs to their last definition.
@@ -192680,32 +192684,29 @@ struct AbqFile {
     std::size_t mFirstPointDim = 0;
     AbqIdMap mPointIds;  // file id -> point index
     std::vector<AbqBlock> mBlocks;
-    // Named groups, kept as *file ids* until the very end: an ELSET may name
-    // another ELSET declared later, and a SURFACE may name an ELSET, so the
-    // resolution to indices has to wait until everything is known.
-    std::vector<std::pair<std::string, std::vector<std::int64_t>>> mNodeSets;
-    std::vector<std::pair<std::string, std::vector<std::int64_t>>> mElemSets;
+    // Sets stay unresolved until everything is known: one may reference another declared
+    // later, and a set of an assembly names an instance's nodes, elements or sets.
+    std::vector<AbqRawSet> mRawSets;
     // (name, [(element id or elset name, face identifier)])
     std::vector<std::pair<std::string, std::vector<std::pair<std::string, std::string>>>> mSurfaces;
-    // A part, instance or assembly body (roadmap 8.5) keeps its sets unresolved, since a
-    // set of an assembly names an instance's nodes, elements or sets.
+    // The body of a part, instance or assembly (roadmap 8.5).
     bool mScoped = false;
     // Set by the flat read on a `*PART`, `*ASSEMBLY` or `*INSTANCE`: the file is re-read
     // by `abq_read_assembly`.
     bool mHasParts = false;
-    std::vector<AbqRawSet> mRawSets;
 };
 
 void abq_read_file(const std::string& rPath, AbqFile& rOut, int Depth);
 
-/// The data lines following a keyword, up to the next `*` line.
+/// The data lines following a keyword, up to the next one; `**` comments may stand between them.
 std::vector<std::string_view> abq_data_lines(const std::vector<std::string_view>& rLines,
                                              std::size_t& rI) {
     std::vector<std::string_view> out;
-    while (rI < rLines.size() && (rLines[rI].empty() || rLines[rI][0] != '*')) {
+    while (rI < rLines.size() &&
+           (rLines[rI].empty() || rLines[rI][0] != '*' || rLines[rI].starts_with("**"))) {
         const auto row = abaqus_trim_view(rLines[rI]);
         ++rI;
-        if (!row.empty())
+        if (!row.empty() && !row.starts_with("**"))
             out.push_back(row);
     }
     return out;
@@ -192783,6 +192784,11 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
 
         if (kw == "NODE") {
             ++i;
+            const std::string system = abaqus_upper(abq_param(params, "SYSTEM"));
+            if (!system.empty() && system != "R" && system != "C")
+                throw ReadError("Abaqus: *NODE, SYSTEM=" + system + " is not read, only R and C");
+            const std::string nset = abq_param(params, "NSET");
+            std::vector<std::int64_t> ids;
             std::vector<std::string_view> tok;
             for (const auto row : abq_data_lines(rLines, i)) {
                 split_into(row, ',', tok);
@@ -192798,10 +192804,23 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
                             c[dim] = val;
                         ++dim;
                     }
+                if (system == "C") {  // R, theta in degrees, Z
+                    const double radius = c[0], theta = c[1] * std::numbers::pi / 180.0;
+                    c[0] = radius * std::cos(theta);
+                    c[1] = radius * std::sin(theta);
+                }
                 if (rOut.mPoints.empty())
                     rOut.mFirstPointDim = dim;
                 rOut.mPoints.push_back(c);
+                if (!nset.empty())
+                    ids.push_back(id);
             }
+            if (!nset.empty())
+                rOut.mRawSets.push_back({nset, true, {}, std::move(ids), {}, {}});
+        } else if (kw == "SYSTEM") {
+            ++i;
+            if (!abq_data_lines(rLines, i).empty())
+                throw ReadError("Abaqus: nodes in the local axes of a *SYSTEM are not read");
         } else if (kw == "ELEMENT") {
             const std::string etype = abq_param(params, "TYPE");
             if (etype.empty())
@@ -192847,10 +192866,8 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             }
             // `*ELEMENT, ELSET=name` declares a set covering exactly this block.
             const std::string elset = abq_param(params, "ELSET");
-            if (!elset.empty() && rOut.mScoped)
-                rOut.mRawSets.push_back({elset, false, std::string(), block.mElementIds, {}});
-            else if (!elset.empty())
-                rOut.mElemSets.emplace_back(elset, block.mElementIds);
+            if (!elset.empty())
+                rOut.mRawSets.push_back({elset, false, {}, block.mElementIds, {}, {}});
             rOut.mBlocks.push_back(std::move(block));
         } else if (kw == "NSET" || kw == "ELSET") {
             const bool is_node = (kw == "NSET");
@@ -192862,24 +192879,9 @@ void abq_read_lines(const std::vector<std::string_view>& rLines, const std::stri
             std::vector<std::int64_t> ids;
             std::vector<std::string> refs;
             abq_read_set(rows, params.count("GENERATE") > 0, ids, refs);
-            if (rOut.mScoped) {
-                rOut.mRawSets.push_back({name, is_node, abq_param(params, "INSTANCE"),
-                                         std::move(ids), std::move(refs)});
-                continue;
-            }
-            // A set that names other sets is expanded once every set is known.
-            for (const std::string& ref : refs) {
-                const auto& src = is_node ? rOut.mNodeSets : rOut.mElemSets;
-                bool found = false;
-                for (const auto& kv : src)
-                    if (kv.first == ref) {
-                        ids.insert(ids.end(), kv.second.begin(), kv.second.end());
-                        found = true;
-                    }
-                if (!found)
-                    throw ReadError("Abaqus: unknown " + kw + " '" + ref + "'");
-            }
-            (is_node ? rOut.mNodeSets : rOut.mElemSets).emplace_back(name, std::move(ids));
+            rOut.mRawSets.push_back({name, is_node, abq_param(params, "INSTANCE"), std::move(ids),
+                                     std::move(refs),
+                                     is_node ? abq_param(params, "ELSET") : std::string()});
         } else if (kw == "SURFACE") {
             // `*SURFACE, NAME=..., TYPE=ELEMENT`: each data row is
             // `<element id | elset name>, <face identifier>`.
@@ -193033,15 +193035,33 @@ AbqPlacement abq_placement(const AbqInstanceDef& rInst) {
     return out;
 }
 
-/// A part, instance or the assembly placed in the mesh: its file ids to global indices.
+/// A set by name in one scope: everything its definitions add up to.
+struct AbqNamedSet {
+    std::vector<const AbqRawSet*> mDefinitions;
+    std::vector<std::int64_t> mMembers;  ///< Global indices, each once, in order.
+    enum class State { Open, Resolving, Done } mState = State::Open;
+};
+
+/// A part, instance or assembly placed in the mesh, or a whole deck without parts: its file
+/// ids to global indices, and its sets.
 struct AbqScope {
     const AbqFile* mFile = nullptr;
-    std::string mPath;
-    std::unordered_map<std::int64_t, std::int64_t> mNode;
-    std::unordered_map<std::int64_t, std::int64_t> mElem;
+    std::string mPath;  ///< Empty for a deck without parts.
+    AbqIdMap mElem;
     std::vector<std::int64_t> mCells;  ///< Its global cells, in order.
     std::int64_t mPointBase = 0;       ///< Its first point's global index.
-    std::unordered_map<std::string, const AbqScope*> mInstances;  ///< The assembly's, by key.
+    std::unordered_map<std::string, AbqScope*> mInstances;   ///< The assembly's, by key.
+    std::unordered_map<std::string, AbqNamedSet> mNodeSets;  ///< By upper-cased name.
+    std::unordered_map<std::string, AbqNamedSet> mElemSets;
+
+    void IndexSets() {
+        for (const AbqRawSet& set : mFile->mRawSets)
+            (set.mNode ? mNodeSets : mElemSets)[abaqus_upper(set.mName)].mDefinitions.push_back(
+                &set);
+    }
+    std::string PathOf(const std::string& rName) const {
+        return mPath.empty() ? rName : detail::join_region_path({mPath, rName}, 2);
+    }
 };
 
 bool abq_is_number(std::string_view rTok) {
@@ -193049,69 +193069,102 @@ bool abq_is_number(std::string_view rTok) {
            (std::isdigit(static_cast<unsigned char>(rTok[0])) || rTok[0] == '-' || rTok[0] == '+');
 }
 
-const AbqScope& abq_instance(const AbqScope& rScope, const std::string& rName) {
+AbqScope& abq_instance(AbqScope& rScope, const std::string& rName) {
     const auto it = rScope.mInstances.find(abaqus_upper(rName));
     if (it == rScope.mInstances.end())
         throw ReadError("Abaqus: unknown instance '" + rName + "'");
     return *it->second;
 }
 
-bool abq_has_set(const AbqScope& rScope, bool Node, const std::string& rName) {
-    const std::string key = abaqus_upper(rName);
-    for (const AbqRawSet& set : rScope.mFile->mRawSets)
-        if (set.mNode == Node && abaqus_upper(set.mName) == key)
-            return true;
-    return false;
-}
+/// Resolves the sets of a deck's scopes, once the mesh has its points and cells.
+class AbqSetResolver {
+public:
+    AbqSetResolver(const Mesh& rMesh, const std::vector<std::int64_t>& rBases)
+        : mrMesh(rMesh), mrBases(rBases) {}
 
-void abq_named(const AbqScope& rScope, bool Node, const std::string& rName,
-               std::vector<std::int64_t>& rOut, int Depth);
+    static bool Has(const AbqScope& rScope, const std::string& rElset) {
+        return rScope.mElemSets.contains(abaqus_upper(rElset));
+    }
 
-void abq_map_id(const AbqScope& rScope, bool Node, std::int64_t Id,
-                std::vector<std::int64_t>& rOut) {
-    const auto& map = Node ? rScope.mNode : rScope.mElem;
-    const auto it = map.find(Id);
-    if (it != map.end())
-        rOut.push_back(it->second);
-}
+    static void MapId(const AbqScope& rScope, bool Node, std::int64_t Id,
+                      std::vector<std::int64_t>& rOut) {
+        const std::int64_t* it = (Node ? rScope.mFile->mPointIds : rScope.mElem).Find(Id);
+        if (it != nullptr)
+            rOut.push_back(*it + (Node ? rScope.mPointBase : 0));
+    }
 
-/// A set's members as global indices: its ids, then each set it references.
-void abq_collect(const AbqScope& rScope, const AbqRawSet& rSet, std::vector<std::int64_t>& rOut,
+    /// The members of every set of @p rScope named @p rName (in any case) as global
+    /// indices: a later definition adds to an earlier one.
+    const std::vector<std::int64_t>& Named(AbqScope& rScope, bool Node, const std::string& rName,
+                                           int Depth = 0) {
+        auto& sets = Node ? rScope.mNodeSets : rScope.mElemSets;
+        const auto it = sets.find(abaqus_upper(rName));
+        if (it == sets.end())
+            throw ReadError(std::string("Abaqus: unknown ") + (Node ? "NSET" : "ELSET") + " '" +
+                            rName + "'");
+        AbqNamedSet& set = it->second;
+        if (set.mState == AbqNamedSet::State::Done)
+            return set.mMembers;
+        if (set.mState == AbqNamedSet::State::Resolving || Depth > 32)
+            throw ReadError("Abaqus: set '" + rName + "' references nest too deeply (a cycle?)");
+        set.mState = AbqNamedSet::State::Resolving;
+        for (const AbqRawSet* raw : set.mDefinitions)
+            Collect(rScope, *raw, set.mMembers, Depth);
+        DropRepeated(set.mMembers);
+        set.mState = AbqNamedSet::State::Done;
+        return set.mMembers;
+    }
+
+private:
+    const Mesh& mrMesh;
+    const std::vector<std::int64_t>& mrBases;
+
+    static void DropRepeated(std::vector<std::int64_t>& rMembers) {
+        if (std::adjacent_find(rMembers.begin(), rMembers.end(), std::greater_equal<>()) ==
+            rMembers.end())
+            return;  // ascending, as most sets are
+        std::unordered_set<std::int64_t> seen;
+        seen.reserve(rMembers.size());
+        std::erase_if(rMembers, [&](std::int64_t g) { return !seen.insert(g).second; });
+    }
+
+    /// One definition's ids, then each set it references, then an element set's nodes.
+    void Collect(AbqScope& rScope, const AbqRawSet& rSet, std::vector<std::int64_t>& rOut,
                  int Depth) {
-    const AbqScope& own = rSet.mInstance.empty() ? rScope : abq_instance(rScope, rSet.mInstance);
-    for (const std::int64_t id : rSet.mIds)
-        abq_map_id(own, rSet.mNode, id, rOut);
-    for (const std::string& ref : rSet.mRefs) {
-        const std::size_t dot = ref.find('.');
-        if (dot != std::string::npos && rSet.mInstance.empty() && !rScope.mInstances.empty()) {
-            const AbqScope& inst = abq_instance(rScope, ref.substr(0, dot));
-            const std::string rest = ref.substr(dot + 1);
-            if (abq_is_number(rest))
-                abq_map_id(inst, rSet.mNode, detail::strtoll_token(rest), rOut);
-            else
-                abq_named(inst, rSet.mNode, rest, rOut, Depth + 1);
-        } else {
-            abq_named(own, rSet.mNode, ref, rOut, Depth + 1);
+        AbqScope& own = rSet.mInstance.empty() || rScope.mPath.empty()
+                            ? rScope
+                            : abq_instance(rScope, rSet.mInstance);
+        for (const std::int64_t id : rSet.mIds)
+            MapId(own, rSet.mNode, id, rOut);
+        for (const std::string& ref : rSet.mRefs) {
+            const std::size_t dot = ref.find('.');
+            AbqScope* from = &own;
+            std::string name = ref;
+            if (dot != std::string::npos && rSet.mInstance.empty() && !rScope.mInstances.empty()) {
+                from = &abq_instance(rScope, ref.substr(0, dot));
+                name = ref.substr(dot + 1);
+                if (abq_is_number(name)) {
+                    MapId(*from, rSet.mNode, detail::strtoll_token(name), rOut);
+                    continue;
+                }
+            }
+            if (from == &rScope && abaqus_upper(name) == abaqus_upper(rSet.mName))
+                continue;  // adding a set to itself
+            const auto& members = Named(*from, rSet.mNode, name, Depth + 1);
+            rOut.insert(rOut.end(), members.begin(), members.end());
+        }
+        if (rSet.mElset.empty())
+            return;
+        for (const std::int64_t g : Named(own, false, rSet.mElset, Depth + 1)) {
+            const auto [b, row] = detail::global_to_block_row(mrBases, g);
+            const auto cells = mrMesh.Cells(b);
+            const NDArray& conn = cells.Conn();
+            const std::size_t k = detail::cols(conn);
+            const std::int64_t* nodes = conn.As<std::int64_t>() + row * k;
+            rOut.insert(rOut.end(), nodes, nodes + k);
         }
     }
-}
-
-/// Every set of @p rScope named @p rName (names are case-insensitive), merged.
-void abq_named(const AbqScope& rScope, bool Node, const std::string& rName,
-               std::vector<std::int64_t>& rOut, int Depth) {
-    if (Depth > 32)
-        throw ReadError("Abaqus: set '" + rName + "' references nest too deeply (a cycle?)");
-    const std::string key = abaqus_upper(rName);
-    bool found = false;
-    for (const AbqRawSet& set : rScope.mFile->mRawSets)
-        if (set.mNode == Node && abaqus_upper(set.mName) == key) {
-            found = true;
-            abq_collect(rScope, set, rOut, Depth);
-        }
-    if (!found)
-        throw ReadError(std::string("Abaqus: unknown ") + (Node ? "NSET" : "ELSET") + " '" + rName +
-                        "'");
-}
+};
 
 NDArray abq_int_array(const std::vector<std::int64_t>& rValues) {
     NDArray out = NDArray::Uninit(DType::Int64, {rValues.size()});
@@ -193119,44 +193172,37 @@ NDArray abq_int_array(const std::vector<std::int64_t>& rValues) {
     return out;
 }
 
-/// The point, cell and side regions of a scope's sets and surfaces, under `<path>/`.
-void abq_scope_regions(Mesh& rMesh, const AbqScope& rScope,
-                       const std::vector<std::string>& rBlockTypes,
+/// The point, cell and side regions of a scope's sets and surfaces, under its path.
+void abq_scope_regions(Mesh& rMesh, AbqScope& rScope, const std::vector<std::string>& rBlockTypes,
                        const std::vector<std::int64_t>& rBases) {
-    const auto& sets = rScope.mFile->mRawSets;
+    AbqSetResolver sets(rMesh, rBases);
     for (const bool node : {true, false}) {
-        std::vector<std::string> seen;
-        for (const AbqRawSet& set : sets) {
+        for (const AbqRawSet& set : rScope.mFile->mRawSets) {
             if (set.mNode != node)
                 continue;
-            const std::string key = abaqus_upper(set.mName);
-            if (std::find(seen.begin(), seen.end(), key) != seen.end())
-                continue;
-            seen.push_back(key);
-            std::vector<std::int64_t> idx;
-            abq_named(rScope, node, set.mName, idx, 0);
-            rMesh.AddRegion(Region(detail::join_region_path({rScope.mPath, set.mName}, 2),
+            const auto& named = (node ? rScope.mNodeSets : rScope.mElemSets);
+            if (named.at(abaqus_upper(set.mName)).mDefinitions.front() != &set)
+                continue;  // part of an earlier one
+            rMesh.AddRegion(Region(rScope.PathOf(set.mName),
                                    node ? RegionKind::Point : RegionKind::Cell,
-                                   abq_int_array(idx)));
+                                   abq_int_array(sets.Named(rScope, node, set.mName))));
         }
     }
     for (const auto& [name, members] : rScope.mFile->mSurfaces) {
         std::vector<std::int64_t> pairs;
         for (const auto& [who, face] : members) {
-            std::vector<std::int64_t> cells;
+            AbqScope* from = &rScope;
+            std::string rest = who;
             const std::size_t dot = who.find('.');
             if (dot != std::string::npos && !rScope.mInstances.empty()) {
-                const AbqScope& inst = abq_instance(rScope, who.substr(0, dot));
-                const std::string rest = who.substr(dot + 1);
-                if (abq_is_number(rest))
-                    abq_map_id(inst, false, detail::strtoll_token(rest), cells);
-                else if (abq_has_set(inst, false, rest))
-                    abq_named(inst, false, rest, cells, 0);
-            } else if (abq_has_set(rScope, false, who)) {
-                abq_named(rScope, false, who, cells, 0);
-            } else if (abq_is_number(who)) {
-                abq_map_id(rScope, false, detail::strtoll_token(who), cells);
+                from = &abq_instance(rScope, who.substr(0, dot));
+                rest = who.substr(dot + 1);
             }
+            std::vector<std::int64_t> cells;
+            if (AbqSetResolver::Has(*from, rest))
+                cells = sets.Named(*from, false, rest);
+            else if (abq_is_number(rest))
+                AbqSetResolver::MapId(*from, false, detail::strtoll_token(rest), cells);
             for (const std::int64_t g : cells) {
                 const auto [b, row] = detail::global_to_block_row(rBases, g);
                 (void)row;
@@ -193164,15 +193210,36 @@ void abq_scope_regions(Mesh& rMesh, const AbqScope& rScope,
                     continue;
                 const int facet = detail::abaqus_face_index(rBlockTypes[b], face);
                 if (facet < 0)
-                    continue;
+                    continue;  // an identifier this element type has no facet for
                 pairs.push_back(g);
                 pairs.push_back(facet);
             }
         }
         NDArray entries = NDArray::Uninit(DType::Int64, {pairs.size() / 2, 2});
         std::copy(pairs.begin(), pairs.end(), entries.As<std::int64_t>());
-        rMesh.AddRegion(Region(detail::join_region_path({rScope.mPath, name}, 2), RegionKind::Side,
-                               std::move(entries)));
+        rMesh.AddRegion(Region(rScope.PathOf(name), RegionKind::Side, std::move(entries)));
+    }
+}
+
+/// The cells of @p rScope, block by block, after those the mesh has.
+void abq_add_cells(Mesh& rMesh, AbqScope& rScope, std::vector<std::string>& rBlockTypes,
+                   std::int64_t& rGlobal) {
+    const bool wanted = !rScope.mFile->mRawSets.empty() || !rScope.mFile->mSurfaces.empty() ||
+                        !rScope.mPath.empty();
+    for (const AbqBlock& block : rScope.mFile->mBlocks) {
+        const std::size_t ncells = block.mElementIds.size();
+        NDArray data(DType::Int64, {ncells, block.mNodesPerCell});
+        std::int64_t* dp = data.As<std::int64_t>();
+        for (std::size_t k = 0; k < block.mConn.size(); ++k)
+            dp[k] = block.mConn[k] + rScope.mPointBase;  // NOSONAR(cpp:S3519)
+        rMesh.AddCellBlock(block.mType, std::move(data));
+        rBlockTypes.push_back(block.mType);
+        for (std::size_t c = 0; wanted && c < ncells; ++c) {
+            const std::int64_t g = rGlobal + static_cast<std::int64_t>(c);
+            rScope.mElem.Push(block.mElementIds[c], g);
+            rScope.mCells.push_back(g);
+        }
+        rGlobal += static_cast<std::int64_t>(ncells);
     }
 }
 
@@ -193307,8 +193374,6 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::size_t dim = 0;
     auto place_points = [&](AbqScope& rScope, const AbqFile& rFile, const AbqPlacement& rP) {
         rScope.mPointBase = static_cast<std::int64_t>(points.size());
-        for (const auto& [id, local] : rFile.mPointIds.Entries())
-            rScope.mNode.emplace(id, static_cast<std::int64_t>(points.size()) + local);
         for (const std::array<double, 3>& row : rFile.mPoints) {
             std::array<double, 3> x = row;
             dim = std::max(dim, std::min<std::size_t>(rFile.mFirstPointDim, 3));
@@ -193356,27 +193421,14 @@ Mesh abq_read_assembly(const std::string& rPath) {
     std::vector<std::string> block_types;
     std::int64_t global = 0;
     for (AbqScope& scope : scopes) {
-        const std::int64_t point_base = scope.mPointBase;
-        for (const AbqBlock& block : scope.mFile->mBlocks) {
-            const std::size_t ncells = block.mElementIds.size();
-            NDArray data(DType::Int64, {ncells, block.mNodesPerCell});
-            std::int64_t* dp = data.As<std::int64_t>();
-            for (std::size_t k = 0; k < block.mConn.size(); ++k)
-                dp[k] = block.mConn[k] + point_base;  // NOSONAR(cpp:S3519)
-            mesh.AddCellBlock(block.mType, std::move(data));
-            block_types.push_back(block.mType);
-            for (std::size_t c = 0; c < ncells; ++c) {
-                scope.mElem[block.mElementIds[c]] = global + static_cast<std::int64_t>(c);
-                scope.mCells.push_back(global + static_cast<std::int64_t>(c));
-            }
-            global += static_cast<std::int64_t>(ncells);
-        }
+        scope.IndexSets();
+        abq_add_cells(mesh, scope, block_types, global);
     }
     const std::vector<std::int64_t> bases = detail::block_bases(mesh);
 
     // Regions and the instances' placements.
     for (std::size_t k = 0; k < placed.size(); ++k) {
-        const AbqScope& scope = scopes[k];
+        AbqScope& scope = scopes[k];
         mesh.AddRegion(Region(scope.mPath, RegionKind::Cell, abq_int_array(scope.mCells)));
         abq_scope_regions(mesh, scope, block_types, bases);
         const AbqPlacement& pl = placed[k].mPlacement;
@@ -193427,94 +193479,14 @@ Mesh read_abaqus(const std::string& rPath) {
         }
     mesh.AssignPoints(std::move(points));
 
-    // --- cells, plus element id -> global (block-major) cell index -----------
-    AbqIdMap elem_index;
-    const bool need_elem_index = !file.mElemSets.empty() || !file.mSurfaces.empty();
+    // --- cells and named groups ----------------------------------------------
+    AbqScope scope;
+    scope.mFile = &file;
+    scope.IndexSets();
     std::vector<std::string> block_types;
     std::int64_t global = 0;
-    for (const AbqBlock& block : file.mBlocks) {
-        const std::size_t ncells = block.mElementIds.size();
-        NDArray data(DType::Int64, {ncells, block.mNodesPerCell});
-        std::int64_t* dp = data.As<std::int64_t>();
-        for (std::size_t k = 0; k < block.mConn.size(); ++k)
-            dp[k] = block.mConn[k];  // NOSONAR(cpp:S3519)
-        mesh.AddCellBlock(block.mType, std::move(data));
-        block_types.push_back(block.mType);
-        if (need_elem_index) {
-            for (std::size_t c = 0; c < ncells; ++c)
-                elem_index.Push(block.mElementIds[c], global + static_cast<std::int64_t>(c));
-        }
-        global += static_cast<std::int64_t>(ncells);
-    }
-
-    // --- named groups -------------------------------------------------------
-    // Ids are resolved to indices only now, because a set may reference another
-    // set (or a surface an element set) declared later in the file.
-    for (const auto& [name, ids] : file.mNodeSets) {
-        std::vector<std::int64_t> idx;
-        idx.reserve(ids.size());
-        for (std::int64_t id : ids) {
-            const std::int64_t* it = file.mPointIds.Find(id);
-            if (it != nullptr)
-                idx.push_back(*it);
-        }
-        NDArray entries = NDArray::Uninit(DType::Int64, {idx.size()});
-        for (std::size_t k = 0; k < idx.size(); ++k)
-            entries.As<std::int64_t>()[k] = idx[k];
-        mesh.AddRegion(Region(name, RegionKind::Point, std::move(entries)));
-    }
-
-    std::unordered_map<std::string, std::vector<std::int64_t>> elset_cells;
-    for (const auto& [name, ids] : file.mElemSets) {
-        std::vector<std::int64_t> idx;
-        idx.reserve(ids.size());
-        for (std::int64_t id : ids) {
-            const std::int64_t* it = elem_index.Find(id);
-            if (it != nullptr)
-                idx.push_back(*it);
-        }
-        NDArray entries = NDArray::Uninit(DType::Int64, {idx.size()});
-        for (std::size_t k = 0; k < idx.size(); ++k)
-            entries.As<std::int64_t>()[k] = idx[k];
-        elset_cells[name] = idx;
-        mesh.AddRegion(Region(name, RegionKind::Cell, std::move(entries)));
-    }
-
-    // Block-major cell index -> its block's meshio type, for the face mapping.
-    const std::vector<std::int64_t> bases = detail::block_bases(mesh);
-    auto type_of = [&](std::int64_t g) -> std::string {
-        const auto [b, row] = detail::global_to_block_row(bases, g);
-        (void)row;
-        return b == static_cast<std::size_t>(-1) ? std::string() : block_types[b];
-    };
-
-    for (const auto& [name, members] : file.mSurfaces) {
-        std::vector<std::int64_t> pairs;
-        for (const auto& [who, face] : members) {
-            std::vector<std::int64_t> cells;
-            auto sit = elset_cells.find(who);
-            if (sit != elset_cells.end()) {
-                cells = sit->second;
-            } else {
-                const std::int64_t id = std::strtoll(who.c_str(), nullptr, 10);
-                const std::int64_t* eit = elem_index.Find(id);
-                if (eit != nullptr)
-                    cells.push_back(*eit);
-            }
-            for (std::int64_t g : cells) {
-                const int facet = detail::abaqus_face_index(type_of(g), face);
-                if (facet < 0)
-                    continue;  // an identifier this element type has no facet for
-                pairs.push_back(g);
-                pairs.push_back(facet);
-            }
-        }
-        NDArray entries = NDArray::Uninit(DType::Int64, {pairs.size() / 2, 2});
-        for (std::size_t k = 0; k < pairs.size(); ++k)
-            entries.As<std::int64_t>()[k] = pairs[k];
-        mesh.AddRegion(Region(name, RegionKind::Side, std::move(entries)));
-    }
-
+    abq_add_cells(mesh, scope, block_types, global);
+    abq_scope_regions(mesh, scope, block_types, detail::block_bases(mesh));
     return mesh;
 }
 
@@ -274528,12 +274500,17 @@ void write_obj(const std::string& rPath, const Mesh& rMesh) {
 }  // namespace meshioplusplus
 // ===== end src/cpp/src/formats/obj.cpp =====
 // ===== begin src/cpp/src/formats/off.cpp =====
-#include <cctype>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <cstring>
 #include <fstream>
+#include <limits>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -274542,12 +274519,12 @@ namespace meshioplusplus {
 
 namespace {
 
-std::string off_strip(const std::string& rS) {
-    return meshioplusplus::detail::TextUtils::Trim(rS, meshioplusplus::detail::TextUtils::kClassicSpace);
-}
-
 std::string off_cell_type_from_count(std::size_t n) {
     switch (n) {
+        case 1:
+            return "vertex";
+        case 2:
+            return "line";
         case 3:
             return "triangle";
         case 4:
@@ -274557,82 +274534,341 @@ std::string off_cell_type_from_count(std::size_t n) {
     }
 }
 
+/// `[ST][C][N]OFF`: what each vertex row holds after its coordinates.
+struct OffHeader {
+    bool mTexture = false;
+    bool mColor = false;
+    bool mNormal = false;
+
+    /// Values of a row without its color.
+    std::size_t Base() const { return 3 + (mNormal ? 3 : 0) + (mTexture ? 2 : 0); }
+};
+
+/// A row of up to four color values; those the file leaves out are NaN.
+using OffColor = std::array<double, 4>;
+constexpr double kOffNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr OffColor kOffNoColor{kOffNaN, kOffNaN, kOffNaN, kOffNaN};
+
+bool off_color_width(std::size_t n) {
+    return n == 1 || n == 3 || n == 4;
+}
+
+/// What the rows of an OFF file hold.
+struct OffFile {
+    OffHeader mHeader;
+    std::size_t mNumVertices = 0;
+    std::size_t mNumFaces = 0;
+    std::vector<double> mPoints;
+    std::vector<double> mNormals;
+    std::vector<double> mTexture;
+    std::vector<OffColor> mVertexColors;  ///< Empty, or one per vertex.
+    std::size_t mVertexColorWidth = 0;
+    std::vector<std::size_t> mFaceSizes;
+    std::vector<std::int64_t> mConn;
+    std::vector<OffColor> mFaceColors;  ///< Empty, or one per face.
+    std::size_t mFaceColorWidth = 0;
+
+    void ClearRows() {
+        mPoints.clear();
+        mNormals.clear();
+        mTexture.clear();
+        mVertexColors.clear();
+        mFaceSizes.clear();
+        mConn.clear();
+        mFaceColors.clear();
+        mVertexColorWidth = mFaceColorWidth = 0;
+    }
+
+    /// One vertex row: coordinates, normal, color, texture coordinates.
+    void AddVertex(const std::vector<double>& rRow, std::size_t ColorWidth) {
+        auto it = rRow.begin();
+        mPoints.insert(mPoints.end(), it, it + 3);
+        it += 3;
+        if (mHeader.mNormal) {
+            mNormals.insert(mNormals.end(), it, it + 3);
+            it += 3;
+        }
+        if (ColorWidth > 0) {
+            OffColor color = kOffNoColor;
+            std::copy(it, it + static_cast<std::ptrdiff_t>(ColorWidth), color.begin());
+            mVertexColors.push_back(color);
+            mVertexColorWidth = ColorWidth;
+            it += static_cast<std::ptrdiff_t>(ColorWidth);
+        }
+        if (mHeader.mTexture)
+            mTexture.insert(mTexture.end(), it, it + 2);
+    }
+
+    void AddIndex(std::int64_t Index) {
+        if (Index < 0 || static_cast<std::size_t>(Index) >= mNumVertices)
+            throw ReadError("OFF: face vertex index " + std::to_string(Index) +
+                            " is not one of the " + std::to_string(mNumVertices) + " vertices");
+        mConn.push_back(Index);
+    }
+};
+
+/// The text of a line before its comment.
+std::string_view off_content(std::string_view Line) {
+    return detail::TextUtils::TrimView(Line.substr(0, Line.find('#')),
+                                       detail::TextUtils::kClassicSpace);
+}
+
+double off_number(std::string_view Token) {
+    double value = 0.0;
+    if (!detail::parse_double_token(Token, value))
+        throw ReadError("OFF: '" + std::string(Token) + "' is not a number");
+    return value;
+}
+
+std::int64_t off_integer(std::string_view Token) {
+    std::int64_t value = 0;
+    if (!detail::parse_int_token(Token, value))
+        throw ReadError("OFF: '" + std::string(Token) + "' is not an integer");
+    return value;
+}
+
+std::size_t off_face_size(std::string_view Token) {
+    const std::int64_t n = off_integer(Token);
+    if (n < 1)
+        throw ReadError("OFF: a face of " + std::to_string(n) + " vertices");
+    return static_cast<std::size_t>(n);
+}
+
+/// The header keyword and the counts, which may share its line. Returns the counts' text,
+/// empty if they are on the next line.
+std::string_view off_parse_header(std::string_view Line, OffHeader& rHeader) {
+    std::string_view rest = Line;
+    if (!Line.empty() && Line[0] >= '0' && Line[0] <= '9' && Line.find("OFF") == Line.npos)
+        return Line;  // the keyword may be left out
+    const auto take = [&](std::string_view Prefix) {
+        const bool found = rest.starts_with(Prefix);
+        if (found)
+            rest.remove_prefix(Prefix.size());
+        return found;
+    };
+    rHeader.mTexture = take("ST");
+    rHeader.mColor = take("C");
+    rHeader.mNormal = take("N");
+    if (rest.starts_with("4OFF") || rest.starts_with("nOFF") || rest.starts_with("4nOFF"))
+        throw ReadError("OFF: only files of three dimensions are read, not '" + std::string(Line) +
+                        "'");
+    if (!take("OFF"))
+        throw ReadError("Expected the first line to be 'OFF'");
+    rest = detail::TextUtils::TrimView(rest, detail::TextUtils::kClassicSpace);
+    if (rest.starts_with("BINARY"))
+        throw ReadError("OFF: binary files are not read");
+    return rest;
+}
+
+/// Every vertex and every face on a line of its own, as files have them, each perhaps with a
+/// color after it. False when a line is too short for that.
+bool off_read_rows(const std::vector<std::string_view>& rLines, OffFile& rFile) {
+    if (rLines.size() < rFile.mNumVertices + rFile.mNumFaces)
+        return false;
+    const std::size_t base = rFile.mHeader.Base();
+    std::vector<std::string_view> tok;
+    std::vector<double> row;
+    std::size_t color_width = 0;
+    rFile.mPoints.reserve(3 * rFile.mNumVertices);
+    for (std::size_t v = 0; v < rFile.mNumVertices; ++v) {
+        detail::split_blanks(rLines[v], tok);
+        if (v == 0 && tok.size() > base) {
+            if (off_color_width(tok.size() - base))
+                color_width = tok.size() - base;
+            else
+                log::warn("OFF: {} values after the first vertex are not a color; ignored.",
+                          tok.size() - base);
+        }
+        if (tok.size() < base + color_width)
+            return false;
+        row.clear();
+        for (std::size_t k = 0; k < base + color_width; ++k)
+            row.push_back(off_number(tok[k]));
+        rFile.AddVertex(row, color_width);
+    }
+    rFile.mFaceSizes.reserve(rFile.mNumFaces);
+    for (std::size_t f = 0; f < rFile.mNumFaces; ++f) {
+        detail::split_blanks(rLines[rFile.mNumVertices + f], tok);
+        const std::size_t n = off_face_size(tok[0]);
+        if (tok.size() - 1 < n)
+            return false;
+        rFile.mFaceSizes.push_back(n);
+        for (std::size_t k = 1; k <= n; ++k)
+            rFile.AddIndex(off_integer(tok[k]));
+        const std::size_t extra = tok.size() - 1 - n;
+        if (off_color_width(extra)) {
+            rFile.mFaceColors.resize(f + 1, kOffNoColor);
+            for (std::size_t k = 0; k < extra; ++k)
+                rFile.mFaceColors[f][k] = off_number(tok[1 + n + k]);
+            rFile.mFaceColorWidth = std::max(rFile.mFaceColorWidth, extra);
+        }
+    }
+    return true;
+}
+
+/// Values wherever the lines break, as the format allows; then no face has a color.
+void off_read_stream(const std::vector<std::string_view>& rLines, OffFile& rFile) {
+    std::vector<std::string_view> tok;
+    std::size_t line = 0, at = 0;
+    const auto next = [&](const char* pWhat) {
+        while (at == tok.size()) {
+            if (line == rLines.size())
+                throw ReadError(std::string("OFF: not enough ") + pWhat);
+            detail::split_blanks(rLines[line++], tok);
+            at = 0;
+        }
+        return tok[at++];
+    };
+    const std::size_t color_width = rFile.mHeader.mColor ? 4 : 0;
+    std::vector<double> row(rFile.mHeader.Base() + color_width);
+    for (std::size_t v = 0; v < rFile.mNumVertices; ++v) {
+        for (double& value : row)
+            value = off_number(next("vertex coordinates"));
+        rFile.AddVertex(row, color_width);
+    }
+    for (std::size_t f = 0; f < rFile.mNumFaces; ++f) {
+        const std::size_t n = off_face_size(next("faces"));
+        rFile.mFaceSizes.push_back(n);
+        for (std::size_t k = 0; k < n; ++k)
+            rFile.AddIndex(off_integer(next("face vertex indices")));
+    }
+}
+
+NDArray off_values(const std::vector<double>& rValues, std::size_t Columns) {
+    NDArray out = NDArray::Uninit(DType::Float64, {rValues.size() / Columns, Columns});
+    std::copy(rValues.begin(), rValues.end(), out.As<double>());
+    return out;
+}
+
+NDArray off_colors(const std::vector<OffColor>& rColors, std::size_t First, std::size_t Last,
+                   std::size_t Width) {
+    NDArray out =
+        NDArray::Uninit(DType::Float64, Width == 1 ? std::vector<std::size_t>{Last - First}
+                                                   : std::vector<std::size_t>{Last - First, Width});
+    double* p = out.As<double>();
+    for (std::size_t r = First; r < Last; ++r)
+        p = std::copy_n(rColors[r].begin(), Width, p);
+    return out;
+}
+
+/// Whether @p rData has one row of @p Columns values per vertex.
+bool off_has_rows(const Mesh& rMesh, const char* pName, std::size_t Columns) {
+    if (!rMesh.HasPointData(pName))
+        return false;
+    const NDArray& data = rMesh.PointData(pName);
+    return data.Shape().size() == 2 && data.Shape()[0] == rMesh.NumPoints() &&
+           data.Shape()[1] == Columns;
+}
+
+/// Color values as text. Integers are 0 to 255 and reals 0 to 1, so reals keep a decimal
+/// point; a row that starts with NaN has no color.
+class OffColorText {
+public:
+    explicit OffColorText(const NDArray& rData) : mValues(rData), mWidth(detail::cols(rData)) {
+        const std::size_t n = rData.Shape().empty() ? 0 : rData.Shape()[0] * mWidth;
+        mIntegers = mWidth == 1;
+        for (std::size_t i = 0; i < n && !mIntegers; ++i)
+            mIntegers = mValues[i] > 1.0;
+    }
+
+    static bool Fits(const NDArray& rData, std::size_t Rows) {
+        const auto& shape = rData.Shape();
+        return (shape.size() == 1 || (shape.size() == 2 && off_color_width(shape[1]))) &&
+               shape[0] == Rows;
+    }
+
+    /// @p Always writes zeros where there is no color.
+    void Append(std::string& rOut, std::size_t Row, bool Always) const {
+        const bool none = std::isnan(mValues[Row * mWidth]);
+        if (none && !Always)
+            return;
+        for (std::size_t c = 0; c < mWidth; ++c) {
+            const double value = mValues[Row * mWidth + c];
+            if (std::isnan(value) && !Always)
+                return;
+            const std::size_t at = rOut.size();
+            mNumber.Append(rOut, " %.17g", std::isnan(value) ? 0.0 : value);
+            if (!mIntegers && rOut.find_first_of(".e", at) == std::string::npos)
+                rOut += ".0";
+        }
+    }
+
+private:
+    detail::DoubleView mValues;
+    std::size_t mWidth;
+    bool mIntegers = false;
+    detail::CNumber mNumber;
+};
+
 }  // namespace
 
 Mesh read_off(const std::string& rPath) {
     const detail::FileSource source = detail::open_source(rPath, "Could not open file: " + rPath);
-    detail::TextStream in(source.View());
+    detail::TextCursor cursor(source.View());
 
-    std::string line;
-    if (!getline(in, line) || off_strip(line) != "OFF")
-        throw ReadError("Expected the first line to be 'OFF'");
-
-    // Skip comments / blank lines to the counts line.
-    std::string counts;
-    while (getline(in, line)) {
-        std::string s = off_strip(line);
-        if (!s.empty() && s[0] != '#') {
-            counts = s;
-            break;
+    // The header, then every line that holds something.
+    OffFile file;
+    std::string_view counts;
+    bool header = false;
+    std::vector<std::string_view> lines;
+    while (!cursor.AtEnd()) {
+        const std::string_view line = off_content(cursor.Line());
+        if (line.empty())
+            continue;
+        if (!header) {
+            counts = off_parse_header(line, file.mHeader);
+            header = true;
+        } else if (counts.empty()) {
+            counts = line;
+        } else {
+            lines.push_back(line);
         }
     }
-    detail::TextStream cs(counts);
-    long long num_verts = 0, num_faces = 0, num_edges = 0;
-    cs >> num_verts >> num_faces >> num_edges;
+    if (!header)
+        throw ReadError("Expected the first line to be 'OFF'");
+    const std::vector<std::string_view> tok = detail::split_blanks(counts);
+    detail::need_tokens(tok, 2, "OFF");
     // Three coordinates and a face row each take at least a byte apiece.
-    const std::size_t bytes = detail::file_bytes(rPath);
-    detail::checked_count(num_verts, bytes / 3, "OFF", "vertex");
-    detail::checked_count(num_faces, bytes, "OFF", "face");
+    const std::size_t bytes = source.View().size();
+    file.mNumVertices = detail::checked_count(off_integer(tok[0]), bytes / 3, "OFF", "vertex");
+    file.mNumFaces = detail::checked_count(off_integer(tok[1]), bytes, "OFF", "face");
+
+    if (!off_read_rows(lines, file)) {
+        file.ClearRows();
+        off_read_stream(lines, file);
+    }
 
     Mesh mesh;
-    NDArray pts(DType::Float64, {static_cast<std::size_t>(num_verts), 3});
-    double* pp = pts.As<double>();
-    for (long long i = 0; i < num_verts * 3; ++i) {
-        if (!(in >> pp[i]))
-            throw ReadError("OFF: not enough vertex coordinates");
-    }
-    mesh.AssignPoints(std::move(pts));
+    mesh.AssignPoints(off_values(file.mPoints, 3));
+    if (file.mHeader.mNormal)
+        mesh.AddPointData("off:normal", off_values(file.mNormals, 3));
+    if (!file.mVertexColors.empty())
+        mesh.AddPointData("off:color", off_colors(file.mVertexColors, 0, file.mNumVertices,
+                                                  file.mVertexColorWidth));
+    if (file.mHeader.mTexture)
+        mesh.AddPointData("off:texture", off_values(file.mTexture, 2));
 
-    if (num_faces == 0) {
-        mesh.AddCellBlock("triangle", NDArray(DType::Int64, {0, 3}));
-        return mesh;
+    // Faces are grouped into blocks by vertex count: a run of same-count faces is one block,
+    // as the OBJ reader has it.
+    if (file.mFaceColorWidth > 0)
+        file.mFaceColors.resize(file.mNumFaces, kOffNoColor);
+    std::vector<NDArray> colors;
+    const std::int64_t* conn = file.mConn.data();
+    for (std::size_t first = 0; first < file.mNumFaces;) {
+        const std::size_t n = file.mFaceSizes[first];
+        std::size_t last = first;
+        while (last < file.mNumFaces && file.mFaceSizes[last] == n)
+            ++last;
+        NDArray data = NDArray::Uninit(DType::Int64, {last - first, n});
+        std::copy_n(conn, (last - first) * n, data.As<std::int64_t>());
+        conn += (last - first) * n;
+        mesh.AddCellBlock(off_cell_type_from_count(n), std::move(data));
+        if (file.mFaceColorWidth > 0)
+            colors.push_back(off_colors(file.mFaceColors, first, last, file.mFaceColorWidth));
+        first = last;
     }
-
-    // Faces are grouped into blocks by vertex count (a run of same-count faces
-    // stays in one block, matching the OBJ reader's approach in this same header):
-    // 3 -> triangle, 4 -> quad, anything else -> polygon.
-    std::size_t cur_n = 0;
-    std::vector<std::int64_t> cur_conn;
-    std::size_t cur_count = 0;
-    auto flush = [&]() {
-        if (cur_count == 0)
-            return;
-        NDArray data(DType::Int64, {cur_count, cur_n});
-        std::memcpy(data.Data(), cur_conn.data(), cur_conn.size() * sizeof(std::int64_t));
-        mesh.AddCellBlock(off_cell_type_from_count(cur_n), std::move(data));
-        cur_conn.clear();
-        cur_count = 0;
-    };
-    for (long long f = 0; f < num_faces; ++f) {
-        long long n = 0;
-        if (!(in >> n))
-            throw ReadError("OFF: not enough faces");
-        if (n < 3)
-            throw ReadError("OFF: faces must have at least 3 vertices");
-        const std::size_t un = static_cast<std::size_t>(n);
-        if (un != cur_n) {
-            flush();
-            cur_n = un;
-        }
-        for (std::size_t k = 0; k < un; ++k) {
-            std::int64_t idx = 0;
-            if (!(in >> idx))
-                throw ReadError("OFF: not enough face vertex indices");
-            cur_conn.push_back(idx);
-        }
-        ++cur_count;
-    }
-    flush();
+    if (!colors.empty())
+        mesh.AddCellData("off:color", std::move(colors));
     return mesh;
 }
 
@@ -274645,16 +274881,20 @@ void write_off(const std::string& rPath, const Mesh& rMesh) {
     const std::size_t num_points = rMesh.NumPoints();
     const std::size_t dim = rMesh.PointDim();
 
-    // OFF represents polygonal faces (triangle/quad/polygon); anything else is
-    // skipped with a warning, matching the Python reference writer.
+    // OFF represents faces of any number of vertices; anything else is skipped with a
+    // warning, matching the Python reference writer.
+    const auto writable = [](const std::string& rType) {
+        return rType == "triangle" || rType == "quad" || rType == "polygon" || rType == "line" ||
+               rType == "vertex";
+    };
     std::size_t num_faces = 0;
     std::vector<std::string> skipped_types;
     for (const auto cb : rMesh.CellRange()) {
         const std::string& t = cb.Type();
-        if (t != "triangle" && t != "quad" && t != "polygon") {
+        if (!writable(t)) {
             log::warn(
                 "OFF: '{}' cells are not representable (only triangle/quad/polygon "
-                "faces); skipping.",
+                "faces, lines and vertices); skipping.",
                 t);
             skipped_types.push_back(t);
             continue;
@@ -274672,7 +274912,18 @@ void write_off(const std::string& rPath, const Mesh& rMesh) {
                                 "cell block(s) of type " + joined + " have no OFF equivalent");
     }
 
-    os << "OFF\n" << detail::provenance_render_lines(detail::SlotTier::Block, "# ") << "\n";
+    // The `off:` data a file had goes back into it.
+    const bool normals = off_has_rows(rMesh, "off:normal", 3);
+    const bool texture = off_has_rows(rMesh, "off:texture", 2);
+    std::optional<OffColorText> vertex_colors;
+    if (rMesh.HasPointData("off:color") &&
+        OffColorText::Fits(rMesh.PointData("off:color"), num_points))
+        vertex_colors.emplace(rMesh.PointData("off:color"));
+    const detail::DoubleView normal_values(normals ? rMesh.PointData("off:normal") : points);
+    const detail::DoubleView texture_values(texture ? rMesh.PointData("off:texture") : points);
+
+    os << (texture ? "ST" : "") << (vertex_colors ? "C" : "") << (normals ? "N" : "") << "OFF\n"
+       << detail::provenance_render_lines(detail::SlotTier::Block, "# ") << "\n";
     os << num_points << ' ' << num_faces << " 0\n\n";
 
     // "x y z" per point, formatted in parallel chunks, one number at a time
@@ -274687,21 +274938,39 @@ void write_off(const std::string& rPath, const Mesh& rMesh) {
                         rBuf.push_back(' ');
                     number.Append(rBuf, "%.17g", c < dim ? point_values[r * dim + c] : 0.0);
                 }
+                for (std::size_t c = 0; normals && c < 3; ++c)
+                    number.Append(rBuf, " %.17g", normal_values[r * 3 + c]);
+                if (vertex_colors)
+                    vertex_colors->Append(rBuf, r, true);
+                for (std::size_t c = 0; texture && c < 2; ++c)
+                    number.Append(rBuf, " %.17g", texture_values[r * 2 + c]);
                 rBuf.push_back('\n');
             }
         });
+    const bool has_face_colors = rMesh.HasCellData("off:color");
+    std::size_t block = 0;
+    std::string row;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string& t = cb.Type();
-        if (t != "triangle" && t != "quad" && t != "polygon")
+        const std::size_t b = block++;
+        if (!writable(cb.Type()))
             continue;
         const NDArray& conn = cb.Conn();
         const std::size_t k = detail::cols(conn);
         const detail::Int64View indices(conn);
+        std::optional<OffColorText> colors;
+        if (has_face_colors && OffColorText::Fits(rMesh.CellData("off:color", b), cb.NumCells()))
+            colors.emplace(rMesh.CellData("off:color", b));
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
-            os << k;
-            for (std::size_t j = 0; j < k; ++j)
-                os << ' ' << indices[r * k + j];
-            os << '\n';
+            row.clear();
+            detail::append_int(row, static_cast<std::int64_t>(k));
+            for (std::size_t j = 0; j < k; ++j) {
+                row += ' ';
+                detail::append_int(row, indices[r * k + j]);
+            }
+            if (colors)
+                colors->Append(row, r, false);
+            row += '\n';
+            os << row;
         }
     }
 }
@@ -282854,8 +283123,12 @@ Mesh read_permas(const std::string& rPath) {
         if (kw.starts_with("COOR")) {
             while (pos < n) {
                 const std::string_view l = lines[pos];
-                if (!l.empty() && (l[0] == '!' || l[0] == '$'))
+                if (!l.empty() && l[0] == '$')
                     break;
+                if (!l.empty() && l[0] == '!') {  // a comment between the rows
+                    ++pos;
+                    continue;
+                }
                 const auto e = permas_split_ws(l);
                 if (e.empty()) {
                     ++pos;
@@ -282891,16 +283164,19 @@ Mesh read_permas(const std::string& rPath) {
                 if (!l.empty() && l[0] == '$')
                     break;
                 const auto e = permas_split_ws(l);
-                if (e.empty()) {
+                if (e.empty() || l[0] == '!') {
                     ++pos;
                     continue;
                 }
-                // A trailing "!" marks a continuation; the standalone "!"
-                // separator line between blocks just yields no nodes.
+                // A trailing "!" marks a continuation.
                 bool continued = (e.back() == "!");
                 std::size_t last = continued ? e.size() - 1 : e.size();
-                for (std::size_t j = 1; j < last; ++j)
-                    acc.push_back(point_gids.at(detail::strtoll_token(e[j])));
+                for (std::size_t j = 1; j < last; ++j) {
+                    const auto node = point_gids.find(detail::strtoll_token(e[j]));
+                    if (node == point_gids.end())
+                        throw ReadError("PERMAS: unknown node " + std::string(e[j]));
+                    acc.push_back(node->second);
+                }
                 if (!continued) {
                     rows.push_back(std::move(acc));
                     acc.clear();
