@@ -2395,6 +2395,11 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
     bindings/c/c_api_ops_render.cpp
     bindings/c/c_api_ops_repair.cpp)
   set_target_properties(meshioplusplus_c_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  # As for meshioplusplus_core_obj above: /MT is chosen per object file.
+  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND MSVC AND NOT MESHIOPLUSPLUS_BUILD_PYTHON)
+    set_property(TARGET meshioplusplus_c_obj PROPERTY
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
   target_include_directories(meshioplusplus_c_obj
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bindings/c/include>)
   # MIO_SHARED/MIO_BUILDING drive the MIO_API dllexport/dllimport macro on
