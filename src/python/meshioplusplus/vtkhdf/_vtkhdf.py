@@ -2,9 +2,9 @@
 
 Kitware's HDF5-based VTK format: one file holds geometry, fields, partitions and
 time. This module reads and writes ``Type`` ``UnstructuredGrid``, ``PolyData``,
-``PartitionedDataSetCollection`` and ``MultiBlockDataSet``; ``ImageData``,
-``OverlappingAMR``, ``HyperTreeGrid``, ``Table``, ``RectilinearGrid`` and
-``StructuredGrid`` are refused by name.
+``ImageData``, ``RectilinearGrid``, ``StructuredGrid``, ``OverlappingAMR``,
+``PartitionedDataSetCollection`` and ``MultiBlockDataSet``, and reads ``Table``;
+``HyperTreeGrid`` is refused by name.
 
 Layout facts this code depends on were measured against VTK 9.7's own
 ``vtkHDFWriter`` / ``vtkHDFReader`` rather than taken from the prose spec:
@@ -28,6 +28,9 @@ so the minor only produces a good error message.
 """
 
 from __future__ import annotations
+
+import copy
+from typing import NamedTuple
 
 import numpy as np
 
@@ -156,6 +159,17 @@ class _Steps:
                     "meshio++: vtkhdf: NSteps is zero; the file has no data"
                 )
 
+    def level(self, lv):
+        """The offset tables of one level of a transient ``OverlappingAMR``, which sit in
+        ``Steps/Level<lv>``."""
+        out = copy.copy(self)
+        name = f"Level{lv}"
+        if self.transient:
+            if name not in self.group:
+                raise ReadError(f"meshio++: vtkhdf: Steps has no {name} group")
+            out.group = self.group[name]
+        return out
+
     def resolve(self, time_step):
         """Step index for ``time_step`` (negative counts from the end)."""
         k = time_step + self.count if time_step < 0 else time_step
@@ -183,8 +197,9 @@ class _Steps:
         """Start row of array ``name`` for step ``k`` (``None`` = static array)."""
         if not self.transient:
             return None
-        # The specification spells the table one "RowDataOffets" in places.
-        for table in (f"{kind}DataOffsets", f"{kind}DataOffets"):
+        # The specification spells the table one "RowDataOffets" in places, and
+        # vtkHDFReader asks for a singular one in an OverlappingAMR.
+        for table in (f"{kind}DataOffsets", f"{kind}DataOffset", f"{kind}DataOffets"):
             if table in self.group and name in self.group[table]:
                 ds = self.group[table][name]
                 return int(ds[k]) if k < ds.shape[0] else None
@@ -800,6 +815,17 @@ def _composite_step_count(blocks):
     return count, values
 
 
+def _read_block(g, kind, k, steps, only, points_only, arrays, lenient):
+    """A composite's block, as :func:`_read_dataset` gives one. A lattice's annotation
+    goes: the blocks of the merged mesh are no longer the file's."""
+    if kind in _LEAF_TYPES:
+        return _read_dataset(g, kind, k, steps, only, points_only, arrays, lenient)
+    mesh = _read_image_data(g, k, points_only, arrays, kind)
+    mesh.field_data.pop("meshio:structured:0", None)
+    rows = np.arange(sum(len(cb) for cb in mesh.cells), dtype=np.int64)
+    return mesh, np.zeros_like(rows), rows
+
+
 def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
     blocks = _composite_blocks(g, kind)
     root_steps = _check_no_time(g, ROOT)
@@ -815,23 +841,19 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
     plan = []
     for name, bg in blocks:
         btype = _text_attr(bg, "Type")
-        if btype not in _LEAF_TYPES:
+        if btype not in _LEAF_TYPES + _LATTICE_TYPES:
             raise ReadError(
-                f"meshio++: vtkhdf: composite block '{name}' has Type "
-                f"'{btype}'; only UnstructuredGrid and PolyData blocks are supported"
+                f"meshio++: vtkhdf: composite block '{name}' has Type '{btype}'; only "
+                f"{', '.join(_LEAF_TYPES + _LATTICE_TYPES)} blocks are supported"
             )
         steps = _Steps(bg)
         k = step if steps.count > 1 else 0
-        plan.append(
-            (
-                name,
-                bg,
-                btype,
-                steps,
-                steps.parts(k, _ints(bg, "NumberOfPoints").size)[1],
-                k,
-            )
+        nparts = (
+            steps.parts(k, _ints(bg, "NumberOfPoints").size)[1]
+            if btype in _LEAF_TYPES
+            else 1
         )
+        plan.append((name, bg, btype, steps, nparts, k))
 
     fd = {}
     if "FieldData" in g:
@@ -847,7 +869,7 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
             )
         for name, bg, btype, steps, nparts, k in plan:
             if flat < nparts:
-                mesh, _, _ = _read_dataset(
+                mesh, _, _ = _read_block(
                     bg, btype, k, steps, flat, points_only, arrays, lenient
                 )
                 mesh.field_data.update(fd)
@@ -856,7 +878,7 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
 
     read = []
     for name, bg, btype, steps, nparts, k in plan:
-        mesh, piece_of_cell, perm = _read_dataset(
+        mesh, piece_of_cell, perm = _read_block(
             bg, btype, k, steps, None, points_only, arrays, lenient
         )
         read.append((name, mesh, piece_of_cell, perm, nparts))
@@ -891,6 +913,7 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
         cell_start += n
     if values is not None:
         out.time_values = [float(v) for v in values]
+        out.field_data[TIME_KEY] = np.array([out.time_values[step]])
     return out
 
 
@@ -901,20 +924,19 @@ def _read_amr(g, time_step, points_only, arrays):
     the level's ``PointData``/``CellData`` arrays concatenated box after box (x
     fastest within a box), as vtkHDFReader reads them. One block per level;
     ``vtkhdf:amr:level`` names each cell's level and ``vtkhdf:amr:blanked`` (uint8)
-    flags a cell a finer level's box covers. Twin of ``vtkhdf_read_amr``."""
-    if "Steps" in g:
-        raise ReadError("meshio++: vtkhdf: a transient OverlappingAMR file is not read")
-    if time_step not in (0, -1):
-        raise ReadError(
-            f"meshio++: vtkhdf: time_step {time_step} is out of range; the file has "
-            "1 step(s)"
-        )
+    flags a cell a finer level's box covers. A transient file names each step's boxes
+    and rows in ``Steps/Level<k>``, and may have fewer levels at one step than at
+    another. Twin of ``vtkhdf_read_amr``."""
+    steps = _Steps(g)
+    step = steps.resolve(time_step)
     if "Origin" not in g.attrs:
         raise ReadError("meshio++: vtkhdf: OverlappingAMR has no Origin attribute")
     origin = np.asarray(g.attrs["Origin"], dtype=np.float64).reshape(-1)
     levels = []
+    offsets = []
     while f"Level{len(levels)}" in g:
         lg = g[f"Level{len(levels)}"]
+        tables = steps.level(len(levels))
         if "Spacing" not in lg.attrs or "AMRBox" not in lg:
             raise ReadError(
                 f"meshio++: vtkhdf: Level{len(levels)} needs a Spacing attribute and an "
@@ -925,8 +947,30 @@ def _read_amr(g, time_step, points_only, arrays):
             raise ReadError(
                 f"meshio++: vtkhdf: Level{len(levels)}/AMRBox is not a multiple of 6"
             )
+        boxes = boxes.reshape(-1, 6)
+        if steps.transient:
+            # The specification's prose has the plural names, vtkHDFReader the others.
+            first, count = (
+                next((v for v in found if v is not None), None)
+                for found in (
+                    [tables.scalar(name, step) for name in names]
+                    for names in (
+                        ("AMRBoxOffset", "AMRBoxOffsets"),
+                        ("NumberOfAMRBox", "NumberOfAMRBoxes"),
+                    )
+                )
+            )
+            if first is None or count is None or not 0 <= first <= len(boxes) - count:
+                raise ReadError(
+                    f"meshio++: vtkhdf: Steps/Level{len(levels)} does not name the "
+                    f"boxes of step {step}"
+                )
+            if count <= 0:
+                break
+            boxes = boxes[first : first + count]
         spacing = np.asarray(lg.attrs["Spacing"], dtype=np.float64).reshape(-1)
-        levels.append((lg, boxes.reshape(-1, 6), spacing))
+        levels.append((lg, boxes, spacing))
+        offsets.append(tables)
     if not levels or origin.size != 3:
         raise ReadError("meshio++: vtkhdf: OverlappingAMR has no Level0 or no Origin")
 
@@ -948,7 +992,12 @@ def _read_amr(g, time_step, points_only, arrays):
             if group not in lg:
                 continue
             for name in _wanted(list(lg[group]), arrays, points_only):
-                data = np.asarray(lg[group][name][()])
+                data = lg[group][name]
+                start = offsets[lv].data_start(group[: -len("Data")], name, step)
+                if start is None:
+                    data = np.asarray(data[()])
+                else:
+                    data = np.asarray(data[start : start + rows] if start >= 0 else [])
                 if len(data) != rows:
                     raise ReadError(
                         f"meshio++: vtkhdf: Level{lv}/{group}/{name} holds {len(data)} "
@@ -974,7 +1023,11 @@ def _read_amr(g, time_step, points_only, arrays):
         cell_data[AMR_LEVEL] = level_of
     if not points_only and _wanted([AMR_BLANKED], arrays, points_only):
         cell_data[AMR_BLANKED] = blanked
-    return Mesh(points, blocks, point_data=point_data, cell_data=cell_data)
+    mesh = Mesh(points, blocks, point_data=point_data, cell_data=cell_data)
+    if steps.values is not None:
+        mesh.field_data[TIME_KEY] = np.array([steps.time(step)])
+        mesh.time_values = [float(v) for v in steps.values]
+    return mesh
 
 
 def _structured_rows(ds, start, count, name):
@@ -1656,7 +1709,9 @@ def _write_structured(grp, mesh, kind, gzip, version):
     _write_lattice_data(grp, mesh, dims, gzip)
 
 
-def _write_leaf(grp, mesh, kind, gzip, version, share_faces=False):
+def _write_leaf(grp, mesh, kind, gzip, version, share_faces=False, data=True):
+    """One leaf dataset; ``data=False`` leaves its three data groups empty, for a
+    series that fills them a step at a time."""
     grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
     _write_type_attr(grp, kind)
     raw = (
@@ -1664,7 +1719,11 @@ def _write_leaf(grp, mesh, kind, gzip, version, share_faces=False):
         if kind == POLY_DATA
         else _write_unstructured(grp, mesh, gzip, share_faces)
     )
-    _write_data_groups(grp, mesh, raw, gzip)
+    if data:
+        _write_data_groups(grp, mesh, raw, gzip)
+    else:
+        for name in ("PointData", "CellData", "FieldData"):
+            grp.create_group(name, track_order=True)
 
 
 # ---- composite: carve the mesh into blocks -------------------------------- #
@@ -1692,8 +1751,18 @@ def _remap(data, used):
     return out
 
 
-def _extract(mesh, idx):
-    """The sub-mesh of cells ``idx`` (sorted, block-major), pruned to its own points."""
+class _Piece(NamedTuple):
+    """One block of a composite: its name, the mesh's cells (sorted, block-major) and
+    points it holds, and the two as a mesh."""
+
+    name: str
+    cells: np.ndarray
+    points: np.ndarray
+    mesh: Mesh
+
+
+def _extract(name, mesh, idx):
+    """The cells ``idx`` (sorted, block-major), pruned to their own points."""
     idx = np.asarray(idx, dtype=np.int64)
     bounds = np.cumsum([0] + [len(cb) for cb in mesh.cells])
     blocks, cell_data = [], {name: [] for name in mesh.cell_data}
@@ -1715,16 +1784,17 @@ def _extract(mesh, idx):
             cell_data[name].append(np.asarray(lst[bi])[local])
     ids = [_node_ids(d) for _t, d in blocks]
     used = np.unique(np.concatenate(ids)) if ids else np.zeros(0, dtype=np.int64)
-    return Mesh(
+    sub = Mesh(
         np.asarray(mesh.points)[used],
         [(t, _remap(d, used)) for t, d in blocks],
         point_data={n: np.asarray(v)[used] for n, v in mesh.point_data.items()},
         cell_data=cell_data,
     )
+    return _Piece(name, idx, used, sub)
 
 
 def _carve(mesh):
-    """``[(block name, sub-mesh)]`` for a composite write."""
+    """The ``_Piece`` of each block of a composite write."""
     total = sum(len(cb) for cb in mesh.cells)
     if total == 0:
         raise WriteError(
@@ -1748,7 +1818,7 @@ def _carve(mesh):
                     "'/' to name composite blocks"
                 )
             return [
-                (name, _extract(mesh, np.sort(np.asarray(r.entries, dtype=np.int64))))
+                _extract(name, mesh, np.sort(np.asarray(r.entries, dtype=np.int64)))
                 for name, r in zip(names, regions)
             ]
         warn(
@@ -1757,17 +1827,21 @@ def _carve(mesh):
         )
     bounds = np.cumsum([0] + [len(cb) for cb in mesh.cells])
     return [
-        (f"block_{i}", _extract(mesh, np.arange(bounds[i], bounds[i + 1])))
+        _extract(f"block_{i}", mesh, np.arange(bounds[i], bounds[i + 1]))
         for i in range(len(mesh.cells))
         if len(mesh.cells[i])
     ]
 
 
-def _write_composite(root, mesh, kind, gzip, version, share_faces=False):
+def _write_composite(
+    root, mesh, kind, gzip, version, share_faces=False, data=True
+) -> list[_Piece]:
+    """The blocks and the ``Assembly`` that names them; returns what each block holds.
+    ``data`` as in :func:`_write_leaf`."""
     import h5py
 
     pieces = _carve(mesh)
-    for i, (name, sub) in enumerate(pieces):
+    for i, (name, _cells, _points, sub) in enumerate(pieces):
         # A composite's root group may hold only blocks and the Assembly (vtkHDFReader
         # reads every other root group as a block and then fails), so the mesh-wide
         # field_data rides on each block's own FieldData group instead.
@@ -1775,15 +1849,16 @@ def _write_composite(root, mesh, kind, gzip, version, share_faces=False):
         bg = root.create_group(name, track_order=True)
         if kind == PDC:
             bg.attrs.create("Index", np.int64(i))
-        _write_leaf(bg, sub, UNSTRUCTURED_GRID, gzip, version, share_faces)
+        _write_leaf(bg, sub, UNSTRUCTURED_GRID, gzip, version, share_faces, data)
     asm = root.create_group("Assembly", track_order=True)
-    for name, _sub in pieces:
+    for name, *_rest in pieces:
         target = f"/{ROOT}/{name}"
         if kind == PDC:
             node = asm.create_group(name, track_order=True)
             node[name] = h5py.SoftLink(target)
         else:
             asm[name] = h5py.SoftLink(target)
+    return pieces
 
 
 def write(

@@ -825,6 +825,17 @@ def _series_target_format(path, file_format):
     return _write_format_for_path(pathlib.Path(str(path)))
 
 
+#: The write options of the series writers that are not built from them directly, where
+#: a mistyped or unsupported one would be lost.
+_SERIES_OPTIONS = {
+    "gid": (),
+    "selafin": (),
+    "ugrid_nc": (),
+    "vtkhdf": ("dataset_type", "mode", "compression", "compression_opts"),
+    "xdmf": ("data_format", "compression", "compression_opts"),
+}
+
+
 def _check_series_target(path, file_format):
     """Refuse a multi-step write to a format that cannot hold one, by name."""
     fmt = _series_target_format(path, file_format)
@@ -842,12 +853,17 @@ def write_sequence(path, steps, *, file_format=None, **write_kwargs):
     """Write an iterable of ``(time, mesh)`` pairs.
 
     A ``{step}``/``{index}`` token in ``path`` writes one file per step
-    (fan-out); a plain path writes one multi-step file (fan-in), which today
-    means XDMF and raises by name for anything else -- never a silent
-    truncation to the first step.
+    (fan-out); a plain path writes one multi-step file (fan-in), and a format that
+    cannot hold several steps raises by name -- never a silent truncation to the
+    first step.
 
     Streams: at most one ``Mesh`` is held, so ``steps`` may be a generator over
     a dataset far larger than memory.
+
+    ``write_kwargs`` go to the format's writer: that of one file per step, or its
+    series writer (for XDMF ``data_format``, ``"HDF"`` or ``"XML"``, and
+    ``compression="gzip"`` with ``compression_opts``). One it does not take is a
+    ``TypeError``.
 
     :returns: the list of paths written.
     """
@@ -869,6 +885,14 @@ def write_sequence(path, steps, *, file_format=None, **write_kwargs):
     _check_series_target(path, file_format)
 
     fmt = _series_target_format(path, file_format)
+    if fmt in _SERIES_OPTIONS:
+        known = _SERIES_OPTIONS[fmt]
+        unknown = sorted(set(write_kwargs) - set(known))
+        if unknown:
+            raise TypeError(
+                f"meshio++: sequence: the '{fmt}' series writer does not take "
+                f"{', '.join(unknown)} (it takes {', '.join(known) or 'no options'})"
+            )
 
     if fmt == "usd":
         from .usd._usd import SeriesWriter
@@ -1135,7 +1159,7 @@ def write_sequence(path, steps, *, file_format=None, **write_kwargs):
         _core.gid_write_series(str(path), _next)
         return [str(path)]
 
-    with _SeriesWriter(path, fmt) as writer:
+    with _SeriesWriter(path, fmt, **write_kwargs) as writer:
         for time, mesh in steps:
             writer.write(time, mesh)
     return [str(path)]
@@ -1160,49 +1184,84 @@ class _SeriesWriter:
 
     For VTKHDF (``fmt="vtkhdf"``) it prefers ``_core.VtkhdfTimeSeriesWriter`` too,
     though the two write the same layout; both consume the step's point, cell and
-    field data.
+    field data. ``options`` are ``vtkhdf.TimeSeriesWriter``'s: ``dataset_type``,
+    ``mode``, ``compression`` and ``compression_opts``; for XDMF they are those of
+    :meth:`_open_xdmf`.
 
     Falls back to the Python writer when the C++ one is unavailable (no HDF5 in
     the build, or an older ``_core``), which is the repo-wide shim pattern.
     """
 
-    def __init__(self, path, fmt=None):
+    def __init__(self, path, fmt=None, **options):
         from . import _core
 
         self._path = str(path)
         self._wrote_grid = False
         self._vtkhdf = fmt == "vtkhdf"
         if self._vtkhdf:
+            from .vtkhdf import TimeSeriesWriter as _PyVtkhdfWriter
+
+            # Checks the options; the file is opened on entry, not here.
+            self._impl = _PyVtkhdfWriter(self._path, **options)
             writer_cls = getattr(_core, "VtkhdfTimeSeriesWriter", None)
             if writer_cls is not None and getattr(_core, "__has_hdf5__", False):
+                gzip = self._impl._gzip
                 try:
-                    self._impl = writer_cls(self._path)
+                    self._impl = writer_cls(
+                        self._path,
+                        gzip_level=-1 if gzip is None else gzip,
+                        mode=self._impl._mode,
+                        dataset_type=self._impl._type,
+                    )
                     self._cpp = True
                     return
                 except Exception:
                     pass
-            from .vtkhdf import TimeSeriesWriter as _PyVtkhdfWriter
-
-            self._impl = _PyVtkhdfWriter(self._path)
             self._cpp = False
             return
+        self._open_xdmf(**options)
+
+    def _open_xdmf(self, data_format=None, compression=None, compression_opts=None):
+        """``data_format`` is ``"HDF"`` or ``"XML"``; ``compression="gzip"`` with a
+        level in ``compression_opts`` (4) compresses the HDF5 companion."""
+        from . import _core
+
+        if compression not in (None, "gzip"):
+            raise WriteError(
+                "meshio++: sequence: an XDMF series is compressed with 'gzip' or not "
+                f"at all, got '{compression}'"
+            )
+        level = -1
+        if compression is not None:
+            level = 4 if compression_opts is None else int(compression_opts)
         # Follow the build, exactly like the registry's own xdmf entry does
         # ("HDF when HDF5 is available, XML otherwise"): an HDF-format series
         # is unreadable by a core with no HDF5 support, including the very
         # core that just wrote it, so relying on either writer's own default
         # of "HDF" would produce a file only the pure-Python (single-grid-only)
         # reader could ever read back.
-        data_format = "HDF" if getattr(_core, "__has_hdf5__", False) else "XML"
+        if data_format is None:
+            data_format = "HDF" if getattr(_core, "__has_hdf5__", False) else "XML"
+        elif data_format not in ("HDF", "XML"):
+            raise WriteError(
+                f"meshio++: sequence: an XDMF series has no data format '{data_format}' "
+                "(use 'HDF' or 'XML')"
+            )
         writer_cls = getattr(_core, "XdmfTimeSeriesWriter", None)
         if writer_cls is not None:
             try:
-                self._impl = writer_cls(self._path, data_format)
+                self._impl = writer_cls(self._path, data_format, gzip_level=level)
                 self._cpp = True
                 return
             except Exception:
                 pass
         from .xdmf import TimeSeriesWriter
 
+        if level >= 0 and data_format == "HDF":
+            raise WriteError(
+                "meshio++: sequence: compressing an XDMF series needs the C++ core "
+                "built with HDF5"
+            )
         self._impl = TimeSeriesWriter(self._path, data_format)
         self._cpp = False
 
@@ -1218,12 +1277,10 @@ class _SeriesWriter:
         if not self._wrote_grid:
             if self._cpp:
                 self._impl.write_points_cells(mesh)
-            elif not self._vtkhdf:
+            else:
                 self._impl.write_points_cells(
                     mesh.points, mesh.cells, regions=mesh.regions
                 )
-            else:
-                self._impl.write_points_cells(mesh.points, mesh.cells)
             self._wrote_grid = True
         if self._cpp:
             self._impl.write_data(time, mesh)

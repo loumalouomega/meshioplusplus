@@ -990,6 +990,7 @@ class VtkhdfTimeSeriesWriter:
         path: str,
         gzip_level: typing.SupportsInt | typing.SupportsIndex = -1,
         mode: str = "truncate",
+        dataset_type: str = "UnstructuredGrid",
     ) -> None: ...
     def finalize(self) -> None:
         """

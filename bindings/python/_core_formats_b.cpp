@@ -96,6 +96,27 @@
 
 namespace meshioplusplus_py {
 
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+/// The `VtkhdfType` of VTK's own name for it, as the `dataset_type` options take one.
+static meshioplusplus::VtkhdfType core_vtkhdf_type(const std::string& rName) {
+    using Type = meshioplusplus::VtkhdfType;
+    static constexpr std::pair<const char*, Type> names[] = {
+        {"UnstructuredGrid", Type::UnstructuredGrid},
+        {"PolyData", Type::PolyData},
+        {"PartitionedDataSetCollection", Type::PartitionedDataSetCollection},
+        {"MultiBlockDataSet", Type::MultiBlockDataSet},
+        {"ImageData", Type::ImageData},
+        {"RectilinearGrid", Type::RectilinearGrid},
+        {"StructuredGrid", Type::StructuredGrid},
+        {"OverlappingAMR", Type::OverlappingAMR},
+    };
+    for (const auto& [p_name, type] : names)
+        if (rName == p_name)
+            return type;
+    throw meshioplusplus::WriteError("meshio++: vtkhdf: unknown dataset_type '" + rName + "'");
+}
+#endif
+
 void bind_core_formats_b(py::module_& m) {
     // MSC Patran 2 neutral file (.pat/.out) writer / reader.
     core_def_write(m, "patran_write", &meshioplusplus::write_patran);
@@ -715,26 +736,7 @@ finalizes.
             auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
-            meshioplusplus::VtkhdfType type;
-            if (dataset_type == "UnstructuredGrid")
-                type = meshioplusplus::VtkhdfType::UnstructuredGrid;
-            else if (dataset_type == "PolyData")
-                type = meshioplusplus::VtkhdfType::PolyData;
-            else if (dataset_type == "PartitionedDataSetCollection")
-                type = meshioplusplus::VtkhdfType::PartitionedDataSetCollection;
-            else if (dataset_type == "MultiBlockDataSet")
-                type = meshioplusplus::VtkhdfType::MultiBlockDataSet;
-            else if (dataset_type == "ImageData")
-                type = meshioplusplus::VtkhdfType::ImageData;
-            else if (dataset_type == "RectilinearGrid")
-                type = meshioplusplus::VtkhdfType::RectilinearGrid;
-            else if (dataset_type == "StructuredGrid")
-                type = meshioplusplus::VtkhdfType::StructuredGrid;
-            else if (dataset_type == "OverlappingAMR")
-                type = meshioplusplus::VtkhdfType::OverlappingAMR;
-            else
-                throw meshioplusplus::WriteError("meshio++: vtkhdf: unknown dataset_type '" +
-                                                 dataset_type + "'");
+            const auto type = core_vtkhdf_type(dataset_type);
             meshioplusplus::VtkhdfVersion v;
             if (!version.is_none()) {
                 const auto pair = version.cast<std::pair<int, int>>();
@@ -821,19 +823,23 @@ data. Usable as a context manager; ``__exit__`` finalizes.
 ...     for k in range(3):
 ...         w.write_data(k * 0.5, mesh)
 )doc")
-            .def(py::init([](const std::string& rPath, int gzip_level, const std::string& rMode) {
+            .def(py::init([](const std::string& rPath, int gzip_level, const std::string& rMode,
+                             const std::string& rDatasetType) {
                      if (rMode != "truncate" && rMode != "append")
                          throw std::invalid_argument("mode must be 'truncate' or 'append', got '" +
                                                      rMode + "'");
+                     const auto type = core_vtkhdf_type(rDatasetType);
                      return core_nogil([&] {
                          return CoreNogilPtr<meshioplusplus::VtkhdfTimeSeriesWriter>(
                              new meshioplusplus::VtkhdfTimeSeriesWriter(
                                  rPath, gzip_level,
                                  rMode == "append" ? meshioplusplus::VtkhdfSeriesMode::Append
-                                                   : meshioplusplus::VtkhdfSeriesMode::Truncate));
+                                                   : meshioplusplus::VtkhdfSeriesMode::Truncate,
+                                 type));
                      });
                  }),
-                 py::arg("path"), py::arg("gzip_level") = -1, py::arg("mode") = "truncate")
+                 py::arg("path"), py::arg("gzip_level") = -1, py::arg("mode") = "truncate",
+                 py::arg("dataset_type") = "UnstructuredGrid")
             .def(
                 "write_points_cells",
                 [](meshioplusplus::VtkhdfTimeSeriesWriter& rSelf, py::object pymesh) {

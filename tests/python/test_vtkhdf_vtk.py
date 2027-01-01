@@ -28,9 +28,11 @@ from vtkmodules.vtkCommonDataModel import (  # noqa: E402
     vtkUnstructuredGrid,
 )
 from vtkmodules.vtkCommonExecutionModel import (  # noqa: E402
-    vtkStreamingDemandDrivenPipeline as SDDP,
+    vtkStreamingDemandDrivenPipeline,
 )
 from vtkmodules.vtkIOHDF import vtkHDFReader, vtkHDFWriter  # noqa: E402
+
+SDDP = vtkStreamingDemandDrivenPipeline
 
 CUBE = [
     [0, 0, 0],
@@ -585,3 +587,194 @@ def test_vtk_plays_a_series_written_by_either_engine(writer, tmp_path):
         assert np.array_equal(points, geometry)  # geometry x 1: identical at every step
         assert _arr(g.GetPointData().GetArray("u")).tolist() == [float(k)] * 5
         assert _arr(g.GetCellData().GetArray("p")).tolist() == [10.0 * k, 10.0 * k + 1]
+
+
+@pytest.mark.parametrize(
+    "dataset_type", ["PartitionedDataSetCollection", "MultiBlockDataSet"]
+)
+def test_vtk_reads_a_composite_series(dataset_type, tmp_path):
+    """Each step with a reader of its own: VTK 9.7.2's keeps the first step of any
+    composite, its own writer's included, when one reader is asked for the next."""
+    p = tmp_path / "series.vtkhdf"
+    steps = []
+    for k in range(3):
+        mesh = _composite_mesh(True)
+        mesh.point_data["u"] = mesh.point_data["u"] + 100 * k
+        mesh.cell_data["p"] = [mesh.cell_data["p"][0] + 10 * k]
+        steps.append((0.5 * k, mesh))
+    meshioplusplus.write_sequence(p, steps, dataset_type=dataset_type)
+    for k in range(3):
+        reader = _vtk_read(p)
+        assert list(reader.GetOutputInformation(0).Get(SDDP.TIME_STEPS())) == [
+            0.0,
+            0.5,
+            1.0,
+        ]
+        reader.UpdateTimeStep(0.5 * k)
+        blocks = []
+        it = reader.GetOutputDataObject(0).NewIterator()
+        it.InitTraversal()
+        while not it.IsDoneWithTraversal():
+            blocks.append(it.GetCurrentDataObject())
+            it.GoToNextItem()
+        assert [_arr(b.GetCellData().GetArray("p")).tolist() for b in blocks] == [
+            [3.0 + 10 * k],
+            [1.0 + 10 * k, 2.0 + 10 * k],
+        ]
+        assert [_arr(b.GetPointData().GetArray("u"))[0] for b in blocks] == [
+            5.0 + 100 * k,
+            0.0 + 100 * k,
+        ]
+
+
+def _engines():
+    from meshioplusplus.vtkhdf import _vtkhdf
+
+    return [
+        pytest.param(meshioplusplus.read, id="core"),
+        pytest.param(_vtkhdf.read, id="python"),
+    ]
+
+
+def _with_u(dataset, value):
+    """``dataset`` with a cell array ``u`` of its cell numbers plus ``value``."""
+    rows = np.arange(dataset.GetNumberOfCells()) + value
+    dataset.GetCellData().AddArray(_numpy_array("u", rows))
+    return dataset
+
+
+@pytest.mark.parametrize("read", _engines())
+def test_vtk_written_composite_of_grids_and_images(read, tmp_path):
+    """Blocks of both kinds whose data change between steps. Images are also how
+    vtkHDFWriter writes the levels of an AMR."""
+
+    def build(out, t):
+        image = vtk.vtkImageData()
+        image.SetDimensions(3, 2, 2)
+        image.SetOrigin(10, 0, 0)
+        image.SetSpacing(0.5, 1, 1)
+        out.SetPartition(0, 0, _with_u(_tets(), 100 * t))
+        out.SetPartition(1, 0, _with_u(image, 100 * t + 50))
+
+    p = tmp_path / "mixed.vtkhdf"
+    _vtk_write(p, source=_Temporal("vtkPartitionedDataSetCollection", build))
+    assert meshioplusplus.read_metadata(p)["time_values"] == [0.0, 0.5, 1.0]
+    for k, t in enumerate((0.0, 0.5, 1.0)):
+        mesh = read(p, time_step=k)
+        assert [(c.type, len(c)) for c in mesh.cells] == [
+            ("tetra", 2),
+            ("hexahedron", 2),
+        ]
+        assert [r.entries.tolist() for r in mesh.regions] == [[0, 1], [2, 3]]
+        np.testing.assert_array_equal(mesh.points[5], [10, 0, 0])
+        np.testing.assert_array_equal(mesh.points[-1], [11, 1, 1])
+        np.testing.assert_array_equal(
+            np.concatenate(mesh.cell_data["u"]),
+            np.array([0, 1, 50, 51]) + 100 * t,
+        )
+        assert not [name for name in mesh.field_data if "structured" in name]
+        assert mesh.field_data["meshio:time"].tolist() == [t]
+    image = read(p, time_step=2, piece=1)
+    assert [(c.type, len(c)) for c in image.cells] == [("hexahedron", 2)]
+    assert image.cell_data["u"][0].tolist() == [150, 151]
+
+
+#: The boxes of each level at each of three steps: the finer one moves, has two boxes
+#: at the second step, and is gone at the last.
+AMR_BOXES = [
+    [[(0, 3, 0, 3, 0, 3)]] * 3,
+    [[(0, 1, 0, 1, 0, 1)], [(2, 5, 2, 5, 2, 5), (0, 1, 0, 1, 0, 1)], []],
+]
+
+
+def _transient_amr(path, plural=False):
+    """A transient ``OverlappingAMR`` in the names vtkHDFReader asks for, or in the
+    ones of the specification's prose."""
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 2])
+        for name, text in (("Type", b"OverlappingAMR"), ("GridDescription", b"XYZ")):
+            g.attrs.create(name, text, dtype=h5py.string_dtype("ascii", len(text)))
+        g.attrs["Origin"] = np.array([1.0, 0.0, 0.0])
+        steps = g.create_group("Steps")
+        steps.attrs["NSteps"] = 3
+        steps["Values"] = np.array([0.0, 0.5, 1.0])
+        for lv, per_step in enumerate(AMR_BOXES):
+            level = g.create_group(f"Level{lv}")
+            level.attrs["Spacing"] = np.ones(3) / 2**lv
+            level["AMRBox"] = np.array([b for s in per_step for b in s], np.int32)
+            at = steps.create_group(f"Level{lv}")
+            counts = [len(s) for s in per_step]
+            at["NumberOfAMRBoxes" if plural else "NumberOfAMRBox"] = counts
+            first = np.cumsum([0] + counts[:-1])
+            at["AMRBoxOffsets" if plural else "AMRBoxOffset"] = first
+            for kind, name, extra in (("Cell", "u", 1), ("Point", "p", 2)):
+                rows = [
+                    sum((b[1] - b[0] + extra) ** 3 for b in boxes) for boxes in per_step
+                ]
+                level[f"{kind}Data/{name}"] = np.concatenate(
+                    [np.arange(n) + 1000.0 * k for k, n in enumerate(rows)]
+                )
+                table = f"{kind}DataOffset" + "s" * plural
+                at[f"{table}/{name}"] = np.cumsum([0] + rows[:-1])
+            level.create_group("FieldData")
+            at.create_group("FieldDataOffset" + "s" * plural)
+
+
+@pytest.mark.parametrize("plural", [False, True])
+@pytest.mark.parametrize("read", _engines())
+def test_transient_amr_reads_each_step_as_vtk_does(read, plural, tmp_path):
+    p = tmp_path / "amr.vtkhdf"
+    _transient_amr(p, plural)
+    assert meshioplusplus.read_metadata(p)["time_values"] == [0.0, 0.5, 1.0]
+    for k in range(3):
+        mesh = read(p, time_step=k)
+        counts = [64, [8, 72, 0][k]]
+        assert [len(c) for c in mesh.cells] == [n for n in counts if n]
+        assert mesh.field_data["meshio:time"].tolist() == [0.5 * k]
+        u = np.concatenate(mesh.cell_data["u"])
+        np.testing.assert_array_equal(
+            u, np.concatenate([np.arange(n) + 1000.0 * k for n in counts])
+        )
+        blanked = mesh.cell_data["vtkhdf:amr:blanked"][0]
+        assert blanked.sum() == [1, 9, 0][k]
+        if plural:  # vtkHDFReader refuses these names
+            continue
+        reader = vtkHDFReader()
+        reader.SetFileName(str(p))
+        reader.SetMaximumLevelsToReadByDefaultForAMR(0)
+        reader.UpdateInformation()
+        reader.SetStep(k)
+        reader.Update()
+        amr = reader.GetOutputDataObject(0)
+        points, cells, values = [], [], []
+        for lv in range(amr.GetNumberOfLevels()):
+            for i in range(amr.GetNumberOfBlocks(lv)):
+                grid = amr.GetDataSetAsImageData(lv, i)
+                points += [grid.GetPoint(j) for j in range(grid.GetNumberOfPoints())]
+                cells.append(_arr(grid.GetCellData().GetArray("u")))
+                values.append(_arr(grid.GetPointData().GetArray("p")))
+        np.testing.assert_allclose(mesh.points, points)
+        np.testing.assert_array_equal(u, np.concatenate(cells))
+        np.testing.assert_array_equal(mesh.point_data["p"], np.concatenate(values))
+
+
+@pytest.mark.parametrize("read", _engines())
+@pytest.mark.parametrize(
+    "table, value, message",
+    [
+        ("Level1/AMRBoxOffset", 9, "boxes of step 1"),
+        ("Level1/AMRBoxOffset", -1, "boxes of step 1"),
+        ("Level1/NumberOfAMRBox", 2**62, "boxes of step 1"),
+        ("Level1/CellDataOffset/u", 10**9, "Level1/CellData/u"),
+        ("Level0/PointDataOffset/p", -5, "Level0/PointData/p"),
+    ],
+)
+def test_transient_amr_checks_its_tables(read, table, value, message, tmp_path):
+    p = tmp_path / "amr.vtkhdf"
+    _transient_amr(p)
+    with h5py.File(p, "r+") as f:
+        f[f"VTKHDF/Steps/{table}"][1] = value
+    assert len(read(p, time_step=0).cells) == 2
+    with pytest.raises(meshioplusplus.ReadError, match=message):
+        read(p, time_step=1)

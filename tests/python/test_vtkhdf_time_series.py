@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 import meshioplusplus
-from meshioplusplus import _core, _sequence
+from meshioplusplus import WriteError, _core, _sequence
 from meshioplusplus.vtkhdf import TimeSeriesReader, TimeSeriesWriter, _vtkhdf
 
 h5py = pytest.importorskip("h5py")
@@ -280,9 +280,7 @@ def test_append_continues_an_existing_series(tmp_path):
 def test_append_refuses_a_file_it_cannot_continue(tmp_path):
     p = tmp_path / "static.vtkhdf"
     meshioplusplus.vtkhdf.write(p, meshioplusplus.Mesh(POINTS, CELLS))
-    with pytest.raises(
-        meshioplusplus.WriteError, match="not a transient UnstructuredGrid"
-    ):
+    with pytest.raises(meshioplusplus.WriteError, match="not a transient series"):
         with TimeSeriesWriter(p, mode="append"):
             pass
 
@@ -354,3 +352,96 @@ def test_a_multi_step_file_is_refused_by_a_single_file_target(tmp_path):
         meshioplusplus.write_sequence(
             tmp_path / "x.stl", meshioplusplus.read_sequence(src)
         )
+
+
+COMPOSITES = ("PartitionedDataSetCollection", "MultiBlockDataSet")
+
+
+def _regions():
+    """A region per tetra; they share points, which each block has its own copy of."""
+    return [
+        meshioplusplus.Region("left", "cell", [0], tag=1),
+        meshioplusplus.Region("right", "cell", [1], tag=2),
+    ]
+
+
+def _write_composite(write, path, kind, steps, **kw):
+    if write is _write_py:
+        with TimeSeriesWriter(path, dataset_type=kind, **kw) as w:
+            w.write_points_cells(POINTS, CELLS, regions=_regions())
+            for k in steps:
+                w.write_data(0.5 * k, *_step(k, True))
+        return
+    with _core.VtkhdfTimeSeriesWriter(str(path), dataset_type=kind, **kw) as w:
+        for k in steps:
+            mesh = _mesh_step(k, True)
+            mesh.regions = _regions()
+            if k == steps[0]:
+                w.write_points_cells(mesh)
+            w.write_data(0.5 * k, mesh)
+
+
+@needs_cpp_writer
+@pytest.mark.parametrize("kind", COMPOSITES)
+def test_a_composite_series_has_a_transient_block_per_region(kind, tmp_path):
+    files = []
+    for write in (_write_py, _write_cpp):
+        path = tmp_path / f"{write.__name__}.vtkhdf"
+        _write_composite(write, path, kind, [0, 1])
+        _write_composite(write, path, kind, [2], mode="append")
+        files.append(path)
+        assert meshioplusplus.read_metadata(path)["time_values"] == [0.0, 0.5, 1.0]
+        whole = _mesh_step(0)
+        for k in range(3):
+            want = _mesh_step(k, True)
+            for read in (meshioplusplus.read, _vtkhdf.read):
+                got = read(path, time_step=k)
+                assert [r.name for r in got.regions] == ["left", "right"]
+                held = np.concatenate([b.data for b in whole.cells]).ravel()
+                conn = np.concatenate([b.data for b in got.cells]).ravel()
+                np.testing.assert_array_equal(got.points[conn], whole.points[held])
+                for name, values in want.point_data.items():
+                    np.testing.assert_array_equal(
+                        got.point_data[name][conn], values[held]
+                    )
+                for name, blocks in want.cell_data.items():
+                    np.testing.assert_array_equal(
+                        np.concatenate(got.cell_data[name]), np.concatenate(blocks)
+                    )
+                for name, values in want.field_data.items():
+                    np.testing.assert_array_equal(got.field_data[name], values)
+    with h5py.File(files[0]) as a, h5py.File(files[1]) as b:
+        names = []
+        a["VTKHDF"].visit(names.append)
+        others = []
+        b["VTKHDF"].visit(others.append)
+        assert sorted(names) == sorted(others)
+        for name in names:
+            if isinstance(a["VTKHDF"][name], h5py.Dataset):
+                x, y = a["VTKHDF"][name], b["VTKHDF"][name]
+                assert x.dtype == y.dtype, name
+                np.testing.assert_array_equal(x[()], y[()], err_msg=name)
+
+
+def test_a_continued_composite_needs_its_own_grid(tmp_path):
+    path = tmp_path / "c.vtkhdf"
+    _write_composite(_write_py, path, COMPOSITES[0], [0])
+    with TimeSeriesWriter(path, mode="append") as w:
+        with pytest.raises(WriteError, match="write_points_cells must be called"):
+            w.write_data(1.0, *_step(1, True))
+        with pytest.raises(WriteError, match="not one of the appended series"):
+            w.write_points_cells(POINTS, CELLS)
+    with pytest.raises(WriteError, match="not one a series can"):
+        TimeSeriesWriter(path, dataset_type="PolyData")
+
+
+def test_write_sequence_passes_the_series_options(tmp_path):
+    path = tmp_path / "s.vtkhdf"
+    steps = [(0.5 * k, _mesh_step(k)) for k in range(3)]
+    meshioplusplus.write_sequence(path, steps, dataset_type=COMPOSITES[0])
+    got = meshioplusplus.read(path, time_step=2)
+    assert [r.name for r in got.regions] == ["block_0"]
+    with h5py.File(path) as f:
+        assert f["VTKHDF"].attrs["Type"] == COMPOSITES[0].encode()
+    with pytest.raises(TypeError, match="datasettype"):
+        meshioplusplus.write_sequence(path, steps, datasettype="x")

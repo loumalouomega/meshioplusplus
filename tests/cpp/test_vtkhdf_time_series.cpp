@@ -338,6 +338,84 @@ TEST(VtkhdfTimeSeries, PolyhedralGridsCarryTheExtraStepTables) {
     EXPECT_EQ(doubles(back.PointData("u")), std::vector<double>(8, 1));
 }
 
+// A tetra of each region: one block each, which share three of the five points.
+mt::Mesh series_two_regions(double V) {
+    mt::Mesh m = series_step(V, true);
+    for (const std::int64_t cell : {0, 1}) {
+        mt::NDArray ids = mt::NDArray::Uninit(meshioplusplus::DType::Int64, {1});
+        ids.As<std::int64_t>()[0] = cell;
+        meshioplusplus::Region region(cell == 0 ? "left" : "right",
+                                      meshioplusplus::RegionKind::Cell, std::move(ids));
+        region.mTag = cell + 1;
+        m.AddRegion(std::move(region));
+    }
+    return m;
+}
+
+TEST(VtkhdfTimeSeries, ACompositeHasOneTransientBlockPerRegion) {
+    for (const auto type : {meshioplusplus::VtkhdfType::PartitionedDataSetCollection,
+                            meshioplusplus::VtkhdfType::MultiBlockDataSet}) {
+        SeriesTempFile f;
+        {
+            VtkhdfTimeSeriesWriter w(f.mPath, -1, VtkhdfSeriesMode::Truncate, type);
+            w.WritePointsCells(series_two_regions(0));
+            w.WriteData(0.0, series_two_regions(1));
+        }
+        {
+            // The file's own type is kept, and a step needs the grid again.
+            VtkhdfTimeSeriesWriter w(f.mPath, -1, VtkhdfSeriesMode::Append);
+            EXPECT_EQ(w.NumSteps(), 1u);
+            EXPECT_THROW(w.WriteData(0.5, series_two_regions(2)), meshioplusplus::WriteError);
+            EXPECT_THROW(w.WriteData(0.5, {{"u", 1, {1, 1, 1, 1}}}), meshioplusplus::WriteError);
+            w.WritePointsCells(series_two_regions(0));
+            w.WriteData(0.5, series_two_regions(2));
+        }
+        for (int k = 0; k < 2; ++k) {
+            meshioplusplus::ReadOptions opts;
+            opts.mTimeStep = k;
+            const mt::Mesh back = meshioplusplus::read_vtkhdf(f.mPath, opts);
+            ASSERT_EQ(back.NumPoints(), 8u);
+            ASSERT_EQ(back.NumRegions(), 2u);
+            EXPECT_EQ(back.Region(0).mName, "left");
+            EXPECT_EQ(back.Region(1).mName, "right");
+            EXPECT_DOUBLE_EQ(read_double(back.PointData("u"), 7), k + 1.0);
+            std::vector<double> p;
+            for (std::size_t b = 0; b < back.NumCellBlocks(); ++b)
+                for (std::size_t i = 0; i < back.Cells(b).NumCells(); ++i)
+                    p.push_back(read_double(back.CellData("p", b), i));
+            EXPECT_EQ(p, (std::vector<double>{10.0 * (k + 1), 10.0 * (k + 1) + 1}));
+            EXPECT_DOUBLE_EQ(read_double(back.FieldData("gain"), 1), 2.0 * (k + 1));
+        }
+        h5::SilenceErrors silence;
+        const h5::Hid file = h5::open_file_read(f.mPath);
+        for (const char* p_block : {"left", "right"}) {
+            const h5::Hid g = h5::open_group(file, std::string("VTKHDF/") + p_block);
+            EXPECT_EQ(h5::dataset_shape(g, "PointData/u"), (std::vector<std::size_t>{8}));
+            EXPECT_EQ(h5::dataset_shape(g, "Steps/PointDataOffsets/u"),
+                      (std::vector<std::size_t>{2}));
+        }
+        EXPECT_FALSE(h5::exists(h5::open_group(file, "VTKHDF"), "Steps"));
+    }
+}
+
+TEST(VtkhdfTimeSeries, ACompositeIsContinuedOnItsOwnBlocksOnly) {
+    SeriesTempFile f;
+    const auto type = meshioplusplus::VtkhdfType::PartitionedDataSetCollection;
+    {
+        VtkhdfTimeSeriesWriter w(f.mPath, -1, VtkhdfSeriesMode::Truncate, type);
+        w.WritePointsCells(series_two_regions(0));
+        w.WriteData(0.0, series_two_regions(1));
+    }
+    {
+        VtkhdfTimeSeriesWriter w(f.mPath, -1, VtkhdfSeriesMode::Append);
+        // Without its regions the grid is one block, which the file does not have.
+        EXPECT_THROW(w.WritePointsCells(series_grid()), meshioplusplus::WriteError);
+    }
+    EXPECT_THROW(VtkhdfTimeSeriesWriter(f.mPath, -1, VtkhdfSeriesMode::Truncate,
+                                        meshioplusplus::VtkhdfType::PolyData),
+                 meshioplusplus::WriteError);
+}
+
 TEST(VtkhdfTimeSeries, ReaderReportsEveryTimeValueWithoutAFullRead) {
     SeriesTempFile f;
     {

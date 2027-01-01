@@ -111,6 +111,10 @@ mp.write_sequence("series.xdmf",
 
 A fan-in to XDMF needs no help: the series records its own step times, and a later `sequence_entries` on it reports `file`.
 
+### Write options
+
+Further keyword arguments of `write_sequence` go to the format's own writer, and one it does not take is a `TypeError` naming those it does. An XDMF series takes `data_format="HDF"` or `"XML"`, and `compression="gzip"` with a level in `compression_opts` (4 when left out) for its HDF5 companion; a VTKHDF series takes [the options of its `TimeSeriesWriter`](./vtkhdf_time_series.md), `dataset_type` included. GiD, Selafin and UGRID series take none. Before v24.0.0 these five ignored every option.
+
 ## `{step}` and `{index}`
 
 `{index}` is the plain decimal index. `{step}` is that index zero-padded to `max(4, digits(count - 1))`, so a 12-step run writes `out_0000 … out_0011` and a 20000-step run widens to `out_00005` rather than sorting wrongly in a directory listing.

@@ -34,24 +34,32 @@ import numpy as np
 from paraview import catalyst, servermanager
 from paraview.simple import *
 from vtkmodules.util.numpy_support import vtk_to_numpy
+from vtkmodules.vtkCommonCore import vtkDataArray
 
 options = catalyst.Options()
 OUT = {out!r}
 grid = PVTrivialProducer(registrationName="grid")
 
 
+def plain(array):
+    # Catalyst's x, y and z arrays stay three buffers, which vtk_to_numpy cannot view
+    copy = vtkDataArray.CreateDataArray(array.GetDataType())
+    copy.DeepCopy(array)
+    return np.array(vtk_to_numpy(copy))
+
+
 def catalyst_execute(info):
     data = servermanager.Fetch(MergeBlocks(Input=grid))
     arrays = {{
-        "points": vtk_to_numpy(data.GetPoints().GetData()),
-        "connectivity": vtk_to_numpy(data.GetCells().GetConnectivityArray()),
-        "types": vtk_to_numpy(data.GetCellTypesArray()),
+        "points": plain(data.GetPoints().GetData()),
+        "connectivity": plain(data.GetCells().GetConnectivityArray()),
+        "types": plain(data.GetCellTypes()),
         "time": np.array([info.time]),
     }}
     for kind, d in (("point", data.GetPointData()), ("cell", data.GetCellData())):
         for i in range(d.GetNumberOfArrays()):
             a = d.GetArray(i)
-            arrays[kind + "/" + a.GetName()] = vtk_to_numpy(a)
+            arrays[kind + "/" + a.GetName()] = plain(a)
     np.savez(os.path.join(OUT, "paraview_%06d.npz" % info.timestep), **arrays)
 """
 

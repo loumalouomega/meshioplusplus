@@ -1036,6 +1036,41 @@ meshioplusplus::NDArray vtkhdf_test_ints(std::vector<std::int32_t> Values,
 
 }  // namespace
 
+TEST(Vtkhdf, TransientOverlappingAmrReadsOneStepsBoxes) {
+    VtkhdfTempFile f;
+    {
+        h5::Hid file = h5::create_file(f.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        h5::write_attr_int_array(g, "Version", {2, 2});
+        h5::write_attr_string_fixed(g, "Type", "OverlappingAMR");
+        vtkhdf_test_put_doubles(g, "Origin", {0, 0, 0});
+        h5::Hid steps = h5::create_group(g, "Steps");
+        h5::write_attr_int(steps, "NSteps", 2);
+        // The finer level has a box at the second step only.
+        for (int lv = 0; lv < 2; ++lv) {
+            h5::Hid level = h5::create_group(g, "Level" + std::to_string(lv));
+            const double h = lv == 0 ? 1.0 : 0.5;
+            vtkhdf_test_put_doubles(level, "Spacing", {h, h, h});
+            h5::Hid at = h5::create_group(steps, "Level" + std::to_string(lv));
+            h5::write_dataset(level, "AMRBox",
+                              lv == 0
+                                  ? vtkhdf_test_ints({0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0}, {2, 6})
+                                  : vtkhdf_test_ints({0, 1, 0, 1, 0, 1}, {1, 6}));
+            h5::write_dataset(at, "AMRBoxOffset", vtkhdf_test_ints({0, lv == 0 ? 1 : 0}, {2}));
+            h5::write_dataset(at, "NumberOfAMRBox", vtkhdf_test_ints({lv == 0 ? 1 : 0, 1}, {2}));
+        }
+    }
+    meshioplusplus::ReadOptions opts;
+    EXPECT_EQ(meshioplusplus::read_vtkhdf(f.mPath, opts).NumCellBlocks(), 1U);
+    opts.mTimeStep = 1;
+    const mt::Mesh mesh = meshioplusplus::read_vtkhdf(f.mPath, opts);
+    ASSERT_EQ(mesh.NumCellBlocks(), 2U);
+    EXPECT_EQ(mesh.Cells(0).NumCells(), 2U);
+    EXPECT_EQ(mesh.Cells(1).NumCells(), 8U);
+    opts.mTimeStep = 2;
+    EXPECT_THROW(meshioplusplus::read_vtkhdf(f.mPath, opts), meshioplusplus::ReadError);
+}
+
 TEST(Vtkhdf, OverlappingAmrLevelsAndBlanking) {
     VtkhdfTempFile f;
     {

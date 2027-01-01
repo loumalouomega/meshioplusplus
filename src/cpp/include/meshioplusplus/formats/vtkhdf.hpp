@@ -25,7 +25,7 @@
  *
  * Reads and writes `Type` `UnstructuredGrid`, `PolyData`,
  * `PartitionedDataSetCollection`, `MultiBlockDataSet`, `ImageData`,
- * `RectilinearGrid`, `StructuredGrid` and (static) `OverlappingAMR`, and reads
+ * `RectilinearGrid`, `StructuredGrid` and `OverlappingAMR`, and reads
  * `Table`; `HyperTreeGrid` is refused by name. Everything below the API is specified by
  * `doc/formats/vtkhdf.md`; the layout facts it depends on were measured against
  * VTK 9.7's own `vtkHDFWriter`/`vtkHDFReader`, not taken from the prose spec.
@@ -43,8 +43,8 @@
  *   piece `k` alone reproduces region `k` of the merged read.
  * - The reader dispatches on which groups exist, never on the declared minor
  *   version: files in the wild declare sloppy versions.
- * - A transient *composite* (a `Steps` group with more than one step on a
- *   `PartitionedDataSetCollection`/`MultiBlockDataSet`) is refused by name.
+ * - A transient *composite* (a `Steps` group in each block) is read one step at a
+ *   time here, and written by `VtkhdfTimeSeriesWriter`.
  *
  * ### Writing
  *

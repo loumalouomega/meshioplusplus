@@ -116,14 +116,6 @@ Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awai
   - **2.3.3.5 Measured binary verification.** Verify the C-binary (`80`-char header + `int32` count + `[id, x, y, z]` vs planar `[x..][y..][z..]`) and Fortran-record particle file layout against a binary `measured:` file written by Ansys EnSight itself.
 - **Done when.** An EnSight-written binary particle case reads identically to its ASCII export. ([Details →](./roadmap_details/02_format_reach.md#233-ensight-gold))
 
-#### 2.3.7 The structured VTK family **S**
-
-- **State today.** `.pvts`, `.pvtr`, and `.pvti` are read and written by both engines (splitting by `partition:part` when parts are axis-aligned boxes).
-- **Steps.**
-  - **2.3.7.2 Transient `OverlappingAMR`: remaining.** The static type is read and written by both engines; `Steps/Level<k>` waits on a VTK that writes one.
-  - **2.3.7.5 Composites with time: writing.** Temporal composites read in both engines (`Steps` group per leaf block); writing waits on a VTK that does not crash on them.
-- **Done when.** A transient AMR file VTK wrote is read, and a temporal composite is written, by both engines… ([Details →](./roadmap_details/02_format_reach.md#237-the-structured-vtk-family))
-
 ### 2.4 New formats {#new-formats}
 
 
@@ -405,11 +397,10 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
-| Format depth and new domains | 1.1.2, 2.3.3, 2.3.7, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files |
+| Format depth and new domains | 1.1.2, 2.3.3, 2.4.9 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files |
 | Quality and soundness gates | 3.5, 3.27, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.7 | Windows core wheels carry native HDF5/netCDF |
-| Time-dependent composites | 2.3.7.5 | `pvpython` steps through a composite file the core wrote |
 | Reach and outreach | 4.1, 4.25, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index

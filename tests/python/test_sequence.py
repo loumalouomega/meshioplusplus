@@ -315,6 +315,45 @@ def test_time_from_rejects_an_unknown_name(steps):
 # --------------------------------------------------------------------------- #
 
 
+def test_xdmf_series_takes_its_write_options(steps, tmp_path):
+    def write(name, **options):
+        source = meshioplusplus.read_sequence(str(steps / "out_*.vtu"))
+        path = tmp_path / name
+        meshioplusplus.write_sequence(str(path), source, **options)
+        assert len(meshioplusplus.sequence_entries(str(path))) == 12
+        return path
+
+    assert 'Format="XML"' in write("text.xdmf", data_format="XML").read_text()
+    assert not (tmp_path / "text.h5").exists()
+    if getattr(_core, "__has_hdf5__", False):
+        h5py = pytest.importorskip("h5py")
+        for name, options, codec in (
+            ("plain.xdmf", {}, None),
+            ("small.xdmf", {"compression": "gzip", "compression_opts": 9}, "gzip"),
+        ):
+            with h5py.File(write(name, **options).with_suffix(".h5")) as f:
+                used = {
+                    (d.compression, d.compression_opts)
+                    for d in f.values()
+                    if isinstance(d, h5py.Dataset)
+                }
+            assert used == {(codec, options.get("compression_opts"))}
+
+
+@pytest.mark.parametrize("fmt", ["gid", "selafin", "ugrid_nc", "vtkhdf", "xdmf"])
+def test_series_refuse_an_option_they_do_not_take(fmt, tmp_path):
+    with pytest.raises(TypeError, match=f"'{fmt}' series writer does not take binary"):
+        meshioplusplus.write_sequence(
+            str(tmp_path / "s"), iter(()), file_format=fmt, binary=True
+        )
+    if fmt == "xdmf":
+        for options in ({"data_format": "Binary"}, {"compression": "lzf"}):
+            with pytest.raises(meshioplusplus.WriteError):
+                meshioplusplus.write_sequence(
+                    str(tmp_path / "s"), iter(()), file_format=fmt, **options
+                )
+
+
 def test_fan_in_then_fan_out_reproduces_every_step(steps, tmp_path):
     originals = [meshioplusplus.read(str(steps / f"out_{i}.vtu")) for i in range(12)]
     series = str(tmp_path / "series.xdmf")

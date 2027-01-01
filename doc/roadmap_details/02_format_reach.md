@@ -33,7 +33,7 @@ Revisit any of them when a consumer asks with a file in hand — a real deck or 
 #### 2.1.1 Every link and call marked † or taken from a reference
 
 - **State today.** The bibliographic entries of the specification index were re-checked by search on 10 December 2026 (see its legend). Still marked †: the vendor and project documentation portals (docs.vtk.org class pages, gmsh.info, cgns.github.io, SEACAS, openfoam.com, MOAB and DAGMC, nek5000, cax-if.org, opm-project.org, AMReX, Khronos, OpenUSD, Conduit/Catalyst/Ascent, ADIOS2/Fides, Zarr, Arrow, W3C, cppreference, ManimCommunity and ManimGL, arXiv and journal policies, CFF, MSC, ACM CCS, Creative Commons), none of which the CI sandbox can reach, and the two vendor calls named below.
-- **Where they are.** Verified earlier: all twelve DOIs in [mesh generation's further reading](../references.md), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the §2 upstream licence claims (VTK, SEACAS, PyFR and Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB and NanoVDB `Apache-2.0` since v12.0.0). Marked † inside items today: 2.3.6.3, 2.3.7.5, 4.20, §13 (ManimCommunity API claims), §14 (arXiv, JOSS and journal policies), 15 (the *Math on Meshes* post), and the specification index.
+- **Where they are.** Verified earlier: all twelve DOIs in [mesh generation's further reading](../references.md), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the §2 upstream licence claims (VTK, SEACAS, PyFR and Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB and NanoVDB `Apache-2.0` since v12.0.0). Marked † inside items today: 2.3.6.3, 4.20, §13 (ManimCommunity API claims), §14 (arXiv, JOSS and journal policies), 15 (the *Math on Meshes* post), and the specification index.
 - **Blocker.** The two vendor calls require licensed Femap 2301+ on Windows (2.2.4) and Tecplot 360 2023+ (2.2.5); the §14 arXiv/JOSS items are submission-time checks.
 - **Steps.**
   - **2.1.1.1 Open the portal links in a browser.** For each † row of the [specification index](#specification-index), open the link, remove the † if the page says what the row claims, correct the link if it moved, and keep the † otherwise. Close the row-by-row list in the same commit that edits the table. **S**
@@ -114,16 +114,6 @@ The layout of measured binary particles. Consumers: EnSight and ParaView reading
 - **Blocker.** 2.3.3.5 requires a binary particle file written by Ansys EnSight (no public sample exists).
 - **Tests and fixtures.** `tests/python/test_ensight.py`, `test_ensight.cpp`; fixtures in `tests/python/meshes/ensight/`.
 - **Done when.** An EnSight-written binary particle case reads identically to its ASCII export.
-
-#### 2.3.7 The structured VTK family
-
-- **State today.** `.pvts`, `.pvtr`, and `.pvti` are read and written by both engines (splitting by `partition:part` when parts are axis-aligned boxes). `ImageData`, `RectilinearGrid` and `StructuredGrid` in VTKHDF are read (static and transient) and written (static, by `dataset_type`), and `Table` is read, checked against VTK 9.7's `vtkHDFReader`/`vtkHDFWriter`. `vti`, `vtr`, and `vts` still carry `error` in `tests/python/conformance_spec.py` because the canonical unstructured test mesh has no lattice annotation.
-- **Reuse.** `src/cpp/src/detail/structured_grid.hpp` (`get_structured_dims`, `rectilinear_from_mesh`, `curvilinear_from_mesh`) and `_grid.py`; `detail::vtk_xml_read_pieces` and `vtk_structured_cells` (`src/cpp/src/detail/vtk_xml_pieces.hpp`); `detail::lattice_from_mesh` (`detail/grid_lattice.hpp`); `detail/hdf5_util.hpp`.
-- **Steps.**
-  - **2.3.7.2 Transient `OverlappingAMR`: remaining.** The static type is read and written by both engines, as one block per level with `vtkhdf:amr:level` and `vtkhdf:amr:blanked`. Add transient `Steps/Level<k>` once VTK emits one. `HyperTreeGrid` stays refused by name (tree encoding with no cell list). **S**
-  - **2.3.7.5 Composites with time: writing.** Temporal composites read in both engines (`Steps` group per leaf block). Still open: writing them once upstream VTK fixes `vtkHDFWriter`'s crash on time-varying composite fields. **S**
-- **Blocker.** Transient `OverlappingAMR` and written temporal composites wait on upstream VTK 9.7+ `vtkHDFWriter` samples.
-- **Done when.** A transient AMR file VTK wrote is read, and a temporal composite is written, by both engines, each with a row in `tests/python/test_written_files_open_in_vtk.py` (every other kind has one, which the `paraview-plugin` job runs against VTK's readers).
 
 ### 2.4 New formats {#new-formats}
 

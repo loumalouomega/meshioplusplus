@@ -17,6 +17,10 @@ is rewritten after each, so a run that is killed leaves a file ParaView opens. T
 set of array names is fixed at the first ``write_data``; a later step that
 introduces, drops or reshapes an array raises ``WriteError`` naming it, because VTK
 indexes ``PointDataOffsets/<name>`` by step and a short table is a silent truncation.
+
+With ``dataset_type="PartitionedDataSetCollection"`` or ``"MultiBlockDataSet"`` the grid
+is one block per cell region (or per cell block), as a static composite write has it, and
+each block carries its own ``Steps`` group and its own rows of every array.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ from .._mesh import Mesh
 from .._read_limits import open_hdf5
 from . import _vtkhdf as _v
 
+_SERIES_TYPES = (_v.UNSTRUCTURED_GRID, _v.PDC, _v.MULTIBLOCK)
 _BOOKKEEPING_ROWS = 256
 _CHUNK_BYTES_CAP = 4 << 20
 _ZERO_TABLES = ("PartOffsets", "PointOffsets", "CellOffsets", "ConnectivityIdOffsets")
@@ -40,6 +45,20 @@ _POLY_TABLES = (
     "FaceOffsetsOffsets",
     "PolyhedronToFaceIdOffsets",
 )
+
+
+class _Block:
+    """One dataset of the series: its name and group, its counts and, in a composite,
+    which of the grid's points and cells it holds (``None``: all of them)."""
+
+    def __init__(self, name, group, num_points, num_cells, points=None, cells=None):
+        self.name = name
+        self.group = group
+        self.points = points
+        self.cells = cells
+        self.num_points = num_points
+        self.num_cells = num_cells
+        self.has_poly = "FaceConnectivity" in group
 
 
 def _row_shape(arr):
@@ -53,12 +72,16 @@ def _chunk_rows(rows, arr):
 
 
 class TimeSeriesWriter:
-    """Transient VTKHDF ``UnstructuredGrid`` writer (h5py).
+    """Transient VTKHDF writer (h5py): one ``UnstructuredGrid``, or a composite of them.
 
     :param compression: ``None`` (default) or ``"gzip"``.
     :param compression_opts: gzip level 0-9.
     :param mode: ``"truncate"`` starts a fresh series; ``"append"`` continues the one
         already at ``filename`` (a path that does not exist yet is just a fresh series).
+    :param dataset_type: ``"UnstructuredGrid"`` (default),
+        ``"PartitionedDataSetCollection"`` or ``"MultiBlockDataSet"``: the composites
+        write one block per cell region (when the regions partition the cells) or per
+        cell block. A continued series keeps the type it has.
 
     Usable only as a context manager. There is also a C++ writer, reachable
     explicitly as ``meshioplusplus._core.VtkhdfTimeSeriesWriter``; it takes whole
@@ -66,7 +89,12 @@ class TimeSeriesWriter:
     """
 
     def __init__(
-        self, filename, compression=None, compression_opts=4, mode="truncate"
+        self,
+        filename,
+        compression=None,
+        compression_opts=4,
+        mode="truncate",
+        dataset_type=_v.UNSTRUCTURED_GRID,
     ) -> None:
         if compression not in (None, "gzip"):
             raise WriteError(
@@ -75,6 +103,11 @@ class TimeSeriesWriter:
         if mode not in ("truncate", "append"):
             raise WriteError(
                 f"meshio++: vtkhdf: mode must be 'truncate' or 'append', got {mode!r}"
+            )
+        if dataset_type not in _SERIES_TYPES:
+            raise WriteError(
+                f"meshio++: vtkhdf: dataset_type '{dataset_type}' is not one a series can "
+                f"have; expected one of {', '.join(_SERIES_TYPES)}"
             )
         if is_buffer(filename, "w"):
             raise WriteError(
@@ -88,10 +121,10 @@ class TimeSeriesWriter:
                 raise WriteError("meshio++: vtkhdf: gzip level must be 0-9")
         self._mode = mode
         self._file = None
-        self._root = None
+        self._type = dataset_type
+        self._blocks = []
         self._geometry = False
         self._adopted = False
-        self._has_poly = False
         self._num_points = 0
         self._num_cells = 0
         self._num_steps = 0
@@ -130,46 +163,52 @@ class TimeSeriesWriter:
     # -- appending to an existing series ------------------------------------- #
     def _adopt(self):
         why = (
-            f"meshio++: vtkhdf: '{self.filename}' is not a transient UnstructuredGrid "
-            "this writer can continue"
+            f"meshio++: vtkhdf: '{self.filename}' is not a transient series this writer "
+            "can continue"
         )
         f = self._file
         if _v.ROOT not in f:
             raise WriteError(why)
         root = f[_v.ROOT]
-        if _v._text_attr(root, "Type") != _v.UNSTRUCTURED_GRID or "Steps" not in root:
+        self._type = _v._text_attr(root, "Type")
+        if self._type not in _SERIES_TYPES:
             raise WriteError(why)
-        npts, ncells = (
-            root["NumberOfPoints"][()].ravel(),
-            root["NumberOfCells"][()].ravel(),
-        )
-        if npts.size != 1 or ncells.size != 1:
-            raise WriteError(why + " (it is partitioned)")
-        self._num_points, self._num_cells = int(npts[0]), int(ncells[0])
-        self._has_poly = "FaceConnectivity" in root
-        self._num_steps = int(root["Steps"].attrs["NSteps"])
+        if self._type == _v.UNSTRUCTURED_GRID:
+            groups = [(_v.ROOT, root)]
+        else:
+            groups = _v._composite_blocks(root, self._type)
+        if not groups or any("Steps" not in g for _name, g in groups):
+            raise WriteError(why)
+        for name, g in groups:
+            npts, ncells = (
+                g["NumberOfPoints"][()].ravel(),
+                g["NumberOfCells"][()].ravel(),
+            )
+            if npts.size != 1 or ncells.size != 1:
+                raise WriteError(why + " (it is partitioned)")
+            self._blocks.append(_Block(name, g, int(npts[0]), int(ncells[0])))
+        steps = {int(g["Steps"].attrs["NSteps"]) for _name, g in groups}
+        if len(steps) != 1:
+            raise WriteError(why + " (its blocks have different numbers of steps)")
+        self._num_points = self._blocks[0].num_points
+        self._num_cells = self._blocks[0].num_cells
+        self._num_steps = steps.pop()
+        first = groups[0][1]
         for grp in self._info:
-            for name in root[grp]:
-                ds = root[grp][name]
+            for name in first[grp]:
+                ds = first[grp][name]
                 self._info[grp][name] = (ds.dtype, tuple(ds.shape[1:]))
-        for name, ds in ((n, root["FieldData"][n]) for n in root["FieldData"]):
-            self._field_tuples[name] = int(ds.shape[0])
-        self._root = root
+        for name in first["FieldData"]:
+            self._field_tuples[name] = int(first["FieldData"][name].shape[0])
         self._fixed = self._num_steps > 0
-        self._geometry = True
+        # A composite's blocks do not say which of the grid's points and cells they
+        # hold, so a continued one needs its grid again before a step can be split.
+        self._geometry = self._type == _v.UNSTRUCTURED_GRID
         self._adopted = True
 
-    # -- geometry ------------------------------------------------------------- #
-    def write_points_cells(self, points, cells) -> None:
-        """Write the static grid. Once, before the first ``write_data``.
-
-        When continuing an existing series this only checks that the counts match.
-        """
-        self._require_open()
-        mesh = Mesh(np.asarray(points), cells)
-        n_cells = sum(len(cb) for cb in mesh.cells)
-        if self._adopted:
-            self._adopted = False
+    def _match_grid(self, mesh, n_cells):
+        """Check the grid against the one a continued series has."""
+        if self._type == _v.UNSTRUCTURED_GRID:
             if len(mesh.points) != self._num_points or n_cells != self._num_cells:
                 raise WriteError(
                     f"meshio++: vtkhdf: the appended series has {self._num_points} points "
@@ -177,16 +216,70 @@ class TimeSeriesWriter:
                     f"and {n_cells}"
                 )
             return
+        known = {b.name: b for b in self._blocks}
+        blocks = []
+        for p in _v._carve(mesh):
+            block = known.get(p.name)
+            if block is None or (block.num_points, block.num_cells) != (
+                len(p.points),
+                len(p.cells),
+            ):
+                raise WriteError(
+                    f"meshio++: vtkhdf: the mesh's block '{p.name}' ({len(p.points)} "
+                    f"points, {len(p.cells)} cells) is not one of the appended series"
+                )
+            block.points, block.cells = p.points, p.cells
+            blocks.append(block)
+        if len(blocks) != len(self._blocks):
+            raise WriteError(
+                f"meshio++: vtkhdf: the appended series has {len(self._blocks)} blocks "
+                f"but the mesh has {len(blocks)}"
+            )
+        self._blocks = blocks
+
+    # -- geometry ------------------------------------------------------------- #
+    def write_points_cells(self, points, cells, regions=None) -> None:
+        """Write the static grid. Once, before the first ``write_data``.
+
+        ``regions`` (as of a ``Mesh``) names the blocks of a composite and is not
+        written otherwise. When continuing an existing series this only checks that the
+        grid is the one the file has; a composite one needs it before its next step.
+        """
+        self._require_open()
+        mesh = Mesh(np.asarray(points), cells, regions=regions)
+        n_cells = sum(len(cb) for cb in mesh.cells)
+        if self._adopted:
+            self._adopted = False
+            self._match_grid(mesh, n_cells)
+            self._num_points, self._num_cells = len(mesh.points), n_cells
+            self._geometry = True
+            return
         if self._geometry:
             raise WriteError("meshio++: vtkhdf: write_points_cells was already called")
-        self._has_poly = _v._has_polyhedra(mesh)
-        version = _v._resolve_version(None, _v.UNSTRUCTURED_GRID, self._has_poly)
+        version = _v._resolve_version(None, self._type, _v._has_polyhedra(mesh))
         root = self._file.create_group(_v.ROOT, track_order=True)
-        _v._write_leaf(root, mesh, _v.UNSTRUCTURED_GRID, self._gzip, version)
+        if self._type == _v.UNSTRUCTURED_GRID:
+            _v._write_leaf(root, mesh, self._type, self._gzip, version, data=False)
+            self._blocks = [_Block(_v.ROOT, root, len(mesh.points), n_cells)]
+        else:
+            root.attrs.create("Version", np.asarray(version, dtype="<i8"))
+            _v._write_type_attr(root, self._type)
+            self._blocks = [
+                _Block(
+                    p.name,
+                    root[p.name],
+                    len(p.points),
+                    len(p.cells),
+                    p.points,
+                    p.cells,
+                )
+                for p in _v._write_composite(
+                    root, mesh, self._type, self._gzip, version, data=False
+                )
+            ]
         provenance = "\n".join(_provenance.lines(_provenance.SlotTier.BLOCK))
         if provenance:
             root.attrs[_v.PROVENANCE_ATTR] = provenance
-        self._root = root
         self._num_points, self._num_cells = len(mesh.points), n_cells
         self._geometry = True
         if self.auto_flush:
@@ -226,8 +319,8 @@ class TimeSeriesWriter:
                     "which the first step had"
                 )
 
-    def _create_tables(self, point, cell, field):
-        root = self._root
+    def _create_tables(self, block, point, cell, field):
+        root = block.group
         steps = root.create_group("Steps")
         steps.attrs["NSteps"] = np.int64(0)
 
@@ -243,7 +336,7 @@ class TimeSeriesWriter:
         table(steps, "Values", "f8")
         for name in _ZERO_TABLES + (("NumberOfParts",)):
             table(steps, name)
-        if self._has_poly:
+        if block.has_poly:
             for name in _POLY_TABLES:
                 table(steps, name)
         for grp in (
@@ -254,8 +347,8 @@ class TimeSeriesWriter:
         ):
             steps.create_group(grp)
         for group, arrays, rows in (
-            ("PointData", point, self._num_points),
-            ("CellData", cell, self._num_cells),
+            ("PointData", point, block.num_points),
+            ("CellData", cell, block.num_cells),
             ("FieldData", field, None),
         ):
             g = root[group]
@@ -277,13 +370,41 @@ class TimeSeriesWriter:
                     table(steps["FieldDataSizes"], name, row=(2,))
                     self._field_tuples[name] = 0
                 self._info[group][name] = (arr.dtype, _row_shape(arr))
-        self._fixed = True
 
     @staticmethod
     def _append(ds, rows):
         n = ds.shape[0]
         ds.resize(n + rows.shape[0], axis=0)
         ds[n:] = rows
+
+    def _append_step(self, block, t, point, cell, field):
+        """One step's rows of one block, all but its ``NSteps``."""
+        root = block.group
+        steps = root["Steps"]
+        step = self._num_steps
+        one = lambda v, dt="i8": np.array([v], dtype=dt)  # noqa: E731
+        self._append(steps["Values"], one(t, "f8"))
+        for name in _ZERO_TABLES:
+            self._append(steps[name], one(0))
+        self._append(steps["NumberOfParts"], one(1))
+        if block.has_poly:
+            for name in _POLY_TABLES:
+                self._append(steps[name], one(0))
+        for group, arrays, rows, held in (
+            ("PointData", point, block.num_points, block.points),
+            ("CellData", cell, block.num_cells, block.cells),
+        ):
+            for name, arr in arrays.items():
+                self._append(root[group][name], arr if held is None else arr[held])
+                self._append(steps[f"{group}Offsets"][name], one(step * rows))
+        for name, arr in field.items():
+            ncomp = arr.shape[1] if arr.ndim == 2 else 1
+            self._append(root["FieldData"][name], arr)
+            self._append(steps["FieldDataOffsets"][name], one(self._field_tuples[name]))
+            self._append(
+                steps["FieldDataSizes"][name],
+                np.array([[ncomp, arr.shape[0]]], dtype="i8"),
+            )
 
     def write_data(self, t, point_data=None, cell_data=None, field_data=None) -> None:
         """Append one step at simulation time ``t``.
@@ -320,36 +441,17 @@ class TimeSeriesWriter:
             self._check_set("CellData", "cell_data", cell)
             self._check_set("FieldData", "field_data", field)
         else:
-            self._create_tables(point, cell, field)
-        root = self._root
-        steps = root["Steps"]
-        step = self._num_steps
-        one = lambda v, dt="i8": np.array([v], dtype=dt)  # noqa: E731
-        self._append(steps["Values"], one(t, "f8"))
-        for name in _ZERO_TABLES:
-            self._append(steps[name], one(0))
-        self._append(steps["NumberOfParts"], one(1))
-        if self._has_poly:
-            for name in _POLY_TABLES:
-                self._append(steps[name], one(0))
-        for group, arrays, rows in (
-            ("PointData", point, self._num_points),
-            ("CellData", cell, self._num_cells),
-        ):
-            for name, arr in arrays.items():
-                self._append(root[group][name], arr)
-                self._append(steps[f"{group}Offsets"][name], one(step * rows))
+            for block in self._blocks:
+                self._create_tables(block, point, cell, field)
+            self._fixed = True
+        for block in self._blocks:
+            self._append_step(block, t, point, cell, field)
         for name, arr in field.items():
-            ncomp = arr.shape[1] if arr.ndim == 2 else 1
-            self._append(root["FieldData"][name], arr)
-            self._append(steps["FieldDataOffsets"][name], one(self._field_tuples[name]))
-            self._append(
-                steps["FieldDataSizes"][name],
-                np.array([[ncomp, arr.shape[0]]], dtype="i8"),
-            )
             self._field_tuples[name] += arr.shape[0]
         self._num_steps += 1
-        steps.attrs["NSteps"] = np.int64(self._num_steps)
+        # Last, so that every block has its rows before any of them counts the step.
+        for block in self._blocks:
+            block.group["Steps"].attrs["NSteps"] = np.int64(self._num_steps)
         if self.auto_flush:
             self._file.flush()
 

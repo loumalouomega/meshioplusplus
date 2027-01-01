@@ -1,8 +1,8 @@
 # References
 
-The papers, books and theses whose methods meshio++ implements, or which its documentation cites by author and year. A page links the entry here instead of repeating it. Format specifications are not here: each format's page names its own.
+The papers, books and reports whose methods meshio++ implements, or which its documentation cites by author and year. A page links the entry here instead of repeating it. Format specifications are not here: each format's page names its own.
 
-An entry is one line: its key, the authors, the title, the venue with volume, issue and pages, the year, and a DOI or arXiv identifier when one was found; those without either are mostly theses, reports and workshop papers. The details were collected from search results and publishers' listings; `python tools/check_bib.py doc/references.md` compares every DOI's registered title and year with the entry, and the `paper` workflow runs it. With `--offline` (the `lint` job) it checks the lines' form and that every author-and-year mention in the documentation has an entry ([static analysis](./static_analysis.md#references)).
+An entry is one line: its key, the authors, the title, the venue with volume, issue and pages, the year, and a DOI or arXiv identifier when one was found; those without either are mostly reports, dissertations and workshop papers. The details were collected from search results and publishers' listings; `python tools/check_bib.py doc/references.md` compares every DOI's registered title and year with the entry, and the `paper` workflow runs it. With `--offline` (the `lint` job) it checks the lines' form and that every author-and-year mention in the documentation has an entry ([static analysis](./static_analysis.md#references)).
 
 ## A
 
