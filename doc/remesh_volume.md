@@ -53,6 +53,8 @@ The steps of `stuffing`; `cut` differs in the lattice and in steps 3 and 4, as t
 
 A vertex whose warp would turn a neighbouring tetrahedron over keeps its place (`num_warp_refused`). That happens where two parts of the surface come closer than a cell, and there the angle bound no longer holds; the report says so in `warnings`, and `min_dihedral` and `max_dihedral` always hold what was reached. Choose a smaller `cell_size` for such parts.
 
+**Lost detail.** A part thinner than a cell has no lattice vertex inside it and is left out, and a gap narrower than one may be filled. The rest of the mesh is as good as ever, so `warnings` says it: when more than 0.1% of the surface lies further than a cell from the mesh's boundary, when the mesh has more or fewer holes through it than the surface (both closed and manifold), and when nothing is left at all. A fin of thickness 0.02 on a block, meshed with cells of 0.1, gives the first; two strands that pass each other within a cell give the second.
+
 Determinism follows the repo's standard phase split: signed distances and cut points are computed in parallel into disjoint slots, and cut points are keyed by their edge, so two tetrahedra sharing a face agree bit for bit and the output does not depend on the thread count.
 
 ![A body-centred cubic lattice cell with its tetrahedra, then the classify, warp and cut steps of isosurface stuffing on a 2-D cut](/diagrams/remesh_volume_bcc.svg)

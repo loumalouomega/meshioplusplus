@@ -63,7 +63,8 @@ std::vector<std::uint8_t> smooth_odt_pin_mask(const Mesh& rTetMesh, const Smooth
  * buffer) in place, with `rPinned` held still and the inversion guard as
  * `rOptions.mGuardInversion` says. Bit-identical to `smooth()` on the mesh of
  * those points and tets.
- * @return The node moves the inversion guard rejected.
+ * @return The node moves the inversion guard rejected; `smooth()` warns of them, this does
+ * not: a caller that sweeps on tries them again.
  */
 std::int64_t smooth_odt_pass(std::vector<double>& rXyz,
                              const std::vector<std::array<std::int64_t, 4>>& rTets,

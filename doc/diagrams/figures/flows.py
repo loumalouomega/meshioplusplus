@@ -1142,13 +1142,6 @@ def roadmap_map():
             [],
         ),
         (
-            "§23 mesh generation",
-            [
-                ("23.15 native tetrahedra", "L"),
-            ],
-            [],
-        ),
-        (
             "§13 manim videos",
             [
                 ("13.1 decisions (design first)", "S"),

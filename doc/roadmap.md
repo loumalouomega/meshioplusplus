@@ -19,7 +19,6 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [12. Provenance & datasets](#provenance-remote) | Remote datasets and provenance | [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md) |
 | [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
 | [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
-| [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
 
@@ -831,21 +830,8 @@ By theme, not by version number: the project bumps its major version on an ABI c
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
 | A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
 | Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
-| Mesh generators | 23.15 | the native tetrahedra refuse no surface of the Thingi10K sample for a limit of their own |
 | Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 
 Full format and standard bibliography lives in [Specification index](./roadmap_details/spec_index.md).
-
-## 23. Mesh generation {#mesh-generation}
-
-Full context, code anchors, and probes: [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md).
-
-### 23.15 Native tetrahedra: the surfaces still refused, and the flat cells **L** {#native-tetrahedra-limits}
-
-- **State today.** `tetrahedralize(backend="native")` meshes 207 of the 300 surfaces of the Thingi10K sample. Of the 93 it refuses, 63 cross themselves, 29 are not closed, manifold and oriented, and 518035 needs more than the 5 million tetrahedra the sample run allows (a higher `max_cells` meshes it); none is refused for a limit of the mesher. Flat tetrahedra (an angle under 1 degree) that the surface does not force are cleared, by turns of new points around them and cavities: 107,475 became 186 on 204 models, 8 of them proved forced, and 183 models have none that is not. `split_surface=True` clears some of what is left by putting points on the surface. On the models TetGen meshes too the median time is 1.8 times TetGen's by the best of five runs and 1.7 times by their median ([numbers](./tetrahedralize_native_plan.md#since-then)).
-- **Steps.**
-  - **23.15.1** Mesh 135077 within the 300 seconds of the weekly run. It takes 8 minutes on four threads, against 55 seconds for TetGen, and keeps 184 points on its surface; `tools/tet_corpus/known_failures_native.json` lists it until then. Its edges take 80 seconds of that, moving points off the surface 75, the tetrahedra that rounding made flat or turned over two minutes, and the flat ones left after the optimisation three. **M**
-  - **23.15.3** Clear the flat tetrahedra that are left with the surface held, or prove them forced: 184 on 22 of the 206 other models, 136 of them on four models, and 42 more on 135077. Three of the four (72191, 131091, 116292; 107) have large triangles over thin gaps, where one or two are flat for want of room and more pile up around them; that takes a proof for two neighbouring triangles at once, or points inside a triangle with `split_surface`. The fourth (145331; 29) has needles whose height is at the level of rounding. **M**
-- **Done when.** The weekly sample shows no refusal or time limit of the mesher's own, and a flat tetrahedron is left only where the surface forces it, with the median time on the models both mesh still at most twice that of TetGen. ([Details →](./roadmap_details/23_mesh_generation.md#native-tetrahedra-limits))
