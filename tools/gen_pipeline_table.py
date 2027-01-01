@@ -4,7 +4,8 @@
 ``tools/pipeline_steps.json`` lists every pipeline step, its keys in the order
 the docs and the errors give them, for each key the kind (``number``,
 ``flag``, ``text``) and default both engines read it with, and ``path``
-(``read`` or ``write``) where the value names a file. This script writes
+(``read``, ``write`` or ``measure_spec``, a JSON text or file that can name
+a further one) where the value names a file. This script writes
 
 * ``src/python/meshioplusplus/_pipeline_table.py`` (``OP_TABLE``,
   ``V2_STEPS``, ``V2_EXTRA_KEYS``, ``KEY_DEFAULTS``, ``PATH_KEYS``), which ``_pipeline.py`` reads, and
@@ -43,7 +44,7 @@ def load_spec(path=SPEC):
 
 
 def path_keys(spec):
-    """``(op, key, "read" or "write")`` of every key that names a file."""
+    """``(op, key, "read", "write" or "measure_spec")`` of every key that names a file."""
     return [
         (st["op"], k["name"], k["path"])
         for st in spec["steps"] + spec["v2_steps"]
@@ -200,11 +201,15 @@ def cpp_table(spec):
         "    return table;",
         "}",
         "",
+        "/// What the file a key names is: read, written, or a measurement's spec, which",
+        "/// is JSON text or the path of a JSON file and can name a model to read.",
+        "enum class PipePathKind { Read, Write, MeasureSpec };",
+        "",
         "/// A key whose value names a file, a path or a list of them.",
         "struct PipePathKey {",
         "    const char* mOp;",
         "    const char* mKey;",
-        "    bool mWrite;",
+        "    PipePathKind mKind;",
         "};",
         "",
         "/// Every such key: what a sandbox checks.",
@@ -213,8 +218,8 @@ def cpp_table(spec):
         "    static const std::vector<PipePathKey> table = {",
     ]
     for op, key, mode in path_keys(spec):
-        flag = "true" if mode == "write" else "false"
-        out.append(f'        {{"{op}", "{key}", {flag}}},')
+        kind = {"read": "Read", "write": "Write"}.get(mode, "MeasureSpec")
+        out.append(f'        {{"{op}", "{key}", PipePathKind::{kind}}},')
     out += [
         "    };",
         "    // clang-format on",

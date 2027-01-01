@@ -1979,6 +1979,31 @@ def tool_blend_steps(
     return _result(_store(out, output_path, output_format), out)
 
 
+def _resolve_measure_spec(spec):
+    """A ``measure`` spec (a dict, JSON text or the path of a JSON file) as JSON
+    text, the file it is in and the model its ``pmi`` member names held to the
+    sandbox."""
+    if isinstance(spec, str):
+        text = spec
+        if not text.lstrip().startswith("{"):
+            with open(_resolve(text, must_exist=True), encoding="utf-8") as f:
+                text = f.read()
+        try:
+            spec = json.loads(text)
+        except ValueError as exc:
+            raise ValueError(f"meshio++: measure: the spec is not JSON: {exc}") from exc
+    if isinstance(spec, dict):
+        spec = dict(spec)
+        pmi = spec.get("pmi")
+        if isinstance(pmi, str) and pmi:
+            spec["pmi"] = _resolve(pmi, must_exist=True)
+        elif isinstance(pmi, dict) and isinstance(pmi.get("reference"), str):
+            if pmi["reference"]:
+                reference = _resolve(pmi["reference"], must_exist=True)
+                spec["pmi"] = dict(pmi, reference=reference)
+    return json.dumps(spec)
+
+
 def _resolve_step_paths(steps):
     """Resolve, in place, every file a pipeline's steps name (the keys marked
     ``path`` in ``tools/pipeline_steps.json``); a missing key is left alone and
@@ -1988,6 +2013,8 @@ def _resolve_step_paths(steps):
     def resolved(path, mode):
         if not isinstance(path, str) or not path:
             return path
+        if mode == "measure_spec":
+            return _resolve_measure_spec(path)
         return _resolve(path, must_exist=mode == "read", for_write=mode == "write")
 
     for step in steps if isinstance(steps, list) else []:
@@ -2027,6 +2054,16 @@ def tool_pipeline(settings_path, input_path=None, output_path=None):
     fanout = any(token in str(raw_out) for token in ("{key}", "{part}"))
     resolved_out = _resolve(raw_out, for_write=not fanout)
     _resolve_step_paths(doc.get("Operations", []))
+    resample = doc.get("Resample")
+    if isinstance(resample, dict) and resample.get("TimesFrom"):
+        source = resample["TimesFrom"]
+        if isinstance(source, str) and ("*" in source or "?" in source):
+            source = _resolve_pattern(source)
+        elif isinstance(source, str):
+            source = _resolve(source, must_exist=True)
+        elif isinstance(source, list):
+            source = [_resolve(path, must_exist=True) for path in source]
+        doc["Resample"] = dict(resample, TimesFrom=source)
     from .._pipeline import _OUTPUT_PATH_GUARD
 
     token = _OUTPUT_PATH_GUARD.set(lambda path: _resolve(path, for_write=True))
@@ -2507,9 +2544,9 @@ def tool_measure(
     input_path, spec, output_path=None, input_format=None, output_format=None
 ):
     """Elements, dimensions and GD&T tolerances of a scan by a spec."""
-    if isinstance(spec, str) and not spec.lstrip().startswith("{"):
-        spec = str(_resolve(spec, must_exist=True))
-    out, report = _measure_op(_load(input_path, input_format), spec)
+    out, report = _measure_op(
+        _load(input_path, input_format), _resolve_measure_spec(spec)
+    )
     if output_path:
         report["output_path"] = _store(out, output_path, output_format)
     return _json_safe(report)

@@ -58,6 +58,12 @@ _RAW_ONLY = {
     "surfaceQueryCastRays",
     "surfaceQueryClosestPoints",
     "surfaceQueryFree",
+    # The embedded MCP server handle, folded into `createMcpServer`'s returned
+    # object.
+    "mcpServerCreate",
+    "mcpServerHandle",
+    "mcpServerAddTool",
+    "mcpServerFree",
 }
 
 # Wrapper keys with no `mio_*` counterpart, and why.
@@ -96,6 +102,7 @@ _JS_TO_C = {
     "readMeshSelective": "read",
     "readMetadata": "read_metadata_create",
     "createSurfaceQuery": "surface_query_create",
+    "createMcpServer": "mcp_server_create",
     "dataInfo": "data_info_create",
     "dataIntegrate": "data_integrate_create",
     "writeMesh": "write",

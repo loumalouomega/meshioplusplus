@@ -753,3 +753,16 @@ A rail is a mesh of lines or an array of `[x, y, z]` points, `sections` an array
 | `parameterize(mesh, { method, slimIterations, packMethod, … })` | `method` is `"lscm"` or `"slim"`, `packMethod` `"shelf"` or `"skyline"` |
 
 Point ids are 0-based and `handlePositions` is flat, three numbers a point. Each returns `{ mesh, ... }` with the report's fields.
+
+## Embedded MCP server
+
+```js
+const server = mio.createMcpServer({ root: '/work', name: 'my-app' });
+server.addTool('selection', 'The ids the user has selected.', null, () => ({ ids: selected }));
+const reply = server.handle(message);   // text or a parsed message in; JSON text, or null, out
+server.free();
+```
+
+Its tools read and write MEMFS paths, so put a file there with `mio.FS.writeFile` first. A tool of your own is a synchronous function: it gets the arguments as an object and returns anything `JSON.stringify` takes.
+
+See [embedding the server](mcp.md#embedding-the-server) for the tools it offers, the sandbox and the rules for a tool of your own.

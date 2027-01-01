@@ -275,3 +275,17 @@ A rail is a mesh of lines or a matrix with one row per point, `sections` a cell 
 - `mio.deform_cage(mesh, cage, cage_deformed)` — carry a mesh along from a cage to its deformed twin; `'coordinates'` is `'mean_value'` or `'green'`.
 - `mio.reconstruct_surface(mesh, 'method', 'screened_poisson')` — a closed surface; `'ball_pivoting'` joins the samples themselves.
 - `mio.parameterize(mesh, 'method', 'slim', 'pack_method', 'skyline')` — less stretch, fewer charts, a fuller square.
+
+## Embedded MCP server
+
+```matlab
+server = mio.mcp_server('root', 'work', 'name', 'my-solver');
+mio.mcp_server_add_tool(server, 'residual', 'The residual of the last step.', ...
+    @(arguments) '{"residual": 1e-6}');              % JSON in, JSON out
+reply = mio.mcp_server_handle(server, message);      % [] for a notification
+mio.mcp_server_free(server);
+```
+
+`mio.mcp_server_serve_stdio(server)` runs the loop over standard input and output instead. An error a tool raises becomes the tool's error. The function handles stay in `mio.internal.mcp_tool` until `clear functions`.
+
+See [embedding the server](mcp.md#embedding-the-server) for the tools it offers, the sandbox and the rules for a tool of your own.

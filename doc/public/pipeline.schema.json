@@ -2825,7 +2825,7 @@
         "Spec": {
           "type": "string",
           "default": "",
-          "description": "Spec parameter."
+          "description": "The elements, dimensions and tolerances: JSON text, or the path of a JSON file; its pmi member can name a model file."
         },
         "Require": {
           "type": "boolean",

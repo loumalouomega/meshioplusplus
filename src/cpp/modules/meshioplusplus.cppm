@@ -332,6 +332,8 @@ using meshioplusplus::MassAbout;
 using meshioplusplus::MassProperties;
 using meshioplusplus::MassPropertiesOptions;
 using meshioplusplus::MassPropertiesReport;
+using meshioplusplus::McpOptions;
+using meshioplusplus::McpServer;
 using meshioplusplus::MdpaEntityName;
 using meshioplusplus::MdpaGeometryBlock;
 using meshioplusplus::MdpaInfo;

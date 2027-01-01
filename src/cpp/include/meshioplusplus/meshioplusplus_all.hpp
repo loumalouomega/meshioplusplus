@@ -128,6 +128,7 @@
 #include "meshioplusplus/formats/zarr.hpp"
 #include "meshioplusplus/kratos_bridge.hpp"
 #include "meshioplusplus/log.hpp"
+#include "meshioplusplus/mcp.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/mesh_api.hpp"
 #include "meshioplusplus/mesh_view.hpp"

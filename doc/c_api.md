@@ -202,9 +202,30 @@ meshioplusplus diff a.vtu b.vtu          # nonzero exit if different
 meshioplusplus merge a.vtu b.vtu out.vtu
 ```
 
+`meshioplusplus mcp` serves the [Model Context Protocol](mcp.md#embedding-the-server) on standard input and output, as the Python `meshioplusplus mcp` does.
+
 Format dispatch reuses the shared registry (with a content-sniff fallback on read); ASCII/binary/compress variants call the per-format writers directly. Named sets are [regions](./regions.md) in the core: `info` prints point/cell/side sets, `diff` compares them, and single-mesh `convert -s/-d` now converts point/cell membership to/from scalar integer data. There is no Python fallback, so a file whose C++ reader raises is not readable by the native CLI. It works under any [mesh backend](/cpp_backends) and any optional-dependency configuration; verbs that touch a compiled-out HDF5/netCDF format report the missing dependency by name.
 
 `mio_sets_to_data(mesh, location, data_name, join_char, order, count)` returns a new mesh with labels and removes the converted regions. `NULL` names join set names with `join_char` (`NULL` means `-`); `count=0` chooses native region-name order, otherwise the list must name every set once. `mio_data_to_sets(mesh, location, key)` converts a scalar integer field into regions and removes the field. Only `MIO_DATA_POINT` / `MIO_DATA_CELL` are accepted; errors return `NULL` with `mio_last_error()`. Free results with `mio_mesh_free`. See [sets/data semantics](data_manage.md#sets--integer-data).
+
+## Embedded MCP server
+
+A server of the [Model Context Protocol](mcp.md#embedding-the-server) for programs that embed the library: it answers JSON-RPC messages, whatever transport they came by.
+
+```c
+mio_mcp_opts opts;
+mio_mcp_opts_init(&opts);
+opts.root = "/path/to/work";
+mio_mcp_server* server = mio_mcp_server_create(&opts);
+
+const char* reply;
+int64_t reply_len;
+if (mio_mcp_server_handle(server, message, -1, &reply, &reply_len) == MIO_OK && reply_len > 0)
+    send(reply, reply_len);   /* borrowed until the server's next call */
+mio_mcp_server_free(server);
+```
+
+`mio_mcp_server_add_tool` takes a function of the host's own, `void fn(const char* arguments, void* user_data, mio_mcp_reply* reply)`: it gets the call's arguments as JSON and answers with `mio_mcp_reply_json` or `mio_mcp_reply_error`. It runs on the thread that called `mio_mcp_server_handle`, may call the server itself, and must return: no `longjmp` out of it. `user_data` must outlive the server. `mio_mcp_server_serve_stdio` runs the loop over standard input and output.
 
 ## Limitations (v1)
 

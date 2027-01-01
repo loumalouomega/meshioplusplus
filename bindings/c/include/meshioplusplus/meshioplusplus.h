@@ -12211,6 +12211,79 @@ MIO_API mio_mesh* mio_bake_texture(const mio_mesh* mesh, const mio_bake_texture_
  *  (string-getter rule 5); -1 on error. */
 MIO_API int64_t mio_bake_texture_warnings(char* buf, int64_t buflen);
 
+/* -----------------------------------------------------------------------------
+ * An embedded Model Context Protocol server: the mesh operations as tools an AI
+ * agent calls with JSON-RPC 2.0 messages. Every tool reads and writes files
+ * (doc/mcp.md, "Embedding the server").
+ * -------------------------------------------------------------------------- */
+
+/** An MCP server. One thread at a time may use it; distinct servers are
+ *  independent. Destroy with mio_mcp_server_free(). */
+typedef struct mio_mcp_server mio_mcp_server;
+
+/** Where a tool of the host's own puts its result (see mio_mcp_tool_fn). */
+typedef struct mio_mcp_reply mio_mcp_reply;
+
+/** What a server offers. Size: 88 bytes. */
+typedef struct mio_mcp_opts {
+    const char* root;         /**< directory no path may leave; NULL or "" -> no limit */
+    const char* const* tools; /**< the built-in tools to offer; NULL -> all of them */
+    int64_t num_tools;        /**< entries of `tools` */
+    int64_t cache_bytes;      /**< meshes kept between calls; 0 none, negative (default):
+                                   MESHIOPLUSPLUS_MCP_CACHE_MB or 512 MiB */
+    const char* name;         /**< server name given to clients; NULL -> "meshioplusplus" */
+    const char* version;      /**< its version; NULL -> this library's */
+    const char* instructions; /**< told to the model; NULL -> meshio++'s own */
+    int64_t reserved[4];      /**< zero; reserved for future options */
+} mio_mcp_opts;
+
+MIO_API void mio_mcp_opts_init(mio_mcp_opts* opts);
+
+/** Create a server; `opts` may be NULL.
+ *  @return the server, or NULL (the root is not a directory, an unknown tool). */
+MIO_API mio_mcp_server* mio_mcp_server_create(const mio_mcp_opts* opts);
+
+/** NULL is allowed. */
+MIO_API void mio_mcp_server_free(mio_mcp_server* server);
+
+/** Handle one JSON-RPC message, or a batch of them, whatever transport it came
+ *  by. A malformed message or a failing tool is answered, not an error here.
+ *  @param message UTF-8 text of `message_len` bytes; negative -> NUL-terminated.
+ *  @param reply the reply, NUL-terminated and without line breaks, borrowed from
+ *         `server` until its next call; "" for a message that gets none.
+ *  @param reply_len its length; may be NULL. */
+MIO_API mio_status mio_mcp_server_handle(mio_mcp_server* server, const char* message,
+                                         int64_t message_len, const char** reply,
+                                         int64_t* reply_len);
+
+/** A tool of the host's own. `arguments` is the call's argument object as JSON,
+ *  checked against the tool's schema, and valid during the call alone. Give the
+ *  result to mio_mcp_reply_json() or the failure to mio_mcp_reply_error(); a
+ *  function that gives neither fails. It runs on the thread that called
+ *  mio_mcp_server_handle(), may itself call the server, and must return: no
+ *  longjmp out of it. */
+typedef void (*mio_mcp_tool_fn)(const char* arguments, void* user_data, mio_mcp_reply* reply);
+
+/** Offer a tool of the host's own after the built-in ones.
+ *  @param schema the JSON Schema of its arguments, an object's; NULL or "" ->
+ *         it takes none.
+ *  @param user_data handed to `fn`; the caller keeps it alive as long as the server. */
+MIO_API mio_status mio_mcp_server_add_tool(mio_mcp_server* server, const char* name,
+                                           const char* description, const char* schema,
+                                           mio_mcp_tool_fn fn, void* user_data);
+
+/** Set a tool call's result, JSON text; an object also becomes the structured
+ *  content. A NULL `json` is ignored. */
+MIO_API void mio_mcp_reply_json(mio_mcp_reply* reply, const char* json);
+
+/** Make the tool call fail with a message for the model. */
+MIO_API void mio_mcp_reply_error(mio_mcp_reply* reply, const char* message);
+
+/** Serve MCP's stdio transport on standard input and output until input ends.
+ *  Meanwhile whatever else the process writes to standard output goes to
+ *  standard error. */
+MIO_API mio_status mio_mcp_server_serve_stdio(mio_mcp_server* server);
+
 #ifdef __cplusplus
 }
 #endif

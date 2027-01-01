@@ -27,6 +27,7 @@
 
 // System includes
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -43,6 +44,35 @@
 #include "meshioplusplus/operations/render.hpp"
 
 namespace meshioplusplus::detail {
+
+struct JsonValue;
+
+/// What a caller other than `run_pipeline` (the MCP server) puts in place of
+/// the run's file access; an empty hook keeps the engine's own.
+struct PipeHooks {
+    /// Reads the Input in place of `registry_read`, except for the CAD and NURBS
+    /// inputs of a step that needs the model.
+    std::function<Mesh(const std::string& rPath, const std::string& rFormat,
+                       const ReadOptions& rOptions)>
+        mRead;
+    /// Resolves each expanded path of a fan-out before anything is written, and
+    /// throws to refuse it.
+    std::function<std::string(const std::string& rPath)> mOutputPath;
+    /// Called after each output is written; @p rKey is the piece's key.
+    std::function<void(const std::string& rKey, const std::string& rPath, const Mesh& rMesh)>
+        mWritten;
+    /// The Output path is taken as it is: braces are not fan-out tokens.
+    bool mLiteralOutput = false;
+    /// False runs the steps for their report and writes nothing.
+    bool mWriteOutput = true;
+};
+
+/// `run_pipeline` with @p rHooks.
+PipelineReport pipe_run(const Pipeline& rPipeline, const PipeHooks& rHooks);
+
+/// One step-parameter value from JSON: a scalar or a homogeneous array.
+/// @p rContext names it in the error.
+PipelineValue pipe_value_from_json(const JsonValue& rValue, const std::string& rContext);
 
 struct PipeModel {
     std::optional<NurbsInfo> mNurbs;

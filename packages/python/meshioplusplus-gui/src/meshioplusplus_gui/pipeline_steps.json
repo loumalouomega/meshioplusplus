@@ -1115,7 +1115,8 @@
           "name": "Path",
           "kind": "text",
           "default": "",
-          "description": "Path parameter."
+          "description": "The STEP file to write.",
+          "path": "write"
         },
         {
           "name": "Tolerance",
@@ -1797,7 +1798,8 @@
           "name": "Other",
           "kind": "text",
           "default": "",
-          "description": "Other parameter."
+          "description": "Mesh file of the second surface.",
+          "path": "read"
         },
         {
           "name": "Region",
@@ -1838,7 +1840,8 @@
           "name": "Other",
           "kind": "text",
           "default": "",
-          "description": "Other parameter."
+          "description": "Mesh file of the second surface.",
+          "path": "read"
         },
         {
           "name": "Direction",
@@ -2032,13 +2035,15 @@
           "name": "Step",
           "kind": "text",
           "default": "",
-          "description": "Step parameter."
+          "description": "The STEP file to write.",
+          "path": "write"
         },
         {
           "name": "Scan",
           "kind": "text",
           "default": "",
-          "description": "Scan parameter."
+          "description": "Mesh file of the scan to compare with.",
+          "path": "read"
         },
         {
           "name": "Provider",
@@ -2117,7 +2122,8 @@
           "name": "Scan",
           "kind": "text",
           "default": "",
-          "description": "Scan parameter."
+          "description": "Mesh file of the scan.",
+          "path": "read"
         },
         {
           "name": "Tolerance",
@@ -2161,7 +2167,8 @@
           "name": "Solid",
           "kind": "text",
           "default": "",
-          "description": "Path of the fit_cad result of this skin."
+          "description": "Path of the fit_cad result of this skin.",
+          "path": "read"
         },
         {
           "name": "Tolerance",
@@ -2198,7 +2205,8 @@
           "name": "Step",
           "kind": "text",
           "default": "",
-          "description": "Step parameter."
+          "description": "The STEP file to write.",
+          "path": "write"
         },
         {
           "name": "PartClass",
@@ -2348,7 +2356,8 @@
           "name": "Spec",
           "kind": "text",
           "default": "",
-          "description": "Spec parameter."
+          "description": "The elements, dimensions and tolerances: JSON text, or the path of a JSON file; its pmi member can name a model file.",
+          "path": "measure_spec"
         },
         {
           "name": "Require",
@@ -2402,7 +2411,8 @@
           "name": "Reference",
           "kind": "text",
           "default": "",
-          "description": "Reference parameter."
+          "description": "Mesh file of the reference surface.",
+          "path": "read"
         },
         {
           "name": "Patch",
@@ -2661,7 +2671,8 @@
           "name": "Path",
           "kind": "text",
           "default": "",
-          "description": "Path parameter."
+          "description": "The image to write.",
+          "path": "write"
         },
         {
           "name": "Width",
@@ -4587,13 +4598,15 @@
           "name": "Cage",
           "kind": "text",
           "default": "",
-          "description": "Mesh file of the closed triangle cage."
+          "description": "Mesh file of the closed triangle cage.",
+          "path": "read"
         },
         {
           "name": "CageDeformed",
           "kind": "text",
           "default": "",
-          "description": "Mesh file of the cage, moved."
+          "description": "Mesh file of the cage, moved.",
+          "path": "read"
         },
         {
           "name": "Coordinates",
@@ -4618,7 +4631,8 @@
           "name": "Target",
           "kind": "text",
           "default": "",
-          "description": "Target parameter."
+          "description": "Mesh file of the target surface.",
+          "path": "read"
         },
         {
           "name": "Method",
@@ -7574,7 +7588,8 @@
           "name": "Background",
           "kind": "text",
           "default": "",
-          "description": "Background parameter."
+          "description": "Mesh file whose point data gives the sizes.",
+          "path": "read"
         },
         {
           "name": "BackgroundArray",
@@ -7620,7 +7635,8 @@
           "name": "MetricBackground",
           "kind": "text",
           "default": "",
-          "description": "Metric Background parameter."
+          "description": "Mesh file whose point data gives the metric.",
+          "path": "read"
         },
         {
           "name": "MetricArray",
@@ -7731,7 +7747,8 @@
           "name": "Model",
           "kind": "text",
           "default": "",
-          "description": "Model parameter."
+          "description": "CAD file of the model; the Input when empty.",
+          "path": "read"
         },
         {
           "name": "FaceArray",
@@ -8205,7 +8222,8 @@
       "keys": [
         {
           "name": "Inputs",
-          "description": "Inputs parameter."
+          "description": "Paths of the further meshes.",
+          "path": "read"
         },
         {
           "name": "Weld",
@@ -8252,7 +8270,8 @@
       "keys": [
         {
           "name": "Inputs",
-          "description": "Inputs parameter."
+          "description": "Path of the mesh whose data is sampled.",
+          "path": "read"
         },
         {
           "name": "Method",
@@ -8296,7 +8315,8 @@
       "keys": [
         {
           "name": "Inputs",
-          "description": "Inputs parameter."
+          "description": "Path of the coarse mesh.",
+          "path": "read"
         }
       ],
       "description": "counters NumGroupsUndone, NumCellsRemoved",
@@ -8311,7 +8331,8 @@
       "keys": [
         {
           "name": "Inputs",
-          "description": "Inputs parameter."
+          "description": "Path of the second solid.",
+          "path": "read"
         },
         {
           "name": "Operation",

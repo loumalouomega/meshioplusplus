@@ -6597,6 +6597,39 @@ step('findInterface, contactPairs and splitInterface', () => {
     assert.equal(split.mesh.cells[1].type, 'wedge');
 });
 
+step('createMcpServer: messages, MEMFS tools and a JavaScript tool', () => {
+    m.FS.mkdirTree('/mcp');
+    const server = m.createMcpServer({ root: '/mcp', name: 'app' });
+    const ask = (method, params) =>
+        JSON.parse(server.handle({ jsonrpc: '2.0', id: 1, method, params })).result;
+    const call = (name, args) => ask('tools/call', { name, arguments: args });
+    assert.equal(ask('initialize', {}).serverInfo.name, 'app');
+    assert.equal(
+        server.handle('{"jsonrpc":"2.0","method":"notifications/initialized"}'), null);
+    assert.ok(ask('tools/list', {}).tools.length > 150);
+
+    const ball = call('icosa_sphere', { output_path: 'ball.vtk', subdivisions: 1 });
+    assert.ok(!ball.isError, ball.content[0].text);
+    assert.equal(m.readMesh('/mcp/ball.vtk').points.length, 3 * 42);
+    assert.equal(call('info', { input_path: 'ball.vtk' }).structuredContent.num_points, 42);
+    assert.ok(call('info', { input_path: '../ball.vtk' }).isError);
+
+    server.addTool('selection', 'What is selected.',
+        { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] },
+        ({ n }) => ({ ids: Array.from({ length: n }, (_, i) => i) }));
+    server.addTool('broken', '', null, () => { throw new Error('no selection'); });
+    assert.deepEqual(call('selection', { n: 3 }).structuredContent, { ids: [0, 1, 2] });
+    assert.ok(call('selection', {}).isError);
+    const broken = call('broken', {});
+    assert.ok(broken.isError && broken.content[0].text.includes('no selection'));
+    assert.throws(() => server.addTool('info', '', null, () => 0), /already/);
+    server.free();
+    server.free();
+    assert.throws(() => server.handle('{}'), /already-freed/);
+    assert.throws(() => m.createMcpServer({ tools: ['no_such_tool'] }), /no_such_tool/);
+    assert.throws(() => m.createMcpServer({ root: '' }), /root is empty/);
+});
+
 if (failed) {
     console.error('\nSMOKE TEST FAILED');
     process.exit(1);

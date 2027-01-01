@@ -402,6 +402,7 @@ export default defineConfig({
           { text: "Voronoi polyhedra: design", link: "/voronoi_plan" },
           { text: "Streaming large surfaces: design", link: "/viewer_3d_tiles_plan" },
           { text: "Split Python packages: plan", link: "/python_packages_plan" },
+          { text: "Native MCP server: design", link: "/mcp_native_plan" },
           { text: "Provider plugins over C: design", link: "/c_abi_plugins_plan" },
           { text: "Freeform fit CAD: plan", link: "/fit_cad_freeform_plan" },
         ],

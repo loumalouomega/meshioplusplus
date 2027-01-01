@@ -864,5 +864,6 @@ void bind_core_ops_data(py::module_& m);
 void bind_core_formats_a(py::module_& m);
 void bind_core_formats_b(py::module_& m);
 void bind_core_provenance(py::module_& m);
+void bind_core_mcp(py::module_& m);
 
 }  // namespace meshioplusplus_py

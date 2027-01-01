@@ -2602,6 +2602,7 @@ program test_fortran_api
     call check_repair_shrinkwrap_sobolev()
     call check_mdpa_side_channel(prefix)
     call check_math_on_meshes(prefix)
+    call check_mcp_server()
 
     if (fails /= 0) then
         write (error_unit, '(a,i0,a)') 'test_fortran_api: ', fails, ' check(s) FAILED'
@@ -4584,6 +4585,50 @@ contains
         call check(ierr == 0 .and. dmd%rank == 2 .and. dmd%residual < 1.0e-10_real64, 'sequence dmd')
         call r%free()
         call waves%free()
+    end subroutine
+
+    ! Twice the call's one-digit `n`; without one, a failure.
+    subroutine twice(arguments, result, failed)
+        character(*), intent(in) :: arguments
+        character(:), allocatable, intent(out) :: result
+        logical, intent(inout) :: failed
+        integer :: at, n
+        character(8) :: text
+        at = index(arguments, ':')
+        failed = at == 0
+        result = 'no n'
+        if (failed) return
+        read (arguments(at + 1:at + 1), *) n
+        write (text, '(i0)') 2 * n
+        result = trim(text)
+    end subroutine
+
+    subroutine check_mcp_server()
+        type(mio_mcp_server) :: server
+        character(:), allocatable :: reply, err
+        integer :: ierr
+        character(*), parameter :: schema = '{"type":"object","properties":{"n":{"type":"integer"}}}'
+        character(*), parameter :: head = '{"jsonrpc":"2.0","id":1,"method":'
+        character(*), parameter :: run = head//'"tools/call","params":{"name":'
+        call server%create(root='.', tools=['formats'], name='solver', stat=ierr)
+        call check(ierr == 0 .and. server%is_valid(), 'mcp server create')
+        call server%handle(head//'"initialize"}', reply)
+        call check(index(reply, '"name":"solver"') > 0, 'mcp initialize')
+        call server%handle('{"jsonrpc":"2.0","method":"notifications/initialized"}', reply)
+        call check(len(reply) == 0, 'an mcp notification gets no reply')
+        call server%add_tool('double', 'Twice n.', twice, schema)
+        call server%add_tool('formats', '', twice, stat=ierr, errmsg=err)
+        call check(ierr /= 0 .and. index(err, 'already') > 0, 'mcp tool names are unique')
+        call server%handle(run//'"double","arguments":{"n":4}}}', reply)
+        call check(index(reply, '"text":"8"') > 0, 'an mcp tool in Fortran')
+        call server%handle(run//'"double","arguments":{}}}', reply)
+        call check(index(reply, 'no n') > 0, 'an mcp tool in Fortran that fails')
+        call server%handle(run//'"formats"}}', reply)
+        call check(index(reply, 'readable') > 0, 'a built-in mcp tool')
+        call server%free()
+        call server%free()
+        call server%create(root='', stat=ierr)
+        call check(ierr /= 0, 'an empty mcp root is refused')
     end subroutine
 
     subroutine check(ok, what)

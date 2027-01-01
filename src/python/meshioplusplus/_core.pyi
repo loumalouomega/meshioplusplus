@@ -25,6 +25,7 @@ __all__: list[str] = [
     "LsdynaBinoutSeriesWriter",
     "LsdynaD3plotSeriesWriter",
     "MarcT19SeriesWriter",
+    "McpServer",
     "MedSeriesWriter",
     "NastranH5SeriesWriter",
     "NastranOp2SeriesWriter",
@@ -1091,6 +1092,23 @@ class GltfSeriesWriter:
     def write(
         self, time: typing.SupportsFloat | typing.SupportsIndex, mesh: typing.Any
     ) -> None: ...
+
+class McpServer:
+    def __init__(
+        self,
+        root: str = "",
+        cache_bytes: typing.SupportsInt | typing.SupportsIndex = -1,
+        tools: collections.abc.Sequence[str] = [],
+    ) -> None: ...
+    def add_tool(
+        self,
+        name: str,
+        description: str,
+        schema: str,
+        callback: collections.abc.Callable[[str], str],
+    ) -> None: ...
+    def handle(self, message: str) -> str: ...
+    def tool_names(self) -> list[str]: ...
 
 def _pop_progress_context(arg0: tuple) -> None: ...
 def _push_progress_context(

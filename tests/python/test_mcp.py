@@ -1184,7 +1184,7 @@ def test_pipeline_tool_sandboxes_every_step_path(
     source = root / "in.vtu"
     source.write_bytes(pathlib.Path(mesh_file).read_bytes())
     outside = tmp_path / "outside.vtu"
-    if mode == "read":
+    if mode != "write":
         outside.write_bytes(source.read_bytes())
     value = [str(outside)] if key == "Inputs" else str(outside)
     settings = root / "settings.json"
@@ -1201,7 +1201,59 @@ def test_pipeline_tool_sandboxes_every_step_path(
     monkeypatch.setattr(_tools, "_ROOT", str(root))
     with pytest.raises(ValueError, match="outside the configured root"):
         _tools.tool_pipeline(str(settings))
-    assert outside.exists() == (mode == "read")
+    assert outside.exists() == (mode != "write")
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_measure_spec_model_is_sandboxed(nested, mesh_file, tmp_path, monkeypatch):
+    """The model a spec's ``pmi`` names is held to the root too, in the tool
+    and in a pipeline."""
+    root = tmp_path / "root"
+    root.mkdir()
+    source = root / "in.vtu"
+    source.write_bytes(pathlib.Path(mesh_file).read_bytes())
+    outside = tmp_path / "outside.vtu"
+    outside.write_bytes(source.read_bytes())
+    spec = {
+        "elements": {},
+        "pmi": {"reference": str(outside)} if nested else str(outside),
+    }
+    monkeypatch.setattr(_tools, "_ROOT", str(root))
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_measure(str(source), json.dumps(spec))
+    settings = root / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "Input": {"Path": str(source)},
+                "Output": {"Path": str(root / "out.vtu")},
+                "Operations": [{"Op": "Measure", "Spec": json.dumps(spec)}],
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_pipeline(str(settings))
+
+
+def test_pipeline_tool_sandboxes_resample_times(mesh_file, tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    source = root / "in.vtu"
+    source.write_bytes(pathlib.Path(mesh_file).read_bytes())
+    settings = root / "settings.json"
+    monkeypatch.setattr(_tools, "_ROOT", str(root))
+    for times_from in (str(tmp_path / "*.vtu"), mesh_file, [mesh_file]):
+        settings.write_text(
+            json.dumps(
+                {
+                    "Input": {"Path": str(source)},
+                    "Output": {"Path": str(root / "out.xdmf")},
+                    "Resample": {"TimesFrom": times_from},
+                }
+            )
+        )
+        with pytest.raises(ValueError, match="outside the configured root"):
+            _tools.tool_pipeline(str(settings))
 
 
 def test_pipeline_v2_sandboxes_expanded_output_symlinks(

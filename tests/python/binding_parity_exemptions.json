@@ -54,6 +54,7 @@
     "mio_check_curved_jacobian_opts_init",
     "mio_clean_quads_opts_init",
     "mio_loft_opts_init",
+    "mio_mcp_opts_init",
     "mio_pillow_hex_opts_init",
     "mio_sweep_hex_opts_init",
     "mio_sweep_path_opts_init",

@@ -288,16 +288,6 @@ Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#4
   - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` refuses MSYS and Cygwin (lines 30–36) and builds with `-fPIC -fvisibility=hidden` and `make`, so the Windows wheel sets `WITH_HDF5=OFF WITH_NETCDF=OFF` (`wheels.yml` lines 166–167) and Python falls back to h5py and netCDF4 (the `__has_hdf5__`-style flags, set in `bindings/python/_core.cpp`).
 - **Done when.** The Windows wheel imports `meshioplusplus` with `__has_hdf5__` true and reads and writes `.h5` and `.nc` through the core (the existing HDF5 and netCDF round-trip tests under… ([Details →](./roadmap_details/04_ecosystem_reach.md#47-split-python-packages-windows))
 
-### 4.9 An MCP server for programs that embed meshio++ **L, design pass first**
-
-- **State today.** Native pieces that exist: `detail/json_value.hpp` (core-private: `JsonValue`, `parse_json`, `write_json`, non-finite numbers written as `null`), which the single header and WASM can carry, unlike the pipeline's JSON front end and `pipeline_report_json`, which need the optional nlohmann; `src/cpp/cli/json_out.hpp` (`JsonOut`, a streaming writer with no truncation and no non-finite count); the registry; `apply_pipeline_step` and `run_pipeline_steps` (`include/meshioplusplus/operations/pipeline.hpp` lines 191 and 198) over `PipelineStep {mOp, mParams}`, with the step table generated from `tools/pipeline_steps.json` (111 steps with each key's kind and default).
-- **Steps.**
-  - **4.9.1 Design pass.** Decide and write down in a `doc/mcp_native_plan.md`:
-  - **4.9.2 The core server.** An installed header `meshioplusplus/mcp.hpp`: `McpServer` with `HandleMessage(std::string_view json) -> std::string` (JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`, `ping`), so the host owns its transport; `ServeStdio()` for the common case; `McpOptions` (sandbox root, read-cache budget, tool allow-list, host name and version); `AddTool(name, schema, callback)` for host tools.
-  - **4.9.3 Surfaces.** C: an opaque `mio_mcp_server` with `mio_mcp_server_create(const mio_mcp_opts*)`, `_handle(server, json, out, out_len)` in the `snprintf` convention, `_serve_stdio`, `_free`, and `mio_mcp_server_add_tool` taking a callback with a user pointer: the header's first callback typedef, so state its threading and re-entrancy rules there.
-  - **4.9.4 Tests and docs.** A parity guard beside `test_every_operation_has_a_tool`: every native tool is a Python tool of the same name and schema, every Python tool is native or a…
-- **Done when.** A scripted JSON-RPC session (`initialize`, `tools/list`, `tools/call` of `info` and one pipeline step) against `meshioplusplus mcp` passes in the `mcp` job without Python… ([Details →](./roadmap_details/04_ecosystem_reach.md#49-an-mcp-server-for-programs-that-embed-meshio))
-
 ### 4.18 Hosted MCP: registries, a container and a public endpoint **S** {#hosted-mcp}
 
 - **State today.** The server's container (`Dockerfile`, target `mcp`), the registry entry (`server.json`), the desktop extension (`packages/mcp/bundle/`), `glama.json` and the `uvx` command are in the tree; `ci.yml`'s `mcp` job probes the image and `uvx` over stdio (`tests/mcp_stdio_probe.py`), and `wheels.yml` publishes them on a release tag, which has not happened yet ([MCP](./mcp.md#in-a-container)).
@@ -438,9 +428,8 @@ Open work only; what shipped is in `CHANGELOG.md`.
 5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach))** — the MSVC library recipe (4.7.1) needs a Windows machine.
 7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
-8. **The embeddable MCP server (4.9)** — its design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
-9. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
-10. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
+8. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
+9. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
 
 ### Dependency overview
 
@@ -449,7 +438,7 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 ```
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
 7.1 clean reliability and security ratings ──► 7.4 required gates
-4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
+4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.18.7 public endpoint ──► a Cloudflare Worker, with the embedded server in WASM
 14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
 4.1.8 container image ──► 14.4.5 (the reviewer's container)
 4.1 registries ──► 14.2.3's availability section (optional)

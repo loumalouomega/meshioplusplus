@@ -154,3 +154,21 @@ let (carried, report) = ops::deform_cage(&mesh, &cage, &moved, ops::CageCoordina
 ```
 
 `mio_reconstruct_surface` and `mio_parameterize` are reached through [`meshioplusplus-sys`](#documented-gaps-and-raw-ffi-escape-hatch), whose option structs carry the new methods.
+
+## Embedded MCP server
+
+```rust
+use meshioplusplus::{McpOptions, McpServer};
+
+let mut server = McpServer::new(&McpOptions { root: Some("work"), ..Default::default() })?;
+server.add_tool("residual", "The residual of the last step.", "", |_arguments| {
+    Ok(r#"{"residual": 1e-6}"#.to_string())
+})?;
+if let Some(reply) = server.handle(message)? {
+    send(&reply);
+}
+```
+
+`serve_stdio` runs the loop over standard input and output instead.
+
+See [embedding the server](mcp.md#embedding-the-server) for the tools it offers, the sandbox and the rules for a tool of your own.

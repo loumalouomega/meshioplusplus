@@ -11319,3 +11319,88 @@ TEST(CApi, ArrowExportsShareAndOutliveTheMesh) {
             arrays[i].release(&arrays[i]);
     }
 }
+
+namespace {
+
+// A host's tool: twice its `n`, a failure without one, and for "nested" the
+// reply of a call to the server it runs in.
+void capi_mcp_double(const char* arguments, void* user_data, mio_mcp_reply* reply) {
+    const std::string text = arguments;
+    const std::size_t at = text.find("\"n\":");
+    if (text.find("nested") != std::string::npos) {
+        const char* nested = nullptr;
+        ASSERT_EQ(mio_mcp_server_handle(static_cast<mio_mcp_server*>(user_data),
+                                        R"({"jsonrpc":"2.0","id":9,"method":"ping"})", -1, &nested,
+                                        nullptr),
+                  MIO_OK);
+        mio_mcp_reply_json(reply, nested);
+    } else if (text.find("silent") != std::string::npos) {
+        return;
+    } else if (at == std::string::npos) {
+        mio_mcp_reply_error(reply, "no n");
+    } else {
+        mio_mcp_reply_json(reply, std::to_string(2 * std::stoi(text.substr(at + 4))).c_str());
+    }
+}
+
+}  // namespace
+
+TEST(CApi, McpServerHandlesMessagesAndCallsTheHost) {
+    mio_mcp_opts opts;
+    mio_mcp_opts_init(&opts);
+    EXPECT_EQ(opts.cache_bytes, -1);
+    const char* tools[] = {"info", "icosa_sphere"};
+    opts.tools = tools;
+    opts.num_tools = 2;
+    const std::string root = ::testing::TempDir();
+    opts.root = root.c_str();
+    opts.name = "my-solver";
+    mio_mcp_server* server = mio_mcp_server_create(&opts);
+    ASSERT_NE(server, nullptr) << mio_last_error();
+    ASSERT_EQ(mio_mcp_server_add_tool(server, "double", "Twice n.", nullptr, nullptr, nullptr),
+              MIO_ERR_INVALID_ARG);
+    ASSERT_EQ(mio_mcp_server_add_tool(
+                  server, "double", "Twice n.",
+                  R"({"type":"object","properties":{"n":{"type":"integer"},"how":{}}})",
+                  capi_mcp_double, server),
+              MIO_OK);
+    EXPECT_NE(mio_mcp_server_add_tool(server, "info", "", "", capi_mcp_double, nullptr), MIO_OK);
+    EXPECT_NE(std::string(mio_last_error()).find("already"), std::string::npos);
+
+    const auto handle = [&](const std::string& rMessage) {
+        const char* reply = nullptr;
+        int64_t len = -1;
+        EXPECT_EQ(mio_mcp_server_handle(server, rMessage.data(),
+                                        static_cast<int64_t>(rMessage.size()), &reply, &len),
+                  MIO_OK);
+        EXPECT_EQ(static_cast<int64_t>(std::strlen(reply)), len);
+        return std::string(reply);
+    };
+    const auto call = [&](const std::string& rTool, const std::string& rArguments) {
+        return handle(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")" +
+                      rTool + R"(","arguments":)" + rArguments + "}}");
+    };
+    EXPECT_NE(handle(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})")
+                  .find(R"("name":"my-solver")"),
+              std::string::npos);
+    EXPECT_EQ(handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})"), "");
+    EXPECT_NE(handle("junk").find("-32700"), std::string::npos);
+    EXPECT_NE(call("double", R"({"n":21})").find(R"("text":"42")"), std::string::npos);
+    EXPECT_NE(call("double", "{}").find("no n"), std::string::npos);
+    EXPECT_NE(call("double", R"({"how":"silent"})").find("gave no result"), std::string::npos);
+    EXPECT_NE(call("double", R"({"how":"nested"})").find(R"("id":9)"), std::string::npos);
+    EXPECT_NE(call("icosa_sphere", R"({"output_path":"../mio_mcp_escape.vtu"})")
+                  .find("outside the configured root"),
+              std::string::npos);
+    const char* reply = nullptr;
+    EXPECT_EQ(mio_mcp_server_handle(nullptr, "x", -1, &reply, nullptr), MIO_ERR_INVALID_ARG);
+    mio_mcp_server_free(server);
+
+    opts.tools = nullptr;
+    opts.root = "/no/such/directory";
+    EXPECT_EQ(mio_mcp_server_create(&opts), nullptr);
+    server = mio_mcp_server_create(nullptr);
+    ASSERT_NE(server, nullptr);
+    mio_mcp_server_free(server);
+    mio_mcp_server_free(nullptr);
+}

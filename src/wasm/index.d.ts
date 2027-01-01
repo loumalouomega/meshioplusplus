@@ -5158,6 +5158,37 @@ export interface MeshioPlusPlusModule {
   };
 
   /**
+   * An embedded Model Context Protocol server: the mesh operations as tools an
+   * AI agent calls with JSON-RPC messages, on MEMFS paths. `handle` answers one
+   * message (text, or the parsed object) as JSON text, or `null` for a
+   * notification; what carries the messages is yours. `root` is a directory no
+   * path may leave, `tools` the built-in tools to offer (all by default),
+   * `cacheBytes` the meshes kept between calls (0 none, negative 512 MiB).
+   * `addTool` offers a synchronous function of your own: it takes the call's
+   * arguments and returns a JSON-serializable result, and what it throws is the
+   * tool's error. Call `free()` when done. See doc/mcp.md.
+   * @throws {Error} on an unknown tool, a root that is not a directory, or a
+   *   tool name already taken.
+   */
+  createMcpServer(options?: {
+    root?: string;
+    tools?: string[];
+    cacheBytes?: number;
+    name?: string;
+    version?: string;
+    instructions?: string;
+  }): {
+    handle(message: string | object): string | null;
+    addTool(
+      name: string,
+      description: string,
+      schema: object | null,
+      run: (args: Record<string, unknown>) => unknown,
+    ): void;
+    free(): void;
+  };
+
+  /**
    * A reusable surface query handle (roadmap 9.3.2): the surface's triangle
    * soup and hierarchies built once, queried many times. Call `free()` when
    * done. See doc/ray_queries.md.

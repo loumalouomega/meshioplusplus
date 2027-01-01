@@ -20,6 +20,7 @@ extern const mio_o_entry *mio_o_table_ops_combine(size_t *n);
 extern const mio_o_entry *mio_o_table_ops_data(size_t *n);
 extern const mio_o_entry *mio_o_table_format_info(size_t *n);
 extern const mio_o_entry *mio_o_table_sequence(size_t *n);
+extern const mio_o_entry *mio_o_table_mcp(size_t *n);
 extern const mio_o_entry *mio_o_table_xdmf_series(size_t *n);
 extern const mio_o_entry *mio_o_table_exodus_series(size_t *n);
 extern const mio_o_entry *mio_o_table_render(size_t *n);
@@ -28,6 +29,7 @@ static const mio_o_table_fn kTables[] = {
     mio_o_table_mesh,        mio_o_table_ops_core,      mio_o_table_ops_combine,
     mio_o_table_ops_data,    mio_o_table_format_info,   mio_o_table_sequence,
     mio_o_table_xdmf_series, mio_o_table_exodus_series, mio_o_table_render,
+    mio_o_table_mcp,
 };
 
 static mio_o_entry *g_entries = NULL;

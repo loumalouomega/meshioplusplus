@@ -2624,6 +2624,7 @@ PATH_KEYS = {
     ("FaceSupport", "Scan"): "read",
     ("RecognizeHoles", "Solid"): "read",
     ("FitCadIterate", "Step"): "write",
+    ("Measure", "Spec"): "measure_spec",
     ("Deviation", "Reference"): "read",
     ("Snapshot", "Path"): "write",
     ("DeformCage", "Cage"): "read",

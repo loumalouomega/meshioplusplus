@@ -122,9 +122,11 @@ bool pipe_get_bool(const pipe_json& rObject, const char* pKey, const char* pWher
     return v->mBool;
 }
 
+}  // namespace
+
 /// One step-parameter value. Arrays must be homogeneous; nested objects have
 /// no place in the flat step vocabulary.
-PipelineValue pipe_value_from_json(const pipe_json& rValue, const std::string& rContext) {
+PipelineValue detail::pipe_value_from_json(const JsonValue& rValue, const std::string& rContext) {
     if (rValue.IsBool())
         return rValue.mBool;
     if (rValue.IsNumber())
@@ -163,6 +165,8 @@ PipelineValue pipe_value_from_json(const pipe_json& rValue, const std::string& r
     }
     pipe_schema_error(rContext + " must be a homogeneous array of numbers or strings");
 }
+
+namespace {
 
 /// An integer that fits an `int`, or @p rWhat as a schema error.
 int pipe_int(const pipe_json& rValue, const std::string& rWhat) {
@@ -422,7 +426,7 @@ PipeDocument pipe_document_from_json(const std::string& rText) {
                 if (r_item.mKey != "Op")
                     step.mParams.insert_or_assign(
                         r_item.mKey,
-                        pipe_value_from_json(r_item.mValue, where + "." + r_item.mKey));
+                        detail::pipe_value_from_json(r_item.mValue, where + "." + r_item.mKey));
             if (pipeline.mVersion == 2)
                 detail::pipe_validate_v2(step);
             else

@@ -64,6 +64,7 @@ include("exodus_series.jl")
 include("surface_query.jl")
 include("format_info.jl")
 include("provenance.jl")
+include("mcp.jl")
 
 function __init__()
     _load_library()
@@ -174,6 +175,7 @@ export med_mesh_names, read_med_named, write_med_multi, read_openfoam_cloud, bak
 # reach the rest as MeshioPlusPlus.step(seq, i) etc.
 export Sequence, read_step, to_timeseries, timeseries_to_sequence, resample, blend_steps
 export run_sequence_file, run_sequence_json
+export McpServer, handle_message, add_tool!, serve_stdio
 
 # Transient (time-series) XDMF writing
 export XdmfSeries, write_points_cells!, write_data!, flush!, finalize!, finalized,

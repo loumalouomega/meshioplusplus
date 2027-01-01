@@ -25,7 +25,7 @@ claude mcp add meshioplusplus -- meshioplusplus-mcp
 
 Then ask the agent things like *"convert `bracket.msh` to VTU, report its quality, and slice it at z = 0.02"* — it drives `convert`, `quality` and `slice` itself.
 
-Every tool is **file-path based**: input path(s) in, output path(s) out, a strict-JSON report back. That mirrors the CLI, keeps arbitrarily large meshes out of the protocol, and lets the agent work in its own filesystem workspace. The only state kept between calls is a [read cache](#read-cache). Nothing here is part of the C++ core, which stays dependency-free.
+Every tool is **file-path based**: input path(s) in, output path(s) out, a strict-JSON report back. That mirrors the CLI, keeps arbitrarily large meshes out of the protocol, and lets the agent work in its own filesystem workspace. The only state kept between calls is a [read cache](#read-cache). This page describes the Python server; a program can also [embed one](#embedding-the-server) with no Python, and the native CLI has an `mcp` verb.
 
 `convert` reads Gmsh 2.2/4.0/4.1 inputs, including periodic links, through the native core. The 4.0 binary path accepts 4- or 8-byte producer counts. Gmsh output remains 4.1 (`gmsh`) or 2.2 (`gmsh22`), both preserving periodic links; other formats need not carry Gmsh-specific metadata. See [Gmsh](formats/gmsh.md).
 
@@ -324,6 +324,57 @@ Two MCP prompts (roadmap 7.9.2) give an agent the documented order of the tools 
 ## Reports are strict JSON
 
 Every response survives `json.dumps(..., allow_nan=False)`: numpy scalars and arrays are converted, `NaN`/`±Inf` become `null` (with a `non_finite_replaced` count so the loss is visible), and any array longer than 1000 elements is replaced by a `{"truncated": true, "size", "shape", "dtype", "preview"}` wrapper — reports stay agent-sized no matter how large the mesh.
+
+## Embedding the server
+
+A program that links meshio++ can offer the mesh operations to an agent itself, with no Python: the same protocol, 179 of the tools above by the same names, arguments and descriptions, and whatever tools of its own it adds. The choices behind it are in the [design](mcp_native_plan.md).
+
+The native CLI is the shortest way to it. `meshioplusplus mcp` serves standard input and output, as `meshioplusplus-mcp` does, from one binary:
+
+```bash
+claude mcp add meshioplusplus -- meshioplusplus mcp --root /path/to/work
+meshioplusplus mcp --tools info,convert,clip    # offer only these
+meshioplusplus mcp --list-tools                 # one name per line
+```
+
+`--root` defaults to `MESHIOPLUSPLUS_MCP_ROOT`, and `--cache-mb` to `MESHIOPLUSPLUS_MCP_CACHE_MB`, or 512.
+
+In a program, the server takes one JSON-RPC message and returns the reply, so the messages can travel over whatever the program already has: a socket, a browser's `postMessage`, a queue. A notification gets no reply.
+
+```cpp
+#include "meshioplusplus/mcp.hpp"
+
+meshioplusplus::McpOptions options;
+options.mRoot = "/path/to/work";
+options.mName = "my-solver";
+meshioplusplus::McpServer server(options);
+server.AddTool("residual", "The residual of the last step.",
+               R"({"type": "object", "properties": {"step": {"type": "integer"}}})",
+               [&](const std::string& rArguments) { return solver.ResidualAsJson(rArguments); });
+
+const std::string reply = server.HandleMessage(message);  // or server.ServeStdio();
+```
+
+| Language | Create | Answer a message | Offer a tool | Serve stdio |
+| --- | --- | --- | --- | --- |
+| [C++](cpp_api.md) | `McpServer server(options)` | `HandleMessage` | `AddTool` | `ServeStdio` |
+| [C](c_api.md#embedded-mcp-server) | `mio_mcp_server_create` | `mio_mcp_server_handle` | `mio_mcp_server_add_tool` | `mio_mcp_server_serve_stdio` |
+| [Fortran](fortran.md#embedded-mcp-server) | `call server%create(root=...)` | `server%handle` | `server%add_tool` | `server%serve_stdio` |
+| [Julia](julia.md#embedded-mcp-server) | `McpServer(root = ...)` | `handle_message` | `add_tool!` | `serve_stdio` |
+| [R](r.md#embedded-mcp-server) | `mio_mcp_server(root = ...)` | `mio_mcp_server_handle` | `mio_mcp_server_add_tool` | `mio_mcp_server_serve_stdio` |
+| [Octave / MATLAB](octave.md#embedded-mcp-server) | `mio.mcp_server('root', ...)` | `mio.mcp_server_handle` | `mio.mcp_server_add_tool` | `mio.mcp_server_serve_stdio` |
+| [Rust](rust.md#embedded-mcp-server) | `McpServer::new(&options)` | `handle` | `add_tool` | `serve_stdio` |
+| [JavaScript](wasm.md#embedded-mcp-server) | `createMcpServer({root})` | `handle` | `addTool` | the host's own |
+
+**What is offered.** Reading, conversion and inspection, the generators, and one tool per pipeline step, `pipeline` among them. The `tools` option narrows the list by name; an unknown name is an error. Not offered natively are the training and dataset tools, the renders, the exports that are written in Python, the `sequence` family and the operations that have no pipeline step yet; `tools/mcp_native_tools.json` lists each with its reason. A tool whose library a build lacks (OpenCASCADE, MMG, Manifold) is listed and fails by name when called.
+
+**The sandbox and the cache** are the ones described above: with a root, every path an argument, a settings document or a measure specification names must resolve inside it, symbolic links followed, and relative paths start from it. An empty root is refused by the command line and the bindings, in case a variable was not set; in C and C++ it means no limit. A format whose file names others (an XDMF's heavy data, an include) is followed by its reader, which the root does not confine.
+
+**A tool of your own** gets the call's arguments as JSON text, already checked against its schema, and returns its result as JSON text. An error it raises (`throw`, `stop`, `error`, or `mio_mcp_reply_error` in C) becomes the tool's error, whose message the model reads. It runs on the thread that handed the message in, may call the server again, and may not destroy it.
+
+**Threads.** Any thread may hand in a message; they run one at a time.
+
+**Differences from the Python server.** `decimate` and `decimate_volume` without a target use the pipeline step's default, where Python asks for one. `adapt` and `mesh_domain` without MMG fail, where Python reports `mmg_available: false`. Everything else is compared tool by tool, on reports and written files, by `tests/python/test_mcp_native.py`.
 
 ## Architecture: the pure payload layer
 

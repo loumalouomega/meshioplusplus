@@ -30,7 +30,7 @@ cmake --build "$BUILD" --parallel "${JOBS:-4}" \
     --target meshioplusplus_fuzz_read meshioplusplus_fuzz_replay meshioplusplus_fuzz_seeds \
              meshioplusplus_fuzz_mesh_cad_surface meshioplusplus_fuzz_triangulate_polygon_2d \
              meshioplusplus_fuzz_adapt_volume meshioplusplus_fuzz_roundtrip \
-             meshioplusplus_fuzz_pipeline_json meshioplusplus_fuzz_c_api \
+             meshioplusplus_fuzz_pipeline_json meshioplusplus_fuzz_mcp meshioplusplus_fuzz_c_api \
              meshioplusplus_fuzz_op_clean meshioplusplus_fuzz_op_repair \
              meshioplusplus_fuzz_op_convert_cells meshioplusplus_fuzz_op_decimate \
              meshioplusplus_fuzz_op_diagnose meshioplusplus_fuzz_op_extract_surface \
@@ -51,7 +51,7 @@ while IFS= read -r fmt; do
     true
 done < "$WORK/meshioplusplus-formats.txt"
 for op in mesh_cad_surface triangulate_polygon_2d adapt_volume \
-          roundtrip pipeline_json c_api \
+          roundtrip pipeline_json mcp c_api \
           op_clean op_repair op_convert_cells op_decimate op_diagnose op_extract_surface \
           op_tetrahedralize; do
     cp "$BUILD/meshioplusplus_fuzz_$op" "$OUT/meshioplusplus_fuzz_$op"

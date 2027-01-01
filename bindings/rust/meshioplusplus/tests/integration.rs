@@ -757,3 +757,43 @@ fn multiscale_graph_levels() {
     };
     assert!(multiscale_graph(&m, &unknown).is_err());
 }
+
+#[test]
+fn test_mcp_server() {
+    let root = std::env::temp_dir();
+    let mut server = meshioplusplus::McpServer::new(&meshioplusplus::McpOptions {
+        root: root.to_str(),
+        tools: &["icosa_sphere", "info"],
+        ..Default::default()
+    })
+    .unwrap();
+    server
+        .add_tool("double", "Twice n.", "", |_| Ok("42".to_string()))
+        .unwrap();
+    server
+        .add_tool("bad", "", "", |_| Err("no licence".to_string()))
+        .unwrap();
+    server.add_tool("panics", "", "", |_| panic!("x")).unwrap();
+    assert!(server.add_tool("info", "", "", |_| Ok("1".into())).is_err());
+    let mut call = |name: &str, args: &str| {
+        let message = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{args}}}}}"#
+        );
+        server.handle(&message).unwrap().unwrap()
+    };
+    assert!(call("double", "{}").contains(r#""text":"42""#));
+    assert!(call("bad", "{}").contains("no licence"));
+    assert!(call("panics", "{}").contains("the tool panicked"));
+    assert!(call("icosa_sphere", r#"{"output_path":"../x.vtu"}"#).contains("outside"));
+    assert_eq!(
+        server
+            .handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            .unwrap(),
+        None
+    );
+    assert!(meshioplusplus::McpServer::new(&meshioplusplus::McpOptions {
+        root: Some("/no/such/directory"),
+        ..Default::default()
+    })
+    .is_err());
+}

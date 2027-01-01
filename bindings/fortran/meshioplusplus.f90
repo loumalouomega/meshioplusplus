@@ -171,6 +171,7 @@ module meshioplusplus
     ! `mio_sequence`'s fan-in is the type-bound `%to_timeseries`; only the
     ! fan-out (which starts from a path, not a handle) is module-level.
     public :: mio_sequence, mio_timeseries_to_sequence
+    public :: mio_mcp_server, mio_mcp_tool
     public :: mio_surface_query
     public :: mio_sequence_pipeline_run_file, mio_sequence_pipeline_run_json
     public :: mio_format_readable, mio_format_writable, mio_load_plugins
@@ -4380,6 +4381,63 @@ module meshioplusplus
         integer(c_int64_t), allocatable :: unmatched(:)
     end type
 
+    !> Mirror of `mio_mcp_opts`; field order and types are ABI.
+    type, bind(c) :: mcp_opts
+        type(c_ptr) :: root
+        type(c_ptr) :: tools
+        integer(c_int64_t) :: num_tools
+        integer(c_int64_t) :: cache_bytes
+        type(c_ptr) :: name
+        type(c_ptr) :: version
+        type(c_ptr) :: instructions
+        integer(c_int64_t) :: reserved(4)
+    end type
+
+    abstract interface
+        !> A tool of the host's own: `arguments` is the call's arguments as JSON.
+        !> Give `result` the tool's result as JSON; with `failed` set to true it
+        !> is a message for the model instead.
+        subroutine mio_mcp_tool(arguments, result, failed)
+            character(*), intent(in) :: arguments
+            character(:), allocatable, intent(out) :: result
+            logical, intent(inout) :: failed
+        end subroutine
+    end interface
+
+    !> What the C side hands back to find the Fortran procedure.
+    type :: mcp_tool_slot
+        procedure(mio_mcp_tool), pointer, nopass :: run => null()
+    end type
+
+    type :: mcp_tool_ref
+        type(mcp_tool_slot), pointer :: slot => null()
+    end type
+
+    !> An embedded Model Context Protocol server: the mesh operations as tools
+    !> an AI agent calls with JSON-RPC messages.
+    !>
+    !> ```fortran
+    !> type(mio_mcp_server) :: server
+    !> character(:), allocatable :: reply
+    !> call server%create(root='work')
+    !> call server%handle(message, reply)   ! '' for a notification
+    !> call server%free()
+    !> ```
+    !>
+    !> See doc/mcp.md, "Embedding the server".
+    type :: mio_mcp_server
+        private
+        type(c_ptr) :: handle_ = c_null_ptr
+        type(mcp_tool_ref), allocatable :: tools(:)
+    contains
+        procedure :: create => mcp_server_create
+        procedure :: free => mcp_server_free
+        procedure :: is_valid => mcp_server_is_valid
+        procedure :: handle => mcp_server_handle
+        procedure :: add_tool => mcp_server_add_tool
+        procedure :: serve_stdio => mcp_server_serve_stdio
+    end type
+
     !> A multi-file / transient dataset: an ordered PLAN over a set of files
     !> (or the steps inside one multi-step file), read ONE STEP AT A TIME.
     !>
@@ -4615,6 +4673,62 @@ module meshioplusplus
         function c_mio_mesh_backend() bind(c, name="mio_mesh_backend") result(p)
             import :: c_ptr
             type(c_ptr) :: p
+        end function
+
+        subroutine c_mio_mcp_opts_init(opts) bind(c, name="mio_mcp_opts_init")
+            import :: mcp_opts
+            type(mcp_opts), intent(out) :: opts
+        end subroutine
+
+        function c_mio_mcp_server_create(opts) bind(c, name="mio_mcp_server_create") result(p)
+            import :: c_ptr, mcp_opts
+            type(mcp_opts), intent(in) :: opts
+            type(c_ptr) :: p
+        end function
+
+        subroutine c_mio_mcp_server_free(server) bind(c, name="mio_mcp_server_free")
+            import :: c_ptr
+            type(c_ptr), value :: server
+        end subroutine
+
+        function c_mio_mcp_server_handle(server, message, message_len, reply, reply_len) &
+                bind(c, name="mio_mcp_server_handle") result(s)
+            import :: c_ptr, c_char, c_int, c_int64_t
+            type(c_ptr), value :: server
+            character(kind=c_char), dimension(*), intent(in) :: message
+            integer(c_int64_t), value :: message_len
+            type(c_ptr), intent(out) :: reply
+            integer(c_int64_t), intent(out) :: reply_len
+            integer(c_int) :: s
+        end function
+
+        function c_mio_mcp_server_add_tool(server, name, description, schema, fn, user_data) &
+                bind(c, name="mio_mcp_server_add_tool") result(s)
+            import :: c_ptr, c_funptr, c_char, c_int
+            type(c_ptr), value :: server
+            character(kind=c_char), dimension(*), intent(in) :: name, description, schema
+            type(c_funptr), value :: fn
+            type(c_ptr), value :: user_data
+            integer(c_int) :: s
+        end function
+
+        subroutine c_mio_mcp_reply_json(reply, json) bind(c, name="mio_mcp_reply_json")
+            import :: c_ptr, c_char
+            type(c_ptr), value :: reply
+            character(kind=c_char), dimension(*), intent(in) :: json
+        end subroutine
+
+        subroutine c_mio_mcp_reply_error(reply, message) bind(c, name="mio_mcp_reply_error")
+            import :: c_ptr, c_char
+            type(c_ptr), value :: reply
+            character(kind=c_char), dimension(*), intent(in) :: message
+        end subroutine
+
+        function c_mio_mcp_server_serve_stdio(server) &
+                bind(c, name="mio_mcp_server_serve_stdio") result(s)
+            import :: c_ptr, c_int
+            type(c_ptr), value :: server
+            integer(c_int) :: s
         end function
 
         function c_mio_last_error() bind(c, name="mio_last_error") result(p)
@@ -25710,5 +25824,166 @@ contains
         end if
         call clear_status(stat, errmsg)
     end function
+
+    !> Create a server. No path a client gives may leave `root` (absent: no
+    !> limit); `tools` names the built-in tools to offer (absent: all);
+    !> `cache_bytes` bounds the meshes kept between calls (0 none, negative the
+    !> default of 512 MiB); `name`, `version` and `instructions` replace
+    !> meshio++'s own.
+    subroutine mcp_server_create(self, root, tools, cache_bytes, name, version, instructions, &
+                                 stat, errmsg)
+        class(mio_mcp_server), intent(inout) :: self
+        character(*), intent(in), optional :: root
+        character(*), intent(in), optional :: tools(:)
+        integer(int64), intent(in), optional :: cache_bytes
+        character(*), intent(in), optional :: name, version, instructions
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        character(kind=c_char), allocatable, target :: storage(:, :)
+        type(c_ptr), allocatable, target :: cptrs(:)
+        type(c_ptr) :: arr
+        integer(c_int64_t) :: count
+        character(kind=c_char, len=:), allocatable, target :: croot, cname, cversion, ctext
+        type(mcp_opts) :: opts
+        call mcp_server_free(self)
+        call c_mio_mcp_opts_init(opts)
+        if (present(root)) then
+            if (len_trim(root) == 0) then
+                call handle_failure('mcp server create', 'the root is empty', stat, errmsg)
+                return
+            end if
+            croot = c_str(root)
+            opts%root = c_loc(croot)
+        end if
+        if (present(tools)) then
+            if (size(tools) <= 0) then
+                call handle_failure('mcp server create', 'the tool list is empty', stat, errmsg)
+                return
+            end if
+            call c_str_array(tools, storage, cptrs, arr, count)
+            opts%tools = arr
+            opts%num_tools = count
+        end if
+        if (present(cache_bytes)) opts%cache_bytes = int(cache_bytes, c_int64_t)
+        if (present(name)) then
+            cname = c_str(name)
+            opts%name = c_loc(cname)
+        end if
+        if (present(version)) then
+            cversion = c_str(version)
+            opts%version = c_loc(cversion)
+        end if
+        if (present(instructions)) then
+            ctext = c_str(instructions)
+            opts%instructions = c_loc(ctext)
+        end if
+        self%handle_ = c_mio_mcp_server_create(opts)
+        if (.not. c_associated(self%handle_)) then
+            call handle_failure('mcp server create', mio_error_message(), stat, errmsg)
+            return
+        end if
+        allocate(self%tools(0))
+        call clear_status(stat, errmsg)
+    end subroutine
+
+    !> Release the server. Idempotent.
+    subroutine mcp_server_free(self)
+        class(mio_mcp_server), intent(inout) :: self
+        integer :: i
+        if (c_associated(self%handle_)) call c_mio_mcp_server_free(self%handle_)
+        self%handle_ = c_null_ptr
+        if (.not. allocated(self%tools)) return
+        do i = 1, size(self%tools)
+            deallocate(self%tools(i)%slot)
+        end do
+        deallocate(self%tools)
+    end subroutine
+
+    !> Whether this handle currently holds a server.
+    function mcp_server_is_valid(self) result(v)
+        class(mio_mcp_server), intent(in) :: self
+        logical :: v
+        v = c_associated(self%handle_)
+    end function
+
+    !> Answer one JSON-RPC message, or a batch of them; `reply` is '' for a
+    !> message that gets none, a notification.
+    subroutine mcp_server_handle(self, message, reply, stat, errmsg)
+        class(mio_mcp_server), intent(in) :: self
+        character(*), intent(in) :: message
+        character(:), allocatable, intent(out) :: reply
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(c_ptr) :: p
+        integer(c_int64_t) :: n
+        integer(c_int) :: s
+        reply = ''
+        s = c_mio_mcp_server_handle(self%handle_, c_str(message), -1_c_int64_t, p, n)
+        if (s == 0_c_int) reply = c_ptr_to_string(p)
+        call handle_status(s, 'mcp server handle', stat, errmsg)
+    end subroutine
+
+    !> Runs a host's tool for the C side.
+    subroutine mcp_run_tool(arguments, user_data, reply) bind(c)
+        type(c_ptr), value :: arguments, user_data, reply
+        type(mcp_tool_slot), pointer :: slot
+        character(:), allocatable :: text
+        logical :: failed
+        failed = .false.
+        call c_f_pointer(user_data, slot)
+        call slot%run(c_ptr_to_string(arguments), text, failed)
+        if (.not. allocated(text)) then
+            call c_mio_mcp_reply_error(reply, c_str('the tool gave no result'))
+        else if (failed) then
+            call c_mio_mcp_reply_error(reply, c_str(text))
+        else
+            call c_mio_mcp_reply_json(reply, c_str(text))
+        end if
+    end subroutine
+
+    !> Offer a tool of your own. `schema` is the JSON Schema of its arguments, an
+    !> object's; absent, it takes none.
+    subroutine mcp_server_add_tool(self, name, description, tool, schema, stat, errmsg)
+        class(mio_mcp_server), intent(inout) :: self
+        character(*), intent(in) :: name, description
+        procedure(mio_mcp_tool) :: tool
+        character(*), intent(in), optional :: schema
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        character(:), allocatable :: text
+        type(mcp_tool_ref), allocatable :: grown(:)
+        type(mcp_tool_ref) :: added
+        integer(c_int) :: s
+        integer :: n
+        if (.not. c_associated(self%handle_)) then
+            call handle_failure('mcp server add_tool', 'the server is not open', stat, errmsg)
+            return
+        end if
+        text = ''
+        if (present(schema)) text = schema
+        allocate(added%slot)
+        added%slot%run => tool
+        s = c_mio_mcp_server_add_tool(self%handle_, c_str(name), c_str(description), &
+                                      c_str(text), c_funloc(mcp_run_tool), c_loc(added%slot))
+        if (s == 0_c_int) then
+            n = size(self%tools)
+            allocate(grown(n + 1))
+            grown(1:n) = self%tools
+            grown(n + 1) = added
+            call move_alloc(grown, self%tools)
+        else
+            deallocate(added%slot)
+        end if
+        call handle_status(s, 'mcp server add_tool', stat, errmsg)
+    end subroutine
+
+    !> Serve MCP on standard input and output until input ends.
+    subroutine mcp_server_serve_stdio(self, stat, errmsg)
+        class(mio_mcp_server), intent(in) :: self
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        call handle_status(c_mio_mcp_server_serve_stdio(self%handle_), 'mcp server serve_stdio', &
+                           stat, errmsg)
+    end subroutine
 
 end module meshioplusplus

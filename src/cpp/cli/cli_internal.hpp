@@ -183,6 +183,7 @@
 #include "meshioplusplus/operations/quality_gate.hpp"
 #include "meshioplusplus/operations/region_ops.hpp"
 #include "meshioplusplus/log.hpp"
+#include "meshioplusplus/mcp.hpp"
 #include "meshioplusplus/operations/render.hpp"
 #include "meshioplusplus/operations/repair.hpp"
 #include "meshioplusplus/operations/shrinkwrap.hpp"
@@ -592,6 +593,7 @@ int cmd_data_integrate(const std::vector<std::string>& rArgs);
 int cmd_data_estimate_error(const std::vector<std::string>& rArgs);
 int cmd_data_error_size(const std::vector<std::string>& rArgs);
 int cmd_pipeline(const std::vector<std::string>& rArgs);
+int cmd_mcp(const std::vector<std::string>& rArgs);
 int cmd_data(const std::vector<std::string>& rArgs);
 int cmd_reorder(const std::vector<std::string>& rArgs);
 int cmd_diff(const std::vector<std::string>& rArgs);

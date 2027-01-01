@@ -862,6 +862,39 @@ int cmd_pipeline(const std::vector<std::string>& rArgs) {
     return 0;
 }
 
+int cmd_mcp(const std::vector<std::string>& rArgs) {
+    const auto p = cli_parse(rArgs, {{"root", {}, true},
+                                     {"tools", {}, true},
+                                     {"cache-mb", {}, true},
+                                     {"list-tools", {}, false}});
+    if (!p.positionals.empty())
+        throw std::runtime_error("mcp takes no positional arguments");
+    meshioplusplus::McpOptions options;
+    if (const char* p_root = std::getenv("MESHIOPLUSPLUS_MCP_ROOT"))
+        options.mRoot = p_root;
+    if (has_opt(p, "root")) {
+        options.mRoot = opt_value(p, "root");
+        // An unset variable in the client's settings must not lift the limit.
+        if (options.mRoot.empty())
+            throw std::runtime_error("mcp: --root needs a directory");
+    }
+    if (has_opt(p, "tools"))
+        options.mTools = data_split_names(opt_value(p, "tools"));
+    if (has_opt(p, "cache-mb")) {
+        std::int64_t mib = 0;
+        cli_opt_int64(p, "cache-mb", mib);
+        options.mCacheBytes = std::max<std::int64_t>(mib, 0) * (std::int64_t{1} << 20);
+    }
+    meshioplusplus::McpServer server(std::move(options));
+    if (has_flag(p, "list-tools")) {
+        for (const std::string& r_name : server.ToolNames())
+            std::cout << r_name << "\n";
+        return 0;
+    }
+    server.ServeStdio();
+    return 0;
+}
+
 void print_data_usage(std::ostream& rOut) {
     rOut << "usage: meshioplusplus data <subcommand> [options]\n\n"
             "Operations on a mesh's data arrays (the geometry is never modified).\n\n"

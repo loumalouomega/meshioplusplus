@@ -2372,6 +2372,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
     bindings/c/c_api_ops_cad.cpp
     bindings/c/c_api_ops_graph.cpp
     bindings/c/c_api_arrow.cpp
+    bindings/c/c_api_mcp.cpp
     bindings/c/c_api_ops_field.cpp
     bindings/c/c_api_io.cpp
     bindings/c/c_api_ops_geo.cpp
@@ -2703,7 +2704,11 @@ if(MESHIOPLUSPLUS_BUILD_FUZZERS)
   target_link_libraries(meshioplusplus_fuzz_roundtrip PRIVATE meshioplusplus_core_obj)
   add_executable(meshioplusplus_fuzz_pipeline_json tests/fuzz/fuzz_parsers.cpp)
   target_link_libraries(meshioplusplus_fuzz_pipeline_json PRIVATE meshioplusplus_core_obj)
-  set(_mio_extra_fuzzers meshioplusplus_fuzz_roundtrip meshioplusplus_fuzz_pipeline_json)
+  add_executable(meshioplusplus_fuzz_mcp tests/fuzz/fuzz_mcp.cpp)
+  target_link_libraries(meshioplusplus_fuzz_mcp PRIVATE meshioplusplus_core_obj)
+  target_include_directories(meshioplusplus_fuzz_mcp PRIVATE src/cpp/src)
+  set(_mio_extra_fuzzers meshioplusplus_fuzz_roundtrip meshioplusplus_fuzz_pipeline_json
+      meshioplusplus_fuzz_mcp)
   foreach(_op IN LISTS _mio_fuzz_mesh_ops)
     add_executable(meshioplusplus_fuzz_op_${_op} tests/fuzz/fuzz_ops_mesh.cpp)
     target_link_libraries(meshioplusplus_fuzz_op_${_op} PRIVATE meshioplusplus_core_obj)

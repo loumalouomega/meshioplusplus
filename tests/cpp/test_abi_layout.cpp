@@ -67,6 +67,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #endif
 #include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/cell_type.hpp"
+#include "meshioplusplus/mcp.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/properties.hpp"
@@ -1063,6 +1064,7 @@ MIO_ABI_LAYOUT(meshioplusplus::SectionsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::FitCurvesOptions, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SilhouetteOptions, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::StepElementsOptions, 32, 8);
+MIO_ABI_LAYOUT(meshioplusplus::McpOptions, 160, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileOptions, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileReport, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileFile, 64, 8);

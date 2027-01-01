@@ -534,6 +534,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   writeGltf: (path: string, mesh: Mesh, options?: object) => string[],
  *   openSequence: (source: string|string[], options?: object) => SequenceReader,
  *   createSurfaceQuery: (mesh: Mesh, region?: string) => SurfaceQueryHandle,
+ *   createMcpServer: (options?: {root?: string, tools?: string[], cacheBytes?: number, name?: string, version?: string, instructions?: string}) => McpServerHandle,
  * }>}
  * @throws {MeshioPlusPlusLoadError} if the WASM module fails to instantiate.
  */
@@ -1920,6 +1921,46 @@ export async function loadMeshioPlusPlus(
                     if (!open) return;
                     open = false;
                     Module.surfaceQueryFree(handle);
+                },
+            };
+        },
+        // An embedded MCP server over MEMFS paths (doc/mcp.md, "Embedding the
+        // server"): `handle` answers one JSON-RPC message, whatever carries it.
+        createMcpServer: ({
+            root = null,
+            tools = null,
+            cacheBytes = -1,
+            name = '',
+            version = '',
+            instructions = '',
+        } = {}) => {
+            if (root === '') throw new Error('createMcpServer: root is empty; leave it out for no limit');
+            if (tools && tools.length === 0) throw new Error('createMcpServer: tools is empty');
+            const handle = Module.mcpServerCreate(
+                root ?? '', tools ?? [], cacheBytes, name, version, instructions);
+            let open = true;
+            return {
+                handle: (message) => {
+                    const text = typeof message === 'string' ? message : JSON.stringify(message);
+                    return Module.mcpServerHandle(handle, text) || null;
+                },
+                addTool: (toolName, description, schema, run) =>
+                    Module.mcpServerAddTool(
+                        handle, toolName, description, schema ? JSON.stringify(schema) : '',
+                        (text) => {
+                            try {
+                                const result = run(JSON.parse(text));
+                                if (typeof result?.then === 'function')
+                                    throw new Error('a tool cannot return a promise');
+                                return { ok: true, text: JSON.stringify(result ?? null) };
+                            } catch (error) {
+                                return { ok: false, text: String(error?.message ?? error) };
+                            }
+                        }),
+                free: () => {
+                    if (!open) return;
+                    open = false;
+                    Module.mcpServerFree(handle);
                 },
             };
         },

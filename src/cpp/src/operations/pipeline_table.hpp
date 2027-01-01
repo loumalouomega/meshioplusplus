@@ -414,37 +414,42 @@ inline const PipeExtraKeys& pipe_v2_extra_keys() {
     return table;
 }
 
+/// What the file a key names is: read, written, or a measurement's spec, which
+/// is JSON text or the path of a JSON file and can name a model to read.
+enum class PipePathKind { Read, Write, MeasureSpec };
+
 /// A key whose value names a file, a path or a list of them.
 struct PipePathKey {
     const char* mOp;
     const char* mKey;
-    bool mWrite;
+    PipePathKind mKind;
 };
 
 /// Every such key: what a sandbox checks.
 inline const std::vector<PipePathKey>& pipe_path_keys() {
     // clang-format off
     static const std::vector<PipePathKey> table = {
-        {"FitCad", "Path", true},
-        {"FindIntersections", "Other", false},
-        {"Thickness", "Other", false},
-        {"ProfileSolid", "Step", true},
-        {"ProfileSolid", "Scan", false},
-        {"FaceSupport", "Scan", false},
-        {"RecognizeHoles", "Solid", false},
-        {"FitCadIterate", "Step", true},
-        {"Deviation", "Reference", false},
-        {"Snapshot", "Path", true},
-        {"DeformCage", "Cage", false},
-        {"DeformCage", "CageDeformed", false},
-        {"RegisterRigid", "Target", false},
-        {"MeshCadSurface", "Background", false},
-        {"MeshCadSurface", "MetricBackground", false},
-        {"ProjectToCad", "Model", false},
-        {"Merge", "Inputs", false},
-        {"Interpolate", "Inputs", false},
-        {"UndoGreen", "Inputs", false},
-        {"MeshBoolean", "Inputs", false},
+        {"FitCad", "Path", PipePathKind::Write},
+        {"FindIntersections", "Other", PipePathKind::Read},
+        {"Thickness", "Other", PipePathKind::Read},
+        {"ProfileSolid", "Step", PipePathKind::Write},
+        {"ProfileSolid", "Scan", PipePathKind::Read},
+        {"FaceSupport", "Scan", PipePathKind::Read},
+        {"RecognizeHoles", "Solid", PipePathKind::Read},
+        {"FitCadIterate", "Step", PipePathKind::Write},
+        {"Measure", "Spec", PipePathKind::MeasureSpec},
+        {"Deviation", "Reference", PipePathKind::Read},
+        {"Snapshot", "Path", PipePathKind::Write},
+        {"DeformCage", "Cage", PipePathKind::Read},
+        {"DeformCage", "CageDeformed", PipePathKind::Read},
+        {"RegisterRigid", "Target", PipePathKind::Read},
+        {"MeshCadSurface", "Background", PipePathKind::Read},
+        {"MeshCadSurface", "MetricBackground", PipePathKind::Read},
+        {"ProjectToCad", "Model", PipePathKind::Read},
+        {"Merge", "Inputs", PipePathKind::Read},
+        {"Interpolate", "Inputs", PipePathKind::Read},
+        {"UndoGreen", "Inputs", PipePathKind::Read},
+        {"MeshBoolean", "Inputs", PipePathKind::Read},
     };
     // clang-format on
     return table;

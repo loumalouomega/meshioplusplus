@@ -26,10 +26,12 @@
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -46,6 +48,7 @@
 #include "meshioplusplus/formats/cgns.hpp"
 #include "meshioplusplus/formats/med.hpp"
 #include "meshioplusplus/formats/openfoam.hpp"
+#include "meshioplusplus/mcp.hpp"
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 #include "meshioplusplus/operations/blend.hpp"
@@ -1792,6 +1795,68 @@ val available_formats_js() {
     return out;
 }
 
+namespace {
+
+// The embedded MCP servers: an integer handle into a module-local table, as the
+// surface queries are. Their tools' paths are MEMFS ones.
+std::unordered_map<int, std::unique_ptr<meshioplusplus::McpServer>>& mcp_server_table() {
+    static std::unordered_map<int, std::unique_ptr<meshioplusplus::McpServer>> table;
+    return table;
+}
+
+meshioplusplus::McpServer& mcp_server_lookup(int handle) {
+    auto it = mcp_server_table().find(handle);
+    if (it == mcp_server_table().end())
+        throw std::invalid_argument("meshio++ (wasm): invalid or already-freed MCP server " +
+                                    std::to_string(handle));
+    return *it->second;
+}
+
+int mcp_server_create_js(const std::string& rRoot, const val& rTools, double cacheBytes,
+                         const std::string& rName, const std::string& rVersion,
+                         const std::string& rInstructions) {
+    return with_js_errors([&]() -> int {
+        static int next_handle = 1;
+        meshioplusplus::McpOptions options;
+        options.mRoot = rRoot;
+        options.mTools = val_to_string_list(rTools);
+        options.mCacheBytes = static_cast<std::int64_t>(cacheBytes);
+        options.mName = rName;
+        options.mVersion = rVersion;
+        options.mInstructions = rInstructions;
+        auto server = std::make_unique<meshioplusplus::McpServer>(std::move(options));
+        const int handle = next_handle++;
+        mcp_server_table().emplace(handle, std::move(server));
+        return handle;
+    });
+}
+
+std::string mcp_server_handle_js(int handle, const std::string& rMessage) {
+    return with_js_errors([&]() { return mcp_server_lookup(handle).HandleMessage(rMessage); });
+}
+
+// The loader wraps the caller's function into one that never throws, since a JS
+// exception would unwind past the server's frames: it returns {ok, text}.
+void mcp_server_add_tool_js(int handle, const std::string& rName, const std::string& rDescription,
+                            const std::string& rSchema, const val& rRun) {
+    with_js_errors([&] {
+        mcp_server_lookup(handle).AddTool(rName, rDescription, rSchema,
+                                          [run = rRun](const std::string& rArguments) {
+                                              const val out = run(rArguments);
+                                              std::string text = out["text"].as<std::string>();
+                                              if (!out["ok"].as<bool>())
+                                                  throw std::runtime_error(text);
+                                              return text;
+                                          });
+    });
+}
+
+void mcp_server_free_js(int handle) {
+    mcp_server_table().erase(handle);
+}
+
+}  // namespace
+
 void init_js_io() {
     emscripten::function("readMesh", &read_mesh);
     emscripten::function("medMeshNames", &med_mesh_names_js);
@@ -1808,6 +1873,10 @@ void init_js_io() {
     emscripten::function("convertSurfaceOps", &convert_surface_ops);
     emscripten::function("surfaceBuffersOps", &surface_buffers_ops);
     emscripten::function("runPipeline", &run_pipeline_js);
+    emscripten::function("mcpServerCreate", &mcp_server_create_js);
+    emscripten::function("mcpServerHandle", &mcp_server_handle_js);
+    emscripten::function("mcpServerAddTool", &mcp_server_add_tool_js);
+    emscripten::function("mcpServerFree", &mcp_server_free_js);
     // Sequences (multi-file / transient datasets) over MEMFS paths -- the same
     // surface `convert`/`runPipeline` already work on. See doc/sequences.md.
     emscripten::function("sequenceEntries", &sequence_entries_js);

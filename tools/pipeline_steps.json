@@ -2356,7 +2356,8 @@
           "name": "Spec",
           "kind": "text",
           "default": "",
-          "description": "Spec parameter."
+          "description": "The elements, dimensions and tolerances: JSON text, or the path of a JSON file; its pmi member can name a model file.",
+          "path": "measure_spec"
         },
         {
           "name": "Require",

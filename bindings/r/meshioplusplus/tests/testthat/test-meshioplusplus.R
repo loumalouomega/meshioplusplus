@@ -2798,3 +2798,35 @@ test_that("mio_filter_points removes an outlier and maps the points", {
   expect_error(mio_filter_points(m), "no step")
   expect_error(mio_filter_points(m, radius = -1))
 })
+
+test_that("an embedded MCP server answers messages and calls R functions", {
+  dir <- tempfile()
+  dir.create(dir)
+  server <- mio_mcp_server(root = dir, tools = c("icosa_sphere", "info"), name = "solver")
+  call <- function(name, arguments) {
+    mio_mcp_server_handle(server, paste0(
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"', name,
+      '","arguments":', arguments, "}}"))
+  }
+  expect_match(mio_mcp_server_handle(server, '{"jsonrpc":"2.0","id":1,"method":"initialize"}'),
+               '"name":"solver"', fixed = TRUE)
+  expect_null(mio_mcp_server_handle(server,
+                                    '{"jsonrpc":"2.0","method":"notifications/initialized"}'))
+  mio_mcp_server_add_tool(server, "double", "Twice n.", function(arguments) {
+    as.character(2 * as.numeric(sub(".*:([0-9]+).*", "\\1", arguments)))
+  }, schema = '{"type":"object","properties":{"n":{"type":"integer"}}}')
+  mio_mcp_server_add_tool(server, "bad", "", function(arguments) stop("no licence"))
+  mio_mcp_server_add_tool(server, "odd", "", function(arguments) 1)
+  gc()
+  expect_match(call("double", '{"n":21}'), '"text":"42"', fixed = TRUE)
+  expect_match(call("bad", "{}"), "no licence")
+  expect_match(call("odd", "{}"), "one string of JSON")
+  expect_match(call("icosa_sphere", '{"output_path":"s.vtu"}'), "num_points")
+  expect_true(file.exists(file.path(dir, "s.vtu")))
+  expect_match(call("info", '{"input_path":"../s.vtu"}'), "outside the configured root")
+  expect_error(mio_mcp_server(root = ""), "root is empty")
+  expect_error(mio_mcp_server(tools = "no_such_tool"), "no tool named")
+  mio_mcp_server_free(server)
+  mio_mcp_server_free(server)
+  expect_error(mio_mcp_server_handle(server, "{}"))
+})

@@ -935,6 +935,14 @@ jobs:
           # test scaffolding may leak into the prefix.
           ! find inst \( -iname '*polyscope*' -o -iname '*gtest*' \
                          -o -iname 'pugixml*' -o -iname 'Eigen' \) | grep .
+      # The embedded MCP server (doc/mcp.md) as a client starts it, with no
+      # Python package installed: the probe speaks the protocol by itself.
+      - name: MCP session with the native command line
+        if: matrix.cli == 'ON'
+        run: |
+          mkdir -p mcp-root
+          LD_LIBRARY_PATH="$PWD/inst/lib" python3 tests/mcp_stdio_probe.py --meshes -- \
+            inst/bin/meshioplusplus mcp --root mcp-root
       - name: pkg-config
         run: |
           set -eux

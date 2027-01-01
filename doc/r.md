@@ -476,3 +476,17 @@ See [sequences](sequences.md) for the ordering rule, the time-value precedence a
 ## Subdivision, units, CRS, booleans and the surface query
 
 `mio_subdivide_surface`, `mio_set_field_unit`, `mio_field_unit`, `mio_convert_units`, `mio_mesh_crs`, `mio_set_mesh_crs`, `mio_convert_coordinates_crs`, `mio_has_crs_provider`, `mio_mesh_boolean`, `mio_has_boolean_provider`, `mio_graph_partitioner_names`, `mio_undo_green_fine`, and the surface query handle `mio_surface_query` (an external pointer with a finalizer) with `mio_surface_query_cast_rays`, `mio_surface_query_closest_points`, `mio_surface_query_num_triangles` and `mio_surface_query_free`. `mio_refine` takes `undo_green_first` and `closure = "mixed_green"`, `mio_partition` `connected_parts`, `mio_convert_cells` `order` and `full`. See [smooth subdivision](/subdivide_surface), [units and CRS](/units), [surface booleans](/mesh_boolean) and [the surface query](/ray_queries#surface-query).
+
+## Embedded MCP server
+
+```r
+server <- mio_mcp_server(root = "work", name = "my-solver")
+mio_mcp_server_add_tool(server, "residual", "The residual of the last step.",
+                        function(arguments) '{"residual": 1e-6}')   # JSON in, JSON out
+reply <- mio_mcp_server_handle(server, message)   # NULL for a notification
+mio_mcp_server_free(server)
+```
+
+`mio_mcp_server_serve_stdio(server)` runs the loop over standard input and output instead. An error a tool raises with `stop()` becomes the tool's error.
+
+See [embedding the server](mcp.md#embedding-the-server) for the tools it offers, the sandbox and the rules for a tool of your own.

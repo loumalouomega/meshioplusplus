@@ -36,6 +36,8 @@ static void free_surface_query(void* p) {
     mio_surface_query_free((mio_surface_query*)p);
 }
 
+static void free_mcp_server(void *p) { mio_mcp_server_free((mio_mcp_server *)p); }
+
 typedef void (*mio_o_free_fn)(void *);
 
 static const struct {
@@ -45,6 +47,7 @@ static const struct {
     {"mio.MeshHandle", free_mesh},     {"mio.FormatInfo", free_info},
     {"mio.XdmfSeries", free_series},   {"mio.SequenceHandle", free_sequence},
     {"mio.ExodusSeries", free_exodus}, {"mio.SurfaceQueryHandle", free_surface_query},
+    {"mio.McpServerHandle", free_mcp_server},
 };
 
 static uint32_t registry_add(int kind, void *ptr) {

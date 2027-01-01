@@ -1224,7 +1224,8 @@ std::string pipe_normal_path(const std::string& rPath) {
 }
 
 void pipe_write_pieces(const Pipeline& rPipeline,
-                       std::vector<std::pair<std::string, Mesh>>& rPieces, bool Part) {
+                       std::vector<std::pair<std::string, Mesh>>& rPieces, bool Part,
+                       const detail::PipeHooks& rHooks) {
     std::vector<std::string> paths;
     std::unordered_set<std::string> unique, inputs{pipe_normal_path(rPipeline.mInput.mPath)};
     for (const auto& step : rPipeline.mSteps)
@@ -1234,7 +1235,9 @@ void pipe_write_pieces(const Pipeline& rPipeline,
                 inputs.insert(pipe_normal_path(path));
     for (const auto& [key, mesh] : rPieces) {
         (void)mesh;
-        const auto path = pipe_piece_path(rPipeline.mOutput.mPath, key, Part);
+        auto path = pipe_piece_path(rPipeline.mOutput.mPath, key, Part);
+        if (rHooks.mOutputPath)
+            path = rHooks.mOutputPath(path);
         const auto canonical = pipe_normal_path(path);
         if (!unique.insert(canonical).second || inputs.count(canonical))
             throw std::invalid_argument(
@@ -1246,14 +1249,21 @@ void pipe_write_pieces(const Pipeline& rPipeline,
             throw WriteError(why);
         paths.push_back(path);
     }
-    for (std::size_t i = 0; i < paths.size(); ++i)
+    for (std::size_t i = 0; i < paths.size(); ++i) {
         registry_write_ex(paths[i], rPieces[i].second, rPipeline.mOutput.mFormat,
                           rPipeline.mOutput.mOptions);
+        if (rHooks.mWritten)
+            rHooks.mWritten(rPieces[i].first, paths[i], rPieces[i].second);
+    }
 }
 
 }  // namespace
 
 PipelineReport run_pipeline(const Pipeline& rPipeline) {
+    return detail::pipe_run(rPipeline, {});
+}
+
+PipelineReport detail::pipe_run(const Pipeline& rPipeline, const PipeHooks& rHooks) {
     if (rPipeline.mVersion != 1 && rPipeline.mVersion != 2)
         throw std::invalid_argument("meshio++: pipeline: unsupported Version " +
                                     std::to_string(rPipeline.mVersion) +
@@ -1262,14 +1272,15 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
                            rPipeline.mInput.mPath.empty();
     if (rPipeline.mInput.mPath.empty() && !generated)
         throw std::invalid_argument("meshio++: pipeline: Input.Path is required");
-    if (rPipeline.mOutput.mPath.empty())
+    if (rPipeline.mOutput.mPath.empty() && rHooks.mWriteOutput)
         throw std::invalid_argument("meshio++: pipeline: Output.Path is required");
 
     // Validate the whole chain before the (possibly expensive) read: a typo in
     // step 7 must not cost reading a 10 GB mesh first.
-    const bool fanout = rPipeline.mOutput.mPath.find("{key}") != std::string::npos ||
-                        rPipeline.mOutput.mPath.find("{part}") != std::string::npos;
-    if (rPipeline.mVersion == 2 && !fanout &&
+    const bool fanout =
+        !rHooks.mLiteralOutput && (rPipeline.mOutput.mPath.find("{key}") != std::string::npos ||
+                                   rPipeline.mOutput.mPath.find("{part}") != std::string::npos);
+    if (rPipeline.mVersion == 2 && !fanout && !rHooks.mLiteralOutput &&
         (rPipeline.mOutput.mPath.find('{') != std::string::npos ||
          rPipeline.mOutput.mPath.find('}') != std::string::npos))
         throw std::invalid_argument(
@@ -1340,10 +1351,12 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
     PipeModel model;
     model.mWhy = "the pipeline starts from Generate, not a CAD read";
     Mesh mesh;
-    if (!generated)
-        mesh = wants_model ? pipe_read_with_model(rPipeline.mInput.mPath, rfmt,
-                                                  rPipeline.mInput.mOptions, model)
-                           : registry_read(rPipeline.mInput.mPath, rfmt, rPipeline.mInput.mOptions);
+    if (!generated && wants_model)
+        mesh = pipe_read_with_model(rPipeline.mInput.mPath, rfmt, rPipeline.mInput.mOptions, model);
+    else if (!generated && rHooks.mRead)
+        mesh = rHooks.mRead(rPipeline.mInput.mPath, rfmt, rPipeline.mInput.mOptions);
+    else if (!generated)
+        mesh = registry_read(rPipeline.mInput.mPath, rfmt, rPipeline.mInput.mOptions);
     for (std::size_t i = 0; i < rPipeline.mSteps.size(); ++i) {
         const auto& step = rPipeline.mSteps[i];
         if (fanout && i + 1 == rPipeline.mSteps.size()) {
@@ -1371,7 +1384,7 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
             }
             detail::pipe_push_step(report, step,
                                    {{"NumPieces", static_cast<double>(pieces.size())}});
-            pipe_write_pieces(rPipeline, pieces, step.mOp == "Partition");
+            pipe_write_pieces(rPipeline, pieces, step.mOp == "Partition", rHooks);
             return report;
         }
         mesh = rPipeline.mVersion == 2 ? pipe_apply_v2(std::move(mesh), step, report, &model)
@@ -1407,6 +1420,9 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
                        "' changed the mesh, which drops the model");
     }
 
+    if (!rHooks.mWriteOutput)
+        return report;
+
     const std::string out_fmt =
         resolve_write_format(rPipeline.mOutput.mPath, rPipeline.mOutput.mFormat);
     const WriteOptions& wopts = rPipeline.mOutput.mOptions;
@@ -1421,6 +1437,8 @@ PipelineReport run_pipeline(const Pipeline& rPipeline) {
     // format cannot honour is an error, never silently ignored.
     registry_write_ex(rPipeline.mOutput.mPath, mesh, rPipeline.mOutput.mFormat,
                       rPipeline.mOutput.mOptions);
+    if (rHooks.mWritten)
+        rHooks.mWritten("", rPipeline.mOutput.mPath, mesh);
     return report;
 }
 

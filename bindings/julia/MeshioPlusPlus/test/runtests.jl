@@ -3098,3 +3098,33 @@ end
     c = colorize(deviation(scan, ref).mesh, "deviation:distance"; steps=4)
     @test c.location == "point"
 end
+
+@testset "embedded MCP server" begin
+    @test sizeof(MeshioPlusPlus._McpOpts) == 88
+    mktempdir() do dir
+        server = McpServer(; root=dir, tools=["icosa_sphere", "info"], name="solver")
+        add_tool!(server, "double", "Twice n.") do arguments
+            string(2 * parse(Int, match(r"\d+", arguments).match))
+        end
+        add_tool!(_ -> error("no licence"), server, "bad", "")
+        @test_throws MeshioError add_tool!(_ -> "1", server, "info", "")
+        call(name, arguments) = handle_message(server, """{"jsonrpc":"2.0","id":1,"method":"tools/call",""" *
+            """"params":{"name":"$name","arguments":$arguments}}""")
+        @test occursin("\"name\":\"solver\"",
+                       handle_message(server, """{"jsonrpc":"2.0","id":1,"method":"initialize"}"""))
+        @test handle_message(server, """{"jsonrpc":"2.0","method":"notifications/initialized"}""") === nothing
+        @test occursin("unknown argument", call("double", """{"n":21}"""))
+        add_tool!(server, "double2", ""; schema="""{"type":"object","properties":{"n":{}}}""") do a
+            string(2 * parse(Int, match(r"\d+", a).match))
+        end
+        @test occursin("\"text\":\"42\"", call("double2", """{"n":21}"""))
+        @test occursin("no licence", call("bad", "{}"))
+        @test occursin("num_points", call("icosa_sphere", """{"output_path":"s.vtu"}"""))
+        @test isfile(joinpath(dir, "s.vtu"))
+        @test occursin("outside", call("info", """{"input_path":"../s.vtu"}"""))
+        close(server)
+        close(server)
+        @test_throws MeshioError handle_message(server, "{}")
+    end
+    @test_throws MeshioError McpServer(; root="/no/such/directory")
+end

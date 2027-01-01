@@ -15,6 +15,7 @@ pub mod block_writer;
 pub mod error;
 pub mod graph;
 pub mod io;
+pub mod mcp;
 pub mod mesh;
 pub mod ops;
 pub mod provenance;
@@ -31,6 +32,7 @@ pub use io::{
     sniff_format, write, write_ex, write_with_info, CadGeometry, CadReadOptions, ExodusAssembly,
     ExodusInfo, FormatInfo, ReadMetadata, ReadOptions, WriteOptions,
 };
+pub use mcp::{McpOptions, McpServer};
 pub use mesh::{ArrayRef, CellBlockInfo, Mesh, Region};
 pub use provenance::ProvenanceScope;
 pub use series::{

@@ -515,3 +515,18 @@ See [sequences](sequences.md) for the ordering rule, the time-value precedence a
 ## Subdivision, units, CRS, booleans and the surface query
 
 `subdivide_surface(m; scheme, levels, crease_angle, ...)`, `set_field_unit!(m, array, unit)`, `field_unit(m, array)`, `convert_units(m; system, strict)`, `mesh_crs(m)`, `set_mesh_crs!(m, crs)`, `convert_coordinates_crs(m, target)`, `has_crs_provider()`, `mesh_boolean(a, b; op, backend)`, `has_boolean_provider()`, `graph_partitioner_names()`, `undo_green(fine)` (one argument), and `SurfaceQuery(m; region)` with `cast_rays(q, origins, directions)`, `closest_points(q, points)` and `num_triangles(q)` (released by a finalizer or `close`). `refine` takes `undo_green_first` and `closure="mixed_green"`, `partition` `connected_parts`, `convert_cells` `order` and `full`. See [smooth subdivision](/subdivide_surface), [units and CRS](/units), [surface booleans](/mesh_boolean) and [the surface query](/ray_queries#surface-query).
+
+## Embedded MCP server
+
+```julia
+server = McpServer(root = "work", name = "my-solver")
+add_tool!(server, "residual", "The residual of the last step.") do arguments   # JSON text
+    "{\"residual\": 1e-6}"
+end
+reply = handle_message(server, message)   # nothing for a notification
+close(server)
+```
+
+`serve_stdio(server)` runs the loop over standard input and output instead. An exception a tool throws becomes the tool's error.
+
+See [embedding the server](mcp.md#embedding-the-server) for the tools it offers, the sandbox and the rules for a tool of your own.

@@ -7331,3 +7331,66 @@ mio_surface_query_closest_points <- function(query, points) {
 mio_surface_query_free <- function(query) {
   invisible(.Call(R_mio_surface_query_free, query))
 }
+
+# ---------------------------------------------------------------------------
+# Embedded MCP server
+# ---------------------------------------------------------------------------
+
+#' An embedded Model Context Protocol server
+#'
+#' Offers the mesh operations as tools an AI agent calls with JSON-RPC messages:
+#' answer them with \code{mio_mcp_server_handle()}, whatever carries them, or
+#' serve standard input and output with \code{mio_mcp_server_serve_stdio()}.
+#' @param root the directory no path may leave, or NULL for no limit.
+#' @param tools names of the built-in tools to offer, or NULL for all of them.
+#' @param cache_bytes bytes of meshes kept between calls: 0 keeps none, a
+#'   negative value is the default of 512 MiB.
+#' @param name,version,instructions what clients are told in place of
+#'   meshio++'s own, or NULL.
+#' @return an external pointer of class \code{mio_mcp_server}.
+#' @export
+mio_mcp_server <- function(root = NULL, tools = NULL, cache_bytes = -1, name = NULL,
+                           version = NULL, instructions = NULL) {
+  if (identical(root, "")) stop("root is empty; pass NULL for no limit")
+  .Call(R_mio_mcp_server_create, root, tools, as.numeric(cache_bytes), name, version,
+        instructions)
+}
+
+#' Answer one JSON-RPC message, or a batch of them
+#' @param server a \code{mio_mcp_server}.
+#' @param message the message, JSON text.
+#' @return the reply as JSON text, or NULL for a message that gets none, a
+#'   notification.
+#' @export
+mio_mcp_server_handle <- function(server, message) {
+  .Call(R_mio_mcp_server_handle, server, enc2utf8(as.character(message)))
+}
+
+#' Offer a tool of your own on an MCP server
+#' @param server a \code{mio_mcp_server}.
+#' @param name,description what the model is told.
+#' @param fn a function of the call's arguments, JSON text, that returns its
+#'   result as JSON text. An error becomes the tool's error, which the model
+#'   reads.
+#' @param schema the JSON Schema of the arguments, an object's; "" for none.
+#' @return NULL, invisibly.
+#' @export
+mio_mcp_server_add_tool <- function(server, name, description, fn, schema = "") {
+  invisible(.Call(R_mio_mcp_server_add_tool, server, as.character(name),
+                  enc2utf8(as.character(description)), enc2utf8(as.character(schema)),
+                  match.fun(fn)))
+}
+
+#' Serve MCP on standard input and output until input ends
+#' @param server a \code{mio_mcp_server}.
+#' @return NULL, invisibly.
+#' @export
+mio_mcp_server_serve_stdio <- function(server) {
+  invisible(.Call(R_mio_mcp_server_serve_stdio, server))
+}
+
+#' Release an MCP server
+#' @param server a \code{mio_mcp_server}.
+#' @return NULL, invisibly.
+#' @export
+mio_mcp_server_free <- function(server) invisible(.Call(R_mio_mcp_server_free, server))

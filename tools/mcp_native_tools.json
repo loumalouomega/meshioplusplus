@@ -1,0 +1,733 @@
+{
+  "about": "How tools/gen_mcp_tools.py makes the native MCP server's tools from the Python server's. A tool named after a pipeline step (snake_case) needs no entry. `op` names another step, `set` fixes step keys, `args` maps an argument to a step key or to @input, @inputs (the first is the input, the rest `Inputs`), @input_format, @output_dir or @name_template, `omit` lists the arguments the step has no key for, `required` arguments the step cannot do without, `with_output` keys set when the call writes a mesh, `defaults` keys set when the call leaves them out (those of the Python signature are found by themselves), `schema` narrows an argument's type, `note` ends the description, and `native` marks a tool written by hand in mcp_tools.cpp. `exempt` gives the reason a Python tool has no native one.",
+  "tools": {
+    "adapt": {
+      "omit": [
+        "local"
+      ]
+    },
+    "annulus": {
+      "op": "Generate",
+      "set": {
+        "Shape": "annulus"
+      }
+    },
+    "auto_align": {
+      "args": {
+        "rotate_vector_data": "RotateData"
+      }
+    },
+    "bake_texture": {
+      "omit": [
+        "image_path"
+      ]
+    },
+    "ball": {
+      "op": "Generate",
+      "set": {
+        "Shape": "ball"
+      }
+    },
+    "bandwidth": {
+      "native": true
+    },
+    "box": {
+      "op": "Generate",
+      "set": {
+        "Shape": "box"
+      }
+    },
+    "box_points": {
+      "op": "Generate",
+      "set": {
+        "Shape": "box_points"
+      }
+    },
+    "box_surface": {
+      "op": "Generate",
+      "set": {
+        "Shape": "box_surface"
+      }
+    },
+    "capsule": {
+      "op": "Generate",
+      "set": {
+        "Shape": "capsule"
+      }
+    },
+    "check_conformity": {
+      "with_output": {
+        "AttachFlags": true
+      }
+    },
+    "circle": {
+      "op": "Generate",
+      "set": {
+        "Shape": "circle"
+      }
+    },
+    "cone": {
+      "op": "Generate",
+      "set": {
+        "Shape": "cone"
+      }
+    },
+    "convert": {
+      "native": true,
+      "omit": [
+        "grid_functions",
+        "write_grid_functions",
+        "elmer_halo",
+        "patran_results",
+        "write_nurbs",
+        "heal",
+        "sew_tolerance",
+        "share_faces",
+        "cad_geometry"
+      ]
+    },
+    "crop": {
+      "args": {
+        "plane_origin": "Point",
+        "plane_normal": "Normal",
+        "where_array": "Where",
+        "where_compare": "Compare",
+        "where_value": "Value"
+      }
+    },
+    "cube_sphere": {
+      "op": "Generate",
+      "set": {
+        "Shape": "cube_sphere"
+      }
+    },
+    "cylinder": {
+      "op": "Generate",
+      "set": {
+        "Shape": "cylinder"
+      }
+    },
+    "data_calc": {
+      "args": {
+        "expression": "Expr"
+      },
+      "omit": [
+        "output_name"
+      ]
+    },
+    "data_condition": {
+      "args": {
+        "operation": "Mode",
+        "arrays": "Names"
+      },
+      "omit": [
+        "preserve_dtype"
+      ]
+    },
+    "data_info": {
+      "native": true
+    },
+    "deform_cage": {
+      "args": {
+        "cage_path": "Cage",
+        "cage_deformed_path": "CageDeformed"
+      },
+      "omit": [
+        "cage_format"
+      ]
+    },
+    "delaunay_2d": {
+      "op": "Delaunay2D"
+    },
+    "delaunay_3d": {
+      "op": "Delaunay3D"
+    },
+    "detect": {
+      "native": true
+    },
+    "deviation": {
+      "args": {
+        "reference_path": "Reference"
+      },
+      "omit": [
+        "reference_format",
+        "range_min",
+        "range_max"
+      ]
+    },
+    "diagnose": {
+      "omit": [
+        "quality",
+        "max_listed"
+      ],
+      "set": {
+        "Require": false
+      }
+    },
+    "diff": {
+      "native": true
+    },
+    "discretize_levelset": {
+      "omit": [
+        "local"
+      ]
+    },
+    "disk": {
+      "op": "Generate",
+      "set": {
+        "Shape": "disk"
+      }
+    },
+    "error_size": {
+      "args": {
+        "error_array": "Array"
+      },
+      "omit": [
+        "overwrite"
+      ]
+    },
+    "estimate_error": {
+      "omit": [
+        "overwrite"
+      ]
+    },
+    "face_support": {
+      "args": {
+        "solid_path": "@input",
+        "scan_path": "Scan"
+      }
+    },
+    "fichera": {
+      "op": "Generate",
+      "set": {
+        "Shape": "fichera"
+      }
+    },
+    "find_interface": {
+      "omit": [
+        "mesh_b_path",
+        "format_b"
+      ]
+    },
+    "find_intersections": {
+      "args": {
+        "other_path": "Other"
+      },
+      "omit": [
+        "other_format",
+        "segments_path",
+        "max_pairs"
+      ],
+      "with_output": {
+        "AttachFlags": true
+      }
+    },
+    "fit_cad_iterate": {
+      "args": {
+        "step_path": "Step"
+      }
+    },
+    "formats": {
+      "native": true
+    },
+    "geo_sphere": {
+      "op": "Generate",
+      "set": {
+        "Shape": "geo_sphere"
+      }
+    },
+    "gradient": {
+      "omit": [
+        "overwrite"
+      ]
+    },
+    "hausdorff": {
+      "native": true
+    },
+    "helix": {
+      "op": "Generate",
+      "set": {
+        "Shape": "helix"
+      }
+    },
+    "hessian": {
+      "omit": [
+        "overwrite"
+      ]
+    },
+    "honeycomb": {
+      "op": "Generate",
+      "set": {
+        "Shape": "honeycomb"
+      }
+    },
+    "icosa_sphere": {
+      "op": "Generate",
+      "set": {
+        "Shape": "icosa_sphere"
+      }
+    },
+    "iga_refine": {
+      "omit": [
+        "model"
+      ]
+    },
+    "iga_sample": {
+      "omit": [
+        "model"
+      ]
+    },
+    "info": {
+      "native": true
+    },
+    "interpolate": {
+      "args": {
+        "target_path": "@input",
+        "target_format": "@input_format",
+        "source_path": "Inputs"
+      },
+      "omit": [
+        "source_format"
+      ]
+    },
+    "line": {
+      "op": "Generate",
+      "set": {
+        "Shape": "line"
+      }
+    },
+    "lshape": {
+      "op": "Generate",
+      "set": {
+        "Shape": "lshape"
+      }
+    },
+    "merge": {
+      "args": {
+        "input_paths": "@inputs"
+      }
+    },
+    "mesh_boolean": {
+      "args": {
+        "input_path_a": "@input",
+        "input_format_a": "@input_format",
+        "input_path_b": "Inputs",
+        "op": "Operation"
+      },
+      "omit": [
+        "input_format_b"
+      ]
+    },
+    "mesh_cad_surface": {
+      "args": {
+        "background_path": "Background",
+        "metric_background_path": "MetricBackground"
+      },
+      "omit": [
+        "heal",
+        "sew_tolerance"
+      ]
+    },
+    "mesh_domain": {
+      "omit": [
+        "local"
+      ]
+    },
+    "mirror": {
+      "args": {
+        "origin": "Point",
+        "reflect_vector_data": "ReflectData"
+      }
+    },
+    "moebius": {
+      "op": "Generate",
+      "set": {
+        "Shape": "moebius"
+      }
+    },
+    "morph": {
+      "args": {
+        "constrained": "ConstrainedArray"
+      }
+    },
+    "move": {
+      "omit": [
+        "local"
+      ]
+    },
+    "ngon": {
+      "op": "Generate",
+      "set": {
+        "Shape": "ngon"
+      }
+    },
+    "octa_sphere": {
+      "op": "Generate",
+      "set": {
+        "Shape": "octa_sphere"
+      }
+    },
+    "partition": {
+      "args": {
+        "output_dir": "@output_dir",
+        "name_template": "@name_template",
+        "weights": "WeightsKey"
+      }
+    },
+    "pipe": {
+      "op": "Generate",
+      "set": {
+        "Shape": "pipe"
+      }
+    },
+    "pipeline": {
+      "native": true
+    },
+    "plate_with_hole": {
+      "op": "Generate",
+      "set": {
+        "Shape": "plate_with_hole"
+      }
+    },
+    "platonic": {
+      "op": "Generate",
+      "set": {
+        "Shape": "platonic"
+      }
+    },
+    "profile_solid": {
+      "args": {
+        "step_path": "Step",
+        "scan_path": "Scan"
+      },
+      "schema": {
+        "features": {
+          "type": "string"
+        }
+      },
+      "note": " Features are text, in order: `extrude:D` or `revolve:OX,OY,OZ:DX,DY,DZ:ANGLE`, then `fillet:R`, `chamfer:D` or `shell:W`, separated by `;`."
+    },
+    "project_to_cad": {
+      "args": {
+        "model_path": "Model"
+      }
+    },
+    "quality": {
+      "native": true
+    },
+    "recognize_holes": {
+      "args": {
+        "solid_path": "Solid"
+      }
+    },
+    "rectangle": {
+      "op": "Generate",
+      "set": {
+        "Shape": "rectangle"
+      }
+    },
+    "reference_cells": {
+      "op": "Generate",
+      "set": {
+        "Shape": "reference_cells"
+      }
+    },
+    "reference_triangle": {
+      "op": "Generate",
+      "set": {
+        "Shape": "reference_triangle"
+      }
+    },
+    "refine": {
+      "omit": [
+        "record_parent_ids",
+        "where"
+      ]
+    },
+    "refine_patches": {
+      "omit": [
+        "segment_method",
+        "segment_tolerance"
+      ],
+      "note": " The surface must carry segment:patch: run `segment` first."
+    },
+    "regions": {
+      "native": true
+    },
+    "register_landmarks": {
+      "required": [
+        "input_path",
+        "output_path"
+      ]
+    },
+    "register_rigid": {
+      "args": {
+        "source_path": "@input",
+        "source_format": "@input_format",
+        "target_path": "Target"
+      },
+      "omit": [
+        "target_format"
+      ]
+    },
+    "select": {
+      "args": {
+        "plane_origin": "Point",
+        "plane_normal": "Normal",
+        "sphere_center": "Center",
+        "sphere_radius": "Radius",
+        "where_array": "Where",
+        "where_compare": "Compare",
+        "where_value": "Value",
+        "quality_metric": "Quality"
+      }
+    },
+    "slice": {
+      "args": {
+        "origin": "Point"
+      },
+      "defaults": {
+        "Point": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "Normal": [
+          0.0,
+          0.0,
+          1.0
+        ]
+      }
+    },
+    "smooth": {
+      "args": {
+        "lambda_factor": "Lambda"
+      }
+    },
+    "sniff": {
+      "native": true
+    },
+    "solid_torus": {
+      "op": "Generate",
+      "set": {
+        "Shape": "solid_torus"
+      }
+    },
+    "sphere_points": {
+      "op": "Generate",
+      "set": {
+        "Shape": "sphere_points"
+      }
+    },
+    "spherical_shell": {
+      "op": "Generate",
+      "set": {
+        "Shape": "spherical_shell"
+      }
+    },
+    "split": {
+      "args": {
+        "output_dir": "@output_dir",
+        "name_template": "@name_template"
+      }
+    },
+    "split_interface": {
+      "args": {
+        "side_region": "Region"
+      },
+      "omit": [
+        "side_entries",
+        "side_name"
+      ]
+    },
+    "stats": {
+      "native": true
+    },
+    "streamlines": {
+      "omit": [
+        "seed_points"
+      ]
+    },
+    "sweep_path": {
+      "omit": [
+        "rail_path"
+      ]
+    },
+    "tensor_invariants": {
+      "args": {
+        "arrays": "Names"
+      }
+    },
+    "tetra_sphere": {
+      "op": "Generate",
+      "set": {
+        "Shape": "tetra_sphere"
+      }
+    },
+    "thickness": {
+      "args": {
+        "other_path": "Other",
+        "min_thickness": "Min"
+      },
+      "omit": [
+        "other_format"
+      ]
+    },
+    "torus": {
+      "op": "Generate",
+      "set": {
+        "Shape": "torus"
+      }
+    },
+    "transform": {
+      "args": {
+        "rotate_vector_data": "RotateData"
+      }
+    },
+    "tube": {
+      "op": "Generate",
+      "set": {
+        "Shape": "tube"
+      }
+    },
+    "undo_green": {
+      "args": {
+        "fine_path": "@input",
+        "fine_format": "@input_format",
+        "coarse_path": "Inputs"
+      },
+      "omit": [
+        "coarse_format"
+      ],
+      "required": [
+        "coarse_path"
+      ]
+    },
+    "untangle": {
+      "omit": [
+        "frozen"
+      ]
+    },
+    "untangle_curved": {
+      "omit": [
+        "frozen_data"
+      ]
+    },
+    "uv_sphere": {
+      "op": "Generate",
+      "set": {
+        "Shape": "uv_sphere"
+      }
+    }
+  },
+  "exempt": {
+    "The training, job and dataset tools drive Python frameworks and a runs directory.": [
+      "dataset_add",
+      "dataset_find",
+      "dataset_health",
+      "dataset_list",
+      "dataset_update",
+      "predict_file",
+      "train_checkpoints",
+      "train_defaults",
+      "train_list",
+      "train_log",
+      "train_mark_best",
+      "train_metrics",
+      "train_predict",
+      "train_start",
+      "train_status",
+      "train_stop"
+    ],
+    "Exports to Arrow, Parquet, NumPy, HDF5 or research metadata are written in Python.": [
+      "data_export",
+      "export_dataset",
+      "provenance_prov",
+      "ro_crate"
+    ],
+    "Renders and viewers return images or start a browser.": [
+      "render_mesh",
+      "screenshot"
+    ],
+    "A sequence runs over many files; the pipeline's sequence documents are a separate engine, which the C API has.": [
+      "blend_steps",
+      "resample_sequence",
+      "sequence",
+      "sequence_derivative",
+      "sequence_dmd",
+      "sequence_pod",
+      "sequence_statistics"
+    ],
+    "Several pipeline steps in one call; use `pipeline` with the steps themselves.": [
+      "data_convert",
+      "data_manage",
+      "edit_regions",
+      "sets_data"
+    ],
+    "Writes a STEP file and up to two more, and its fit options are nested; use `pipeline` with a `FitCad` step.": [
+      "fit_cad"
+    ],
+    "No pipeline step runs this operation yet: the C API and the C++ API have it, and a step of its own would make it a tool.": [
+      "cast_rays",
+      "cells_to_sides",
+      "change_basis",
+      "check_quality",
+      "conservative_interpolate",
+      "contact_pairs",
+      "critical_points",
+      "cut_quadrature",
+      "data_integrate",
+      "data_preview",
+      "data_statistics",
+      "dec_operators",
+      "deform_ffd",
+      "deform_rbf",
+      "denoise_surface",
+      "distance_to_surface",
+      "evaluate_cells",
+      "export_cae",
+      "export_gltf",
+      "extract_skeleton",
+      "find_symmetry_plane",
+      "fvm_quality",
+      "geodesic_voronoi",
+      "graph",
+      "grid",
+      "grid_power_spectrum",
+      "grid_resample",
+      "grid_sample",
+      "grid_scatter",
+      "guard_check",
+      "guard_fit",
+      "iga_bezier_extract",
+      "iga_closest_point",
+      "iga_evaluate",
+      "iga_remove_knots",
+      "intrinsic_delaunay",
+      "ip_to_cells",
+      "ip_to_points",
+      "locate_points",
+      "loft",
+      "mass_properties",
+      "med_multi",
+      "merge_partitions",
+      "mesh_operator",
+      "metric_from_hessian",
+      "mortar_interface",
+      "periodic",
+      "points_to_ip",
+      "proximity_graph",
+      "sample_distance",
+      "shortest_path",
+      "shrinkwrap",
+      "sides_to_cells",
+      "smooth_field",
+      "spectral_descriptors",
+      "subsample",
+      "surface_watertight_check",
+      "tile",
+      "transfer_operator",
+      "write_step_elements"
+    ]
+  }
+}

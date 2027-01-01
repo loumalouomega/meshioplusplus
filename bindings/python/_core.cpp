@@ -355,4 +355,5 @@ PYBIND11_MODULE(_core, m, py::mod_gil_not_used()) {
     bind_core_formats_a(m);
     bind_core_formats_b(m);
     bind_core_provenance(m);
+    bind_core_mcp(m);
 }

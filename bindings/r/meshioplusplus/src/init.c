@@ -350,6 +350,13 @@ extern SEXP R_mio_sequence_resample(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_timeseries_to_sequence(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_sequence_pipeline_run_file(SEXP);
 extern SEXP R_mio_sequence_pipeline_run_json(SEXP);
+
+/* mcp.c */
+extern SEXP R_mio_mcp_server_create(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_mcp_server_free(SEXP);
+extern SEXP R_mio_mcp_server_handle(SEXP, SEXP);
+extern SEXP R_mio_mcp_server_add_tool(SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_mcp_server_serve_stdio(SEXP);
 extern SEXP R_mio_pipeline_run_json(SEXP);
 extern SEXP R_mio_pipeline_has_json(void);
 
@@ -685,6 +692,11 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_timeseries_to_sequence, 4),
                                               CALLDEF(R_mio_sequence_pipeline_run_file, 1),
                                               CALLDEF(R_mio_sequence_pipeline_run_json, 1),
+                                              CALLDEF(R_mio_mcp_server_create, 6),
+                                              CALLDEF(R_mio_mcp_server_free, 1),
+                                              CALLDEF(R_mio_mcp_server_handle, 2),
+                                              CALLDEF(R_mio_mcp_server_add_tool, 5),
+                                              CALLDEF(R_mio_mcp_server_serve_stdio, 1),
                                               CALLDEF(R_mio_pipeline_run_json, 1),
                                               CALLDEF(R_mio_pipeline_has_json, 0),
                                               CALLDEF(R_mio_read_with_info, 8),
@@ -736,6 +748,7 @@ void attribute_visible R_init_meshioplusplus(DllInfo *dll) {
     mio_r_mesh_tag = Rf_install("mio_mesh_handle");
     mio_r_series_tag = Rf_install("mio_xdmf_series_handle");
     mio_r_sequence_tag = Rf_install("mio_sequence_handle");
+    mio_r_mcp_tag = Rf_install("mio_mcp_server_handle");
     mio_r_surface_query_tag = Rf_install("mio_surface_query_handle");
     mio_r_info_tag = Rf_install("mio_format_info_handle");
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);

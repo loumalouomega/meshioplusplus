@@ -740,6 +740,14 @@ const CliVerb kCliVerbs[] = {
      "                          or a {step} Output runs the chain per step over a\n"
      "                          whole transient dataset (see doc/sequences.md)\n",
      &cmd_pipeline},
+    {"mcp", nullptr,
+     "  mcp                     Serve these operations to an AI agent: a Model Context\n"
+     "                          Protocol server on standard input and output.\n"
+     "                          --root DIR confines every path to a directory,\n"
+     "                          --tools a,b offers only those, --cache-mb N bounds\n"
+     "                          the meshes kept between calls, --list-tools prints\n"
+     "                          the tools' names (see doc/mcp.md)\n",
+     &cmd_mcp},
 };
 
 void print_usage(std::ostream& os) {

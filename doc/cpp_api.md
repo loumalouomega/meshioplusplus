@@ -251,6 +251,10 @@ A host can load providers from shared libraries instead, of two kinds. `load_plu
 - **The C contract** ([`plugin_api.h`](./c_plugins.md)), for every provider but the CAD kernel, on every platform. The plugin exports `mio_plugin_init_v1` and registers structs of C functions; it links nothing of meshio++ and shares no C++ type, exception or runtime with its host, so it also works with a statically linked CLI, another compiler and later releases. This is the one to write a plugin for, and what the Netgen, MMG, METIS, Scotch, PROJ, Manifold, OpenVDB and Polyscope plugins use.
 - **The C++ contract**, for the CAD kernel (`meshioplusplus_plugin_occt`), on Linux and macOS. The plugin exports `extern "C" int meshioplusplus_plugin_abi_version(void)`, which must return `MESHIOPLUSPLUS_ABI_VERSION`, and `extern "C" void meshioplusplus_register_plugin(void)`, which calls the `register_*` functions above. It is built without linking the core: its calls resolve from the host, so the native CLI is linked `-rdynamic` and the C API library promotes its symbols to global scope when it loads one. It therefore needs the host's compiler, C++ runtime and release; another ABI version is refused. The release CLI for Linux, whose C++ runtime is static, exports nothing and takes plugins of the C contract only (it has OpenCASCADE built in).
 
+## Embedded MCP server
+
+`meshioplusplus/mcp.hpp` declares `McpServer`, which offers the mesh operations, and functions of your own, as tools an AI agent calls. `HandleMessage` takes one JSON-RPC message and returns the reply, so the transport is yours. See [embedding the server](mcp.md#embedding-the-server).
+
 ## Limitations
 
 * The C++ **ABI is unstable**, and moves on its own counter: the variants install as `libmeshioplusplus_core_<backend>.so.<abi>`. Rebuild consumers when [`MESHIOPLUSPLUS_ABI_VERSION`](/abi) changes — not necessarily on every release.

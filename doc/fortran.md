@@ -326,3 +326,26 @@ The options are optional arguments named as on the pages, and the reports are `t
 | `out = m%deform_cage(cage, cage_deformed[, coordinates, num_nodes_moved, max_displacement, num_inverted, num_outside, stat, errmsg])` | Carry a mesh along from a cage to its deformed twin; `coordinates` is `"mean_value"` or `"green"` |
 
 `m%reconstruct_surface` takes `method`, `depth`, `point_weight`, `samples_per_node` and `radii(:)` and returns `num_unused`, and `m%parameterize` takes `method`, `slim_iterations` and `pack_method` and returns `distortion`. They come after `errmsg`, so pass them by keyword.
+
+## Embedded MCP server
+
+```fortran
+type(mio_mcp_server) :: server
+character(:), allocatable :: reply
+
+call server%create(root='work', name='my-solver')
+call server%add_tool('residual', 'The residual of the last step.', residual)
+call server%handle(message, reply)    ! '' for a notification
+call server%free()
+
+subroutine residual(arguments, result, failed)
+    character(*), intent(in) :: arguments                 ! JSON
+    character(:), allocatable, intent(out) :: result      ! JSON, or the message when it failed
+    logical, intent(inout) :: failed
+    result = '{"residual": 1e-6}'
+end subroutine
+```
+
+`create` also takes `tools`, `cache_bytes`, `version` and `instructions`; `add_tool` takes the arguments' JSON Schema as `schema`. A tool that is an internal procedure must still be in scope when it is called.
+
+See [embedding the server](mcp.md#embedding-the-server) for the tools it offers, the sandbox and the rules for a tool of your own.
