@@ -25,20 +25,69 @@ def _header_int(f, tag):
         ) from None
 
 
-def checked_cell_data(cells, cell_data_raw):
-    """``cell_data_from_raw`` for the Gmsh readers: short cell data is refused.
-
-    The other formats share ``cell_data_from_raw``, which splits silently; a
-    Gmsh ElementData array with fewer values than the elements it annotates is
-    corrupt input, the same case the C++ reader refuses.
+def _rows_by_tag(row_tags, tags, what):
+    """The data row of every entry of ``tags`` (the file's node or element tags, in the
+    order the mesh holds them), -1 for one without a row; ``None`` when the rows are to be
+    taken by position: they are in that order already, or numbered another way. Twin of ``gmsh_rows_by_tag`` in ``gmsh.cpp``.
     """
-    total = sum(len(c) for c in cells)
-    for data in cell_data_raw.values():
-        if len(data) < total:
+    row_tags = np.asarray(row_tags, dtype=np.int64).reshape(-1)
+    tags = np.asarray(tags, dtype=np.int64).reshape(-1)
+    if len(row_tags) >= len(tags) and np.array_equal(row_tags[: len(tags)], tags):
+        return None
+    # The first row of each tag, in tag order.
+    known, first = np.unique(row_tags, return_index=True)
+    if len(known) == 0:
+        return None
+    at = np.minimum(np.searchsorted(known, tags), len(known) - 1)
+    hit = known[at] == tags
+    named = len(np.unique(at[hit]))
+    if named == 0 or (named < len(tags) and len(row_tags) >= len(tags)):
+        return None
+    if named < len(known):
+        warn(
+            f"Gmsh: {len(known) - named} row(s) of {what} name no node or element of "
+            "the file; dropped"
+        )
+    return np.where(hit, first[at], -1)
+
+
+def data_by_tag(raw, tags, what):
+    """A data section's ``(row tags, values)`` in the order of ``tags``, NaN where it has
+    no row."""
+    row_tags, values = raw
+    rows = _rows_by_tag(row_tags, tags, what)
+    if rows is None:
+        return values
+    out = np.array(values[rows], dtype=float)
+    out[rows < 0] = np.nan
+    return out
+
+
+def point_data_from_raw(point_data_raw, point_tags):
+    """``point_data`` from the ``$NodeData`` sections."""
+    return {
+        name: data_by_tag(raw, point_tags, f"'{name}'")
+        for name, raw in point_data_raw.items()
+    }
+
+
+def checked_cell_data(cells, cell_data_raw, element_tags):
+    """``cell_data`` from the ``$ElementData`` sections; ``element_tags`` holds the
+    file's tags per block. A section whose rows go by position and are fewer than the
+    elements is refused, as in the C++ reader.
+    """
+    if not cell_data_raw:
+        return {}
+    tags = np.concatenate([np.empty(0, dtype=np.int64), *element_tags])
+    out = {}
+    for name, raw in cell_data_raw.items():
+        data = data_by_tag(raw, tags, f"'{name}'")
+        if len(data) < len(tags):
             raise ReadError(
                 "Gmsh: cell data has fewer values than the elements it annotates"
             )
-    return cell_data_from_raw(cells, cell_data_raw)
+        out[name] = data[: len(tags)]
+    return cell_data_from_raw(cells, out)
 
 
 def _remap_periodic(periodic, point_tags):
@@ -165,14 +214,19 @@ KEPT_SECTIONS = (
 )
 
 
-def _capture_section(f, name, field_data):
-    """A kept section's body, line by line to its ``$End`` line, into ``field_data``."""
+def _capture_section(f, name, field_data, version42=False):
+    """A kept section's body, line by line to its ``$End`` line, into ``field_data``; in
+    the 4.1 layout whatever the file's version."""
     target = f"$End{name}"
     body = b""
     for line in f:
         if line.decode("latin-1").strip() == target:
             break
         body += line.rstrip(b"\r\n") + b"\n"
+    if version42 and name == "PartitionedEntities":
+        body = _drop_embedded_text(body)
+    elif version42 and name == "GhostElements":
+        body = _ghosts_by_element(body)
     field_data[SECTION_PREFIX + name] = np.frombuffer(body, dtype=np.uint8).copy()
 
 
@@ -206,8 +260,60 @@ def _ghost_cell_data(field_data, tag_blocks):
     }
 
 
-def _capture_partitioned_entities_binary(f, data_size, field_data):
-    """Exact binary byte-span walker for MSH 4.1 ``$PartitionedEntities``."""
+def _drop_embedded_text(body):
+    """A 4.2 file's ``$PartitionedEntities`` text as 4.1 has it: without the embedded
+    entities that end every curve, surface and volume line. Twin of
+    ``gmsh_drop_embedded_text`` in ``gmsh.cpp``."""
+    lines = body.split(b"\n")
+    if lines and not lines[-1]:
+        lines.pop()
+    try:
+        at = 2 + int(lines[1])
+        points = int(lines[at].split()[0])
+        out = lines[: at + 1 + points]
+        for line in lines[at + 1 + points :]:
+            words = line.split()
+            # tag parentDim parentTag numPartitions ... 6 doubles numPhysical ...
+            # numBounding ...
+            p = 4 + int(words[3]) + 6
+            p += 1 + int(words[p])
+            p += 1 + int(words[p])
+            out.append(b" ".join(words[:p]) + b" ")
+    except (IndexError, ValueError):
+        return body
+    return b"".join(line + b"\n" for line in out)
+
+
+def _ghosts_by_element(body):
+    """A 4.2 file's ``$GhostElements`` text as 4.1 has it: 4.2 lists the elements per pair
+    of owner and ghost partition, 4.1 a row per element. Twin of
+    ``gmsh_ghosts_by_element`` in ``gmsh.cpp``."""
+    try:
+        numbers = [int(w) for w in body.split()]
+        ghosts = {}
+        pos = 2
+        for _ in range(numbers[0]):
+            owner, ghost, count = numbers[pos : pos + 3]
+            pos += 3
+            if count < 0 or pos + count > len(numbers):
+                return body
+            for tag in numbers[pos : pos + count]:
+                entry = ghosts.setdefault(tag, [owner])
+                entry[0] = owner
+                entry.append(ghost)
+            pos += count
+    except (IndexError, ValueError):
+        return body
+    out = [f"{len(ghosts)}"]
+    for tag in sorted(ghosts):
+        owner, *ghost = ghosts[tag]
+        out.append(" ".join(str(v) for v in (tag, owner, len(ghost), *ghost)))
+    return ("\n".join(out) + "\n").encode()
+
+
+def _capture_partitioned_entities_binary(f, data_size, field_data, version42=False):
+    """Exact binary byte-span walker for MSH 4.1 ``$PartitionedEntities``; the embedded
+    entities of a 4.2 file (``version42``) are left out, so the section is 4.1's."""
     import struct
 
     sz_fmt = "<I" if data_size == 4 else "<Q"
@@ -249,6 +355,11 @@ def _capture_partitioned_entities_binary(f, data_size, field_data):
         read_exact(n_phys * 4)
         n_bnd = read_size_t()
         read_exact(n_bnd * 4)
+        if version42:
+            kept = len(chunks)
+            n_emb = read_size_t()
+            read_exact(n_emb * 8)  # (int32 dim, int32 tag)
+            del chunks[kept:]
 
     # Consume optional newline + $EndPartitionedEntities line.
     end_line = f.readline()
@@ -261,13 +372,19 @@ def _capture_partitioned_entities_binary(f, data_size, field_data):
     ).copy()
 
 
-def _write_kept_sections(fh, field_data, binary):
+def _write_kept_sections(fh, field_data, binary, version42=False):
     """The kept sections back as ``$Name ... $EndName``."""
     for name in KEPT_SECTIONS:
         if binary and name != "PartitionedEntities":
             continue
         body = field_data.get(SECTION_PREFIX + name)
         if body is None:
+            continue
+        if version42 and name in ("PartitionedEntities", "GhostElements"):
+            warn(
+                f"Gmsh: ${name} dropped; Gmsh does not partition meshes with polygons "
+                "or polyhedra"
+            )
             continue
         fh.write(f"${name}\n".encode())
         fh.write(np.asarray(body, dtype=np.uint8).tobytes())
@@ -307,13 +424,48 @@ ELEMENT_NODE_PREFIX = "gmsh:element_node:"
 ELEMENT_NODE_COMPONENTS = "gmsh:element_node_components:"
 
 
-def _read_element_node_data(f, out, is_ascii):
-    """A ``$ElementNodeData`` section into ``out[name] = (components, rows)``, one
+def _read_data_blocks_42(f, is_ascii, data_size, num_components, per_node):
+    """The blocks of a 4.2 data section as ``(tags, values)`` pairs: four counts (blocks,
+    entries, smallest and largest tag), then per block its entry count, preceded in
+    ``$ElementNodeData`` by the element type and its node count (both int), all its tags
+    and all its values. Twin of ``gmsh_read_data_blocks_42`` in ``gmsh.cpp``."""
+    sep = " " if is_ascii else ""
+    c_size = np.dtype(f"u{data_size}")
+
+    def integers(count, dtype=c_size):
+        out = read_limits.fromfile(f, dtype=dtype, count=int(count), sep=sep)
+        if len(out) != count:
+            raise ReadError("Gmsh: truncated data block")
+        return out.astype(np.int64)
+
+    blocks = []
+    num_blocks = integers(4)[0]
+    read_limits.check_count(num_blocks, f, "data blocks", 1)
+    for _ in range(num_blocks):
+        width = num_components * (int(integers(2, c_int)[1]) if per_node else 1)
+        entries = int(integers(1)[0])
+        tags = integers(entries)
+        values = read_limits.fromfile(f, dtype=c_double, count=entries * width, sep=sep)
+        if len(values) != entries * width:
+            raise ReadError("Gmsh: truncated data block")
+        blocks.append((tags, values.reshape(entries, width)))
+    return blocks
+
+
+def _read_element_node_data(f, out, is_ascii, data_size=8, version42=False):
+    """A ``$ElementNodeData`` section into ``out[name] = (components, rows, tags)``, one
     row per element (its ``nodes * components`` values, in the file's node order)."""
     tag = "ElementNodeData"
     name, num_components, num_items = _read_data_header(f, tag)
     rows = []
-    if is_ascii:
+    tags = []
+    if version42:
+        for block_tags, values in _read_data_blocks_42(
+            f, is_ascii, data_size, num_components, True
+        ):
+            tags.extend(block_tags.tolist())
+            rows.extend(values)
+    elif is_ascii:
         for _ in range(num_items):
             parts = f.readline().decode().split()
             if len(parts) < 2:
@@ -322,6 +474,7 @@ def _read_element_node_data(f, out, is_ascii):
             values = np.array([float(v) for v in parts[2:]])
             if len(values) != count * num_components:
                 raise ReadError(f"Gmsh ${tag}: an element row has the wrong length")
+            tags.append(int(parts[0]))
             rows.append(values)
     else:
         for _ in range(num_items):
@@ -331,19 +484,25 @@ def _read_element_node_data(f, out, is_ascii):
             values = read_limits.fromfile(
                 f, dtype=c_double, count=int(head[1]) * num_components
             )
+            tags.append(int(head[0]))
             rows.append(values)
     _fast_forward_to_end_block(f, tag)
-    out[name] = (num_components, rows)
+    # The first time step of a name.
+    out.setdefault(name, (num_components, rows, tags))
 
 
-def _element_node_cell_data(cells, element_node):
+def _element_node_cell_data(cells, element_node, element_tags):
     """``cell_data`` and ``field_data`` entries for the ``$ElementNodeData`` sections:
-    per block, the rows of its elements as ``(cells, nodes * components)``."""
+    per block, the rows of its elements as ``(cells, nodes * components)``, NaN for an
+    element without one. ``element_tags`` holds the file's tags per block."""
     sizes = [len(c[1] if isinstance(c, tuple) else c.data) for c in cells]
     total = sum(sizes)
     cell_data, field_data = {}, {}
-    for name, (num_components, rows) in element_node.items():
-        if len(rows) < total:
+    for name, (num_components, rows, row_tags) in element_node.items():
+        order = _rows_by_tag(row_tags, np.concatenate(element_tags), f"'{name}'")
+        if order is not None:
+            rows = [rows[k] if k >= 0 else np.empty(0) for k in order.tolist()]
+        elif len(rows) < total:
             raise ReadError(
                 "Gmsh: element-node data has fewer rows than the elements it annotates"
             )
@@ -352,9 +511,12 @@ def _element_node_cell_data(cells, element_node):
         for size in sizes:
             chunk = rows[at : at + size]
             at += size
-            widths = {len(r) for r in chunk}
+            widths = {len(r) for r in chunk if len(r)}
             if len(widths) > 1:
                 raise ReadError("Gmsh: element-node rows of one block differ in length")
+            if widths:
+                missing = np.full(next(iter(widths)), np.nan)
+                chunk = [r if len(r) else missing for r in chunk]
             if widths and num_components > 0:
                 w = next(iter(widths))
                 if w > 0 and w % num_components == 0:
@@ -374,6 +536,49 @@ def _element_node_cell_data(cells, element_node):
                 [max_nodes, num_components, 0], dtype=np.int64
             )
     return cell_data, field_data
+
+
+def _write_data_42(fh, tag, name, num_components, blocks, binary):
+    """A 4.2 data section (:func:`_read_data_blocks_42`) from ``(element type, nodes,
+    values)`` blocks, the first two ``None`` outside ``$ElementNodeData``; its entries
+    are tagged 1 to N in order."""
+    time, step = _SERIES_LABEL if _SERIES_LABEL is not None else (0.0, 0)
+    time = f"{0.0}" if _SERIES_LABEL is None else f"{time:.17g}"
+    total = sum(len(values) for _, _, values in blocks)
+    fh.write(
+        f'${tag}\n1\n"{name}"\n1\n{time}\n3\n{step}\n{num_components}\n'
+        f"{total}\n".encode()
+    )
+    c_size = np.dtype("u8")
+
+    def integers(values, dtype=c_size, end="\n"):
+        if binary:
+            np.asarray(values, dtype=dtype).tofile(fh)
+        else:
+            fh.write((" ".join(str(int(v)) for v in values) + end).encode())
+
+    integers([len(blocks), total, min(total, 1), total])
+    first = 1
+    for gmsh_type, nodes, values in blocks:
+        values = np.asarray(values, dtype=c_double).reshape(len(values), -1)
+        if gmsh_type is not None:
+            integers([gmsh_type, nodes], c_int, " ")
+        integers([len(values)])
+        tags = np.arange(first, first + len(values), dtype=c_size)
+        first += len(values)
+        if binary:
+            tags.tofile(fh)
+            values.tofile(fh)
+        else:
+            fh.write("".join(f"{t}\n" for t in tags.tolist()).encode())
+            fh.write(
+                "".join(
+                    " ".join(repr(v) for v in row) + "\n" for row in values.tolist()
+                ).encode()
+            )
+    if binary:
+        fh.write(b"\n")
+    fh.write(f"$End{tag}\n".encode())
 
 
 def _write_element_node_data(fh, name, blocks, num_components, binary):
@@ -422,10 +627,15 @@ def _split_element_node(cell_data, field_data):
     return plain, special
 
 
-def _read_data(f, tag, data_dict, data_size, is_ascii):
-    string_tags, num_components, num_items = _read_data_header(f, tag)
-    string_tags = [string_tags]
-    if is_ascii:
+def _read_data(f, tag, data_dict, data_size, is_ascii, version42=False):
+    """A ``$NodeData`` or ``$ElementData`` section into ``data_dict[name] = (row tags,
+    values)``."""
+    name, num_components, num_items = _read_data_header(f, tag)
+    if version42:
+        blocks = _read_data_blocks_42(f, is_ascii, data_size, num_components, False)
+        row_tags = np.concatenate([np.empty(0, np.int64), *(t for t, _ in blocks)])
+        data = np.concatenate([np.empty((0, num_components)), *(v for _, v in blocks)])
+    elif is_ascii:
         # We need to read num_items * (1 + num_components) floats.
         # np.fromfile(..., sep=" ") can be flaky if there are newlines or other
         # whitespace issues.
@@ -442,14 +652,14 @@ def _read_data(f, tag, data_dict, data_size, is_ascii):
                     f"Gmsh ${tag}: value line {line!r} is not numeric"
                 ) from None
         data = np.array(data).reshape((num_items, 1 + num_components))
-        # The first entry is the node number
+        # The first entry is the node or element tag
+        row_tags = data[:, 0].astype(np.int64)
         data = data[:, 1:]
     else:
         # binary
         dtype = [("index", c_int), ("values", c_double, (num_components,))]
         data = read_limits.fromfile(f, count=num_items, dtype=dtype)
-        if not (data["index"] == range(1, num_items + 1)).all():
-            raise ReadError()
+        row_tags = data["index"].astype(np.int64)
         data = np.ascontiguousarray(data["values"])
 
     _fast_forward_to_end_block(f, tag)
@@ -459,7 +669,8 @@ def _read_data(f, tag, data_dict, data_size, is_ascii):
     if data.shape[1] == 1:
         data = data[:, 0]
 
-    data_dict[string_tags[0]] = data
+    # The first time step of a name.
+    data_dict.setdefault(name, (row_tags, data))
 
 
 # Translate meshio types to gmsh codes
@@ -532,6 +743,19 @@ _gmsh_to_meshio_type = {
     110: "wedge550",
 }
 _meshio_to_gmsh_type = {v: k for k, v in _gmsh_to_meshio_type.items()}
+
+
+#: The element types of a 4.2 file's ``$Polytopes`` blocks.
+POLYGON = 34
+POLYHEDRON = 35
+
+
+def _polytope_type(cell_type):
+    """The element type of a ``$Polytopes`` block of ``cell_type`` cells (``polygon``,
+    ``polygon5``, ``polyhedron``, ...), or ``None`` for a type of ``$Elements``."""
+    if cell_type.startswith("polygon"):
+        return POLYGON
+    return POLYHEDRON if cell_type.startswith("polyhedron") else None
 
 
 def _gmsh_to_meshio_order(cell_type: str, idx: ArrayLike) -> np.ndarray:

@@ -158,7 +158,7 @@ The interface/contact API adds `mio_region_adjacency`, `mio_find_interface`, `mi
 
 ## Format support
 
-`mio_read(path, "gmsh")` reads non-periodic Gmsh 2.2, 4.0 and 4.1 files natively; 4.0 supports ASCII and binary with 4- or 8-byte producer counts. Periodic files require `mio_read_with_info` / `mio_write_with_info`, supporting output 4.1 (`gmsh`) or 2.2 (`gmsh22`). Info-less reads refuse `$Periodic` instead of discarding it. 4.0 and periodic metadata summaries fall back to a full read. See [Gmsh](formats/gmsh.md).
+`mio_read(path, "gmsh")` reads non-periodic Gmsh 2.2, 4.0, 4.1 and 4.2 files natively; 4.0 supports ASCII and binary with 4- or 8-byte producer counts. Periodic files require `mio_read_with_info` / `mio_write_with_info`, supporting output 4.1 (`gmsh`) or 2.2 (`gmsh22`). Info-less reads refuse `$Periodic` instead of discarding it. 4.0 and periodic metadata summaries fall back to a full read. See [Gmsh](formats/gmsh.md).
 
 Every read entry point (`mio_read`, `mio_read_ex`, `mio_read_metadata` and the rest) reads a compressed file transparently: `mio_read("cube.msh.gz", NULL)` strips `.gz`, `.bz2`, `.xz`, `.zst` or a single-member `.zip` to infer the format and decompresses through the codecs the build links, failing with `MIO_ERR_READ` naming the CMake option when one is missing. See [compressed files](formats.md#compressed-files).
 

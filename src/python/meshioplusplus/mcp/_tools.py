@@ -1638,7 +1638,7 @@ def tool_convert(
 
     MDPA-to-MDPA conversion preserves nested geometry/constraint membership
     as raw file ids; constraints remain opaque and other formats may drop it.
-    Gmsh input versions 2.2/4.0/4.1, including periodic links, use the native
+    Gmsh input versions 2.2/4.0/4.1/4.2, including periodic links, use the native
     reader. Gmsh output is 4.1, or 2.2 via gmsh22; both preserve periodic links.
     Serial VTK XML inputs (VTU/VTP/VTS/VTR/VTI) accept appended raw/base64
     arrays and multiple pieces natively, without welding; VTP/VTS/VTR/VTI

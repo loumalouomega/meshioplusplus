@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <optional>
@@ -109,7 +110,7 @@ const std::unordered_map<std::string, std::string>& meshio_to_nastran() {
         {"vertex", "CELAS1"},    {"line", "CBAR"},        {"triangle", "CTRIA3"},
         {"triangle6", "CTRIA6"}, {"quad", "CQUAD4"},      {"quad8", "CQUAD8"},
         {"quad9", "CQUAD9"},     {"tetra", "CTETRA"},     {"tetra10", "CTETRA"},
-        {"pyramid", "CPYRA"},    {"pyramid13", "CPYRA"},  {"wedge", "CPENTA"},
+        {"pyramid", "CPYRAM"},   {"pyramid13", "CPYRAM"}, {"wedge", "CPENTA"},
         {"wedge15", "CPENTA"},   {"hexahedron", "CHEXA"}, {"hexahedron20", "CHEXA"},
     };
     return m;
@@ -657,6 +658,19 @@ std::string nas_hypermesh_block(const Mesh& rMesh) {
     return out;
 }
 
+/// The X1, X2, X3 fields of a `CBAR`, which has no default orientation: the axis the bar
+/// is furthest from, never parallel to it.
+const char* nas_bar_orientation(const detail::DoubleView& rPoints, std::size_t Dim, std::int64_t A,
+                                std::int64_t B) {
+    double d[3] = {0, 0, 0};
+    for (std::size_t c = 0; c < Dim && c < 3; ++c)
+        d[c] = std::abs(rPoints[static_cast<std::size_t>(B) * Dim + c] -
+                        rPoints[static_cast<std::size_t>(A) * Dim + c]);
+    if (d[2] <= d[0] && d[2] <= d[1])
+        return "0.0     0.0     1.0";
+    return d[1] <= d[0] ? "0.0     1.0     0.0" : "1.0     0.0     0.0";
+}
+
 }  // namespace
 
 void write_nastran(const std::string& rPath, const Mesh& rMesh) {
@@ -718,6 +732,7 @@ void write_nastran(const std::string& rPath, const Mesh& rMesh) {
         std::size_t k = detail::cols(conn_array);
         const detail::Int64View conn(conn_array);
         const std::vector<int>* perm = nas_write_perm(cb.Type());
+        const bool bar = cb.Type() == "line";
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
             ++cell_id;
             std::vector<long long> nodes(k);
@@ -725,7 +740,8 @@ void write_nastran(const std::string& rPath, const Mesh& rMesh) {
                 std::size_t src = perm ? static_cast<std::size_t>((*perm)[j]) : j;
                 nodes[j] = conn[r * k + src] + 1;
             }
-            std::string ref;
+            // Solids have no default property: without references, all cells get 1.
+            std::string ref = refs ? "" : "1";
             if (refs) {
                 const long long v = (*refs)[r];
                 if (v != 0)
@@ -763,6 +779,8 @@ void write_nastran(const std::string& rPath, const Mesh& rMesh) {
                     os << l2 << "\n";
                 }
             } else {
+                if (bar)
+                    line += nas_bar_orientation(point_values, dim, conn[r * k], conn[r * k + 1]);
                 os << line << "\n";
             }
         }
@@ -786,25 +804,36 @@ Mesh nas_read(const std::string& rPath, std::vector<std::int64_t>* pGridIds,
     // skipped; comment lines feed the HyperMesh parser; ENDDATA ends the deck.
     std::vector<std::string_view> lines;
     NasHyperMesh hm;
-    bool bulk = false;
-    for (auto l : detail::split_lines(source.View())) {
-        if (!l.empty() && l.back() == '\r')
-            l.remove_suffix(1);
-        if (!bulk) {
-            bulk = nas_strip_view(l).starts_with("BEGIN BULK");
-            continue;
+    bool bulk = false, grid = false;
+    const auto collect = [&](bool FromStart) {
+        bulk = FromStart;
+        for (auto l : detail::split_lines(source.View())) {
+            if (!l.empty() && l.back() == '\r')
+                l.remove_suffix(1);
+            if (!bulk) {
+                bulk = nas_strip_view(l).starts_with("BEGIN BULK");
+                grid = grid || l.starts_with("GRID");
+                continue;
+            }
+            if (l.starts_with("ENDDATA"))
+                break;
+            if (!l.empty() && l[0] == '$')
+                hm.Feed(std::string(l));
+            else
+                hm.mHasActive = false;
+            if (!nas_is_comment(l))
+                lines.push_back(l);
         }
-        if (l.starts_with("ENDDATA"))
-            break;
-        if (!l.empty() && l[0] == '$')
-            hm.Feed(std::string(l));
-        else
-            hm.mHasActive = false;
-        if (!nas_is_comment(l))
-            lines.push_back(l);
+    };
+    collect(false);
+    // A deck without the statement (an include or punch file, what Gmsh writes) is bulk
+    // data from its first line when it holds a GRID card.
+    if (!bulk) {
+        if (!grid)
+            throw ReadError("Nastran: \"BEGIN BULK\" statement not found in " + rPath +
+                            ", nor a GRID card");
+        collect(true);
     }
-    if (!bulk)
-        throw ReadError("Nastran: \"BEGIN BULK\" statement not found in " + rPath);
 
     struct Blk {
         std::string mType;

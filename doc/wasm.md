@@ -424,7 +424,7 @@ Ask the loaded module rather than trusting this list — it is generated from th
 const { readers, writers } = m.availableFormats();
 ```
 
-`readMesh(path, 'gmsh')` reads non-periodic Gmsh 2.2, 4.0 and 4.1. The 4.0 path supports ASCII and binary with either 4- or 8-byte producer counts, independent of WASM's own integer widths. For `$Periodic`, use `readMeshSelective(path, {format: 'gmsh', info: true})`; info-less reads refuse the section rather than lose it. `mesh.info.periodic` contains raw `entity` tags `[dimension, slave, master]`, `affine` (0 or 16 coefficients) and flattened `(N, 2)` `nodePairs` as **0-based point rows**, keeping ordering and duplicates. `writeMesh` automatically restores Gmsh info to 4.1 (`gmsh`) or 2.2 (`gmsh22`); callers may also supply `{info}` explicitly. Operations do not remap the channel, so rebuild it after point/topology edits. See [Gmsh](formats/gmsh.md).
+`readMesh(path, 'gmsh')` reads non-periodic Gmsh 2.2, 4.0, 4.1 and 4.2. The 4.0 path supports ASCII and binary with either 4- or 8-byte producer counts, independent of WASM's own integer widths. For `$Periodic`, use `readMeshSelective(path, {format: 'gmsh', info: true})`; info-less reads refuse the section rather than lose it. `mesh.info.periodic` contains raw `entity` tags `[dimension, slave, master]`, `affine` (0 or 16 coefficients) and flattened `(N, 2)` `nodePairs` as **0-based point rows**, keeping ordering and duplicates. `writeMesh` automatically restores Gmsh info to 4.1 (`gmsh`) or 2.2 (`gmsh22`); callers may also supply `{info}` explicitly. Operations do not remap the channel, so rebuild it after point/topology edits. See [Gmsh](formats/gmsh.md).
 
 ### What the HDF5/netCDF formats cost, and what changed
 

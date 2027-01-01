@@ -119,7 +119,7 @@ Format inference is the shared registry's, the C API's: the extension picks the 
 
 The complete CI-tested example lives at [`doc/examples/fortran_example.f90`](https://github.com/loumalouomega/meshioplusplus/blob/master/doc/examples/fortran_example.f90); format support and the remaining limitations (side-channel metadata) are identical to the [C API](/c_api#format-support), which this module wraps; ragged blocks are no longer among them (see the table above). Copy-getters deliver `real(real64)` regardless of the stored dtype (float32/int32/int64 are converted); Fortran on Windows/MSVC is untested in v1.
 
-`m%read(path, 'gmsh')` accepts non-periodic 4.0 files as well as 2.2/4.1, in ASCII or binary (4- or 8-byte producer counts). For periodic files use `read_with_info` / `write_with_info`; writes stay 4.1 (`gmsh`) or 2.2 (`gmsh22`). Info-less reads refuse `$Periodic` rather than lose it. See [Gmsh](formats/gmsh.md).
+`m%read(path, 'gmsh')` accepts non-periodic 4.0 files as well as 2.2/4.1/4.2, in ASCII or binary (4- or 8-byte producer counts). For periodic files use `read_with_info` / `write_with_info`; writes stay 4.1 (`gmsh`) or 2.2 (`gmsh22`). Info-less reads refuse `$Periodic` rather than lose it. See [Gmsh](formats/gmsh.md).
 
 ## Tetrahedral remeshing (`adapt_volume`)
 

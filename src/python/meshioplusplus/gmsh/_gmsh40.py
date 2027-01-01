@@ -36,6 +36,7 @@ from .common import (
     _write_kept_sections,
     _write_physical_names,
     checked_cell_data,
+    point_data_from_raw,
 )
 
 c_int = np.dtype("i")
@@ -51,7 +52,7 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
     cell_data_raw = {}
     element_node = {}
     cell_tags = {}
-    point_data = {}
+    point_data_raw = {}
     physical_tags = None
     periodic = None
     while True:
@@ -79,7 +80,7 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
                 raise ReadError("Gmsh: duplicate $Periodic section")
             periodic = _read_periodic(f, is_ascii)
         elif environ == "NodeData":
-            _read_data(f, "NodeData", point_data, data_size, is_ascii)
+            _read_data(f, "NodeData", point_data_raw, data_size, is_ascii)
         elif environ == "ElementData":
             _read_data(f, "ElementData", cell_data_raw, data_size, is_ascii)
         elif environ == "ElementNodeData":
@@ -97,11 +98,14 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
             # skip environment
             _fast_forward_to_end_block(f, environ)
 
-    cell_data = checked_cell_data(cells, cell_data_raw)
-    en_cell_data, en_field_data = _element_node_cell_data(cells, element_node)
+    element_tags = cell_tags.pop(ELEMENT_TAGS)
+    point_data = point_data_from_raw(point_data_raw, point_tags)
+    cell_data = checked_cell_data(cells, cell_data_raw, element_tags)
+    en_cell_data, en_field_data = _element_node_cell_data(
+        cells, element_node, element_tags
+    )
     cell_data.update(en_cell_data)
     field_data.update(en_field_data)
-    element_tags = cell_tags.pop(ELEMENT_TAGS, None)
     cell_data.update(cell_tags)
     cell_data.update(_ghost_cell_data(field_data, element_tags))
 
@@ -351,7 +355,7 @@ def _write_elements(fh, cell_blocks: list[CellBlock], binary: bool):
         total_num_cells = sum(len(cell_block) for cell_block in cell_blocks)
         np.array([len(cell_blocks), total_num_cells], dtype=c_ulong).tofile(fh)
 
-        consecutive_index = 0
+        consecutive_index = 1
         for cell_block in cell_blocks:
             node_idcs = _meshio_to_gmsh_order(cell_block.type, cell_block.data)
 
@@ -386,7 +390,7 @@ def _write_elements(fh, cell_blocks: list[CellBlock], binary: bool):
         total_num_cells = sum(len(cell_block) for cell_block in cell_blocks)
         fh.write(f"{len(cell_blocks)} {total_num_cells}\n".encode())
 
-        consecutive_index = 0
+        consecutive_index = 1
         for cell_block in cell_blocks:
             cell_type = cell_block.type
             cell_data = _meshio_to_gmsh_order(cell_block.type, cell_block.data)

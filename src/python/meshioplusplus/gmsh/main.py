@@ -11,7 +11,14 @@ from .common import _fast_forward_to_end_block, _validate_periodic
 
 # Some mesh files out there have the version specified as version "2" when it really is
 # "2.2". Same with "4" vs "4.1".
-_readers = {"2": _gmsh22, "2.2": _gmsh22, "4.0": _gmsh40, "4": _gmsh41, "4.1": _gmsh41}
+_readers = {
+    "2": _gmsh22,
+    "2.2": _gmsh22,
+    "4.0": _gmsh40,
+    "4": _gmsh41,
+    "4.1": _gmsh41,
+    "4.2": _gmsh41,
+}
 _writers = {"2.2": _gmsh22, "4.0": _gmsh40, "4.1": _gmsh41}
 
 
@@ -48,7 +55,33 @@ def read_buffer(f):
                     sorted(_readers.keys()), fmt_version
                 )
             )
+    if fmt_version == "4.2":
+        return reader.read_buffer(f, is_ascii, data_size, version42=True)
+    if fmt_version == "4":
+        return _read_plain_4(f, is_ascii, data_size)
     return reader.read_buffer(f, is_ascii, data_size)
+
+
+def _read_plain_4(f, is_ascii, data_size):
+    """A file whose header says "4": what Gmsh writes for 4.0, and other programs for 4.1.
+
+    In an ASCII file the ``$Nodes`` of 4.0 open with two numbers where 4.1 has four; a
+    binary one is read as 4.1, and as 4.0 when that fails.
+    """
+    start = f.tell()
+    if is_ascii:
+        for line in f:
+            if line.strip() == b"$Nodes":
+                break
+        words = len(f.readline().split())
+        f.seek(start)
+        reader = _gmsh40 if words == 2 else _gmsh41
+        return reader.read_buffer(f, is_ascii, data_size)
+    try:
+        return _gmsh41.read_buffer(f, is_ascii, data_size)
+    except (ReadError, ValueError, KeyError, IndexError, TypeError):
+        f.seek(start)
+        return _gmsh40.read_buffer(f, is_ascii, data_size)
 
 
 def _read_header(f):
@@ -175,7 +208,8 @@ def _with_region_groups(mesh):
 
 
 def write(filename, mesh, fmt_version="4.1", binary=True, float_fmt=".16e"):
-    """Writes a Gmsh msh file."""
+    """Writes a Gmsh msh file. A mesh with polygons or polyhedra is written in format 4.2
+    when ``fmt_version`` is "4.1"."""
     _validate_periodic(getattr(mesh, "gmsh_periodic", None), len(mesh.points))
     try:
         writer = _writers[fmt_version]
@@ -203,8 +237,8 @@ def write(filename, mesh, fmt_version="4.1", binary=True, float_fmt=".16e"):
 
 
 # NOTE: format registration now lives in meshioplusplus/gmsh/__init__.py, which wraps the
-# reader/writer above with the C++-backed fast paths (reads 2.2/4.0/4.1,
-# writes 2.2/4.1).
+# reader/writer above with the C++-backed fast paths (reads 2.2/4.0/4.1/4.2,
+# writes 2.2/4.1/4.2).
 
 
 def _data_sections(data):

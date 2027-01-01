@@ -6,7 +6,7 @@ The shared native readers now accept XDMF2/3 with absolute DataItem references a
 
 XDMF time-series writers preserve fixed point/cell/side regions as `<Set>` elements in the shared mesh grid, in XML, Binary and HDF storage. Native reads return those regions at every step; Python's `TimeSeriesReader` exposes them as `reader.regions`. See [XDMF time series](xdmf_time_series.md#shared-named-regions).
 
-Gmsh 2.2/4.0/4.1 periodic links read natively via the format metadata channel and write natively in 2.2/4.1. Python carries them automatically; flat bindings need info-bearing reads/writes, and info-less native reads refuse them instead of dropping node pairs. See [Gmsh periodic metadata](formats/gmsh.md#periodic-metadata-across-bindings).
+Gmsh 2.2/4.0/4.1/4.2 periodic links read natively via the format metadata channel and write natively in 2.2/4.1/4.2. Python carries them automatically; flat bindings need info-bearing reads/writes, and info-less native reads refuse them instead of dropping node pairs. See [Gmsh periodic metadata](formats/gmsh.md#periodic-metadata-across-bindings).
 
 ## Format table
 
@@ -448,7 +448,7 @@ meshioplusplus.gmsh.write(filename, mesh,
 
 Use `file_format="gmsh22"` to write version 2.2 via the generic `meshioplusplus.write`.
 
-Non-periodic Gmsh 2.2, 4.0 and 4.1 inputs read through the native core on every language surface. The 4.0 binary path accepts producer counts of 4 or 8 bytes; native output is still 2.2/4.1 and periodic files still need Python. See [Gmsh](./formats/gmsh.md).
+Non-periodic Gmsh 2.2, 4.0, 4.1 and 4.2 inputs read through the native core on every language surface. The 4.0 binary path accepts producer counts of 4 or 8 bytes; native output is 2.2 or 4.1 (4.2 for a mesh with polygons or polyhedra) and periodic files still need Python. See [Gmsh](./formats/gmsh.md).
 
 ### VTU (`.vtu`)
 

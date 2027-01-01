@@ -44,6 +44,7 @@ def test_the_command_line_runs_as_a_module():
         [sys.executable, "-m", "meshioplusplus", "--version"],
         capture_output=True,
         text=True,
+        errors="replace",  # the copyright line is not ASCII, a C locale is
         check=True,
     ).stdout
     assert "meshio" in out

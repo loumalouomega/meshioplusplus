@@ -571,9 +571,9 @@ def test_gmsh_fuzz_regression_input_is_a_read_error():
 def test_gmsh40_short_cell_data_raises_read_error(tmp_path):
     from meshioplusplus.gmsh import main as py_gmsh
 
-    # One value for the fixture's four elements.
+    # One value for the fixture's four elements, which names none of them.
     text = gmsh40_fixture().decode() + (
-        '$ElementData\n1\n"u"\n1\n0\n3\n0\n1\n1\n90 2.5\n$EndElementData\n'
+        '$ElementData\n1\n"u"\n1\n0\n3\n0\n1\n1\n7 2.5\n$EndElementData\n'
     )
     path = tmp_path / "short40.msh"
     path.write_text(text)
@@ -1656,3 +1656,318 @@ def test_msh22_partition_and_ghost_tags(tmp_path, binary):
         assert mesh.cell_data["gmsh:geometrical"][0].tolist() == [1, 1]
         assert mesh.cell_data["partition:part"][0].tolist() == [1, 2]
         assert mesh.cell_data["partition:ghost"][0].tolist() == [0, 1]
+
+
+# -- format 4.2, what Gmsh 5 writes --------------------------------------------------------
+
+#: Written by hand from the layout: embedded entities, polygons (two with a subdivision)
+#: and a polyhedron, sparse tags that are not in the file's element order, and data
+#: sections that cover part of the mesh.
+MSH42 = """\
+$MeshFormat
+4.2 0 8
+$EndMeshFormat
+$PhysicalNames
+2
+2 7 "left"
+3 9 "solid"
+$EndPhysicalNames
+$Entities
+1 1 3 1
+5 0 0 0 0
+4 0 0 0 1 0 0 0 1 5 1 0 5
+1 0 0 0 2 1 0 1 7 1 4 2 0 5 1 4
+2 0 0 0 2 1 0 0 0 0
+3 0 0 0 2 1 0 0 0 0
+1 0 0 0 1 1 1 1 9 2 1 -2 0
+$EndEntities
+$Nodes
+2 9 1 30
+2 1 0 6
+1
+2
+3
+4
+5
+6
+0 0 0
+1 0 0
+2 0 0
+0 1 0
+1 1 0
+2 1 0
+3 1 0 3
+10
+20
+30
+0 0 1
+1 0 1
+0 1 1
+$EndNodes
+$Elements
+2 3 4 12
+2 3 2 2
+12 1 2 5
+4 1 5 4
+1 4 1 1
+7 1 2
+$EndElements
+$Edges
+1
+1 1 2
+$EndEdges
+$Polytopes
+3 4 20 40
+2 1 34 2
+0 10 20
+20 4 1 2 5 4 1 1 2 5
+21 4 2 3 6 5 1 2 3 6
+2 2 34 1
+0 6
+30 3 1 2 4 0
+3 1 35 1
+0 26
+40 5 3 1 4 2 3 10 20 30 4 1 2 20 10 4 2 4 30 20 4 4 1 10 30 0
+$EndPolytopes
+$NodeData
+1
+"z"
+1
+0
+3
+0
+1
+2
+2 2 1 30
+1
+1
+0.5
+1
+30
+7
+$EndNodeData
+$ElementData
+1
+"id"
+1
+0
+3
+0
+1
+5
+1 5 4 40
+5
+4
+12
+20
+21
+40
+4
+12
+20
+21
+40
+$EndElementData
+$ElementNodeData
+1
+"en"
+1
+0
+3
+0
+1
+2
+2 2 4 20
+2 3 1
+4
+4.1 4.2 4.3
+34 4 1
+20
+20.1 20.2 20.3 20.4
+$EndElementNodeData
+"""
+
+
+def _engines():
+    from meshioplusplus import _core
+    from meshioplusplus.gmsh import main
+
+    return {"core": _core.gmsh_read, "python": main.read}
+
+
+def _rows(block):
+    if block.type.startswith("polyhedron"):
+        return [[list(map(int, face)) for face in cell] for cell in block.data]
+    return [list(map(int, row)) for row in block.data]
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_msh42_reads_polytopes_and_data_by_tag(tmp_path, engine):
+    path = tmp_path / "a.msh"
+    path.write_text(MSH42)
+    mesh = _engines()[engine](str(path))
+    assert [c.type for c in mesh.cells] == [
+        "triangle",
+        "line",
+        "polygon",
+        "polygon",
+        "polyhedron",
+    ]
+    assert _rows(mesh.cells[2]) == [[0, 1, 4, 3], [1, 2, 5, 4]]
+    assert _rows(mesh.cells[3]) == [[0, 1, 3]]
+    assert _rows(mesh.cells[4]) == [
+        [[0, 3, 1], [6, 7, 8], [0, 1, 7, 6], [1, 3, 8, 7], [3, 0, 6, 8]]
+    ]
+    nan = np.nan
+    np.testing.assert_array_equal(
+        np.concatenate(mesh.cell_data["id"]), [12, 4, nan, 20, 21, nan, 40]
+    )
+    np.testing.assert_array_equal(mesh.point_data["z"], [0.5] + [nan] * 7 + [7])
+    np.testing.assert_array_equal(
+        mesh.cell_data["gmsh:element_node:en"][0], [[nan] * 3, [4.1, 4.2, 4.3]]
+    )
+    np.testing.assert_array_equal(
+        mesh.cell_data["gmsh:element_node:en"][2],
+        [[20.1, 20.2, 20.3, 20.4], [nan] * 4],
+    )
+    assert [int(p[0]) for p in mesh.cell_data["gmsh:physical"]] == [0, 0, 7, 0, 9]
+    assert list(mesh.cell_sets["gmsh:bounding_entities"][4]) == [1, -2]
+
+
+def _polytope_mesh():
+    """A hexahedron beside the polyhedron of a cube, and polygons under them."""
+    z, y, x = np.meshgrid([0.0, 1], [0.0, 1], [0.0, 1, 2], indexing="ij")
+    points = np.column_stack([x.ravel(), y.ravel(), z.ravel()])
+    faces = [
+        [1, 2, 5, 4],
+        [7, 8, 11, 10],
+        [1, 2, 8, 7],
+        [4, 5, 11, 10],
+        [1, 4, 10, 7],
+        [2, 5, 11, 8],
+    ]
+    return meshioplusplus.Mesh(
+        points,
+        [
+            ("polygon", [[0, 1, 4, 3], [1, 2, 4]]),
+            ("hexahedron", [[0, 1, 4, 3, 6, 7, 10, 9]]),
+            ("polyhedron", [[np.array(f) for f in faces]]),
+        ],
+        point_data={"u": points[:, 0].copy(), "v": points * 2},
+        cell_data={"w": [np.array([1.0, 2]), np.array([3.0]), np.array([4.0])]},
+    )
+
+
+@pytest.mark.parametrize("binary", [False, True])
+@pytest.mark.parametrize("writer", ["core", "python"])
+@pytest.mark.parametrize("reader", ["core", "python"])
+def test_msh42_round_trip(tmp_path, monkeypatch, binary, writer, reader):
+    from meshioplusplus.gmsh import main
+
+    monkeypatch.setenv("MESHIOPLUSPLUS_STRICT_CORE", "1")
+    path = tmp_path / "a.msh"
+    mesh = _polytope_mesh()
+    if writer == "core":
+        meshioplusplus.write(path, mesh, file_format="gmsh", binary=binary)
+    else:
+        main.write(path, mesh, binary=binary)
+    assert path.read_bytes().splitlines()[1] == f"4.2 {int(binary)} 8".encode()
+    back = _engines()[reader](str(path))
+    # Nodes come back grouped by entity, as in any 4.1 file with entities.
+    order = [
+        int(np.flatnonzero((mesh.points == p).all(axis=1))[0]) for p in back.points
+    ]
+    assert [c.type for c in back.cells] == [c.type for c in mesh.cells]
+    for a, b in zip(back.cells, mesh.cells):
+
+        def original(nodes):
+            return (
+                [original(n) for n in nodes]
+                if np.ndim(nodes[0])
+                else [order[n] for n in nodes]
+            )
+
+        assert [original(row) for row in _rows(a)] == _rows(b)
+    np.testing.assert_array_equal(back.point_data["u"], mesh.point_data["u"][order])
+    np.testing.assert_array_equal(back.point_data["v"], mesh.point_data["v"][order])
+    assert [list(w) for w in back.cell_data["w"]] == [[1, 2], [3], [4]]
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+@pytest.mark.parametrize("data", [b"2\n5 50\n8 80\n", b"1\n5 50\n", b"2\n1 80\n2 50\n"])
+def test_element_data_goes_by_tag(tmp_path, engine, data):
+    """Gmsh writes its rows in tag order, which is not the order of a file with triangles
+    and quads of one surface, and a view may cover part of the mesh. Rows numbered 1 to N
+    beside other element tags go by position."""
+    path = tmp_path / "a.msh"
+    path.write_bytes(
+        b"$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n5\n1 0 0 0\n2 1 0 0\n3 1 1 0\n"
+        b"4 0 1 0\n5 2 0 0\n$EndNodes\n$Elements\n2\n8 3 2 0 1 1 2 3 4\n5 2 2 0 1 2 5 3\n"
+        b'$EndElements\n$ElementData\n1\n"u"\n1\n0\n3\n0\n1\n'
+        + data
+        + b"$EndElementData\n"
+    )
+    mesh = _engines()[engine](str(path))
+    quad, triangle = (float(block[0]) for block in mesh.cell_data["u"])
+    assert triangle == 50
+    assert quad == 80 or (len(data) < 10 and np.isnan(quad))
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+@pytest.mark.parametrize("binary", [False, True])
+def test_version_4_is_the_layout_the_file_has(tmp_path, engine, binary):
+    """Gmsh's own 4.0 files say "4"."""
+    path = tmp_path / "a.msh"
+    path.write_bytes(gmsh40_fixture(binary).replace(b"4.0", b"4", 1))
+    mesh = _engines()[engine](str(path))
+    assert [c.type for c in mesh.cells] == ["line", "triangle", "line"]
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_msh42_partition_sections_are_kept_as_41(tmp_path, engine):
+    path = tmp_path / "a.msh"
+    path.write_text(
+        "$MeshFormat\n4.2 0 8\n$EndMeshFormat\n"
+        "$PartitionedEntities\n2\n1\n9 1\n1 1 0 0\n3 0 1 1 1 0 0 0 0 \n"
+        "4 1 1 2 1 2 0 0 0 1 0 0 1 8 1 3 1 0 3 \n$EndPartitionedEntities\n"
+        "$Nodes\n1 3 1 3\n1 4 0 3\n1\n2\n3\n0 0 0\n1 0 0\n2 0 0\n$EndNodes\n"
+        "$Elements\n1 2 1 2\n1 4 1 2\n1 1 2\n2 2 3\n$EndElements\n"
+        "$GhostElements\n2 3\n1 2 2\n2 1\n1 3 1\n2\n$EndGhostElements\n"
+    )
+    mesh = _engines()[engine](str(path))
+
+    def text(name):
+        return bytes(np.asarray(mesh.field_data[f"gmsh:section:{name}"], np.uint8))
+
+    assert text("GhostElements") == b"2\n1 1 1 2\n2 1 2 2 3\n"
+    assert text("PartitionedEntities") == (
+        b"2\n1\n9 1\n1 1 0 0\n3 0 1 1 1 0 0 0 0 \n4 1 1 2 1 2 0 0 0 1 0 0 1 8 1 3 \n"
+    )
+    assert [list(g) for g in mesh.cell_data["partition:ghost"]] == [[1, 1]]
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_gmsh_reads_the_42_file(tmp_path, binary):
+    """Gmsh 5's own reading of the polytopes and their data, where it is installed."""
+    gmsh = pytest.importorskip("gmsh")
+    if int(gmsh.__version__.split(".")[0]) < 5:
+        pytest.skip("format 4.2 needs Gmsh 5")
+    path = tmp_path / "a.msh"
+    meshioplusplus.write(path, _polytope_mesh(), file_format="gmsh", binary=binary)
+    gmsh.initialize(["", "-v", "2"])
+    try:
+        gmsh.open(str(path))
+        tags, nodes, sizes = gmsh.model.mesh.getPolygons()[:3]
+        assert list(tags) == [1, 2]
+        assert list(sizes) == [4, 3]
+        assert len(nodes) == 7
+        tags, faces = gmsh.model.mesh.getPolyhedra()[:2]
+        assert list(tags) == [4]
+        assert list(faces) == [6]
+        for view in gmsh.view.getTags():
+            kind, tags, data, _, _ = gmsh.view.getModelData(view, 0)
+            if kind == "ElementData":
+                assert list(tags) == [1, 2, 3, 4]
+                assert [list(row) for row in data] == [[1], [2], [3], [4]]
+    finally:
+        gmsh.finalize()

@@ -10,7 +10,7 @@ Entries unmarked below were checked against a search result for the title, autho
 | --- | --- |
 | meshio (upstream) | github.com/nschloe/meshio † |
 | VTK legacy and XML, VTKHDF, `.vtpd`/`.vtpc` | docs.vtk.org: *VTK File Formats* (`design_documents/VTKFileFormats.html`) and *VTKHDF File Format* (`vtk_file_formats/vtkhdf_file_format/`, whose changelog adds `PartitionedDataSetCollection` in version 2.1, `StructuredGrid` and `RectilinearGrid` in 2.7, `Table` in 2.8 and shared polyhedron faces in 2.9); *VTK XML* (`vtk_file_formats/vtkxml_file_format.html`), for the polyhedron arrays of versions 2.3 and 2.5; the class page of `vtkXMLPartitionedDataSetCollectionReader` was not opened † |
-| Gmsh MSH 2.2 and 4.1 | gmsh.info, *Gmsh file formats* † |
+| Gmsh MSH 2.2, 4.1 and 4.2 | gmsh.info, *Gmsh file formats* †; 4.2 from the files Gmsh 5.0.0 writes |
 | CGNS SIDS and MLL | cgns.github.io †; cgns.org, *SIDS*, *Grid* (`standard/SIDS/grid.html`: `NGON_n`, `NFACE_n`) |
 | Fluent Common Fluids Format (`.cas.h5`, `.dat.h5`) | docs.vtk.org, `IO/FLUENTCFF`, and the `vtkFLUENTCFFReader` class page |
 | Exodus, Nemesis, `exodiff` | SEACAS documentation (sandialabs.github.io/seacas-docs) † |

@@ -657,7 +657,7 @@ def _register_conversion(server: FastMCP) -> None:
         'none' to decompress. MDPA-to-MDPA preserves nested geometry/constraint
         membership as raw file ids; constraints remain opaque, and other
         output formats may drop that side-channel content. Gmsh input versions
-        2.2/4.0/4.1, including periodic links, use the native reader. Gmsh output
+        2.2/4.0/4.1/4.2, including periodic links, use the native reader. Gmsh output
         is 4.1, or 2.2 via gmsh22; both preserve periodic links. Serial VTK XML
         inputs (VTU/VTP/VTS/VTR/VTI) accept appended raw/base64 arrays natively;
         Multiple pieces concatenate without welding; VTP/VTS/VTR/VTI retain

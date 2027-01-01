@@ -503,7 +503,7 @@ void bind_core_formats_a(py::module_& m) {
         "gmsh41_write",
         [gmsh_info_from_py](const std::string& path, py::object pymesh, bool binary,
                             py::object bounding_entities) {
-            auto cpp_in = core_mesh_in(pymesh);
+            auto cpp_in = core_mesh_in(pymesh, /*allow_ragged=*/true);
             [[maybe_unused]] auto& refs = cpp_in.mRefs;
             auto& cpp = cpp_in.mMesh;
             // The $Entities bounding entities cannot live on the C++ Mesh (they

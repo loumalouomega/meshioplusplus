@@ -27,7 +27,7 @@ Then ask the agent things like *"convert `bracket.msh` to VTU, report its qualit
 
 Every tool is **file-path based**: input path(s) in, output path(s) out, a strict-JSON report back. That mirrors the CLI, keeps arbitrarily large meshes out of the protocol, and lets the agent work in its own filesystem workspace. The only state kept between calls is a [read cache](#read-cache). This page describes the Python server; a program can also [embed one](#embedding-the-server) with no Python, and the native CLI has an `mcp` verb.
 
-`convert` reads Gmsh 2.2/4.0/4.1 inputs, including periodic links, through the native core. The 4.0 binary path accepts 4- or 8-byte producer counts. Gmsh output remains 4.1 (`gmsh`) or 2.2 (`gmsh22`), both preserving periodic links; other formats need not carry Gmsh-specific metadata. See [Gmsh](formats/gmsh.md).
+`convert` reads Gmsh 2.2/4.0/4.1/4.2 inputs, including periodic links, through the native core. The 4.0 binary path accepts 4- or 8-byte producer counts. Gmsh output is 4.1 (`gmsh`; 4.2 with polygons or polyhedra) or 2.2 (`gmsh22`), both preserving periodic links; other formats need not carry Gmsh-specific metadata. See [Gmsh](formats/gmsh.md).
 
 Every tool that reads a mesh reads it compressed too (`input_path="case.msh.gz"`: `.gz`, `.bz2`, `.xz`, `.zst` or a single-member `.zip`), as `read` does; see [compressed files](formats.md#compressed-files). A URL is never fetched: tool paths are resolved inside the sandbox, although `read` itself takes URLs through fsspec ([remote files](formats.md#remote-files)).
 

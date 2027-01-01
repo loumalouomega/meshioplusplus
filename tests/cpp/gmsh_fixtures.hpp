@@ -23,6 +23,134 @@ void gmsh_put(std::string& rBytes, T Value, std::size_t Width, bool Foreign) {
     rBytes += raw;
 }
 
+/// A hand-written 4.2 file: embedded entities, polygons (two with a subdivision) and a
+/// polyhedron, a data section covering part of the mesh per kind, sparse tags that are not in
+/// the file's element order.
+inline std::string gmsh42_fixture() {
+    return R"($MeshFormat
+4.2 0 8
+$EndMeshFormat
+$PhysicalNames
+2
+2 7 "left"
+3 9 "solid"
+$EndPhysicalNames
+$Entities
+1 1 3 1
+5 0 0 0 0
+4 0 0 0 1 0 0 0 1 5 1 0 5
+1 0 0 0 2 1 0 1 7 1 4 2 0 5 1 4
+2 0 0 0 2 1 0 0 0 0
+3 0 0 0 2 1 0 0 0 0
+1 0 0 0 1 1 1 1 9 2 1 -2 0
+$EndEntities
+$Nodes
+2 9 1 30
+2 1 0 6
+1
+2
+3
+4
+5
+6
+0 0 0
+1 0 0
+2 0 0
+0 1 0
+1 1 0
+2 1 0
+3 1 0 3
+10
+20
+30
+0 0 1
+1 0 1
+0 1 1
+$EndNodes
+$Elements
+2 3 4 12
+2 3 2 2
+12 1 2 5
+4 1 5 4
+1 4 1 1
+7 1 2
+$EndElements
+$Edges
+1
+1 1 2
+$EndEdges
+$Polytopes
+3 4 20 40
+2 1 34 2
+0 10 20
+20 4 1 2 5 4 1 1 2 5
+21 4 2 3 6 5 1 2 3 6
+2 2 34 1
+0 6
+30 3 1 2 4 0
+3 1 35 1
+0 26
+40 5 3 1 4 2 3 10 20 30 4 1 2 20 10 4 2 4 30 20 4 4 1 10 30 0
+$EndPolytopes
+$NodeData
+1
+"z"
+1
+0
+3
+0
+1
+2
+2 2 1 30
+1
+1
+0.5
+1
+30
+7
+$EndNodeData
+$ElementData
+1
+"id"
+1
+0
+3
+0
+1
+5
+1 5 4 40
+5
+4
+12
+20
+21
+40
+4
+12
+20
+21
+40
+$EndElementData
+$ElementNodeData
+1
+"en"
+1
+0
+3
+0
+1
+2
+2 2 4 20
+2 3 1
+4
+4.1 4.2 4.3
+34 4 1
+20
+20.1 20.2 20.3 20.4
+$EndElementNodeData
+)";
+}
+
 // Hand-built 4.0 records, independent of any writer. Sparse/out-of-order
 // node tags, distinct same-type blocks, physical names and a point entity
 // (4.0 stores six bounding-box doubles even for points).

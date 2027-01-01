@@ -14,7 +14,7 @@ from .main import write as _py_write
 def read(filename, points_only=False, arrays=None, time_step: int = 0):
     """Read a Gmsh .msh file.
 
-    Uses the C++ core for format versions 2.2, 4.0 and 4.1 (ASCII or binary),
+    Uses the C++ core for format versions 2.2, 4.0, 4.1 and 4.2 (ASCII or binary),
     including periodic links, falling back to the reference Python reader for
     constructs the C++ reader doesn't handle.
 
@@ -49,7 +49,9 @@ def write(filename, mesh, fmt_version="4.1", binary=True, float_fmt=".16e"):
     """Write a Gmsh .msh file.
 
     Uses the C++ core for format versions 2.2 and 4.1 (ASCII or binary), including
-    periodic links; otherwise falls back to the reference Python writer.
+    periodic links; otherwise falls back to the reference Python writer. A mesh with
+    polygons or polyhedra is written in format 4.2 (Gmsh 5) when ``fmt_version`` is
+    "4.1", which has no section for them.
     """
     _validate_periodic(getattr(mesh, "gmsh_periodic", None), len(mesh.points))
     if float_fmt == ".16e" and not is_buffer(filename, "w"):

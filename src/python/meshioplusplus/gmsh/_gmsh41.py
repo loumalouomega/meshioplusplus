@@ -1,6 +1,10 @@
 """
-I/O for Gmsh's msh format (version 4.1, as used by Gmsh 4.2.2+), cf.
-<http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>.
+I/O for Gmsh's msh format (version 4.1, as used by Gmsh 4.2.2+, and 4.2, the one of Gmsh 5),
+cf. <http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>.
+
+4.2 is 4.1 with the embedded entities of each entity after its bounding ones, a
+``$Polytopes`` section for polygons and polyhedra, and the entries of the data and ghost
+sections gathered in blocks. It is written when the mesh holds polygons or polyhedra.
 """
 
 from functools import partial
@@ -8,12 +12,13 @@ from functools import partial
 import numpy as np
 
 from .. import _read_limits as read_limits
-from .._common import num_nodes_per_cell, raw_from_cell_data, warn
+from .._common import flat_rows, num_nodes_per_cell, raw_from_cell_data, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
 from .common import (
-    ELEMENT_TAGS,
     KEPT_SECTIONS,
+    POLYGON,
+    POLYHEDRON,
     _capture_partitioned_entities_binary,
     _capture_section,
     _element_node_cell_data,
@@ -26,16 +31,19 @@ from .common import (
     _meshio_to_gmsh_type,
     _periodic_count,
     _periodic_end,
+    _polytope_type,
     _read_data,
     _read_element_node_data,
     _read_physical_names,
     _remap_periodic,
     _split_element_node,
     _write_data,
+    _write_data_42,
     _write_element_node_data,
     _write_kept_sections,
     _write_physical_names,
     checked_cell_data,
+    point_data_from_raw,
 )
 
 c_int = np.dtype("i")
@@ -47,21 +55,19 @@ def _size_type(data_size):
     return np.dtype(f"u{data_size}")
 
 
-def read_buffer(f, is_ascii: bool, data_size):
+def read_buffer(f, is_ascii: bool, data_size, version42=False):
     # The format is specified at
     # <http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>.
 
     # Initialize the optional data fields
     points = []
-    cells = None
+    blocks = None
     field_data = {}
     cell_data_raw = {}
     element_node = {}
-    cell_tags = {}
-    point_data = {}
+    point_data_raw = {}
     physical_tags = None
     bounding_entities = None
-    cell_sets = {}
     periodic = None
     point_params = None
     while True:
@@ -80,35 +86,33 @@ def read_buffer(f, is_ascii: bool, data_size):
         elif environ == "Entities":
             # Read physical tags and information on bounding entities.
             # The information is passed to the processing of elements.
-            physical_tags, bounding_entities = _read_entities(f, is_ascii, data_size)
+            physical_tags, bounding_entities = _read_entities(
+                f, is_ascii, data_size, version42
+            )
         elif environ == "Nodes":
             points, point_tags, point_entities, point_params = _read_nodes(
                 f, is_ascii, data_size
             )
         elif environ == "Elements":
-            cells, cell_tags, cell_sets = _read_elements(
-                f,
-                point_tags,
-                physical_tags,
-                bounding_entities,
-                is_ascii,
-                data_size,
-                field_data,
+            blocks = _merge_blocks(_read_elements(f, is_ascii, data_size), blocks or [])
+        elif version42 and environ == "Polytopes":
+            blocks = _merge_blocks(
+                blocks or [], _read_polytopes(f, is_ascii, data_size)
             )
         elif environ == "Periodic":
             if periodic is not None:
                 raise ReadError("Gmsh: duplicate $Periodic section")
             periodic = _read_periodic(f, is_ascii, data_size)
         elif environ == "NodeData":
-            _read_data(f, "NodeData", point_data, data_size, is_ascii)
+            _read_data(f, "NodeData", point_data_raw, data_size, is_ascii, version42)
         elif environ == "ElementData":
-            _read_data(f, "ElementData", cell_data_raw, data_size, is_ascii)
+            _read_data(f, "ElementData", cell_data_raw, data_size, is_ascii, version42)
         elif environ == "ElementNodeData":
-            _read_element_node_data(f, element_node, is_ascii)
+            _read_element_node_data(f, element_node, is_ascii, data_size, version42)
         elif is_ascii and environ in KEPT_SECTIONS:
-            _capture_section(f, environ, field_data)
+            _capture_section(f, environ, field_data, version42)
         elif not is_ascii and environ == "PartitionedEntities":
-            _capture_partitioned_entities_binary(f, data_size, field_data)
+            _capture_partitioned_entities_binary(f, data_size, field_data, version42)
         else:
             # From
             # <http://gmsh.info/doc/texinfo/gmsh.html#MSH-file-format>:
@@ -120,13 +124,19 @@ def read_buffer(f, is_ascii: bool, data_size):
             # skip environment
             _fast_forward_to_end_block(f, environ)
 
-    if cells is None:
+    if blocks is None:
         raise ReadError("$Element section not found.")
-    cell_data = checked_cell_data(cells, cell_data_raw)
-    en_cell_data, en_field_data = _element_node_cell_data(cells, element_node)
+    cells, cell_tags, cell_sets = _assemble_blocks(
+        blocks, point_tags, physical_tags, bounding_entities, field_data
+    )
+    element_tags = [block[3] for block in blocks]
+    point_data = point_data_from_raw(point_data_raw, point_tags + 1)
+    cell_data = checked_cell_data(cells, cell_data_raw, element_tags)
+    en_cell_data, en_field_data = _element_node_cell_data(
+        cells, element_node, element_tags
+    )
     cell_data.update(en_cell_data)
     field_data.update(en_field_data)
-    element_tags = cell_tags.pop(ELEMENT_TAGS, None)
     cell_data.update(cell_tags)
     cell_data.update(_ghost_cell_data(field_data, element_tags))
 
@@ -147,7 +157,7 @@ def read_buffer(f, is_ascii: bool, data_size):
     )
 
 
-def _read_entities(f, is_ascii: bool, data_size):
+def _read_entities(f, is_ascii: bool, data_size, version42=False):
     # Read the entity section. Return physical tags of the entities, and (for
     # entities of dimension > 0) the bounding entities (so points that form
     # the boundary of a line etc).
@@ -171,6 +181,9 @@ def _read_entities(f, is_ascii: bool, data_size):
                 num_BREP_ = fromfile(f, c_size_t, 1)[0]
                 # Store bounding entities
                 bounding_entities[d][tag] = fromfile(f, c_int, num_BREP_)
+                if version42:  # (dim, tag) of each embedded entity: discarded
+                    (num_embedded,) = fromfile(f, c_size_t, 1)
+                    fromfile(f, c_int, 2 * int(num_embedded))
 
     _fast_forward_to_end_block(f, "Entities")
     return physical_tags, bounding_entities
@@ -240,9 +253,9 @@ def _read_nodes(f, is_ascii: bool, data_size):
     return points, tags, dim_tags, params
 
 
-def _read_elements(
-    f, point_tags, physical_tags, bounding_entities, is_ascii, data_size, field_data
-):
+def _read_elements(f, is_ascii, data_size):
+    """The blocks of ``$Elements``: ``(entity dimension, entity tag, cell type, element
+    tags, node tags)`` each."""
     fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     c_size_t = _size_type(data_size)
 
@@ -250,82 +263,135 @@ def _read_elements(
     num_entity_blocks, _, _, _ = fromfile(f, c_size_t, 4)
     read_limits.check_count(num_entity_blocks, f, "element blocks", 8)
 
-    data = []
-    cell_data = {}
-    cell_sets = {k: [None] * num_entity_blocks for k in field_data.keys()}
-
-    for k in range(num_entity_blocks):
+    blocks = []
+    for _ in range(num_entity_blocks):
         # entityDim(int) entityTag(int) elementType(int) numElements(size_t)
         dim, tag, type_ele = fromfile(f, c_int, 3)
         (num_ele,) = fromfile(f, c_size_t, 1)
         read_limits.check_count(num_ele, f, "elements", 2)
-        for physical_name, cell_set in cell_sets.items():
-            cell_set[k] = np.arange(
-                (
-                    num_ele
-                    if (
-                        physical_tags
-                        and field_data[physical_name][1] == dim
-                        and field_data[physical_name][0]
-                        in physical_tags[dim].get(tag, [])
-                    )
-                    else 0
-                ),
-                dtype=type(num_ele),
-            )
         tpe = _gmsh_to_meshio_type[type_ele]
         num_nodes_per_ele = num_nodes_per_cell[tpe]
         d = fromfile(f, c_size_t, int(num_ele * (1 + num_nodes_per_ele))).reshape(
             (num_ele, -1)
         )
-
-        # Find physical tag, if defined; else it is None.
-        pt = None if not physical_tags else physical_tags[dim].get(tag, None)
-        # Bounding entities (of lower dimension) if defined. Else it is None.
-        if dim > 0 and bounding_entities:  # Points have no boundaries
-            be = bounding_entities[dim].get(tag, None)
-        else:
-            be = None
-        data.append((pt, be, tag, tpe, d))
+        blocks.append((dim, tag, tpe, d[:, 0], d[:, 1:].astype(np.int64)))
 
     _fast_forward_to_end_block(f, "Elements")
+    return blocks
 
+
+def _read_polytopes(f, is_ascii, data_size):
+    """The blocks of ``$Polytopes`` (format 4.2), as :func:`_read_elements` returns them but
+    with a list of node tags per polygon, or a list of faces per polyhedron. The simplices
+    a polytope may carry are its subdivision, which nothing here keeps."""
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
+    c_size_t = _size_type(data_size)
+
+    # numEntityBlocks numPolytopes minTag maxTag (all size_t)
+    num_entity_blocks = fromfile(f, c_size_t, 4)[0]
+    read_limits.check_count(num_entity_blocks, f, "polytope blocks", 4)
+
+    blocks = []
+    for _ in range(num_entity_blocks):
+        # entityDim(int) entityTag(int) elementType(int) numPolytopes(size_t)
+        dim, tag, kind = fromfile(f, c_int, 3)
+        if kind not in (POLYGON, POLYHEDRON):
+            raise ReadError(f"Gmsh: $Polytopes holds elements of type {kind}")
+        num = int(fromfile(f, c_size_t, 1)[0])
+        length = int(fromfile(f, c_size_t, num + 1)[-1])
+        words = iter(fromfile(f, c_size_t, length).tolist())
+        tags = []
+        rows = []
+
+        def nodes():
+            row = [next(words) for _ in range(next(words))]
+            return np.array(row, dtype=np.int64)
+
+        try:
+            for _ in range(num):
+                tags.append(next(words))
+                if kind == POLYGON:
+                    rows.append(nodes())
+                else:
+                    rows.append([nodes() for _ in range(next(words))])
+                for _ in range(next(words) * (3 if kind == POLYGON else 4)):
+                    next(words)
+        except StopIteration:
+            raise ReadError(
+                "Gmsh: $Polytopes records run past their last offset"
+            ) from None
+        if next(words, None) is not None:
+            raise ReadError("Gmsh: $Polytopes records end before their last offset")
+        tpe = "polygon" if kind == POLYGON else "polyhedron"
+        blocks.append((dim, tag, tpe, np.array(tags, dtype=np.int64), rows))
+
+    _fast_forward_to_end_block(f, "Polytopes")
+    return blocks
+
+
+def _merge_blocks(elements, polytopes):
+    """The blocks of ``$Elements`` and ``$Polytopes`` in one order: each section keeps its
+    own, and a polytope block precedes the element blocks whose first tag is larger. The
+    writer tags the cells in the mesh's order, so its block order comes back. Twin of
+    ``gmsh_block_order_42`` in ``gmsh.cpp``."""
+
+    def first(block):
+        return int(block[3][0]) if len(block[3]) else -1
+
+    out = []
+    left = list(polytopes)
+    for block in elements:
+        while left and first(left[0]) < first(block):
+            out.append(left.pop(0))
+        out.append(block)
+    return out + left
+
+
+def _assemble_blocks(blocks, point_tags, physical_tags, bounding_entities, field_data):
+    """Cells, tag data and cell sets from the blocks of a file."""
     # Inverse point tags
     inv_tags = read_limits.Numbering(point_tags)
 
-    # Note that the first column in the data array is the element tag; discard it.
-    element_tags = [d[:, 0] for _, _, _, _, d in data]
-    data = [
-        (
-            physical_tag,
-            bound_entity,
-            geom_tag,
-            tpe,
-            inv_tags(d[:, 1:].astype(np.int64) - 1),
-        )
-        for physical_tag, bound_entity, geom_tag, tpe, d in data
-    ]
+    def rows(nodes):
+        found = inv_tags(nodes - 1)
+        if (found < 0).any():
+            raise ReadError("Gmsh: an element names a node outside $Nodes")
+        return found
 
     cells = []
-    for physical_tag, bound_entity, geom_tag, key, values in data:
-        cells.append(CellBlock(key, _gmsh_to_meshio_order(key, values)))
-        if physical_tag:
-            if "gmsh:physical" not in cell_data:
-                cell_data["gmsh:physical"] = []
-            cell_data["gmsh:physical"].append(
-                np.full(len(values), physical_tag[0], int)
-            )
-        if "gmsh:geometrical" not in cell_data:
-            cell_data["gmsh:geometrical"] = []
-        cell_data["gmsh:geometrical"].append(np.full(len(values), geom_tag, int))
+    physical = []
+    geometrical = []
+    bounding = []
+    cell_sets = {name: [] for name in field_data}
+    for dim, tag, tpe, tags, nodes in blocks:
+        num = len(tags)
+        if tpe == "polygon":
+            cells.append(CellBlock(tpe, [rows(row) for row in nodes]))
+        elif tpe == "polyhedron":
+            cells.append(CellBlock(tpe, [[rows(row) for row in c] for c in nodes]))
+        else:
+            cells.append(CellBlock(tpe, _gmsh_to_meshio_order(tpe, rows(nodes))))
 
-        # The bounding entities is stored in the cell_sets.
+        # Find physical tag, if defined; only the first of several is kept.
+        physicals = physical_tags[dim].get(tag, []) if physical_tags else []
+        physical.append(np.full(num, physicals[0] if physicals else 0, int))
+        geometrical.append(np.full(num, tag, int))
+        for name, cell_set in cell_sets.items():
+            group = field_data[name]
+            inside = group[1] == dim and group[0] in physicals
+            cell_set.append(np.arange(num if inside else 0, dtype=np.uint64))
+        # Bounding entities (of lower dimension) if defined. Points have none.
         if bounding_entities:
-            if "gmsh:bounding_entities" not in cell_sets:
-                cell_sets["gmsh:bounding_entities"] = []
-            cell_sets["gmsh:bounding_entities"].append(bound_entity)
+            bounding.append(bounding_entities[dim].get(tag, None) if dim > 0 else None)
 
-    cell_data[ELEMENT_TAGS] = element_tags
+    cell_data = {}
+    if any(block.any() for block in physical):
+        cell_data["gmsh:physical"] = physical
+    if blocks:
+        cell_data["gmsh:geometrical"] = geometrical
+    # The bounding entities are stored in the cell_sets.
+    if bounding:
+        cell_sets["gmsh:bounding_entities"] = bounding
     return cells, cell_data, cell_sets
 
 
@@ -396,7 +462,9 @@ def _block_entities(mesh, block_tags=None):
         if isinstance(data, np.ndarray) and data.size:
             idx = np.unique(data.reshape(-1))
         else:
-            idx = np.unique([p for row in data for p in row]) if len(data) else []
+            if block.type.startswith("polyhedron"):
+                data = [face for faces in data for face in faces]
+            idx = np.unique(np.concatenate(data)) if len(data) else []
         idx = np.asarray(idx, dtype=np.int64)
         idx = idx[(idx >= 0) & (idx < n)]
         higher = point_dim[idx] < block.dim
@@ -418,8 +486,8 @@ def _split_by_physical(mesh):
     so a block several regions share becomes several. Sub-blocks follow the
     order their tags first appear in, each keeping its cells in order, and every
     cell data array is split alike. Returns ``(cells, cell_data, tags)``, or
-    ``None`` when every block is uniform or a block cannot be split (ragged
-    data, a cell array of the wrong length).
+    ``None`` when every block is uniform or a block cannot be split (a cell
+    array of the wrong length).
     """
     physical = mesh.cell_data["gmsh:physical"]
     groups = []
@@ -431,8 +499,6 @@ def _split_by_physical(mesh):
             order.setdefault(t, []).append(c)
         groups.append(list(order.items()))
         if len(order) > 1:
-            if not isinstance(block.data, np.ndarray):
-                return None
             any_split = True
     if not any_split:
         return None
@@ -454,7 +520,10 @@ def _split_by_physical(mesh):
             continue
         for tag, idx in grp:
             idx = np.asarray(idx, dtype=np.int64)
-            cells.append(CellBlock(block.type, block.data[idx]))
+            if isinstance(block.data, np.ndarray):
+                cells.append(CellBlock(block.type, block.data[idx]))
+            else:
+                cells.append(CellBlock(block.type, [block.data[i] for i in idx]))
             for name, data in mesh.cell_data.items():
                 cell_data[name].append(np.asarray(data[b])[idx])
             tags_out.append(tag)
@@ -538,12 +607,16 @@ def write(filename, mesh, float_fmt=".16e", binary=True, region_groups=False):
         else:
             cell_data[key] = d
     cell_data, element_node = _split_element_node(cell_data, mesh.field_data)
+    # Polygons and polyhedra exist from format 4.2 on; any other mesh is written as 4.1,
+    # which every Gmsh since 4.2.2 reads.
+    version42 = any(_polytope_type(c.type) is not None for c in cells)
 
     with open(filename, "wb") as fh:
         file_type = 1 if binary else 0
         data_size = c_size_t.itemsize
         fh.write(b"$MeshFormat\n")
-        fh.write(f"4.1 {file_type} {data_size}\n".encode())
+        version = "4.2" if version42 else "4.1"
+        fh.write(f"{version} {file_type} {data_size}\n".encode())
         if binary:
             np.array([1], dtype=c_int).tofile(fh)
             fh.write(b"\n")
@@ -552,13 +625,22 @@ def write(filename, mesh, float_fmt=".16e", binary=True, region_groups=False):
         if mesh.field_data:
             _write_physical_names(fh, mesh.field_data)
 
-        _write_entities(fh, cells, tag_data, cell_sets, mesh_point_data, binary)
+        _write_entities(
+            fh, cells, tag_data, cell_sets, mesh_point_data, binary, version42
+        )
         _write_nodes(fh, mesh.points, cells, mesh_point_data, float_fmt, binary)
         _write_elements(fh, cells, tag_data, binary)
+        if version42:
+            _write_polytopes(fh, cells, tag_data, binary)
         if mesh.gmsh_periodic is not None:
             _write_periodic(fh, mesh.gmsh_periodic, float_fmt, binary)
 
-        _write_kept_sections(fh, mesh.field_data, binary)
+        _write_kept_sections(fh, mesh.field_data, binary, version42)
+        if version42:
+            _write_data_sections_42(
+                fh, cells, point_data, cell_data, element_node, binary
+            )
+            return
         for name, dat in point_data.items():
             _write_data(fh, "NodeData", name, dat, binary)
         cell_data_raw = raw_from_cell_data(cell_data)
@@ -568,7 +650,28 @@ def write(filename, mesh, float_fmt=".16e", binary=True, region_groups=False):
             _write_element_node_data(fh, name, blocks, comp, binary)
 
 
-def _write_entities(fh, cells, tag_data, cell_sets, point_data, binary):
+def _write_data_sections_42(fh, cells, point_data, cell_data, element_node, binary):
+    """The data sections of a 4.2 file."""
+    for name, dat in point_data.items():
+        dat = flat_rows(dat)
+        width = dat.shape[1] if dat.ndim > 1 else 1
+        _write_data_42(fh, "NodeData", name, width, [(None, None, dat)], binary)
+    for name, dat in raw_from_cell_data(cell_data).items():
+        dat = flat_rows(dat)
+        width = dat.shape[1] if dat.ndim > 1 else 1
+        _write_data_42(fh, "ElementData", name, width, [(None, None, dat)], binary)
+    for name, (blocks, comp) in element_node.items():
+        rows = []
+        for cell, block in zip(cells, blocks):
+            block = np.asarray(block, dtype=float).reshape(len(block), -1)
+            kind = _polytope_type(cell.type) or _meshio_to_gmsh_type[cell.type]
+            rows.append((kind, block.shape[1] // comp if comp else 0, block))
+        _write_data_42(fh, "ElementNodeData", name, comp, rows, binary)
+
+
+def _write_entities(
+    fh, cells, tag_data, cell_sets, point_data, binary, version42=False
+):
     """Write entity section in a .msh file.
 
     The entity section links up to three kinds of information:
@@ -718,7 +821,7 @@ def _write_entities(fh, cells, tag_data, cell_sets, point_data, binary):
             if has_bounding_elements and matching_cell_block.size > 0:
                 # The bounding element should be a list
                 bounds = cell_sets["gmsh:bounding_entities"][matching_cell_block[0]]
-                num_bounds = len(bounds)
+                num_bounds = 0 if bounds is None else len(bounds)
                 if num_bounds > 0:
                     if binary:
                         np.array(num_bounds, dtype=c_size_t).tofile(fh)
@@ -727,24 +830,28 @@ def _write_entities(fh, cells, tag_data, cell_sets, point_data, binary):
                         fh.write(f"{num_bounds} ".encode())
                         for bi in bounds:
                             fh.write(f"{bi} ".encode())
-                        fh.write(b"\n")
                 else:
                     # Register that there are no bounding elements
                     if binary:
                         np.array([0], dtype=c_size_t).tofile(fh)
                     else:
-                        fh.write(b"0\n")
+                        fh.write(b"0 " if version42 else b"0")
 
             else:
                 # Register that there are no bounding elements
                 if binary:
                     np.array([0], dtype=c_size_t).tofile(fh)
                 else:
-                    fh.write(b"0\n")
-        else:
-            # If ascii, enforce line change
-            if not binary:
-                fh.write(b"\n")
+                    fh.write(b"0 " if version42 else b"0")
+            if version42:
+                # No embedded entities
+                if binary:
+                    np.array([0], dtype=c_size_t).tofile(fh)
+                else:
+                    fh.write(b"0")
+        # If ascii, enforce line change
+        if not binary:
+            fh.write(b"\n")
 
     if binary:
         fh.write(b"\n")
@@ -869,8 +976,11 @@ def _write_elements(fh, cells, tag_data, binary: bool) -> None:
     """
     fh.write(b"$Elements\n")
 
-    total_num_cells = sum(len(c) for c in cells)
-    num_blocks = len(cells)
+    # Polygons and polyhedra have a section of their own; tags follow the mesh's block
+    # order across both, and so do the rows of the data sections.
+    ordinary = [c for c in cells if _polytope_type(c.type) is None]
+    total_num_cells = sum(len(c) for c in ordinary)
+    num_blocks = len(ordinary)
     min_element_tag = 1
     max_element_tag = total_num_cells
     if binary:
@@ -881,6 +991,9 @@ def _write_elements(fh, cells, tag_data, binary: bool) -> None:
 
         tag0 = 1
         for ci, cell_block in enumerate(cells):
+            if _polytope_type(cell_block.type) is not None:
+                tag0 += len(cell_block)
+                continue
             node_idcs = _meshio_to_gmsh_order(cell_block.type, cell_block.data)
             if node_idcs.dtype != c_size_t:
                 # Binary Gmsh needs c_size_t. Converting."
@@ -926,6 +1039,9 @@ def _write_elements(fh, cells, tag_data, binary: bool) -> None:
 
         tag0 = 1
         for ci, cell_block in enumerate(cells):
+            if _polytope_type(cell_block.type) is not None:
+                tag0 += len(cell_block)
+                continue
             node_idcs = _meshio_to_gmsh_order(cell_block.type, cell_block.data)
 
             # entityDim(int) entityTag(int) elementType(int) numElementsBlock(size_t)
@@ -949,6 +1065,60 @@ def _write_elements(fh, cells, tag_data, binary: bool) -> None:
             tag0 += n
 
     fh.write(b"$EndElements\n")
+
+
+def _write_polytopes(fh, cells, tag_data, binary):
+    """The ``$Polytopes`` section (format 4.2), a block per block of polygons or
+    polyhedra, without the subdivision into simplices Gmsh lets each of them carry
+
+    $Polytopes
+      numEntityBlocks(size_t) numPolytopes(size_t) minTag(size_t) maxTag(size_t)
+      entityDim(int) entityTag(int) elementType(int; 34 or 35) numPolytopesInBlock(size_t)
+        offset(size_t) ... (numPolytopesInBlock + 1, of the records that follow)
+        tag(size_t) numNodes(size_t) nodeTag(size_t) ... numSimplices(size_t) ...
+          (a polyhedron: numFaces(size_t) before its faces' numNodes and nodeTags)
+        ...
+      ...
+    $EndPolytopes
+    """
+    blocks = []
+    tag = 1
+    for ci, cell_block in enumerate(cells):
+        kind = _polytope_type(cell_block.type)
+        if kind is not None and len(cell_block):
+            entity = 0
+            if "gmsh:geometrical" in tag_data:
+                entity = int(tag_data["gmsh:geometrical"][ci][0])
+            records = []
+            for k, cell in enumerate(cell_block.data):
+                faces = [cell] if kind == POLYGON else cell
+                record = [tag + k] if kind == POLYGON else [tag + k, len(faces)]
+                for face in faces:
+                    record.append(len(face))
+                    record.extend(int(p) + 1 for p in face)
+                record.append(0)  # simplices
+                records.append(record)
+            blocks.append((cell_block.dim, entity, kind, records))
+        tag += len(cell_block)
+
+    def integers(values, dtype=c_size_t, end="\n"):
+        if binary:
+            np.array(values, dtype=dtype).tofile(fh)
+        else:
+            fh.write((" ".join(str(v) for v in values) + end).encode())
+
+    fh.write(b"$Polytopes\n")
+    tags = [record[0] for *_, records in blocks for record in records] or [0]
+    integers([len(blocks), sum(len(b[3]) for b in blocks), tags[0], tags[-1]])
+    for dim, entity, kind, records in blocks:
+        integers([dim, entity, kind], c_int, " ")
+        integers([len(records)])
+        integers(np.cumsum([0] + [len(record) for record in records]).tolist())
+        for record in records:
+            integers(record)
+    if binary:
+        fh.write(b"\n")
+    fh.write(b"$EndPolytopes\n")
 
 
 def _write_periodic(fh, periodic, float_fmt: str, binary: bool) -> None:

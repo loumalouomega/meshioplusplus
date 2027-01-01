@@ -257,6 +257,14 @@ A major release: the C++ ABI moves from 51 to 52, and `remesh_volume` fills with
 - **Added:** Gmsh files written on a machine of the other byte order are read by the C++ core.
 - **Fixed:** in a build without zlib, writing a VTK XML file with an option set, such as the binary encoding, failed because it asked for compression; it now writes uncompressed data, as the same file without options always was.
 - **Fixed:** the `.frd` files CalculiX's `cgx` writes are read (they leave the counts out of their header lines), and `cgx` no longer crashes on a file with an `ERROR` array and several steps, whose blocks are now in the order `ccx` writes.
+- **Added:** Gmsh's MSH 4.2, the default format of Gmsh 5, is read by both engines, ASCII and binary, with its polygons and polyhedra as `polygon` and `polyhedron` blocks ([Gmsh](doc/formats/gmsh.md)). A mesh that holds polygons or polyhedra is written in 4.2 (it was refused); any other mesh is still written in 4.1. Gmsh 5.0.0 reads the files back with the same cells, groups and data.
+- **Fixed:** the rows of a Gmsh `$ElementData`, `$ElementNodeData` or `$NodeData` section go to the element or node whose tag they name. They were taken in file order, which put values on the wrong elements for files Gmsh wrote with the triangles and quads of one surface (MSH 2.2).
+- **Added:** a Gmsh view that covers part of the mesh is read, with NaN on the rest. It was refused.
+- **Fixed:** the MSH 4.0 files Gmsh writes say `4` in their header and were read as 4.1, which failed; the file's layout decides now. The Python writer's 4.0 files number the elements from 1, as their data rows do, instead of from 0.
+- **Fixed:** the Python Gmsh reader takes the first time step of a series, as the core does, where it took the last. A file with several blocks of cells and 2.2 element data no longer fails in it, and entities without a physical group give `gmsh:physical` 0 instead of leaving their block out.
+- **Breaking:** the Nastran writer gives cells without `nastran:ref` property 1, where the field was blank, so the array is there when the file is read back. pyNastran refused the blank for solids, second-order shells and bars.
+- **Breaking:** pyramids are written to Nastran as `CPYRAM` (they were `CPYRA`, which pyNastran skips), and every `CBAR` carries an orientation vector. Both names are read.
+- **Added:** a Nastran deck without `BEGIN BULK`, such as the ones Gmsh exports, is read as bulk data from its first line when it holds a `GRID` card.
 
 ## v23.1.1 (2026-12-27)
 
