@@ -7,6 +7,7 @@ Usage::
     python3 doc/diagrams/gen_diagrams.py --check    # CI gate: stale/missing/unused?
     python3 doc/diagrams/gen_diagrams.py --list     # names only, touches nothing
     python3 doc/diagrams/gen_diagrams.py --only architecture --no-png
+    python3 doc/diagrams/gen_diagrams.py --pdf      # the paper's own, as vector PDF
 
 Standard library only. PNG twins are rasterised at 2x with ``rsvg-convert``
 (falling back to ``inkscape``, then ImageMagick); their bytes are not pinned
@@ -14,6 +15,7 @@ because rasterisers differ per machine, only their existence and size.
 """
 
 import argparse
+import os
 import pathlib
 import re
 import shutil
@@ -24,13 +26,14 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 OUT = REPO / "doc" / "public" / "diagrams"
+PAPER_OUT = REPO / "paper" / "figures"
 DOC = REPO / "doc"
 README = REPO / "README.md"
 SCALE = 2
 
 sys.path.insert(0, str(HERE))
 from diaglib import palette  # noqa: E402
-from figures import REGISTRY  # noqa: E402
+from figures import PAPER, REGISTRY  # noqa: E402
 
 
 def render_all(names=None):
@@ -112,6 +115,28 @@ def rasterise(svg_path, tool="auto", scale=SCALE):
         file=sys.stderr,
     )
     return None
+
+
+def write_pdfs(out, names=None):
+    """The figures of the paper as PDF, through ``rsvg-convert`` (text stays text)."""
+    names = list(names or PAPER)
+    unknown = [n for n in names if n not in PAPER]
+    if unknown:
+        raise SystemExit(f"not a diagram of the paper: {', '.join(unknown)}")
+    written = []
+    for name in names:
+        # No frame: the page is white already.
+        svg = re.sub(r"<rect [^>]*/>", "", PAPER[name](), count=1)
+        path = out / f"{name}.pdf"
+        subprocess.run(
+            ["rsvg-convert", "-f", "pdf", "-o", str(path)],
+            input=svg.encode("utf-8"),
+            check=True,
+            # cairo writes this date into the file: a rebuild gives the same bytes.
+            env={**os.environ, "SOURCE_DATE_EPOCH": "0"},
+        )
+        written.append(path)
+    return written
 
 
 def referenced_names():
@@ -202,6 +227,11 @@ def main(argv=None):
     ap.add_argument(
         "--png-tool", choices=["auto", "rsvg", "inkscape", "magick"], default="auto"
     )
+    ap.add_argument(
+        "--pdf",
+        action="store_true",
+        help=f"write the paper's figures into {PAPER_OUT.relative_to(REPO)}",
+    )
     args = ap.parse_args(argv)
 
     if args.list:
@@ -216,6 +246,10 @@ def main(argv=None):
                 print(f"  - {p}", file=sys.stderr)
             return 1
         print(f"doc/diagrams: {len(REGISTRY)} figures current, twinned and referenced")
+        return 0
+    if args.pdf:
+        for path in write_pdfs(PAPER_OUT, args.only):
+            print(f"wrote {path.relative_to(REPO)}")
         return 0
     written = write_svgs(args.out, args.only)
     for path in written:

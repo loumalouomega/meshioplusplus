@@ -133,7 +133,7 @@ Files only their vendor's software can read — Abaqus `.odb`, MSC Marc `.t16`, 
   <a href="https://loumalouomega.github.io/meshioplusplus/architecture"><img alt="meshio++ architecture: one C++ core holding the format registry, the operations layer and one of three mesh backends; the Python, C, Fortran, Julia, R, WebAssembly and C++ surfaces over it; and the CLIs, viewers, MCP server, Blender add-on, ParaView plugin and PhysicsNeMo adapter built on those" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/diagrams/architecture.svg" width="100%"></a>
 </p>
 
-One C++ core, six language surfaces, and the tools built on them; the [architecture page](https://loumalouomega.github.io/meshioplusplus/architecture) is the map, with every box linked to the page that owns it.
+One C++ core, the language surfaces over it, and the tools built on them; the [architecture page](https://loumalouomega.github.io/meshioplusplus/architecture) is the map, with every box linked to the page that owns it.
 
 Release v16.32.0 was about performance: the browser viewer renders from typed arrays instead of a VTP file, more readers and operations read through shared cursors and reuse scratch, `import meshioplusplus` loads formats lazily, and `transform` works on ragged meshes. C++ ABI 23 is a bump (`DistanceQuery` layout); see the [changelog](CHANGELOG.md) for details.
 

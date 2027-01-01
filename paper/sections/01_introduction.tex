@@ -1,0 +1,16 @@
+\section{Introduction}\label{sec:introduction}
+
+A simulation rarely stays in one program. The geometry comes from a CAD system, the mesh from a generator, the boundary conditions from a pre-processor, the solution from a solver, and the picture from a visualisation tool, and each has a file format of its own. Engineers therefore convert meshes all the time, usually with scripts written for one pair of formats, and learn by accident what a conversion dropped: the names of the boundary patches, the numbering, the nodes of the quadratic elements.
+
+meshio~\cite{meshio} showed that one small in-memory mesh and one reader and writer per format cover most of this need. It is a pure Python package, which makes it easy to read and extend, and which also sets its limits: text formats are parsed by an interpreter, a program in another language cannot call it, and its formats are not held to a common statement of what they keep.
+
+meshio++ starts from meshio and removes these limits. It keeps the Python interface, so that existing scripts run, and adds:
+\begin{itemize}
+\item a C++20 core that holds the formats and a layer of mesh operations, with the Python implementations kept as a second, independent engine (\cref{sec:design});
+\item a declaration, for every writable format, of what survives a write and a read, which the test suite compares with what does survive (\cref{sec:formats});
+\item operations on the meshes, from the surface of a volume to volume meshing, each held to a stated behaviour under motions of its input (\cref{sec:operations,sec:verification});
+\item interfaces for \Bindings{} language families over the same core (\cref{sec:languages}).
+\end{itemize}
+
+% claim: C9
+\paragraph{What is inherited.} The Python mesh model, the names of the cell types and the first readers and writers are meshio's. Compared line by line with meshio \MeshioVersion{}, \MeshioSharePercent{}\,\% of its Python package is still present, \MeshioLinesKept{} lines of \MeshioLines{}, and these are \InheritedPercent{}\,\% of this project's Python package. Of its \MeshioMeshes{} test meshes \MeshioMeshesKept{} are here unchanged. A further \MeshlaneLinesKept{} lines, most of them in the MED and OpenFOAM formats, come from meshlane~\cite{meshlane}, another fork. The file \texttt{paper/INHERITED.md} gives the figures for each format, and the script that measures them. Inheritance is wider than lines: a C++ reader written from a Python one owes it the knowledge of the format.

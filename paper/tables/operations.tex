@@ -1,0 +1,12 @@
+% Written by tools/gen_paper_numbers.py: edit the script, not this file.
+\begin{tabular}{lrrr}
+\toprule
+ & meshio++ & PyVista/VTK & trimesh \\
+\midrule
+surface of a volume & 102 & \textbf{93.8} & -- \\
+point normals & 291 & \textbf{122} & 498 \\
+Laplacian smoothing & \textbf{191} & 937 & 372 \\
+decimation to half & 2{,}269 & 4{,}628 & \textbf{778} \\
+signed distance & \textbf{1{,}059} & 3{,}552 & -- \\
+\bottomrule
+\end{tabular}

@@ -1,0 +1,14 @@
+\section{Formats}\label{sec:formats}
+
+meshio++ knows \Formats{} format names and reads \ReadableFormats{} of them; the others are variants for writing. They fall into families: the decks and result files of finite element codes, the meshes of computational fluid dynamics, the formats of visualisation tools, those of mesh generators, surface and point-cloud formats, and the exchange formats of CAD and additive manufacturing.
+
+\subsection{What a format keeps}
+
+% claim: C3
+No two formats can hold the same things, so a conversion loses something. We make the loss explicit. For each of the \WritableFormats{} writable formats a declaration states what comes back from a file it wrote: which cell types and whether their nodes keep their order, how exact the points are, which arrays survive and with which number type, and which kinds of regions. One mesh holding a cell of every linear type, arrays of several types and a region of each kind is written and read, and the outcome is compared with the declaration. A format that starts to lose something fails this test, and so does one that starts to keep more than it says, so that the declarations stay true in both directions.
+
+Of the writable formats, \FormatsEveryCell{} keep every linear cell type, \FormatsExactPoints{} return the points bit for bit, \FormatsPointData{} keep data at points, \FormatsCellData{} keep data on cells, and \FormatsRegions{} keep named regions. The documentation page with the whole matrix is generated from the same declarations.
+
+\subsection{Formats without a public description}
+
+Some result files have no public specification. Where files from the vendor's program could be obtained under a licence that allows it, readers were written from them and from public documentation, and checked against values that the vendor's tools or an independent reader produced. Where nothing public exists, meshio++ does not guess: it offers a short script that runs inside the vendor's own program and writes an open format. Readers that have been tried on few real files say so on their documentation page.

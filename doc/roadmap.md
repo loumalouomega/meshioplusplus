@@ -16,7 +16,7 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 | [4. Ecosystem reach](#ecosystem-reach) | Packaging, interop, MCP, Arrow, ML graphs | [04_ecosystem_reach.md](./roadmap_details/04_ecosystem_reach.md) |
 | [5. Performance](#performance) | Parallel runtimes, streaming I/O, XL memory & speed | [05_performance.md](./roadmap_details/05_performance.md) |
 | [7. SonarCloud findings](#sonarcloud-findings) | Duplication and complexity tracking | [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md) |
-| [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
+| [14. The paper](#paper) | Decisions, final runs, review and submission | [14_paper.md](./roadmap_details/14_paper.md) |
 | [23. Mesh generation](#mesh-generation) | The limits of the native tetrahedra | [23_mesh_generation.md](./roadmap_details/23_mesh_generation.md) |
 
 ## How this file works
@@ -336,7 +336,7 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
 
 ### 14.1 Decisions to take first **S, calendar-bound** {#paper-decisions}
 
-- **State today.** No `paper/` directory exists. `CITATION.cff` carries the software citation and the upstream meshio acknowledgements that 14.1.4 and 14.1.6 refer to.
+- **State today.** `paper/DECISIONS.md` has an entry for each with what is known, a recommendation and a proposed text for the disclosure; no decision or consent is recorded. Its notes on third parties come from search results of 1 January 2027, since the pages could not be opened. `paper/` is out of the sdist and of the code scans.
 - **Steps.**
   - **14.1.1 What kind of paper.** Recommended: one full software paper (12 to 20 pages) describing design, verification and performance, posted to arXiv and submitted to one journal; and, separately and later, a short JOSS-style note if the authors want a reviewed software citation.
   - **14.1.2 Venue after arXiv.** Candidates and what to check for each†: *Journal of Open Source Software* (a `paper.md` of about 250 to 1,000 words plus the repository itself under review; its scope and substantial-effort criteria; its policy on AI-assisted contributions, which has changed recently: *verify first*, since it may decide eligibility); *SoftwareX* (an original software publication of a few pages on its template, with a code metadata table); *ACM Transactions on Mathematical Software* (a full paper, optionally with a Collected Algorithms submission of the code); *Engineering with Computers*, *Advances in Engineering Software*, *Computer Physics Communications* (its program library); *SIAM Journal on Scientific Computing*'s software section.
@@ -344,68 +344,32 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
   - **14.1.4 Authors.** The list and order; written consent of every person named, including those in `CITATION.cff` who would be authors by virtue of upstream meshio's code (its author is listed there) and anyone whose contribution arrived through the `meshlane` fork; whether upstream authors are authors of *this* paper or are cited and acknowledged, which is theirs to say; affiliations, ORCID identifiers, a corresponding author, funding and competing-interest statements.
   - **14.1.5 Disclosure of AI assistance.** A large part of this repository was written with coding agents, and the commit history says so.
   - **14.1.6 Licence and place.** The manuscript under CC BY 4.0 (arXiv offers it†, and it is what most open-access journals require), its figures included, which is compatible with the diagrams being generated from MIT code.
-  - **14.1.7 The version described.** A paper describes one release. Choose it (the release current when 14.4 is run), and from then on the text says "version X.Y.Z" where it states a count or…
+  - **14.1.7 The version described.** A paper describes one release. Choose it (the release current when 14.4.5 is run), and from then on the text says "version X.Y.Z" where it states a count or…
 - **Done when.** `paper/DECISIONS.md` holds each decision with its date and who took it, and the consents are recorded there by name and date. ([Details →](./roadmap_details/14_paper.md#paper-decisions))
 
-### 14.2 Claims and outline **M** {#paper-outline}
+### 14.3 Related work and bibliography **S** {#paper-related}
 
-- **State today.** No `paper/CLAIMS.md` exists. The evidence a claim would cite is in the repository: `doc/conformance.md`, `doc/benchmarks.md`, `benchmark/*.csv`, `tests/python/` and the registry.
+- **State today.** The comparison is `paper/tools.csv` (a source for each cell), the bibliography `paper/references.bib` with 18 entries, nine with a DOI. `tools/check_bib.py` compares them with doi.org and runs in the `paper` workflow; it has not run with network access yet, and the DOIs, titles and years were confirmed from search results only.
 - **Steps.**
-  - **14.2.1 The claims table.** `paper/CLAIMS.md`: one row per claim the paper will make, with the evidence (a `doc/` page, a test, a CSV), how a reader reproduces it (a command), and its limitation.
-  - **14.2.2 What is inherited.** A paragraph and a table stating what comes from upstream meshio (the Python `Mesh` model, the readers and writers that began as its code, its test meshes) and from `meshlane`, and what is new here, measured and not estimated: by file, from `git log --follow` and the licence headers, with the method stated.
-  - **14.2.3 The outline** , with a page budget (for a 16-page target) and the page each section is written from: 1 Introduction and statement of need: who converts meshes and why a library, 1.5 pages.
-  - **14.2.4 Title, abstract, keywords.** Three candidate titles; an abstract within arXiv's limit (1,920 characters†) that states what the software is, what is new, one measured result and where…
-- **Done when.** Every section of the outline lists the claims it carries, every claim appears in exactly one section, and no claim lacks an evidence cell. ([Details →](./roadmap_details/14_paper.md#paper-outline))
-
-### 14.3 Related work and bibliography **S–M** {#paper-related}
-
-- **State today.** No bibliography or comparison table exists. The only citations in the repository are those of `doc/*.md` pages and the specification index below.
-- **Steps.**
-  - **14.3.1 The comparison.** A table of meshio++ against the tools a reader would otherwise use, on axes that can be checked: formats read and written (counted from each tool's own documentation at a stated version), languages, mesh operations beyond I/O, parallel execution, licence.
-  - **14.3.2 `paper/references.bib`.** BibLaTeX or BibTeX as the template decides.
+  - **14.3.2 The bibliography.** Run `tools/check_bib.py` where doi.org can be reached, correct what it finds, and collect the documentation's own references into `doc/references.md`.
   - **14.3.3 Format specifications** are cited as specifications (title, organisation, version, URL, date read), from the [specification index](#specification-index) once its entries have…
-- **Done when.** `tools/check_bib.py` passes, and the comparison table has no unsourced cell. ([Details →](./roadmap_details/14_paper.md#paper-related))
+- **Done when.** `tools/check_bib.py` passes with every DOI resolved. ([Details →](./roadmap_details/14_paper.md#paper-related))
 
-### 14.4 Experiments **M–L** {#paper-experiments}
+### 14.4 Experiments **S** {#paper-experiments}
 
-- **State today.** `benchmark/bench.py` (the curated comparison with upstream meshio that `benchmark/01_benchmark.ipynb` plots into `benchmark/plots/`, and a sweep over every format with `--sizes S,M,L --formats … --memory`), `benchmark/inputs.py` (the `example.msh` bracket and a generated tetrahedral cube), `tools/bench_ops.sh` over `src/cpp/benchmark/bench_ops.cpp` (the operation rows by tier and backend, with `--hash` digests), `tools/bench_instructions.py` (instruction counts, `benchmark/instructions_S.csv`), `benchmark/bench_backends.sh`.
+- **State today.** The protocol (`paper/experiments/README.md`), the comparison (`benchmark/compare.py`: reading and writing of eight formats, five operations, scaling over threads with digests) and `paper/experiments/run_all.sh` exist, and the results of tiers S and M for release 23.1.1 on a virtual machine with four cores are committed. The manuscript's numbers and tables are made from them.
 - **Steps.**
-  - **14.4.1 The protocol** , in `paper/experiments/README.md` before any run: the machine (CPU model, cores, memory, storage, operating system, compiler and flags, the wheel or the…
-  - **14.4.2 Reading and writing against other libraries.** For the formats two tools share: meshio++ (core, and its Python twin with `MESHIOPLUSPLUS_STRICT_CORE` unset, as two rows), upstream meshio, PyVista/VTK, trimesh for the surface formats; three sizes (about 10⁴, 10⁶ and 10⁷ cells: tier names of the harness); time and peak memory (`--memory`).
-  - **14.4.3 Operations.** A selection of rows from `bench_ops.cpp` that have a counterpart elsewhere (surface extraction, normals, decimation, smoothing, partitioning, a distance query against VTK's or trimesh's), with the same care; where there is no counterpart, strong scaling over threads on the three parallel backends, from `tools/bench_ops.sh`.
-  - **14.4.4 Correctness as an experiment.** Counts, not anecdotes, each produced by a command: formats by conformance class from `tools/gen_conformance_table.py`; fuzzing hours and the regression inputs under `tests/fuzz/regressions/`; the determinism matrix (backends times thread counts with equal digests); the upstream-meshio compatibility run from `tools/run_upstream_meshio_tests.py`.
-  - **14.4.5 Reproduction.** `paper/experiments/run_all.sh`: from a tagged release and a lock file of the compared tools' versions to every CSV under `paper/experiments/results/`, with the machine description written beside them; a container recipe (4.1.8's image as the base, once it exists) so a reviewer can run tier S in minutes.
-- **Done when.** `run_all.sh --tier S` regenerates every tier S number of the manuscript on a clean machine, and each figure and table of section 8 names the CSV it was drawn from. ([Details →](./roadmap_details/14_paper.md#paper-experiments))
-
-### 14.5 Figures and generated numbers **M** {#paper-figures}
-
-- **State today.** `doc/diagrams/gen_diagrams.py` writes SVG and PNG figures from `figures/REGISTRY`; no PDF output, no `paper/figures/` and no `tools/gen_paper_numbers.py` exist.
-- **Steps.**
-  - **14.5.1 Diagrams.** The architecture, layering and flow figures come from `doc/diagrams/gen_diagrams.py` (`figures/REGISTRY`), which writes SVG: add a `--pdf` output (through `rsvg-convert -f pdf`, the tool the PNG twins already use, so the text stays vector) into `paper/figures/`, and a paper-specific figure only by adding a function there, so the paper and the documentation never show two versions of one diagram.
-  - **14.5.2 Plots.** One script per plot under `paper/figures/` reading only the CSVs of 14.4.5 and writing PDF: no number typed into a script.
-  - **14.5.3 Generated numbers.** `tools/gen_paper_numbers.py` writes `paper/numbers.tex`, one `\newcommand` per count the text states, each computed: formats read and written from the registry (the table `tools/gen_format_table.py` generates), conformance classes, operations (the operations table of [architecture](./architecture.md#the-operations-layer)), pipeline steps (`tools/pipeline_steps.json`), C API functions (parsed from `bindings/c/include/meshioplusplus/meshioplusplus.h`), MCP tools (`TOOL_REGISTRY`), bindings, tests collected (`pytest --collect-only -q`, `ctest -N`), lines of code by language (a pinned counter, generated files and vendored code excluded and the exclusions listed).
-  - **14.5.4 A gallery.** One composed figure of what the library handles (a volume mesh cut open, a high-order surface, a CAD model meshed, a result field), rendered off-screen by `screenshot` or the software rasteriser from meshes built by a script, at 300 dpi; or stills from the [manim episodes](./manim.md#episodes).
-- **Done when.** `make -C paper figures numbers` regenerates every figure and `numbers.tex` from a clean checkout plus the results directory, and `git status` is clean afterwards. ([Details →](./roadmap_details/14_paper.md#paper-figures))
-
-### 14.6 Build and checks **S** {#paper-build}
-
-- **State today.** No `paper/main.tex`, `Makefile` or `paper` CI job exists.
-- **Steps.**
-  - **14.6.1 The source.** `paper/main.tex` on the plain `article` class (arXiv needs no template; the chosen journal's class is applied on a branch when 14.1.2 is decided), one file per section under `paper/sections/`, `numbers.tex`, `references.bib`, `figures/`.
-  - **14.6.2 Building.** `paper/Makefile` (`latexmk -pdf`), and a `paper` job in `.github/workflows/` triggered by changes under `paper/` and on demand, in a TeX Live container…
-  - **14.6.3 The arXiv tarball.** `make -C paper arxiv` writes `arxiv.tar.gz` holding only what arXiv needs: the `.tex` files, the generated `.bbl` (arXiv has not always run BibTeX or Biber: *verify first* what it does now and include the `.bbl` either way†), figures as PDF or PNG, no auxiliary files, no absolute paths, a `00README` only if the build needs directions†; and compiles it in an empty directory to prove it is self-contained.
-  - **14.6.4 Text checks** , advisory first: `chktex`; a spell check with a project word list; a check that every `\ref` and `\cite` resolves (warnings as errors); every figure and…
-  - **14.6.5 Accessibility and metadata.** PDF title, authors and keywords set through `hyperref`; alt text for figures where the class supports it; links coloured, not boxed.
-- **Done when.** The `paper` job builds the PDF and the arXiv tarball from a clean checkout and the tarball compiles alone. ([Details →](./roadmap_details/14_paper.md#paper-build))
+  - **14.4.5 The final runs.** At the version of 14.1.7, on a machine the authors can name: tiers S and M, and L, which has never run; then archive the results with the tag on Zenodo.
+- **Done when.** The committed results are those of the described version on the authors' machine. ([Details →](./roadmap_details/14_paper.md#paper-experiments))
 
 ### 14.7 Review and submission **S, calendar-bound** {#paper-submission}
 
-- **State today.** Depends on 14.1 to 14.6, none of which has started; no `paper/REVIEW.md` exists.
+- **State today.** Waits for 14.1 and 14.4.5. The checklist is `paper/REVIEW.md` and what to enter on arXiv `paper/arxiv_metadata.md`; neither has been used.
 - **Steps.**
-  - **14.7.1 Internal review.** A checklist in `paper/REVIEW.md`, signed off by each author: every claim of 14.2.1 is in the text as worded there and no stronger; every number regenerates (14.5.3, 14.4.5); 14.2.2's attribution has been read by someone who knows upstream meshio; limitations are in the paper and not only here; the disclosure of 14.1.5 is present; each comparison has been run at the compared tool's current release; no fixture or figure is used beyond its licence.
+  - **14.7.1 Internal review.** Each author signs the rows of `paper/REVIEW.md`; then one outside reader from the field, if the authors can find one.
   - **14.7.2 Posting to arXiv.** By an author, from their own account: this is not an agent's step.
   - **14.7.3 After the identifier exists.** In one change: `preferred-citation` (type `article`, the arXiv identifier and its DOI `10.48550/arXiv.<id>`†) in `CITATION.cff`, keeping the software…
-  - **14.7.4 The journal.** Submission on the journal's class from the branch of 14.6.1, with a cover letter, suggested reviewers where asked, and the code and data availability…
+  - **14.7.4 The journal.** Submission on the journal's class, on a branch of `paper/` with the class applied, with a cover letter, suggested reviewers where asked, and the code and data availability…
   - **14.7.5 The short note** , if 14.1.1 kept it: `paper/joss/paper.md` and `paper.bib` on JOSS's format†, written from the long paper's sections 1, 2 and 11, built by JOSS's own…
 - **Done when.** The arXiv identifier is in `CITATION.cff` and resolves, and the repository at the tag of 14.1.7 reproduces the tier S numbers of the posted PDF. ([Details →](./roadmap_details/14_paper.md#paper-submission))
 
@@ -429,7 +393,7 @@ Open work only; what shipped is in `CHANGELOG.md`.
 6. **Split Python packages on Windows ([4.7](#ecosystem-reach))** — the MSVC library recipe (4.7.1) needs a Windows machine.
 7. **Bindings and front ends** — IDE pipeline schema registration (4.25).
 8. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the 45 fixes on a `master` scan (7.1) and make the quality and duplication gates required (7.4).
-9. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
+9. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the draft, its checks and its build exist. The final runs (14.4.5) are made once, at the release 14.1.7 fixes, and then the review and submission (14.7).
 
 ### Dependency overview
 
@@ -439,9 +403,8 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
 7.1 clean reliability and security ratings ──► 7.4 required gates
 4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.18.7 public endpoint ──► a Cloudflare Worker, with the embedded server in WASM
-14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
-4.1.8 container image ──► 14.4.5 (the reviewer's container)
-4.1 registries ──► 14.2.3's availability section (optional)
+14.1 decisions ──► 14.4.5 final runs ──► 14.7 review and submission
+4.1 registries ──► the paper's availability section (optional)
 ```
 
 ### Milestones

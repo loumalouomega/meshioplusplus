@@ -1,0 +1,11 @@
+\section{Limitations}\label{sec:limitations}
+
+Meshes are held in memory by one process. The library reads partitioned files and can write them, but it has no distributed mesh, and a mesh larger than the memory of one machine has to be treated in pieces.
+
+Support for a format is not uniform. The declarations say what is kept, but they are about one small mesh. Several readers of vendors' result files were written from few examples, and have never been run beside the vendor's program because we have no licence for it.
+
+Binary formats that mirror the arrays in memory are read no faster than by NumPy, and small meshes gain little from threads. Operations are made to be reproducible first, and a library dedicated to one of them can be faster.
+
+Two engines for most formats mean two places for an error, and a shared misreading of a specification would not be found by comparing them. Files written by other programs are the remedy, and there are fewer of them than we would like.
+
+Meshing from CAD models and the constrained tetrahedral meshers need optional packages, some of them under licences more restrictive than that of the core.

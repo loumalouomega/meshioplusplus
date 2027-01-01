@@ -72,10 +72,13 @@ def _load_known(path: pathlib.Path) -> set[str]:
     return known
 
 
-def _download_sdist(dest: pathlib.Path) -> pathlib.Path:
-    meta = json.loads(
-        urllib.request.urlopen("https://pypi.org/pypi/meshio/json", timeout=30).read()
-    )
+def download_sdist(
+    dest: pathlib.Path, version: str | None = None, name: str = "meshio"
+) -> pathlib.Path:
+    """Extract a project's sdist (the latest, or a version's) and return its root."""
+    release = f"{version}/" if version else ""
+    url = f"https://pypi.org/pypi/{name}/{release}json"
+    meta = json.loads(urllib.request.urlopen(url, timeout=30).read())
     sdist_url = [u for u in meta["urls"] if u["packagetype"] == "sdist"][0]["url"]
     raw = urllib.request.urlopen(sdist_url, timeout=60).read()
     with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tf:
@@ -107,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         sdist_dir = (
             args.sdist_dir
             if args.sdist_dir is not None
-            else _download_sdist(pathlib.Path(tmp_ctx.name))  # type: ignore[union-attr]
+            else download_sdist(pathlib.Path(tmp_ctx.name))  # type: ignore[union-attr]
         )
         tests_dir = sdist_dir / "tests"
         (tests_dir / "conftest.py").write_text(_CONFTEST, encoding="utf-8")

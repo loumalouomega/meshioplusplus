@@ -1,0 +1,27 @@
+\section{Operations}\label{sec:operations}
+
+A converter soon needs more than conversion: the surface of a volume, a coarser mesh, a field moved to another mesh. meshio++ has a layer of such operations, written against the same access functions as the formats. \cref{tab:families} lists them by family. \PipelineSteps{} of them can be chained in a settings file, which each interface runs with the same engine.
+
+\begin{table}
+\centering\small
+\begin{tabular}{@{}lp{10.5cm}@{}}
+\toprule
+Family & Examples \\
+\midrule
+Inspection & quality measures, conformity, defects, distance between meshes \\
+Topology & surface of a volume, partitioning, reordering, merging, node welding \\
+Refinement & uniform and marked refinement, its undoing, agglomeration, decimation \\
+Remeshing & surface and volume adaptation to a size field, smoothing, untangling \\
+Generation & tetrahedral meshes of a surface or a CAD model, octree meshes, boundary layers \\
+Cutting & slices, clips, isosurfaces, signed distance, Boolean operations \\
+Fields & gradients, interpolation with conservation, error estimates, modal and spectral tools \\
+Repair & holes, non-manifold edges, intersections, wrapping \\
+\bottomrule
+\end{tabular}
+\caption{The families of operations.}
+\label{tab:families}
+\end{table}
+
+Where a published algorithm is the accepted one we use it, for example decimation by quadric error~\cite{garland} and exact geometric predicates~\cite{shewchuk}. Where an established program does the work, as TetGen~\cite{tetgen} does for constrained tetrahedral meshes, an operation can call it when it is installed and its licence suits the user.
+
+Two rules hold for all operations. One that changes only data leaves the points, the cells and their order bit for bit as they were. One that changes the cells carries the regions along, so that a boundary named in the input is still named in the output; when a region cannot be carried, the user is told.

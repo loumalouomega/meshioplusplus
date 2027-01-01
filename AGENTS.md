@@ -52,6 +52,7 @@ Run from the repository root unless specified otherwise.
 | C++ includes | `tools/include-cleanup.sh --check` with HDF5/netCDF installed; unused includes fail, missing-include suggestions are advisory |
 | C++ clang-tidy | `tools/tidy-diff.sh --base origin/master`: every check of `.clang-tidy` on the changed lines (CI's `tidy-diff` job); fix or `// NOLINT(<check>): <reason>`; baselines for the existing debt live in `tools/tidy/` (`tools/tidy_baseline.py`); see [static analysis](doc/static_analysis.md#clang-tidy) |
 | C++ performance audit | `tools/performance-tidy.sh --jobs 4`; advisory `performance-*` findings, fatal parsing/tool failures; see [benchmarks](doc/benchmarks.md#clang-tidy-performance-audit) for coverage and ABI review |
+| Paper | `make -C paper`, then `make -C paper check`; numbers and tables are generated (`tools/gen_paper_numbers.py`), never typed; see [paper/README.md](paper/README.md) |
 | Docs (VitePress) | In `doc/`: `npm install`, then `npm run docs:build` (or `npm run docs:dev`) |
 | Doxygen reference | In `doc/`: `doxygen Doxyfile`; after the VitePress build, copy `doxygen-build/html` to `.vitepress/dist/api` |
 | Python notebook outputs | `PYVISTA_OFF_SCREEN=true jupyter nbconvert --to notebook --execute --inplace --ExecutePreprocessor.store_widget_state=False example/python/*.ipynb` (a stored widget state is 1.4 MB of JavaScript) |

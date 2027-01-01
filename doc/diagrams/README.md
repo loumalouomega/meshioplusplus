@@ -18,6 +18,7 @@ doc/diagrams/
 ```sh
 python3 doc/diagrams/gen_diagrams.py            # every SVG + PNG twin into doc/public/diagrams/
 python3 doc/diagrams/gen_diagrams.py --check    # what CI's lint job runs
+python3 doc/diagrams/gen_diagrams.py --pdf      # the paper's own figures, into paper/figures/
 ```
 
 The generator is standard library only, so it runs on any Python 3.10+ with no build and no `meshioplusplus` import. PNG twins are rasterised at 2x with `rsvg-convert` (falling back to `inkscape`, then ImageMagick); their bytes are not pinned because rasterisers differ per machine, only that they exist at the expected size.
@@ -38,3 +39,5 @@ The cell-type figures do not transcribe node orderings. `diaglib/tables.py` read
 ## Adding a figure
 
 Write a function returning `Canvas(...).render()` in the right `figures/*.py`, add it to that module's `FIGURES` dict, embed it in a page as `![one-sentence alt text](/diagrams/<name>.svg)`, regenerate, and commit the SVG and PNG. The check fails on an unreferenced or stale figure, so a figure cannot be added and forgotten.
+
+A figure for the [paper](https://github.com/loumalouomega/meshioplusplus/tree/main/paper) goes into `figures/paper.py` and its `PAPER` dict instead: drawn 520 units wide, so that its labels are readable on a page, and written as PDF by `--pdf` with `rsvg-convert`.

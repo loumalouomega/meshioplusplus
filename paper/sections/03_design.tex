@@ -1,0 +1,39 @@
+\section{Design}\label{sec:design}
+
+\begin{figure}
+\centering
+\includegraphics[width=\textwidth]{layers}
+\caption{The layers of meshio++. One core holds the registry of formats and the operations; every language interface and tool is built over it.}
+\label{fig:architecture}
+\end{figure}
+
+\cref{fig:architecture} shows the parts, which this section describes from the mesh outwards.
+
+\subsection{The mesh}
+
+A mesh is an array of points, a list of blocks of cells of one type, and named arrays over points, cells or the whole mesh. This is meshio's model. Two things were added to it. Polygons and polyhedra, whose cells differ in size, are stored as offsets into one connectivity array, so that the meshes of finite volume codes need no special path. And groups are first-class: a \emph{region} is a named set of points, cells or sides, with the dimension and the integer tag its format gave it. Gmsh's physical groups, Exodus's side sets, Abaqus's surfaces and OpenFOAM's patches all become regions, which is what makes it possible to convert one into another (\cref{fig:regions}).
+
+\begin{figure}
+\centering
+\includegraphics[width=\textwidth]{groups}
+\caption{Each format's way to name a part of the mesh maps to one kind of object, a region.}
+\label{fig:regions}
+\end{figure}
+
+\subsection{Two engines}
+
+% claim: C1
+Most formats have two implementations, one in the C++ core and one in Python. The Python one is often meshio's, kept and extended. A call goes to the core first. If the core declines the file, because it uses a feature the core does not support, the Python implementation is tried, and a bad file is reported by whichever engine recognised it. A switch turns every such fallback into an error, which is how the tests prove that the core did the work.
+
+The pair has a cost, since a format is written twice, and a use: the two engines are compared with each other on every format that has both, a test that neither could provide alone.
+
+\subsection{One registry}
+
+% claim: C2
+A format is one row in a table of the core: its name, its extensions, a reader, a writer and their options. Every interface finds formats there. A new format therefore reaches the command line, the C interface and the browser without code for each, and the interfaces cannot disagree about what is supported.
+
+The core does not fix how a mesh is stored. Formats and operations are written against a small set of access functions, with three storage layouts beneath them: one that mirrors the Python object, so that arrays cross the language boundary without a copy; one with fixed types, used in the browser; and one shaped like the model of the Kratos Multiphysics framework.
+
+\subsection{Optional parts}
+
+The core needs no other library. Compression, HDF5 and netCDF are found at build time. Larger programs, such as the OpenCASCADE geometry kernel and the Netgen and MMG meshers, are reached through a table of providers that separate packages fill when they are installed. An installation that only converts files stays small, and a licence that differs from that of the core stays in its own package.

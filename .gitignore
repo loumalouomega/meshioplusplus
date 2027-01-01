@@ -138,3 +138,8 @@ bindings/julia/MeshioPlusPlus/Manifest.toml
 # scikit-build-core build tree of the add-on
 packages/python/*/build/
 requirements/*/node_modules/
+
+# The paper's build (paper/Makefile)
+paper/main.*
+!paper/main.tex
+paper/arxiv*

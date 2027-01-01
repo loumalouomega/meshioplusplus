@@ -1,6 +1,6 @@
 # Architecture
 
-meshio++ is one C++ core with six language surfaces on top of it and a set of tools built on those surfaces. This page is the map; every box below links to the page that owns it.
+meshio++ is one C++ core with the language surfaces on top of it and a set of tools built on those surfaces. This page is the map; every box below links to the page that owns it.
 
 ![meshio++ architecture: one C++ core holding the format registry, the operations layer and one of three mesh backends; the Python, C, Fortran, Julia, R, WebAssembly and C++ surfaces over it; and the CLIs, viewers, MCP server, Blender add-on, ParaView plugin and PhysicsNeMo adapter built on those](/diagrams/architecture.svg)
 
@@ -8,8 +8,8 @@ meshio++ is one C++ core with six language surfaces on top of it and a set of to
 
 Everything compiles into a single object library, `meshioplusplus_core_obj` (C++20), and every optional dependency compiles out when it is absent, so the core is dependency-free by default. Four things live in it.
 
-- **The format registry** — [79 readable and 72 writable formats](./formats.md) (80 distinct core formats; five more are Python-only), each a reader and a writer over the uniform mesh API, registered in one dispatch table (`registry.cpp`: format name to reader and writer, file extension to default format). The Python binding keeps one function per format and dispatches in Python; every flat binding (C, Fortran, Julia, R, WebAssembly, the native CLI) dispatches through this table, which is why a new C++ format must be registered there to be reachable from them.
-- **The operations layer** — 46 mesh operations and 6 data operations, described below.
+- **The format registry** — [every format](./formats.md) the core knows, each a reader and a writer over the uniform mesh API, registered in one dispatch table (`registry.cpp`: format name to reader and writer, file extension to default format). The Python binding keeps one function per format and dispatches in Python; every flat binding (C, Fortran, Julia, R, WebAssembly, the native CLI) dispatches through this table, which is why a new C++ format must be registered there to be reachable from them.
+- **The operations layer** — operations on meshes and on their data, described below.
 - **The `detail/` kernels** — the shared machinery the formats and operations are built from: the face and edge tables (`cell_faces`, `cell_edges`), the single owners of cell indexing and region remapping (`cell_index`, `region_remap`), the marching-tetrahedra cutter, the spatial hash, the polyhedron kernel, the refinement templates and the provenance scope.
 - **The mesh backend** — exactly one per build, selected by `MESHIOPLUSPLUS_MESH_BACKEND`: the meshio-mirroring `MESHIO` layout the Python wheel uses, the canonical `NATIVE` layout the WebAssembly build uses, or the Kratos-style `KRATOS` ModelPart. Formats, operations and bindings never touch a backend's own members; they go through the [uniform mesh API](./cpp_backends.md), which is what lets one implementation compile under all three.
 

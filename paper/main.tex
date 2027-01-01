@@ -1,0 +1,53 @@
+\pdfoutput=1
+% The manuscript (doc/roadmap.md, section 14). Numbers come from numbers.tex and
+% tables/, which tools/gen_paper_numbers.py writes; none is typed into the text.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[margin=25mm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hyphens]{url}
+\usepackage[numbers]{natbib}
+\usepackage[colorlinks=true,allcolors=blue!55!black]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\graphicspath{{figures/}}
+\lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+  xleftmargin=1.5em,showstringspaces=false}
+\emergencystretch=2em
+\input{numbers}
+\input{metadata}
+\hypersetup{pdftitle={\papertitle},pdfauthor={\pdfauthors},pdfkeywords={\paperkeywords}}
+
+\title{\papertitle}
+\author{\paperauthors}
+\date{Draft, describing version \Version}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+\input{abstract}
+\end{abstract}
+\noindent\textbf{Keywords:} \paperkeywords
+
+\input{sections/01_introduction}
+\input{sections/02_related}
+\input{sections/03_design}
+\input{sections/04_formats}
+\input{sections/05_operations}
+\input{sections/06_languages}
+\input{sections/07_verification}
+\input{sections/08_performance}
+\input{sections/09_applications}
+\input{sections/10_limitations}
+\input{sections/11_availability}
+\input{sections/12_statements}
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+\end{document}

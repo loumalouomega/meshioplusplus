@@ -1,0 +1,60 @@
+name: paper
+
+# The manuscript under paper/ (roadmap section 14): the PDF and the arXiv archive, and
+# the checks of its text. Not part of any release.
+
+on:
+  pull_request:
+    paths:
+      - "paper/**"
+      - "tools/gen_paper_numbers.py"
+      - "tools/check_paper.py"
+      - "tools/check_bib.py"
+      - "requirements/paper.txt"
+      - "doc/diagrams/**"
+      - ".github/workflows/paper.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paper:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Install TeX
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends latexmk chktex lmodern \
+            texlive-latex-recommended texlive-latex-extra texlive-fonts-recommended \
+            cm-super librsvg2-bin
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Draw the plots from the results
+        run: |
+          python -m pip install --require-hashes -r requirements/paper.txt
+          python paper/figures/io_times.py && python paper/figures/scaling.py
+          git checkout -- paper/figures
+      - name: Build the PDF
+        run: make -C paper
+      - name: Check the text, the numbers and the bibliography
+        run: make -C paper check
+      - name: Resolve the DOIs
+        run: python3 tools/check_bib.py
+      - name: Draw the diagrams
+        run: python3 doc/diagrams/gen_diagrams.py --pdf && git checkout -- paper/figures
+      - name: Read the text with chktex (advisory)
+        continue-on-error: true
+        run: cd paper && chktex -q -n1 -n8 -n12 -n13 -n24 -n36 main.tex
+      - name: Build the arXiv archive
+        run: make -C paper arxiv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paper
+          path: |
+            paper/main.pdf
+            paper/arxiv.tar.gz

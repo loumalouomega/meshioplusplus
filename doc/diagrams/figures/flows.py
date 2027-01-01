@@ -1108,11 +1108,8 @@ def roadmap_map():
             "§14 the paper",
             [
                 ("14.1 decisions", "S"),
-                ("14.2 claims and outline", "M"),
-                ("14.3 related work", "M"),
-                ("14.4 experiments", "L"),
-                ("14.5 figures and numbers", "M"),
-                ("14.6 build and checks", "S"),
+                ("14.3 bibliography", "S"),
+                ("14.4 final runs", "S"),
                 ("14.7 review and submission", "S"),
             ],
             [(0, 1), (3, 4)],

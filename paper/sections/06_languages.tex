@@ -1,0 +1,10 @@
+\section{Language interfaces}\label{sec:languages}
+
+C++ programs use the core directly, as a library, as a single header or as a C++20 module. All other languages except Python and JavaScript go through a C interface of \CFunctions{} functions. Its rules are few. An object is an opaque handle that its creator frees. A setter copies; a getter lends, until the object changes. No exception crosses the boundary: a function returns a status, and the message is read separately. Structures of options end in reserved space, so that one can grow without breaking programs already compiled.
+
+% claim: C7
+Fortran, Julia, R, MATLAB and Octave, and Rust wrap these functions in the manner of each language. Many interfaces to one core will drift apart unless something prevents it. Here the C header is parsed by a test, which requires every function in it to be wrapped in each language or to be listed with the reason why not. The declarations of sizes and offsets are compared in the same way.
+
+The Python interface is bound to C++ directly, and arrays pass between the two without a copy in both directions where their layout allows it. In the browser the core runs as WebAssembly; the viewer of the project is built on it, and a file opened there never leaves the user's machine.
+
+The same operations are offered to language-model agents, through a server with \McpTools{} tools that speaks the Model Context Protocol. Its tools are generated from the signatures of the public functions or checked against them, so an agent is offered what the library has and no more, and all paths are confined to a directory that the user names.

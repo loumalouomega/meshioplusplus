@@ -1,0 +1,16 @@
+\section{Related work}\label{sec:related}
+
+\cref{tab:tools} sets meshio++ beside tools that a reader might use instead. Counts of formats are not directly comparable, since each project draws the line between a format and a variant differently and some count images; the source of every cell is recorded with the table's data in \texttt{paper/tools.csv}.
+
+\begin{table}
+\centering\footnotesize\setlength{\tabcolsep}{4pt}
+\input{tables/tools}
+\caption{Tools that read, write and process meshes. ``Not stated'' marks what we did not find in the tool's documentation; MOAB's formats depend on how it was built.}
+\label{tab:tools}
+\end{table}
+
+meshio is the direct ancestor. The Visualization Toolkit~\cite{vtk} reads many simulation formats into its own data structures and has the widest set of filters; PyVista~\cite{pyvista} gives it a concise Python interface. It writes few formats other than its own, so it is a strong sink for a conversion and a weaker source. MOAB~\cite{moab} is a database for meshes with readers and writers around a parallel native format, made to sit beneath a simulation code.
+
+Another family handles surfaces. trimesh, Open3D~\cite{open3d} and MeshLab~\cite{meshlab} offer more on triangle meshes and point clouds than meshio++ does in some areas, such as scan processing in MeshLab, but have no volume elements, or only borrow them. Assimp~\cite{assimp} covers the formats of computer graphics.
+
+Mesh generators and finite element libraries read and write meshes as part of their work. Gmsh~\cite{gmsh} is often used as a converter; libMesh~\cite{libmesh} and deal.II~\cite{dealii} read what their users need. In all three, the format layer serves the program around it. meshio++ inverts this: the formats are the product, and the operations exist to prepare a mesh for its next program.

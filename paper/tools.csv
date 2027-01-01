@@ -1,0 +1,10 @@
+tool,cite,version,reads,writes,languages,operations,licence,source
+meshio++,,,,,"C, C++, Fortran, JavaScript, Julia, MATLAB, Python, R, Rust","surfaces, volumes, fields, meshing",MIT; Julia binding GPL-3,"this repository; the counts are those of numbers.tex"
+meshio,meshio,5.3.5,29,33,Python,none,MIT,"len(meshio._helpers.reader_map) and len(meshio._helpers._writer_map); licence: PyPI"
+PyVista/VTK,pyvista,0.49.3,59,12,"C++, Python","surfaces, volumes, fields",MIT; VTK BSD-3,"distinct classes of pyvista.core.utilities.reader.CLASS_READERS (images included) and distinct mesh extensions of the _WRITERS of its dataset classes; licence: PyPI"
+trimesh,trimesh,5.2.6,12,8,Python,surfaces,MIT,"trimesh.exchange.load.mesh_loaders without those it takes from meshio, and trimesh.exchange.export._mesh_exporters, each format once; licence: PyPI"
+Open3D,open3d,0.20.0,6,not stated,"C++, Python","surfaces, point clouds",MIT,"https://www.open3d.org/docs/latest/tutorial/geometry/file_io.html, searched 2027-01-01; licence: PyPI"
+PyMeshLab,meshlab,2025.7,23,not stated,"C++, Python",surfaces,GPL-3,"https://pymeshlab.readthedocs.io/en/latest/io_format_list.html, searched 2027-01-01; licence: PyPI"
+Gmsh,gmsh,5.0.0,not stated,not stated,"C, C++, Fortran, JavaScript, Julia, Python",meshing,AGPL-3+,"https://gmsh.info/doc/texinfo/gmsh.html, searched 2027-01-01; licence: PyPI"
+MOAB,moab,5.6.0,by build,by build,not stated,mesh database,LGPL,"https://web.cels.anl.gov/projects/sigma/docs/moab/tools_mbconvert.html, searched 2027-01-01 (`mbconvert -l` lists what a build has); licence: its 2004 announcement"
+Assimp,assimp,not stated,over 40,not stated,"C++, with bindings",none,BSD-3,"its README, searched 2027-01-01"

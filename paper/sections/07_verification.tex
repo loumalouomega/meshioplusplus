@@ -1,0 +1,18 @@
+\section{Verification}\label{sec:verification}
+
+A library that converts data should be trusted for a reason. meshio++ has \CppTests{} test functions in C++ and \PythonTests{} in Python, some of which run over many cases. The kinds of test matter more than their number.
+
+\paragraph{Round trips.} The declarations of \cref{sec:formats} are compared with what each format does.
+
+\paragraph{Engine against engine.} Files written by one engine are read by the other, and the two readers are given the same files, including files that other programs wrote.
+
+% claim: C4
+\paragraph{Metamorphic relations.} The right answer of a geometric operation is often unknown, but its behaviour under a change of the input is not~\cite{segura}. Each of \RelationOperations{} public operations declares one: the mesh is rotated, moved and scaled, the operation is applied, and the result must be the original result, moved in the same way, with every length, area or volume it reports scaled by the right power. An operation without a relation must give its reason, or the test suite fails. Where an operation falls short of its relation, the declaration states the narrower guarantee and why.
+
+% claim: C6
+\paragraph{Hostile files.} A reader must return a mesh or refuse the file, whatever the bytes. Every native reader is fuzzed with address and undefined-behaviour checks~\cite{asan}, and the \FuzzRegressions{} inputs that once broke a rule are replayed on every change. A count in a header is never trusted: memory is requested only once the bytes that should follow have been seen.
+
+% claim: C5
+\paragraph{Determinism.} An operation gives the same bytes with any number of threads and with each of the parallel runtimes the core can be built with. The benchmark programs compute a digest of every result and fail if two differ. This costs some speed, since sums are formed in a fixed order, and repays it whenever two runs have to be compared.
+
+\paragraph{Compatibility.} The test suite of meshio \MeshioVersion{} is run against meshio++ under meshio's name. \UpstreamDivergences{} of its cases behave differently on purpose, and each is listed with the reason.

@@ -4,6 +4,8 @@ How does the meshio++ C++ core compare with the original pure-Python [meshio](ht
 
 Both libraries expose an identical `Mesh` / `read` / `write` API, so the harness ([`benchmark/bench.py`](https://github.com/loumalouomega/meshioplusplus/blob/main/benchmark/bench.py)) hands one geometry to each and times it. The legacy pure-Python meshio is imported from source (it needs no build); meshio++ is the installed package. The headline input is the bundled **`example.msh`** — a real Gmsh mesh of a mechanical bracket (~52k nodes, ~293k cells, mixed triangles + tetrahedra). Reproduce everything with [`benchmark/01_benchmark.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/benchmark/01_benchmark.ipynb).
 
+For a comparison with the current releases of meshio, PyVista/VTK and trimesh at one million cells, on stated terms and with the rows where meshio++ is slower, see [`paper/experiments/`](https://github.com/loumalouomega/meshioplusplus/tree/main/paper/experiments): `benchmark/compare.py` measures it and `run_all.sh` repeats it from locked versions.
+
 ## Where the C++ core helps (and where it doesn't)
 
 meshio++ moves the parsing/serialising hot loops into C++, so the win is largest exactly where pure-Python is slowest — **text/ASCII formats**:
