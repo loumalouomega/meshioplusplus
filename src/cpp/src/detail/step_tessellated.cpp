@@ -104,7 +104,8 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
         const auto first = static_cast<std::size_t>(rings.mStart[f]);
         const auto last = static_cast<std::size_t>(rings.mStart[f + 1]);
         for (std::size_t k = first + 1; k + 1 < last; ++k) {
-            const std::int64_t a = rings.mNodes[first], b = rings.mNodes[k], c = rings.mNodes[k + 1];
+            const std::int64_t a = rings.mNodes[first], b = rings.mNodes[k],
+                               c = rings.mNodes[k + 1];
             if (a == b || b == c || a == c)
                 continue;
             nodes.insert(nodes.end(), {a, b, c});
@@ -188,8 +189,8 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
                     throw WriteError(std::string(kStepTessPrefix) + "a coordinate is not finite");
             text += (text.empty() ? "" : ",") + StepStream::Triple(p_point);
         }
-        const std::int64_t coordinates = st.Ent(
-            "COORDINATES_LIST(''," + std::to_string(points.size()) + ",(" + text + "))");
+        const std::int64_t coordinates =
+            st.Ent("COORDINATES_LIST(''," + std::to_string(points.size()) + ",(" + text + "))");
         const bool reverse = closed[piece] != 0 && volume[piece] < 0.0;
         std::string faces;
         for (std::size_t j = i, stop = i; j < end; j = stop) {
@@ -203,8 +204,8 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
                 place[static_cast<std::size_t>(points[k])] = static_cast<std::int64_t>(k + 1);
             std::string index, triangles;
             for (const std::int64_t p : used)
-                index += (index.empty() ? "" : ",") +
-                         std::to_string(place[static_cast<std::size_t>(p)]);
+                index +=
+                    (index.empty() ? "" : ",") + std::to_string(place[static_cast<std::size_t>(p)]);
             for (std::size_t k = 0; k < used.size(); ++k)
                 place[static_cast<std::size_t>(used[k])] = static_cast<std::int64_t>(k + 1);
             for (std::size_t k = j; k < stop; ++k) {

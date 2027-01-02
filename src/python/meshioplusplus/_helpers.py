@@ -426,7 +426,7 @@ def read(
     time_step: int = 0,
     piece: Union[int, None] = None,
     ghosts: str = "keep",
-    cache: Union[str, os.PathLike, None] = None,
+    cache: Union[str, os.PathLike[str], None] = None,
     sha256: Union[str, Mapping[str, str], None] = None,
 ) -> Mesh:
     """Reads an unstructured mesh with added data.
@@ -506,7 +506,7 @@ def _expected_sha256(filename: Any, sha256: Any) -> Union[str, None]:
 def read_metadata(
     filename: Any,
     file_format: Union[str, None] = None,
-    cache: Union[str, os.PathLike, None] = None,
+    cache: Union[str, os.PathLike[str], None] = None,
     sha256: Union[str, Mapping[str, str], None] = None,
 ) -> dict[str, Any]:
     """Summarize a mesh file without loading its heavy arrays.

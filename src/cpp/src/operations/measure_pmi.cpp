@@ -121,8 +121,8 @@ Mesh mp_label(const Mesh& rScan, const Mesh& rReference, double MaxDistance, dou
         };
         for (std::size_t k = first; k < last; ++k) {
             const Vec3 p = point(k), q = point(k + 1 < last ? k + 1 : first);
-            const Vec3 c = MathUtils::Cross(MathUtils::Sub(p, point(first)),
-                                            MathUtils::Sub(q, point(first)));
+            const Vec3 c =
+                MathUtils::Cross(MathUtils::Sub(p, point(first)), MathUtils::Sub(q, point(first)));
             for (std::size_t i = 0; i < 3; ++i) {
                 sum[i] += p[i];
                 normal[i] += c[i];
@@ -171,7 +171,9 @@ public:
     /// its fit and still be measured, which has to be further than a part that
     /// is to fail its check strays.
     PmiPlanner(const Mesh& rReference, JsonValue Table, double FitTolerance, PmiPlan& rPlan)
-        : mrReference(rReference), mTable(std::move(Table)), mFitTolerance(FitTolerance),
+        : mrReference(rReference),
+          mTable(std::move(Table)),
+          mFitTolerance(FitTolerance),
           mrPlan(rPlan) {}
 
     void Run() {
@@ -401,8 +403,7 @@ PmiPlan plan_pmi(const Mesh& rMesh, const JsonValue& rSpec) {
         if (r_member.mKey != "reference" && r_member.mKey != "max_distance" &&
             r_member.mKey != "max_angle" && r_member.mKey != "tolerance")
             mp_refuse("unknown key '" + r_member.mKey + "'");
-    const std::string path =
-        p_pmi->IsString() ? p_pmi->mString : mp_text(r_options, "reference");
+    const std::string path = p_pmi->IsString() ? p_pmi->mString : mp_text(r_options, "reference");
     const double reach = mp_number(r_options, "max_distance", mp_reach(rMesh));
     const double fit = mp_number(r_options, "tolerance", reach);
     if (path.empty()) {

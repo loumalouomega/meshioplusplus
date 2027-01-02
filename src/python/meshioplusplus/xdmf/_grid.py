@@ -18,11 +18,7 @@ from .._grid import lattice_cells
 from .._mesh import CellBlock, Mesh
 from .._read_limits import check_expansion, open_hdf5
 from .._regions import Region
-from .common import (
-    translate_mixed_cells,
-    xdmf_to_meshio_type,
-    xdmf_to_numpy_type,
-)
+from .common import translate_mixed_cells, xdmf_to_meshio_type, xdmf_to_numpy_type
 
 #: How deep grids may nest before the reader refuses them.
 MAX_DEPTH = 64

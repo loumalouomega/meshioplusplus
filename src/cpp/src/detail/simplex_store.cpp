@@ -113,8 +113,8 @@ void sstore_collect(const Mesh& rMesh, int Target, bool Float32, SimplexPayload&
                    std::to_string(cells.NumCells());
     }
     if (!dropped.empty())
-        rOut.mNotes.emplace_back("physicsnemo.mesh.Mesh is single-manifold-dim; dropped " + dropped +
-                                 " -- export each dimension as its own Mesh");
+        rOut.mNotes.emplace_back("physicsnemo.mesh.Mesh is single-manifold-dim; dropped " +
+                                 dropped + " -- export each dimension as its own Mesh");
     if (kept.empty() && rMesh.NumCellBlocks() != 0)
         rOut.mNotes.emplace_back("no cells at the selected dimension survive; points only");
 

@@ -179,7 +179,7 @@ private:
     std::unordered_map<std::int64_t, std::size_t> mRepOf;  // instance -> index
     std::vector<std::size_t> mGroupOf;                     // union-find over mReps
     std::vector<std::vector<std::size_t>> mMembers;        // per group: its representations
-    std::vector<std::int64_t> mProductOf;                  // per rep and group: a PRODUCT_DEFINITION, or 0
+    std::vector<std::int64_t> mProductOf;  // per rep and group: a PRODUCT_DEFINITION, or 0
     std::map<std::size_t, std::vector<Ap242Child>> mChildren;  // per group
     std::set<std::size_t> mPlaced;                             // groups that are children
     std::vector<std::uint8_t> mActive;                         // per group: being emitted
@@ -218,15 +218,16 @@ void Ap242Reader::CollectReps() {
                               name != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION");
         if (!shape)
             continue;
-        auto args =
-            StepFile::Args(r_instance, complex ? std::string_view("REPRESENTATION") : r_instance.mKeyword);
+        auto args = StepFile::Args(
+            r_instance, complex ? std::string_view("REPRESENTATION") : r_instance.mKeyword);
         if (!args || !args->SkipItems(1) || !args->Item())
             continue;
         Ap242Rep rep;
         rep.mItems = args->Refs();
         std::int64_t context = 0;
         if (args->Item() && args->Ref(context)) {
-            if (auto units = mrFile.Args(context, "GLOBAL_UNIT_ASSIGNED_CONTEXT"); units && units->Item())
+            if (auto units = mrFile.Args(context, "GLOBAL_UNIT_ASSIGNED_CONTEXT");
+                units && units->Item())
                 for (const std::int64_t unit : units->Refs())
                     if (mrFile.Is(unit, "LENGTH_UNIT"))
                         if (const double f = step_unit_factor(mrFile, unit); f > 0.0)
@@ -603,9 +604,10 @@ void Ap242Reader::EmitBody(const Ap242Body& rBody, const Ap242Frame& rFrame,
                            const std::string& rProduct) {
     if (rBody.mFaceOf.empty())
         return;
-    check_expansion((mXyz.size() + rBody.mXyz.size() + mTriangles.size() + rBody.mTriangles.size()) *
-                        sizeof(double),
-                    mrFile.Size(), "a STEP assembly");
+    check_expansion(
+        (mXyz.size() + rBody.mXyz.size() + mTriangles.size() + rBody.mTriangles.size()) *
+            sizeof(double),
+        mrFile.Size(), "a STEP assembly");
     const auto first = static_cast<std::int64_t>(mXyz.size() / 3);
     for (std::size_t i = 0; i < rBody.mXyz.size(); i += 3)
         for (const double v : rFrame.Apply(&rBody.mXyz[i]))
@@ -784,8 +786,8 @@ double ap242_unit_factor(const StepFile& rFile, std::int64_t Unit, int Depth) {
     if (!conversion || !conversion->SkipItems(1) || !conversion->Item() ||
         !conversion->Ref(measure))
         return 0.0;
-    for (const char* p_keyword : {"LENGTH_MEASURE_WITH_UNIT", "PLANE_ANGLE_MEASURE_WITH_UNIT",
-                                  "MEASURE_WITH_UNIT"})
+    for (const char* p_keyword :
+         {"LENGTH_MEASURE_WITH_UNIT", "PLANE_ANGLE_MEASURE_WITH_UNIT", "MEASURE_WITH_UNIT"})
         if (auto args = rFile.Args(measure, p_keyword);
             args && args->Item() && args->Real(value) && args->Item() && args->Ref(base))
             return value * ap242_unit_factor(rFile, base, Depth + 1);

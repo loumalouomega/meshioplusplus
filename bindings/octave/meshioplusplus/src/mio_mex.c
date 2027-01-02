@@ -20,7 +20,7 @@ extern const mio_o_entry *mio_o_table_ops_combine(size_t *n);
 extern const mio_o_entry *mio_o_table_ops_data(size_t *n);
 extern const mio_o_entry *mio_o_table_format_info(size_t *n);
 extern const mio_o_entry *mio_o_table_sequence(size_t *n);
-extern const mio_o_entry *mio_o_table_mcp(size_t *n);
+extern const mio_o_entry* mio_o_table_mcp(size_t* n);
 extern const mio_o_entry *mio_o_table_xdmf_series(size_t *n);
 extern const mio_o_entry *mio_o_table_exodus_series(size_t *n);
 extern const mio_o_entry *mio_o_table_render(size_t *n);

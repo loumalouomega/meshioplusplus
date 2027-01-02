@@ -187,8 +187,7 @@ FluentOut fluent_case_of(const Mesh& rMesh);
 
 /// The cell data arrays a data file can hold.
 std::vector<std::string> fluent_out_names(const Mesh& rMesh);
-FluentOutField fluent_out_field(const Mesh& rMesh, const FluentOut& rOut,
-                                const std::string& rName);
+FluentOutField fluent_out_field(const Mesh& rMesh, const FluentOut& rOut, const std::string& rName);
 
 /// Notes and warns about the arrays a write leaves out; `Data` says that it writes a data
 /// file, and `rUnknown` which arrays that cannot hold, because `rWhy`.

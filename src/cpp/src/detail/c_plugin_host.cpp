@@ -78,9 +78,9 @@ void plugin_run(const std::string& rName, F&& rCall) {
     const std::int32_t status = rCall(message.data(), message.size());
     message.back() = '\0';
     if (status != MIO_PLUGIN_OK)
-        throw_plugin_status(status, message[0] ? message.data()
-                                               : rName + " failed with status " +
-                                                     std::to_string(status));
+        throw_plugin_status(status, message[0]
+                                        ? message.data()
+                                        : rName + " failed with status " + std::to_string(status));
 }
 
 /// A result struct, zeroed and sized, whose pointers are freed on every way out.
@@ -139,8 +139,7 @@ PluginCells<N> plugin_cells(const std::string& rName, std::int64_t Count,
 /// The part every provider's struct has. False when it cannot be registered.
 template <class T>
 bool plugin_describes(const T* pProvider) {
-    return pProvider && pProvider->struct_size >= sizeof(T) && pProvider->name &&
-           *pProvider->name;
+    return pProvider && pProvider->struct_size >= sizeof(T) && pProvider->name && *pProvider->name;
 }
 
 std::string plugin_version(const char* pVersion) {
@@ -426,8 +425,8 @@ std::int32_t plugin_register_remesher(const mio_plugin_remesher* pProvider) {
             refuse();
             return {};
         };
-        provider.mDiscretizeLevelset = [refuse = missing("discretize_levelset")](
-                                           auto&&...) -> DiscretizeLevelsetResult {
+        provider.mDiscretizeLevelset =
+            [refuse = missing("discretize_levelset")](auto&&...) -> DiscretizeLevelsetResult {
             refuse();
             return {};
         };
@@ -479,9 +478,9 @@ std::int32_t plugin_register_remesher(const mio_plugin_remesher* pProvider) {
         if (pProvider->mesh_domain)
             provider.mMeshDomain = [name, p_user, call = pProvider->mesh_domain](
                                        const Mesh& rBoundary, const MeshDomainOptions& rIn) {
-                const mio_plugin_domain_opts opts{
-                    sizeof(opts), rIn.mHsiz, rIn.mSize.c_str(),
-                    static_cast<std::int64_t>(rIn.mHoles.size() / 2), rIn.mHoles.data()};
+                const mio_plugin_domain_opts opts{sizeof(opts), rIn.mHsiz, rIn.mSize.c_str(),
+                                                  static_cast<std::int64_t>(rIn.mHoles.size() / 2),
+                                                  rIn.mHoles.data()};
                 MeshDomainResult out;
                 std::int64_t counts[2];
                 out.mMesh = plugin_remesh(name, rBoundary, rIn.mParameters, out.mReport, counts,

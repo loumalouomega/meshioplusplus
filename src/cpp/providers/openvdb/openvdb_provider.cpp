@@ -385,10 +385,10 @@ void openvdb_write_impl(const std::string& rPath, const Mesh& rMesh) {
             auto acc = grid->getAccessor();
             for (std::size_t idx = 0; idx < nx * ny * nz; ++idx)
                 if (!active(idx) && openvdb_read_elem(arr, idx) < 0.0)
-                    acc.setValueOff(openvdb::Coord(static_cast<int>(idx % nx),
-                                                   static_cast<int>(idx / nx % ny),
-                                                   static_cast<int>(idx / (nx * ny))),
-                                    -background);
+                    acc.setValueOff(
+                        openvdb::Coord(static_cast<int>(idx % nx), static_cast<int>(idx / nx % ny),
+                                       static_cast<int>(idx / (nx * ny))),
+                        -background);
             grid->setGridClass(openvdb::GRID_LEVEL_SET);
             add(grid);
         } else if (arr.Dtype() == DType::Float64) {

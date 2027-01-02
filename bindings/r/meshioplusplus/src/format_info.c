@@ -33,8 +33,7 @@ static const mio_format_info *info_of(SEXP x, int allow_null) {
 }
 
 SEXP R_mio_read_with_info(SEXP path, SEXP format, SEXP lenient, SEXP deflection,
-                          SEXP angular_deflection, SEXP heal, SEXP sew_tolerance,
-                          SEXP geometry) {
+                          SEXP angular_deflection, SEXP heal, SEXP sew_tolerance, SEXP geometry) {
     mio_read_opts opts;
     mio_read_opts_init(&opts);
     opts.lenient = mio_r_bool(lenient, "lenient");
@@ -1315,19 +1314,19 @@ SEXP R_mio_brep_info(SEXP x) {
  * version, date, time) and the assemblies (name, id, type, members). */
 
 typedef struct {
-    const mio_format_info *info;
+    const mio_format_info* info;
     int32_t section;
     int64_t index;
     int64_t field;
 } exodus_ctx;
 
-static int64_t exodus_get_string(void *ctx, char *buf, int64_t buflen) {
-    exodus_ctx *c = (exodus_ctx *)ctx;
+static int64_t exodus_get_string(void* ctx, char* buf, int64_t buflen) {
+    exodus_ctx* c = (exodus_ctx*)ctx;
     return mio_exodus_info_string(c->info, c->section, c->index, c->field, buf, buflen);
 }
 
 /* `n` strings: fields `field`.. of item `i`, or field 0 of items 0.. (`i` < 0). */
-static SEXP exodus_strings(const mio_format_info *info, int32_t section, int64_t i, int64_t field,
+static SEXP exodus_strings(const mio_format_info* info, int32_t section, int64_t i, int64_t field,
                            int64_t n) {
     SEXP out = PROTECT(Rf_allocVector(STRSXP, (R_xlen_t)n));
     for (int64_t k = 0; k < n; ++k) {
@@ -1340,20 +1339,21 @@ static SEXP exodus_strings(const mio_format_info *info, int32_t section, int64_t
     return out;
 }
 
-static int64_t exodus_ival(const mio_format_info *info, int64_t i, int32_t field) {
+static int64_t exodus_ival(const mio_format_info* info, int64_t i, int32_t field) {
     int64_t v = 0;
     mio_r_check(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, i, field, &v), "exodus_info");
     return v;
 }
 
-static int64_t exodus_count(const mio_format_info *info, int32_t section) {
+static int64_t exodus_count(const mio_format_info* info, int32_t section) {
     const int64_t n = mio_exodus_info_count(info, section);
-    if (n < 0) mio_r_fail("exodus_info");
+    if (n < 0)
+        mio_r_fail("exodus_info");
     return n;
 }
 
 SEXP R_mio_exodus_info(SEXP x) {
-    const mio_format_info *info = info_of(x, 0);
+    const mio_format_info* info = info_of(x, 0);
     const int64_t nq = exodus_count(info, MIO_EXODUS_QA_RECORDS);
     const int64_t na = exodus_count(info, MIO_EXODUS_ASSEMBLIES);
     SEXP f[3];
@@ -1369,13 +1369,12 @@ SEXP R_mio_exodus_info(SEXP x) {
         g[0] = PROTECT(exodus_strings(info, MIO_EXODUS_ASSEMBLIES, i, 0, 1));
         g[1] = PROTECT(Rf_ScalarReal((double)exodus_ival(info, i, 0)));
         g[2] = PROTECT(Rf_ScalarInteger((int)exodus_ival(info, i, 1)));
-        g[3] = PROTECT(
-            exodus_strings(info, MIO_EXODUS_ASSEMBLIES, i, 1, exodus_ival(info, i, 2)));
-        const char *names[4] = {"name", "id", "type", "members"};
+        g[3] = PROTECT(exodus_strings(info, MIO_EXODUS_ASSEMBLIES, i, 1, exodus_ival(info, i, 2)));
+        const char* names[4] = {"name", "id", "type", "members"};
         SET_VECTOR_ELT(f[2], (R_xlen_t)i, mio_r_named_list(4, names, g));
         UNPROTECT(4);
     }
-    const char *names[3] = {"info_records", "qa_records", "assemblies"};
+    const char* names[3] = {"info_records", "qa_records", "assemblies"};
     SEXP out = mio_r_named_list(3, names, f);
     UNPROTECT(3);
     return out;

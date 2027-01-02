@@ -13,12 +13,7 @@ from .. import _read_limits as read_limits
 from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
-from .._vtk_common import (
-    Info,
-    meshio_to_vtk_type,
-    poly_cell_types,
-    vtk_to_meshio_type,
-)
+from .._vtk_common import Info, meshio_to_vtk_type, poly_cell_types, vtk_to_meshio_type
 
 # supported vtk dataset types
 vtk_dataset_types = [

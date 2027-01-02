@@ -36,7 +36,9 @@ namespace meshioplusplus::detail {
 
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
 
-bool has_meshopt() noexcept { return false; }
+bool has_meshopt() noexcept {
+    return false;
+}
 
 void gltf_compress_meshopt(std::string&, std::string&) {
     throw Unsupported(
@@ -66,9 +68,8 @@ const std::vector<JsonValue>& gmo_items(const JsonValue& rOwner, const char* pKe
 
 std::size_t gmo_size(const JsonValue& rOwner, const char* pKey, std::size_t Fallback) {
     const JsonValue* v = rOwner.Find(pKey);
-    return v != nullptr && v->mIsInteger && v->mInteger >= 0
-               ? static_cast<std::size_t>(v->mInteger)
-               : Fallback;
+    return v != nullptr && v->mIsInteger && v->mInteger >= 0 ? static_cast<std::size_t>(v->mInteger)
+                                                             : Fallback;
 }
 
 JsonValue* gmo_member(JsonValue& rOwner, const char* pKey) {
@@ -120,8 +121,8 @@ std::vector<GmoView> gmo_views(const JsonValue& rRoot) {
     for (const JsonValue& r_mesh : gmo_items(rRoot, "meshes"))
         for (const JsonValue& r_primitive : gmo_items(r_mesh, "primitives")) {
             if (const JsonValue* p = r_primitive.Find("indices"))
-                use(*p, gmo_size(r_primitive, "mode", 4) == 4 ? GmoRole::Triangles
-                                                              : GmoRole::Indices);
+                use(*p,
+                    gmo_size(r_primitive, "mode", 4) == 4 ? GmoRole::Triangles : GmoRole::Indices);
             if (const JsonValue* p = r_primitive.Find("attributes"))
                 for (const JsonMember& r_attribute : p->mMembers)
                     use(r_attribute.mValue, GmoRole::Attributes);
@@ -166,9 +167,8 @@ std::string gmo_encode_indices(const char* pData, std::size_t Count, std::size_t
                               : meshopt_encodeIndexSequenceBound(Count, points),
                     '\0');
     auto* p = reinterpret_cast<unsigned char*>(out.data());
-    out.resize(Triangles
-                   ? meshopt_encodeIndexBuffer(p, out.size(), indices.data(), Count)
-                   : meshopt_encodeIndexSequence(p, out.size(), indices.data(), Count));
+    out.resize(Triangles ? meshopt_encodeIndexBuffer(p, out.size(), indices.data(), Count)
+                         : meshopt_encodeIndexSequence(p, out.size(), indices.data(), Count));
     return out;
 }
 
@@ -198,7 +198,9 @@ void gmo_name_extension(JsonValue& rRoot, const char* pList) {
 
 }  // namespace
 
-bool has_meshopt() noexcept { return true; }
+bool has_meshopt() noexcept {
+    return true;
+}
 
 void gltf_compress_meshopt(std::string& rJson, std::string& rBin) {
     JsonValue root = parse_json(rJson, "gltf");
@@ -223,8 +225,8 @@ void gltf_compress_meshopt(std::string& rJson, std::string& rBin) {
         } else if (role == GmoRole::Triangles || role == GmoRole::Indices) {
             if ((stride == 2 || stride == 4) && length % stride == 0 &&
                 (role == GmoRole::Indices || length / stride % 3 == 0))
-                packed = gmo_encode_indices(p_data, length / stride, stride,
-                                            role == GmoRole::Triangles);
+                packed =
+                    gmo_encode_indices(p_data, length / stride, stride, role == GmoRole::Triangles);
         }
         JsonValue* p_offset = gmo_member(r_view, "byteOffset");
         if (p_offset == nullptr) {

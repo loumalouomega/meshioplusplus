@@ -942,8 +942,7 @@ int main(int argc, char** argv) {
             MeshDigest digest(canonical);
             std::FILE* p_dump = nullptr;
             if (hash && !dump.empty()) {
-                const std::string path =
-                    dump + "/" + pOp + "_" + std::to_string(ncells) + ".bin";
+                const std::string path = dump + "/" + pOp + "_" + std::to_string(ncells) + ".bin";
                 p_dump = std::fopen(path.c_str(), "wb");
                 if (p_dump == nullptr)
                     std::fprintf(stderr, "cannot write %s\n", path.c_str());
@@ -2763,8 +2762,9 @@ int main(int argc, char** argv) {
                 if (!pD)
                     return;
                 for (const auto& level : g.mLevels)
-                    for (const NDArray* p_array : {&level.mEdgeIndex, &level.mEdgeFeatures,
-                                                   &level.mIndptr, &level.mIndices, &level.mWeights})
+                    for (const NDArray* p_array :
+                         {&level.mEdgeIndex, &level.mEdgeFeatures, &level.mIndptr, &level.mIndices,
+                          &level.mWeights})
                         pD->Array(*p_array);
             });
         }

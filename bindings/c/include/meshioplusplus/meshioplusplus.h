@@ -654,8 +654,8 @@ typedef struct mio_format_info mio_format_info;
  * Read a mesh, keeping what it cannot hold in `*info`.
  *
  * Formats with a side channel (currently "mdpa", "gmsh", "mfem" and "cad_json", plus
- * "exodus" in a build with netCDF, and "step" and "iges" in one with OpenCASCADE) read through their
- * full reader and set `*info` to a new handle; every other format reads exactly as
+ * "exodus" in a build with netCDF, and "step" and "iges" in one with OpenCASCADE) read through
+ * their full reader and set `*info` to a new handle; every other format reads exactly as
  * mio_read_ex() and sets `*info` to NULL. `opts` may be NULL (the defaults).
  * @return the mesh, or NULL on failure (`*info` is then NULL too).
  */
@@ -6684,8 +6684,7 @@ MIO_API mio_status mio_mesh_export_cells_arrow(const mio_mesh* mesh, int64_t blo
  */
 MIO_API mio_status mio_mesh_export_data_arrow(const mio_mesh* mesh, mio_data_location location,
                                               const char* name, int64_t block,
-                                              struct ArrowSchema* schema,
-                                              struct ArrowArray* array);
+                                              struct ArrowSchema* schema, struct ArrowArray* array);
 
 /**
  * Attach an Arrow array as the data array `name`, or with `name` NULL every

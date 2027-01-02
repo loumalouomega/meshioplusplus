@@ -73,8 +73,8 @@ std::int32_t init_c_plugin(const mio_plugin_host* pHost, char* pError, std::size
 }  // namespace meshioplusplus::providers
 
 /// Defines a plugin's entry point; `Make` returns the provider.
-#define MESHIOPLUSPLUS_C_PLUGIN(Make)                                                         \
-    extern "C" MIO_PLUGIN_EXPORT std::int32_t mio_plugin_init_v1(                             \
-        const mio_plugin_host* pHost, char* pError, std::size_t ErrorSize) {                  \
-        return meshioplusplus::providers::init_c_plugin(pHost, pError, ErrorSize, &(Make));   \
+#define MESHIOPLUSPLUS_C_PLUGIN(Make)                                                       \
+    extern "C" MIO_PLUGIN_EXPORT std::int32_t mio_plugin_init_v1(                           \
+        const mio_plugin_host* pHost, char* pError, std::size_t ErrorSize) {                \
+        return meshioplusplus::providers::init_c_plugin(pHost, pError, ErrorSize, &(Make)); \
     }

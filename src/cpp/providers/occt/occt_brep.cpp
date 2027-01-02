@@ -527,9 +527,8 @@ void occt_add_step_faces(const TopoDS_Shape& rShape, const TopoDS_Shape& rNurbs,
     bodies.emplace_back(DType::Int64, std::vector<std::size_t>{cells});
     for (std::size_t c = 0; c < cells; ++c) {
         const std::int64_t id = r_ids.As<std::int64_t>()[c];
-        const std::size_t at = id > 0 && static_cast<std::size_t>(id) < count
-                                   ? static_cast<std::size_t>(id)
-                                   : 0;
+        const std::size_t at =
+            id > 0 && static_cast<std::size_t>(id) < count ? static_cast<std::size_t>(id) : 0;
         faces[0].As<std::int64_t>()[c] = face[at];
         bodies[0].As<std::int64_t>()[c] = body[at];
     }

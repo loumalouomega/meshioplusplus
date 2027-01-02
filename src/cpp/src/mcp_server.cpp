@@ -197,9 +197,9 @@ struct McpServer::Impl {
         r_info.Add("version",
                    JsonValue::String(mOptions.mVersion.empty() ? MESHIOPLUSPLUS_VERSION_STRING
                                                                : mOptions.mVersion));
-        out.Add("instructions",
-                JsonValue::String(mOptions.mInstructions.empty() ? detail::mcp_default_instructions()
-                                                                 : mOptions.mInstructions));
+        out.Add("instructions", JsonValue::String(mOptions.mInstructions.empty()
+                                                      ? detail::mcp_default_instructions()
+                                                      : mOptions.mInstructions));
         return out;
     }
 

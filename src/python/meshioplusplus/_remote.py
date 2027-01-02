@@ -26,6 +26,7 @@ import shutil
 import tempfile
 from contextlib import contextmanager
 from pathlib import PurePosixPath
+from typing import Mapping, Union
 from urllib.parse import unquote, urlparse, urlunparse
 
 from . import _provenance
@@ -102,7 +103,9 @@ def file_sha256(path) -> str:
     return digest.hexdigest()
 
 
-def expected_sha256(sha256, source):
+def expected_sha256(
+    sha256: Union[str, Mapping[str, str], None], source: str
+) -> Union[str, None]:
     """The digest ``source`` must have, from the ``sha256`` argument of ``read``:
     a hexadecimal string, or a mapping of sources to them (``None`` for one it
     does not name)."""

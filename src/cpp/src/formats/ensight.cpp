@@ -418,7 +418,8 @@ private:
             };
             fields[0] = column(0, kEnsightIdWidth);
             for (std::size_t c = 0; c < 3; ++c)
-                fields[c + 1] = column(kEnsightIdWidth + c * kEnsightFloatWidth, kEnsightFloatWidth);
+                fields[c + 1] =
+                    column(kEnsightIdWidth + c * kEnsightFloatWidth, kEnsightFloatWidth);
         }
         if (!detail::parse_int_token(fields[0], rId))
             throw ReadError("EnSight: malformed coordinate row: " + std::string(Row));
@@ -552,7 +553,8 @@ public:
             const std::int64_t n = mPos + 4 <= mData.size() ? NextInt() : -1;
             const std::size_t first = mPos;
             mPos = at;
-            if (n >= 0 && static_cast<std::size_t>(n) <= (mData.size() - first) / 4 / NumbersPerRow) {
+            if (n >= 0 &&
+                static_cast<std::size_t>(n) <= (mData.size() - first) / 4 / NumbersPerRow) {
                 const std::string_view rest =
                     mData.substr(first + 4 * NumbersPerRow * static_cast<std::size_t>(n));
                 if (rest.empty() || rest.substr(0, 4) == "part")
@@ -1035,7 +1037,8 @@ public:
 
     std::size_t NumPoints() const { return mCoords.size() / 3; }
 
-    EnsightPartLayout& AddPart(std::int64_t PartId, std::size_t PointOffset, std::size_t NumPoints) {
+    EnsightPartLayout& AddPart(std::int64_t PartId, std::size_t PointOffset,
+                               std::size_t NumPoints) {
         EnsightPartLayout part;
         part.mPartId = PartId;
         part.mPointOffset = PointOffset;
@@ -1308,16 +1311,16 @@ void ensight_read_nsided(EnsightCursor& rCur, std::size_t NumCells, EnsightGeome
 void ensight_read_nfaced(EnsightCursor& rCur, std::size_t NumCells, EnsightGeometry& rGeo) {
     const EnsightPartLayout& part = rGeo.mLayout.mParts.back();
     std::vector<std::int64_t> faces = ensight_read_offsets(rCur, NumCells, "nfaced face");
-    std::vector<std::int64_t> rows = ensight_read_offsets(
-        rCur, static_cast<std::size_t>(faces.back()), "nfaced face node");
+    std::vector<std::int64_t> rows =
+        ensight_read_offsets(rCur, static_cast<std::size_t>(faces.back()), "nfaced face node");
     std::vector<std::int64_t> flat(static_cast<std::size_t>(rows.back()));
     rCur.ReadInts(flat.size(), flat.data());
     ensight_resolve_nodes(flat.data(), flat.size(), part.mNumPoints, part.mPointOffset);
 
     // Group by unique node count into "polyhedron<N>" blocks (the openfoam
     // convention), preserving first-seen order.
-    for (auto& g :
-         detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows), std::move(faces))) {
+    for (auto& g : detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows),
+                                                         std::move(faces))) {
         EnsightBlock b;
         b.mType = "polyhedron" + std::to_string(g.mNodeCount);
         b.mKind = 2;
@@ -1584,9 +1587,8 @@ void ensight_read_part_cells(EnsightCursor& rCur, const EnsightPartLayout& rPart
         rCur.NextRecord();
         const EnsightSection& section =
             ensight_find_section(rPart, rec.substr(0, rec.find_first_of(" \t")), read);
-        const std::vector<double> values =
-            ensight_read_values(rCur, ensight_section_values(rec), section.mNumCells, NumComponents,
-                                Rows);
+        const std::vector<double> values = ensight_read_values(
+            rCur, ensight_section_values(rec), section.mNumCells, NumComponents, Rows);
         for (const EnsightSlice& slice : section.mSlices) {
             double* dst = rCellOut[slice.mBlock].As<double>();
             if (slice.mRows.empty()) {
@@ -1673,9 +1675,9 @@ void ensight_read_variable_file(EnsightCursor& rCur, bool PerNode, std::size_t N
         rec = rCur.NextRecord();
         if (!ensight_starts_with(rec, "coordinates") && !ensight_starts_with(rec, "block"))
             throw ReadError("EnSight: expected 'coordinates' record in variable file, got: " + rec);
-        const std::vector<double> values = ensight_read_values(
-            rCur, ensight_section_values(rec), part.mNumPoints, NumComponents,
-            ensight_rows_are_whole(rCur, rLayout, part));
+        const std::vector<double> values =
+            ensight_read_values(rCur, ensight_section_values(rec), part.mNumPoints, NumComponents,
+                                ensight_rows_are_whole(rCur, rLayout, part));
         std::copy(values.begin(), values.end(), pp + part.mPointOffset * NumComponents);
     }
 
@@ -1864,7 +1866,8 @@ void ensight_read_measured_variable(const std::string& rPath, EnsightNumbers Pre
         try {
             const auto unframed = ensight_unframe_fortran(data, "measured variable file");
             const std::string_view payload =
-                unframed ? ensight_step_of(unframed->mBytes, Step, true, rPath) : std::string_view();
+                unframed ? ensight_step_of(unframed->mBytes, Step, true, rPath)
+                         : std::string_view();
             if (unframed && payload.size() >= 80 + total * 4) {
                 read_binary(payload, 80, unframed->mSwap);
                 return;
@@ -1999,9 +2002,8 @@ Mesh ensight_read_case_geo(const EnsightCaseInfo& rCase, const ReadOptions& rOpt
         return ensight_read_geo_file(path, in_file, &rLayout, rNumbers);
     // Connectivity from the first step, coordinates from the requested one.
     ReadOptions first_options;
-    const auto [first, first_in_file] =
-        ensight_step_file(rDir, rCase.mGeoPattern,
-                          ensight_resolve_step(rCase, first_options, rCase.mGeoTimeSet));
+    const auto [first, first_in_file] = ensight_step_file(
+        rDir, rCase.mGeoPattern, ensight_resolve_step(rCase, first_options, rCase.mGeoTimeSet));
     Mesh mesh = ensight_read_geo_file(first, first_in_file, &rLayout, rNumbers);
     if (path != first || in_file != first_in_file) {
         EnsightNumbers moved_numbers;
@@ -2040,9 +2042,9 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     std::size_t measured_npts = 0;
     EnsightNumbers measured_numbers = numbers;
     if (!case_info.mMeasuredPattern.empty()) {
-        const auto [meas_path, in_file] =
-            ensight_step_file(dir, case_info.mMeasuredPattern,
-                              ensight_resolve_step(case_info, rOptions, case_info.mMeasuredTimeSet));
+        const auto [meas_path, in_file] = ensight_step_file(
+            dir, case_info.mMeasuredPattern,
+            ensight_resolve_step(case_info, rOptions, case_info.mMeasuredTimeSet));
         const std::vector<double> meas_pts =
             ensight_read_measured_geo(meas_path, in_file, measured_numbers);
         measured_npts = meas_pts.size() / 3;
@@ -2120,8 +2122,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             mesh.AddPointData(var.mName, std::move(arr));
         } else if (per_node) {
             NDArray arr;
-            ensight_read_variable_file_auto(var_path, numbers, in_file, true, ncomp, layout, model_npts,
-                                            &arr, nullptr);
+            ensight_read_variable_file_auto(var_path, numbers, in_file, true, ncomp, layout,
+                                            model_npts, &arr, nullptr);
             if (tensor_symm)
                 ensight_swap_tensor_symm_last_two(arr.As<double>(), model_npts);
             if (measured_npts > 0) {
@@ -2136,8 +2138,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             }
         } else {
             std::vector<NDArray> blocks(model_nblocks);
-            ensight_read_variable_file_auto(var_path, numbers, in_file, false, ncomp, layout, 0, nullptr,
-                                            &blocks);
+            ensight_read_variable_file_auto(var_path, numbers, in_file, false, ncomp, layout, 0,
+                                            nullptr, &blocks);
             if (tensor_symm)
                 for (NDArray& blk : blocks)
                     if (blk.Size() > 0)

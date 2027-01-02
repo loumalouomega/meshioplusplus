@@ -24002,8 +24002,8 @@ MESHIOPLUSPLUS_API void write_openfoam_region(const std::string& rPath, const Me
  *        processor named in `cell_data["partition:part"]` (`meshioplusplus.partition_labels`), with
  *        `processor` patches between neighbours, the four `*ProcAddressing` lists the reader
  *        reassembles the global case from, and each processor's share of the fields in
- *        `processorN/0/`. Zones (`cellZones`/`faceZones`/`pointZones`) and sets are written per processor
- *        in processor-local ids and merged back on read. Write into a fresh directory: a serial
+ *        `processorN/0/`. Zones (`cellZones`/`faceZones`/`pointZones`) and sets are written per
+ * processor in processor-local ids and merged back on read. Write into a fresh directory: a serial
  *        `constant/polyMesh` beside the processors is the one a reader prefers.
  * @throws WriteError as `write_openfoam`, and without `partition:part` labels
  */
@@ -52985,8 +52985,8 @@ extern "C" {
 #define MIO_PLUGIN_INIT_SYMBOL "mio_plugin_init_v1"
 
 /** Whether the struct `ptr` points to is long enough to hold `field`. */
-#define MIO_PLUGIN_HAS(ptr, field)                                                            \
-    ((ptr)->struct_size >=                                                                    \
+#define MIO_PLUGIN_HAS(ptr, field) \
+    ((ptr)->struct_size >=         \
      (size_t)((const char*)(&(ptr)->field) - (const char*)(ptr)) + sizeof((ptr)->field))
 
 /** What a callback returns. The numbers are those of the C API's `mio_status`. */
@@ -53087,8 +53087,7 @@ typedef struct mio_plugin_mesh {
 } mio_plugin_mesh;
 
 /** Element `i` of an array of structs, whatever size the other side gives them. */
-#define MIO_PLUGIN_AT(type, first, i) \
-    ((type*)((char*)(first) + (size_t)(i) * (first)->struct_size))
+#define MIO_PLUGIN_AT(type, first, i) ((type*)((char*)(first) + (size_t)(i) * (first)->struct_size))
 
 /* --- tetrahedral meshers: tetrahedralize ---------------------------------- */
 
@@ -53112,7 +53111,7 @@ typedef struct mio_plugin_tet_result {
     int64_t num_tets;
     int64_t* tets;              /**< `num_tets * 4` */
     int32_t boundary_preserved; /**< whether the request's triangles are all there */
-    int32_t reserved; /**< 0 */
+    int32_t reserved;           /**< 0 */
 } mio_plugin_tet_result;
 
 typedef struct mio_plugin_tet_mesher {
@@ -53316,15 +53315,15 @@ typedef struct mio_plugin_move_opts {
     int64_t num_moving;
     const char* const* moving; /**< the names of the regions that follow it */
     int32_t lagrangian;        /**< 0 moves, 1 also swaps, 2 also inserts and collapses */
-    int32_t reserved; /**< 0 */
+    int32_t reserved;          /**< 0 */
 } mio_plugin_move_opts;
 
 typedef struct mio_plugin_remesh_report {
     size_t struct_size;
-    int32_t low_failure;    /**< a valid mesh the remesher could not finish */
-    int32_t reserved;       /**< 0 */
-    char* library;          /**< the library that ran */
-    char* warnings;         /**< one per line */
+    int32_t low_failure;     /**< a valid mesh the remesher could not finish */
+    int32_t reserved;        /**< 0 */
+    char* library;           /**< the library that ran */
+    char* warnings;          /**< one per line */
     int64_t num_elements_in; /**< the elements it remeshed, and those of the result */
     int64_t num_elements_out;
     int64_t num_subdomains; /**< mesh_domain only */
@@ -67846,8 +67845,7 @@ FluentOut fluent_case_of(const Mesh& rMesh);
 
 /// The cell data arrays a data file can hold.
 std::vector<std::string> fluent_out_names(const Mesh& rMesh);
-FluentOutField fluent_out_field(const Mesh& rMesh, const FluentOut& rOut,
-                                const std::string& rName);
+FluentOutField fluent_out_field(const Mesh& rMesh, const FluentOut& rOut, const std::string& rName);
 
 /// Notes and warns about the arrays a write leaves out; `Data` says that it writes a data
 /// file, and `rUnknown` which arrays that cannot hold, because `rWhy`.
@@ -116156,9 +116154,9 @@ void plugin_run(const std::string& rName, F&& rCall) {
     const std::int32_t status = rCall(message.data(), message.size());
     message.back() = '\0';
     if (status != MIO_PLUGIN_OK)
-        throw_plugin_status(status, message[0] ? message.data()
-                                               : rName + " failed with status " +
-                                                     std::to_string(status));
+        throw_plugin_status(status, message[0]
+                                        ? message.data()
+                                        : rName + " failed with status " + std::to_string(status));
 }
 
 /// A result struct, zeroed and sized, whose pointers are freed on every way out.
@@ -116217,8 +116215,7 @@ PluginCells<N> plugin_cells(const std::string& rName, std::int64_t Count,
 /// The part every provider's struct has. False when it cannot be registered.
 template <class T>
 bool plugin_describes(const T* pProvider) {
-    return pProvider && pProvider->struct_size >= sizeof(T) && pProvider->name &&
-           *pProvider->name;
+    return pProvider && pProvider->struct_size >= sizeof(T) && pProvider->name && *pProvider->name;
 }
 
 std::string plugin_version(const char* pVersion) {
@@ -116504,8 +116501,8 @@ std::int32_t plugin_register_remesher(const mio_plugin_remesher* pProvider) {
             refuse();
             return {};
         };
-        provider.mDiscretizeLevelset = [refuse = missing("discretize_levelset")](
-                                           auto&&...) -> DiscretizeLevelsetResult {
+        provider.mDiscretizeLevelset =
+            [refuse = missing("discretize_levelset")](auto&&...) -> DiscretizeLevelsetResult {
             refuse();
             return {};
         };
@@ -116557,9 +116554,9 @@ std::int32_t plugin_register_remesher(const mio_plugin_remesher* pProvider) {
         if (pProvider->mesh_domain)
             provider.mMeshDomain = [name, p_user, call = pProvider->mesh_domain](
                                        const Mesh& rBoundary, const MeshDomainOptions& rIn) {
-                const mio_plugin_domain_opts opts{
-                    sizeof(opts), rIn.mHsiz, rIn.mSize.c_str(),
-                    static_cast<std::int64_t>(rIn.mHoles.size() / 2), rIn.mHoles.data()};
+                const mio_plugin_domain_opts opts{sizeof(opts), rIn.mHsiz, rIn.mSize.c_str(),
+                                                  static_cast<std::int64_t>(rIn.mHoles.size() / 2),
+                                                  rIn.mHoles.data()};
                 MeshDomainResult out;
                 std::int64_t counts[2];
                 out.mMesh = plugin_remesh(name, rBoundary, rIn.mParameters, out.mReport, counts,
@@ -154972,8 +154969,9 @@ PluginMeshView::PluginMeshView(const Mesh& rMesh) {
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
         if (cells.IsRagged())
-            throw Unsupported("a provider plugin takes no polyhedra and no polygons of several "
-                              "sizes (convert_cells first)");
+            throw Unsupported(
+                "a provider plugin takes no polyhedra and no polygons of several "
+                "sizes (convert_cells first)");
         mio_plugin_cell_block block{};
         block.struct_size = sizeof(block);
         block.type = mStrings.emplace_back(cells.Type()).c_str();
@@ -155172,8 +155170,8 @@ void mesh_to_plugin(const Mesh& rMesh, PluginAllocFn pAlloc, mio_plugin_mesh& rO
         const mio_plugin_cell_block& r_from = r_in.blocks[b];
         mio_plugin_cell_block& r_to = rOut.blocks[b];
         r_to.type = plugin_copy(r_from.type, pAlloc);
-        r_to.connectivity =
-            plugin_copy(r_from.connectivity, count(r_from.num_cells, r_from.nodes_per_cell), pAlloc);
+        r_to.connectivity = plugin_copy(r_from.connectivity,
+                                        count(r_from.num_cells, r_from.nodes_per_cell), pAlloc);
         r_to.num_cells = r_from.num_cells;
         r_to.nodes_per_cell = r_from.nodes_per_cell;
     }
@@ -165205,8 +165203,8 @@ void sstore_collect(const Mesh& rMesh, int Target, bool Float32, SimplexPayload&
                    std::to_string(cells.NumCells());
     }
     if (!dropped.empty())
-        rOut.mNotes.emplace_back("physicsnemo.mesh.Mesh is single-manifold-dim; dropped " + dropped +
-                                 " -- export each dimension as its own Mesh");
+        rOut.mNotes.emplace_back("physicsnemo.mesh.Mesh is single-manifold-dim; dropped " +
+                                 dropped + " -- export each dimension as its own Mesh");
     if (kept.empty() && rMesh.NumCellBlocks() != 0)
         rOut.mNotes.emplace_back("no cells at the selected dimension survive; points only");
 
@@ -167411,7 +167409,7 @@ private:
     std::unordered_map<std::int64_t, std::size_t> mRepOf;  // instance -> index
     std::vector<std::size_t> mGroupOf;                     // union-find over mReps
     std::vector<std::vector<std::size_t>> mMembers;        // per group: its representations
-    std::vector<std::int64_t> mProductOf;                  // per rep and group: a PRODUCT_DEFINITION, or 0
+    std::vector<std::int64_t> mProductOf;  // per rep and group: a PRODUCT_DEFINITION, or 0
     std::map<std::size_t, std::vector<Ap242Child>> mChildren;  // per group
     std::set<std::size_t> mPlaced;                             // groups that are children
     std::vector<std::uint8_t> mActive;                         // per group: being emitted
@@ -167450,15 +167448,16 @@ void Ap242Reader::CollectReps() {
                               name != "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION");
         if (!shape)
             continue;
-        auto args =
-            StepFile::Args(r_instance, complex ? std::string_view("REPRESENTATION") : r_instance.mKeyword);
+        auto args = StepFile::Args(
+            r_instance, complex ? std::string_view("REPRESENTATION") : r_instance.mKeyword);
         if (!args || !args->SkipItems(1) || !args->Item())
             continue;
         Ap242Rep rep;
         rep.mItems = args->Refs();
         std::int64_t context = 0;
         if (args->Item() && args->Ref(context)) {
-            if (auto units = mrFile.Args(context, "GLOBAL_UNIT_ASSIGNED_CONTEXT"); units && units->Item())
+            if (auto units = mrFile.Args(context, "GLOBAL_UNIT_ASSIGNED_CONTEXT");
+                units && units->Item())
                 for (const std::int64_t unit : units->Refs())
                     if (mrFile.Is(unit, "LENGTH_UNIT"))
                         if (const double f = step_unit_factor(mrFile, unit); f > 0.0)
@@ -167835,9 +167834,10 @@ void Ap242Reader::EmitBody(const Ap242Body& rBody, const Ap242Frame& rFrame,
                            const std::string& rProduct) {
     if (rBody.mFaceOf.empty())
         return;
-    check_expansion((mXyz.size() + rBody.mXyz.size() + mTriangles.size() + rBody.mTriangles.size()) *
-                        sizeof(double),
-                    mrFile.Size(), "a STEP assembly");
+    check_expansion(
+        (mXyz.size() + rBody.mXyz.size() + mTriangles.size() + rBody.mTriangles.size()) *
+            sizeof(double),
+        mrFile.Size(), "a STEP assembly");
     const auto first = static_cast<std::int64_t>(mXyz.size() / 3);
     for (std::size_t i = 0; i < rBody.mXyz.size(); i += 3)
         for (const double v : rFrame.Apply(&rBody.mXyz[i]))
@@ -168016,8 +168016,8 @@ double ap242_unit_factor(const StepFile& rFile, std::int64_t Unit, int Depth) {
     if (!conversion || !conversion->SkipItems(1) || !conversion->Item() ||
         !conversion->Ref(measure))
         return 0.0;
-    for (const char* p_keyword : {"LENGTH_MEASURE_WITH_UNIT", "PLANE_ANGLE_MEASURE_WITH_UNIT",
-                                  "MEASURE_WITH_UNIT"})
+    for (const char* p_keyword :
+         {"LENGTH_MEASURE_WITH_UNIT", "PLANE_ANGLE_MEASURE_WITH_UNIT", "MEASURE_WITH_UNIT"})
         if (auto args = rFile.Args(measure, p_keyword);
             args && args->Item() && args->Real(value) && args->Item() && args->Ref(base))
             return value * ap242_unit_factor(rFile, base, Depth + 1);
@@ -169831,7 +169831,8 @@ std::string p21_decode(std::string_view Text) {
             utf8_append(out, static_cast<std::uint32_t>(p21_hex(rest[3]) * 16 + p21_hex(rest[4])));
             pos += 5;
         } else if (rest.starts_with("\\S\\") && rest.size() >= 4) {
-            utf8_append(out, static_cast<std::uint32_t>(static_cast<unsigned char>(rest[3])) + 128u);
+            utf8_append(out,
+                        static_cast<std::uint32_t>(static_cast<unsigned char>(rest[3])) + 128u);
             pos += 4;
         } else {
             out += Text[pos++];
@@ -170854,7 +170855,8 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
         const auto first = static_cast<std::size_t>(rings.mStart[f]);
         const auto last = static_cast<std::size_t>(rings.mStart[f + 1]);
         for (std::size_t k = first + 1; k + 1 < last; ++k) {
-            const std::int64_t a = rings.mNodes[first], b = rings.mNodes[k], c = rings.mNodes[k + 1];
+            const std::int64_t a = rings.mNodes[first], b = rings.mNodes[k],
+                               c = rings.mNodes[k + 1];
             if (a == b || b == c || a == c)
                 continue;
             nodes.insert(nodes.end(), {a, b, c});
@@ -170938,8 +170940,8 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
                     throw WriteError(std::string(kStepTessPrefix) + "a coordinate is not finite");
             text += (text.empty() ? "" : ",") + StepStream::Triple(p_point);
         }
-        const std::int64_t coordinates = st.Ent(
-            "COORDINATES_LIST(''," + std::to_string(points.size()) + ",(" + text + "))");
+        const std::int64_t coordinates =
+            st.Ent("COORDINATES_LIST(''," + std::to_string(points.size()) + ",(" + text + "))");
         const bool reverse = closed[piece] != 0 && volume[piece] < 0.0;
         std::string faces;
         for (std::size_t j = i, stop = i; j < end; j = stop) {
@@ -170953,8 +170955,8 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
                 place[static_cast<std::size_t>(points[k])] = static_cast<std::int64_t>(k + 1);
             std::string index, triangles;
             for (const std::int64_t p : used)
-                index += (index.empty() ? "" : ",") +
-                         std::to_string(place[static_cast<std::size_t>(p)]);
+                index +=
+                    (index.empty() ? "" : ",") + std::to_string(place[static_cast<std::size_t>(p)]);
             for (std::size_t k = 0; k < used.size(); ++k)
                 place[static_cast<std::size_t>(used[k])] = static_cast<std::int64_t>(k + 1);
             for (std::size_t k = j; k < stop; ++k) {
@@ -201964,8 +201966,8 @@ void write_ansys(const std::string& rPath, const Mesh& rMesh, bool binary) {
 
     for (const detail::FluentOutZone& z : out.mCellZones) {
         const int type = out.ElementType(z);
-        const std::string head = fl_hex(z.mId) + " " + fl_hex(z.mFirst) + " " + fl_hex(z.mLast) +
-                                 " 1 " + fl_hex(type);
+        const std::string head =
+            fl_hex(z.mId) + " " + fl_hex(z.mFirst) + " " + fl_hex(z.mLast) + " 1 " + fl_hex(type);
         if (type != 0) {
             fh << "(12 (" << head << "))\n";
             continue;
@@ -215893,7 +215895,8 @@ private:
             };
             fields[0] = column(0, kEnsightIdWidth);
             for (std::size_t c = 0; c < 3; ++c)
-                fields[c + 1] = column(kEnsightIdWidth + c * kEnsightFloatWidth, kEnsightFloatWidth);
+                fields[c + 1] =
+                    column(kEnsightIdWidth + c * kEnsightFloatWidth, kEnsightFloatWidth);
         }
         if (!detail::parse_int_token(fields[0], rId))
             throw ReadError("EnSight: malformed coordinate row: " + std::string(Row));
@@ -216027,7 +216030,8 @@ public:
             const std::int64_t n = mPos + 4 <= mData.size() ? NextInt() : -1;
             const std::size_t first = mPos;
             mPos = at;
-            if (n >= 0 && static_cast<std::size_t>(n) <= (mData.size() - first) / 4 / NumbersPerRow) {
+            if (n >= 0 &&
+                static_cast<std::size_t>(n) <= (mData.size() - first) / 4 / NumbersPerRow) {
                 const std::string_view rest =
                     mData.substr(first + 4 * NumbersPerRow * static_cast<std::size_t>(n));
                 if (rest.empty() || rest.substr(0, 4) == "part")
@@ -216510,7 +216514,8 @@ public:
 
     std::size_t NumPoints() const { return mCoords.size() / 3; }
 
-    EnsightPartLayout& AddPart(std::int64_t PartId, std::size_t PointOffset, std::size_t NumPoints) {
+    EnsightPartLayout& AddPart(std::int64_t PartId, std::size_t PointOffset,
+                               std::size_t NumPoints) {
         EnsightPartLayout part;
         part.mPartId = PartId;
         part.mPointOffset = PointOffset;
@@ -216783,16 +216788,16 @@ void ensight_read_nsided(EnsightCursor& rCur, std::size_t NumCells, EnsightGeome
 void ensight_read_nfaced(EnsightCursor& rCur, std::size_t NumCells, EnsightGeometry& rGeo) {
     const EnsightPartLayout& part = rGeo.mLayout.mParts.back();
     std::vector<std::int64_t> faces = ensight_read_offsets(rCur, NumCells, "nfaced face");
-    std::vector<std::int64_t> rows = ensight_read_offsets(
-        rCur, static_cast<std::size_t>(faces.back()), "nfaced face node");
+    std::vector<std::int64_t> rows =
+        ensight_read_offsets(rCur, static_cast<std::size_t>(faces.back()), "nfaced face node");
     std::vector<std::int64_t> flat(static_cast<std::size_t>(rows.back()));
     rCur.ReadInts(flat.size(), flat.data());
     ensight_resolve_nodes(flat.data(), flat.size(), part.mNumPoints, part.mPointOffset);
 
     // Group by unique node count into "polyhedron<N>" blocks (the openfoam
     // convention), preserving first-seen order.
-    for (auto& g :
-         detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows), std::move(faces))) {
+    for (auto& g : detail::group_polyhedra_by_node_count(std::move(flat), std::move(rows),
+                                                         std::move(faces))) {
         EnsightBlock b;
         b.mType = "polyhedron" + std::to_string(g.mNodeCount);
         b.mKind = 2;
@@ -217059,9 +217064,8 @@ void ensight_read_part_cells(EnsightCursor& rCur, const EnsightPartLayout& rPart
         rCur.NextRecord();
         const EnsightSection& section =
             ensight_find_section(rPart, rec.substr(0, rec.find_first_of(" \t")), read);
-        const std::vector<double> values =
-            ensight_read_values(rCur, ensight_section_values(rec), section.mNumCells, NumComponents,
-                                Rows);
+        const std::vector<double> values = ensight_read_values(
+            rCur, ensight_section_values(rec), section.mNumCells, NumComponents, Rows);
         for (const EnsightSlice& slice : section.mSlices) {
             double* dst = rCellOut[slice.mBlock].As<double>();
             if (slice.mRows.empty()) {
@@ -217148,9 +217152,9 @@ void ensight_read_variable_file(EnsightCursor& rCur, bool PerNode, std::size_t N
         rec = rCur.NextRecord();
         if (!ensight_starts_with(rec, "coordinates") && !ensight_starts_with(rec, "block"))
             throw ReadError("EnSight: expected 'coordinates' record in variable file, got: " + rec);
-        const std::vector<double> values = ensight_read_values(
-            rCur, ensight_section_values(rec), part.mNumPoints, NumComponents,
-            ensight_rows_are_whole(rCur, rLayout, part));
+        const std::vector<double> values =
+            ensight_read_values(rCur, ensight_section_values(rec), part.mNumPoints, NumComponents,
+                                ensight_rows_are_whole(rCur, rLayout, part));
         std::copy(values.begin(), values.end(), pp + part.mPointOffset * NumComponents);
     }
 
@@ -217339,7 +217343,8 @@ void ensight_read_measured_variable(const std::string& rPath, EnsightNumbers Pre
         try {
             const auto unframed = ensight_unframe_fortran(data, "measured variable file");
             const std::string_view payload =
-                unframed ? ensight_step_of(unframed->mBytes, Step, true, rPath) : std::string_view();
+                unframed ? ensight_step_of(unframed->mBytes, Step, true, rPath)
+                         : std::string_view();
             if (unframed && payload.size() >= 80 + total * 4) {
                 read_binary(payload, 80, unframed->mSwap);
                 return;
@@ -217474,9 +217479,8 @@ Mesh ensight_read_case_geo(const EnsightCaseInfo& rCase, const ReadOptions& rOpt
         return ensight_read_geo_file(path, in_file, &rLayout, rNumbers);
     // Connectivity from the first step, coordinates from the requested one.
     ReadOptions first_options;
-    const auto [first, first_in_file] =
-        ensight_step_file(rDir, rCase.mGeoPattern,
-                          ensight_resolve_step(rCase, first_options, rCase.mGeoTimeSet));
+    const auto [first, first_in_file] = ensight_step_file(
+        rDir, rCase.mGeoPattern, ensight_resolve_step(rCase, first_options, rCase.mGeoTimeSet));
     Mesh mesh = ensight_read_geo_file(first, first_in_file, &rLayout, rNumbers);
     if (path != first || in_file != first_in_file) {
         EnsightNumbers moved_numbers;
@@ -217515,9 +217519,9 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
     std::size_t measured_npts = 0;
     EnsightNumbers measured_numbers = numbers;
     if (!case_info.mMeasuredPattern.empty()) {
-        const auto [meas_path, in_file] =
-            ensight_step_file(dir, case_info.mMeasuredPattern,
-                              ensight_resolve_step(case_info, rOptions, case_info.mMeasuredTimeSet));
+        const auto [meas_path, in_file] = ensight_step_file(
+            dir, case_info.mMeasuredPattern,
+            ensight_resolve_step(case_info, rOptions, case_info.mMeasuredTimeSet));
         const std::vector<double> meas_pts =
             ensight_read_measured_geo(meas_path, in_file, measured_numbers);
         measured_npts = meas_pts.size() / 3;
@@ -217595,8 +217599,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             mesh.AddPointData(var.mName, std::move(arr));
         } else if (per_node) {
             NDArray arr;
-            ensight_read_variable_file_auto(var_path, numbers, in_file, true, ncomp, layout, model_npts,
-                                            &arr, nullptr);
+            ensight_read_variable_file_auto(var_path, numbers, in_file, true, ncomp, layout,
+                                            model_npts, &arr, nullptr);
             if (tensor_symm)
                 ensight_swap_tensor_symm_last_two(arr.As<double>(), model_npts);
             if (measured_npts > 0) {
@@ -217611,8 +217615,8 @@ Mesh read_ensight(const std::string& rPath, const ReadOptions& rOptions) {
             }
         } else {
             std::vector<NDArray> blocks(model_nblocks);
-            ensight_read_variable_file_auto(var_path, numbers, in_file, false, ncomp, layout, 0, nullptr,
-                                            &blocks);
+            ensight_read_variable_file_auto(var_path, numbers, in_file, false, ncomp, layout, 0,
+                                            nullptr, &blocks);
             if (tensor_symm)
                 for (NDArray& blk : blocks)
                     if (blk.Size() > 0)
@@ -233748,7 +233752,9 @@ namespace meshioplusplus::detail {
 
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
 
-bool has_meshopt() noexcept { return false; }
+bool has_meshopt() noexcept {
+    return false;
+}
 
 void gltf_compress_meshopt(std::string&, std::string&) {
     throw Unsupported(
@@ -233778,9 +233784,8 @@ const std::vector<JsonValue>& gmo_items(const JsonValue& rOwner, const char* pKe
 
 std::size_t gmo_size(const JsonValue& rOwner, const char* pKey, std::size_t Fallback) {
     const JsonValue* v = rOwner.Find(pKey);
-    return v != nullptr && v->mIsInteger && v->mInteger >= 0
-               ? static_cast<std::size_t>(v->mInteger)
-               : Fallback;
+    return v != nullptr && v->mIsInteger && v->mInteger >= 0 ? static_cast<std::size_t>(v->mInteger)
+                                                             : Fallback;
 }
 
 JsonValue* gmo_member(JsonValue& rOwner, const char* pKey) {
@@ -233832,8 +233837,8 @@ std::vector<GmoView> gmo_views(const JsonValue& rRoot) {
     for (const JsonValue& r_mesh : gmo_items(rRoot, "meshes"))
         for (const JsonValue& r_primitive : gmo_items(r_mesh, "primitives")) {
             if (const JsonValue* p = r_primitive.Find("indices"))
-                use(*p, gmo_size(r_primitive, "mode", 4) == 4 ? GmoRole::Triangles
-                                                              : GmoRole::Indices);
+                use(*p,
+                    gmo_size(r_primitive, "mode", 4) == 4 ? GmoRole::Triangles : GmoRole::Indices);
             if (const JsonValue* p = r_primitive.Find("attributes"))
                 for (const JsonMember& r_attribute : p->mMembers)
                     use(r_attribute.mValue, GmoRole::Attributes);
@@ -233878,9 +233883,8 @@ std::string gmo_encode_indices(const char* pData, std::size_t Count, std::size_t
                               : meshopt_encodeIndexSequenceBound(Count, points),
                     '\0');
     auto* p = reinterpret_cast<unsigned char*>(out.data());
-    out.resize(Triangles
-                   ? meshopt_encodeIndexBuffer(p, out.size(), indices.data(), Count)
-                   : meshopt_encodeIndexSequence(p, out.size(), indices.data(), Count));
+    out.resize(Triangles ? meshopt_encodeIndexBuffer(p, out.size(), indices.data(), Count)
+                         : meshopt_encodeIndexSequence(p, out.size(), indices.data(), Count));
     return out;
 }
 
@@ -233910,7 +233914,9 @@ void gmo_name_extension(JsonValue& rRoot, const char* pList) {
 
 }  // namespace
 
-bool has_meshopt() noexcept { return true; }
+bool has_meshopt() noexcept {
+    return true;
+}
 
 void gltf_compress_meshopt(std::string& rJson, std::string& rBin) {
     JsonValue root = parse_json(rJson, "gltf");
@@ -233935,8 +233941,8 @@ void gltf_compress_meshopt(std::string& rJson, std::string& rBin) {
         } else if (role == GmoRole::Triangles || role == GmoRole::Indices) {
             if ((stride == 2 || stride == 4) && length % stride == 0 &&
                 (role == GmoRole::Indices || length / stride % 3 == 0))
-                packed = gmo_encode_indices(p_data, length / stride, stride,
-                                            role == GmoRole::Triangles);
+                packed =
+                    gmo_encode_indices(p_data, length / stride, stride, role == GmoRole::Triangles);
         }
         JsonValue* p_offset = gmo_member(r_view, "byteOffset");
         if (p_offset == nullptr) {
@@ -326815,9 +326821,9 @@ struct McpServer::Impl {
         r_info.Add("version",
                    JsonValue::String(mOptions.mVersion.empty() ? MESHIOPLUSPLUS_VERSION_STRING
                                                                : mOptions.mVersion));
-        out.Add("instructions",
-                JsonValue::String(mOptions.mInstructions.empty() ? detail::mcp_default_instructions()
-                                                                 : mOptions.mInstructions));
+        out.Add("instructions", JsonValue::String(mOptions.mInstructions.empty()
+                                                      ? detail::mcp_default_instructions()
+                                                      : mOptions.mInstructions));
         return out;
     }
 
@@ -369308,8 +369314,8 @@ Mesh mp_label(const Mesh& rScan, const Mesh& rReference, double MaxDistance, dou
         };
         for (std::size_t k = first; k < last; ++k) {
             const Vec3 p = point(k), q = point(k + 1 < last ? k + 1 : first);
-            const Vec3 c = MathUtils::Cross(MathUtils::Sub(p, point(first)),
-                                            MathUtils::Sub(q, point(first)));
+            const Vec3 c =
+                MathUtils::Cross(MathUtils::Sub(p, point(first)), MathUtils::Sub(q, point(first)));
             for (std::size_t i = 0; i < 3; ++i) {
                 sum[i] += p[i];
                 normal[i] += c[i];
@@ -369358,7 +369364,9 @@ public:
     /// its fit and still be measured, which has to be further than a part that
     /// is to fail its check strays.
     PmiPlanner(const Mesh& rReference, JsonValue Table, double FitTolerance, PmiPlan& rPlan)
-        : mrReference(rReference), mTable(std::move(Table)), mFitTolerance(FitTolerance),
+        : mrReference(rReference),
+          mTable(std::move(Table)),
+          mFitTolerance(FitTolerance),
           mrPlan(rPlan) {}
 
     void Run() {
@@ -369588,8 +369596,7 @@ PmiPlan plan_pmi(const Mesh& rMesh, const JsonValue& rSpec) {
         if (r_member.mKey != "reference" && r_member.mKey != "max_distance" &&
             r_member.mKey != "max_angle" && r_member.mKey != "tolerance")
             mp_refuse("unknown key '" + r_member.mKey + "'");
-    const std::string path =
-        p_pmi->IsString() ? p_pmi->mString : mp_text(r_options, "reference");
+    const std::string path = p_pmi->IsString() ? p_pmi->mString : mp_text(r_options, "reference");
     const double reach = mp_number(r_options, "max_distance", mp_reach(rMesh));
     const double fit = mp_number(r_options, "tolerance", reach);
     if (path.empty()) {
@@ -450350,9 +450357,8 @@ void occt_add_step_faces(const TopoDS_Shape& rShape, const TopoDS_Shape& rNurbs,
     bodies.emplace_back(DType::Int64, std::vector<std::size_t>{cells});
     for (std::size_t c = 0; c < cells; ++c) {
         const std::int64_t id = r_ids.As<std::int64_t>()[c];
-        const std::size_t at = id > 0 && static_cast<std::size_t>(id) < count
-                                   ? static_cast<std::size_t>(id)
-                                   : 0;
+        const std::size_t at =
+            id > 0 && static_cast<std::size_t>(id) < count ? static_cast<std::size_t>(id) : 0;
         faces[0].As<std::int64_t>()[c] = face[at];
         bodies[0].As<std::int64_t>()[c] = body[at];
     }
@@ -452427,10 +452433,10 @@ void openvdb_write_impl(const std::string& rPath, const Mesh& rMesh) {
             auto acc = grid->getAccessor();
             for (std::size_t idx = 0; idx < nx * ny * nz; ++idx)
                 if (!active(idx) && openvdb_read_elem(arr, idx) < 0.0)
-                    acc.setValueOff(openvdb::Coord(static_cast<int>(idx % nx),
-                                                   static_cast<int>(idx / nx % ny),
-                                                   static_cast<int>(idx / (nx * ny))),
-                                    -background);
+                    acc.setValueOff(
+                        openvdb::Coord(static_cast<int>(idx % nx), static_cast<int>(idx / nx % ny),
+                                       static_cast<int>(idx / (nx * ny))),
+                        -background);
             grid->setGridClass(openvdb::GRID_LEVEL_SET);
             add(grid);
         } else if (arr.Dtype() == DType::Float64) {

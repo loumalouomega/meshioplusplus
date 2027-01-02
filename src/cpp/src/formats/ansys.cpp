@@ -779,8 +779,8 @@ void write_ansys(const std::string& rPath, const Mesh& rMesh, bool binary) {
 
     for (const detail::FluentOutZone& z : out.mCellZones) {
         const int type = out.ElementType(z);
-        const std::string head = fl_hex(z.mId) + " " + fl_hex(z.mFirst) + " " + fl_hex(z.mLast) +
-                                 " 1 " + fl_hex(type);
+        const std::string head =
+            fl_hex(z.mId) + " " + fl_hex(z.mFirst) + " " + fl_hex(z.mLast) + " 1 " + fl_hex(type);
         if (type != 0) {
             fh << "(12 (" << head << "))\n";
             continue;

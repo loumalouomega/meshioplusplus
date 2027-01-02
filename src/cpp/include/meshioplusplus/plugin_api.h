@@ -82,8 +82,8 @@ extern "C" {
 #define MIO_PLUGIN_INIT_SYMBOL "mio_plugin_init_v1"
 
 /** Whether the struct `ptr` points to is long enough to hold `field`. */
-#define MIO_PLUGIN_HAS(ptr, field)                                                            \
-    ((ptr)->struct_size >=                                                                    \
+#define MIO_PLUGIN_HAS(ptr, field) \
+    ((ptr)->struct_size >=         \
      (size_t)((const char*)(&(ptr)->field) - (const char*)(ptr)) + sizeof((ptr)->field))
 
 /** What a callback returns. The numbers are those of the C API's `mio_status`. */
@@ -184,8 +184,7 @@ typedef struct mio_plugin_mesh {
 } mio_plugin_mesh;
 
 /** Element `i` of an array of structs, whatever size the other side gives them. */
-#define MIO_PLUGIN_AT(type, first, i) \
-    ((type*)((char*)(first) + (size_t)(i) * (first)->struct_size))
+#define MIO_PLUGIN_AT(type, first, i) ((type*)((char*)(first) + (size_t)(i) * (first)->struct_size))
 
 /* --- tetrahedral meshers: tetrahedralize ---------------------------------- */
 
@@ -209,7 +208,7 @@ typedef struct mio_plugin_tet_result {
     int64_t num_tets;
     int64_t* tets;              /**< `num_tets * 4` */
     int32_t boundary_preserved; /**< whether the request's triangles are all there */
-    int32_t reserved; /**< 0 */
+    int32_t reserved;           /**< 0 */
 } mio_plugin_tet_result;
 
 typedef struct mio_plugin_tet_mesher {
@@ -413,15 +412,15 @@ typedef struct mio_plugin_move_opts {
     int64_t num_moving;
     const char* const* moving; /**< the names of the regions that follow it */
     int32_t lagrangian;        /**< 0 moves, 1 also swaps, 2 also inserts and collapses */
-    int32_t reserved; /**< 0 */
+    int32_t reserved;          /**< 0 */
 } mio_plugin_move_opts;
 
 typedef struct mio_plugin_remesh_report {
     size_t struct_size;
-    int32_t low_failure;    /**< a valid mesh the remesher could not finish */
-    int32_t reserved;       /**< 0 */
-    char* library;          /**< the library that ran */
-    char* warnings;         /**< one per line */
+    int32_t low_failure;     /**< a valid mesh the remesher could not finish */
+    int32_t reserved;        /**< 0 */
+    char* library;           /**< the library that ran */
+    char* warnings;          /**< one per line */
     int64_t num_elements_in; /**< the elements it remeshed, and those of the result */
     int64_t num_elements_out;
     int64_t num_subdomains; /**< mesh_domain only */

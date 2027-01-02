@@ -117,8 +117,9 @@ PluginMeshView::PluginMeshView(const Mesh& rMesh) {
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
         if (cells.IsRagged())
-            throw Unsupported("a provider plugin takes no polyhedra and no polygons of several "
-                              "sizes (convert_cells first)");
+            throw Unsupported(
+                "a provider plugin takes no polyhedra and no polygons of several "
+                "sizes (convert_cells first)");
         mio_plugin_cell_block block{};
         block.struct_size = sizeof(block);
         block.type = mStrings.emplace_back(cells.Type()).c_str();
@@ -317,8 +318,8 @@ void mesh_to_plugin(const Mesh& rMesh, PluginAllocFn pAlloc, mio_plugin_mesh& rO
         const mio_plugin_cell_block& r_from = r_in.blocks[b];
         mio_plugin_cell_block& r_to = rOut.blocks[b];
         r_to.type = plugin_copy(r_from.type, pAlloc);
-        r_to.connectivity =
-            plugin_copy(r_from.connectivity, count(r_from.num_cells, r_from.nodes_per_cell), pAlloc);
+        r_to.connectivity = plugin_copy(r_from.connectivity,
+                                        count(r_from.num_cells, r_from.nodes_per_cell), pAlloc);
         r_to.num_cells = r_from.num_cells;
         r_to.nodes_per_cell = r_from.nodes_per_cell;
     }

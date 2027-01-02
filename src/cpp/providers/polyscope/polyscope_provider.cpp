@@ -88,9 +88,8 @@ void psview_init(bool Headless) {
             tried += std::string(backend) + ": " + e.what();
         }
     }
-    throw std::runtime_error(
-        "screenshot: no headless rendering backend is available (tried " + tried +
-        "). Install EGL, or run under xvfb.");
+    throw std::runtime_error("screenshot: no headless rendering backend is available (tried " +
+                             tried + "). Install EGL, or run under xvfb.");
 }
 
 /// Pin an explicit colormap range when the payload asked for one — it only
@@ -200,8 +199,7 @@ void psview_add_points(polyscope::PointCloud* pCloud, const ViewPayload& rPayloa
 void psview_register(const ViewPayload& rPayload, const std::string& rName) {
     switch (rPayload.mKind) {
         case ViewKind::Points:
-            psview_add_points(polyscope::registerPointCloud(rName, rPayload.mVertices),
-                              rPayload);
+            psview_add_points(polyscope::registerPointCloud(rName, rPayload.mVertices), rPayload);
             return;
         case ViewKind::Curve:
             psview_add_curve(
@@ -216,8 +214,8 @@ void psview_register(const ViewPayload& rPayload, const std::string& rName) {
                 pMesh = polyscope::registerHexMesh(rName, rPayload.mVertices, rPayload.mHexes);
             else
                 // Already padded, in *our* block order -- see ViewPayload.
-                pMesh = polyscope::registerVolumeMesh(rName, rPayload.mVertices,
-                                                      rPayload.mMixedCells);
+                pMesh =
+                    polyscope::registerVolumeMesh(rName, rPayload.mVertices, rPayload.mMixedCells);
             psview_add_volume(pMesh, rPayload);
             return;
         }
@@ -243,8 +241,7 @@ void psview_check_color_by(const ViewPayload& rPayload, const std::string& rColo
         available += q.mName;
     }
     throw std::invalid_argument("view: no data array named '" + rColorBy +
-                                "' (available: " + (available.empty() ? "none" : available) +
-                                ")");
+                                "' (available: " + (available.empty() ? "none" : available) + ")");
 }
 
 /// Emit the payload's audit trail, so nothing lossy happens silently.
@@ -263,8 +260,7 @@ void psview_view(const Mesh& rMesh, const ViewerOptions& rOptions) {
     polyscope::show();
 }
 
-void psview_screenshot(const Mesh& rMesh, const ViewerOptions& rOptions,
-                       const std::string& rPath) {
+void psview_screenshot(const Mesh& rMesh, const ViewerOptions& rOptions, const std::string& rPath) {
     const ViewPayload payload = build_view_payload(rMesh, view_kind_from_name(rOptions.mKind));
     psview_check_color_by(payload, rOptions.mColorBy);
     psview_report(payload);

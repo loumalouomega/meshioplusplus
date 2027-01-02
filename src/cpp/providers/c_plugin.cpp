@@ -64,8 +64,8 @@ std::vector<std::array<T, N>> import_rows(std::int64_t Count, const T* pValues) 
 
 template <std::size_t N, class T>
 void export_rows(const std::vector<std::array<T, N>>& rRows, std::int64_t& rCount, T*& rpValues) {
-    rpValues = detail::plugin_copy(rRows.empty() ? nullptr : rRows.front().data(),
-                                   N * rRows.size(), g_alloc);
+    rpValues = detail::plugin_copy(rRows.empty() ? nullptr : rRows.front().data(), N * rRows.size(),
+                                   g_alloc);
     rCount = static_cast<std::int64_t>(rRows.size());
 }
 

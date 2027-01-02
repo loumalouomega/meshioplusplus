@@ -167,7 +167,8 @@ std::string p21_decode(std::string_view Text) {
             utf8_append(out, static_cast<std::uint32_t>(p21_hex(rest[3]) * 16 + p21_hex(rest[4])));
             pos += 5;
         } else if (rest.starts_with("\\S\\") && rest.size() >= 4) {
-            utf8_append(out, static_cast<std::uint32_t>(static_cast<unsigned char>(rest[3])) + 128u);
+            utf8_append(out,
+                        static_cast<std::uint32_t>(static_cast<unsigned char>(rest[3])) + 128u);
             pos += 4;
         } else {
             out += Text[pos++];
