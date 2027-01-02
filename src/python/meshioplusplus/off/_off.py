@@ -164,8 +164,8 @@ def _read_mesh(f):
     cells, block_colors = [], []
     face_width = max(map(len, colors), default=0)
     first = 0
-    for n, run in groupby(faces, key=len):
-        run = list(run)
+    for n, group in groupby(faces, key=len):
+        run = list(group)
         cells.append(CellBlock(_TYPES.get(n, "polygon"), np.array(run, dtype=int)))
         if face_width:
             rows = colors[first : first + len(run)]

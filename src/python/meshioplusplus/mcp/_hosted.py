@@ -15,7 +15,6 @@ caller's call rather than the server.
 from __future__ import annotations
 
 import base64
-import binascii
 import dataclasses
 import functools
 import hashlib
@@ -769,7 +768,7 @@ class HostedTools:
                     }
                 try:
                     data = base64.b64decode(content_base64, validate=True)
-                except (binascii.Error, ValueError):
+                except ValueError:  # what b64decode raises is one
                     raise HostedError("content_base64 is not base64") from None
                 if len(data) > INLINE_BYTES:
                     raise HostedError(

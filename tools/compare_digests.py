@@ -110,7 +110,7 @@ def main(argv=None):
     with open(args.allow, encoding="utf-8") as f:
         allowed = {line.split("#")[0].strip() for line in f} - {""}
     names = {op for op, _ in different}
-    for op in sorted((allowed & {op for op, _ in both}) - names):
+    for op in sorted((allowed & {key[0] for key in both}) - names):
         print(f"note: {op} is allowed to differ and is equal")
     for op in sorted(names - allowed):
         print(f"error: {op} differs and is not in {args.allow}")
