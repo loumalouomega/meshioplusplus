@@ -14,7 +14,8 @@ patch_hash=$(sha256sum "$(dirname "$0")/patches/netcdf-4.9.3-utf8proc-null-guard
 hdf5_patch_hash=$(sha256sum "$(dirname "$0")/patches/hdf5-1.14.6-dimension-scale-zero-init.patch" | cut -d' ' -f1)
 coord_patch_hash=$(sha256sum "$(dirname "$0")/patches/netcdf-4.9.3-coordinates-read-type.patch" | cut -d' ' -f1)
 dense_patch_hash=$(sha256sum "$(dirname "$0")/patches/hdf5-1.14.6-dense-link-table-zero-init.patch" | cut -d' ' -f1)
-manifest=$(printf '%s\n' "recipe=7 zlib=1.3.1 hdf5=1.14.6 netcdf=4.9.3 hdf5-no-function-check netcdf-null-guard=$patch_hash hdf5-dimension-scale-zero-init=$hdf5_patch_hash netcdf-coordinates-read-type=$coord_patch_hash hdf5-dense-link-table-zero-init=$dense_patch_hash" \
+heap_patch_hash=$(sha256sum "$(dirname "$0")/patches/hdf5-1.14.6-heap-free-list-bounds.patch" | cut -d' ' -f1)
+manifest=$(printf '%s\n' "recipe=7 zlib=1.3.1 hdf5=1.14.6 netcdf=4.9.3 hdf5-no-function-check netcdf-null-guard=$patch_hash hdf5-dimension-scale-zero-init=$hdf5_patch_hash netcdf-coordinates-read-type=$coord_patch_hash hdf5-dense-link-table-zero-init=$dense_patch_hash hdf5-heap-free-list-bounds=$heap_patch_hash" \
     "$($CC --version)" "$($CXX --version)" "$CFLAGS" "$CXXFLAGS")
 if [ -f "$PREFIX/instrumentation.txt" ]; then
     [ "$(cat "$PREFIX/instrumentation.txt")" = "$manifest" ] || {
@@ -72,6 +73,10 @@ patch -d "$WORK/hdf5-1.14.6" -N -p1 --no-backup-if-mismatch \
 # the release step free (see the patch's header).
 patch -d "$WORK/hdf5-1.14.6" -N -p1 --no-backup-if-mismatch \
     < "$(dirname "$0")/patches/hdf5-1.14.6-dense-link-table-zero-init.patch"
+# HDF5 reads before a local heap's data block when a corrupt free-block offset wraps its
+# bounds check (see the patch's header).
+patch -d "$WORK/hdf5-1.14.6" -N -p1 --no-backup-if-mismatch \
+    < "$(dirname "$0")/patches/hdf5-1.14.6-heap-free-list-bounds.patch"
 # Backported upstream maintenance fix for the bundled Unicode helper's
 # measuring pass (see tools/fuzz/patches/). Applied after every extract so
 # a reused work directory cannot keep an unpatched tree.

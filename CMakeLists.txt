@@ -2813,12 +2813,12 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
         add_test(NAME fuzz_regression_${_fmt}
                  COMMAND meshioplusplus_fuzz_replay -format=${_fmt} ${_d})
       endif()
-      # The h5m input is a huge metadata allocation that HDF5 reports as an
-      # error only when null allocations are allowed, as the instrumented
-      # HDF5 campaign runs (fuzz.yml). Keep the sanitizer policy of the leg
-      # and allow null allocations for this one replay.
-      if(_fmt STREQUAL "h5m")
-        set_tests_properties(fuzz_regression_h5m PROPERTIES
+      # An h5m and a fluent_h5 input make HDF5 ask for a huge metadata
+      # allocation, which it reports as an error only when null allocations are
+      # allowed, as the HDF5 campaigns run (fuzz.yml). Keep the sanitizer policy
+      # of the leg and allow null allocations for these replays.
+      if(_fmt STREQUAL "h5m" OR _fmt STREQUAL "fluent_h5")
+        set_tests_properties(fuzz_regression_${_fmt} PROPERTIES
           ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:strict_string_checks=1:allocator_may_return_null=1")
       endif()
     endif()
