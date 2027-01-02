@@ -99,7 +99,9 @@ case "$(uname -s)" in
     Linux | Darwin) "$WORK/b/consumer" ;;
     *) PATH="$WORK/moved/bin:$PATH" "$WORK/b/Release/consumer.exe" ;;
 esac
-if command -v pkg-config > /dev/null 2>&1 && command -v cc > /dev/null 2>&1; then
+# Not on Windows, which has no rpath and where cc is not the compiler of the library.
+case "$(uname -s)" in Linux | Darwin) unix=yes ;; *) unix= ;; esac
+if [ -n "$unix" ] && command -v pkg-config > /dev/null 2>&1 && command -v cc > /dev/null 2>&1; then
     export PKG_CONFIG_PATH="$WORK/moved/lib/pkgconfig"
     # shellcheck disable=SC2046  # the flags are meant to word-split
     cc -std=c99 "$WORK/src/main.c" -o "$WORK/main" $(pkg-config --cflags --libs meshioplusplus) \
