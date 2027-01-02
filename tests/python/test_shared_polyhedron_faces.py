@@ -106,14 +106,42 @@ def test_a_common_face_is_written_once_and_reads_back(tmp_path, fmt, mixed):
                 np.testing.assert_array_equal(a, b)
 
 
+def _hdf5_contents(path):
+    """Every object of an HDF5 file with its type, values and attributes."""
+    import h5py
+
+    out = {}
+
+    def visit(name, node):
+        data = node[()] if isinstance(node, h5py.Dataset) else None
+        out[name] = (
+            None if data is None else (data.dtype.str, data.shape, data.tobytes()),
+            sorted((k, np.asarray(v).tolist()) for k, v in node.attrs.items()),
+        )
+
+    with h5py.File(path) as f:
+        visit("/", f)
+        f.visititems(visit)
+    return out
+
+
+def _same_output(a, b):
+    """Two writes of one mesh. HDF5 stamps the time into its object headers, so
+    its files are compared by content: the bytes differ across a second."""
+    if a.suffix == ".vtkhdf":
+        assert _hdf5_contents(a) == _hdf5_contents(b)
+    else:
+        assert a.read_bytes() == b.read_bytes()
+
+
 def test_the_default_output_shares_nothing(tmp_path, fmt):
     ext, write = fmt
     mesh = _cubes(3)
     write(str(tmp_path / f"a{ext}"), mesh)
     write(str(tmp_path / f"b{ext}"), mesh, share_faces=False)
-    first = (tmp_path / f"a{ext}").read_bytes()
-    assert first == (tmp_path / f"b{ext}").read_bytes()
+    _same_output(tmp_path / f"a{ext}", tmp_path / f"b{ext}")
     if ext == ".vtu":
+        first = (tmp_path / f"a{ext}").read_bytes()
         assert b'version="0.1"' in first and b'Name="faceoffsets"' in first
     else:
         import h5py
@@ -128,7 +156,7 @@ def test_a_mesh_without_polyhedra_ignores_the_option(tmp_path, fmt):
     tet = mio.Mesh(np.eye(4)[:, :3], [("tetra", np.array([[0, 1, 2, 3]]))])
     write(str(tmp_path / f"a{ext}"), tet)
     write(str(tmp_path / f"b{ext}"), tet, share_faces=True)
-    assert (tmp_path / f"a{ext}").read_bytes() == (tmp_path / f"b{ext}").read_bytes()
+    _same_output(tmp_path / f"a{ext}", tmp_path / f"b{ext}")
 
 
 def test_faces_that_only_share_nodes_stay_apart(tmp_path, fmt):
