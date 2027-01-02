@@ -31,7 +31,7 @@ Duplication is measured on library code only (`sonar.cpd.exclusions` lists `test
 
 ### The compilation database
 
-The C/C++ analyzer needs the exact compile command of every translation unit. The workflow gets it from CMake's configure step alone (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`), which is enough because no analysed source includes a header generated at build time. It configures two trees with HDF5, netCDF, zlib and OpenCASCADE on, mirroring the `coverage` job's two builds: the GoogleTest and C API tree, and the Python extension's tree, the only one that compiles `bindings/python/_core.cpp`. A step merges them into `compile_commands.json` and keeps one command per source. Sources neither tree compiles (the other mesh backends' headers) are not analysed.
+The C/C++ analyzer needs the exact compile command of every translation unit. The workflow gets it from CMake's configure step alone (`-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`), which is enough because no analysed source includes a header generated at build time. It configures two trees with HDF5, netCDF, zlib and OpenCASCADE on, mirroring the `coverage` job's two builds: the GoogleTest and C API tree, and the Python extension's tree, the only one that compiles `bindings/python/`. A step merges them into `compile_commands.json` and keeps one command per source. Sources neither tree compiles (the other mesh backends' headers) are not analysed.
 
 ```sh
 # The same database locally, without building:
@@ -51,6 +51,12 @@ The quality gate's *Coverage on New Code* condition is judged on the second scan
 # The C++ conversion locally, from an lcov capture:
 tools/lcov_to_sonar.py cpp-coverage.info cpp-coverage-sonar.xml --root "$PWD"
 ```
+
+### Required checks on `master` {#required-checks}
+
+Read from the branch protection (`gh api repos/loumalouomega/meshioplusplus/branches/master/protection`) on 1 January 2027. A pull request must be up to date with `master`, and these must pass: `lint`; `C++ tests` for `KRATOS mesh / OPENMP`, `MESHIO mesh / OPENMP`, `MESHIO mesh / STL` and `NATIVE mesh / OPENMP`; `Coverage (Python + C++)`; and `test` on `macos-latest` and `windows-latest` for Python 3.10, 3.11 and 3.12. Administrators can merge past them. Everything else is advisory: the SonarCloud quality gate, CodeQL, the sanitizers, the instruction and allocation gates, the link check and the Linux `test` jobs.
+
+A required check is matched by its job's name, and one that never reports blocks every pull request. So a change that renames or removes a job of this list, such as dropping a Python version from the `test` matrix, needs the same change in the repository settings (*Settings → Branches*), which only an administrator can make.
 
 ### False positives
 
@@ -86,7 +92,30 @@ The binding pass the same month took C++ to 20,554 of 250,625 (8.2%) and Python 
 
 The third pass took C++ to 19,411 of 249,708 (7.8%) and Python to 6,500 of 132,440 (4.9%). The report also counts `true`, `false`, `nullptr`, `True`, `False` and `None` as table tokens since then, so an option table's `{"name", {}, true}` rows no longer match each other, and it skips the generated pipeline step tables (`_pipeline_table.py`, `pipeline_table.hpp`).
 
-What remains at the top is mostly structure the report cannot tell apart from copying: the explicit `py::arg` signatures of `bindings/python/_core.cpp`, the `extern "C"` entry points of `bindings/c/c_api.cpp`, the argument tables of the native CLI and the typed MCP tool signatures. The rest is listed in roadmap 3.4.8 to 3.4.12.
+What remains at the top is mostly structure the report cannot tell apart from copying: the explicit `py::arg` signatures of `bindings/python/_core_*.cpp`, the `extern "C"` entry points of `bindings/c/c_api.cpp`, the argument tables of the native CLI and the typed MCP tool signatures. The rest is listed in roadmap 3.4.8 to 3.4.12.
+
+## Split units {#split-units}
+
+Nine translation units of several thousand lines were split along internal seams: each has an `*_internal.hpp` and three to nine units. The target is 1,600 lines of code and a cognitive complexity of 1,200 per unit. The first table is SonarCloud's count on `master` (December 2026). The second is a local estimate for units split since: the sum of clang-tidy's `readability-function-cognitive-complexity` at threshold 0, which reads up to a fifth higher than SonarCloud's.
+
+| Units on `master` | Lines of code | Cognitive complexity |
+| --- | --- | --- |
+| `fit_cad_occt` / `_primitives` / `_freeform` / `_topology` | 764 / 1,280 / 726 / 1,432 | 235 / 608 / 325 / 740 |
+| `nastran_op2` / `_tables` / `_write` / `_write_results` | 1,268 / 1,165 / 1,073 / 913 | 811 / 671 / 513 / 501 |
+| `openfoam` / `_parse` / `_write` | 1,143 / 1,568 / 1,533 | 723 / 753 / 646 |
+| `mesh_cad_assemble` / `_curve` | 1,330 / 762 | 1,087 / 373 |
+| `mfem_parse` / `_write` | 745 / 1,234 | 384 / 792 |
+| `pipeline` / `_dispatch_a` / `_dispatch_b` / `_json` | 1,277 / 1,509 / 1,718 / 448 | 452 / 424 / 370 / 190 |
+| `c_api_ops_geo` / `_mesh` / `_render` / `_field` / `_cad` / `_surface` | 2,124 / 1,792 / 1,808 / 1,607 / 1,596 / 1,036 | 628 / 546 / 519 / 464 / 451 / 217 |
+
+| Units split since, estimated | Lines of code | Cognitive complexity |
+| --- | --- | --- |
+| `nastran_h5` / `_domains` / `_results` / `_write` / `_write_results` | 145 / 772 / 505 / 1,425 / 726 | 29 / 355 / 266 / 555 / 534 |
+| `mesh_cad` / `_edges` / `_refine` | 528 / 852 / 793 | 203 / 567 / 839 |
+| `mesh_cad_face` / `_face_refine` / `_face_lift` / `_face_mesh.hpp` | 817 / 392 / 365 / 426 | 393 / 115 / 144 / – |
+| `mfem` / `_nurbs` | 1,513 / 1,336 | 972 / 853 |
+
+Five units stay over 1,600 lines on purpose: `pipeline_dispatch_b.cpp` and the C API's `c_api_ops_geo.cpp`, `c_api_ops_render.cpp`, `c_api_ops_mesh.cpp` and `c_api_ops_field.cpp`. Each is a flat list of wrappers, one per operation, with no state between them, a complexity of 370 to 630 and a compile time under ten seconds, so a split would only move wrappers about. A unit with one long function in it is different: turn the function's phases into the methods of a class (`McadSurfaceRun` and `McadFaceMesh` in `src/cpp/src/operations/`), and compare digests of its output before and after.
 
 ## Python API dump
 
@@ -97,6 +126,30 @@ The `lint` job runs `tools/check_api_changes.py` against the merge base: a name 
 ## Roadmap lint {#roadmap-lint}
 
 `python tools/check_roadmap.py` holds [the roadmap](./roadmap.md) to the rules its *How this file works* section states, and the `lint` job runs it. It fails on a number used by two headings or two bold item labels; a number listed in `tools/roadmap_retired.txt` (closed sections and items, whose numbers are never reused); an open `###` or `####` item with no effort letter (`XS`, `S`, `M`, `L`, `XL` or a range); a paragraph wrapped over two lines; raw `$…$` math, which the docs site does not render (write Unicode or a code span); and an open item missing its *State today*, *Steps* (or two numbered sub-items) or *Done when*. The headings in `GROUPS` at the top of the script are exempt from the blocks because their labelled sub-items are the units of work. `tools/roadmap_lint_baseline.txt` lists items that still lack a block; the script fails when a listed item becomes complete, so the file only shrinks. When an item closes, add its number to `tools/roadmap_retired.txt` in the same change. `python tools/check_roadmap.py --list-incomplete` prints what is missing; `tests/python/test_roadmap_lint.py` tests each rule.
+
+## Paper checks {#paper-checks}
+
+`paper/` is checked by the `paper` workflow, which runs on changes to it: `make -C paper` builds the PDF, `make -C paper check` runs `tools/check_paper.py` (references, citations, no number typed into the prose, the abstract's length, each claim of `paper/CLAIMS.md` made once) and `tools/gen_paper_numbers.py --check` (numbers and tables agree with the committed results), `tools/check_bib.py` compares each DOI with its registered title and year, and `make -C paper arxiv` compiles the archive alone. `tests/python/test_paper_tools.py` tests the scripts.
+
+## References {#references}
+
+[References](./references.md) lists every work the documentation names by author and year, one line each. `python tools/check_bib.py --offline doc/references.md`, in the `lint` job, fails on a line that has another form, is out of order or appears twice, and on a mention (`Klingner and Shewchuk 2007`, `Hu et al. (2020)`) without an entry; a lone name before a year counts only when the list has that surname, so `Abaqus 2023` passes. To cite a new work, add its line and link it: `[Hu et al. 2020](./references.md#hu-et-al-2020)`. Without `--offline` each DOI is looked up at doi.org and its registered title and year compared with the line; the `paper` workflow does that.
+
+## Licence declarations
+
+The `lint` job runs `reuse lint`: every file has a licence and a copyright line, through its own SPDX tag, a `.license` file beside it or `REUSE.toml`, and every licence named has its text in `LICENSES/`. An installed header must carry the tag itself, because it travels without the repository: `python tools/add_spdx_headers.py --check` fails on one that does not, and the script without `--check` adds it.
+
+## Locked CI requirements {#locked-ci-requirements}
+
+Every workflow installs Python packages with `pip install --require-hashes -r requirements/<set>.txt` and npm packages with `npm ci`, so a file that is not the one recorded stops the job. Each `requirements/<set>.in` names what one family of jobs needs (`build` for most of them, `test` for the matrix, `coverage`, `notebooks`, `gui`, `blender`, …), and `requirements/<set>.txt` is its lock: one resolution, with markers, for every platform and Python version the project supports. The project itself is then installed from the checkout with `pip install --no-build-isolation --no-deps .`, which fetches nothing. cibuildwheel builds each wheel without isolation too, after `CIBW_BEFORE_BUILD` installed `requirements/wheel-build.txt`.
+
+```bash
+python tools/lock_requirements.py                 # after editing an .in file or pyproject.toml's dependencies
+python tools/lock_requirements.py --upgrade       # move every pin to the newest release
+python tools/lock_requirements.py --check         # what the lint job runs
+```
+
+The tool needs [uv](https://docs.astral.sh/uv/). A set takes the dependencies of `pyproject.toml` with it, plus the extras its `# extras:` line names, so a new dependency is locked by running the tool. Dependabot does not touch these files: it would rewrite the resolution for one platform. `tests/python/test_ci_requirements.py` fails a workflow that installs by name, pipes a download into a shell or uses `npm install`, and compares the `gui` set with the application's own dependencies. The two validators the glTF and 3D Tiles jobs run are locked in `requirements/gltf-validator` and `requirements/tiles-validator`.
 
 ## Compiler warnings
 
@@ -111,10 +164,11 @@ A consumer's strict build must not break on the headers: `tools/check_headers.py
 `.clang-tidy` enables, beside the include gate, the `bugprone-*`, `cert-*`, `misc-*`, `performance-*` and `modernize-*` families, `cppcoreguidelines-init-variables`, `-slicing` and `-pro-type-member-init`, and `readability-identifier-naming` configured for the house style (PascalCase types and methods, `m` members, `p` pointer parameters, `snake_case` free functions, locals and namespaces). Each check it disables carries its reason in the file's header. `cppcoreguidelines-narrowing-conversions` is not listed because it is an alias of the enabled `bugprone-narrowing-conversions`, and the ownership and bounds families stay off because they fight the `NDArray` views.
 
 - **Include hygiene, on every pull request.** The `include-cleanup` CI job runs `tools/include-cleanup.sh --check`, which selects `misc-include-cleaner` explicitly. Unused includes fail the job; missing-include suggestions are advisory.
-- **Changed lines, on every pull request.** The `tidy-diff` job runs `tools/tidy-diff.sh`, which feeds `git diff -U0` against the merge base to `clang-tidy-diff -p1` over every check in `.clang-tidy`. A finding on a changed line fails; the existing debt never does. Fix it, or write `// NOLINT(<check>): <reason>` (`NOLINTNEXTLINE` above a line that is too long to extend).
-- **The whole tree, on `master`.** The `tidy-report` job runs `tools/tidy_report.py --checks=config` against the baselines in `tools/tidy/` and uploads the JSON; it is advisory until it has run green on `master` a few times.
+- **Changed lines, on every pull request.** The `tidy-diff` job runs `tools/tidy-diff.sh`, which feeds `git diff -U0` against the merge base to `clang-tidy-diff -p1` over every check in `.clang-tidy`. A finding on a changed line fails. Fix it, or write `// NOLINT(<check>): <reason>` (`NOLINTNEXTLINE` above a line that is too long to extend; keep the reason on that one line, since a comment that wraps covers the wrapped line and not the code). A `catch` that does nothing on purpose needs no `NOLINT`: start its comment with `Ignored:`.
+- **The whole tree, on `master`.** The `tidy-report` job runs `tools/tidy_report.py --checks=config` once per mesh backend (`MESHIO`, `NATIVE`, `KRATOS`; `--mesh-backend`), so the code under a backend's `#ifdef` is read too, compares with the baselines in `tools/tidy/` and uploads the JSON. The OpenCASCADE provider (`src/cpp/providers/occt/`) and the Python module are in no scanned tree.
 - **Family runner (`tools/tidy_report.py`).** Runs any `--checks` expression (`config` takes the `Checks` of `.clang-tidy`, whose `CheckOptions` always apply) over a Clang compilation database, emits deduplicated JSON, and takes repeatable `--baseline FILE` comparisons keyed by `(file, check, message)` (independent of line numbers) so new findings exit non-zero while baselined ones stay visible. `--file` limits a run to some translation units, which is how a long audit is split into resumable batches. `tools/performance-tidy.sh` and `tools/performance_tidy.py` are thin wrappers defaulting to `-*,performance-*`; see [the audit](./benchmarks.md#clang-tidy-performance-audit).
-- **Baselines (`tools/tidy/<family>.json`).** One file per check family, one finding per line, written by `tools/tidy_baseline.py REPORT.json...` from complete `tidy_report.py` reports, restricted to the checks enabled in `.clang-tidy`. Regenerate them after fixing findings (a fix shows as "resolved" in the comparison); a finding recorded here is debt, not approval. The counts on the MESHIO backend are: `readability` 3782 (mostly C-API pointer parameters without the `p` prefix, and snake_case locals), `modernize` 1171, `bugprone` 297, `cppcoreguidelines` 278, `performance` 200, `cert` 105 and `misc` 33.
+- **Baselines (`tools/tidy/<family>.json`).** One file per check family, one finding per line, written by `tools/tidy_baseline.py REPORT.json...` from complete `tidy_report.py` reports, restricted to the checks enabled in `.clang-tidy`. They have been empty since roadmap 3.5.1 closed (December 2026): 4,235 findings were fixed, marked with a reason, or belonged to a check that `.clang-tidy` now leaves off for the reason in its header. Keep them so: a finding recorded there is debt, not approval.
+- **A fix is not free.** Two of the checks can slow a hot path: `cppcoreguidelines-pro-type-member-init` zeroes a scratch array that is then overwritten (it cost the NURBS evaluation, and with it `mesh_cad_surface`, up to 25% of its instructions), so such an array stays uninitialised under a `NOLINT`. The [instruction-count gate](./benchmarks.md#instruction-count-gate) finds these.
 
 ### Which tool owns which rule
 
@@ -127,6 +181,7 @@ A consumer's strict build must not break on the headers: `tools/check_headers.py
 | Duplication, cognitive complexity, hotspots | SonarCloud and `tools/dup_report.py` | Whole-project metrics, no clang-tidy equivalent |
 | Data-flow and memory (`clang-analyzer-*`, GCC `-fanalyzer`) | Scheduled analyzer job (roadmap 3.10.2) | Slow and noisy on C++; kept off pull requests |
 | Sanitizers, fuzzing, coverage | Their own jobs | Dynamic, not static |
+| Written files in other programs | The `crosscheck` job of `ci.yml` | Dynamic too: CalculiX, FreeFEM, pyNastran, Gmsh, ezdxf, pypcd4, nibabel, pyuff, pye57, pybaqus, lasso-python, pymapdl-reader, lib3mf, xugrid, scikit-fem, prov and roc-validator read the files meshio++ writes or give the values its readers are checked against, and a skipped test fails (`MESHIOPLUSPLUS_FAIL_ON_SKIP=1`) |
 | Python lint and typing | `pre-commit`, mypy | Not clang-tidy's concern |
 
 clice (roadmap 3.23) would run clang-tidy's checks, so it owns no family of its own.
@@ -137,7 +192,7 @@ clice (roadmap 3.23) would run clang-tidy's checks, so it owns no family of its 
 - **Clang thread-safety analysis.** Core-private `src/cpp/src/detail/thread_annotations.hpp` defines `MIO_GUARDED_BY` / `MIO_REQUIRES` and thin `AnnotatedMutex` / `AnnotatedLockGuard` / `AnnotatedUniqueLock` wrappers so Clang `-Wthread-safety` (enabled with `MESHIOPLUSPLUS_WARNINGS=ON`) checks mutex ownership across `providers.cpp`, `parallel_threads.cpp`, `nastran_op2.cpp` and `detail/library_lock.{hpp,cpp}` on both libstdc++ and libc++.
 - **ThreadSanitizer (`cpp-tsan`).** Runs the parallel and lock suites under Clang TSan with `MESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS` and `MESHIOPLUSPLUS_NUM_THREADS=4`, using `tools/sanitizers/tsan.supp`.
 - **Typed Python.** The package ships `py.typed`, `[tool.mypy]` configuration in `pyproject.toml`, a `typecheck` environment in `tox.ini`, and `tests/python/typing/usage.py` checked under `mypy --strict`.
-- **CycloneDX SBOM (`tools/gen_sbom.py`).** Generates CycloneDX 1.5 JSON for wheels, CLI binaries and WASM builds from `build/deps-pins.sh`, `build/occt-recipe.sh`, `CMakeLists.txt` and an optional `CMakeCache.txt`; `tests/python/test_sbom.py` also pins `THIRD_PARTY_NOTICES.md`'s version table against the pin files.
+- **CycloneDX SBOM (`tools/gen_sbom.py`).** Generates CycloneDX 1.5 JSON for wheels, CLI binaries and WASM builds from `build/deps-pins.sh`, `build/occt-recipe.sh`, `CMakeLists.txt` and an optional `CMakeCache.txt`; `tests/python/test_sbom.py` also pins `THIRD_PARTY_NOTICES.md`'s version table against the pin files. `--validate FILE` checks one strictly against the CycloneDX schema, as `cli.yml` does before attaching it to a release.
 
 ## Acting on a report
 

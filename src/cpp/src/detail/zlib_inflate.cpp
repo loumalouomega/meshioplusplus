@@ -18,6 +18,8 @@
 // Streaming inflate of one deflate stream, shared by the GiD and FEBio readers.
 
 // System includes
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -29,9 +31,9 @@
 // Project includes
 #include "meshioplusplus/detail/zlib_inflate.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "read_limits.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 bool zlib_available() {
 #ifdef MESHIOPLUSPLUS_HAS_ZLIB
@@ -50,6 +52,7 @@ std::string zlib_inflate(std::string_view In, int WindowBits, std::size_t* pCons
     strm.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(In.data()));
     strm.avail_in = static_cast<uInt>(In.size());
 
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     std::vector<char> chunk(1 << 16);
     int rc = Z_OK;
@@ -61,7 +64,12 @@ std::string zlib_inflate(std::string_view In, int WindowBits, std::size_t* pCons
             inflateEnd(&strm);
             throw ReadError(std::string(pWhat) + ": decompression failed (corrupt or truncated)");
         }
-        out.append(chunk.data(), chunk.size() - strm.avail_out);
+        const std::size_t got = chunk.size() - strm.avail_out;
+        if (out.size() + got > limit) {
+            inflateEnd(&strm);
+            check_expansion_limit(out.size() + got, limit, pWhat);
+        }
+        out.append(chunk.data(), got);
     } while (rc != Z_STREAM_END);
     if (pConsumed)
         *pConsumed = In.size() - strm.avail_in;
@@ -76,5 +84,4 @@ std::string zlib_inflate(std::string_view In, int WindowBits, std::size_t* pCons
 #endif
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

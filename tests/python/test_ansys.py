@@ -250,7 +250,7 @@ def test_a_case_and_its_data(tmp_path, engine, monkeypatch):
     (tmp_path / "run.dat").write_bytes(
         b'(0 "data")\n'
         + f"(300 (1 {cell_zone} 1 0 0 1 2)\n(\n101.5\n202.5\n))\n".encode()
-        + f"(3300 (2 {cell_zone} 3 0 0 1 2)\n(".encode()
+        + f"(3300 (114 {cell_zone} 3 0 0 1 2)\n(".encode()
         + struct.pack("<6d", 1, 2, 3, 4, 5, 6)
         + b")\nEnd of Binary Section 3300)\n"
         + f"(300 (1 {face_zone} 1 0 0 {faces[0]} {faces[0]})\n(\n7.0\n))\n".encode()
@@ -262,7 +262,7 @@ def test_a_case_and_its_data(tmp_path, engine, monkeypatch):
         out = _ansys.read(str(cas))
     volume = [i for i, b in enumerate(out.cells) if b.type == "tetra"][0]
     assert np.allclose(out.cell_data["pressure"][volume], [101.5, 202.5])
-    assert np.allclose(out.cell_data["x_velocity"][volume], [[1, 2, 3], [4, 5, 6]])
+    assert np.allclose(out.cell_data["wall_velocity"][volume], [[1, 2, 3], [4, 5, 6]])
     face_values = np.concatenate(
         [
             np.asarray(out.cell_data["pressure"][i])
@@ -279,3 +279,116 @@ def test_a_case_and_its_data(tmp_path, engine, monkeypatch):
         else _ansys.read(str(cas), sibling_data=False)
     )
     assert "pressure" not in plain.cell_data
+
+
+# The sum of each variable on each zone of room.cas / room.dat, by VTK 9.7.3's
+# vtkFLUENTReader, which leaves out body_forces (two components).
+_ROOM = {
+    "pressure": {2: 133146.2192, 4: 8745.7584, 5: 4207.7794, 6: -424.9632, 7: 429.4637},
+    "x_velocity": {2: 374.9637, 4: -9.1487, 5: 0.1489, 6: -0.0988, 7: 0, 8: 0.3361},
+    "y_velocity": {2: -201.7398, 4: 161.297, 5: -404.6576, 6: 367.5044, 7: -50},
+    "temperature": {2: 1234298.4618, 4: 70330.7986, 5: 28315.0667, 6: 28519.4357},
+    "enthalpy": {2: -59430437.6934, 4: 1168100.7056, 5: -1508760.7451},
+    "tke": {2: 656.5483, 4: 19.0781, 5: 23.0854, 6: 45.5933, 7: 3.75},
+    "ted": {2: 6416.2167, 4: 187.0471, 5: 879.768, 6: 2450.8236, 7: 26.9526},
+    "density": {2: 5383.5821, 7: 12.4723},
+    "mu_lam": {2: 0.0776},
+    "mu_turb": {2: 16.4459},
+    "mass_flux": {4: 0, 5: 0, 6: 0, 7: -1.2472, 8: 1.2472},
+    "wall_shear": {4: [0.0062, -0.0879, 0], 5: [0, 0.3422, 0], 6: [0, -0.407, 0]},
+    "yplus": {4: 60701.6611, 5: 18282.2091, 6: 25459.3227},
+    "mach": {8: 0.0023},
+}
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_a_case_fluent_wrote(tmp_path, engine, monkeypatch):
+    import gzip
+
+    from meshioplusplus import _fallback
+
+    for name in ("room.cas", "room.dat"):
+        packed = _FLUENT.parent / "fluent_vtk" / f"{name}.gz"
+        (tmp_path / name).write_bytes(gzip.decompress(packed.read_bytes()))
+    if engine == "core":
+        monkeypatch.setattr(_fallback, "_strict", True)
+        mesh = meshioplusplus.ansys.read(tmp_path / "room.cas")
+    else:
+        mesh = _ansys.read(str(tmp_path / "room.cas"))
+    assert [(c.type, len(c.data)) for c in mesh.cells] == [
+        ("quad", 4338),
+        ("line", 232),
+        ("line", 100),
+        ("line", 100),
+        ("line", 10),
+        ("line", 10),
+    ]
+    zone = np.concatenate(mesh.cell_data["ansys:zone"]).astype(int)
+    assert len(mesh.cell_data) == 21
+    for name, sums in _ROOM.items():
+        values = np.concatenate(mesh.cell_data[name])
+        for z, total in sums.items():
+            np.testing.assert_allclose(values[zone == z].sum(0), total, atol=1e-3)
+    assert np.isnan(np.concatenate(mesh.cell_data["mach"])[zone != 8]).all()
+
+
+def test_a_compressed_case_brings_its_data():
+    packed = _FLUENT.parent / "fluent_vtk" / "room.cas.gz"
+    mesh = meshioplusplus.read(packed)
+    assert len(mesh.cell_data) == 21
+
+
+def test_the_name_of_every_variable(tmp_path):
+    """Both engines name a data sub-section alike, whatever its id."""
+    mesh = meshioplusplus.Mesh(
+        np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float),
+        [("tetra", np.array([[0, 1, 2, 3]]))],
+    )
+    cas = tmp_path / "run.cas"
+    meshioplusplus.ansys.write(cas, mesh)
+    zone = sorted(_ansys._read_mesh(str(cas))._fluent_ids[2])[0]
+    with open(tmp_path / "run.dat", "w") as f:
+        for i in range(1, 8300):
+            f.write(f"(300 ({i} {zone} 1 0 0 1 1)(\n{i}\n))\n")
+    a = _core.ansys_read(str(cas)).cell_data
+    b = _ansys.read(str(cas)).cell_data
+    assert {k: v[0][0] for k, v in a.items()} == {k: v[0][0] for k, v in b.items()}
+    for name, i in (
+        ("pressure", 1),
+        ("temperature", 3),
+        ("z_velocity", 113),
+        ("y_07", 207),
+        ("uds_m2_49", 849),
+        ("fluent:999", 999),
+    ):
+        assert b[name][0][0] == i
+
+
+@pytest.mark.parametrize("binary", [True, False])
+def test_the_data_of_a_case(tmp_path, binary, capfd):
+    """A `.cas` gets a `.dat`, byte for byte the same from both engines."""
+    points = [[0, 0], [1, 0], [2, 0], [0, 1], [1, 1], [2, 1]]
+    mesh = meshioplusplus.Mesh(
+        np.array(points, dtype=float),
+        [("quad", [[0, 1, 4, 3], [1, 2, 5, 4]]), ("line", [[0, 1]])],
+        cell_data={
+            "pressure": [np.array([1.5, 2.5]), np.array([3.5])],
+            "wall_shear": [np.full((2, 2), np.nan), np.array([[4.0, 5.0]])],
+            "temperature": [np.array([7, 8], np.float32), np.array([9], np.float32)],
+            "fluent:4321": [np.array([1, 2]), np.array([3])],
+            "colour": [np.array([1.0, 2.0]), np.array([3.0])],
+        },
+    )
+    for name, fn in (("core", meshioplusplus.ansys.write), ("python", _ansys.write)):
+        (tmp_path / name).mkdir()
+        fn(tmp_path / name / "a.cas", mesh, binary=binary)
+        assert "not written: colour" in capfd.readouterr().err.replace("\n", "")
+    for name in ("a.cas", "a.dat"):
+        one, two = tmp_path / "core" / name, tmp_path / "python" / name
+        assert one.read_bytes() == two.read_bytes()
+    for read in (meshioplusplus.ansys.read, _ansys.read):
+        back = read(tmp_path / "core" / "a.cas")
+        assert set(back.cell_data) == set(mesh.cell_data) - {"colour"} | {"ansys:zone"}
+        for k in ("pressure", "wall_shear", "temperature", "fluent:4321"):
+            for a, b in zip(mesh.cell_data[k], back.cell_data[k]):
+                np.testing.assert_array_equal(np.asarray(a, dtype=float), b)

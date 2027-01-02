@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -33,12 +34,11 @@
 #include "bounding_box_utils.hpp"
 #include "nurbs_eval.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kBnPi = 3.14159265358979323846;
+constexpr double kBnPi = std::numbers::pi;
 constexpr double kBnTwoPi = 2.0 * kBnPi;
 
 // The knot span of `T` (clamped to the domain) of `N` poles of degree `P`, and
@@ -344,7 +344,7 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
                     constexpr int kGrid = 24;
                     constexpr std::size_t kStarts = 8;
                     std::vector<std::pair<double, std::pair<double, double>>> nodes;
-                    nodes.reserve((kGrid + 1) * (kGrid + 1));
+                    nodes.reserve(static_cast<std::size_t>(kGrid + 1) * (kGrid + 1));
                     for (int i = 0; i <= kGrid; ++i)
                         for (int j = 0; j <= kGrid; ++j) {
                             const double gu = bs->U0() + (bs->U1() - bs->U0()) * i / kGrid;
@@ -976,5 +976,4 @@ bool brep_nurbs_face(const BrepNurbsSurface& rSurface,
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -6,7 +6,7 @@ The shared native readers now accept XDMF2/3 with absolute DataItem references a
 
 XDMF time-series writers preserve fixed point/cell/side regions as `<Set>` elements in the shared mesh grid, in XML, Binary and HDF storage. Native reads return those regions at every step; Python's `TimeSeriesReader` exposes them as `reader.regions`. See [XDMF time series](xdmf_time_series.md#shared-named-regions).
 
-Gmsh 2.2/4.0/4.1 periodic links read natively via the format metadata channel and write natively in 2.2/4.1. Python carries them automatically; flat bindings need info-bearing reads/writes, and info-less native reads refuse them instead of dropping node pairs. See [Gmsh periodic metadata](formats/gmsh.md#periodic-metadata-across-bindings).
+Gmsh 2.2/4.0/4.1/4.2 periodic links read natively via the format metadata channel and write natively in 2.2/4.1/4.2. Python carries them automatically; flat bindings need info-bearing reads/writes, and info-less native reads refuse them instead of dropping node pairs. See [Gmsh periodic metadata](formats/gmsh.md#periodic-metadata-across-bindings).
 
 ## Format table
 
@@ -16,8 +16,8 @@ Each format name links to a detailed reference page (structure, options, data ma
 
 | Format name | Extensions | Read | Write | Extra dependencies | Round trip |
 |---|---|---|---|---|---|
-| [`3mf`](./formats/3mf.md) | `.3mf` | ✓ (core spec: objects, components, build, base materials) | ✓ | — | [1/8 cells · no data · regions C](./conformance.md#3mf) |
-| [`abaqus`](./formats/abaqus.md) | `.inp` | ✓ | ✓ | — | [6/8 cells · no data · regions CPS](./conformance.md#abaqus) |
+| [`3mf`](./formats/3mf.md) | `.3mf` | ✓ (objects, components, build, model parts, base materials and colour groups) | ✓ | — | [1/8 cells · no data · regions C](./conformance.md#3mf) |
+| [`abaqus`](./formats/abaqus.md) | `.inp` | ✓ | ✓ | — | [7/8 cells · no data · regions CPS](./conformance.md#abaqus) |
 | [`abaqus_fil`](./formats/abaqus_fil.md) | `.fil` (ASCII and binary results) | ✓ | ✓ | — | [7/8 cells · no data · regions CPS](./conformance.md#abaqus-fil) |
 | [`adcirc`](./formats/adcirc.md) | `.14`, `.grd` | ✓ (`fort.14` grid; `fort.63`/`fort.64` results as steps) | ✓ (grid) | — | [1/8 cells · no data](./conformance.md#adcirc) |
 | [`ansys`](./formats/ansys.md) | `.msh`, `.cas` | ✓ (a `.cas` with its `.dat` data) | ✓ | — | [4/8 cells · no data · regions C](./conformance.md#ansys) |
@@ -27,17 +27,20 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`avsucd`](./formats/avsucd.md) | `.avs` | ✓ | ✓ | — | [8/8 cells · data PC](./conformance.md#avsucd) |
 | [`cad_json`](./formats/cad_json.md) | `.cad.json` (Kratos IGA geometry; a `.json` by content) | ✓ | ✓ | — | [2/8 cells · no data](./conformance.md#cad-json) |
 | [`cae`](./formats/cae.md) | `.npz` | ✓ | ✓ | — | [0/8 cells · no data](./conformance.md#cae) |
-| [`cgns`](./formats/cgns.md) | `.cgns` | ✓ | ✓ | `h5py` | [8/8 cells · data PF · regions CP](./conformance.md#cgns) |
+| [`cgns`](./formats/cgns.md) | `.cgns` | ✓ | ✓ | `h5py` | [8/8 cells · data PCF · regions CP](./conformance.md#cgns) |
 | [`code_aster`](./formats/code_aster.md) | `.mail` | ✓ | ✓ | — | [8/8 cells · no data · regions CP](./conformance.md#code-aster) |
 | [`dex`](./formats/dex.md) | `.dex` | ✓ | ✓ | — | [0/8 cells · data P](./conformance.md#dex) |
 | [`dolfin-xml`](./formats/dolfin.md) | `.xml` | ✓ | ✓ | — | [1/8 cells · data PC](./conformance.md#dolfin-xml) |
 | [`dxf`](./formats/dxf.md) | `.dxf` | ✓ (a drawing: `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE`, `SPLINE`) | ✓ | — | [1/8 cells · no data](./conformance.md#dxf) |
+| [`amrex`](./formats/amrex.md) | a directory (`plt00000`) | ✓ (AMReX plotfiles: every level, nodal multifabs; no particles) | ✓ (levels of lattices) | — | [fails](./conformance.md#amrex) |
+| [`egrid`](./formats/egrid.md) | `.egrid` | ✓ (Eclipse / OPM Flow grid with its `.init` and `.unrst` steps) | ✓ (grid and `.init`) | — | [fails](./conformance.md#egrid) |
 | [`elmer`](./formats/elmer.md) | a directory (`mesh.header`, …) | ✓ | ✓ | — | [7/8 cells · no data · regions C](./conformance.md#elmer) |
 | [`ensight`](./formats/ensight.md) | `.case` / `.geo` | ✓ | ✓ | — | [8/8 cells · data PC](./conformance.md#ensight) |
-| [`exodus`](./formats/exodus.md) | `.e`, `.exo`, `.ex2` | ✓ | ✓ | `netCDF4` | [8/8 cells · data PC · regions CPS](./conformance.md#exodus) |
+| [`exodus`](./formats/exodus.md) | `.e`, `.exo`, `.ex2`, `.exii`, `.gen`, `.g` | ✓ | ✓ | `netCDF4` | [8/8 cells · data PC · regions CPS](./conformance.md#exodus) |
 | [`febio`](./formats/febio.md) | `.feb` | ✓ | ✓ | — | [7/8 cells · data PC · regions CPS](./conformance.md#febio) |
 | [`femap`](./formats/femap.md) | `.neu` | ✓ | ✓ | — | [8/8 cells · data PC · regions CP](./conformance.md#femap) |
 | [`flac3d`](./formats/flac3d.md) | `.f3grid` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#flac3d) |
+| [`fluent_h5`](./formats/fluent_h5.md) | `.cas.h5`, `.msh.h5` | ✓ (an HDF5 Fluent case with its `.dat.h5` data) | ✓ | HDF5 (core), `h5py` (Python) | [4/8 cells · data C · regions C](./conformance.md#fluent-h5) |
 | [`flux`](./formats/flux.md) | `.pf3` | ✓ | ✓ | — | [8/8 cells · no data](./conformance.md#flux) |
 | [`frd`](./formats/frd.md) | `.frd` | ✓ | ✓ | — | [6/8 cells · data P](./conformance.md#frd) |
 | [`freefem`](./formats/freefem.md) | `.msh` | ✓ | ✓ | — | [2/8 cells · no data](./conformance.md#freefem) |
@@ -46,7 +49,8 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`gifti`](./formats/gifti.md) | `.gii` | ✓ | ✓ | — | [1/8 cells · data P](./conformance.md#gifti) |
 | [`gltf`](./formats/gltf.md) | `.glb`, `.gltf` | ✓ | ✓ | — | [3/8 cells · data P · regions C](./conformance.md#gltf) |
 | [`gmsh` / `gmsh22`](./formats/gmsh.md) | `.msh` | ✓ | ✓ | — | [8/8 cells · data PCF · regions C](./conformance.md#gmsh) |
-| [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [7/8 cells · data PC](./conformance.md#h5m) |
+| [`grdecl`](./formats/grdecl.md) | `.grdecl` | ✓ (Eclipse corner-point grid with its properties) | ✓ (a lattice of hexahedra) | — | [fails](./conformance.md#grdecl) |
+| [`h5m`](./formats/h5m.md) | `.h5m` | ✓ | ✓ | `h5py` | [7/8 cells · data PC · regions CP](./conformance.md#h5m) |
 | [`hmf`](./formats/hmf.md) | `.hmf` | ✓ | ✓ | `h5py` | [8/8 cells · data PC](./conformance.md#hmf) |
 | [`iges`](./formats/iges.md) | `.igs`, `.iges` | ✓ (OpenCASCADE) | — | OpenCASCADE | [read-only](./conformance.md#iges) |
 | [`openscad`](./formats/openscad.md) | `.scad`, `.csg` | ✓ (OpenCASCADE; `openscad` for `.scad`) | — | OpenCASCADE (+ `openscad` CLI for `.scad`) | [read-only](./conformance.md#openscad) |
@@ -71,8 +75,8 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`nastran_op2`](./formats/nastran_op2.md) | `.op2` | ✓ | ✓ | — | [8/8 cells · no data](./conformance.md#nastran-op2) |
 | [`netgen`](./formats/netgen.md) | `.vol`, `.vol.gz` | ✓ | ✓ | — | [8/8 cells · data F](./conformance.md#netgen) |
 | [`neuroglancer`](./formats/neuroglancer.md) | (no extension) | ✓ | ✓ | — | [1/8 cells · no data](./conformance.md#neuroglancer) |
-| [`obj`](./formats/obj.md) | `.obj` | ✓ | ✓ | — | [2/8 cells · no data · regions C](./conformance.md#obj) |
-| [`off`](./formats/off.md) | `.off` | ✓ | ✓ | — | [2/8 cells · no data](./conformance.md#off) |
+| [`obj`](./formats/obj.md) | `.obj` | ✓ | ✓ | — | [4/8 cells · no data · regions C](./conformance.md#obj) |
+| [`off`](./formats/off.md) | `.off` | ✓ | ✓ | — | [4/8 cells · no data](./conformance.md#off) |
 | [`openfoam`](./formats/openfoam.md) | `.foam` | ✓ | ✓ | — | [4/8 cells · data PC · regions CPS](./conformance.md#openfoam) |
 | [`patran`](./formats/patran.md) | `.pat`, `.out` | ✓ | ✓ | — | [7/8 cells · no data · regions CP](./conformance.md#patran) |
 | [`las`](./formats/las.md) | `.las` | ✓ (1.2 to 1.4, point formats 0 to 10) | ✓ (1.4, formats 6 to 8) | — | [1/8 cells · no data](./conformance.md#las) |
@@ -90,7 +94,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`radioss`](./formats/radioss.md) | `.rad` (starter deck) | ✓ | ✓ | — | [7/8 cells · no data · regions CPS](./conformance.md#radioss) |
 | [`radioss_anim`](./formats/radioss_anim.md) | `<run>A001`… (animation files, by name or content) | ✓ | ✓ | — | [8/8 cells · data PC · regions C](./conformance.md#radioss-anim) |
 | [`radioss_th`](./formats/radioss_th.md) | `<run>T01`… (time-history files, by name or content) | ✓ | ✓ | — | [0/8 cells · no data](./conformance.md#radioss-th) |
-| [`step`](./formats/step.md) | `.step`, `.stp` | ✓ (OpenCASCADE) | ✓ | reading: OpenCASCADE | [0/8 cells · no data](./conformance.md#step) |
+| [`step`](./formats/step.md) | `.step`, `.stp` | ✓ (a B-rep: OpenCASCADE) | ✓ | reading a B-rep: OpenCASCADE | [0/8 cells · no data](./conformance.md#step) |
 | [`selafin`](./formats/selafin.md) | `.slf`, `.srf` | ✓ (TELEMAC 2-D/3-D, steps) | ✓ (2-D, one step) | — | [fails](./conformance.md#selafin) |
 | [`stl`](./formats/stl.md) | `.stl` | ✓ | ✓ | — | [0/8 cells · no data](./conformance.md#stl) |
 | [`su2`](./formats/su2.md) | `.su2` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#su2) |
@@ -102,8 +106,8 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`triangle`](./formats/triangle.md) | `.node` / `.ele` / `.poly` | ✓ | ✓ | — | [1/8 cells · no data](./conformance.md#triangle) |
 | [`ugrid`](./formats/ugrid.md) | `.ugrid` | ✓ | ✓ | — | [6/8 cells · no data](./conformance.md#ugrid) |
 | [`ugrid_nc`](./formats/ugrid_nc.md) | `.nc` | ✓ (UGRID 1-D/2-D/3-D topologies, data by location, time steps) | ✓ | netCDF (core), `netCDF4` (Python) | [3/8 cells · data PC](./conformance.md#ugrid-nc) |
-| [`pyfr`](./formats/pyfr.md) | `.pyfrm` | ✓ (PyFR shape points, `bcon_*` side regions, companion `.pyfrs` solutions) | ✓ | HDF5 (core), `h5py` (Python) | [6/8 cells · no data · regions S](./conformance.md#pyfr) |
-| [`nek5000`](./formats/nek5000.md) | `.re2`, `.fld` | ✓ (`.re2` `#v002`/`#v004` meshes + side BCs; `#std` `.fld` spectral-element fields) | ✓ | — | [fails](./conformance.md#nek5000) |
+| [`pyfr`](./formats/pyfr.md) | `.pyfrm` | ✓ (PyFR 1 to 3, curved, boundaries and periodic pairs, `.pyfrs` solutions as cell means or polynomials) | ✓ (PyFR 3) | HDF5 (core), `h5py` (Python) | [4/8 cells · no data · regions S](./conformance.md#pyfr) |
+| [`nek5000`](./formats/nek5000.md) | `.re2`, `.fld`, `.nek5000` | ✓ (`.re2` meshes with their boundary conditions; the field files of a run, whole and by step) | ✓ (`.re2`) | — | [fails](./conformance.md#nek5000) |
 | [`e57`](./formats/e57.md) | `.e57` | ✓ (multi-scan `data3D` with pose, intensity & RGB) | ✓ | `libE57Format` (core), `pye57` (Python) | [1/8 cells · no data](./conformance.md#e57) |
 | [`unv`](./formats/unv.md) | `.unv`, `.uff` | ✓ | ✓ | — | [7/8 cells · data PC · regions CP](./conformance.md#unv) |
 | [`usd`](./formats/usd.md) | `.usd`, `.usda`, `.usdc` | ✓ | ✓ | `usd-core` | [0/8 cells · no data · regions C](./conformance.md#usd) |
@@ -114,19 +118,21 @@ Each format name links to a detailed reference page (structure, options, data ma
 | [`vts`](./formats/vts.md) | `.vts` | ✓ | ✓ | — | [fails](./conformance.md#vts) |
 | [`vtr`](./formats/vtr.md) | `.vtr` | ✓ | ✓ | — | [fails](./conformance.md#vtr) |
 | [`vtm`](./formats/vtm.md) | `.vtm` | ✓ | ✓ | — | [8/8 cells · data PC · regions C](./conformance.md#vtm) |
+| [`vtpc`](./formats/vtpc.md) | `.vtpc` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#vtpc) |
+| [`vtpd`](./formats/vtpd.md) | `.vtpd` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#vtpd) |
 | [`vtp`](./formats/vtp.md) | `.vtp` | ✓ | ✓ | — | [4/8 cells · data PCF · regions CP](./conformance.md#vtp) |
 | [`vtu`](./formats/vtu.md) | `.vtu` | ✓ | ✓ | — | [8/8 cells · data PCF · regions CPS](./conformance.md#vtu) |
 | [`vtx`](./formats/vtx.md) | `.bp` (DOLFINx VTX or ParaView Fides: an ADIOS2 directory, also by content) | ✓ | ✓ | ADIOS2 (a core built with it, or `adios2`) | [8/8 cells · data PC](./conformance.md#vtx) |
 | [`wkt`](./formats/wkt.md) | `.wkt` | ✓ | ✓ | — | [1/8 cells · no data](./conformance.md#wkt) |
-| [`xdmf`](./formats/xdmf.md) | `.xdmf`, `.xmf` | ✓ | ✓ | `h5py` (for HDF data) | [8/8 cells · data PC · regions CPS](./conformance.md#xdmf) |
+| [`xdmf`](./formats/xdmf.md) | `.xdmf`, `.xmf` | ✓ | ✓ | `h5py` (for HDF data) | [8/8 cells · data PCF · regions CPS](./conformance.md#xdmf) |
 | [`xplt`](./formats/xplt.md) | `.xplt` | ✓ | ✓ | — (zlib for compressed files) | [7/8 cells · data PCF · regions CPS](./conformance.md#xplt) |
 | [`xyz`](./formats/xyz.md) | `.xyz`, `.xyzn`, `.xyzrgb`, `.asc`, `.pts`, `.txt` | ✓ | ✓ | — | [1/8 cells · data P](./conformance.md#xyz) |
 | [`z88`](./formats/z88.md) | `z88i1.txt`, `z88structure.txt` (by file name), results `z88o2.txt`/`z88o3.txt` | ✓ | ✓ (structure file) | — | [3/8 cells · no data · regions CP](./conformance.md#z88) |
-| [`zarr`](./formats/zarr.md) | `.zarr` | ✓ | ✓ | `zarr` (writing needs 3.x) | [1/8 cells · data PCF](./conformance.md#zarr) |
+| [`zarr`](./formats/zarr.md) | `.zarr` | ✓ | ✓ | — (`zarr` for [other codecs](./formats/zarr.md#what-is-read)) | [1/8 cells · data PCF](./conformance.md#zarr) |
 
-**Note on directory formats:** [`elmer`](./formats/elmer.md), `openfoam`, [`pmsh`](./formats/pmsh.md) and [`zarr`](./formats/zarr.md) write a *directory* rather than a file. Extension dispatch still works (`case.pmsh` and `case.zarr` carry their suffix on the directory name), but a write target with no extension needs an explicit `file_format=`, and none of the four can be read from or written to a buffer. **Reading sniffs a directory by the files it holds** (v16.2.0): a `mesh.header` (or a `partitioning.N` of `part.n.*` files) makes it `elmer`, and a `constant/polyMesh` or `polyMesh` with `owner` and `faces` (or a decomposed `processor0`, or a multi-region `constant/regionProperties`) makes it `openfoam`, so `read("case")` and `convert case out.vtu` need no format; a directory matching both, or neither, is not guessed. A glob over such a set — `read_sequence("out_*.pmsh")` — matches the suffixed ones, which an ordinary file glob would not; an extension-less Elmer directory has to be listed explicitly.
+**Note on directory formats:** [`elmer`](./formats/elmer.md), [`amrex`](./formats/amrex.md), `openfoam`, [`pmsh`](./formats/pmsh.md) and [`zarr`](./formats/zarr.md) write a *directory* rather than a file. Extension dispatch still works (`case.pmsh` and `case.zarr` carry their suffix on the directory name), but a write target with no extension needs an explicit `file_format=`, and none of them can be read from or written to a buffer. **Reading sniffs a directory by the files it holds** (v16.2.0): a `mesh.header` (or a `partitioning.N` of `part.n.*` files) makes it `elmer`, and a `constant/polyMesh` or `polyMesh` with `owner` and `faces` (or a decomposed `processor0`, or a multi-region `constant/regionProperties`) makes it `openfoam`, a `Header` whose first line ends in `-V1.1` makes it `amrex` (v24.0.0), a `zarr.json` makes it `zarr`, a `meta.json` beside a `_tensordict` makes it `pmsh` (both v24.0.0), so `read("case")` and `convert case out.vtu` need no format; a directory matching both, or neither, is not guessed. A glob over such a set — `read_sequence("out_*.pmsh")` — matches the suffixed ones, which an ordinary file glob would not, and Elmer directories and AMReX plotfiles, known by their files.
 
-**Note on the physics-ML formats:** [`pmsh`](./formats/pmsh.md), [`zarr`](./formats/zarr.md), [`cae`](./formats/cae.md) and [`usd`](./formats/usd.md) are **Python-only**. They are not in the shared C++ dispatch registry, so they are absent from the WASM, C, Fortran, Julia, R and native-CLI surfaces; everything else in this table is reachable from all of them. `pmsh`, `zarr` and `cae` are also *lossy by design* — each reduces a mesh to what its consumer's data model holds (one simplex kind, or a triangulated skin plus node fields) — so they are export targets rather than interchange formats.
+**Note on the physics-ML formats:** [`cae`](./formats/cae.md) and [`usd`](./formats/usd.md) are **Python-only**. They are not in the shared C++ dispatch registry, so they are absent from the WASM, C, Fortran, Julia, R and native-CLI surfaces; everything else in this table is reachable from all of them. `pmsh`, `zarr` and `cae` are also *lossy by design* — each reduces a mesh to what its consumer's data model holds (one simplex kind, or a triangulated skin plus node fields) — so they are export targets rather than interchange formats.
 
 **Note on LS-DYNA (`lsdyna`)** (v15.2.0): a keyword deck read in full by both engines, following `*INCLUDE` and `*INCLUDE_PATH`. `*PART` becomes a cell region (title as name, `pid` as tag) and `*SET_NODE` / `*SET_SOLID`, `_SHELL`, `_BEAM`, `_PART` / `*SET_SEGMENT` become point, cell and side regions. The standard, `LONG=`, `I10=` and comma-separated card formats are read per card, so they can be mixed in one file, and the tetra, pyramid and wedge that LS-DYNA writes as hexahedra with repeated nodes are collapsed on read and expanded on write. Only geometry is read — materials, sections, contacts and loads are skipped — and the writer puts placeholder section and material ids on every part. `.k`, `.key` and `.dyn` resolve to `lsdyna` (none was claimed before). See [LS-DYNA](./formats/lsdyna.md).
 
@@ -170,7 +176,7 @@ Each format name links to a detailed reference page (structure, options, data ma
 
 **Note on `triangle` vs `tetgen` (`.node`/`.ele`):** both formats use `.node`/`.ele`; `tetgen` is registered first, so plain extension dispatch resolves to it. When *reading*, a 2D pair makes tetgen raise and the dispatcher falls through to `triangle` automatically; when *writing*, pass `file_format="triangle"` (or use a `.poly` path, which defaults to `triangle`). Like tetgen, the format spans multiple files and cannot use buffers.
 
-**Note on `ensight`:** EnSight Gold (`.case` + `.geo` sibling pair, ASCII, C-binary with byte-order auto-detection, and, since v16.17.0, Fortran unformatted binary (`fortran=True`), read through the shared Fortran record reader). Multi-part files concatenate into one point array with the owning part recorded as `cell_data["ensight:part"]`. Since v11.3.0 a `.case` file's `TIME`/`VARIABLE` sections are read (`point_data`/`cell_data`/tensors, one step selected by `time_step`); since v15.5.0 they are written too (scalar/vector/tensor symm/tensor asym plus `field_data` as `constant per case`), single-part and non-transient only. Cannot use buffers. The `.geo` extension is also used by Gmsh *script* files, which meshio++ never claimed.
+**Note on `ensight`:** EnSight Gold (`.case` + `.geo` sibling pair, ASCII, C-binary with byte-order auto-detection, and, since v16.17.0, Fortran unformatted binary (`fortran=True`), read through the shared Fortran record reader); `.encas` names the same case file, and EnSight 6 cases are read. Multi-part files concatenate into one point array with the owning part recorded as `cell_data["ensight:part"]`. Since v11.3.0 a `.case` file's `TIME`/`VARIABLE` sections are read (`point_data`/`cell_data`/tensors, one step selected by `time_step`); since v15.5.0 they are written too (scalar/vector/tensor symm/tensor asym plus `field_data` as `constant per case`), single-part and non-transient only. Cannot use buffers. The `.geo` extension is also used by Gmsh *script* files, which meshio++ never claimed.
 
 **Note on `vti`:** VTK XML ImageData is a **regular lattice**: its geometry is the `Origin`/`Spacing`/`WholeExtent` attributes rather than a point array. Reading expands the extent into explicit `hexahedron` cells; writing therefore *requires* a lattice, and a mesh that is not one — including a **partial** grid (`voxelize`'s `surface`/`inside` fills, or `compute_sdf`'s octree, whose holes ImageData cannot express) — raises `WriteError` by name. It is the only format that round-trips a generated grid's geometry, which is why [`compute_sdf`](./sdf.md) points at it.
 
@@ -182,15 +188,17 @@ Each format name links to a detailed reference page (structure, options, data ma
 
 **Note on `vtm`** (v11.6.0): VTK XML MultiBlock is an index file plus one `.vtu` piece per cell block, so unlike `vti`/`vts`/`vtr` it has **no lattice restriction at all** — any mesh with one or more cell blocks round-trips. Writing carves the mesh into pieces (points pruned per piece via `clean`); reading combines the pieces with [`merge()`](./merge.md) (no welding), attaching one named "cell" region per piece. See [its own page](./formats/vtm.md) for the directory layout and the region-naming asymmetry between read and write.
 
+**Note on `vtpd` and `vtpc`**: the containers VTK put in place of `.vtm`. A `.vtpd` is one dataset in several partitions (`partition:part`); a `.vtpc` is several of those and a tree of names over them, so overlapping and nested cell regions are kept without writing a cell twice. See [`.vtpc`](./formats/vtpc.md).
+
 **Note on `pvd`, `pvtu` and `pvtp`** (v15.0.0): the ParaView index formats, the on-disk face of [`partition`](./partition.md) and of the [sequence engine](./sequences.md). A `.pvtu` (or `.pvtp`, over `.vtp` pieces) declares the arrays every piece holds and names one `.vtu` piece per *part*, where `.vtm` carves by cell *block*: writing carves a mesh by the integer `partition:part` cell array (what `partition_labels` produces), or takes already-carved pieces (`pvtu.write_pieces`, e.g. `partition` output with its `ghost_layers` halos, which become `vtkGhostType` cells and points and the index's `GhostLevel`); every piece must declare identical arrays, checked before anything is written. Reading merges the pieces without welding, one `piece_<i>` cell region each, or keeps one with `piece=`; ghost cells are kept unless `ghosts="drop"` (`--drop-ghosts`, `ReadOptions::mGhosts`, and the same switch on every binding). A `.pvd` is a time-indexed collection of serial or parallel XML files: `timestep=` selects the step (`time_step=`) and `part=` the piece within it (`piece=`), it is a series reader and writer for `read_sequence`/`write_sequence`, and a step that is one `.pvtu` nests without special cases. `.vtu` and `.vtp` carry `field_data` in a `<FieldData>` element (v15.0.0), which is what lets a piece carry a `TimeValue`; a `.pvd` entry with no `timestep=` takes its time from it. ParaView opens all three formats (verified against 6.1.1).
 
-**Note on `vtp`:** VTK XML PolyData holds surface cells only (`vertex`/`line`/`triangle`/`quad`/`polygon`); volume or quadratic cells raise `WriteError`. PolyData has no cell-type array, so 3-/4-noded `polygon` cells read back as `triangle`/`quad`. Triangle strips are not supported.
+**Note on `vtp`:** VTK XML PolyData holds surface cells only (`vertex`/`line`/`triangle`/`quad`/`polygon`); volume or quadratic cells raise `WriteError`. PolyData has no cell-type array, so 3-/4-noded `polygon` cells read back as `triangle`/`quad`. Poly-vertices, poly-lines and triangle strips are read as the vertices, lines and triangles they are made of.
 
 **Note on `stl` / `ply` and volume meshes:** both writers extract and write the boundary **skin** of a 3D volume mesh by default (`skin=True` — see [Skin extraction](./extract_skin.md); STL additionally triangulates quads, PLY compacts the vertex table). Pass `skin=False` for the legacy behavior (volume cells dropped with a warning).
 
 **Note on `gltf`** (v15.4.0; reader added in v17.1.0): The **surface** of the mesh as glTF 2.0 for the web, three.js and Blender — the skin of volume cells, 2-D cells, `line` cells as `LINES` and `vertex` cells or a cell-less point cloud as `POINTS`, one named node per cell region. `.glb` writes the binary container, `.gltf` JSON with a `.bin` beside it. Normals are per vertex, so points are duplicated at creases (`split_angle`, sharing the smooth-fan kernel of [`compute_normals`](./normals.md)); every one-to-four component `point_data` array is exported raw as `_NAME`; `color_by` bakes a field through a colormap into linear `COLOR_0` with an unlit material. Y-up, `float32`; the axis change, unit scale and recentring offset live on the root node, not in the coordinates. The C++ core and the Python reference write identical bytes and the output passes the Khronos glTF-Validator with zero errors and warnings; see [glTF](./formats/gltf.md).
 
-**Note on `step`** (v16.39.0): A closed, consistently wound surface — or a volume mesh's skin — as an AP214 B-rep solid that CAD tools open, over shared `EDGE_CURVE`s, one `MANIFOLD_SOLID_BREP` per edge-connected piece, in millimetres. Since v17.9.0 the core merges each group of coplanar facets into one planar face with its holes as inner loops, and writes the patches `segment` and `fit_primitives` annotated as `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` and `TOROIDAL_SURFACE` faces bounded by lines and circles, with no CAD kernel (`faces="auto"`); `faces="facet"` keeps one planar face per facet. An open, non-manifold or inconsistently wound edge is refused by name; run `repair` first. Reading needs OpenCASCADE (the `meshioplusplus-occt` wheel and the release binaries; on by default from source), which returns the triangulation and the NURBS B-rep. The C++ core and the Python reference write identical bytes with `faces="facet"`, the only mode the reference has, and OpenCASCADE 8.0.1 reads every test file as a valid solid of the right volume. A mesh of lines alone is written as curves (a `fit_curves` sketch as lines, arcs and circles, any other as polylines), and `write_step_elements` writes fitted planes, spheres, cylinders, cones and tori as exact faces and solids (roadmap 7.6.5); see [STEP](./formats/step.md) and [skin to CAD](./cad_fit.md).
+**Note on `step`** (v16.39.0): A closed, consistently wound surface — or a volume mesh's skin — as an AP214 B-rep solid that CAD tools open, over shared `EDGE_CURVE`s, one `MANIFOLD_SOLID_BREP` per edge-connected piece, in millimetres. Since v17.9.0 the core merges each group of coplanar facets into one planar face with its holes as inner loops, and writes the patches `segment` and `fit_primitives` annotated as `PLANE`, `CYLINDRICAL_SURFACE`, `CONICAL_SURFACE`, `SPHERICAL_SURFACE` and `TOROIDAL_SURFACE` faces bounded by lines and circles, with no CAD kernel (`faces="auto"`); `faces="facet"` keeps one planar face per facet. An open, non-manifold or inconsistently wound edge is refused by name; run `repair` first. Reading a B-rep needs OpenCASCADE (the `meshioplusplus-occt` wheel and the release binaries; on by default from source), which returns the triangulation and the NURBS B-rep; the triangles an AP242 file stores, and its datums, tolerances and dimensions, are read without it, and `faces="tessellated"` writes such a file. The C++ core and the Python reference write identical bytes with `faces="facet"` and `"tessellated"`, the modes the reference has, and OpenCASCADE 8.0.1 reads every test file as a valid solid of the right volume. A mesh of lines alone is written as curves (a `fit_curves` sketch as lines, arcs and circles, any other as polylines), and `write_step_elements` writes fitted planes, spheres, cylinders, cones and tori as exact faces and solids (roadmap 7.6.5); see [STEP](./formats/step.md) and [skin to CAD](./cad_fit.md).
 
 **Note on `dxf`** (roadmap 7.6.4): An ASCII DXF R2000 (`AC1015`) drawing, the oldest release that has `LWPOLYLINE` and `SPLINE` and the one CAD sketchers, laser cutters and CNC post-processors all import. A mesh carrying a [`fit_curves`](./fit_curves.md) sketch is written as its pieces (`LINE`, and `ARC`/`CIRCLE` in the object coordinate system of the sketch plane's normal), any other line mesh as one `LINE` per segment; vertex cells are skipped, and surface or volume cells are refused by name. `$INSUNITS` comes from `meshio:length_unit`. The reader takes `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE` (bulges too) and `SPLINE`, samples the curves, and refuses any other entity by name. The C++ core and the Python reference write identical bytes, and ezdxf's audit finds nothing to fix; see [DXF](./formats/dxf.md).
 
@@ -245,8 +253,10 @@ Every reader reads its files compressed too: `read("cube.msh.gz")`, `part.vtu.bz
 A codec the build lacks raises `ReadError` naming the option to enable, and corrupt or truncated data raises `ReadError` too. Three cases are not stripped or not read:
 
 - **A compound extension a format registers itself** is that format's own: Netgen's `.vol.gz`, libMesh's `.xda.gz`/`.xdr.bz2` and PERMAS's `.dato.gz`/`.post.gz` keep reading through their readers, which decompress them as they always did.
-- **A multi-file format** (`tetgen`, `triangle`, `ensight`, `gid`, `elmer`, `pvd`, `pvtu`, `pvtp`, `vtx`, `openfoam`, and Python's `pmsh`, `zarr` and `usd`) is refused by name (an OpenFOAM case compressed file by file, `writeCompression on`, is read by the format itself: [compressed cases](./formats/openfoam.md#compressed-cases)): its data lives in files beside the one compressed, which the decompressed copy does not have. A single-file format that references a sibling file (an XDMF file whose heavy data is an `.h5` beside it) fails the same way when that file is read.
+- **A multi-file format** (`tetgen`, `triangle`, `ensight`, `gid`, `elmer`, `amrex`, `pvd`, `pvtu`, `pvtp`, `vtx`, `openfoam`, `pmsh`, `zarr`, and Python's `usd`) is refused by name (an OpenFOAM case compressed file by file, `writeCompression on`, is read by the format itself: [compressed cases](./formats/openfoam.md#compressed-cases)): its data lives in files beside the one compressed, which the decompressed copy does not have. A single-file format that references a sibling file (an XDMF file whose heavy data is an `.h5` beside it) fails the same way when that file is read.
 - **A zip with several files**, or none, is refused, naming the count.
+
+A Fluent case and its data are compressed one by one, and `run.cas.gz` is read with the `run.dat.gz` beside it.
 
 `read_metadata` reads compressed files the same way; the C API's `mio_read`, the CLIs' `convert`, `info` and every other verb that reads go through the native registry, so `meshioplusplus convert cube.msh.gz cube.vtu` works in both. Buffers are not decompressed: `read(buffer, file_format=...)` reads the bytes it is given.
 
@@ -261,7 +271,7 @@ A mesh whose file states its length unit carries it as `field_data["meshio:lengt
 | [UNV](./formats/unv.md) | dataset 164's length factor (both engines) | dataset 164: the file's own system when it agrees, else code 1, 5 or 9 (both engines) |
 | [Radioss](./formats/radioss.md) | `/BEGIN`'s work length unit (both engines) | `/BEGIN`'s input and work length unit (both engines) |
 | [USD](./formats/usd.md) | an authored `metersPerUnit` | `metersPerUnit` (when the call does not give one) |
-| [CGNS](./formats/cgns.md) | `DimensionalUnits_t`'s `LengthUnits` of the base, or of the zone, which overrides it (both engines, and the cgnslib reader) | the base's `DimensionalUnits_t` when the unit is `Meter`, `Centimeter`, `Millimeter`, `Foot` or `Inch`; any other unit stays field data, with a warning (both engines) |
+| [CGNS](./formats/cgns.md) | `DimensionalUnits_t`'s `LengthUnits` of the base, or of the zone, which overrides it (both engines) | the base's `DimensionalUnits_t` when the unit is `Meter`, `Centimeter`, `Millimeter`, `Foot` or `Inch`; any other unit stays field data, with a warning (both engines) |
 | [MED](./formats/med.md) | `UNI` when every axis names the same `m`, `cm`, `mm`, `um`/`µm`, `km`, `in` or `ft` (both engines) | `UNI`, that name per axis, when `unit_coords` is empty (both engines) |
 | [DXF](./formats/dxf.md) | `$INSUNITS` codes 1–7, 10 and 12–14 (inches to decimetres; both engines) | `$INSUNITS` when the unit is one of those codes, else 0, unitless (both engines) |
 | [STEP](./formats/step.md), [IGES](./formats/iges.md), [OpenSCAD](./formats/openscad.md) | always `0.001`: OpenCASCADE converts STEP/IGES to millimetres (`xstep.cad.unit`), and OpenSCAD models are conventionally authored in millimetres | the length unit: an `SI_UNIT` of the metre (no prefix, `CENTI`, `MILLI`, `MICRO`, `KILO`), or a `CONVERSION_BASED_UNIT` on the millimetre (`INCH`, `FOOT`, else `LENGTH UNIT`); millimetres without one (both engines) |
@@ -276,8 +286,11 @@ A mesh with texture coordinates carries them as `point_data["uv"]`: Float64 `(n,
 
 ## Remote files
 
-With the optional [`fsspec`](https://filesystem-spec.readthedocs.io) (the `remote` extra: `pip install meshioplusplus[remote]`), `read` and `read_metadata` take a URL: `read("https://example.org/cube.vtu")`, `read("s3://bucket/run/step_010.vtu.gz")`, `gs://`, `az://`, `memory://` and every protocol fsspec knows (an object store needs its own filesystem package: `s3fs`, `gcsfs`, `adlfs`). The file is fetched into a private temporary directory under the name its URL ends in (query and fragment dropped), read as a local path and removed, so format inference and [compressed files](#compressed-files) work unchanged; a chained URL such as `simplecache::https://...` keeps a local copy between reads. Sequences and [dataset manifests](./datasets.md) take URLs too, a `*`/`?` pattern being expanded on the remote filesystem.
+With the optional [`fsspec`](https://filesystem-spec.readthedocs.io) (the `remote` extra: `pip install meshioplusplus[remote]`), `read` and `read_metadata` take a URL: `read("https://example.org/cube.vtu")`, `read("s3://bucket/run/step_010.vtu.gz")`, `gs://`, `az://`, `memory://` and every protocol fsspec knows (an object store needs its own filesystem package: `s3fs`, `gcsfs`, `adlfs`). The file is fetched into a private temporary directory under the name its URL ends in (query and fragment dropped), read as a local path and removed, so format inference and [compressed files](#compressed-files) work unchanged; a chained URL such as `simplecache::https://...` keeps a local copy between reads, though one that is served even when the file behind the URL changed or its download was cut short; `cache=` below checks it. Sequences and [dataset manifests](./datasets.md) take URLs too, a `*`/`?` pattern being expanded on the remote filesystem.
 
+- **`cache=directory`** (since v24.0.0; `read`, `read_metadata`, the sequence functions and `DatasetManifest.compute_stats`) keeps what was downloaded, named by the SHA-256 of its bytes: `<directory>/<sha256>/<file name>`, with `urls/<sha256 of the URL>.json` recording the `ETag`, `Last-Modified`, size and digest each URL gave. Every read asks the server whether the file changed, with a conditional request over HTTP(S) and by comparing the store's own record of the file over other protocols, so an unchanged file is not transferred again and a changed one is. A copy is hashed before it is used, and a download shorter than the server announced is an error and is not kept. Nothing removes old copies; delete the directory to empty it. `http://` and `https://` need no `fsspec` here.
+- **`sha256=`** (a hexadecimal digest, or a mapping of file names and URLs to them) makes a file with other bytes a `ReadError` naming both digests. It works with and without `cache`, and for local files; with `cache`, a copy of the pinned bytes is read with no request at all. A [dataset manifest](./datasets.md) entry passes the digests of its `Stats` for its URLs by itself.
+- **Provenance.** The digest of a file read from a URL goes on the [provenance](./provenance.md) record as `Note [source]: <URL> has SHA-256 <digest>`, with the user, password, query and fragment of the URL left out, since those may be secrets. Like every note, it needs an open scope around the read and the write.
 - **Python only, by decision.** The native CLI, the C API and the flat bindings read local paths (the Python CLI, which reads through `read`, takes URLs); the reasons are recorded in the [roadmap's non-goals](./roadmap.md#non-goals-and-decisions-taken). The MCP server never fetches a URL: a tool's path is resolved inside its sandbox like any other.
 - **Multi-file formats are refused by name**, as for buffers: a URL is fetched as one file, without the files beside it.
 - A missing URL is a `ReadError` naming it, and so is an unknown protocol or a missing filesystem package. Without `fsspec`, reading a URL is a `ReadError` naming the package.
@@ -357,7 +370,7 @@ The table below is the audit this fixed: every format's comment syntax (if any),
 | `vts` | XML `<!-- -->` | Anywhere in the document | Yes |
 | `vtr` | XML `<!-- -->` | Anywhere in the document | Yes |
 | `vtkhdf` | The `VTKHDF` group's `meshioplusplus:provenance` attribute (plain UTF-8 text) | Group metadata; ignored by `vtkHDFReader` | Yes |
-| `vtm` | XML `<!-- -->` (the index file only; each piece carries its own) | Anywhere in the document | Yes |
+| `vtm` / `vtpd` / `vtpc` | XML `<!-- -->` (the index file only; each piece carries its own) | Anywhere in the document | Yes |
 | `pvd` / `pvtu` / `pvtp` | XML `<!-- -->` (the index file only; each piece carries its own) | Anywhere in the document | Yes |
 | `radioss` | `#` or `$` prefix (`#include` and `#enddata` excepted) | Anywhere; the writer puts it after `#RADIOSS STARTER` (v16.17.0) | Yes |
 | `nastran_op2` | None (a binary results file with no free-text slot) | n/a | — |
@@ -406,7 +419,7 @@ A format's Python shim asks `meshioplusplus._fallback.core_declined` what to do 
 
 Since v16.14.0 every native reader entry point (the Python `_core.*_read` bindings and the registry every flat binding reads through) rethrows a parser's `std::` exception (`std::stoll` on a bad token, `.at()` past an end) as a `ReadError` naming the format (`detail/read_guard.hpp`), so a malformed file is always the first row and the last row is left for genuine defects. The fuzz campaign holds the readers to that contract ([fuzzing](./fuzzing.md)).
 
-The fallback is also skipped where the Python twin cannot answer the same question: a non-default `time_step` (Gmsh, XDMF, MED, EnSight, CGNS) or an OpenFOAM `region` re-raises the core's error rather than quietly returning step 0 or a single region.
+The fallback is also skipped where the Python twin cannot answer the same question: a non-default `time_step` (Gmsh, MED, EnSight, CGNS) or an OpenFOAM `region` re-raises the core's error rather than quietly returning step 0 or a single region.
 
 To see the declines, enable logging (`logging.basicConfig(level=logging.DEBUG)` shows the `meshioplusplus` logger). To prove a file was really handled by the core, set `MESHIOPLUSPLUS_STRICT_CORE=1` (also `on`, `true`, `yes`): every decline then re-raises instead of falling back, and is logged at `WARNING`. The ambiguous-extension loop in `read()` still moves on to the next candidate format, since that is about format ambiguity rather than core versus Python. Since v16.20.0 that loop tries first the candidate `sniff_format` recognises from the file's first 512 bytes (a Gmsh `.msh` goes to `gmsh` before `ansys` and `freefem`), still trying every candidate; and a reader that can tell from a file's first bytes that it is not its format -- a VTK XML file with a compressor the core cannot decode, a Gmsh file with `$Periodic`, a `.msh` that is not Fluent -- declines before parsing the rest. The operations (`clean`, `smooth`, …) have their own contract, `core_op_declined`, because an operation's Python twin is a different algorithm rather than the same file read differently:
 
@@ -435,7 +448,7 @@ meshioplusplus.gmsh.write(filename, mesh,
 
 Use `file_format="gmsh22"` to write version 2.2 via the generic `meshioplusplus.write`.
 
-Non-periodic Gmsh 2.2, 4.0 and 4.1 inputs read through the native core on every language surface. The 4.0 binary path accepts producer counts of 4 or 8 bytes; native output is still 2.2/4.1 and periodic files still need Python. See [Gmsh](./formats/gmsh.md).
+Non-periodic Gmsh 2.2, 4.0, 4.1 and 4.2 inputs read through the native core on every language surface. The 4.0 binary path accepts producer counts of 4 or 8 bytes; native output is 2.2 or 4.1 (4.2 for a mesh with polygons or polyhedra) and periodic files still need Python. See [Gmsh](./formats/gmsh.md).
 
 ### VTU (`.vtu`)
 
@@ -484,6 +497,16 @@ meshioplusplus.vtr.write(filename, mesh,   # mesh must be a UNIFORM dense lattic
 
 ```python
 meshioplusplus.vtm.write(filename, mesh,   # any mesh with one or more cell blocks -- no lattice restriction
+    binary=True,
+    compression="zlib",   # "zlib", "lz4", "zstd", or None
+    header_type=None,     # "UInt32" or "UInt64"
+)
+```
+
+### VTPD (`.vtpd`) and VTPC (`.vtpc`)
+
+```python
+meshioplusplus.vtpc.write(filename, mesh,   # one dataset per set of cell regions; vtpd: one per partition:part
     binary=True,
     compression="zlib",   # "zlib", "lz4", "zstd", or None
     header_type=None,     # "UInt32" or "UInt64"
@@ -705,7 +728,7 @@ meshioplusplus.mfem.write(filename, mesh, grid_functions=False, nurbs=None)
 
 Abaqus is one of the three Phase-1 [named region](./regions.md) formats (with gmsh and MED), and the only one that can express a **side set**: `*NSET` → point regions, `*ELSET` → cell regions and `*SURFACE, TYPE=ELEMENT` → side regions, in both the C++ core and the Python reference. Abaqus names its groups but has no integer id for them, so a region's `tag` is not preserved. Face identifiers (`S1`..`S6`) are remapped to meshio++'s own facet numbering — the two differ, and the per-type table is spelled out in [Named regions](./regions.md#abaqus-face-identifiers).
 
-`meshioplusplus.abaqus.write(filename, mesh)` — no extra options.
+`meshioplusplus.abaqus.write(filename, mesh, float_fmt=None, translate_cell_names=True)` — `float_fmt` is the format of the coordinates (by default the shortest text of at most 20 characters, the most Abaqus and CalculiX read) and `translate_cell_names=False` writes meshio++'s own type names.
 
 ### LS-DYNA (`.k`, `.key`, `.dyn`)
 
@@ -739,7 +762,7 @@ Since v16.17.0. `stubs=True` also writes placeholder `/MAT/LAW1` and `/PROP` car
 
 `meshioplusplus.marc.write(filename, mesh)` — no extra options; since v16.17.0, by name (`file_format="marc"`, since a `.dat` alone writes Tecplot). Writes an `EXTENDED` deck with `CONNECTIVITY`, `COORDINATES` and `DEFINE NODE`/`ELEMENT SET`s; see [`marc.md`](./formats/marc.md#writing).
 
-### EnSight Gold (`.case`/`.geo`)
+### EnSight Gold (`.case`/`.encas`/`.geo`)
 
 ```python
 meshioplusplus.ensight.write(filename, mesh, binary=True, fortran=False)

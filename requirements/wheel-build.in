@@ -1,0 +1,9 @@
+# What wheels.yml builds the wheels with: pyproject.toml's build requirements, the
+# tools scikit-build-core would fetch, and what importing the base wheel needs, which
+# the add-ons' CMake does to find it. The build step itself fetches nothing.
+cmake
+ninja
+numpy
+pybind11
+rich
+scikit-build-core

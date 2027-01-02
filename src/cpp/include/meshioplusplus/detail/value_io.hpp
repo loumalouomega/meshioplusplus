@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -41,8 +42,7 @@
 // Project includes
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Whether a dtype is one of the two floating-point kinds.
@@ -145,13 +145,18 @@ inline std::size_t rows(const NDArray& rA) {
 }
 
 /**
- * @brief Number of columns (second-dimension extent) of `a`, treating a
- * 1-D (or shapeless) array as having exactly one column.
+ * @brief Number of values in each row of `a`: the product of every dimension
+ * after the first, so that a row of an `(n, 3, 3)` tensor array has nine. A 1-D
+ * (or shapeless) array has one column.
  * @param a Array to query.
- * @return `a.shape()[1]` if `a` has at least 2 dimensions, else 1.
+ * @return the row width (0 when a trailing dimension is 0).
  */
 inline std::size_t cols(const NDArray& rA) {
-    return rA.Shape().size() >= 2 ? rA.Shape()[1] : 1;
+    const std::vector<std::size_t>& r_shape = rA.Shape();
+    std::size_t out = 1;
+    for (std::size_t d = 1; d < r_shape.size(); ++d)
+        out *= r_shape[d];
+    return out;
 }
 
 /**
@@ -257,5 +262,4 @@ inline void write_int(NDArray& rA, std::size_t i, std::int64_t v) {
     });
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

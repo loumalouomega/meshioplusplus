@@ -38,8 +38,7 @@
 #include "slot_runs.hpp"
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -415,7 +414,7 @@ public:
                 return false;
         }
         return true;
-    }
+    }  // NOSONAR(cpp:S3584): the blocks own the views made above
 
     std::vector<std::size_t>& NonCellBlocks() { return mNonCellBlocks; }
     const std::vector<Block>& Blocks() const { return mBlocks; }
@@ -856,5 +855,4 @@ std::int64_t FaceLookup::Find(const std::int64_t* pIds, std::size_t N) const {
     return it == mSorted.end() || !(it->first == key) ? -1 : it->second;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

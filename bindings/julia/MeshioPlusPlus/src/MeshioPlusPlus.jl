@@ -64,6 +64,7 @@ include("exodus_series.jl")
 include("surface_query.jl")
 include("format_info.jl")
 include("provenance.jl")
+include("mcp.jl")
 
 function __init__()
     _load_library()
@@ -74,7 +75,7 @@ end
 # Handles, errors, borrows
 export Mesh, MeshBorrow, MeshioError, BorrowError, Region
 export FormatInfo, read_with_info, write_with_info, format_name, mdpa_info, gmsh_info, nurbs_info,
-       brep_info
+       brep_info, exodus_info
 export iga_refine, iga_sample, iga_evaluate, iga_bezier_extract, iga_remove_knots, iga_closest_point
 export mesh_cad_surface, project_to_cad
 export write_gltf
@@ -103,6 +104,7 @@ export set_points!, add_cell_block!, add_point_data!, append_cell_data!, add_fie
 export add_polygon_block!, add_polyhedron_block!
 export regions, add_region!, remove_region!, edit_regions, region_adjacency, find_interface
 export contact_pairs, split_interface, match_periodic_nodes, adjacency, write_graph
+export multiscale_graph
 
 # Operations
 export extract_surface, extract_skin, attach_quality, quality_counts
@@ -173,6 +175,7 @@ export med_mesh_names, read_med_named, write_med_multi, read_openfoam_cloud, bak
 # reach the rest as MeshioPlusPlus.step(seq, i) etc.
 export Sequence, read_step, to_timeseries, timeseries_to_sequence, resample, blend_steps
 export run_sequence_file, run_sequence_json
+export McpServer, handle_message, add_tool!, serve_stdio
 
 # Transient (time-series) XDMF writing
 export XdmfSeries, write_points_cells!, write_data!, flush!, finalize!, finalized,

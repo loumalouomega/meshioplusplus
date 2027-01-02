@@ -21,14 +21,21 @@
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
 
 // System includes
+#include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
 // Project includes
 #include "netcdf_util.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/detail/hdf5_util.hpp"
+#include "meshioplusplus/detail/parse_guard.hpp"
 #include "dtype_table.hpp"
+#include "../formats/library_preflight.hpp"
+#include "read_limits.hpp"
 
 namespace meshioplusplus::detail::nc {
 
@@ -39,6 +46,57 @@ void check(int Status, const char* pWhat, bool Writing, const char* pWho) {
             throw WriteError(msg);
         throw ReadError(msg);
     }
+}
+
+namespace {
+
+/// Every dimension and variable against the file's size. A dimension counts eight bytes
+/// an entry: the readers size their tables by dimensions before they read a variable.
+void ncu_check_extents(int Ncid, std::uint64_t FileBytes, const char* pWho) {
+    constexpr std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+    int ndims = 0;
+    int nvars = 0;
+    check(nc_inq(Ncid, &ndims, &nvars, nullptr, nullptr), "inq", false, pWho);
+    std::vector<int> dims(static_cast<std::size_t>(std::max(ndims, 0)));
+    check(nc_inq_dimids(Ncid, &ndims, dims.data(), 0), "inq_dimids", false, pWho);
+    char name[NC_MAX_NAME + 1] = {0};
+    for (const int d : dims) {
+        std::size_t length = 0;
+        check(nc_inq_dim(Ncid, d, name, &length), "inq_dim", false, pWho);
+        check_expansion(length > most / 8 ? most : length * 8, FileBytes,
+                        std::string(pWho) + " dimension '" + name + "'");
+    }
+    for (int v = 0; v < nvars; ++v) {
+        nc_type type = NC_NAT;
+        check(nc_inq_varname(Ncid, v, name), "inq_varname", false, pWho);
+        check(nc_inq_vartype(Ncid, v, &type), "inq_vartype", false, pWho);
+        std::size_t size = 1;
+        if (nc_inq_type(Ncid, type, nullptr, &size) != NC_NOERR)
+            size = 1;
+        std::uint64_t bytes = size;
+        for (const std::size_t d : var_dims(Ncid, v, pWho))
+            bytes = d != 0 && bytes > most / d ? most : bytes * d;
+        check_expansion(bytes, FileBytes, std::string(pWho) + " variable '" + name + "'");
+    }
+}
+
+}  // namespace
+
+int open_read(const std::string& rPath, const char* pWho) {
+    library_preflight_netcdf(rPath);
+#ifdef MESHIOPLUSPLUS_HAS_HDF5
+    if (H5Fis_hdf5(rPath.c_str()) > 0)
+        h5::check_external_links(rPath);
+#endif
+    int ncid = -1;
+    check(nc_open(rPath.c_str(), NC_NOWRITE, &ncid), "open", false, pWho);
+    try {
+        ncu_check_extents(ncid, file_bytes(rPath), pWho);
+    } catch (...) {
+        nc_close(ncid);
+        throw;
+    }
+    return ncid;
 }
 
 void require_named_dims(int Ncid, int Varid, const char* pWho) {
@@ -98,7 +156,7 @@ DType dtype_of(nc_type Type, const char* pWhoType) {
 
 NDArray read_var(int Ncid, int Varid, const std::vector<std::size_t>& rStart,
                  const std::vector<std::size_t>& rCount, const char* pWho, const char* pWhoType) {
-    nc_type t;
+    nc_type t = 0;
     check(nc_inq_vartype(Ncid, Varid, &t), "inq_vartype", false, pWho);
     const DType dt = dtype_of(t, pWhoType);
     std::vector<std::size_t> shape(rCount.begin(), rCount.end());
@@ -110,13 +168,13 @@ NDArray read_var(int Ncid, int Varid, const std::vector<std::size_t>& rStart,
 }
 
 std::vector<std::size_t> var_dims(int Ncid, int Varid, const char* pWho) {
-    int ndims;
+    int ndims = 0;
     check(nc_inq_varndims(Ncid, Varid, &ndims), "inq_varndims", false, pWho);
     std::vector<int> dimids(static_cast<std::size_t>(ndims));
     check(nc_inq_vardimid(Ncid, Varid, dimids.data()), "inq_vardimid", false, pWho);
     std::vector<std::size_t> out;
     for (int d : dimids) {
-        std::size_t len;
+        std::size_t len = 0;
         check(nc_inq_dimlen(Ncid, d, &len), "inq_dimlen", false, pWho);
         out.push_back(len);
     }
@@ -158,8 +216,10 @@ std::string read_att_text(int Ncid, int Varid, const char* pName, const char* pW
 }
 
 std::vector<std::int64_t> read_ints(int Ncid, int Varid, const char* pWho) {
-    const std::vector<std::size_t> dims = var_dims(Ncid, Varid, pWho);
-    const std::size_t n = dims.empty() ? 0 : dims[0];
+    // nc_get_var fills the whole variable, so the buffer holds every dimension of it.
+    std::size_t n = 1;
+    for (const std::size_t d : var_dims(Ncid, Varid, pWho))
+        n *= d;
     std::vector<std::int64_t> out(n, 0);
     if (n > 0)
         check(nc_get_var_longlong(Ncid, Varid, reinterpret_cast<long long*>(out.data())),

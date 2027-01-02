@@ -3,3 +3,4 @@
 ^.*\.so$
 ^.*\.dll$
 ^README\.md$
+^inst/meshioplusplus-c$

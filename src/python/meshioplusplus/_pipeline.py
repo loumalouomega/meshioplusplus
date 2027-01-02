@@ -5,7 +5,7 @@ the equivalent dict) and exposed as ``meshioplusplus.run_pipeline`` and the
 
 This is the **pure-Python twin** of the C++ engine in
 ``operations/pipeline.cpp`` (reachable as ``_core.run_pipeline_file`` /
-``_core.run_pipeline_json`` when the build carries the vendored nlohmann/json).
+``_core.run_pipeline_json``).
 It deliberately dispatches over the *public Python API* rather than calling the
 C++ engine, for the same reason every shim in this repo has a Python path: the
 Python ops inherit each operation's C++/numpy parity contract **and** the
@@ -2297,9 +2297,13 @@ def _apply_step(mesh, step, steps, warnings):
     elif op == "RegionAdjacency":
         mesh = region_adjacency(mesh, _svec(step, "Regions") or None)
         entry["NumFacets"] = _total_cells(mesh)
-        entry["Measure"] = sum(
-            float(values.sum()) for values in mesh.cell_data["interface:measure"]
-        )
+        # One at a time, as the C++ engine adds them: `numpy.sum` adds pairwise
+        # and the built-in `sum` compensates from Python 3.12 on, and either
+        # can differ in the last digit.
+        entry["Measure"] = 0.0
+        for values in mesh.cell_data["interface:measure"]:
+            for value in values.tolist():
+                entry["Measure"] += value
     elif op == "FindInterface":
         mesh, report = find_interface(
             mesh,

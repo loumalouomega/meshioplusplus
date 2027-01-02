@@ -1,0 +1,4 @@
+# The solver adapters (roadmap 4.16) of ci.yml's solver job, which has Python 3.12.
+mfem
+KratosMultiphysics
+KratosConvectionDiffusionApplication

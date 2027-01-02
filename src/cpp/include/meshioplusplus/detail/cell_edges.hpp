@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -46,8 +47,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/cell_type.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief One boundary edge of a surface cell: its meshio edge type and the
@@ -82,5 +82,4 @@ inline bool surface_edge_supported(CellType Type) {
     return !cell_edges(Type).empty();
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

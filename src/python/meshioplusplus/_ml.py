@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 
@@ -396,6 +397,7 @@ def write_dataset(
     times=None,
     time_from: str = "auto",
     sort: bool = False,
+    multiscale: Optional[dict] = None,
 ):
     """Export a *set* of meshes as one on-disk dataset keyed by ``mesh_id``.
 
@@ -433,9 +435,17 @@ def write_dataset(
       information is in the per-group ``cell_types`` attr), which keeps the
       layout clear of the h5py/zarr variable-string dtype swamp.
 
+    ``multiscale``, for the two group layouts, is a dictionary of
+    :func:`~meshioplusplus.multiscale_graph` options (``{}`` for its defaults). Each
+    mesh's group then holds a ``multiscale`` group, with one group ``level_<i>`` of
+    ``points``, ``edge_index``, ``edge_features``, ``ids``, ``indptr``, ``indices``
+    and ``weights`` a level, the world edges beside them, and the graph's ``schema``
+    as a JSON attr. A data loader then reads the hierarchy rather than building it.
+
     Returns the manifest dict.
     """
     from ._helpers import read
+    from ._multiscale import multiscale_graph
     from ._sequence import _resolve_time, sequence_entries
 
     if format not in ("parquet", "zarr", "hdf5"):
@@ -447,6 +457,12 @@ def write_dataset(
         raise ValueError(
             f"meshio++: write_dataset: unknown mesh_id rule '{mesh_id}' "
             "(expected stem or index)"
+        )
+
+    if multiscale is not None and format == "parquet":
+        raise ValueError(
+            "meshio++: write_dataset: multiscale needs format 'zarr' or 'hdf5': "
+            "a table has no place for a graph"
         )
 
     entries = sequence_entries(
@@ -470,6 +486,10 @@ def write_dataset(
             )
             time = _resolve_time(entry, mesh, time_from)
             num_rows = writer.write_mesh(entry_id, mesh, time)
+            if multiscale is not None:
+                writer.write_multiscale(
+                    entry_id, multiscale_graph(mesh, **dict(multiscale))
+                )
             manifest_entries.append(
                 {
                     "mesh_id": entry_id,
@@ -612,6 +632,25 @@ class _GroupDatasetWriter(_DatasetWriterBase):
             "cell_types": payload.metadata["meshioplusplus:cell_types"],
         }
 
+    def write_multiscale(self, entry_id, graph):
+        root = self.root[entry_id].create_group("multiscale")
+        root.attrs["schema"] = json.dumps(graph.schema)
+        for name in ("world_edge_index", "world_edge_features"):
+            values = getattr(graph, name)
+            if values is not None:
+                self.write_array(root, name, values)
+        for i, level in enumerate(graph.levels):
+            group = root.create_group(f"level_{i}")
+            arrays = {
+                name: getattr(level, name)
+                for name in ("points", "edge_index", "edge_features", "ids")
+            }
+            if level.prolongation is not None:
+                arrays.update(zip(("indptr", "indices", "weights"), level.prolongation))
+            for name, values in arrays.items():
+                if values is not None:
+                    self.write_array(group, name, values)
+
 
 class _ZarrDatasetWriter(_GroupDatasetWriter):
     format_name = "zarr"
@@ -619,14 +658,18 @@ class _ZarrDatasetWriter(_GroupDatasetWriter):
     def __init__(self, path, location):
         super().__init__(path, location)
         zarr = _require("zarr", "zarr", "write_dataset")
-        self.root = zarr.open_group(str(path), mode="w")
+        self.zarr = zarr
+        # Zarr v3 with Zstandard whatever zarr-python is configured to default to: what
+        # the native reader of the `zarr` format, and any other v3 reader, can open.
+        v3 = {"zarr_format": 3} if hasattr(zarr.Group, "create_array") else {}
+        self.root = zarr.open_group(str(path), mode="w", **v3)
 
     def write_mesh(self, entry_id, mesh, time):
         payload, columns = self.numeric_columns(mesh)
         self.check_schema(entry_id, [(c.name, c.values.dtype) for c in columns])
         group = self.root.create_group(entry_id)
         for col in columns:
-            _zarr_write_array(group, col.name, col.values)
+            self.write_array(group, col.name, col.values)
         for key, value in self.group_attrs(payload, time).items():
             group.attrs[key] = value
         return payload.num_rows
@@ -636,14 +679,18 @@ class _ZarrDatasetWriter(_GroupDatasetWriter):
         self.root.attrs["meshioplusplus_dataset"] = json.dumps(manifest)
         return manifest
 
-
-def _zarr_write_array(group, name, values):
-    """One column into a zarr group, across the zarr 2.x / 3.x API split."""
-    if hasattr(group, "create_array"):  # zarr-python >= 3
-        array = group.create_array(name, shape=values.shape, dtype=values.dtype)
-        array[...] = values
-    else:  # zarr-python 2.x
-        group.array(name, values)
+    def write_array(self, group, name, values):
+        """One array into a zarr group, across the zarr 2.x / 3.x API split."""
+        if hasattr(group, "create_array"):  # zarr-python >= 3
+            array = group.create_array(
+                name,
+                shape=values.shape,
+                dtype=values.dtype,
+                compressors=[self.zarr.codecs.ZstdCodec(level=3)],
+            )
+            array[...] = values
+        else:  # zarr-python 2.x
+            group.array(name, values)
 
 
 class _Hdf5DatasetWriter(_GroupDatasetWriter):
@@ -652,33 +699,33 @@ class _Hdf5DatasetWriter(_GroupDatasetWriter):
     def __init__(self, path, location):
         super().__init__(path, location)
         h5py = _require("h5py", "all", "write_dataset")
-        self.file = h5py.File(str(path), "w")
+        self.root = h5py.File(str(path), "w")
 
     def abort(self):
         try:
-            self.file.close()
+            self.root.close()
         except Exception:
             pass
 
     def write_mesh(self, entry_id, mesh, time):
         payload, columns = self.numeric_columns(mesh)
         self.check_schema(entry_id, [(c.name, c.values.dtype) for c in columns])
-        group = self.file.create_group(entry_id)
+        group = self.root.create_group(entry_id)
         for col in columns:
-            group.create_dataset(
-                col.name,
-                data=col.values,
-                chunks=True if col.values.size else None,
-            )
+            self.write_array(group, col.name, col.values)
         for key, value in self.group_attrs(payload, time).items():
             group.attrs[key] = value
         return payload.num_rows
 
     def finalize(self, manifest_entries):
         manifest = self.manifest(manifest_entries)
-        self.file.attrs["meshioplusplus_dataset"] = json.dumps(manifest)
-        self.file.close()
+        self.root.attrs["meshioplusplus_dataset"] = json.dumps(manifest)
+        self.root.close()
         return manifest
+
+    @staticmethod
+    def write_array(group, name, values):
+        group.create_dataset(name, data=values, chunks=True if values.size else None)
 
 
 # `_column` is re-exported for the tests' convenience only; the public surface

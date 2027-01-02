@@ -86,6 +86,33 @@ fn mesh_construction_borrow_window_and_shapes() {
 }
 
 #[test]
+fn gltf_options_reach_the_writer() {
+    use meshioplusplus::{write_gltf, GltfContainer, GltfOptions, GltfUpAxis};
+    let m = make_tet_mesh();
+    let path = tmp_path("tet.gltf");
+    let bin = path.with_extension("bin");
+    let opts = GltfOptions::new()
+        .container(GltfContainer::Gltf)
+        .up_axis(GltfUpAxis::Y)
+        .unlit(true)
+        .range(Some(0.0), None)
+        .color_by("temp", None)
+        .and_then(|o| o.cmap("plasma"))
+        .unwrap();
+    write_gltf(&path, &m, &opts).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("KHR_materials_unlit"));
+    assert!(bin.exists());
+    assert!(read(&path, None).unwrap().num_points() > 0);
+
+    let missing = GltfOptions::new().color_by("nope", None).unwrap();
+    let error = write_gltf(&path, &m, &missing).unwrap_err();
+    assert!(error.to_string().contains("nope"), "{error}");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_file(&bin).unwrap();
+}
+
+#[test]
 fn file_io_roundtrip_metadata_and_convert() {
     let m = make_tet_mesh();
     let vtu = tmp_path("tet.vtu");
@@ -572,6 +599,12 @@ fn tile_writes_a_tileset() {
         ..Default::default()
     };
     assert_eq!(ops::tile(&grid, path, &again).unwrap().0.num_tiles, 1);
+    again.compression = ops::GltfCompression::Meshopt;
+    if let Err(error) = ops::tile(&grid, path, &again) {
+        // A build without meshoptimizer names the option.
+        assert!(error.to_string().contains("MESHOPT"));
+    }
+    again.compression = ops::GltfCompression::None;
     again.arrays = &["nope"];
     assert!(ops::tile(&grid, path, &again).is_err());
     std::fs::remove_dir_all(&directory).unwrap();
@@ -606,4 +639,188 @@ fn deform_arap_and_cage() {
         let (_, r) = ops::deform_cage(&cube, &cube, &moved, coordinates).unwrap();
         assert_eq!((r.num_nodes_moved, r.num_outside), (8, 0));
     }
+}
+
+#[test]
+fn step_stored_triangles_need_no_cad_kernel() {
+    let path = tmp_path("face.step");
+    let lines = [
+        "ISO-10303-21;",
+        "HEADER;",
+        "ENDSEC;",
+        "DATA;",
+        "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));",
+        "#2=TRIANGULATED_FACE('',#1,3,(),$,(),((1,2,3)));",
+        "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),$);",
+        "ENDSEC;",
+        "END-ISO-10303-21;",
+    ];
+    std::fs::write(&path, lines.join("\n")).unwrap();
+    let mut options = meshioplusplus::CadReadOptions::default();
+    for geometry in [
+        meshioplusplus::CadGeometry::Auto,
+        meshioplusplus::CadGeometry::Tessellated,
+    ] {
+        options.geometry = geometry;
+        let (mesh, _) = meshioplusplus::read_cad(&path, None, &options).unwrap();
+        assert_eq!(mesh.num_points(), 3);
+    }
+}
+
+/// `MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES`: tests/python/meshes/exodus_vtk/Assembly-Example.g.
+#[test]
+fn exodus_side_channel_reads_and_writes_back() {
+    if !meshioplusplus::format_writable("exodus") {
+        return;
+    }
+    let path = tmp_path("info.exo");
+    meshioplusplus::write(&path, &make_tet_mesh(), Some("exodus")).unwrap();
+    let (mesh, info) = meshioplusplus::read_with_info(&path, Some("exodus"), None).unwrap();
+    let info = info.unwrap();
+    assert_eq!(info.format().unwrap(), "exodus");
+    assert!(info.exodus().unwrap().assemblies.is_empty());
+    meshioplusplus::write_with_info(&path, &mesh, Some("exodus"), Some(&info)).unwrap();
+
+    if let Ok(source) = std::env::var("MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES") {
+        let (mesh, info) = meshioplusplus::read_with_info(&source, Some("exodus"), None).unwrap();
+        let info = info.unwrap();
+        let exodus = info.exodus().unwrap();
+        assert!(!exodus.qa_records.is_empty());
+        let top = exodus.assemblies.iter().find(|a| a.name == "Top").unwrap();
+        assert_eq!((top.id, top.kind, top.members.len()), (400, 16, 3));
+        meshioplusplus::write_with_info(&path, &mesh, Some("exodus"), Some(&info)).unwrap();
+        let (_, back) = meshioplusplus::read_with_info(&path, Some("exodus"), None).unwrap();
+        assert_eq!(back.unwrap().exodus().unwrap(), exodus);
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
+#[cfg(feature = "arrow")]
+#[test]
+fn arrow_exports_share_and_outlive_the_mesh() {
+    use arrow_array::cast::AsArray;
+    use arrow_array::types::{Float64Type, Int64Type};
+    use arrow_array::{Array, Int32Array, StringArray};
+
+    let mut m = make_tet_mesh();
+    m.add_point_data_f64("T", &[1.0, 2.0, 3.0, 4.0], &[4])
+        .unwrap();
+    m.add_polygon_block("polygon", &[0, 3, 7], &[0, 1, 2, 0, 1, 2, 3])
+        .unwrap();
+    m.append_cell_data_arrow("id", &Int32Array::from(vec![7]))
+        .unwrap();
+    m.append_cell_data_arrow("id", &Int32Array::from(vec![8, 9]))
+        .unwrap();
+
+    let points = m.points_arrow().unwrap();
+    let xyz = points.as_fixed_size_list();
+    assert_eq!((xyz.len(), xyz.value_length()), (4, 3));
+    let values = xyz.values().as_primitive::<Float64Type>();
+    assert_eq!(
+        values.values().as_ptr(),
+        m.points_f64().unwrap().as_ptr(),
+        "the export points at the mesh's own buffer"
+    );
+    let polygons = m.cell_block_arrow(1).unwrap();
+    let second = polygons.as_list::<i64>().value(1);
+    assert_eq!(second.as_primitive::<Int64Type>().values(), &[0, 1, 2, 3]);
+
+    let batch = m.point_data_batch().unwrap();
+    assert_eq!(batch.schema().field(0).name(), "T");
+    let ids = m.cell_data_arrow("id", 1).unwrap();
+    assert_eq!(m.cell_data_batch(0).unwrap().num_rows(), 1);
+    assert!(m.cell_data_arrow("id", 2).is_err());
+    assert!(m
+        .add_point_data_arrow("name", &StringArray::from(vec!["a", "b", "c", "d"]))
+        .is_err());
+    assert!(m
+        .add_point_data_arrow("T", &Int32Array::from(vec![1, 2]))
+        .is_err());
+
+    // Replaced, then dropped: the exports stay as they were.
+    m.add_point_data_f64("T", &[0.0; 4], &[4]).unwrap();
+    let copy = m.point_data_arrow("T").unwrap();
+    drop(m);
+    let t = batch.column(0).as_primitive::<Float64Type>();
+    assert_eq!(t.values(), &[1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(copy.as_primitive::<Float64Type>().values(), &[0.0; 4]);
+    assert_eq!(values.value(3), 1.0);
+    assert_eq!(ids.len(), 2);
+}
+
+#[test]
+fn multiscale_graph_levels() {
+    use meshioplusplus::{multiscale_graph, MultiscaleGraphOptions};
+
+    // A row of six segments: the ends are the odd depths from the middle.
+    let mut m = Mesh::new().unwrap();
+    let points: Vec<f64> = (0..7).flat_map(|i| [i as f64, 0.0, 0.0]).collect();
+    m.set_points_f64(&points, 3).unwrap();
+    let cells: Vec<i64> = (0..6).flat_map(|i| [i, i + 1]).collect();
+    m.add_cell_block_i64("line", &cells, 2).unwrap();
+    let options = MultiscaleGraphOptions {
+        num_levels: 1,
+        world_radius: 2.0,
+        ..Default::default()
+    };
+    let g = multiscale_graph(&m, &options).unwrap();
+    assert_eq!(g.num_levels(), 2);
+    let ids = g.ints(0, "ids").unwrap().unwrap();
+    assert_eq!(ids.data, &[1, 3, 5]);
+    let edges = g.ints(0, "edge_index").unwrap().unwrap();
+    assert_eq!((edges.rows, edges.cols), (2, 12));
+    let start = g.ints(0, "indptr").unwrap().unwrap();
+    let weights = g.reals(0, "weights").unwrap().unwrap();
+    assert_eq!(start.data[7] as usize, weights.data.len());
+    assert_eq!(&weights.data[..2], &[1.0, 1.0]);
+    let world = g.reals(0, "world_edge_features").unwrap().unwrap();
+    assert_eq!((world.rows, world.cols), (10, 4));
+    assert!(g.ints(1, "ids").unwrap().is_none());
+    assert!(g.ints(0, "nothing").is_err());
+    assert!(g.reals(2, "points").is_err());
+    let unknown = MultiscaleGraphOptions {
+        coarsening: "random".into(),
+        ..Default::default()
+    };
+    assert!(multiscale_graph(&m, &unknown).is_err());
+}
+
+#[test]
+fn test_mcp_server() {
+    let root = std::env::temp_dir();
+    let mut server = meshioplusplus::McpServer::new(&meshioplusplus::McpOptions {
+        root: root.to_str(),
+        tools: &["icosa_sphere", "info"],
+        ..Default::default()
+    })
+    .unwrap();
+    server
+        .add_tool("double", "Twice n.", "", |_| Ok("42".to_string()))
+        .unwrap();
+    server
+        .add_tool("bad", "", "", |_| Err("no licence".to_string()))
+        .unwrap();
+    server.add_tool("panics", "", "", |_| panic!("x")).unwrap();
+    assert!(server.add_tool("info", "", "", |_| Ok("1".into())).is_err());
+    let mut call = |name: &str, args: &str| {
+        let message = format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{args}}}}}"#
+        );
+        server.handle(&message).unwrap().unwrap()
+    };
+    assert!(call("double", "{}").contains(r#""text":"42""#));
+    assert!(call("bad", "{}").contains("no licence"));
+    assert!(call("panics", "{}").contains("the tool panicked"));
+    assert!(call("icosa_sphere", r#"{"output_path":"../x.vtu"}"#).contains("outside"));
+    assert_eq!(
+        server
+            .handle(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            .unwrap(),
+        None
+    );
+    assert!(meshioplusplus::McpServer::new(&meshioplusplus::McpOptions {
+        root: Some("/no/such/directory"),
+        ..Default::default()
+    })
+    .is_err());
 }

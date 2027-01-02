@@ -4,17 +4,16 @@ I/O for the PLY format, cf.
 <https://web.archive.org/web/20161221115231/http://www.cs.virginia.edu/~gfx/Courses/2001/Advanced.spring.01/plylib/Ply.txt>.
 """
 
-import collections
-import re
 import sys
 
 import numpy as np
 
 from .. import _provenance
-from .._common import warn
+from .._common import shallow_copy, warn
 from .._exceptions import ReadError, WriteError
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
+from .._read_limits import check_count
 
 # Reference dtypes
 ply_to_numpy_dtype = {
@@ -64,15 +63,17 @@ def read(filename):
 def _next_line(f):
     # fast forward to the next significant line
     while True:
-        line = f.readline().decode().strip()
+        line = f.readline()
+        if not line:
+            raise ReadError("PLY: the file ends inside its header")
+        line = line.decode(errors="replace").strip()
         if line and line[:7] != "comment":
-            break
-    return line
+            return line
 
 
 def read_buffer(f):
     # assert that the first line reads `ply`
-    line = f.readline().decode().strip()
+    line = f.readline().decode(errors="replace").strip()
     if line != "ply":
         raise ReadError("Expected ply")
 
@@ -89,248 +90,208 @@ def read_buffer(f):
         is_binary = True
         endianness = "<"
 
-    # read header
-    line = _next_line(f)
-    num_verts = 0
-    num_cells = 0
-    point_data_formats = []
-    point_data_names = []
-    cell_data_names = []
-    cell_data_dtypes = []
-    while line != "end_header":
-        m_vert = re.match("element vertex (\\d+)", line)
-        m_face = re.match("element face (\\d+)", line)
-        if line[:8] == "obj_info":
-            line = _next_line(f)
-        elif m_vert is not None:
-            num_verts = int(m_vert.groups()[0])
-
-            # read point data
-            line = _next_line(f)
-            while line[:8] == "property":
-                m = re.match("property +([^ ]+) +([^ ]+)", line)
-                assert m is not None
-                if m.groups()[0] == "list":
-                    raise ReadError(
-                        "PLY: list-typed vertex properties are not supported"
-                    )
-                point_data_formats.append(m.groups()[0])
-                point_data_names.append(m.groups()[1])
-                line = _next_line(f)
-        elif m_face is not None:
-            num_cells = int(m_face.groups()[0])
-
-            if num_cells < 0:
-                raise ReadError(f"Expected positive num_cells (got `{num_cells}`.")
-
-            # read property lists
-            line = _next_line(f)
-            # read cell data
-            while line[:8] == "property":
-                if line[:13] == "property list":
-                    m = re.match("property list +([^ ]+) +([^ ]+) +([^ ]+)", line)
-                    assert m is not None
-                    cell_data_dtypes.append(tuple(m.groups()[:-1]))
-                else:
-                    m = re.match("property +([^ ]+) +([^ ]+)", line)
-                    assert m is not None
-                    cell_data_dtypes.append(m.groups()[0])
-                cell_data_names.append(m.groups()[-1])
-                line = _next_line(f)
+    elements = _read_header(f)
+    rest = _Binary(f, endianness) if is_binary else _Ascii(f)
+    verts = np.empty((0, 3))
+    point_data, blocks, cell_data = {}, [], {}
+    seen = set()
+    for name, count, props in elements:
+        if name == "vertex":
+            verts, point_data = _read_vertices(rest, count, props)
+        elif name == "face":
+            if "vertex" not in seen:
+                raise ReadError("PLY: the faces come before the vertices")
+            blocks, cell_data = _read_faces(rest, count, props)
+            break  # nothing is read after the faces
         else:
-            raise ReadError(
-                "Expected `element vertex` or `element face` or `obj_info`, "
-                f"got `{line}`"
-            )
-
-    if is_binary:
-        mesh = _read_binary(
-            f,
-            endianness,
-            point_data_names,
-            point_data_formats,
-            num_verts,
-            num_cells,
-            cell_data_names,
-            cell_data_dtypes,
-        )
-    else:
-        mesh = _read_ascii(
-            f,
-            point_data_names,
-            point_data_formats,
-            num_verts,
-            num_cells,
-            cell_data_names,
-            cell_data_dtypes,
-        )
-
-    return mesh
+            if count:
+                warn(f"PLY: skipping the {count} row(s) of the element '{name}'")
+            rest.skip(count, props)
+        seen.add(name)
+    return Mesh(verts, blocks, point_data=point_data, cell_data=cell_data)
 
 
-def _read_ascii(
-    f,
-    point_data_names,
-    point_data_formats,
-    num_verts,
-    num_cells,
-    cell_data_names,
-    cell_dtypes,
-):
-    assert len(cell_data_names) == len(cell_dtypes)
+def _read_header(f):
+    """The elements in file order, ``(name, count, properties)``; a property is
+    ``(name, dtype, count dtype)``, with no count dtype when it is a scalar."""
+    elements = []
 
-    # assert that all formats are the same
-    # Now read the data
-    dtype = np.dtype(
-        [
-            (name, ply_to_numpy_dtype[fmt])
-            for name, fmt in zip(point_data_names, point_data_formats)
-        ]
-    )
-    pd = np.genfromtxt(f, max_rows=num_verts, dtype=dtype)
+    def dtype_of(name):
+        try:
+            return np.dtype(ply_to_numpy_dtype[name])
+        except KeyError:
+            raise ReadError(f"PLY: unknown property type '{name}'") from None
 
-    # split off coordinate data and additional point data
-    verts = []
-    k = 0
-    if point_data_names[0] == "x":
-        verts.append(pd["x"])
-        k += 1
-    if point_data_names[1] == "y":
-        verts.append(pd["y"])
-        k += 1
-    if point_data_names[2] == "z":
-        verts.append(pd["z"])
-        k += 1
-    verts = np.column_stack(verts)
-
-    point_data = {
-        point_data_names[i]: pd[point_data_names[i]]
-        for i in range(k, len(point_data_names))
-    }
-    cell_data = {}
-
-    cell_blocks = []
-
-    for k in range(num_cells):
-        line = f.readline().decode().strip()
-        data = line.split()
-
-        if k == 0:
-            # initialize the cell data arrays
-            i = 0
-            cell_data = {}
-            for name, dtype in zip(cell_data_names, cell_dtypes):
-                if name == "vertex_indices":
-                    n = int(data[i])
-                    i += n + 1
+    while True:
+        line = _next_line(f)
+        words = line.split()
+        if line == "end_header":
+            return elements
+        if words[0] == "obj_info":
+            continue
+        try:
+            if words[0] == "element":
+                count = int(words[2])
+                if count < 0:
+                    raise ReadError(f"Expected positive num_cells (got `{count}`.")
+                check_count(count, f, "rows")
+                elements.append((words[1], count, []))
+                continue
+            if words[0] == "property" and elements:
+                if words[1] == "list":
+                    if elements[-1][0] == "vertex":
+                        raise ReadError(
+                            "PLY: list-typed vertex properties are not supported"
+                        )
+                    prop = (words[4], dtype_of(words[3]), dtype_of(words[2]))
+                    if prop[2].kind == "f":
+                        raise ReadError("PLY: a list with a fractional count")
                 else:
-                    cell_data[name] = collections.defaultdict(list)
-                    i += 1
-
-        # go over the line
-        i = 0
-        n = None
-        for name, dtype in zip(cell_data_names, cell_dtypes):
-            if name == "vertex_indices":
-                idx_dtype, value_dtype = dtype
-                n = ply_to_numpy_dtype[idx_dtype](data[i])
-                dtype = ply_to_numpy_dtype[value_dtype]
-                idx = dtype(data[i + 1 : i + n + 1])
-                if len(cell_blocks) == 0 or len(cell_blocks[-1][1][-1]) != n:
-                    cell_blocks.append((cell_type_from_count(n), [idx]))
-                else:
-                    cell_blocks[-1][1].append(idx)
-                i += n + 1
-            else:
-                dtype = ply_to_numpy_dtype[dtype]
-                # use n from vertex_indices
-                assert n is not None
-                cell_data[name][n] += [dtype(data[j]) for j in range(i, i + 1)]
-                i += 1
-
-    cell_data = {
-        key: [np.array(v) for v in value.values()] for key, value in cell_data.items()
-    }
-
-    return Mesh(verts, cell_blocks, point_data=point_data, cell_data=cell_data)
+                    prop = (words[2], dtype_of(words[1]), None)
+                elements[-1][2].append(prop)
+                continue
+        except (IndexError, ValueError):
+            pass
+        raise ReadError(f"PLY: unexpected header line `{line}`")
 
 
-def _read_binary(
-    f,
-    endianness,
-    point_data_names,
-    formats,
-    num_verts,
-    num_cells,
-    cell_data_names,
-    cell_data_dtypes,
-):
-    ply_to_numpy_dtype_string = {
-        "uchar": "i1",
-        "uint": "u4",
-        "uint8": "u1",
-        "uint16": "u2",
-        "uint32": "u4",
-        "uint64": "u8",
-        "int": "i4",
-        "int8": "i1",
-        "int32": "i4",
-        "int64": "i8",
-        "float": "f4",
-        "float32": "f4",
-        "double": "f8",
-    }
+class _Ascii:
+    """The rows of an ASCII body, one element per line."""
 
-    # read point data
-    dtype = [
-        (name, endianness + ply_to_numpy_dtype_string[fmt])
-        for name, fmt in zip(point_data_names, formats)
-    ]
-    point_data = np.frombuffer(
-        f.read(num_verts * np.dtype(dtype).itemsize), dtype=dtype
-    )
-    verts = np.column_stack([point_data["x"], point_data["y"], point_data["z"]])
-    point_data = {
-        name: point_data[name]
-        for name in point_data_names
-        if name not in ["x", "y", "z"]
-    }
+    def __init__(self, f):
+        self._f = f
+        self._row = []
 
-    # Convert strings to proper numpy dtypes
-    dts = [
-        (
-            (
-                endianness + ply_to_numpy_dtype_string[dtype[0]],
-                endianness + ply_to_numpy_dtype_string[dtype[1]],
-            )
-            if isinstance(dtype, tuple)
-            else endianness + ply_to_numpy_dtype_string[dtype]
+    def skip(self, count, props):
+        for _ in range(count):
+            if not self._f.readline():
+                break
+
+    def table(self, count, dtype):
+        rows = [self._f.readline().split() for _ in range(count)]
+        out = np.empty(count, dtype=dtype)
+        try:
+            for k, name in enumerate(dtype.names or ()):
+                out[name] = np.array([row[k] for row in rows], dtype=dtype[name])
+        except (IndexError, ValueError, OverflowError) as exc:
+            raise ReadError(f"PLY: a malformed vertex row ({exc})") from None
+        return out
+
+    def next_row(self):
+        self._row = self._f.readline().split()
+
+    def values(self, count, dtype):
+        words, self._row = self._row[:count], self._row[count:]
+        if len(words) != count:
+            raise ReadError("PLY: a face row ends early")
+        try:
+            return np.array(words, dtype=dtype)
+        except (ValueError, OverflowError) as exc:
+            raise ReadError(f"PLY: a malformed face row ({exc})") from None
+
+
+class _Binary:
+    """The bytes of a binary body."""
+
+    def __init__(self, f, endianness):
+        # A copy, so that the arrays viewing it are writable.
+        self.buffer = memoryview(bytearray(f.read()))
+        self.at = 0
+        self.endianness = endianness
+
+    def skip(self, count, props):
+        for _ in range(count):
+            for _, dtype, count_dtype in props:
+                n = 1 if count_dtype is None else int(self.values(1, count_dtype)[0])
+                if n < 0:
+                    raise ReadError("PLY: a negative list length")
+                self.at += n * dtype.itemsize
+
+    def table(self, count, dtype):
+        fields = [(k, dtype[k].newbyteorder(self.endianness)) for k in dtype.names]
+        return self.values(count, np.dtype(fields))
+
+    def next_row(self):
+        pass
+
+    def values(self, count, dtype):
+        end = self.at + count * dtype.itemsize
+        if end > len(self.buffer):
+            raise ReadError("PLY binary truncated")
+        out = np.frombuffer(
+            self.buffer[self.at : end], dtype=dtype.newbyteorder(self.endianness)
         )
-        for dtype in cell_data_dtypes
+        self.at = end
+        return out
+
+
+def _read_vertices(rest, count, props):
+    """The points, from the columns x, y and z the file has, and the other
+    columns as point data."""
+    if not props:
+        return np.empty((count, 0)), {}
+    table = rest.table(count, np.dtype([(name, dtype) for name, dtype, _ in props]))
+    coords = [table[name] for name in "xyz" if name in table.dtype.names]
+    verts = np.column_stack(coords) if coords else np.empty((count, 0))
+    data = {name: table[name] for name, *_ in props if name not in ("x", "y", "z")}
+    return verts, data
+
+
+def _read_faces(rest, count, props):
+    """The cell blocks, one per run of faces of one size, and their cell data: the
+    scalar properties, and the lists that are as long on every face."""
+    lists = [k for k, prop in enumerate(props) if prop[2] is not None]
+    if not lists:
+        if count:
+            raise ReadError("PLY: face element without vertex index list")
+        return [], {}
+    # The connectivity: the list of the usual name, or the first.
+    usual = [k for k in lists if props[k][0] in ("vertex_indices", "vertex_index")]
+    index_list = (usual or lists)[0]
+
+    if len(props) == 1 and isinstance(rest, _Binary):
+        _, dtype, count_dtype = props[0]
+        return (
+            _read_binary_list(
+                rest.buffer[rest.at :],
+                count_dtype.newbyteorder(rest.endianness),
+                dtype.newbyteorder(rest.endianness),
+                count,
+                rest.endianness,
+            )[1],
+            {},
+        )
+
+    faces = []
+    columns = [[] for _ in props]
+    for _ in range(count):
+        rest.next_row()
+        for k, (_, dtype, count_dtype) in enumerate(props):
+            n = 1 if count_dtype is None else int(rest.values(1, count_dtype)[0])
+            if n < 0:
+                raise ReadError("PLY: a negative list length")
+            (faces if k == index_list else columns[k]).append(rest.values(n, dtype))
+
+    sizes = np.array([len(face) for face in faces], dtype=np.int64)
+    bounds = [0, *(np.flatnonzero(np.diff(sizes)) + 1), count] if count else []
+    runs = list(zip(bounds[:-1], bounds[1:]))
+    blocks = [
+        CellBlock(cell_type_from_count(len(faces[a])), np.array(faces[a:b]))
+        for a, b in runs
     ]
-
-    # memoryviews can be sliced and passed around without copying. However, the
-    # `bytearray()` call here redundantly copies so that the final output arrays
-    # are writeable.
-    buffer = memoryview(bytearray(f.read()))
-    buffer_position = 0
-
     cell_data = {}
-    for name, dt in zip(cell_data_names, dts):
-        if isinstance(dt, tuple):
-            buffer_increment, cell_data[name] = _read_binary_list(
-                buffer[buffer_position:], dt[0], dt[1], num_cells, endianness
-            )
-        else:
-            buffer_increment = np.dtype(dt).itemsize
-            cell_data[name] = np.frombuffer(
-                buffer[buffer_position : buffer_position + buffer_increment], dtype=dt
-            )[0]
-        buffer_position += buffer_increment
-
-    cells = cell_data.pop("vertex_indices", [])
-
-    return Mesh(verts, cells, point_data=point_data, cell_data=cell_data)
+    for k, (name, _, count_dtype) in enumerate(props):
+        if k == index_list or not runs:
+            continue
+        widths = {len(value) for value in columns[k]}
+        if widths == {0} or len(widths) > 1:
+            warn(f"PLY: the list '{name}' is not of one length on every face; not read")
+            continue
+        column = np.array(columns[k])
+        if count_dtype is None:
+            column = column[:, 0]
+        cell_data[name] = [column[a:b] for a, b in runs]
+    return blocks, cell_data
 
 
 def _read_binary_list(buffer, count_dtype, data_dtype, num_cells, endianness):
@@ -357,6 +318,7 @@ def _read_binary_list(buffer, count_dtype, data_dtype, num_cells, endianness):
             yield at
 
     # Row `i` is given by `buffer[byte_starts_ends[i]: byte_starts_ends[i+1]]`.
+    check_count(num_cells, len(buffer), "cells")
     byte_starts_ends = np.fromiter(parse_ragged(0, num_cells), np.intp, num_cells + 1)
 
     # Next, find where the row length changes and list the (start, end) row ids
@@ -471,8 +433,8 @@ def write(filename, mesh: Mesh, binary: bool = True, skin: bool = True):  # noqa
             fh.write(f"element face {num_cells:d}\n".encode())
 
             # possibly cast down to int32
-            # TODO don't alter the mesh data
             has_cast = False
+            mesh = shallow_copy(mesh)
             for k, cell_block in enumerate(mesh.cells):
                 if cell_block.data.dtype == np.int64:
                     if (

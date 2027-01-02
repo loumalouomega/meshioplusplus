@@ -259,3 +259,29 @@ TEST(Xdmf, VersionTwoReferencesAndInformationAreNative) {
     EXPECT_EQ(meta.mFieldDataNames, std::vector<std::string>{"wall"});
     std::filesystem::remove(path);
 }
+
+TEST(Xdmf, StructuredGridsOfACollectionAreOneMesh) {
+    const std::string path = mt::temp_path(".xdmf");
+    const auto grid = [](const char* pName, const char* pOrigin) {
+        return std::string("<Grid Name=\"") + pName +
+               "\"><Topology TopologyType=\"3DCoRectMesh\" Dimensions=\"2 2 3\"/>"
+               "<Geometry GeometryType=\"ORIGIN_DXDYDZ\"><DataItem Dimensions=\"3\">" +
+               pOrigin +
+               "</DataItem><DataItem Dimensions=\"3\">1 1 0.5</DataItem></Geometry></Grid>";
+    };
+    {
+        std::ofstream out(path);
+        out << "<Xdmf Version=\"2.0\"><Domain><Grid GridType=\"Collection\" "
+               "CollectionType=\"Spatial\">"
+            << grid("a", "0 0 0") << grid("b", "7 0 0") << "</Grid></Domain></Xdmf>";
+    }
+    const auto mesh = meshioplusplus::read_xdmf(path);
+    EXPECT_EQ(mesh.NumPoints(), 24u);
+    ASSERT_EQ(mesh.NumCellBlocks(), 1u);
+    EXPECT_EQ(mesh.Cells(0).Type(), "hexahedron");
+    EXPECT_EQ(mesh.Cells(0).NumCells(), 4u);
+    // The origin is given slowest axis first.
+    EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(mesh.Points(), 12 * 3 + 2), 7.0);
+    EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(mesh.Points(), 1 * 3), 0.5);
+    ASSERT_EQ(mesh.NumRegions(), 2u);
+}

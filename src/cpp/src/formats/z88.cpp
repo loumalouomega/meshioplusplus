@@ -27,6 +27,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <string>
@@ -182,7 +183,7 @@ std::string z88_read_text(const std::string& rPath) {
     return std::string(detail::open_source(rPath, "Z88: cannot open " + rPath).View());
 }
 
-std::string z88_lower(std::string s) {
+std::string z88_lower(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Lower(s);
 }
 
@@ -889,7 +890,7 @@ Mesh read_z88(const std::string& rPath, bool Results) {
                 z88_fail("bad coordinate '" + std::string(t[2 + static_cast<std::size_t>(d)]) + "'",
                          i + 1);
         if (kflag == 1) {
-            const double r = x[0], phi = x[1] * 3.14159265358979323846 / 180.0;
+            const double r = x[0], phi = x[1] * std::numbers::pi / 180.0;
             x[0] = r * std::cos(phi);
             x[1] = r * std::sin(phi);
         }
@@ -946,7 +947,7 @@ Mesh read_z88(const std::string& rPath, bool Results) {
         const Z88Type* t = elements[e].mType;
         auto [it, fresh] = by_type.emplace(t->mCell, std::vector<std::size_t>{});
         if (fresh)
-            block_types.push_back(t->mCell);
+            block_types.emplace_back(t->mCell);
         it->second.push_back(e);
         if (t->mKeep < t->mNodes)
             reduced.insert(t->mCode);
@@ -1404,7 +1405,7 @@ void write_z88(const std::string& rPath, const Mesh& rMesh, bool Stubs) {
     std::size_t nelem = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string cell(cb.Type());
+        const std::string& cell(cb.Type());
         // A cubic Lagrange quad is a 16-node plate (type 19), in a 2-D file.
         const int fallback = cb.IsRagged() ? 0
                              : cell == "VTK_LAGRANGE_QUADRILATERAL"

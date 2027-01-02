@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -87,7 +88,7 @@ std::vector<ThkFacet> thk_facets(const detail::TriangleSoup& rSoup) {
     return facets;
 }
 
-constexpr double kThkPi = 3.14159265358979323846;
+constexpr double kThkPi = std::numbers::pi;
 
 // The fan of a cone: the central direction, then a Fibonacci spiral of
 // `Count - 1` directions within `HalfAngle` radians of it, in the frame

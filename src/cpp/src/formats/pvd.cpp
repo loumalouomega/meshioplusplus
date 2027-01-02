@@ -39,6 +39,8 @@
 
 // Project includes
 #include "pindex_common.hpp"
+#include "../detail/short_number.hpp"
+#include "../detail/text_utils.hpp"
 #include "meshioplusplus/formats/pvd.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/fast_number.hpp"
@@ -95,7 +97,7 @@ bool pvd_field_scalar(const Mesh& rMesh, const char* pKey, double& rOut) {
     return false;
 }
 
-struct pvd_entry {
+struct PvdEntry {
     double mTime = 0.0;
     bool mHasTimestep = false;
     std::int64_t mPart = 0;
@@ -105,12 +107,12 @@ struct pvd_entry {
     std::string mFile;
 };
 
-struct pvd_index {
-    std::vector<pvd_entry> mEntries;
+struct PvdIndex {
+    std::vector<PvdEntry> mEntries;
     std::vector<double> mTimes;  // distinct, ascending
 };
 
-pvd_index pvd_parse(const std::string& rPath) {
+PvdIndex pvd_parse(const std::string& rPath) {
     pugi::xml_document doc;
     const pugi::xml_parse_result parsed = doc.load_file(rPath.c_str());
     if (!parsed)
@@ -125,10 +127,10 @@ pvd_index pvd_parse(const std::string& rPath) {
     if (!coll)
         throw ReadError("meshio++: pvd: expected tag 'Collection': " + rPath);
 
-    pvd_index index;
+    PvdIndex index;
     std::size_t order = 0;
     for (const pugi::xml_node ds : coll.children("DataSet")) {
-        pvd_entry e;
+        PvdEntry e;
         try {
             // A missing part is 0. A missing timestep is resolved below: from the
             // entry's own file when it names one, else 0 as ParaView reads it.
@@ -152,24 +154,24 @@ pvd_index pvd_parse(const std::string& rPath) {
     // the steps differently. An index whose entries all carry `timestep=` -- what
     // meshio++ and ParaView write -- never opens a piece for this; one that relies
     // on the file's own time opens those files, narrowed to just the two arrays.
-    for (pvd_entry& e : index.mEntries) {
+    for (PvdEntry& e : index.mEntries) {
         if (e.mHasTimestep || e.mFile.empty())
             continue;
         ReadOptions probe;
         probe.mDataArrays = std::vector<std::string>{"TimeValue", kSequenceTimeKey};
         const Mesh piece = pidx::read_child(pidx::resolve_path(rPath, e.mFile, "pvd", "file"),
-                                            probe, /*Wide=*/true);
+                                            probe, pidx::Children::Any);
         if (!pvd_field_scalar(piece, "TimeValue", e.mTime))
             pvd_field_scalar(piece, kSequenceTimeKey, e.mTime);
     }
-    for (const pvd_entry& e : index.mEntries)
+    for (const PvdEntry& e : index.mEntries)
         index.mTimes.push_back(e.mTime);
     std::sort(index.mTimes.begin(), index.mTimes.end());
     index.mTimes.erase(std::unique(index.mTimes.begin(), index.mTimes.end()), index.mTimes.end());
     return index;
 }
 
-std::string pvd_region_name(const pvd_entry& rEntry) {
+std::string pvd_region_name(const PvdEntry& rEntry) {
     if (!rEntry.mName.empty())
         return rEntry.mName;
     const std::string base = "part_" + std::to_string(rEntry.mPart);
@@ -177,27 +179,15 @@ std::string pvd_region_name(const pvd_entry& rEntry) {
 }
 
 // The entries of the step at index @p Step, part ascending then document order.
-std::vector<const pvd_entry*> pvd_step_entries(const pvd_index& rIndex, std::size_t Step) {
-    std::vector<const pvd_entry*> chosen;
-    for (const pvd_entry& e : rIndex.mEntries)
+std::vector<const PvdEntry*> pvd_step_entries(const PvdIndex& rIndex, std::size_t Step) {
+    std::vector<const PvdEntry*> chosen;
+    for (const PvdEntry& e : rIndex.mEntries)
         if (e.mTime == rIndex.mTimes[Step])
             chosen.push_back(&e);
-    std::stable_sort(chosen.begin(), chosen.end(), [](const pvd_entry* pA, const pvd_entry* pB) {
+    std::stable_sort(chosen.begin(), chosen.end(), [](const PvdEntry* pA, const PvdEntry* pB) {
         return pA->mPart != pB->mPart ? pA->mPart < pB->mPart : pA->mOrder < pB->mOrder;
     });
     return chosen;
-}
-
-// The shortest of %.15g / %.16g / %.17g that reads back exactly: locale-independent
-// (`snprintf_c` / `stod_c`) and "0.1" rather than "0.10000000000000001".
-std::string pvd_format_time(double Time) {
-    char buf[40];
-    for (int precision = 15; precision <= 17; ++precision) {
-        detail::snprintf_c(buf, sizeof(buf), "%.*g", precision, Time);
-        if (precision == 17 || detail::stod_c(buf) == Time)
-            break;
-    }
-    return buf;
 }
 
 // The step time a plain write records: `meshio:time` when it holds one value.
@@ -229,8 +219,8 @@ struct PvdSeriesWriter::Impl {
         os << detail::provenance_render_xml_comment(detail::SlotTier::Block) << "\n";
         os << "<Collection>\n";
         for (const auto& entry : mEntries)
-            os << "<DataSet timestep=\"" << pvd_format_time(entry.first) << "\" part=\"0\" file=\""
-               << pidx::escape_attr(entry.second) << "\"/>\n";
+            os << "<DataSet timestep=\"" << detail::short_number(entry.first)
+               << "\" part=\"0\" file=\"" << detail::TextUtils::XmlEscape(entry.second) << "\"/>\n";
         os << "</Collection>\n";
         os << "</VTKFile>\n";
         if (!os)
@@ -308,16 +298,16 @@ void write_pvd_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
 // --- read --------------------------------------------------------------------------
 
 Mesh read_pvd(const std::string& rPath, const ReadOptions& rOpts) {
-    const pvd_index index = pvd_parse(rPath);
+    const PvdIndex index = pvd_parse(rPath);
     if (index.mEntries.empty())
         return pidx::empty_mesh();
 
     const std::size_t step = rOpts.ResolveTimeStep(index.mTimes.size());
-    const std::vector<const pvd_entry*> chosen = pvd_step_entries(index, step);
+    const std::vector<const PvdEntry*> chosen = pvd_step_entries(index, step);
 
-    auto one = [&](const pvd_entry& rEntry) {
+    auto one = [&](const PvdEntry& rEntry) {
         Mesh m = pidx::read_child(pidx::resolve_path(rPath, rEntry.mFile, "pvd", "file"), rOpts,
-                                  /*Wide=*/true);
+                                  pidx::Children::Any);
         if (rOpts.mGhosts == GhostPolicy::Drop)
             return pidx::drop_ghosts(std::move(m));
         return m;
@@ -330,7 +320,7 @@ Mesh read_pvd(const std::string& rPath, const ReadOptions& rOpts) {
         std::vector<Mesh> pieces;
         std::vector<std::string> names;
         pieces.reserve(chosen.size());
-        for (const pvd_entry* e : chosen) {
+        for (const PvdEntry* e : chosen) {
             pieces.push_back(one(*e));
             names.push_back(pvd_region_name(*e));
         }
@@ -343,12 +333,12 @@ Mesh read_pvd(const std::string& rPath, const ReadOptions& rOpts) {
 }
 
 MeshMetadata read_pvd_metadata(const std::string& rPath, const ReadOptions& rOpts) {
-    const pvd_index index = pvd_parse(rPath);
+    const PvdIndex index = pvd_parse(rPath);
     std::vector<MeshMetadata> parts;
     if (!index.mEntries.empty())
-        for (const pvd_entry* e : pvd_step_entries(index, 0))
+        for (const PvdEntry* e : pvd_step_entries(index, 0))
             parts.push_back(pidx::read_child_metadata(
-                pidx::resolve_path(rPath, e->mFile, "pvd", "file"), rOpts, /*Wide=*/true));
+                pidx::resolve_path(rPath, e->mFile, "pvd", "file"), rOpts, pidx::Children::Any));
     MeshMetadata meta = pidx::aggregate_metadata(parts, "pvd");
     meta.mTimeValues = index.mTimes;
     return meta;

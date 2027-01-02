@@ -1,10 +1,12 @@
-"""STEP (ISO 10303-21, AP214): read through the optional OpenCASCADE backend,
-written as a faceted B-rep solid without it.
+"""STEP (ISO 10303-21, AP203, AP214 and AP242): the triangles an AP242 file
+stores and the callouts of any of them without a CAD kernel, a B-rep through the
+optional OpenCASCADE backend; written as a faceted B-rep solid, or as AP242
+triangles.
 
-Reading needs a CAD kernel: a core built with ``-DMESHIOPLUSPLUS_WITH_OCCT=ON``
-(OpenCASCADE, LGPL-2.1 with the OCCT exception, bring your own). Without it,
-:func:`read` raises ``NotImplementedError`` naming the flag; there is no
-Python twin of a kernel.
+Reading a B-rep needs a CAD kernel: a core built with
+``-DMESHIOPLUSPLUS_WITH_OCCT=ON`` (OpenCASCADE, LGPL-2.1 with the OCCT exception,
+bring your own). Without it, :func:`read` raises ``NotImplementedError`` naming
+the flag; there is no Python twin of a kernel.
 """
 
 from .. import _core
@@ -14,15 +16,25 @@ from .._helpers import register_format
 from ._step import write as _py_write
 
 _NEEDS_OCCT = (
-    "reading needs the OpenCASCADE backend: the PyPI wheels get it from the "
+    "reading a B-rep needs the OpenCASCADE backend: the PyPI wheels get it from the "
     "meshioplusplus-occt package (pip install meshioplusplus[occt]); a source build "
     "needs -DMESHIOPLUSPLUS_WITH_OCCT=ON (OpenCASCADE 7.6 or later, "
     "build/build-occt.sh builds one)"
 )
 
 
+#: Which geometry of a STEP file :func:`read` takes.
+_GEOMETRY = ("auto", "brep", "tessellated")
+
+
 def _read_cad(
-    fmt, filename, deflection, angular_deflection, heal=False, sew_tolerance=0.0
+    fmt,
+    filename,
+    deflection,
+    angular_deflection,
+    heal=False,
+    sew_tolerance=0.0,
+    geometry="auto",
 ):
     if is_buffer(filename, "r"):
         raise NotImplementedError(f"meshio++: {fmt}: reading needs a file path")
@@ -30,23 +42,63 @@ def _read_cad(
 
     load_plugins()
     reader = getattr(_core, f"{fmt}_read", None) if _core is not None else None
-    if reader is None or not getattr(_core, "__has_occt__", False):
+    kernel = reader is not None and getattr(_core, "__has_occt__", False)
+    # Without a kernel, only the triangles a STEP file stores.
+    stored = fmt == "step" and geometry != "brep"
+    if not kernel and not stored:
         raise NotImplementedError(f"meshio++: {fmt}: {_NEEDS_OCCT}")
-    return reader(
-        str(filename),
-        float(deflection),
-        float(angular_deflection),
-        bool(heal),
-        float(sew_tolerance),
-    )
+    if reader is not None:
+        try:
+            return reader(
+                str(filename),
+                float(deflection),
+                float(angular_deflection),
+                bool(heal),
+                float(sew_tolerance),
+                geometry,
+            )
+        except (NotImplementedError, ValueError):
+            raise
+        except Exception as exc:
+            if (kernel and geometry != "tessellated") or not core_declined(
+                exc, fmt, "read", filename
+            ):
+                raise
+    if heal or sew_tolerance > 0.0:
+        from .._common import warn
+
+        warn("step: stored triangles are read as they are: healing is for a B-rep")
+    from ._tessellated import read as py_read
+
+    try:
+        return py_read(filename)
+    except NotImplementedError:
+        raise NotImplementedError(f"meshio++: {fmt}: {_NEEDS_OCCT}") from None
 
 
 def read(
-    filename, deflection=0.0, angular_deflection=0.5, heal=False, sew_tolerance=0.0
+    filename,
+    deflection=0.0,
+    angular_deflection=0.5,
+    heal=False,
+    sew_tolerance=0.0,
+    geometry="auto",
 ):
-    """Read a STEP file as its triangulation, through OpenCASCADE.
+    """Read a STEP file as triangles.
 
-    The shape is triangulated by ``BRepMesh`` at ``deflection`` (a length; at
+    :param geometry: ``"brep"`` triangulates the file's B-rep through
+        OpenCASCADE; ``"tessellated"`` takes the triangles an AP242 file stores,
+        which needs no CAD kernel; ``"auto"`` (the default) is ``"brep"`` when
+        the file holds one and the build has a kernel, else ``"tessellated"``.
+
+    Either way the cell data ``step:face`` is the instance number of the B-rep
+    face a triangle lies on and ``step:body`` its solid or shell; stored bodies
+    are cell regions too. The file's datums, geometric tolerances and
+    dimensions are the field data ``step:pmi`` (JSON text as uint8 bytes) and the
+    cell regions ``pmi:*`` of the faces they are on, which
+    :func:`meshioplusplus.measure` checks a scan against.
+
+    The other parameters are for a B-rep. The shape is triangulated by ``BRepMesh`` at ``deflection`` (a length; at
     most 0 takes 1e-3 of the bounding-box diagonal) and ``angular_deflection``
     (radians) into one ``triangle`` block with the ``cad:*`` cell data; the
     shape's faces, trimming loops and edges, as NURBS, are in
@@ -62,15 +114,28 @@ def read(
     ``sew_tolerance``, ``free_edges_before``, ``free_edges_after``,
     ``multiple_edges`` and ``degenerated``.
 
-    :raises NotImplementedError: in a build without OpenCASCADE.
+    :raises NotImplementedError: for a B-rep in a build without OpenCASCADE.
     """
+    geometry = str(geometry)
+    if geometry not in _GEOMETRY:
+        raise ValueError(
+            "meshio++: step: geometry must be 'auto', 'brep' or 'tessellated'"
+        )
     return _read_cad(
-        "step", filename, deflection, angular_deflection, heal, sew_tolerance
+        "step",
+        filename,
+        deflection,
+        angular_deflection,
+        heal,
+        sew_tolerance,
+        geometry,
     )
 
 
-def _read_healed(filename, file_format=None, heal=False, sew_tolerance=0.0):
-    """Read a STEP or IGES file with the healing options (the CLIs and MCP)."""
+def _read_healed(
+    filename, file_format=None, heal=False, sew_tolerance=0.0, geometry="auto"
+):
+    """Read a STEP or IGES file with the CAD options (the CLIs and MCP)."""
     from pathlib import Path
 
     from .._helpers import _filetypes_from_path
@@ -88,14 +153,19 @@ def _read_healed(filename, file_format=None, heal=False, sew_tolerance=0.0):
         from .. import openscad
 
         return openscad.read(filename, heal=heal, sew_tolerance=sew_tolerance)
+    if geometry != "auto":
+        if fmt != "step":
+            raise ValueError(f"meshio++: geometry applies to STEP inputs, not {fmt!r}")
+        return read(filename, heal=heal, sew_tolerance=sew_tolerance, geometry=geometry)
     return _read_cad(fmt, filename, 0.0, 0.5, heal, sew_tolerance)
 
 
-_FACES = ("auto", "planar", "fitted", "facet")
+_FACES = ("auto", "planar", "fitted", "facet", "tessellated")
 
 
 def write(filename, mesh, faces="auto", tolerance=0.0):
-    """Write a closed surface (or a volume mesh's skin) as a STEP solid.
+    """Write a surface (or a volume mesh's skin) as STEP: a solid, which takes a
+    closed surface, or the triangles themselves.
 
     :param faces: how facets become faces. ``"planar"`` merges edge-connected
         coplanar facets into one planar face (holes as inner bounds);
@@ -104,17 +174,21 @@ def write(filename, mesh, faces="auto", tolerance=0.0):
         cylinder, cone and torus faces, the rest as with ``"planar"``;
         ``"auto"`` (the default) is ``"fitted"`` when the mesh carries those
         patches, else ``"planar"``; ``"facet"`` writes one face per facet.
+        ``"tessellated"`` writes no B-rep but AP242 triangles, a solid for each
+        closed piece and a shell for each open one, with one face per
+        ``cad:index`` (else per ``segment:patch``).
     :param tolerance: ``"fitted"`` only: how far, as a length, a patch's
         points may lie from its surface; at most 0 is automatic.
 
     The C++ core writes every mode for real file paths. The byte-identical
-    Python twin writes ``"facet"`` only: ``"auto"`` falls back to it with a
+    Python twin writes ``"facet"`` and ``"tessellated"`` only: ``"auto"`` falls back to it with a
     warning, and ``"planar"`` or ``"fitted"`` raise ``NotImplementedError``.
     """
     faces = str(faces)
     if faces not in _FACES:
         raise ValueError(
-            "meshio++: step: faces must be 'auto', 'planar', 'fitted' or 'facet'"
+            "meshio++: step: faces must be 'auto', 'planar', 'fitted', 'facet' or "
+            "'tessellated'"
         )
     if not is_buffer(filename, "w"):
         try:
@@ -126,8 +200,13 @@ def write(filename, mesh, faces="auto", tolerance=0.0):
     if faces in ("planar", "fitted"):
         raise NotImplementedError(
             f"meshio++: step: faces='{faces}' needs the C++ core "
-            "(meshioplusplus._core); its Python twin writes faces='facet' only"
+            "(meshioplusplus._core); its Python twin writes faces='facet' and "
+            "'tessellated' only"
         )
+    if faces == "tessellated":
+        from ._tessellated import write as write_triangles
+
+        return write_triangles(filename, mesh)
     if faces == "auto":
         from .._common import warn
 

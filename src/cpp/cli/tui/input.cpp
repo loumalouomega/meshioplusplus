@@ -227,7 +227,7 @@ std::vector<InputEvent> InputParser::Take(bool Flush) {
                         mPaste.clear();
                         continue;
                     }
-                    KeyCode key;
+                    KeyCode key{};
                     if (tilde_key(p[0], key)) {
                         InputEvent e = make_key(key);
                         if (p.size() > 1)
@@ -236,7 +236,7 @@ std::vector<InputEvent> InputParser::Take(bool Flush) {
                     }
                     continue;
                 }
-                KeyCode key;
+                KeyCode key{};
                 if (letter_key(final_byte, key)) {
                     InputEvent e = make_key(key);
                     if (p.size() > 1)
@@ -255,7 +255,7 @@ std::vector<InputEvent> InputParser::Take(bool Flush) {
                         at = b.size();
                     break;
                 }
-                KeyCode key;
+                KeyCode key{};
                 if (letter_key(b[at + 2], key))
                     out.push_back(make_key(key));
                 at += 3;

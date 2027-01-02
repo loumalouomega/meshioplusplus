@@ -154,6 +154,75 @@ program test_fortran_api
         close (unit, status='delete')
     end block
 
+    ! ---- the triangles a STEP file stores, without a CAD kernel ---------
+    block
+        type(mio_mesh) :: step_mesh
+        type(mio_format_info) :: info
+        integer :: unit
+
+        open (newunit=unit, file=prefix//'_face.step', status='replace', action='write')
+        write (unit, '(a)') 'ISO-10303-21;', 'HEADER;', 'ENDSEC;', 'DATA;'
+        write (unit, '(a)') "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));"
+        write (unit, '(a)') "#2=TRIANGULATED_FACE('',#1,3,(),$,(),((1,2,3)));"
+        write (unit, '(a)') "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),$);"
+        write (unit, '(a)') 'ENDSEC;', 'END-ISO-10303-21;'
+        close (unit)
+        call step_mesh%read_with_info(prefix//'_face.step', info, geometry='tessellated', stat=ierr)
+        call check(ierr == 0, 'step tessellated read succeeds')
+        if (ierr == 0) call check(step_mesh%num_points() == 3, 'step tessellated points')
+        call step_mesh%free()
+        call info%free()
+        call step_mesh%read_with_info(prefix//'_face.step', info, geometry='mesh', stat=ierr)
+        call check(ierr /= 0, 'step geometry name is checked')
+        open (newunit=unit, file=prefix//'_face.step', status='old')
+        close (unit, status='delete')
+    end block
+
+    ! ---- the Exodus side channel ----------------------------------------
+    ! MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES: tests/python/meshes/exodus_vtk/Assembly-Example.g
+    block
+        type(mio_mesh) :: exodus_mesh
+        type(mio_format_info) :: info
+        character(len=1024) :: source
+        character(:), allocatable :: exodus_path
+        integer :: i, pass, unit
+
+        call get_environment_variable('MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES', source)
+        if (len_trim(source) > 0) then
+            exodus_path = prefix//'_info.exo'
+            do pass = 1, 2
+                if (pass == 1) then
+                    call exodus_mesh%read_with_info(trim(source), info, 'exodus', stat=ierr)
+                else
+                    call exodus_mesh%read_with_info(exodus_path, info, 'exodus', stat=ierr)
+                end if
+                call check(ierr == 0, 'exodus read_with_info succeeds')
+                if (ierr /= 0) exit
+                call check(info%exodus_count(MIO_EXODUS_QA_RECORDS) > 0, 'exodus qa records')
+                call check(info%exodus_string(MIO_EXODUS_QA_RECORDS, 1, 0) == 'io_shell', &
+                           'exodus qa name')
+                call check(info%exodus_count(MIO_EXODUS_INFO_RECORDS) == 2, 'exodus info records')
+                do i = 1, info%exodus_count(MIO_EXODUS_ASSEMBLIES)
+                    if (info%exodus_string(MIO_EXODUS_ASSEMBLIES, i, 0) == 'Top') exit
+                end do
+                call check(info%exodus_int(MIO_EXODUS_ASSEMBLIES, i, 0) == 400_int64, 'exodus id')
+                call check(info%exodus_int(MIO_EXODUS_ASSEMBLIES, i, 1) == 16_int64, 'exodus type')
+                call check(info%exodus_int(MIO_EXODUS_ASSEMBLIES, i, 2) == 3_int64, &
+                           'exodus member count')
+                call check(info%exodus_string(MIO_EXODUS_ASSEMBLIES, i, 1) == 'Odd', &
+                           'exodus member name')
+                if (pass == 1) then
+                    call exodus_mesh%write_with_info(exodus_path, info, 'exodus', stat=ierr)
+                    call check(ierr == 0, 'exodus write_with_info succeeds')
+                end if
+                call exodus_mesh%free()
+                call info%free()
+            end do
+            open (newunit=unit, file=exodus_path, status='old')
+            close (unit, status='delete')
+        end if
+    end block
+
     ! ---- the NURBS side channel of an MFEM NURBS mesh -------------------
     block
         type(mio_mesh) :: nurbs_mesh, back
@@ -654,6 +723,10 @@ program test_fortran_api
         opts%scale = -1
         call m%write_gltf(prefix//'_bad_options.glb', options=opts, stat=ierr)
         call check(ierr /= 0, 'glTF rejects invalid scale')
+        opts%scale = 1
+        opts%compression = 'draco'
+        call m%write_gltf(prefix//'_bad_options.glb', options=opts, stat=ierr)
+        call check(ierr /= 0, 'glTF rejects an unknown compression')
     end block
     call m%add_cell_block('tetra', conn)
     call m%add_point_data('temperature', [1.0_real64, 2.0_real64, 3.0_real64, 4.0_real64, &
@@ -1058,11 +1131,11 @@ program test_fortran_api
         type(mio_metadata) :: meta
         integer :: st
 
-        call m%write('fortran_selective.vtu', stat=st)
+        call m%write(prefix//'_selective.vtu', stat=st)
         call check(st == 0, 'write for selective read')
 
         ! points_only keeps geometry, drops every data array.
-        call sel%read('fortran_selective.vtu', points_only=.true., stat=st)
+        call sel%read(prefix//'_selective.vtu', points_only=.true., stat=st)
         call check(st == 0, 'selective read succeeded')
         call check(sel%num_points() > 0, 'points_only kept the points')
         call sel%free()
@@ -1070,12 +1143,12 @@ program test_fortran_api
         ! A zero-sized `arrays` means "no arrays", not "every array".
         block
             character(len=16) :: wanted(0)
-            call sel%read('fortran_selective.vtu', arrays=wanted, stat=st)
+            call sel%read(prefix//'_selective.vtu', arrays=wanted, stat=st)
             call check(st == 0, 'empty-arrays read succeeded')
             call sel%free()
         end block
 
-        meta = mio_read_metadata('fortran_selective.vtu', stat=st)
+        meta = mio_read_metadata(prefix//'_selective.vtu', stat=st)
         call check(st == 0, 'read_metadata succeeded')
         call check(meta%num_points > 0, 'metadata reports points')
         call check(allocated(meta%cell_blocks), 'metadata reports cell blocks')
@@ -1094,18 +1167,18 @@ program test_fortran_api
         type(mio_mesh) :: sel
         integer :: st, st_write
 
-        call m%write('fortran_piece.vtkhdf', stat=st_write)
+        call m%write(prefix//'_piece.vtkhdf', stat=st_write)
         if (st_write == 0) then
-            call sel%read('fortran_piece.vtkhdf', stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', stat=st)
             call check(st == 0 .and. sel%num_points() == 5, 'vtkhdf merged read')
             call sel%free()
-            call sel%read('fortran_piece.vtkhdf', piece=0, stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', piece=0, stat=st)
             call check(st == 0 .and. sel%num_points() == 5, 'vtkhdf piece=0')
             call sel%free()
-            call sel%read('fortran_piece.vtkhdf', piece=-1, stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', piece=-1, stat=st)
             call check(st == 0 .and. sel%num_points() == 5, 'vtkhdf piece=-1')
             call sel%free()
-            call sel%read('fortran_piece.vtkhdf', piece=1, stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', piece=1, stat=st)
             call check(st /= 0, 'vtkhdf piece out of range fails')
         end if
     end block
@@ -1121,17 +1194,17 @@ program test_fortran_api
         call gm%set_points(points)
         call gm%add_cell_block('tetra', conn)
         call gm%add_cell_data('vtkGhostType', [0.0_real64, 1.0_real64])
-        call gm%write('fortran_ghost.pvtu', stat=st_write)
+        call gm%write(prefix//'_ghost.pvtu', stat=st_write)
         if (st_write == 0) then
             n_keep = 0
-            call sel%read('fortran_ghost.pvtu', stat=st)
+            call sel%read(prefix//'_ghost.pvtu', stat=st)
             call check(st == 0, 'pvtu read')
             do b = 1, sel%num_cell_blocks()
                 n_keep = n_keep + sel%cell_block_num_cells(int(b))
             end do
             call sel%free()
             n_drop = 0
-            call sel%read('fortran_ghost.pvtu', drop_ghosts=.true., stat=st)
+            call sel%read(prefix//'_ghost.pvtu', drop_ghosts=.true., stat=st)
             call check(st == 0, 'pvtu read with drop_ghosts')
             do b = 1, sel%num_cell_blocks()
                 n_drop = n_drop + sel%cell_block_num_cells(int(b))
@@ -1140,7 +1213,7 @@ program test_fortran_api
             call check(n_drop == 1_int64, 'drop_ghosts removes the ghost cell')
             call sel%free()
             ! a reader with no halo concept ignores it
-            call sel%read('fortran_piece.vtkhdf', drop_ghosts=.true., stat=st)
+            call sel%read(prefix//'_piece.vtkhdf', drop_ghosts=.true., stat=st)
             if (st == 0) call check(sel%num_points() == 5_int64, 'other readers ignore drop_ghosts')
         end if
     end block
@@ -2427,9 +2500,7 @@ program test_fortran_api
     end block
 
     ! ------------------------------------------------------------------
-    ! Settings pipeline (v9.11.0): behaviour follows the build -- with the
-    ! JSON parser a bad document fails naming the offender; without it every
-    ! entry point fails naming -DMESHIOPLUSPLUS_WITH_JSON=ON.
+    ! Settings pipeline: a bad document fails naming the offender.
     ! ------------------------------------------------------------------
     block
         character(:), allocatable :: msg
@@ -2438,24 +2509,15 @@ program test_fortran_api
         call mio_pipeline_run_json('{"Input": {"Path": "a"}, "Output": {"Path": "b"}, '// &
                                    '"Operations": [{"Op": "Nope"}]}', stat=st, errmsg=msg)
         call check(st /= 0, 'pipeline rejects a bad document through stat')
-        if (mio_pipeline_has_json()) then
-            call check(index(msg, 'Nope') > 0, 'pipeline schema error names the op')
-        else
-            call check(index(msg, 'MESHIOPLUSPLUS_WITH_JSON') > 0, &
-                       'compiled-out pipeline names the flag')
-        end if
+        call check(mio_pipeline_has_json(), 'the JSON parser is always there')
+        call check(index(msg, 'Nope') > 0, 'pipeline schema error names the op')
         text = '{"Input":{"Path":"'//vtu_path// &
             '"},"Output":{"Path":"'//prefix//'_report.vtu"},"Operations":[{"Op":"Quality"}]}'
         call mio_pipeline_run_json_report(text, report, stat=st, errmsg=msg)
-        if (mio_pipeline_has_json()) then
-            call check(st == 0, 'pipeline report succeeds')
-            call check(index(report, '"steps"') > 0, 'pipeline report has steps')
-            call check(index(report, '"op":"Quality"') > 0, 'pipeline report names step')
-            call check(index(report, '"warnings":[]') > 0, 'pipeline report has warnings')
-        else
-            call check(st /= 0, 'compiled-out pipeline report fails')
-            call check(len(report) == 0, 'failed pipeline report is empty')
-        end if
+        call check(st == 0, 'pipeline report succeeds')
+        call check(index(report, '"steps"') > 0, 'pipeline report has steps')
+        call check(index(report, '"op":"Quality"') > 0, 'pipeline report names step')
+        call check(index(report, '"warnings":[]') > 0, 'pipeline report has warnings')
     end block
 
     call m%free()
@@ -2540,6 +2602,7 @@ program test_fortran_api
     call check_repair_shrinkwrap_sobolev()
     call check_mdpa_side_channel(prefix)
     call check_math_on_meshes(prefix)
+    call check_mcp_server()
 
     if (fails /= 0) then
         write (error_unit, '(a,i0,a)') 'test_fortran_api: ', fails, ' check(s) FAILED'
@@ -3322,7 +3385,8 @@ contains
         logical :: cad_valid, used_native
         character(:), allocatable :: msg
         integer(int64), allocatable :: s_ids(:), m_ids(:)
-        integer(int64), allocatable :: g_ptr(:), g_idx(:)
+        integer(int64), allocatable :: g_ptr(:), g_idx(:), ms_world(:, :)
+        type(mio_multiscale_level), allocatable :: ms_levels(:)
         integer(int64) :: g_nv, g_ne, g_md
         type(mio_mesh) :: square, dist, atlas, kite
         type(mio_intrinsic_delaunay_report) :: k_rep
@@ -3403,6 +3467,8 @@ contains
             call check(ierr /= 0, 'tile refuses an unknown up axis')
             call mio_tile(sq, prefix//'_tiles', arrays=['nope'], overwrite=.true., stat=ierr)
             call check(ierr /= 0, 'tile refuses an unknown array')
+            call mio_tile(sq, prefix//'_tiles', overwrite=.true., stat=ierr, compression='draco')
+            call check(ierr /= 0, 'tile refuses an unknown compression')
         end block
         block
             type(mio_step_elements_report) :: erep
@@ -3823,6 +3889,21 @@ contains
         call check(ierr == 0 .and. size(g_idx) == 24, 'every face of the cube meets four')
         call sq%adjacency(g_ptr, g_idx, kind='edge', stat=ierr)
         call check(ierr /= 0, 'adjacency rejects an unknown kind')
+        call sq%multiscale_graph(ms_levels, num_levels=1, world_radius=1.5_real64, &
+                                 world_edge_index=ms_world, stat=ierr)
+        call check(ierr == 0 .and. size(ms_levels) == 2, 'multiscale_graph has two levels')
+        if (ierr == 0) then
+            call check(all(shape(ms_levels(1)%points) == [3, 8]), 'the finest level is the cube')
+            call check(all(shape(ms_levels(1)%edge_index) == [24, 2]), 'with its 12 edges twice')
+            call check(size(ms_levels(1)%ids) == 4, 'four corners survive')
+            call check(all(ms_levels(1)%points(:, ms_levels(1)%ids) == ms_levels(2)%points), &
+                       'the ids are 1-based')
+            call check(ms_levels(1)%indptr(9) == size(ms_levels(1)%weights) + 1, 'and the rows')
+            call check(.not. allocated(ms_levels(2)%ids), 'the coarsest level keeps none')
+            call check(size(ms_world, 1) == 24, 'the face diagonals are world edges')
+        end if
+        call sq%multiscale_graph(ms_levels, coarsening='random', stat=ierr)
+        call check(ierr /= 0, 'multiscale_graph rejects an unknown coarsening')
         call sq%write_graph('fortran_cube.graph', num_vertices=g_nv, num_edges=g_ne, &
                             max_degree=g_md, stat=ierr)
         call check(ierr == 0 .and. g_nv == 8 .and. g_ne == 12 .and. g_md == 3, &
@@ -4504,6 +4585,50 @@ contains
         call check(ierr == 0 .and. dmd%rank == 2 .and. dmd%residual < 1.0e-10_real64, 'sequence dmd')
         call r%free()
         call waves%free()
+    end subroutine
+
+    ! Twice the call's one-digit `n`; without one, a failure.
+    subroutine twice(arguments, result, failed)
+        character(*), intent(in) :: arguments
+        character(:), allocatable, intent(out) :: result
+        logical, intent(inout) :: failed
+        integer :: at, n
+        character(8) :: text
+        at = index(arguments, ':')
+        failed = at == 0
+        result = 'no n'
+        if (failed) return
+        read (arguments(at + 1:at + 1), *) n
+        write (text, '(i0)') 2 * n
+        result = trim(text)
+    end subroutine
+
+    subroutine check_mcp_server()
+        type(mio_mcp_server) :: server
+        character(:), allocatable :: reply, err
+        integer :: ierr
+        character(*), parameter :: schema = '{"type":"object","properties":{"n":{"type":"integer"}}}'
+        character(*), parameter :: head = '{"jsonrpc":"2.0","id":1,"method":'
+        character(*), parameter :: run = head//'"tools/call","params":{"name":'
+        call server%create(root='.', tools=['formats'], name='solver', stat=ierr)
+        call check(ierr == 0 .and. server%is_valid(), 'mcp server create')
+        call server%handle(head//'"initialize"}', reply)
+        call check(index(reply, '"name":"solver"') > 0, 'mcp initialize')
+        call server%handle('{"jsonrpc":"2.0","method":"notifications/initialized"}', reply)
+        call check(len(reply) == 0, 'an mcp notification gets no reply')
+        call server%add_tool('double', 'Twice n.', twice, schema)
+        call server%add_tool('formats', '', twice, stat=ierr, errmsg=err)
+        call check(ierr /= 0 .and. index(err, 'already') > 0, 'mcp tool names are unique')
+        call server%handle(run//'"double","arguments":{"n":4}}}', reply)
+        call check(index(reply, '"text":"8"') > 0, 'an mcp tool in Fortran')
+        call server%handle(run//'"double","arguments":{}}}', reply)
+        call check(index(reply, 'no n') > 0, 'an mcp tool in Fortran that fails')
+        call server%handle(run//'"formats"}}', reply)
+        call check(index(reply, 'readable') > 0, 'a built-in mcp tool')
+        call server%free()
+        call server%free()
+        call server%create(root='', stat=ierr)
+        call check(ierr /= 0, 'an empty mcp root is refused')
     end subroutine
 
     subroutine check(ok, what)

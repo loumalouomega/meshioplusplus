@@ -1,0 +1,15 @@
+% Written by tools/gen_paper_numbers.py: edit the script, not this file.
+\begin{tabular}{lrrrrr}
+\toprule
+ & meshio++ & meshio++ (Python) & meshio & PyVista/VTK & trimesh \\
+\midrule
+VTU, zlib & \textbf{63.8} & 190 & 145 & 128 & -- \\
+VTK legacy, binary & \textbf{12.0} & 37.5 & 38.2 & 16.6 & -- \\
+Gmsh 4.1, binary & \textbf{14.6} & 47.0 & 47.6 & -- & -- \\
+Abaqus, text & \textbf{196} & 2{,}426 & 2{,}521 & -- & -- \\
+Nastran, text & \textbf{639} & 6{,}171 & 4{,}711 & -- & -- \\
+STL, binary & \textbf{205} & 1{,}874 & 1{,}970 & 329 & 1{,}689 \\
+PLY, binary & 265 & 232 & 216 & \textbf{169} & 453 \\
+OBJ, text & \textbf{243} & 4{,}828 & 2{,}400 & 290 & 2{,}070 \\
+\bottomrule
+\end{tabular}

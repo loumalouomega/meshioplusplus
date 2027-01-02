@@ -178,46 +178,39 @@ end
 % --- the settings pipeline -------------------------------------------------
 
 function t_pipeline()
-    % Behaviour follows the build: with the JSON parser a bad document fails
-    % naming the offending op; without it every entry point fails naming
-    % -DMESHIOPLUSPLUS_WITH_JSON=ON. Never a missing symbol either way.
+    % A bad document fails naming the offending op.
     bad = ['{"Input": {"Path": "a"}, "Output": {"Path": "b"},', ...
            ' "Operations": [{"Op": "Nope"}]}'];
-    if mio.pipeline_has_json()
-        expect_error(@() mio.pipeline_run_json(bad), 'Nope');
-        dir = tempname();
-        mkdir(dir);
-        cleanup = onCleanup(@() rmdir(dir, 's'));
-        inp = fullfile(dir, 'in.vtu');
-        out = fullfile(dir, 'out.vtu');
-        mio.write(fixture(), inp);
-        settings = fullfile(dir, 'settings.json');
-        fid = fopen(settings, 'w');
-        fprintf(fid, ['{"Input": {"Path": "%s"}, "Operations": [{"Op": "Quality"}], ' ...
-                      '"Output": {"Path": "%s"}}\n'], inp, out);
-        fclose(fid);
-        mio.pipeline_run_file(settings);
-        report = mio.pipeline_run_file_report(settings);
-        assert(ischar(report) && size(report, 1) == 1);
-        assert(~isempty(strfind(report, '"op":"Quality"')));
-        assert(~isempty(strfind(report, '"warnings":[]')));
-        expect_error(@() mio.pipeline_run_json_report(bad), 'Nope');
-        back = mio.read(out);
-        assert(any(strcmp('quality:scaled_jacobian', mio.cell_data_names(back))));
-        delete(out);
-        text = fileread(settings);
-        mio.pipeline_run_json(text);
-        assert(exist(out, 'file') == 2);
-        report2 = mio.pipeline_run_json_report(text);
-        assert(~isempty(strfind(report2, '"op":"Quality"')));
-    else
-        expect_error(@() mio.pipeline_run_json(bad), 'MESHIOPLUSPLUS_WITH_JSON');
-        expect_error(@() mio.pipeline_run_json_report(bad), 'MESHIOPLUSPLUS_WITH_JSON');
-    end
+    assert(mio.pipeline_has_json());
+    expect_error(@() mio.pipeline_run_json(bad), 'Nope');
+    dir = tempname();
+    mkdir(dir);
+    cleanup = onCleanup(@() rmdir(dir, 's'));
+    inp = fullfile(dir, 'in.vtu');
+    out = fullfile(dir, 'out.vtu');
+    mio.write(fixture(), inp);
+    settings = fullfile(dir, 'settings.json');
+    fid = fopen(settings, 'w');
+    fprintf(fid, ['{"Input": {"Path": "%s"}, "Operations": [{"Op": "Quality"}], ' ...
+                  '"Output": {"Path": "%s"}}\n'], inp, out);
+    fclose(fid);
+    mio.pipeline_run_file(settings);
+    report = mio.pipeline_run_file_report(settings);
+    assert(ischar(report) && size(report, 1) == 1);
+    assert(~isempty(strfind(report, '"op":"Quality"')));
+    assert(~isempty(strfind(report, '"warnings":[]')));
+    expect_error(@() mio.pipeline_run_json_report(bad), 'Nope');
+    back = mio.read(out);
+    assert(any(strcmp('quality:scaled_jacobian', mio.cell_data_names(back))));
+    delete(out);
+    text = fileread(settings);
+    mio.pipeline_run_json(text);
+    assert(exist(out, 'file') == 2);
+    report2 = mio.pipeline_run_json_report(text);
+    assert(~isempty(strfind(report2, '"op":"Quality"')));
 end
 
 function t_pipeline_v2()
-    skip_if_not(mio.pipeline_has_json(), 'library built without the JSON parser');
     dir = tempname();
     mkdir(dir);
     cleanup = onCleanup(@() rmdir(dir, 's'));
@@ -236,10 +229,6 @@ end
 
 function t_sequence_report()
     bad = '{"Input": {"Path": "a"}, "Output": {"Path": "b"}, "Operations": [{"Op": "Nope"}]}';
-    if ~mio.pipeline_has_json()
-        expect_error(@() mio.sequence_pipeline_run_json_report(bad), 'MESHIOPLUSPLUS_WITH_JSON');
-        return;
-    end
     expect_error(@() mio.sequence_pipeline_run_json_report(bad), 'Nope');
     dir = tempname();
     mkdir(dir);

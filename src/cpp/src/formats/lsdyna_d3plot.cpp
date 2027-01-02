@@ -108,13 +108,13 @@ struct D3Words {
     std::int64_t IntAt(std::size_t Pos) const {
         const char* p = mData + Pos * static_cast<std::size_t>(mWs);
         if (mWs == 4) {
-            std::uint32_t u;
+            std::uint32_t u = 0;
             std::memcpy(&u, p, 4);
             if (mSwap)
                 u = detail::bswap32(u);
             return static_cast<std::int32_t>(u);
         }
-        std::uint64_t u;
+        std::uint64_t u = 0;
         std::memcpy(&u, p, 8);
         if (mSwap)
             u = detail::bswap64(u);
@@ -124,13 +124,13 @@ struct D3Words {
     double FloatAt(std::size_t Pos) const {
         const char* p = mData + Pos * static_cast<std::size_t>(mWs);
         if (mWs == 4) {
-            std::uint32_t u;
+            std::uint32_t u = 0;
             std::memcpy(&u, p, 4);
             if (mSwap)
                 u = detail::bswap32(u);
             return static_cast<double>(std::bit_cast<float>(u));
         }
-        std::uint64_t u;
+        std::uint64_t u = 0;
         std::memcpy(&u, p, 8);
         if (mSwap)
             u = detail::bswap64(u);
@@ -272,7 +272,7 @@ bool d3_file_sniffs(const std::string& rPath) {
     std::error_code ec;
     if (!fs::is_regular_file(rPath, ec))
         return false;
-    const std::string head = d3_read_bytes(rPath, 0, 64 * 8);
+    const std::string head = d3_read_bytes(rPath, 0, std::size_t{64} * 8);
     return d3_sniff(head.data(), head.size()).has_value();
 }
 
@@ -986,6 +986,7 @@ D3Cells d3_cells(const D3Header& rH, const D3Geometry& rG) {
             v.push_back(d3_zero_based(rG.mSolid27[i + k]));
     }
     const auto solid = [&](std::size_t E, const std::int64_t* pRow) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
         std::array<std::int64_t, 8> nodes;
         for (std::size_t k = 0; k < 8; ++k)
             nodes[k] = d3_zero_based(pRow[k]);
@@ -1012,6 +1013,7 @@ D3Cells d3_cells(const D3Header& rH, const D3Geometry& rG) {
         return std::make_pair(std::string(c.mType), c.mNodes);
     };
     const auto tshell = [&](std::size_t /*E*/, const std::int64_t* pRow) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
         std::array<std::int64_t, 8> nodes;
         for (std::size_t k = 0; k < 8; ++k)
             nodes[k] = d3_zero_based(pRow[k]);
@@ -1681,7 +1683,7 @@ void d3_read_state(const D3File& rF, Mesh& rMesh, const D3Cells& rCells, std::si
                 if (has_alive[fam]) {
                     const std::size_t at =
                         alive_at[fam] + b.mElems[i] * (fam == kD3Sph ? zu(g.mSphVars) : 1);
-                    v = fam == kD3Sph ? (s[at] >= 0.0 ? 1 : 0) : (s[at] != 0.0 ? 1 : 0);
+                    v = static_cast<std::int8_t>(fam == kD3Sph ? s[at] >= 0.0 : s[at] != 0.0);
                 }
                 a.As<std::int8_t>()[i] = v;
             }
@@ -1703,7 +1705,7 @@ void d3_read_state(const D3File& rF, Mesh& rMesh, const D3Cells& rCells, std::si
             // type 1: an integer stored in the word
             return Type == 1 ? static_cast<double>(ints[At]) : s[At];
         };
-        const auto airbag_name = [](std::string Name) {
+        const auto airbag_name = [](const std::string& Name) {
             // lower case, words joined by underscores ("Bag Vol" -> "bag_vol")
             std::string out;
             bool gap = false;
@@ -1758,7 +1760,7 @@ void d3_read_state(const D3File& rF, Mesh& rMesh, const D3Cells& rCells, std::si
         }
         for (std::size_t j = 0; j < nvar; ++j) {
             const std::string& name = g.mAirbagNames[ngeom + j];
-            if (name.rfind("Pos ", 0) == 0 || name.rfind("Vel ", 0) == 0)
+            if (name.starts_with("Pos ") || name.starts_with("Vel "))
                 continue;
             std::vector<double> rows(npart);
             for (std::size_t i = 0; i < npart; ++i)
@@ -2080,10 +2082,10 @@ public:
                     continue;
                 int kind = 0;
                 std::string tail;
-                if (r.mName.rfind("Airbag ", 0) == 0) {
+                if (r.mName.starts_with("Airbag ")) {
                     kind = 1;
                     tail = r.mName.substr(7);
-                } else if (r.mName.rfind("Rigid road ", 0) == 0) {
+                } else if (r.mName.starts_with("Rigid road ")) {
                     kind = 2;
                     tail = r.mName.substr(11);
                 }
@@ -2182,7 +2184,7 @@ public:
         const bool has_part = rMesh.HasCellData("lsdyna:part");
         for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
             const auto cb = rMesh.Cells(b);
-            const std::string type(cb.Type());
+            const std::string& type(cb.Type());
             const std::size_t count = cb.NumCells();
             const std::size_t k = cb.NodesPerCell();
             int family = d3w_family(type);
@@ -2268,9 +2270,9 @@ public:
                     if (type == "triangle") {
                         nodes.push_back(nodes[2]);
                     } else if (type == "quad8") {
-                        mExtra8.push_back(
-                            {mRows[static_cast<std::size_t>(family)].size(),
-                             std::vector<std::int64_t>(nodes.begin() + 4, nodes.end())});
+                        mExtra8.emplace_back(
+                            mRows[static_cast<std::size_t>(family)].size(),
+                            std::vector<std::int64_t>(nodes.begin() + 4, nodes.end()));
                         nodes.resize(4);
                     }
                 }
@@ -2436,7 +2438,7 @@ public:
 private:
     std::vector<std::int64_t> PartAssignment(const Mesh& rMesh, std::size_t NumCells) {
         const auto own = [](const Region& R) {  // an airbag's or a road's, not a part
-            return R.mName.rfind("Airbag ", 0) == 0 || R.mName.rfind("Rigid road ", 0) == 0;
+            return R.mName.starts_with("Airbag ") || R.mName.starts_with("Rigid road ");
         };
         std::set<std::int64_t> taken;
         for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
@@ -2607,8 +2609,8 @@ public:
             "temperature",          "heat_flux",       "mass_scaling",
             "temperature_gradient", "residual_forces", "residual_moments"};
         std::array<D3wSeen, kD3wFamilies> seen;
-        for (const Mesh* pMesh : rMeshes) {
-            const Mesh& mesh = *pMesh;
+        for (const Mesh* p_mesh : rMeshes) {
+            const Mesh& mesh = *p_mesh;
             for (const char* name : kNodal)
                 if (mesh.HasPointData(name)) {
                     const std::size_t comps =
@@ -2640,7 +2642,7 @@ public:
                         mesh.FieldData(key).Size() == rModel.mNrigid * width)
                         mRigid[name] = width;
                 }
-            for (const char* name : kElementNames()) {
+            for (const char* name : ElementNames()) {
                 bool present = false;
                 const auto arrays = d3w_cell_array(mesh, name, present);
                 if (!present)
@@ -2694,10 +2696,10 @@ public:
             return;
         std::set<std::string> particle_arrays, bag_arrays;
         bool velocity = false;
-        for (const Mesh* pMesh : rMeshes) {
-            const Mesh& mesh = *pMesh;
+        for (const Mesh* p_mesh : rMeshes) {
+            const Mesh& mesh = *p_mesh;
             for (const std::string& name : mesh.CellDataNames()) {
-                if (name != "velocity" && name.rfind("airbag_", 0) != 0)
+                if (name != "velocity" && !name.starts_with("airbag_"))
                     continue;
                 for (const auto& p : m.mParticles) {
                     if (p.mBlock >= mesh.CellDataNumBlocks(name))
@@ -2714,7 +2716,7 @@ public:
                 }
             }
             for (const std::string& name : mesh.FieldDataNames())
-                if (name.rfind("lsdyna:airbag:", 0) == 0 &&
+                if (name.starts_with("lsdyna:airbag:") &&
                     mesh.FieldData(name).Size() == m.mBagIds.size())
                     bag_arrays.insert(name);
         }
@@ -2737,7 +2739,7 @@ public:
             add(mBagCols, d3w_airbag_title(name.substr(14)), name, 0);
     }
 
-    static const std::vector<const char*>& kElementNames() {
+    static const std::vector<const char*>& ElementNames() {
         static const std::vector<const char*> v = {"stress",
                                                    "effective_plastic_strain",
                                                    "plastic_strain_tensor",
@@ -2811,17 +2813,17 @@ public:
             mSolid.mLayers = eight ? 8 : 1;
             const std::size_t hist = SeenComps(kD3wSolid, "history_variables");
             if (mStress)
-                mSolid.mLayer.push_back({"stress", 6});
+                mSolid.mLayer.emplace_back("stress", 6);
             if (mPstrain)
-                mSolid.mLayer.push_back({"effective_plastic_strain", 1});
+                mSolid.mLayer.emplace_back("effective_plastic_strain", 1);
             if (mPlasticTensor)
-                mSolid.mLayer.push_back({"plastic_strain_tensor", 6});
+                mSolid.mLayer.emplace_back("plastic_strain_tensor", 6);
             if (mThermalTensor)
-                mSolid.mLayer.push_back({"thermal_strain_tensor", 6});
+                mSolid.mLayer.emplace_back("thermal_strain_tensor", 6);
             if (hist)
-                mSolid.mLayer.push_back({"history_variables", hist});
+                mSolid.mLayer.emplace_back("history_variables", hist);
             if (mStrain)
-                mSolid.mLayer.push_back({"strain", 6});
+                mSolid.mLayer.emplace_back("strain", 6);
         }
         mNeiph = 0;
         for (const auto& slot : mSolid.mLayer)
@@ -2842,11 +2844,11 @@ public:
         if (m.mCounts[kD3wTshell]) {
             mTshell.mLayers = mLayers;
             if (mStress)
-                mTshell.mLayer.push_back({"stress", 6});
+                mTshell.mLayer.emplace_back("stress", 6);
             if (mPstrain)
-                mTshell.mLayer.push_back({"effective_plastic_strain", 1});
+                mTshell.mLayer.emplace_back("effective_plastic_strain", 1);
             if (shared_history)
-                mTshell.mLayer.push_back({"history_variables", shared_history});
+                mTshell.mLayer.emplace_back("history_variables", shared_history);
             if (mStrain) {
                 mTshell.mTail.push_back({"strain_inner", 6, 1});
                 mTshell.mTail.push_back({"strain_outer", 6, 1});
@@ -2860,11 +2862,11 @@ public:
             mShell.mLayers = mLayers;
             const std::size_t hist = shared_history;
             if (mStress)
-                mShell.mLayer.push_back({"stress", 6});
+                mShell.mLayer.emplace_back("stress", 6);
             if (mPstrain)
-                mShell.mLayer.push_back({"effective_plastic_strain", 1});
+                mShell.mLayer.emplace_back("effective_plastic_strain", 1);
             if (hist)
-                mShell.mLayer.push_back({"history_variables", hist});
+                mShell.mLayer.emplace_back("history_variables", hist);
             if (mForces)
                 for (const auto& f : d3w_shell_forces())
                     mShell.mTail.push_back({f.first, f.second, 1});
@@ -3694,7 +3696,7 @@ void LsdynaD3plotSeriesWriter::Finalize() {
     std::vector<std::pair<double, const Mesh*>> steps;
     for (std::size_t i = 0; i < s.mMeshes.size(); ++i) {
         meshes.push_back(s.mMeshes[i].get());
-        steps.push_back({s.mTimes[i], s.mMeshes[i].get()});
+        steps.emplace_back(s.mTimes[i], s.mMeshes[i].get());
     }
     const D3wPlan plan(*s.mModel, meshes, s.mDouble, d3w_file_type(s.mPath));
     d3w_store(s.mPath, d3w_assemble(plan, steps, s.mMaxBytes));

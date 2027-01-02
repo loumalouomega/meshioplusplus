@@ -43,8 +43,7 @@
 
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Add cells to @p rKept (an `Nx x Ny x Nz` grid, cell `(k * Ny + j) *
@@ -210,5 +209,4 @@ HexUntangleReport hex_untangle(std::vector<Vec3>& rPoints,
                                const std::vector<HexNodeMode>& rMode, const HexProjector& rProject,
                                const HexUntangleOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

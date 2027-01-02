@@ -819,6 +819,11 @@
         "default": "None",
         "kind": "KEYWORD_ONLY",
         "name": "on_record"
+       },
+       {
+        "default": "None",
+        "kind": "KEYWORD_ONLY",
+        "name": "cache"
        }
       ]
      }
@@ -1967,6 +1972,163 @@
     ]
    }
   },
+  "MultiscaleGraph": {
+   "kind": "class",
+   "members": {
+    "__init__": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "levels"
+       },
+       {
+        "default": "None",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "world_edge_index"
+       },
+       {
+        "default": "None",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "world_edge_features"
+       },
+       {
+        "default": "<_HAS_DEFAULT_FACTORY_CLASS>",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "schema"
+       }
+      ]
+     }
+    },
+    "num_levels": {
+     "kind": "property"
+    },
+    "prolongation_matrix": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "level"
+       }
+      ]
+     }
+    },
+    "restriction_matrix": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "level"
+       }
+      ]
+     }
+    }
+   },
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "levels"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "world_edge_index"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "world_edge_features"
+     },
+     {
+      "default": "<_HAS_DEFAULT_FACTORY_CLASS>",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "schema"
+     }
+    ]
+   }
+  },
+  "MultiscaleLevel": {
+   "kind": "class",
+   "members": {
+    "__init__": {
+     "kind": "method",
+     "signature": {
+      "parameters": [
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "self"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "points"
+       },
+       {
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "edge_index"
+       },
+       {
+        "default": "None",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "edge_features"
+       },
+       {
+        "default": "None",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "ids"
+       },
+       {
+        "default": "None",
+        "kind": "POSITIONAL_OR_KEYWORD",
+        "name": "prolongation"
+       }
+      ]
+     }
+    }
+   },
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "points"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "edge_index"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "edge_features"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "ids"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "prolongation"
+     }
+    ]
+   }
+  },
   "PointBudget": {
    "kind": "class",
    "members": {
@@ -3048,6 +3210,9 @@
     ]
    }
   },
+  "amrex": {
+   "kind": "module"
+  },
   "annulus": {
    "kind": "function",
    "signature": {
@@ -3130,6 +3295,27 @@
       "default": "1",
       "kind": "KEYWORD_ONLY",
       "name": "version"
+     }
+    ]
+   }
+  },
+  "arrow_view": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "'point'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "location"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "block"
      }
     ]
    }
@@ -6039,6 +6225,9 @@
     ]
    }
   },
+  "egrid": {
+   "kind": "module"
+  },
   "elmer": {
    "kind": "module"
   },
@@ -7393,6 +7582,9 @@
     ]
    }
   },
+  "fluent_h5": {
+   "kind": "module"
+  },
   "flux": {
    "kind": "module"
   },
@@ -7499,6 +7691,37 @@
     ]
    }
   },
+  "from_dolfinx": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obj"
+     },
+     {
+      "default": "()",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "functions"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cell_tags"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "facet_tags"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "names"
+     }
+    ]
+   }
+  },
   "from_grid": {
    "kind": "function",
    "signature": {
@@ -7506,6 +7729,70 @@
      {
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "grid_array"
+     }
+    ]
+   }
+  },
+  "from_kratos_model_part": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "model_part"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "variables"
+     }
+    ]
+   }
+  },
+  "from_mfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obj"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "functions"
+     }
+    ]
+   }
+  },
+  "from_open3d": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "geometry"
+     }
+    ]
+   }
+  },
+  "from_petsc_dmplex": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "obj"
+     },
+     {
+      "default": "()",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "vectors"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "names"
      }
     ]
    }
@@ -7741,6 +8028,9 @@
     "parameters": []
    }
   },
+  "grdecl": {
+   "kind": "module"
+  },
   "grid": {
    "kind": "function",
    "signature": {
@@ -7824,6 +8114,24 @@
     "parameters": []
    }
   },
+  "has_kratos": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
+  "has_manim": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
+  "has_mfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "has_mmg": {
    "kind": "function",
    "signature": {
@@ -7854,7 +8162,19 @@
     "parameters": []
    }
   },
+  "has_petsc": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
   "has_polars": {
+   "kind": "function",
+   "signature": {
+    "parameters": []
+   }
+  },
+  "has_precice": {
    "kind": "function",
    "signature": {
     "parameters": []
@@ -9233,6 +9553,21 @@
     ]
    }
   },
+  "mesh_widget": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "VAR_KEYWORD",
+      "name": "traits"
+     }
+    ]
+   }
+  },
   "meshes_equal": {
    "kind": "function",
    "signature": {
@@ -9563,6 +9898,47 @@
   },
   "mphtxt": {
    "kind": "module"
+  },
+  "multiscale_graph": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "3",
+      "kind": "KEYWORD_ONLY",
+      "name": "num_levels"
+     },
+     {
+      "default": "'bistride'",
+      "kind": "KEYWORD_ONLY",
+      "name": "coarsening"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "kind"
+     },
+     {
+      "default": "0.25",
+      "kind": "KEYWORD_ONLY",
+      "name": "ratio"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "edge_features"
+     },
+     {
+      "default": "0.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "world_radius"
+     }
+    ]
+   }
   },
   "nastran": {
    "kind": "module"
@@ -10921,6 +11297,16 @@
       "default": "'keep'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "ghosts"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cache"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "sha256"
      }
     ]
    }
@@ -10937,6 +11323,16 @@
       "default": "None",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "file_format"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "cache"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "sha256"
      }
     ]
    }
@@ -14534,6 +14930,11 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "overwrite"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "compression"
      }
     ]
    }
@@ -14694,6 +15095,32 @@
     ]
    }
   },
+  "to_dolfinx": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "comm"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "gdim"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
   "to_grid": {
    "kind": "function",
    "signature": {
@@ -14731,6 +15158,123 @@
     ]
    }
   },
+  "to_kratos_model_part": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "model_part"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "elements"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "conditions"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "dim"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
+  "to_manim": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "1.0",
+      "kind": "KEYWORD_ONLY",
+      "name": "stroke_width"
+     },
+     {
+      "default": "0.04",
+      "kind": "KEYWORD_ONLY",
+      "name": "point_radius"
+     },
+     {
+      "kind": "VAR_KEYWORD",
+      "name": "options"
+     }
+    ]
+   }
+  },
+  "to_mfem": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
+  "to_multiscale_pyg": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "device"
+     },
+     {
+      "kind": "VAR_KEYWORD",
+      "name": "options"
+     }
+    ]
+   }
+  },
+  "to_open3d": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "'auto'",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "kind"
+     },
+     {
+      "default": "False",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "zero_copy_only"
+     }
+    ]
+   }
+  },
   "to_pandas": {
    "kind": "function",
    "signature": {
@@ -14752,6 +15296,27 @@
     ]
    }
   },
+  "to_petsc_dmplex": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "default": "None",
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "comm"
+     },
+     {
+      "default": "True",
+      "kind": "KEYWORD_ONLY",
+      "name": "data"
+     }
+    ]
+   }
+  },
   "to_polars": {
    "kind": "function",
    "signature": {
@@ -14764,6 +15329,35 @@
       "default": "'point'",
       "kind": "POSITIONAL_OR_KEYWORD",
       "name": "location"
+     }
+    ]
+   }
+  },
+  "to_precice_mesh": {
+   "kind": "function",
+   "signature": {
+    "parameters": [
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "participant"
+     },
+     {
+      "kind": "POSITIONAL_OR_KEYWORD",
+      "name": "mesh_name"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "region"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "connectivity"
      }
     ]
    }
@@ -15624,6 +16218,9 @@
   "vtp": {
    "kind": "module"
   },
+  "vtpc": {
+   "kind": "module"
+  },
   "vtpd": {
    "kind": "module"
   },
@@ -15798,6 +16395,11 @@
       "default": "False",
       "kind": "KEYWORD_ONLY",
       "name": "sort"
+     },
+     {
+      "default": "None",
+      "kind": "KEYWORD_ONLY",
+      "name": "multiscale"
      }
     ]
    }

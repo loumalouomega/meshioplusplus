@@ -8,6 +8,7 @@ fails otherwise).
 from collections import OrderedDict
 
 from . import architecture, cells, flows, refine, topology
+from .paper import PAPER  # noqa: F401 (drawn by --pdf)
 
 REGISTRY = OrderedDict()
 for _module in (architecture, flows, cells, topology, refine):

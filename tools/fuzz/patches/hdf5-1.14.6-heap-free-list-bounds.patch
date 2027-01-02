@@ -1,0 +1,31 @@
+Bound HDF5's local-heap free list without wrapping around.
+
+H5HL__fl_deserialize reads the offset of the next free block from the file and checks it
+with `free_block + 2 * sizeof_size > dblk_size`. An offset near the top of the 64-bit range
+wraps the sum, passes the check, and the block is then read from before the heap's data
+block (found by fuzzing a corrupt PyFR file through H5Lexists -> H5G__stab_lookup ->
+H5HL_protect, where UBSan reports the pointer overflow). Both checks of the loop now
+subtract from the block's size. A valid file passes either form, so behaviour on valid files
+is unchanged. This is a local fix for the instrumented fuzz build, not a backport, and it
+has not been reported upstream (HDF5 1.14.6).
+
+--- a/src/H5HLcache.c
++++ b/src/H5HLcache.c
+@@ -232,7 +232,7 @@
+         const uint8_t *image; /* Pointer into image buffer */
+ 
+         /* Sanity check */
+-        if ((free_block + (2 * heap->sizeof_size)) > heap->dblk_size)
++        if (free_block >= heap->dblk_size || 2 * heap->sizeof_size > heap->dblk_size - free_block)
+             HGOTO_ERROR(H5E_HEAP, H5E_BADRANGE, FAIL, "bad heap free list");
+ 
+         /* Allocate & initialize free list node */
+@@ -250,7 +250,7 @@
+ 
+         /* Decode length of this free block */
+         H5_DECODE_LENGTH_LEN(image, fl->size, heap->sizeof_size);
+-        if ((fl->offset + fl->size) > heap->dblk_size)
++        if (fl->size > heap->dblk_size - fl->offset)
+             HGOTO_ERROR(H5E_HEAP, H5E_BADRANGE, FAIL, "bad heap free list");
+ 
+         /* Append node onto list */

@@ -19,8 +19,7 @@
 // Project includes
 #include "meshioplusplus/detail/cell_edges.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 const std::vector<CellEdgeDef>& cell_edges(CellType SurfaceType) {
     using CT = CellType;
@@ -63,5 +62,4 @@ const std::vector<CellEdgeDef>& cell_edges(CellType SurfaceType) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -912,18 +912,18 @@ struct MarcIncrement {
 class MarcPost {
 public:
     explicit MarcPost(const std::string& rPath) : mLines(marc_lines(mSources, rPath, kMarcT19)) {
-        if (mLines.empty() || mLines[0].rfind("=beg=501", 0) != 0)
+        if (mLines.empty() || !mLines[0].starts_with("=beg=501"))
             marc_fail(kMarcT19, "not a Marc formatted post file (no =beg=501 title block)");
         std::vector<MarcBlock> blocks;
         std::size_t i = 0;
         while (i < mLines.size()) {
             const std::string s = marc_trim(mLines[i]);
-            if (s.rfind("=beg=", 0) == 0) {
+            if (s.starts_with("=beg=")) {
                 MarcBlock b;
                 b.mNumber = marc_int(s.substr(5, 5), kMarcT19,
                                      "block header, line " + std::to_string(i + 1));
                 std::size_t j = i + 1;
-                while (j < mLines.size() && mLines[j].rfind("=end=", 0) != 0)
+                while (j < mLines.size() && !mLines[j].starts_with("=end="))
                     ++j;
                 if (j >= mLines.size())
                     marc_fail(kMarcT19, "block " + std::to_string(b.mNumber) +
@@ -1461,7 +1461,7 @@ std::string marcw_keyword(const std::vector<std::string>& rWords) {
     return out + rWords.back();
 }
 
-std::string marcw_lower(std::string Text) {
+std::string marcw_lower(const std::string& Text) {
     return meshioplusplus::detail::TextUtils::Lower(Text);
 }
 
@@ -1582,7 +1582,7 @@ MarcwModel marcw_build_model(const Mesh& rMesh) {
     std::set<std::string> dropped, changed;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const bool ragged = cb.IsRagged();
         const std::int64_t fallback = marcw_default_type(type, planar);
         const std::size_t nodes = ragged ? 0 : cb.NodesPerCell();
@@ -1704,7 +1704,7 @@ MarcwModel marcw_build_model(const Mesh& rMesh) {
     for (const std::string& name : rMesh.FieldDataNames()) {
         std::string family;
         for (const char* f : {"edge", "face"})
-            if (name.rfind(std::string("marc:") + f + "_set:", 0) == 0)
+            if (name.starts_with(std::string("marc:") + f + "_set:"))
                 family = f;
         if (family.empty()) {
             ++dropped_data;
@@ -1750,10 +1750,12 @@ void write_marc(const std::string& rPath, const Mesh& rMesh) {
     std::map<std::size_t, std::int64_t> elem_id = model.mElemId;
     const detail::DoubleView point_values(rMesh.Points());
     std::vector<MarcwSetOut> sets;
+    sets.reserve(model.mSets.size());
     for (const MarcwSet& set : model.mSets)
         sets.push_back({set.mFamily, set.mName, marcw_set_items(set.mMembers)});
     for (const MarcwFacetSet& facet : model.mFacetSets) {
         std::vector<std::string> items;
+        items.reserve(facet.mPairs.size());
         for (const auto& [element, number] : facet.mPairs)
             items.push_back(" " + std::to_string(element) + ":" + std::to_string(number));
         sets.push_back({facet.mFamily, facet.mName, std::move(items)});
@@ -1772,14 +1774,14 @@ void write_marc(const std::string& rPath, const Mesh& rMesh) {
     std::vector<std::string> out = {marcw_keyword({"title", "meshio++"})};
     for (const std::string& line : detail::provenance_lines(detail::SlotTier::Block))
         out.push_back("$ " + line);
-    out.push_back("extended");
+    out.emplace_back("extended");
     out.push_back(marcw_keyword({"sizing", marcw_i10s({0, static_cast<std::int64_t>(written.size()),
                                                        static_cast<std::int64_t>(npts), 0},
                                                       0, 4)}));
     for (const std::int64_t t : types_used)
         out.push_back(marcw_keyword({"elements", marcw_i10s({t}, 0, 1)}));
-    out.push_back("end");
-    out.push_back("connectivity");
+    out.emplace_back("end");
+    out.emplace_back("connectivity");
     out.push_back(marcw_i10s({static_cast<std::int64_t>(written.size()), 0, 1}, 0, 3));
     // One view per block of connectivity, made on first use.
     std::vector<std::optional<detail::Int64View>> conn_views(rMesh.NumCellBlocks());
@@ -1807,7 +1809,7 @@ void write_marc(const std::string& rPath, const Mesh& rMesh) {
         for (std::size_t q = kMarcNodesPerLine; q < nodes.size(); q += kMarcNodesPerLine)
             out.push_back(marcw_i10s(nodes, q, q + kMarcNodesPerLine));
     }
-    out.push_back("coordinates");
+    out.emplace_back("coordinates");
     out.push_back(marcw_i10s({3, static_cast<std::int64_t>(npts), 0, 1}, 0, 4));
     for (std::size_t p = 0; p < npts; ++p) {
         std::string line;
@@ -1820,7 +1822,7 @@ void write_marc(const std::string& rPath, const Mesh& rMesh) {
         out.push_back(marcw_keyword({"define", set.mFamily, "set", set.mName}));
         marcw_set_lines(out, set.mItems);
     }
-    out.push_back("end option");
+    out.emplace_back("end option");
 
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
@@ -1859,7 +1861,7 @@ std::string marct_e13(double X) {
     for (std::size_t k = 0; k < e_at; ++k)
         if (text[k] != '.')
             digits += text[k];
-    const int e = std::atoi(text.c_str() + e_at + 1) + 1;
+    const int e = static_cast<int>(detail::strtoll_token(text.c_str() + e_at + 1)) + 1;
     const char sign = X < 0 ? '-' : ' ';
     char tail[16];
     if (std::abs(e) > 99)
@@ -1905,7 +1907,7 @@ void marct_block(std::vector<std::string>& rOut, std::int64_t Number, const std:
                  const std::vector<std::string>& rBody) {
     rOut.push_back(marct_ljust("=beg=" + std::to_string(Number) + " (" + rName + ")", 70));
     rOut.insert(rOut.end(), rBody.begin(), rBody.end());
-    rOut.push_back("=end=");
+    rOut.emplace_back("=end=");
 }
 
 struct MarctArray {
@@ -1937,7 +1939,7 @@ MarctCodes marct_codes(const Mesh& rMesh, const MarcwModel& rModel) {
     std::map<std::string, std::vector<std::int64_t>> layouts;
     const std::string prefix = "marc:layout:";
     for (const std::string& name : rMesh.FieldDataNames())
-        if (name.rfind(prefix, 0) == 0) {
+        if (name.starts_with(prefix)) {
             const NDArray& a = rMesh.FieldData(name);
             const detail::Int64View view(a);
             layouts[name.substr(prefix.size())] =
@@ -1957,14 +1959,14 @@ MarctCodes marct_codes(const Mesh& rMesh, const MarcwModel& rModel) {
         if (const char* tensor = marc_tensor_name(c))
             default_tensor[tensor] = c;
         const std::string scalar = marc_scalar_name(c);
-        if (scalar.rfind("post code ", 0) != 0)
+        if (!scalar.starts_with("post code "))
             default_scalar[scalar] = c;
     }
     std::vector<std::int64_t> tensor_free = {541, 461, 421, 431, 441, 411, 391, 381, 371, 361, 351};
     std::int64_t scalar_code = 600;
     std::set<std::int64_t> used;
     for (const std::string& name : rMesh.CellDataNames()) {
-        if (name == "marc:element" || name == "marc:type" || name.rfind("tecplot:", 0) == 0)
+        if (name == "marc:element" || name == "marc:type" || name.starts_with("tecplot:"))
             continue;
         if (rMesh.CellDataNumBlocks(name) != rMesh.NumCellBlocks())
             continue;
@@ -1977,7 +1979,7 @@ MarctCodes marct_codes(const Mesh& rMesh, const MarcwModel& rModel) {
             const NDArray& a = rMesh.CellData(name, cell.mBlock);
             const std::size_t count = rMesh.Cells(cell.mBlock).NumCells();
             const std::size_t w = count ? a.Size() / count : 0;
-            if (a.Shape().size() > 2 || (width != 0 && w != width)) {
+            if (width != 0 && w != width) {
                 ok = false;
                 break;
             }
@@ -1989,9 +1991,8 @@ MarctCodes marct_codes(const Mesh& rMesh, const MarcwModel& rModel) {
             continue;
         std::size_t comps = 0;
         const auto layout = layouts.find(name);
-        const bool two_d = rMesh.CellData(name, rModel.mCells[rModel.mWritten[0]].mBlock)
-                               .Shape()
-                               .size() == 2;
+        const bool two_d =
+            rMesh.CellData(name, rModel.mCells[rModel.mWritten[0]].mBlock).Shape().size() >= 2;
         if (layout != layouts.end() && layout->second.size() >= 2 &&
             static_cast<std::size_t>(layout->second[0]) == codes.mNstres) {
             comps = static_cast<std::size_t>(layout->second[1]);
@@ -2080,8 +2081,7 @@ std::vector<MarctNodal> marct_nodal(const Mesh& rMesh, std::size_t Npts) {
     for (const std::string& name : rMesh.PointDataNames()) {
         const NDArray& a = rMesh.PointData(name);
         const std::size_t w = Npts ? a.Size() / Npts : 0;
-        if (a.Shape().size() > 2 || a.Size() != Npts * w ||
-            (w != 1 && w != 2 && w != 3 && w != 6 && w != 9)) {
+        if (a.Size() != Npts * w || (w != 1 && w != 2 && w != 3 && w != 6 && w != 9)) {
             log::warn("Marc .t19: point data '{}' is not written", name);
             continue;
         }
@@ -2129,6 +2129,7 @@ std::vector<std::string> marct_model(const Mesh& rMesh, const MarcwModel& rModel
         bool mHasNumbers = false;
     };
     std::vector<SetOut> sets;
+    sets.reserve(rModel.mSets.size());
     for (const MarcwSet& set : rModel.mSets)
         sets.push_back({set.mName, set.mFamily == "node" ? 1 : 0, set.mMembers, {}, false});
     for (const MarcwFacetSet& facet : rModel.mFacetSets) {
@@ -2250,7 +2251,7 @@ std::vector<std::string> marct_increment(std::size_t Index, double Time, const M
         marct_reals(body, n.mValues);
     }
     marct_block(out, 52401, "Nodal Results", body);
-    out.push_back("----");
+    out.emplace_back("----");
     return out;
 }
 
@@ -2318,7 +2319,7 @@ struct MarctWriter {
         out.insert(out.end(), mHeader.begin(), mHeader.end());
         for (const auto& lines : mIncrements)
             out.insert(out.end(), lines.begin(), lines.end());
-        out.push_back("++++");
+        out.emplace_back("++++");
         marct_save(mPath, out);
     }
 };

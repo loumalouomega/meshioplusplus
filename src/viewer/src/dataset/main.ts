@@ -68,9 +68,16 @@ import {
 import { notificationState } from './notify';
 import { RunsPanel } from './runs';
 import { clearHandle, getValue, loadHandle, putValue, saveHandle } from './persist';
+import { sampleFiles } from './stores';
 import { suggestSource } from './suggest';
 import { TrainPanel } from './train';
-import { captureThumbnail } from './thumbs';
+import {
+    captureThumbnail,
+    captureThumbnailPng,
+    thumbnailImage,
+    thumbnailPathOf,
+    ThumbnailUrls,
+} from './thumbs';
 import type {
     DatasetState,
     DatasetView,
@@ -131,6 +138,11 @@ let bulkScan = false;
 let serverApi: ApiClient | null = null;
 /** What the server found (`dataset_find`), merged into the cards by hash. */
 let serverManifests: ServerManifest[] = [];
+/** The pictures the manifests' `Thumbnail` keys name. */
+const thumbnailUrls = new ThumbnailUrls({
+    files: () => workspace?.files ?? [],
+    fileUrl: (path) => serverApi?.fileUrl(path) ?? null,
+});
 
 function setState(patch: Partial<DatasetState>): void {
     Object.assign(window.__datasetState, patch);
@@ -242,6 +254,22 @@ function renderOverview(): void {
     setState({ manifests: cards });
 }
 
+/** Find each card's stored thumbnail and draw the cards again if one changed. */
+async function resolveCardThumbnails(): Promise<void> {
+    const found = await Promise.all(
+        cards.map(async (card) => ({
+            card,
+            url: await thumbnailUrls.resolve(card.storedThumbnail, card.serverPath),
+        })),
+    );
+    let changed = false;
+    for (const { card, url } of found) {
+        changed ||= card.storedUrl !== url;
+        card.storedUrl = url;
+    }
+    if (changed) renderOverview();
+}
+
 /** Rebuild the cards from the workspace's root-level manifests, keeping the
  * health/thumbnail of any card whose file is unchanged. */
 async function buildOverview(): Promise<void> {
@@ -267,6 +295,7 @@ async function buildOverview(): Promise<void> {
     cards = built;
     mergeServerCards();
     renderOverview();
+    await resolveCardThumbnails();
 }
 
 /** Bring the open manifest's card in line with the in-memory document
@@ -283,6 +312,7 @@ function refreshCurrentCard(): void {
         card.splits = fresh.splits;
         card.tags = fresh.tags;
         card.groups = fresh.groups;
+        card.storedThumbnail = fresh.storedThumbnail;
     } else {
         card = fresh;
         cards.push(card);
@@ -290,6 +320,7 @@ function refreshCurrentCard(): void {
     card.dirty = window.__datasetState.dirty;
     if (scans.size) card.health = healthFromScans(manifest, scans);
     renderOverview();
+    void resolveCardThumbnails();
 }
 
 // --- entry list / detail --------------------------------------------------- //
@@ -299,6 +330,25 @@ function chip(text: string, cls: string): HTMLSpanElement {
     span.className = `chip ${cls}`;
     span.textContent = text;
     return span;
+}
+
+/** Put an entry's stored thumbnail in `box`, which stays hidden without one. */
+function showThumbnail(box: HTMLElement, entry: ManifestEntry): void {
+    box.hidden = true;
+    box.replaceChildren();
+    box.dataset.thumbnail = entry.thumbnail ?? '';
+    void thumbnailUrls
+        .resolve(entry.thumbnail, currentCard()?.serverPath ?? null)
+        .then((url) => {
+            // Another entry may have been selected meanwhile.
+            if (!url || box.dataset.thumbnail !== entry.thumbnail) return;
+            box.replaceChildren(
+                thumbnailImage(url, () => {
+                    box.hidden = true;
+                }),
+            );
+            box.hidden = false;
+        });
 }
 
 function matchesFilter(entry: ManifestEntry, needle: string): boolean {
@@ -319,6 +369,12 @@ function renderEntryList(): void {
             const id = document.createElement('span');
             id.className = 'eid';
             id.textContent = entry.id;
+            if (entry.thumbnail) {
+                const picture = document.createElement('span');
+                picture.className = 'ethumb';
+                showThumbnail(picture, entry);
+                li.append(picture);
+            }
             li.append(id);
             if (entry.split) li.append(chip(entry.split, 'split'));
             for (const tag of entry.tags) li.append(chip(tag, 'tag'));
@@ -358,6 +414,7 @@ function renderDetail(): void {
     const entry = getEntry(manifest, selected);
     $('d-id').textContent = entry.id;
     $('d-source').textContent = describeSource(entry.source);
+    showThumbnail($('d-thumb'), entry);
     $<HTMLInputElement>('d-split').value = entry.split ?? '';
     $<HTMLInputElement>('d-tags').value = entry.tags.join(', ');
     $<HTMLInputElement>('d-group').value = entry.group ?? '';
@@ -474,29 +531,30 @@ function updateHealth(): void {
 
 function entryFiles(source: SourceSpec): { relPath: string }[] {
     if (!workspace) throw new Error('no workspace');
-    const all = workspace.files.map((f) => f.relPath);
+    // A store is a directory: one sample, and all of its files to stage.
+    const samples = sampleFiles(workspace.files.map((f) => f.relPath));
     let wanted: string[];
     if (source.Pattern) {
-        wanted = all.filter((p) => globMatch(source.Pattern ?? '', p));
+        wanted = [...samples.keys()].filter((p) => globMatch(source.Pattern ?? '', p));
         if (!wanted.length) {
             throw new Error(
                 `meshio++: dataset: the pattern '${source.Pattern}' matches nothing in the workspace`,
             );
         }
     } else if (source.Path) {
-        if (!all.includes(source.Path)) {
+        if (!samples.has(source.Path)) {
             throw new Error(`meshio++: dataset: no workspace file '${source.Path}'`);
         }
         wanted = [source.Path];
     } else {
         wanted = source.Paths ?? [];
         for (const p of wanted) {
-            if (!all.includes(p)) {
+            if (!samples.has(p)) {
                 throw new Error(`meshio++: dataset: no workspace file '${p}'`);
             }
         }
     }
-    return wanted.map((relPath) => ({ relPath }));
+    return wanted.flatMap((p) => samples.get(p) ?? []).map((relPath) => ({ relPath }));
 }
 
 async function stageSelected(): Promise<PlanEntry[]> {
@@ -604,6 +662,29 @@ async function thumbnailFromView(): Promise<void> {
     } catch {
         // WebGL capture unavailable (e.g. a context without a back buffer)
     }
+}
+
+/** Store the current view as the selected entry's thumbnail: the PNG beside
+ * the manifest, and its path in the entry (saved with the manifest). */
+async function savePreviewAsThumbnail(): Promise<void> {
+    if (!workspace || !selected) return;
+    const id = selected;
+    // What is on screen can be another entry's preview, or a prediction.
+    if (staged?.id !== id) await previewSelected();
+    if (staged?.id !== id) return; // it failed, and said so
+    const path = thumbnailPathOf(id);
+    const mode = await workspace.saveBlob(path, await captureThumbnailPng(renderer));
+    thumbnailUrls.clear(path);
+    getEntry(manifest, id).thumbnail = path;
+    renderEntryList();
+    renderDetail();
+    refreshCurrentCard();
+    setStatus(
+        'ready',
+        mode === 'in-place'
+            ? `wrote ${path}; save the manifest to keep it`
+            : `downloaded the picture: put it at ${path} beside the manifest`,
+    );
 }
 
 async function previewSelected(): Promise<void> {
@@ -719,7 +800,7 @@ async function scanAllManifests(): Promise<void> {
             if (card.parseError) continue;
             await openManifestPath(card.path);
             await scanEntries();
-            if (withThumbs && !card.thumbnail && manifest.entries.length) {
+            if (withThumbs && !card.storedUrl && !card.thumbnail && manifest.entries.length) {
                 selectEntry(manifest.entries[0]?.id ?? null);
                 await previewSelected();
                 await thumbnailFromView();
@@ -807,6 +888,7 @@ async function refreshServerManifests(): Promise<void> {
     serverManifests = found.manifests;
     mergeServerCards();
     renderOverview();
+    await resolveCardThumbnails();
     updateServerUi();
 }
 
@@ -849,6 +931,7 @@ function disconnectServer(): void {
     setServer({ url: $<HTMLInputElement>('srv-url').value, connected: false, error: null });
     mergeServerCards();
     renderOverview();
+    void resolveCardThumbnails();
     updateServerUi();
 }
 
@@ -937,12 +1020,10 @@ async function previewPrediction(name: string, bytes: ArrayBuffer): Promise<void
 
 function openAddFlow(): void {
     if (!workspace) return;
-    const candidates = workspace.files
-        .map((f) => f.relPath)
-        .filter((p) => {
-            const ext = p.slice(p.lastIndexOf('.') + 1).toLowerCase();
-            return readableExtensions.size === 0 || readableExtensions.has(ext);
-        });
+    const candidates = [...sampleFiles(workspace.files.map((f) => f.relPath)).keys()].filter((p) => {
+        const ext = p.slice(p.lastIndexOf('.') + 1).toLowerCase();
+        return readableExtensions.size === 0 || readableExtensions.has(ext);
+    });
     $('add-files').replaceChildren(
         ...candidates.map((relPath) => {
             const li = document.createElement('li');
@@ -981,7 +1062,7 @@ function updateSuggestion(): void {
     }
     addSuggestion = suggestSource(
         picked,
-        workspace.files.map((f) => f.relPath),
+        [...sampleFiles(workspace.files.map((f) => f.relPath)).keys()],
     );
     $('add-suggest').textContent = `source: ${describeSource(addSuggestion)}`;
     try {
@@ -1035,8 +1116,9 @@ function savedTextHas(id: string): boolean {
 // candidate, since every candidate relPath ends in `.json`.
 const NEW_MANIFEST = '::new::';
 
-function download(text: string, filename: string): void {
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+function download(data: string | Blob, filename: string): void {
+    const blob = typeof data === 'string' ? new Blob([data], { type: 'application/json' }) : data;
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = filename;
@@ -1206,6 +1288,7 @@ function openDiff(): void {
 
 function adoptWorkspace(ws: Workspace): void {
     workspace = ws;
+    thumbnailUrls.clear();
     setState({ backendMode: ws.kind });
     if (ws.kind === 'fsa' && ws.root) {
         // Best-effort: a failure (mock handle, no IndexedDB, private mode)
@@ -1334,6 +1417,10 @@ async function boot(): Promise<void> {
         $(id).addEventListener('change', commitDetail);
     }
     $('d-preview').addEventListener('click', () => void previewSelected());
+    $('d-thumb-save').addEventListener(
+        'click',
+        () => void savePreviewAsThumbnail().catch(fail),
+    );
     $('d-remove').addEventListener('click', () => {
         if (!selected) return;
         removeEntry(manifest, selected);

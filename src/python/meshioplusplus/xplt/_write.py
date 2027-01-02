@@ -35,7 +35,7 @@ import zlib
 
 import numpy as np
 
-from .._common import warn
+from .._common import flat_rows, warn
 from .._exceptions import WriteError
 from .._facets import facet_nodes
 from .._files import is_buffer
@@ -360,7 +360,7 @@ class _Model:
                 return 0
             count = len(mesh.cells[b].data)
             a = np.asarray(arrays[b])
-            if a.dtype.kind not in "fiub" or a.ndim > 2 or a.size % count:
+            if a.dtype.kind not in "fiub" or a.size % count:
                 return 0
             w = a.size // count
             if width not in (None, w):
@@ -375,8 +375,8 @@ class _Model:
                 warn(f"FEBio .xplt: {what} is not written")
             return None
         if rows == 0:
-            return 1 if a.ndim <= 1 else int(a.shape[1]) if a.ndim == 2 else None
-        if a.size % rows or a.ndim > 2:
+            return 1 if a.ndim <= 1 else flat_rows(a).shape[1]
+        if a.size % rows:
             if loud:
                 warn(f"FEBio .xplt: {what} is not written")
             return None

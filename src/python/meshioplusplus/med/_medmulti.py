@@ -25,6 +25,7 @@ import numpy as np
 
 from .._common import num_nodes_per_cell
 from .._exceptions import WriteError
+from .._read_limits import open_hdf5
 from .._units import med_unit_coords
 from ._med import (
     MED_FLOAT64,
@@ -359,9 +360,7 @@ def write_med_multi(filename, meshes, mesh_names=None, med_version="4.1.0", **kw
 
 def read_med_multi(filename, **kwargs):
     """Read a multi-mesh MED file. Returns (meshes, mesh_names)."""
-    import h5py
-
-    with h5py.File(filename, "r") as f:
+    with open_hdf5(filename) as f:
         _check_med_version(f, filename)
         mesh_names = list(f["ENS_MAA"].keys())
         meshes = [_read_single_mesh(f, name) for name in mesh_names]

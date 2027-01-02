@@ -97,7 +97,7 @@ void write_neuroglancer(const std::string& rPath, const Mesh& rMesh) {
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t k = 0; k < 3; ++k) {
             const float f = k < dim ? static_cast<float>(values.Data()[i * dim + k]) : 0.0f;
-            std::uint32_t bits;
+            std::uint32_t bits = 0;
             std::memcpy(&bits, &f, 4);
             ng_put_le32(out, bits);
         }

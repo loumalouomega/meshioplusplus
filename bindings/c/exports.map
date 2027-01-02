@@ -1,0 +1,6 @@
+/* What the C library exports when libstdc++ is linked into it
+ * (MESHIOPLUSPLUS_STATIC_RUNTIME): its C interface alone. */
+{
+  global: mio_*;
+  local: *;
+};

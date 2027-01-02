@@ -51,6 +51,7 @@ Mirrors tetgen's naming:
 ## Quirks & limitations
 
 - The format spans multiple files and **cannot** be read from or written to a buffer.
-- `.ele` attribute columns are read as `float64` (Triangle's regional attributes may be non-integer), unlike tetgen's integer parsing.
+- `.ele` attribute columns are always read as `float64` (Triangle's regional attributes may be non-integer); tetgen's are integers where every value is whole.
+- A point or cell array with several components is written as one column per component.
 - Mixing `triangle` and `triangle6` blocks in one mesh raises `WriteError` (a `.ele` file has a single nodes-per-triangle header).
 - `.poly` files with both segments and triangles are not a thing in Triangle itself — triangles are never written to `.poly` (use the `.node`/`.ele` pair).

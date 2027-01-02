@@ -1,15 +1,160 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
 namespace mt {
 
+// The first `Width` bytes an integer of that size has (a double has 8), in this machine's
+// order or, for a file written on a machine of the other one, reversed.
+template <class T>
+void gmsh_put(std::string& rBytes, T Value, std::size_t Width, bool Foreign) {
+    std::string raw;
+    if (sizeof(T) == 8 && Width == 4) {
+        const auto narrow = static_cast<std::uint32_t>(Value);
+        raw.assign(reinterpret_cast<const char*>(&narrow), 4);
+    } else {
+        raw.assign(reinterpret_cast<const char*>(&Value), sizeof(T));
+    }
+    if (Foreign)
+        std::reverse(raw.begin(), raw.end());
+    rBytes += raw;
+}
+
+/// A hand-written 4.2 file: embedded entities, polygons (two with a subdivision) and a
+/// polyhedron, a data section covering part of the mesh per kind, sparse tags that are not in
+/// the file's element order.
+inline std::string gmsh42_fixture() {
+    return R"($MeshFormat
+4.2 0 8
+$EndMeshFormat
+$PhysicalNames
+2
+2 7 "left"
+3 9 "solid"
+$EndPhysicalNames
+$Entities
+1 1 3 1
+5 0 0 0 0
+4 0 0 0 1 0 0 0 1 5 1 0 5
+1 0 0 0 2 1 0 1 7 1 4 2 0 5 1 4
+2 0 0 0 2 1 0 0 0 0
+3 0 0 0 2 1 0 0 0 0
+1 0 0 0 1 1 1 1 9 2 1 -2 0
+$EndEntities
+$Nodes
+2 9 1 30
+2 1 0 6
+1
+2
+3
+4
+5
+6
+0 0 0
+1 0 0
+2 0 0
+0 1 0
+1 1 0
+2 1 0
+3 1 0 3
+10
+20
+30
+0 0 1
+1 0 1
+0 1 1
+$EndNodes
+$Elements
+2 3 4 12
+2 3 2 2
+12 1 2 5
+4 1 5 4
+1 4 1 1
+7 1 2
+$EndElements
+$Edges
+1
+1 1 2
+$EndEdges
+$Polytopes
+3 4 20 40
+2 1 34 2
+0 10 20
+20 4 1 2 5 4 1 1 2 5
+21 4 2 3 6 5 1 2 3 6
+2 2 34 1
+0 6
+30 3 1 2 4 0
+3 1 35 1
+0 26
+40 5 3 1 4 2 3 10 20 30 4 1 2 20 10 4 2 4 30 20 4 4 1 10 30 0
+$EndPolytopes
+$NodeData
+1
+"z"
+1
+0
+3
+0
+1
+2
+2 2 1 30
+1
+1
+0.5
+1
+30
+7
+$EndNodeData
+$ElementData
+1
+"id"
+1
+0
+3
+0
+1
+5
+1 5 4 40
+5
+4
+12
+20
+21
+40
+4
+12
+20
+21
+40
+$EndElementData
+$ElementNodeData
+1
+"en"
+1
+0
+3
+0
+1
+2
+2 2 4 20
+2 3 1
+4
+4.1 4.2 4.3
+34 4 1
+20
+20.1 20.2 20.3 20.4
+$EndElementNodeData
+)";
+}
+
 // Hand-built 4.0 records, independent of any writer. Sparse/out-of-order
 // node tags, distinct same-type blocks, physical names and a point entity
 // (4.0 stores six bounding-box doubles even for points).
-inline std::string gmsh40_fixture(bool Binary, int CountBytes = 8) {
+inline std::string gmsh40_fixture(bool Binary, int CountBytes = 8, bool Foreign = false) {
     if (!Binary)
         return R"($MeshFormat
 4.0 0 8
@@ -48,16 +193,9 @@ $EndElements
 )";
 
     std::string bytes = "$MeshFormat\n4.0 1 8\n";
-    auto put_i = [&](std::int32_t V) { bytes.append(reinterpret_cast<const char*>(&V), 4); };
-    auto put_count = [&](std::uint64_t V) {
-        if (CountBytes == 4) {
-            const auto v = static_cast<std::uint32_t>(V);
-            bytes.append(reinterpret_cast<const char*>(&v), 4);
-        } else {
-            bytes.append(reinterpret_cast<const char*>(&V), 8);
-        }
-    };
-    auto put_d = [&](double V) { bytes.append(reinterpret_cast<const char*>(&V), 8); };
+    auto put_i = [&](std::int32_t V) { gmsh_put(bytes, V, 4, Foreign); };
+    auto put_count = [&](std::uint64_t V) { gmsh_put(bytes, V, CountBytes, Foreign); };
+    auto put_d = [&](double V) { gmsh_put(bytes, V, 8, Foreign); };
     put_i(1);
     bytes +=
         "\n$EndMeshFormat\n$PhysicalNames\n2\n1 8 \"edge\"\n2 7 \"plate\"\n$EndPhysicalNames\n";
@@ -115,26 +253,27 @@ $EndElements
 
 // Two links: absent affine/empty pairs, then translation and ordered duplicate
 // pairs. File node tags (30,10,40,20) map to rows (0,1,2,3).
-inline std::string gmsh_periodic_section(int Version, bool Binary, int Width = 8) {
+inline std::string gmsh_periodic_section(int Version, bool Binary, int Width = 8,
+                                         bool Foreign = false) {
     std::string bytes = "$Periodic\n";
     const bool text = !Binary || Version == 22;
     auto put_i = [&](std::int32_t v) {
         if (text)
             bytes += std::to_string(v) + " ";
         else
-            bytes.append(reinterpret_cast<const char*>(&v), 4);
+            gmsh_put(bytes, v, 4, Foreign);
     };
     auto put_size = [&](std::uint64_t v) {
         if (text)
             bytes += std::to_string(v) + "\n";
         else
-            bytes.append(reinterpret_cast<const char*>(&v), Width);
+            gmsh_put(bytes, v, Width, Foreign);
     };
     auto put_double = [&](double v) {
         if (text)
             bytes += std::to_string(v) + " ";
         else
-            bytes.append(reinterpret_cast<const char*>(&v), 8);
+            gmsh_put(bytes, v, 8, Foreign);
     };
     if (Version == 41)
         put_size(2);
@@ -177,24 +316,23 @@ inline std::string gmsh_periodic_section(int Version, bool Binary, int Width = 8
     return bytes;
 }
 
-inline std::string gmsh_periodic_fixture(int Version, bool Binary, int Width = 8) {
+inline std::string gmsh_periodic_fixture(int Version, bool Binary, int Width = 8,
+                                         bool Foreign = false) {
     if (Version == 40) {
-        auto base = gmsh40_fixture(Binary, Width);
+        auto base = gmsh40_fixture(Binary, Width, Foreign);
         // The 4.1 writer cannot synthesize one shared physical entity from
         // multiple 4.0 curve blocks. Keep raw physical tags but no named regions
         // here; the separate 4.0 fixture tests their membership.
         const auto start = base.find("$PhysicalNames");
         const auto end = base.find("$EndPhysicalNames\n") + 18;
         base.erase(start, end - start);
-        return base + gmsh_periodic_section(40, Binary, Width);
+        return base + gmsh_periodic_section(40, Binary, Width, Foreign);
     }
     std::string bytes = "$MeshFormat\n" + std::string(Version == 22 ? "2.2" : "4.1") + " " +
                         (Binary ? "1" : "0") + " " + std::to_string(Width) + "\n";
-    auto put_i = [&](std::int32_t v) { bytes.append(reinterpret_cast<const char*>(&v), 4); };
-    auto put_size = [&](std::uint64_t v) {
-        bytes.append(reinterpret_cast<const char*>(&v), Width);
-    };
-    auto put_double = [&](double v) { bytes.append(reinterpret_cast<const char*>(&v), 8); };
+    auto put_i = [&](std::int32_t v) { gmsh_put(bytes, v, 4, Foreign); };
+    auto put_size = [&](std::uint64_t v) { gmsh_put(bytes, v, Width, Foreign); };
+    auto put_double = [&](double v) { gmsh_put(bytes, v, 8, Foreign); };
     if (Binary) {
         put_i(1);
         bytes += "\n";
@@ -248,7 +386,7 @@ inline std::string gmsh_periodic_fixture(int Version, bool Binary, int Width = 8
         bytes += "\n";
     }
     bytes += "$EndElements\n";
-    return bytes + gmsh_periodic_section(Version, Binary, Width);
+    return bytes + gmsh_periodic_section(Version, Binary, Width, Foreign);
 }
 
 }  // namespace mt

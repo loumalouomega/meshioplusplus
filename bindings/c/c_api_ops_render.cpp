@@ -1243,10 +1243,12 @@ mio_status mio_set_mesh_crs(mio_mesh* mesh, const char* crs) {
     return guarded([&]() -> mio_status {
         capi_require_arg(mesh, "mesh");
         if (!crs || !*crs) {
-            if (mesh->mMesh.HasFieldData(meshioplusplus::detail::kCrsName))
+            if (mesh->mMesh.HasFieldData(meshioplusplus::detail::kCrsName)) {
+                mesh->BeforeReplace();
                 mesh->mMesh =
                     meshioplusplus::data_drop(mesh->mMesh, meshioplusplus::DataLocation::Field,
                                               {meshioplusplus::detail::kCrsName});
+            }
             return MIO_OK;
         }
         meshioplusplus::detail::set_mesh_crs(mesh->mMesh, crs);
@@ -2122,7 +2124,7 @@ extern "C" {
 
 static_assert(sizeof(mio_tile_opts) == 96,
               "mio_tile_opts layout changed: update the size in meshioplusplus.h");
-static_assert(offsetof(mio_tile_opts, reserved) == 64, "mio_tile_opts: the reserved tail moved");
+static_assert(offsetof(mio_tile_opts, reserved) == 72, "mio_tile_opts: the reserved tail moved");
 static_assert(sizeof(mio_tile_report) == 112,
               "mio_tile_report layout changed: update the size in meshioplusplus.h");
 static_assert(offsetof(mio_tile_report, reserved) == 80,
@@ -2159,6 +2161,9 @@ mio_status mio_tile(const mio_mesh* mesh, const char* directory, const mio_tile_
                             "meshio++: tile: up_axis must be 0 (z), 1 (y) or 2 (x)");
             if (opts->num_arrays < 0 || (opts->num_arrays > 0 && !opts->arrays))
                 return fail(MIO_ERR_INVALID_ARG, "meshio++: tile: arrays is NULL");
+            if (opts->compression < 0 || opts->compression > 1)
+                return fail(MIO_ERR_INVALID_ARG,
+                            "meshio++: tile: compression must be 0 (none) or 1 (meshopt)");
             for (const int64_t r : opts->reserved)
                 if (r != 0)
                     return fail(MIO_ERR_INVALID_ARG,
@@ -2171,6 +2176,7 @@ mio_status mio_tile(const mio_mesh* mesh, const char* directory, const mio_tile_
             options.mFields = opts->fields != 0;
             options.mNormals = opts->normals != 0;
             options.mOverwrite = opts->overwrite != 0;
+            options.mCompression = static_cast<meshioplusplus::GltfCompression>(opts->compression);
             for (int64_t i = 0; i < opts->num_arrays; ++i) {
                 if (!opts->arrays[i])
                     return fail(MIO_ERR_INVALID_ARG, "meshio++: tile: an array name is NULL");

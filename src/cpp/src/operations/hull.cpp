@@ -260,13 +260,13 @@ private:
 
     /// Neighbour links of the initial tetrahedron (four faces, so a plain search).
     void LinkAll() {
-        for (std::size_t f = 0; f < mFaces.size(); ++f)
+        for (auto& face : mFaces)
             for (std::size_t e = 0; e < 3; ++e) {
-                const std::int64_t from = mFaces[f].mV[e], to = mFaces[f].mV[(e + 1) % 3];
+                const std::int64_t from = face.mV[e], to = face.mV[(e + 1) % 3];
                 for (std::size_t g = 0; g < mFaces.size(); ++g)
                     for (std::size_t h = 0; h < 3; ++h)
                         if (mFaces[g].mV[h] == to && mFaces[g].mV[(h + 1) % 3] == from)
-                            mFaces[f].mN[e] = static_cast<std::int64_t>(g);
+                            face.mN[e] = static_cast<std::int64_t>(g);
             }
     }
 

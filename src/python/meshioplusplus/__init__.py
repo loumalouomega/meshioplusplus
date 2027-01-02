@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         abaqus,
         abaqus_fil,
         adcirc,
+        amrex,
         ansys,
         ansys_rst,
         ansysInp,
@@ -35,12 +36,14 @@ if TYPE_CHECKING:
         dolfin,
         dxf,
         e57,
+        egrid,
         elmer,
         ensight,
         exodus,
         febio,
         femap,
         flac3d,
+        fluent_h5,
         flux,
         frd,
         freefem,
@@ -49,6 +52,7 @@ if TYPE_CHECKING:
         gifti,
         gltf,
         gmsh,
+        grdecl,
         h5m,
         hmf,
         iges,
@@ -115,6 +119,8 @@ if TYPE_CHECKING:
         vtkhdf,
         vtm,
         vtp,
+        vtpc,
+        vtpd,
         vtr,
         vts,
         vtu,
@@ -167,6 +173,7 @@ if TYPE_CHECKING:
     from ._deviation import deviation, deviation_regions, exaggerate
     from ._diagnose import diagnose
     from ._diff import diff, meshes_equal
+    from ._dolfinx import from_dolfinx, has_dolfinx, to_dolfinx
     from ._eigenmodes import laplacian_eigenmodes
     from ._error import estimate_error
     from ._error_metric import error_metric
@@ -231,13 +238,12 @@ if TYPE_CHECKING:
         split_interface,
     )
     from ._interop import (
+        arrow_view,
         from_arrow,
         from_pyvista,
         from_skfem,
         from_trimesh,
         has_arrow,
-        has_dolfinx,
-        has_open3d,
         has_pandas,
         has_polars,
         has_pyvista,
@@ -259,6 +265,8 @@ if TYPE_CHECKING:
     from ._intrinsic_delaunay import intrinsic_delaunay
     from ._ip_ops import ip_to_cells, ip_to_points, points_to_ip
     from ._isosurface import isosurface
+    from ._kratos import from_kratos_model_part, has_kratos, to_kratos_model_part
+    from ._manim import has_manim, to_manim
     from ._mass_properties import mass_properties
     from ._measure import align_datums, measure, measure_table
     from ._merge import merge
@@ -281,18 +289,27 @@ if TYPE_CHECKING:
     from ._modal_decomposition import sequence_dmd, sequence_pod
     from ._morph import morph
     from ._mortar_interface import mortar_interface
+    from ._multiscale import (
+        MultiscaleGraph,
+        MultiscaleLevel,
+        multiscale_graph,
+        to_multiscale_pyg,
+    )
     from ._normals import compute_normals
     from ._octree import octree
     from ._octree_mesh import octree_mesh
     from ._offset_surface import hollow, offset_surface, thicken
+    from ._open3d import from_open3d, has_open3d, to_open3d
     from ._optimize_volume import optimize_volume
     from ._parameterize import parameterize
     from ._partition import graph_partitioner_names, partition, partition_labels
     from ._periodic import match_periodic_nodes
+    from ._petsc import from_petsc_dmplex, has_petsc, to_petsc_dmplex
     from ._pillow_hex import pillow_hex
     from ._pipeline import apply_operations, run_pipeline
     from ._point_budget import PointBudget, select_points, subsample_points
     from ._point_normals import estimate_normals
+    from ._precice import has_precice, to_precice_mesh
     from ._primitives import (
         annulus,
         ball,
@@ -342,6 +359,7 @@ if TYPE_CHECKING:
         edge_vectors,
         proximity_graph,
     )
+    from ._pymfem import from_mfem, has_mfem, to_mfem
     from ._quality import attach_quality, compute_quality
     from ._quality_gate import check_quality
     from ._recognize_holes import recognize_holes
@@ -429,6 +447,7 @@ if TYPE_CHECKING:
     from ._viewer import has_viewer, screenshot, view
     from ._vortex_criteria import vortex_criteria
     from ._voxelize import voxelize
+    from ._widget import mesh_widget
     from ._wrap import wrap
 
 
@@ -471,6 +490,25 @@ _LAZY_ATTRS = {
     "from_blender": "_blender",
     "has_blender": "_blender",
     "to_blender": "_blender",
+    "from_dolfinx": "_dolfinx",
+    "from_kratos_model_part": "_kratos",
+    "has_kratos": "_kratos",
+    "to_kratos_model_part": "_kratos",
+    "from_mfem": "_pymfem",
+    "has_mfem": "_pymfem",
+    "to_mfem": "_pymfem",
+    "has_precice": "_precice",
+    "to_precice_mesh": "_precice",
+    "from_petsc_dmplex": "_petsc",
+    "has_petsc": "_petsc",
+    "to_petsc_dmplex": "_petsc",
+    "has_dolfinx": "_dolfinx",
+    "to_dolfinx": "_dolfinx",
+    "has_manim": "_manim",
+    "to_manim": "_manim",
+    "from_open3d": "_open3d",
+    "has_open3d": "_open3d",
+    "to_open3d": "_open3d",
     "adjacency": "_adjacency",
     "geodesic_distance": "_geodesic",
     "streamlines": "_streamlines",
@@ -668,8 +706,6 @@ _LAZY_ATTRS = {
     "from_trimesh": "_interop",
     "from_skfem": "_interop",
     "has_arrow": "_interop",
-    "has_dolfinx": "_interop",
-    "has_open3d": "_interop",
     "has_pandas": "_interop",
     "has_polars": "_interop",
     "has_pyvista": "_interop",
@@ -679,6 +715,7 @@ _LAZY_ATTRS = {
     "read_parquet": "_interop",
     "sequence_to_xarray": "_interop",
     "to_arrow": "_interop",
+    "arrow_view": "_interop",
     "to_pandas": "_interop",
     "to_polars": "_interop",
     "to_pyvista": "_interop",
@@ -719,6 +756,10 @@ _LAZY_ATTRS = {
     "progress_context": "_progress",
     "BistrideHierarchy": "_proximity",
     "bistride_hierarchy": "_proximity",
+    "MultiscaleGraph": "_multiscale",
+    "MultiscaleLevel": "_multiscale",
+    "multiscale_graph": "_multiscale",
+    "to_multiscale_pyg": "_multiscale",
     "edge_vectors": "_proximity",
     "proximity_graph": "_proximity",
     "attach_quality": "_quality",
@@ -795,6 +836,7 @@ _LAZY_ATTRS = {
     "has_viewer": "_viewer",
     "screenshot": "_viewer",
     "view": "_viewer",
+    "mesh_widget": "_widget",
     "voxelize": "_voxelize",
     "octree": "_octree",
     "octree_mesh": "_octree_mesh",
@@ -821,6 +863,7 @@ __all__ = [
     "abaqus",
     "abaqus_fil",
     "adcirc",
+    "amrex",
     "ansys",
     "ansys_rst",
     "ansysInp",
@@ -833,12 +876,14 @@ __all__ = [
     "dolfin",
     "dxf",
     "e57",
+    "egrid",
     "elmer",
     "ensight",
     "exodus",
     "febio",
     "femap",
     "flac3d",
+    "fluent_h5",
     "flux",
     "frd",
     "freefem",
@@ -846,6 +891,7 @@ __all__ = [
     "gid",
     "gifti",
     "gltf",
+    "grdecl",
     "gmsh",
     "h5m",
     "las",
@@ -913,6 +959,7 @@ __all__ = [
     "vtkhdf",
     "vtx",
     "vtm",
+    "vtpc",
     "vtpd",
     "vtp",
     "vtr",
@@ -1199,6 +1246,7 @@ __all__ = [
     "points_to_ip",
     "tensor_invariants",
     "view",
+    "mesh_widget",
     "screenshot",
     "has_viewer",
     "render_image",
@@ -1210,9 +1258,22 @@ __all__ = [
     "to_trimesh",
     "from_trimesh",
     "to_blender",
+    "to_open3d",
+    "from_open3d",
+    "to_manim",
+    "to_dolfinx",
+    "from_dolfinx",
+    "to_kratos_model_part",
+    "from_kratos_model_part",
+    "to_mfem",
+    "from_mfem",
+    "to_precice_mesh",
+    "to_petsc_dmplex",
+    "from_petsc_dmplex",
     "from_blender",
     "has_blender",
     "to_arrow",
+    "arrow_view",
     "from_arrow",
     "write_parquet",
     "read_parquet",
@@ -1224,7 +1285,12 @@ __all__ = [
     "has_pandas",
     "has_polars",
     "has_open3d",
+    "has_manim",
     "has_dolfinx",
+    "has_kratos",
+    "has_mfem",
+    "has_petsc",
+    "has_precice",
     "to_skfem",
     "from_skfem",
     "has_skfem",
@@ -1266,6 +1332,10 @@ __all__ = [
     "geometry_descriptors",
     "BistrideHierarchy",
     "bistride_hierarchy",
+    "MultiscaleGraph",
+    "MultiscaleLevel",
+    "multiscale_graph",
+    "to_multiscale_pyg",
     "edge_vectors",
     "proximity_graph",
     "DatasetManifest",

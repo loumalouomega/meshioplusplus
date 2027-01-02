@@ -49,8 +49,8 @@ jobs:
           gmsh --version
       - name: Install meshioplusplus with OpenCASCADE
         run: |
-          python -m pip install --upgrade pip
-          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OCCT=ON" python -m pip install .
+          python -m pip install --require-hashes -r requirements/build.txt
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OCCT=ON" python -m pip install --no-build-isolation --no-deps .
           python -c "from meshioplusplus import _core; assert _core.__has_occt__"
       - name: Fetch the corpus
         run: python tools/cad_corpus.py fetch --dest corpus --record corpus-hashes.json

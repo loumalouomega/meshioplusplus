@@ -33,7 +33,6 @@ from ._exceptions import WriteError
 from ._fallback import core_op_declined
 from ._lagrange import vtk_lattice
 from ._mesh import Mesh
-from .cad_json._cad_json import _axis, _inside, _loop_polygon
 
 _PREFIX = "meshio++: iga: "
 _MAX_DEGREE = 32
@@ -744,6 +743,8 @@ def _lattice_axis(lo, hi, k):
 
 
 def _sample_nurbs(model, subdivisions):
+    from .cad_json._cad_json import _axis  # a format package: loaded on use
+
     sub = int(subdivisions)
     if sub < 0 or sub > _MAX_SUBDIVISIONS:
         _fail(f"subdivisions must be 0 (automatic) to {_MAX_SUBDIVISIONS}")
@@ -1106,6 +1107,8 @@ def iga_sample(
 
 
 def _brep_inside(face, brep, params, trim_samples):
+    from .cad_json._cad_json import _inside, _loop_polygon
+
     clip = bool(face["trimmed"]) and bool(face["loops"])
     n = params.shape[0]
     if not clip:

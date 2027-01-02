@@ -27,6 +27,7 @@
  */
 
 #include "../detail/flat_id_map.hpp"
+#include "../detail/little_endian.hpp"
 #include "../detail/nastran_model_flat.hpp"
 #include <algorithm>
 #include <array>

@@ -492,14 +492,14 @@ bool thw_parse_int(std::string_view Text, std::int64_t& rOut) {
 // The code a variable name stands for: found in the reader's own table (so the
 // two directions cannot drift), else `var<code>`.
 template <class NameFn>
-bool thw_code(std::string_view Name, NameFn Fn, std::int64_t& rCode) {
+bool thw_code(std::string_view Name, NameFn pFn, std::int64_t& rCode) {
     for (std::int64_t code = 1; code <= 64; ++code) {
-        if (Fn(code) == Name) {
+        if (pFn(code) == Name) {
             rCode = code;
             return true;
         }
     }
-    return Name.rfind("var", 0) == 0 && thw_parse_int(Name.substr(3), rCode) && rCode >= 1;
+    return Name.starts_with("var") && thw_parse_int(Name.substr(3), rCode) && rCode >= 1;
 }
 
 // The TH group type a kind name stands for (`type<N>` for one the reader has no
@@ -511,7 +511,7 @@ bool thw_kind(std::string_view Name, std::int64_t& rType) {
             return true;
         }
     }
-    return Name.rfind("type", 0) == 0 && thw_parse_int(Name.substr(4), rType) && rType >= 0;
+    return Name.starts_with("type") && thw_parse_int(Name.substr(4), rType) && rType >= 0;
 }
 
 std::vector<std::string_view> thw_split(std::string_view Name) {
@@ -747,6 +747,7 @@ std::size_t thw_count_vars(const Entities& rEntities) {
 
 std::vector<std::int64_t> thw_codes(const std::vector<ThwVar>& rVars) {
     std::vector<std::int64_t> codes;
+    codes.reserve(rVars.size());
     for (const ThwVar& v : rVars)
         codes.push_back(v.mCode);
     return codes;

@@ -16,6 +16,7 @@
 //
 //
 // System includes
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -235,7 +236,7 @@ PatResult pat_parse_binary_result(std::string_view rRaw, bool BigEndian, bool No
                                   const std::string& rPath) {
     const bool swap = BigEndian != (std::endian::native == std::endian::big);
     const auto i4 = [&](std::size_t Pos) {
-        std::uint32_t u;
+        std::uint32_t u = 0;
         std::memcpy(&u, rRaw.data() + Pos, 4);
         if (swap)
             u = detail::bswap32(u);
@@ -280,19 +281,19 @@ PatResult pat_parse_binary_result(std::string_view rRaw, bool BigEndian, bool No
         for (std::size_t j = 0; j < r.mWidth; ++j) {
             const std::size_t at = offset + 4 * lead + j * bytes;
             if (bytes == 4) {
-                std::uint32_t u;
+                std::uint32_t u = 0;
                 std::memcpy(&u, rRaw.data() + at, 4);
                 if (swap)
                     u = detail::bswap32(u);
-                float v;
+                float v = NAN;
                 std::memcpy(&v, &u, 4);
                 vals[j] = v;
             } else {
-                std::uint64_t u;
+                std::uint64_t u = 0;
                 std::memcpy(&u, rRaw.data() + at, 8);
                 if (swap)
                     u = detail::bswap64(u);
-                double v;
+                double v = NAN;
                 std::memcpy(&v, &u, 8);
                 vals[j] = v;
             }
@@ -308,7 +309,7 @@ PatResult pat_parse_result(const std::string& rPath) {
     const std::string_view raw = raw_source.View();
     if (raw.size() >= 4) {
         for (const bool big : {false, true}) {
-            std::uint32_t u;
+            std::uint32_t u = 0;
             std::memcpy(&u, raw.data(), 4);
             if (big != (std::endian::native == std::endian::big))
                 u = detail::bswap32(u);
@@ -829,7 +830,7 @@ std::string pat_component_name(const std::string& rName, std::set<std::string>& 
 // temperature or element_temperature.
 bool pat_load_key(const std::string& rKey, std::string& rKind, bool& rFrame, std::int64_t& rSet) {
     static const std::string prefix = "patran:";
-    if (rKey.rfind(prefix, 0) != 0)
+    if (!rKey.starts_with(prefix))
         return false;
     const std::size_t colon = rKey.rfind(':');
     if (colon <= prefix.size())

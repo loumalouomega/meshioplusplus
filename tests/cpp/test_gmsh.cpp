@@ -34,6 +34,7 @@
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/gmsh.hpp"
+#include "meshioplusplus/write_options.hpp"
 #include "meshioplusplus/operations/ip_ops.hpp"
 #include "meshioplusplus/registry.hpp"
 #include "meshioplusplus/region.hpp"
@@ -129,14 +130,13 @@ std::string gmsh_write_fixture(const std::string& rText) {
 
 /// The same fixture in binary, so the `data_size`-width and raw-record paths
 /// are covered too. @p rDataSize is 4 or 8 -- real files use both.
-std::string gmsh_write_fixture_binary(int rDataSize) {
+std::string gmsh_write_fixture_binary(int rDataSize, bool Foreign = false) {
     std::string b;
-    auto put_bytes = [&](const void* p, std::size_t n) {
-        b.append(static_cast<const char*>(p), n);
+    auto put_sz = [&](std::uint64_t v) {
+        mt::gmsh_put(b, v, static_cast<std::size_t>(rDataSize), Foreign);
     };
-    auto put_sz = [&](std::uint64_t v) { put_bytes(&v, static_cast<std::size_t>(rDataSize)); };
-    auto put_i = [&](std::int32_t v) { put_bytes(&v, 4); };
-    auto put_d = [&](double v) { put_bytes(&v, 8); };
+    auto put_i = [&](std::int32_t v) { mt::gmsh_put(b, v, 4, Foreign); };
+    auto put_d = [&](double v) { mt::gmsh_put(b, v, 8, Foreign); };
 
     b += "$MeshFormat\n4.1 1 " + std::to_string(rDataSize) + "\n";
     put_i(1);
@@ -382,6 +382,21 @@ TEST(Gmsh, V22Ascii) {
     rt22(mt::tet_mesh(), false);
     rt22(mt::hex_mesh(), false);
 }
+TEST(Gmsh, V22HasBothEncodingsInTheRegistry) {
+    const auto path = mt::temp_path(".msh");
+    for (const bool binary : {false, true}) {
+        meshioplusplus::WriteOptions opts;
+        opts.mEncoding =
+            binary ? meshioplusplus::WriteEncoding::Binary : meshioplusplus::WriteEncoding::Ascii;
+        meshioplusplus::registry_write_ex(path, mt::tri_mesh(), "gmsh22", opts);
+        std::ifstream in(path);
+        std::string line;
+        std::getline(in, line);
+        std::getline(in, line);
+        EXPECT_EQ(line, binary ? "2.2 1 8" : "2.2 0 8");
+    }
+    std::remove(path.c_str());
+}
 TEST(Gmsh, V22Binary) {
     rt22(mt::tri_mesh(), true);
     rt22(mt::tet_mesh(), true);
@@ -421,6 +436,37 @@ TEST(Gmsh, V40AsciiAndBinaryThroughTheRegistry) {
         std::remove(out.c_str());
         std::remove(path.c_str());
     }
+}
+
+// A binary file says with its first integer, 1, which byte order its machine had.
+TEST(Gmsh, FilesOfTheOtherByteOrder) {
+    for (const int width : {4, 8}) {
+        const std::string path = gmsh_write_fixture_binary(width, true);
+        meshioplusplus::GmshInfo info;
+        expect_entities_fixture(meshioplusplus::read_gmsh(path, info));
+        EXPECT_EQ(info.mBoundingEntities.at(0), (std::vector<std::int32_t>{1, -2}));
+        EXPECT_EQ(meshioplusplus::read_gmsh_metadata(path).mNumPoints, 4u);
+        std::remove(path.c_str());
+        for (const int version : {22, 40, 41}) {
+            const std::string own =
+                gmsh_write_fixture(mt::gmsh_periodic_fixture(version, true, width));
+            const std::string other =
+                gmsh_write_fixture(mt::gmsh_periodic_fixture(version, true, width, true));
+            meshioplusplus::GmshInfo own_info, other_info;
+            const auto expected = meshioplusplus::read_gmsh(own, own_info);
+            mt::expect_mesh_eq(expected, meshioplusplus::read_gmsh(other, other_info));
+            ASSERT_EQ(own_info.mPeriodic.size(), other_info.mPeriodic.size());
+            std::remove(own.c_str());
+            std::remove(other.c_str());
+        }
+    }
+    std::string bad = mt::gmsh40_fixture(true);
+    bad[bad.find("8\n") + 2] = 5;
+    EXPECT_THROW(meshioplusplus::read_gmsh(gmsh_write_fixture(bad)), meshioplusplus::ReadError);
+    // Integers of a width Gmsh does not write.
+    std::string narrow = mt::gmsh_periodic_fixture(41, true, 8);
+    narrow.replace(narrow.find("4.1 1 8"), 7, "4.1 1 2");
+    EXPECT_THROW(meshioplusplus::read_gmsh(gmsh_write_fixture(narrow)), meshioplusplus::ReadError);
 }
 
 TEST(Gmsh, V40MalformedSectionsAreReadErrors) {
@@ -824,7 +870,7 @@ TEST(Gmsh, TwoUntaggedRegionsSharingACellWarnsAndKeepsTheFirst) {
 // past the end of its array (fuzz shard 3: heap-buffer-overflow in slice_rows).
 TEST(Gmsh, ShortCellDataIsAReadError) {
     const std::string text = mt::gmsh40_fixture(false) +
-                             "$ElementData\n1\n\"u\"\n1\n0\n3\n0\n1\n1\n90 2.5\n$EndElementData\n";
+                             "$ElementData\n1\n\"u\"\n1\n0\n3\n0\n1\n1\n7 2.5\n$EndElementData\n";
     const std::string path = gmsh_write_fixture(text);
     try {
         meshioplusplus::read_gmsh(path);
@@ -833,6 +879,205 @@ TEST(Gmsh, ShortCellDataIsAReadError) {
         EXPECT_NE(std::string(e.what()).find("fewer values"), std::string::npos) << e.what();
     }
     std::remove(path.c_str());
+}
+
+// The format of Gmsh 5.
+TEST(Gmsh42, ReadsPolytopesAndDataByTag) {
+    const std::string path = gmsh_write_fixture(mt::gmsh42_fixture());
+    meshioplusplus::GmshInfo info;
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_gmsh(path, info);
+    ASSERT_EQ(mesh.NumPoints(), 9U);
+    ASSERT_EQ(mesh.NumCellBlocks(), 5U);
+    EXPECT_EQ(mesh.Cells(0).Type(), "triangle");
+    EXPECT_EQ(mesh.Cells(1).Type(), "line");
+    EXPECT_EQ(mesh.Cells(2).Type(), "polygon");
+    EXPECT_EQ(mesh.Cells(2).NumCells(), 2U);
+    const std::int64_t* row = mesh.Cells(2).Row(1);
+    EXPECT_EQ((std::vector<std::int64_t>{row, row + 4}), (std::vector<std::int64_t>{1, 2, 5, 4}));
+    EXPECT_EQ(mesh.Cells(4).Type(), "polyhedron");
+    ASSERT_EQ(mesh.Cells(4).NumFaces(0), 5U);
+    const auto [face, size] = mesh.Cells(4).Face(0, 1);
+    EXPECT_EQ((std::vector<std::int64_t>{face, face + size}), (std::vector<std::int64_t>{6, 7, 8}));
+    EXPECT_EQ(physical_per_block(mesh), (std::vector<std::int64_t>{0, 0, 7, 0, 9}));
+    EXPECT_EQ(info.mBoundingEntities.at(2), (std::vector<std::int32_t>{4}));
+    EXPECT_EQ(info.mBoundingEntities.at(4), (std::vector<std::int32_t>{1, -2}));
+
+    const auto value = [](const meshioplusplus::NDArray& rA, std::size_t K) {
+        return meshioplusplus::detail::read_double(rA, K);
+    };
+    EXPECT_EQ(value(mesh.PointData("z"), 0), 0.5);
+    EXPECT_TRUE(std::isnan(value(mesh.PointData("z"), 1)));
+    EXPECT_EQ(value(mesh.PointData("z"), 8), 7.0);
+    // Every row of "id" is its element's tag: 12 comes before 4 in the file.
+    EXPECT_EQ(value(mesh.CellData("id", 0), 0), 12.0);
+    EXPECT_EQ(value(mesh.CellData("id", 0), 1), 4.0);
+    EXPECT_TRUE(std::isnan(value(mesh.CellData("id", 1), 0)));
+    EXPECT_EQ(value(mesh.CellData("id", 2), 1), 21.0);
+    EXPECT_TRUE(std::isnan(value(mesh.CellData("id", 3), 0)));
+    EXPECT_EQ(value(mesh.CellData("id", 4), 0), 40.0);
+    const auto& r_en = mesh.CellData("gmsh:element_node:en", 0);
+    EXPECT_EQ(r_en.Shape(), (std::vector<std::size_t>{2, 3}));
+    EXPECT_TRUE(std::isnan(value(r_en, 0)));
+    EXPECT_EQ(value(r_en, 5), 4.3);
+    EXPECT_EQ(value(mesh.CellData("gmsh:element_node:en", 2), 3), 20.4);
+
+    const auto meta = meshioplusplus::read_gmsh_metadata(path);
+    ASSERT_EQ(meta.mCellBlocks.size(), 5U);
+    EXPECT_EQ(meta.mCellBlocks[2].mType, "polygon");
+    EXPECT_TRUE(meta.mCellBlocks[2].mRagged);
+    EXPECT_EQ(meta.mCellBlocks[4].mNumCells, 1U);
+    std::remove(path.c_str());
+}
+
+TEST(Gmsh42, PolytopesRoundTrip) {
+    const std::string in = gmsh_write_fixture(mt::gmsh42_fixture());
+    meshioplusplus::GmshInfo info;
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_gmsh(in, info);
+    std::remove(in.c_str());
+    const auto rows = [](const auto& rBlock) {
+        std::vector<std::vector<std::int64_t>> out;
+        for (std::size_t c = 0; c < rBlock.NumCells() && rBlock.IsRagged(); ++c) {
+            if (!rBlock.IsPolyhedron()) {
+                out.emplace_back(rBlock.Row(c), rBlock.Row(c) + rBlock.RowSize(c));
+                continue;
+            }
+            for (std::size_t f = 0; f < rBlock.NumFaces(c); ++f) {
+                const auto [nodes, size] = rBlock.Face(c, f);
+                out.emplace_back(nodes, nodes + size);
+            }
+        }
+        return out;
+    };
+    for (const bool binary : {false, true}) {
+        const std::string path = mt::temp_path(".msh");
+        meshioplusplus::write_gmsh41(path, mesh, binary, info);
+        {
+            std::ifstream file(path, std::ios::binary);
+            std::string line;
+            std::getline(file, line);
+            std::getline(file, line);
+            EXPECT_EQ(line, binary ? "4.2 1 8" : "4.2 0 8");
+        }
+        meshioplusplus::GmshInfo again;
+        const meshioplusplus::Mesh back = meshioplusplus::read_gmsh(path, again);
+        mt::expect_points_close(mesh, back, 0.0);
+        ASSERT_EQ(back.NumCellBlocks(), mesh.NumCellBlocks());
+        for (std::size_t b = 0; b < mesh.NumCellBlocks(); ++b) {
+            EXPECT_EQ(back.Cells(b).Type(), mesh.Cells(b).Type());
+            EXPECT_EQ(back.Cells(b).NumCells(), mesh.Cells(b).NumCells());
+            EXPECT_EQ(rows(back.Cells(b)), rows(mesh.Cells(b)));
+        }
+        EXPECT_EQ(again.mBoundingEntities, info.mBoundingEntities);
+        EXPECT_EQ(physical_per_block(back), physical_per_block(mesh));
+        EXPECT_EQ(meshioplusplus::detail::read_double(back.CellData("id", 0), 1), 4.0);
+        EXPECT_EQ(back.CellData("gmsh:element_node:en", 2).Shape(),
+                  (std::vector<std::size_t>{2, 4}));
+        std::remove(path.c_str());
+    }
+}
+
+// A block two regions share is split into an entity for each, whatever its cells are made of.
+TEST(Gmsh42, RegionsSplitRaggedBlocks) {
+    meshioplusplus::Mesh mesh;
+    meshioplusplus::NDArray points =
+        meshioplusplus::NDArray::Uninit(meshioplusplus::DType::Float64, {7, 3});
+    const std::vector<double> xyz{0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 1, 1, 0, 2, 1, 0, 1, 2, 0};
+    std::copy(xyz.begin(), xyz.end(), points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    mesh.AddPolygonBlock("polygon", std::vector<std::int64_t>{0, 1, 4, 3, 1, 2, 5, 4, 3, 4, 6},
+                         std::vector<std::int64_t>{0, 4, 8, 11});
+    for (const auto& [name, cells] : std::vector<std::pair<std::string, std::vector<std::int64_t>>>{
+             {"a", {0, 2}}, {"b", {1}}}) {
+        meshioplusplus::NDArray entries =
+            meshioplusplus::NDArray::Uninit(meshioplusplus::DType::Int64, {cells.size()});
+        std::copy(cells.begin(), cells.end(), entries.As<std::int64_t>());
+        mesh.AddRegion(meshioplusplus::Region(name, meshioplusplus::RegionKind::Cell, 2, -1,
+                                              std::move(entries)));
+    }
+    const std::string path = mt::temp_path(".msh");
+    meshioplusplus::write_gmsh41(path, mesh, true);
+    const meshioplusplus::Mesh back = meshioplusplus::read_gmsh(path);
+    ASSERT_EQ(back.NumCellBlocks(), 2U);
+    EXPECT_EQ(back.Cells(0).RowSize(1), 3U);
+    EXPECT_EQ(back.Region(back.FindRegion("a", meshioplusplus::RegionKind::Cell)).NumEntries(), 2U);
+    EXPECT_EQ(back.Region(back.FindRegion("b", meshioplusplus::RegionKind::Cell)).NumEntries(), 1U);
+    std::remove(path.c_str());
+}
+
+TEST(Gmsh42, MalformedPolytopesAreReadErrors) {
+    const std::string good = mt::gmsh42_fixture();
+    for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{
+             {"2 2 34 1\n", "2 2 33 1\n"},              // not a polytope type
+             {"0 6\n", "0 5\n"},                        // a record longer than its offsets say
+             {"0 6\n", "0 7\n"},                        // and a shorter one
+             {"30 3 1 2 4 0", "30 3 1 2 8 0"},          // no such node
+             {"30 3 1 2 4 0", "30 999999999 1 2 4 0"},  // more nodes than the file holds
+             {"3 4 20 40\n", "99999999999 4 20 40\n"},  // more blocks
+             {"1 5 4 40\n5\n", "1 5 4 40\n50\n"}}) {    // more data rows
+        std::string text = good;
+        text.replace(text.find(from), from.size(), to);
+        const std::string path = gmsh_write_fixture(text);
+        EXPECT_THROW(meshioplusplus::read_gmsh(path), meshioplusplus::ReadError) << to;
+        std::remove(path.c_str());
+    }
+}
+
+// What Gmsh writes for a partitioned mesh in 4.2 is kept as 4.1 has it, and as such goes back
+// into the 4.1 file a mesh without polytopes gives.
+TEST(Gmsh42, GhostAndPartitionSectionsAreKeptAs41) {
+    const std::string head = "$MeshFormat\n4.2 0 8\n$EndMeshFormat\n";
+    const std::string body =
+        "$PartitionedEntities\n2\n1\n9 1\n1 1 0 0\n"
+        "3 0 1 1 1 0 0 0 0 \n"
+        "4 1 1 2 1 2 0 0 0 1 0 0 1 8 1 3 1 0 3 \n$EndPartitionedEntities\n"
+        "$Nodes\n1 3 1 3\n1 4 0 3\n1\n2\n3\n0 0 0\n1 0 0\n2 0 0\n$EndNodes\n"
+        "$Elements\n1 2 1 2\n1 4 1 2\n1 1 2\n2 2 3\n$EndElements\n"
+        "$GhostElements\n2 3\n1 2 2\n2 1\n1 3 1\n2\n$EndGhostElements\n";
+    const std::string path = gmsh_write_fixture(head + body);
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_gmsh(path);
+    std::remove(path.c_str());
+    const auto text = [&](const char* pName) {
+        const auto& r_bytes = mesh.FieldData(std::string("gmsh:section:") + pName);
+        return std::string(reinterpret_cast<const char*>(r_bytes.Data()), r_bytes.Size());
+    };
+    EXPECT_EQ(text("GhostElements"), "2\n1 1 1 2\n2 1 2 2 3\n");
+    EXPECT_EQ(text("PartitionedEntities"),
+              "2\n1\n9 1\n1 1 0 0\n3 0 1 1 1 0 0 0 0 \n4 1 1 2 1 2 0 0 0 1 0 0 1 8 1 3 \n");
+    EXPECT_EQ(meshioplusplus::detail::read_int(mesh.CellData("partition:ghost", 0), 1), 1);
+}
+
+// Gmsh's own 4.0 files say "4".
+TEST(Gmsh, PlainVersion4IsTheLayoutTheFileHas) {
+    for (const bool binary : {false, true}) {
+        std::string text = mt::gmsh40_fixture(binary);
+        text.replace(text.find("4.0"), 3, "4");
+        const std::string path = gmsh_write_fixture(text);
+        EXPECT_EQ(meshioplusplus::read_gmsh(path).NumCellBlocks(), 3U);
+        EXPECT_EQ(meshioplusplus::registry_read_metadata(path, "gmsh", {}).mCellBlocks.size(), 3U);
+        std::remove(path.c_str());
+    }
+}
+
+// Gmsh writes its rows in tag order, which is not the order of a file with triangles and
+// quads of one surface; a view may cover part of the mesh.
+TEST(Gmsh, ElementDataGoesByTag) {
+    const std::string head =
+        "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n5\n1 0 0 0\n2 1 0 0\n3 1 1 0\n"
+        "4 0 1 0\n5 2 0 0\n$EndNodes\n$Elements\n2\n8 3 2 0 1 1 2 3 4\n5 2 2 0 1 2 5 3\n"
+        "$EndElements\n$ElementData\n1\n\"u\"\n1\n0\n3\n0\n1\n";
+    const auto read = [&](const std::string& rRows) {
+        const std::string path = gmsh_write_fixture(head + rRows + "$EndElementData\n");
+        const meshioplusplus::Mesh mesh = meshioplusplus::read_gmsh(path);
+        std::remove(path.c_str());
+        return std::pair(meshioplusplus::detail::read_double(mesh.CellData("u", 0), 0),
+                         meshioplusplus::detail::read_double(mesh.CellData("u", 1), 0));
+    };
+    EXPECT_EQ(read("2\n5 50\n8 80\n"), std::pair(80.0, 50.0));
+    const auto [quad, triangle] = read("1\n5 50\n");
+    EXPECT_TRUE(std::isnan(quad));
+    EXPECT_EQ(triangle, 50.0);
+    // Rows numbered 1 to N beside other element tags go by position.
+    EXPECT_EQ(read("2\n1 10\n2 20\n"), std::pair(10.0, 20.0));
 }
 
 TEST(Gmsh41, ParametricNodesAreRead) {

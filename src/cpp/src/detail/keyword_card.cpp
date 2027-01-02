@@ -32,9 +32,9 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "keyword_card_view.hpp"
 #include "text_utils.hpp"
+#include "text_cursor.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -155,7 +155,7 @@ std::int64_t card_to_int_view(std::string_view Text, const std::string& rWhere,
         return 0;
     char text_buf[64];
     std::string large;
-    const char* first;
+    const char* first = nullptr;
     if (Text.size() < sizeof text_buf) {
         Text.copy(text_buf, Text.size());
         text_buf[Text.size()] = '\0';
@@ -178,7 +178,7 @@ double card_to_real_view(std::string_view Text, const std::string& rWhere,
         return 0.0;
     char text_buf[96];
     std::string large;
-    const char* first;
+    const char* first = nullptr;
     if (Text.size() < sizeof text_buf - 1) {
         Text.copy(text_buf, Text.size());
         for (std::size_t i = 0; i < Text.size(); ++i) {
@@ -478,7 +478,7 @@ std::string format_real_short(double Value) {
     for (std::size_t i = neg ? 1 : 0; i < e_at; ++i)
         if (s[i] != '.')
             digits += s[i];
-    const int e = std::atoi(s.c_str() + e_at + 1);
+    const int e = static_cast<int>(strtoll_token(s.c_str() + e_at + 1));
     const int point = e + 1;
     const int n = static_cast<int>(digits.size());
     std::string body;
@@ -501,5 +501,4 @@ std::string format_real_short(double Value) {
     return (neg ? "-" : "") + body;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -19,8 +19,10 @@
 // (src/python/meshioplusplus/gltf/_gltf_read.py) follows the same steps.
 
 // System includes
+
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -45,6 +47,8 @@
 #endif
 
 // Project includes
+#include "../detail/little_endian.hpp"
+#include "meshioplusplus/detail/byteswap.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "../detail/text_utils.hpp"
 #include "meshioplusplus/detail/parse_guard.hpp"
@@ -206,7 +210,7 @@ GltfrFile gltfr_load(const std::string& rPath) {
         gltfr_fail("the document is not a JSON object");
     const JsonValue* asset = gltfr_get(file.mRoot, "asset");
     const JsonValue* version = asset ? gltfr_get(*asset, "version") : nullptr;
-    if (version == nullptr || !version->IsString() || version->mString.rfind("2.", 0) != 0)
+    if (version == nullptr || !version->IsString() || !version->mString.starts_with("2."))
         gltfr_fail("not a glTF 2.x document (asset.version)");
     return file;
 }
@@ -227,7 +231,7 @@ std::string gltfr_percent_decode(const std::string& rText) {
 
 // The bytes a buffer's `uri` names.
 std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
-    if (rUri.rfind("data:", 0) == 0) {
+    if (rUri.starts_with("data:")) {
         const std::size_t comma = rUri.find(',');
         const std::string header = comma == std::string::npos ? std::string() : rUri.substr(5, comma - 5);
         if (header.size() < 7 || header.compare(header.size() - 7, 7, ";base64") != 0)
@@ -256,9 +260,19 @@ std::string gltfr_uri_bytes(const GltfrFile& rFile, const std::string& rUri) {
 
 struct GltfrBuffers {
     std::vector<std::string> mData;
-    std::vector<char> mFallback;  // an EXT_meshopt_compression fallback: no bytes
-    mutable std::map<std::uint64_t, std::string> mDecoded;  // meshopt views, decoded once
+    std::vector<char> mFallback;  // a meshopt fallback: no bytes
+    // meshopt views, decoded once, by the one thread that reads a file
+    mutable std::map<std::uint64_t, std::string> mDecoded;  // NOSONAR(cpp:S8379): see above
 };
+
+// The meshopt member of an `extensions` object: the ratified KHR extension, whose
+// members are the EXT one's, or the EXT one itself.
+const JsonValue* gltfr_meshopt_extension(const JsonValue* pExtensions) {
+    if (pExtensions == nullptr)
+        return nullptr;
+    const JsonValue* khr = pExtensions->Find("KHR_meshopt_compression");
+    return khr != nullptr ? khr : pExtensions->Find("EXT_meshopt_compression");
+}
 
 GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
     GltfrBuffers out;
@@ -269,7 +283,7 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
         const JsonValue* uri = gltfr_get(b, "uri");
         std::string bytes;
         const JsonValue* ext = gltfr_get(b, "extensions");
-        const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+        const JsonValue* mx = gltfr_meshopt_extension(ext);
         const JsonValue* fallback = mx != nullptr ? mx->Find("fallback") : nullptr;
         if (uri == nullptr && fallback != nullptr && fallback->IsBool() && fallback->mBool) {
             out.mData.emplace_back();
@@ -293,7 +307,7 @@ GltfrBuffers gltfr_buffers(const GltfrFile& rFile) {
     return out;
 }
 
-// The bytes of a buffer view compressed with EXT_meshopt_compression (@p rExt),
+// The bytes of a buffer view compressed with meshopt, in the extension @p rExt,
 // decoded once: `count` elements of `byteStride` bytes.
 const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_t View,
                                       const JsonValue& rExt) {
@@ -303,21 +317,22 @@ const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
     (void)rExt;
     gltfr_fail(
-        "EXT_meshopt_compression needs a build with meshoptimizer "
+        "meshopt compression needs a build with meshoptimizer "
         "(MESHIOPLUSPLUS_WITH_MESHOPT)");
 #else
-    const std::uint64_t buffer =
-        gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "EXT_meshopt_compression");
+    const std::uint64_t buffer = gltfr_uint_or(rExt, "buffer", std::uint64_t(-1), "meshopt view");
     if (buffer >= rBuffers.mData.size() || rBuffers.mFallback[buffer] != 0)
         gltfr_fail("a meshopt buffer view names no buffer with data");
-    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "EXT_meshopt_compression");
-    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "EXT_meshopt_compression");
-    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "EXT_meshopt_compression");
-    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "EXT_meshopt_compression");
+    const std::uint64_t offset = gltfr_uint_or(rExt, "byteOffset", 0, "meshopt view");
+    const std::uint64_t length = gltfr_uint_or(rExt, "byteLength", 0, "meshopt view");
+    const std::uint64_t stride = gltfr_uint_or(rExt, "byteStride", 0, "meshopt view");
+    const std::uint64_t count = gltfr_uint_or(rExt, "count", 0, "meshopt view");
     const std::string& src = rBuffers.mData[buffer];
     if (offset > src.size() || length > src.size() - offset)
         gltfr_fail("a meshopt buffer view runs past the end of its buffer");
-    if (count > kGltfrMaxCount || stride == 0 || stride > 256)
+    // The densest stream is a run of equal vertices, two bits for 256 bytes.
+    if (count > kGltfrMaxCount || stride == 0 || stride > 256 ||
+        count * stride > (length + 1) * 1024)
         gltfr_fail("a meshopt buffer view has a count or byteStride out of range");
     const JsonValue* mode_value = rExt.Find("mode");
     const JsonValue* filter_value = rExt.Find("filter");
@@ -359,6 +374,10 @@ const std::string& gltfr_meshopt_view(const GltfrBuffers& rBuffers, std::uint64_
             meshopt_decodeFilterQuat(out.data(), n, size);
         else if (filter == "EXPONENTIAL")
             meshopt_decodeFilterExp(out.data(), n, size);
+#if MESHOPTIMIZER_VERSION >= 1000
+        else if (filter == "COLOR" && (stride == 4 || stride == 8))
+            meshopt_decodeFilterColor(out.data(), n, size);
+#endif
         else
             gltfr_fail("meshopt filter '" + filter + "' does not fit a byteStride of " +
                        std::to_string(stride));
@@ -425,7 +444,7 @@ double gltfr_component(const unsigned char* pBytes, std::uint64_t Type, bool Nor
             std::uint32_t u = 0;
             for (int k = 3; k >= 0; --k)
                 u = (u << 8) | pBytes[k];
-            float f;
+            float f = NAN;
             std::memcpy(&f, &u, sizeof(f));
             return static_cast<double>(f);
         }
@@ -451,7 +470,7 @@ const unsigned char* gltfr_span(const GltfrFile& rFile, const GltfrBuffers& rBuf
         gltfr_fail("a bufferView index is out of range");
     const JsonValue& v = gltfr_object(&views[View], "bufferViews[" + std::to_string(View) + "]");
     const JsonValue* ext = gltfr_get(v, "extensions");
-    const JsonValue* mx = ext != nullptr ? ext->Find("EXT_meshopt_compression") : nullptr;
+    const JsonValue* mx = gltfr_meshopt_extension(ext);
     const std::string* bytes = nullptr;
     std::uint64_t offset = 0;
     std::uint64_t length = 0;
@@ -510,7 +529,7 @@ GltfrAccessor gltfr_read_accessor(const GltfrFile& rFile, const GltfrBuffers& rB
     if (const JsonValue* name = gltfr_get(a, "name"))
         if (name->IsString())
             out.mName = name->mString;
-    if (out.mType.rfind("MAT", 0) == 0)
+    if (out.mType.starts_with("MAT"))
         gltfr_fail("matrix accessors are not supported as vertex data");
 
     const std::uint64_t n = count * out.mNumComp;
@@ -1311,9 +1330,7 @@ std::size_t gltfr_sm_type_components(const std::string& rType) {
 
 double gltfr_sm_read_scalar(const unsigned char* pSrc, const GltfrSmComp& rInfo, bool Normalized) {
     auto load = [&](auto Dummy) {
-        decltype(Dummy) v{};
-        std::memcpy(&v, pSrc, sizeof(v));
-        return v;
+        return detail::load_le<decltype(Dummy)>(reinterpret_cast<const char*>(pSrc));
     };
     double v = 0.0;
     double norm_denom = 1.0;
@@ -1522,21 +1539,16 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                                                        count + 1, ostride, false);
                 std::vector<std::uint64_t> offsets(count + 1);
                 for (std::size_t i = 0; i <= count; ++i) {
-                    const unsigned char* p = osrc + i * off_info.mSize;
+                    const char* p = reinterpret_cast<const char*>(osrc + i * off_info.mSize);
                     std::uint64_t v = 0;
-                    if (off_info.mSize == 1) {
-                        v = p[0];
-                    } else if (off_info.mSize == 2) {
-                        std::uint16_t u = 0;
-                        std::memcpy(&u, p, 2);
-                        v = u;
-                    } else if (off_info.mSize == 4) {
-                        std::uint32_t u = 0;
-                        std::memcpy(&u, p, 4);
-                        v = u;
-                    } else {
-                        std::memcpy(&v, p, 8);
-                    }
+                    if (off_info.mSize == 1)
+                        v = static_cast<unsigned char>(*p);
+                    else if (off_info.mSize == 2)
+                        v = detail::load_le<std::uint16_t>(p);
+                    else if (off_info.mSize == 4)
+                        v = detail::load_le<std::uint32_t>(p);
+                    else
+                        v = detail::load_le<std::uint64_t>(p);
                     if (i > 0 && v < offsets[i - 1])
                         gltfr_fail("EXT_structural_metadata stringOffsets are not monotonic");
                     offsets[i] = v;
@@ -1601,6 +1613,11 @@ void gltfr_add_structural_metadata(const GltfrFile& rFile, const GltfrBuffers& r
                 NDArray out(info.mDtype, shape);
                 if (count * elem_bytes > 0)
                     std::memcpy(out.Data(), src, count * elem_bytes);
+                if constexpr (std::endian::native == std::endian::big) {
+                    auto* bytes = static_cast<char*>(static_cast<void*>(out.Data()));
+                    for (std::size_t i = 0; i < count * total_comp; ++i)
+                        detail::bswap_inplace(bytes + i * info.mSize, static_cast<int>(info.mSize));
+                }
                 rMesh.AddFieldData(field_key, std::move(out));
             } else {
                 NDArray out(DType::Float64, shape);
@@ -1631,10 +1648,10 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
                 "KHR_draco_mesh_compression needs a build with Draco (MESHIOPLUSPLUS_WITH_DRACO)");
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_MESHOPT
-        if (ext.mString == "EXT_meshopt_compression")
-            gltfr_fail(
-                "EXT_meshopt_compression needs a build with meshoptimizer "
-                "(MESHIOPLUSPLUS_WITH_MESHOPT)");
+        if (ext.mString == "EXT_meshopt_compression" || ext.mString == "KHR_meshopt_compression")
+            gltfr_fail(ext.mString +
+                       " needs a build with meshoptimizer "
+                       "(MESHIOPLUSPLUS_WITH_MESHOPT)");
 #endif
     }
     const GltfrBuffers buffers = gltfr_buffers(file);
@@ -1671,11 +1688,11 @@ Mesh read_gltf(const std::string& rPath, const GltfReadOptions& rOptions,
         if (root >= nodes.size())
             gltfr_fail("a scene names a node that does not exist");
         std::array<double, 3> offset{0, 0, 0};
-        const JsonValue& rootNode = gltfr_object(&nodes[root], "node");
-        if (roots.size() == 1 && gltfr_writer_root(rootNode, offset)) {
+        const JsonValue& root_node = gltfr_object(&nodes[root], "node");
+        if (roots.size() == 1 && gltfr_writer_root(root_node, offset)) {
             visited[root] = 1;
             GltfrMat4 shift = gltfr_identity();
-            for (const JsonValue& c : gltfr_list(rootNode, "children"))
+            for (const JsonValue& c : gltfr_list(root_node, "children"))
                 gltfr_walk(file, buffers, static_cast<std::size_t>(gltfr_uint(c, "node.children")),
                            shift, offset, visited, state);
         } else {

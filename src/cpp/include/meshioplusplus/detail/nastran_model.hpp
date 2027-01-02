@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -49,8 +50,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /** @brief One element card with a cell type: its linear and (optional) quadratic shape. */
 struct NastranCardSpec {
@@ -223,5 +223,4 @@ bool nastran_rotate_to_basic(const NastranCoordSystems& rSystems, std::int64_t C
 Mesh nastran_read_deck(const std::string& rPath, std::vector<std::int64_t>& rGridIds,
                        std::vector<std::int64_t>& rCellIds);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

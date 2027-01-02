@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -65,8 +66,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Which feature of a triangle a closest point lies on.
 enum class TriangleFeature {
@@ -195,5 +195,4 @@ inline PointTriangleHit closest_point_on_triangle(const Vec3& rP, const Vec3& rA
     return hit;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

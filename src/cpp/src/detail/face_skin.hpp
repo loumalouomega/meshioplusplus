@@ -36,8 +36,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The skin faces of a selection, as `build_global_faces` numbers and winds them.
 struct SelectionSkin {
@@ -58,5 +57,4 @@ struct SelectionSkin {
  */
 SelectionSkin build_selection_skin(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

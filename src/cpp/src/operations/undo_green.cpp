@@ -86,8 +86,7 @@ public:
                 throw std::invalid_argument(std::string(kUgPrefix) + "'" + pName + "' block " +
                                             std::to_string(bi) +
                                             " is not one scalar value per cell");
-            mViews[bi].emplace(a);
-            mBlocks[bi] = mViews[bi]->Data();
+            mBlocks[bi] = mViews[bi].emplace(a).Data();
             ++bi;
         }
     }

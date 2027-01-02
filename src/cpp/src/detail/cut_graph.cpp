@@ -31,8 +31,7 @@
 #include "param_disc.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -65,7 +64,7 @@ void cg_dijkstra(const std::vector<PatchVec>& rPts,
     rDist.assign(n, std::numeric_limits<double>::infinity());
     rPrev.assign(n, n);
     using Item = std::pair<double, std::size_t>;
-    std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> queue;
     for (std::size_t s : rSources)
         if (s < n && rDist[s] != 0.0) {
             rDist[s] = 0.0;
@@ -364,5 +363,4 @@ std::vector<std::int64_t> patch_split_to_discs(const std::vector<PatchVec>& rPts
     return label;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -62,9 +62,23 @@
 
 namespace meshioplusplus::detail {
 
-/// The shape a STEP (or, with @p Iges, an IGES) file transfers to.
+/// The instance number of the STEP face each face came from, by its `TShape`
+/// (which the occurrences of an assembly's part share).
+using OcctStepFaces = std::unordered_map<const void*, std::int64_t>;
+
+/// The shape a STEP (or, with @p Iges, an IGES) file transfers to; a STEP
+/// file's faces are added to @p pFaces when it is given.
 /// @throws ReadError when OpenCASCADE cannot read or transfer it.
-TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat);
+TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat,
+                                OcctStepFaces* pFaces = nullptr);
+
+/**
+ * @brief Adds the cell data `step:face` (the face's instance number in the
+ * file, or -1) and `step:body` (the solid, or free shell, it bounds, or -1) to
+ * the mesh `occt_tessellate` made of @p rNurbs, the NURBS form of @p rShape.
+ */
+void occt_add_step_faces(const TopoDS_Shape& rShape, const TopoDS_Shape& rNurbs,
+                         const OcctStepFaces& rFaces, Mesh& rMesh);
 
 /// What `occt_heal_shape` did to a shape read from a STEP or IGES file.
 struct OcctHealReport {

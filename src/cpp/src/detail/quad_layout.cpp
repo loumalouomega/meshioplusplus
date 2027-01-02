@@ -23,6 +23,7 @@
 #include <deque>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <set>
 #include <unordered_map>
@@ -39,12 +40,11 @@
 #include "quad_layout.hpp"
 #include "union_find.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kQlPi = 3.14159265358979323846;
+constexpr double kQlPi = std::numbers::pi;
 constexpr std::size_t kQlNone = std::numeric_limits<std::size_t>::max();
 // About the triangles a cell of the layout needs for its patch to fit.
 constexpr std::size_t kQlStripTriangles = 48;
@@ -620,6 +620,7 @@ bool ql_split_ngon(QlState& rS, const QlPiece& rPiece, const std::vector<std::si
             }
             if (ok) {
                 std::vector<std::size_t> firsts;
+                firsts.reserve(made.size());
                 for (const auto& p : made)
                     firsts.push_back(p.mTris[0]);
                 std::sort(firsts.begin(), firsts.end());
@@ -1200,7 +1201,7 @@ QuadLayout quad_layout(const std::vector<PatchVec>& rPts, const std::vector<Patc
     for (std::size_t f = 0; f < nt; ++f)
         for (std::size_t k = 0; k < 3; ++k)
             if (feature[f][k] && static_cast<std::size_t>(st.mMesh.mNbr[f][k]) > f)
-                co.mFeatureEdges.push_back({rTris[f][k], rTris[f][(k + 1) % 3]});
+                co.mFeatureEdges.emplace_back(rTris[f][k], rTris[f][(k + 1) % 3]);
     std::vector<std::size_t> all(nt);
     std::iota(all.begin(), all.end(), std::size_t{0});
     std::deque<QlPiece> work;
@@ -1300,8 +1301,9 @@ QuadLayout quad_layout(const std::vector<PatchVec>& rPts, const std::vector<Patc
                         ++shared[owner[static_cast<std::size_t>(g)]];
                 }
             std::vector<std::pair<std::size_t, std::int64_t>> cand;
+            cand.reserve(shared.size());
             for (const auto& kv : shared)
-                cand.push_back({kv.second, kv.first});
+                cand.emplace_back(kv.second, kv.first);
             std::stable_sort(cand.begin(), cand.end(),
                              [](const auto& rA, const auto& rB) { return rA.first > rB.first; });
             for (const auto& c : cand) {
@@ -1504,7 +1506,7 @@ QuadLayout quad_layout(const std::vector<PatchVec>& rPts, const std::vector<Patc
                     uses.emplace_back();
                 }
                 uses[it->second].push_back({i, j, forward});
-                side_arcs[i][j].push_back({it->second, forward});
+                side_arcs[i][j].emplace_back(it->second, forward);
                 cur.assign(1, v);
             }
         }
@@ -1639,8 +1641,7 @@ QuadLayout quad_layout(const std::vector<PatchVec>& rPts, const std::vector<Patc
         }
     // Extraordinary vertices and T-junctions.
     std::vector<int> corners(st.mMesh.mNumPts, 0), through(st.mMesh.mNumPts, 0);
-    for (std::size_t i = 0; i < out.mPatches.size(); ++i) {
-        const QuadPatch& q = out.mPatches[i];
+    for (const auto& q : out.mPatches) {
         std::vector<std::uint8_t> is_corner(q.mBoundary.size(), 0);
         for (std::size_t j = 0; j < 4; ++j) {
             is_corner[q.mCornerPos[j]] = 1;
@@ -1762,5 +1763,4 @@ QuadLayoutFailure quad_layout_check(const QuadLayout& rLayout, const std::vector
     return QuadLayoutFailure::None;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

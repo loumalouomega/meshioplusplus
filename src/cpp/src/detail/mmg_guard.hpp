@@ -57,8 +57,7 @@
 
 #include "thread_annotations.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The signals MMG's entry points take over.
 inline constexpr int kMmgSignals[] = {SIGABRT, SIGFPE, SIGILL, SIGSEGV, SIGTERM, SIGINT};
@@ -79,7 +78,7 @@ private:
     AnnotatedLockGuard<AnnotatedMutex> mLock;
     // Opaque storage for the saved handlers (a `struct sigaction` each on
     // POSIX, a handler pointer on Windows), sized for the larger.
-    alignas(std::max_align_t) unsigned char mSaved[kMmgNumSignals * 256];
+    alignas(std::max_align_t) unsigned char mSaved[kMmgNumSignals * 256]{};
 };
 
 /// Points file descriptor 1 at the null device while it lives, when `Active`.
@@ -105,5 +104,4 @@ private:
  */
 void mmg_check_index_range(std::size_t Count, bool Int64, const char* pWhat, const char* pOp);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

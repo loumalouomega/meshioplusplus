@@ -164,7 +164,12 @@ def _element_keys():
     keys = []
     for name in ref.files:
         key, _, rest = name.rpartition("/")
-        if rest in ("stress", "strain", "rf_values"):
+        # pymapdl-reader reads no element results before v14.5, and line
+        # elements carry no element nodal stresses in meshio++.
+        refused = key.startswith(("temp_v13.rst", "beam44.rst")) and (
+            rest == "stress" or (rest == "strain" and key.startswith("beam44.rst"))
+        )
+        if rest in ("stress", "strain", "rf_values") and not refused:
             keys.append((key.rsplit("/", 1)[0], int(key.rsplit("/", 1)[1]), rest))
     return sorted(keys)
 
@@ -180,10 +185,6 @@ def test_element_results_match_pymapdl_reader(engine, key, step, what):
     which pymapdl-reader leaves in the nodal coordinate systems)."""
     ref = np.load(RST / "pymapdl_reference.npz")
     path = RST / key
-    if what == "stress" and key == "temp_v13.rst":
-        pytest.skip("pymapdl-reader does not read element results before v14.5")
-    if what != "rf_values" and key == "beam44.rst":
-        pytest.skip("line elements carry no element nodal stresses in meshio++")
     mesh = engine.read(path, time_step=step, lenient=True)
     index = _node_index(path)
     if what == "rf_values":

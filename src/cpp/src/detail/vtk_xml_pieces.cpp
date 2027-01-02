@@ -21,6 +21,7 @@
 #include "region_field_data.hpp"
 #include "structured_grid.hpp"
 #include "text_cursor.hpp"
+#include "vtk_split.hpp"
 #include "vtk_xml_read.hpp"
 
 namespace meshioplusplus::detail {
@@ -51,21 +52,21 @@ std::size_t vxp_count(pugi::xml_node node, const char* pName) {
 }
 
 template <class T, std::size_t N>
-std::array<T, N> vxp_attribute(pugi::xml_node node, const char* name, std::array<T, N> fallback,
+std::array<T, N> vxp_attribute(pugi::xml_node node, const char* pName, std::array<T, N> fallback,
                                bool required = false) {
-    const auto attr = node.attribute(name);
+    const auto attr = node.attribute(pName);
     if (!attr) {
         if (required)
-            throw ReadError(std::string("VTK: missing ") + name);
+            throw ReadError(std::string("VTK: missing ") + pName);
         return fallback;
     }
     TextStream in(attr.as_string());
     for (auto& value : fallback)
         if (!(in >> value))
-            throw ReadError(std::string("VTK: malformed ") + name);
+            throw ReadError(std::string("VTK: malformed ") + pName);
     std::string extra;
     if (in >> extra)
-        throw ReadError(std::string("VTK: malformed ") + name);
+        throw ReadError(std::string("VTK: malformed ") + pName);
     return fallback;
 }
 
@@ -76,7 +77,7 @@ std::array<std::int64_t, 3> vxp_dimensions(const std::array<std::int64_t, 6>& rE
                 rExtent[2 * k + 1] == rExtent[2 * k] - 1;
     if (empty)
         return {{0, 0, 0}};
-    std::array<std::int64_t, 3> dims;
+    std::array<std::int64_t, 3> dims{};
     for (std::size_t k = 0; k < 3; ++k) {
         const auto lo = rExtent[2 * k], hi = rExtent[2 * k + 1];
         if (hi < lo || (lo < 0 && hi > std::numeric_limits<std::int64_t>::max() + lo - 1) ||
@@ -85,6 +86,11 @@ std::array<std::int64_t, 3> vxp_dimensions(const std::array<std::int64_t, 6>& rE
         dims[k] = hi - lo + 1;
     }
     return dims;
+}
+
+/// Cells along an axis of @p Points points: a flat one has the single layer.
+std::size_t vxp_cells_along(std::int64_t Points) {
+    return static_cast<std::size_t>(std::max<std::int64_t>(Points - 1, 1));
 }
 
 struct VxpPiece {
@@ -144,12 +150,11 @@ VxpHeader vxp_header(const VtuSource& rSource, const char* pType, const char* pF
             piece.mNumPoints = vxp_product(vxp_product(static_cast<std::size_t>(piece.mDims[0]),
                                                        static_cast<std::size_t>(piece.mDims[1])),
                                            static_cast<std::size_t>(piece.mDims[2]));
-            piece.mNumCells =
-                piece.mNumPoints == 0
-                    ? 0
-                    : vxp_product(vxp_product(static_cast<std::size_t>(piece.mDims[0] - 1),
-                                              static_cast<std::size_t>(piece.mDims[1] - 1)),
-                                  static_cast<std::size_t>(piece.mDims[2] - 1));
+            piece.mNumCells = piece.mNumPoints == 0
+                                  ? 0
+                                  : vxp_product(vxp_product(vxp_cells_along(piece.mDims[0]),
+                                                            vxp_cells_along(piece.mDims[1])),
+                                                vxp_cells_along(piece.mDims[2]));
         }
         h.mPieces.push_back(piece);
     }
@@ -231,15 +236,9 @@ void vxp_poly_cells(const VxpPiece& rPiece, const VtuContext& rCtx,
             if (end <= prev)
                 throw ReadError("VTP: non-increasing cell offsets");
             const auto size = end - prev;
-            if (kind == 0 && size != 1)
-                throw ReadError("poly-vertex VTP cells are not supported");
-            if (kind == 1 && size != 2)
-                throw ReadError("poly-line VTP cells are not supported");
             if (kind == 2 && size < 3)
                 throw ReadError("VTP: polygon has fewer than three points");
-            if (kind == 3)
-                throw ReadError("triangle-strip VTP cells are not supported");
-            rTypes.push_back(kind == 0 ? 1 : kind == 1 ? 3 : size == 3 ? 5 : size == 4 ? 9 : 7);
+            rTypes.push_back(vtk_poly_cell_type(kind, static_cast<std::size_t>(size)));
             rOffsets.push_back(static_cast<std::int64_t>(
                 vxp_sum(static_cast<std::size_t>(base), static_cast<std::size_t>(end))));
             prev = end;
@@ -310,7 +309,7 @@ std::vector<std::string> vxp_names(const VxpHeader& rHeader, const char* pSectio
     for (const auto& [name, parts] : names)
         if (parts.size() == rHeader.mPieces.size() &&
             std::all_of(parts.begin(), parts.end(),
-                        [&](const auto& part) { return part == parts[0]; }))
+                        [&all = parts](const auto& part) { return part == all[0]; }))
             out.push_back(name);
     return out;
 }
@@ -319,9 +318,9 @@ std::vector<std::string> vxp_names(const VxpHeader& rHeader, const char* pSectio
 
 void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
                           std::vector<std::int64_t>& rConn, std::vector<std::int64_t>& rOffsets,
-                          std::vector<std::int64_t>& rTypes, bool VolumeOnly) {
+                          std::vector<std::int64_t>& rTypes) {
     std::vector<std::size_t> axes;
-    std::array<std::int64_t, 3> cells;
+    std::array<std::int64_t, 3> cells{};
     for (std::size_t k = 0; k < 3; ++k) {
         if (rDims[k] < 1)
             throw ReadError("VTK: dimensions must be positive");
@@ -329,8 +328,6 @@ void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
             axes.push_back(k);
         cells[k] = std::max<std::int64_t>(rDims[k] - 1, 1);
     }
-    if (VolumeOnly && axes.size() != 3)
-        return;
     const std::array<std::int64_t, 3> stride{
         {1, rDims[0],
          static_cast<std::int64_t>(
@@ -440,7 +437,7 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
         if (h.mPoly)
             vxp_poly_cells(piece, h.mCtx, pc, po, pt, false);
         else if (piece.mNumPoints)
-            vtk_structured_cells(piece.mDims, pc, po, pt, true);
+            vtk_structured_cells(piece.mDims, pc, po, pt);
         piece.mNumCells = pt.size();
         vxp_data(piece, h.mCtx, rOpts, "PointData", piece.mNumPoints, point_data);
         vxp_data(piece, h.mCtx, rOpts, "CellData", pt.size(), cell_data);
@@ -455,17 +452,21 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
             std::vector<std::int64_t> file_map;
             reconstruct_cells(pc.data(), po, pt, no_data, nullptr, {}, local, &file_map);
             regions_from_field_arrays(local, local_fields, &file_map, pFormat);
-            std::vector<std::int64_t> inverse(file_map.size());
+            std::size_t num_cells = 0;
+            for (const auto cb : local.CellRange())
+                num_cells += cb.NumCells();
+            std::vector<std::int64_t> inverse(num_cells, -1);
             for (std::size_t n = 0; n < file_map.size(); ++n)
-                inverse[static_cast<std::size_t>(file_map[n])] = static_cast<std::int64_t>(n);
+                if (file_map[n] >= 0)
+                    inverse[static_cast<std::size_t>(file_map[n])] = static_cast<std::int64_t>(n);
             auto encoded = regions_to_field_arrays(local, &inverse);
             for (auto& [name, arr] : encoded) {
-                if (name.rfind("region-meta:", 0) == 0) {
+                if (name.starts_with("region-meta:")) {
                     fields.emplace_back(name, std::move(arr));
                     continue;
                 }
-                const bool point = name.rfind("region:point:", 0) == 0;
-                const std::size_t step = name.rfind("region:side:", 0) == 0 ? 2 : 1;
+                const bool point = name.starts_with("region:point:");
+                const std::size_t step = name.starts_with("region:side:") ? 2 : 1;
                 for (std::size_t n = 0; n < arr.Size(); n += step)
                     arr.As<std::int64_t>()[n] +=
                         static_cast<std::int64_t>(point ? point_base : cell_base);
@@ -501,8 +502,9 @@ Mesh vtk_xml_read_pieces(const std::string& rPath, const ReadOptions& rOpts, con
     auto assemble = [&](VxpData& data, bool point) {
         for (auto& [name, parts] : data) {
             if (parts.size() != h.mPieces.size() ||
-                !std::all_of(parts.begin(), parts.end(),
-                             [&](const auto& arr) { return vxp_same_shape(parts.front(), arr); })) {
+                !std::all_of(parts.begin(), parts.end(), [&all = parts](const auto& arr) {
+                    return vxp_same_shape(all.front(), arr);
+                })) {
                 log::warn("{}: data '{}' is missing from, or differs between, pieces; dropped",
                           pFormat, name);
                 continue;
@@ -550,14 +552,19 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
         else if (piece.mNumCells) {
             // No geometry or array payload is decoded for structured metadata.
             CellBlockInfo info;
-            info.mType = "hexahedron";
+            // A flat grid's cells are quads, a row's lines, as the reader makes them.
+            const auto rank = std::count_if(piece.mDims.begin(), piece.mDims.end(),
+                                            [](std::int64_t d) { return d > 1; });
+            static constexpr std::array<const char*, 4> kTypes{
+                {"vertex", "line", "quad", "hexahedron"}};
+            info.mType = kTypes[static_cast<std::size_t>(rank)];
             info.mNumCells = piece.mNumCells;
-            info.mNodesPerCell = 8;
-            if (meta.mCellBlocks.empty())
+            info.mNodesPerCell = std::size_t{1} << rank;
+            if (meta.mCellBlocks.empty() || meta.mCellBlocks.back().mType != info.mType)
                 meta.mCellBlocks.push_back(info);
             else
-                meta.mCellBlocks[0].mNumCells =
-                    vxp_sum(meta.mCellBlocks[0].mNumCells, piece.mNumCells);
+                meta.mCellBlocks.back().mNumCells =
+                    vxp_sum(meta.mCellBlocks.back().mNumCells, piece.mNumCells);
         }
         if (h.mImage && piece.mNumPoints)
             for (std::size_t k = 0; k < 3; ++k) {
@@ -585,7 +592,7 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
         for (const auto da : holder.child("FieldData").children("DataArray")) {
             const std::string name = da.attribute("Name").as_string();
             if (is_region_field_name(name)) {
-                if (name.rfind("region:", 0) == 0)
+                if (name.starts_with("region:"))
                     region_counts[name] =
                         vxp_sum(region_counts[name], da.attribute("NumberOfTuples").as_ullong());
             } else {
@@ -593,6 +600,7 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
                     dtype_from_vtu(da.attribute("type").as_string());
                     meta.mFieldDataNames.push_back(name);
                 } catch (const ReadError&) {
+                    // Ignored: an array of a type the reader skips is not listed.
                 }
             }
         }

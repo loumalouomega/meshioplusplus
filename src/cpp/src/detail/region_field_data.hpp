@@ -54,8 +54,7 @@
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/read_options.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Whether @p rName is one of the region arrays (`region:` / `region-meta:`).
 bool is_region_field_name(const std::string& rName);
@@ -108,5 +107,4 @@ void regions_from_field_arrays(Mesh& rMesh, std::vector<std::pair<std::string, N
 std::vector<RegionSummary> region_summaries_from_field_names(
     const std::vector<std::pair<std::string, std::size_t>>& rArrays);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

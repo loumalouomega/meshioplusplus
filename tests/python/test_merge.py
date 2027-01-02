@@ -262,3 +262,24 @@ def test_cli_too_few_files(tmp_path):
     meshioplusplus.write(str(pa), _block_a())
     with pytest.raises(SystemExit):
         cli_main(["merge", str(pa)])
+
+
+@pytest.mark.parametrize("order", [(0, 1), (1, 0), (0, 2), (2, 0), (0, 1, 2)])
+def test_polygons_of_different_sizes(order):
+    # Polygons of one size are stored rectangular: joining such a block with one of
+    # another size, or with a ragged one, read past the connectivity.
+    rows = [
+        [[0, 1, 2, 3, 4], [5, 6, 7, 8, 9]],
+        [[0, 1, 2, 3, 4, 5], [3, 4, 5, 6, 7]],
+        [[0, 1, 2, 3, 4, 5]],
+    ]
+    meshes, expected, base = [], [], 0
+    for k in order:
+        n = max(map(max, rows[k])) + 1
+        cells = [("polygon", [np.array(r) for r in rows[k]])]
+        meshes.append(meshioplusplus.Mesh(np.random.rand(n, 3), cells))
+        expected += [[base + i for i in r] for r in rows[k]]
+        base += n
+    out = meshioplusplus.merge(meshes)
+    assert [b.type for b in out.cells] == ["polygon"]
+    assert [[int(i) for i in r] for r in out.cells[0].data] == expected

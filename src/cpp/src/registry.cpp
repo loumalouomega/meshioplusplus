@@ -42,6 +42,7 @@
 #include "meshioplusplus/detail/read_guard.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/abaqus.hpp"
+#include "meshioplusplus/formats/amrex.hpp"
 #include "meshioplusplus/formats/abaqus_fil.hpp"
 #include "meshioplusplus/formats/cad_json.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
@@ -57,6 +58,7 @@
 #include "meshioplusplus/formats/femap.hpp"
 #include "meshioplusplus/formats/libmesh.hpp"
 #include "meshioplusplus/formats/z88.hpp"
+#include "meshioplusplus/formats/zarr.hpp"
 #include "meshioplusplus/formats/radioss.hpp"
 #include "meshioplusplus/formats/radioss_anim.hpp"
 #include "meshioplusplus/formats/radioss_th.hpp"
@@ -80,8 +82,10 @@
 #include "meshioplusplus/formats/frd.hpp"
 #include "meshioplusplus/formats/ugrid_nc.hpp"
 #include "meshioplusplus/formats/e57.hpp"
+#include "meshioplusplus/formats/eclipse.hpp"
 #include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/formats/flac3d.hpp"
+#include "meshioplusplus/formats/fluent_h5.hpp"
 #include "meshioplusplus/formats/flux.hpp"
 #include "meshioplusplus/formats/freefem.hpp"
 #include "meshioplusplus/formats/gid.hpp"
@@ -109,6 +113,7 @@
 #include "meshioplusplus/formats/permas.hpp"
 #include "meshioplusplus/formats/pyfr.hpp"
 #include "meshioplusplus/formats/ply.hpp"
+#include "meshioplusplus/formats/pmsh.hpp"
 #include "meshioplusplus/formats/stl.hpp"
 #include "meshioplusplus/formats/su2.hpp"
 #include "meshioplusplus/formats/svg.hpp"
@@ -131,6 +136,7 @@
 #include "meshioplusplus/formats/vtx.hpp"
 #include "meshioplusplus/formats/szplt.hpp"
 #include "meshioplusplus/formats/vtm.hpp"
+#include "meshioplusplus/formats/vtpc.hpp"
 #include "meshioplusplus/formats/vtpd.hpp"
 #include "meshioplusplus/formats/vtp.hpp"
 #include "meshioplusplus/formats/vtu.hpp"
@@ -175,9 +181,9 @@ detail::Compression registry_compression(const std::string& rPath) {
 // decompressed copy in a temporary directory would lose them, so a compressed
 // one is refused by name rather than read half.
 bool registry_is_multi_file(const std::string& rFormat) {
-    static const char* const kMulti[] = {"tetgen", "triangle", "ensight", "gid", "elmer",
-                                         "pvd",    "pvtu",     "pvtp",    "vtx", "openfoam",
-                                         "pvti",   "pvtr",     "pvts"};
+    static const char* const kMulti[] = {
+        "tetgen", "triangle", "ensight", "gid",  "elmer", "pvd",   "pvtu", "pvtp",
+        "vtx",    "openfoam", "pvti",    "pvtr", "pvts",  "amrex", "pmsh", "zarr"};
     for (const char* name : kMulti)
         if (rFormat == name)
             return true;
@@ -361,6 +367,19 @@ const std::vector<RegistryRow>& registry_rows() {
          // Elmer honours mPiece/mPieceSet (one part of a partitioned mesh) and
          // mLenient (skip element types with no meshio++ cell type).
          .mReadEx = meshioplusplus::read_elmer},
+        // A directory too (an AMReX plotfile, plt00000).
+        {.mName = "amrex",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_amrex(path); },
+         .mWrite = meshioplusplus::write_amrex,
+         .mReadEx = meshioplusplus::read_amrex,
+         .mMetadata = meshioplusplus::read_amrex_metadata},
+        // PhysicsNeMo's two mesh stores, directories as well, found by their suffix.
+        {.mName = "pmsh",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_pmsh(path); },
+         .mWrite = [](const std::string& p, const Mesh& m) { meshioplusplus::write_pmsh(p, m); }},
+        {.mName = "zarr",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_zarr(path); },
+         .mWrite = [](const std::string& p, const Mesh& m) { meshioplusplus::write_zarr(p, m); }},
         {.mName = "febio",
          .mRead = [](const std::string& path) { return meshioplusplus::read_febio(path); },
          .mWrite = meshioplusplus::write_febio,
@@ -588,6 +607,25 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_adcirc(rPath, rOpts);
              },
          .mMetadata = meshioplusplus::read_adcirc_metadata},
+        // Eclipse corner-point grids (roadmap 2.4.11): the ASCII deck, and the binary
+        // grid with its .init and .unrst results.
+        {.mName = "grdecl",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_grdecl(rPath); },
+         .mWrite = [](const std::string& rPath,
+                      const Mesh& rMesh) { meshioplusplus::write_grdecl(rPath, rMesh); },
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_grdecl(rPath, rOpts);
+             }},
+        {.mName = "egrid",
+         .mRead = [](const std::string& rPath) { return meshioplusplus::read_egrid(rPath); },
+         .mWrite = [](const std::string& rPath,
+                      const Mesh& rMesh) { meshioplusplus::write_egrid(rPath, rMesh); },
+         .mReadEx =
+             [](const std::string& rPath, const ReadOptions& rOpts) {
+                 return meshioplusplus::read_egrid(rPath, rOpts);
+             },
+         .mMetadata = meshioplusplus::read_egrid_metadata},
         {.mName = "gifti",
          .mRead = meshioplusplus::read_gifti,
          .mWrite = meshioplusplus::write_gifti},
@@ -712,6 +750,14 @@ const std::vector<RegistryRow>& registry_rows() {
              },
          .mReadEx = meshioplusplus::read_vtm,
          .mMetadata = meshioplusplus::read_vtm_metadata},
+        {.mName = "vtpc",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_vtpc(path); },
+         .mWrite =
+             [](const std::string& p, const Mesh& mm) {
+                 meshioplusplus::write_vtpc(p, mm, /*binary=*/true, kRegistryZlib);
+             },
+         .mReadEx = meshioplusplus::read_vtpc,
+         .mMetadata = meshioplusplus::read_vtpc_metadata},
         {.mName = "vtpd",
          .mRead = [](const std::string& path) { return meshioplusplus::read_vtpd(path); },
          .mWrite =
@@ -809,7 +855,8 @@ const std::vector<RegistryRow>& registry_rows() {
          .mReadEx =
              [](const std::string& path, const ReadOptions& opts) {
                  return meshioplusplus::read_nek5000(path, opts);
-             }},
+             },
+         .mMetadata = meshioplusplus::read_nek5000_metadata},
         // Side-channel info (cell-tag family names) is not carried by the flat
         // bindings -- v1 limitation, see doc/wasm.md and doc/c_api.md. Ansys
         // components travel as regions since v16.3.0, so they survive here.
@@ -891,10 +938,10 @@ const std::vector<RegistryRow>& registry_rows() {
          // UnstructuredGrid with the oldest covering version; PolyData and the
          // composite types are reached through write_vtkhdf's `Type` argument.
          .mWrite = [](const std::string& p,
-                      const Mesh& mm) { meshioplusplus::write_vtkhdf(p, mm, /*gzip_level=*/4); },
+                      const Mesh& mm) { meshioplusplus::write_vtkhdf(p, mm, /*GzipLevel=*/4); },
          // VTKHDF honours mTimeStep (a step of a transient file), mPiece/mPieceSet
          // (one partition or composite block instead of the merged mesh), mLenient
-         // (skip poly-vertex/poly-line/strip cells) and the narrowing options.
+         // (skip cells of an unknown type) and the narrowing options.
          // IWYU pragma: keep
          .mReadEx = [](const std::string& path,
                        const ReadOptions& opts) { return meshioplusplus::read_vtkhdf(path, opts); },
@@ -910,6 +957,10 @@ const std::vector<RegistryRow>& registry_rows() {
                  return meshioplusplus::read_nastran_h5(path, opts);
              },
          .mMetadata = meshioplusplus::read_nastran_h5_metadata},
+        {.mName = "fluent_h5",
+         .mRead = [](const std::string& path) { return meshioplusplus::read_fluent_h5(path); },
+         .mWrite = [](const std::string& path,
+                      const Mesh& m) { meshioplusplus::write_fluent_h5(path, m); }},
         {.mName = "pyfr",
          .mRead = [](const std::string& path) { return meshioplusplus::read_pyfr(path); },
          .mWrite = meshioplusplus::write_pyfr,
@@ -1060,6 +1111,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".xml", "dolfin"},
         {".f3grid", "flac3d"},
         {".case", "ensight"},
+        {".encas", "ensight"},
         {".geo", "ensight"},
         {".dex", "dex"},
         {".ip", "ip"},
@@ -1100,6 +1152,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".post.bin", "gid"},
         {".post.h5", "gid"},
         {".ply", "ply"},
+        {".pmsh", "pmsh"},
         {".igs", "iges"},
         {".iges", "iges"},
         {".scad", "openscad"},
@@ -1113,6 +1166,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".dxf", "dxf"},
         {".14", "adcirc"},
         {".cas", "ansys"},
+        {".cas.h5", "fluent_h5"},
+        {".msh.h5", "fluent_h5"},
         {".gii", "gifti"},
         {".3mf", "3mf"},
         {".las", "las"},
@@ -1127,6 +1182,8 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".slf", "selafin"},
         {".srf", "selafin"},
         {".grd", "adcirc"},
+        {".grdecl", "grdecl"},
+        {".egrid", "egrid"},
         {".p3d", "plot3d"},
         {".p3dfmt", "plot3d"},
         {".x", "plot3d"},
@@ -1153,6 +1210,7 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".vts", "vts"},
         {".vtr", "vtr"},
         {".vtm", "vtm"},
+        {".vtpc", "vtpc"},
         {".vtpd", "vtpd"},
         {".pvd", "pvd"},
         {".pvti", "pvti"},
@@ -1184,12 +1242,16 @@ const std::map<std::string, std::string>& registry_extension_defaults() {
         {".pyfrm", "pyfr"},
         {".re2", "nek5000"},
         {".fld", "nek5000"},
+        {".nek5000", "nek5000"},
         {".bp", "vtx"},
         {".szplt", "szplt"},
         {".e", "exodus"},
         {".exo", "exodus"},
         {".ex2", "exodus"},
+        {".exii", "exodus"},
+        {".gen", "exodus"},
         {".nc", "ugrid_nc"},
+        {".zarr", "zarr"},
     };
     return m;
 }
@@ -1227,6 +1289,19 @@ bool registry_is_marc_dat(const std::string& rPath) {
     in.read(head.data(), static_cast<std::streamsize>(head.size()));
     head.resize(static_cast<std::size_t>(in.gcount()));
     return is_marc_deck(head);
+}
+
+// Whether `rPath` exists and is a netCDF container, classic or HDF5-based; only for the
+// `.g` suffix PLOT3D grids and Exodus geometry files (SEACAS, Cubit) share.
+bool registry_is_netcdf(const std::string& rPath) {
+    auto in = detail::make_classic_ifstream(rPath, std::ios::binary);
+    if (!in)
+        return false;
+    char head[4] = {0};
+    in.read(head, sizeof(head));
+    const std::string magic(head, static_cast<std::size_t>(in.gcount()));
+    return magic == "\x89HDF" || (magic.size() == 4 && magic.starts_with("CDF") &&
+                                  (magic[3] == 1 || magic[3] == 2 || magic[3] == 5));
 }
 
 // `d3plot01`, `d3plot02`... beside an existing `d3plot` (or `d3part01`... beside a `d3part`).
@@ -1284,7 +1359,12 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         return "radioss_th";
     for (std::size_t pos = base.find('.'); pos != std::string::npos;
          pos = base.find('.', pos + 1)) {
-        const std::string suffix = base.substr(pos);
+        // As in Python, an extension is one whatever its case: Eclipse's files are
+        // `CASE.EGRID` more often than not.
+        std::string suffix = base.substr(pos);
+        for (char& c : suffix)
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
         auto it = defaults.find(suffix);
         if (it == defaults.end())
             continue;
@@ -1295,6 +1375,9 @@ std::string registry_resolve(const std::string& rPath, const std::string& rForma
         // `.dat` is Tecplot's, and Marc's input deck's when it opens as one.
         if (Content && suffix == ".dat" && registry_is_marc_dat(rPath))
             return "marc";
+        // `.g` is a PLOT3D grid's, and an Exodus geometry file's when it is netCDF.
+        if (Content && suffix == ".g" && registry_is_netcdf(rPath))
+            return "exodus";
         return it->second;
     }
     // `cube.msh.gz`: the format is the one the name had before compression.
@@ -1394,7 +1477,7 @@ MeshMetadata registry_read_metadata(const std::string& rPath, const std::string&
             fill_provenance(meta);
             return meta;
         } catch (const meshioplusplus::ReadError&) {
-            // A native summary can legitimately decline a construct it cannot
+            // Ignored: a native summary can legitimately decline a construct it cannot
             // describe cheaply but the full reader handles fine (XDMF `Mixed`
             // topology is the motivating case: per-block counts are only
             // knowable after reading the topology array). Declining must cost a
@@ -1423,7 +1506,8 @@ std::string registry_unknown_format_message(const std::string& rFormat, bool For
 const char* registry_compiled_out(const std::string& rFormat) {
 #ifndef MESHIOPLUSPLUS_HAS_HDF5
     if (rFormat == "cgns" || rFormat == "h5m" || rFormat == "hmf" || rFormat == "med" ||
-        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr")
+        rFormat == "vtkhdf" || rFormat == "nastran_h5" || rFormat == "pyfr" ||
+        rFormat == "fluent_h5")
         return "HDF5";
 #endif
 #ifndef MESHIOPLUSPLUS_HAS_NETCDF
@@ -1448,9 +1532,8 @@ const char* registry_compiled_out(const std::string& rFormat) {
 #endif
     // Deliberately NOT an arm for cgns/cgnslib: the format is fully readable
     // and writable without it (the hand-rolled ADF-over-HDF5 path), so
-    // reporting it "compiled out" would be wrong. The cgnslib-only
-    // capabilities -- ADF containers and the CGNS 3.x NGON_n/NFACE_n layout --
-    // report themselves by name from read_cgns_mll instead.
+    // reporting it "compiled out" would be wrong. What needs cgnslib, the ADF
+    // container, reports itself by name from read_cgns instead.
     return nullptr;
 }
 

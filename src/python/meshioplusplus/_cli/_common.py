@@ -5,7 +5,16 @@ Most verbs read one mesh and many write one: ``INFILE [OUTFILE]`` and the
 order every verb lists them, so a verb's ``--help`` is unchanged by using it.
 """
 
-from .._helpers import _reader_names, _writer_names
+import pathlib
+
+from .._exceptions import ReadError
+from .._helpers import (
+    _by_content,
+    _filetypes_from_path,
+    _reader_names,
+    _writer_names,
+    read,
+)
 
 
 def add_io_args(
@@ -41,6 +50,27 @@ def add_io_args(
             help="output file format",
             default=None,
         )
+
+
+def read_in_place(args):
+    """``(format, mesh)`` of the file an in-place verb rewrites.
+
+    The format is the one that read the file, not the first of its extension's:
+    ``.msh`` is Fluent's and Gmsh's, and a Gmsh file must stay one.
+    """
+    if args.input_format:
+        return args.input_format, read(args.infile, file_format=args.input_format)
+    path = pathlib.Path(args.infile)
+    candidates = _filetypes_from_path(path)
+    if len(candidates) == 1 or not path.exists():
+        return candidates[0], read(args.infile)
+    for fmt in _by_content(path, candidates):
+        try:
+            return fmt, read(args.infile, file_format=fmt)
+        except ReadError:
+            continue
+    # None reads it: the error that names them all.
+    return candidates[0], read(args.infile)
 
 
 # -- value lists ---------------------------------------------------------------

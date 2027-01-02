@@ -49,8 +49,7 @@
 #include "meshioplusplus/parallel.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -568,7 +567,7 @@ struct OctmhFitInput {
     const std::vector<double>& rSize;
     const std::vector<Vec3>& rNormals;                         // the grid boundary's unit normals
     const std::vector<std::array<std::int64_t, 4>>& rQuads;    // the fitted mesh's boundary
-    const FeatureGraph* pGraph;                                // null: no feature snap
+    const FeatureGraph* pGraph{};                              // null: no feature snap
     const OctmhShells* pShells = nullptr;                      // cleaving: the shells
     const std::vector<OctmhInterface>* pInterfaces = nullptr;  // cleaving: the interfaces
     // The last repair: release feature nodes, and insert sheets, below a fifth.
@@ -1029,6 +1028,7 @@ OctmhFit octmh_fit(const OctmhFitInput& rIn, OctmhPlacement Placement) {
     if (robust && rIn.pInterfaces != nullptr)
         for (const OctmhInterface& in : *rIn.pInterfaces) {
             std::vector<Vec3> at;
+            at.reserve(in.mNodes.size());
             for (std::int64_t v : in.mNodes)
                 at.push_back(pts[static_cast<std::size_t>(v)]);
             const std::vector<SurfaceProjection> near =
@@ -1928,5 +1928,4 @@ void octree_mesh_hexahedra(OctreeMeshSetup& rS, const OctreeMeshOptions& rO, Oct
         log::warn("{}", rR.mWarnings[i]);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

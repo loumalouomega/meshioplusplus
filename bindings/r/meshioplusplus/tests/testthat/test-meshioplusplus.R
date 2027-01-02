@@ -483,6 +483,7 @@ test_that("agglomerate polyhedrally coarsens with a flat cell map", {
 })
 
 test_that("piece selects one piece of a partitioned file and NULL merges", {
+  skip_if_not(mio_format_writable("vtkhdf"))
   # A plain VTKHDF file has exactly one piece: piece = 0 and piece = -1 are that
   # piece, piece = 1 is out of range and fails naming the count, and the default
   # (piece = NULL) is the merged mesh a read always returned.
@@ -1151,41 +1152,35 @@ test_that("field integration (mio_data_integrate) totals/means over cells", {
   expect_error(mio_data_integrate(m, "temperature"), "point_data_to_cell_data")
 })
 
-test_that("the settings pipeline runs (or fails naming the flag)", {
-  # Behaviour follows the build: with the JSON parser a bad document fails
-  # naming the offending op; without it every entry point fails naming
-  # -DMESHIOPLUSPLUS_WITH_JSON=ON. Never a missing symbol either way.
+test_that("the settings pipeline runs", {
+  # A bad document fails naming the offending op.
   bad <- paste0(
     '{"Input": {"Path": "a"}, "Output": {"Path": "b"},',
     ' "Operations": [{"Op": "Nope"}]}'
   )
-  if (mio_pipeline_has_json()) {
-    expect_error(mio_pipeline_run_json(bad), "Nope")
-    dir <- tempfile("mio_pipeline")
-    dir.create(dir)
-    inp <- file.path(dir, "in.vtu")
-    out <- file.path(dir, "out.vtu")
-    m <- fixture()
-    mio_write(m, inp)
-    mio_release(m)
-    settings <- file.path(dir, "settings.json")
-    writeLines(sprintf(
-      '{"Input": {"Path": "%s"}, "Operations": [{"Op": "Quality"}], "Output": {"Path": "%s"}}',
-      inp, out
-    ), settings)
-    mio_pipeline_run_file(settings)
-    report <- mio_pipeline_run_file_report(settings)
-    expect_true(grepl('"op":"Quality"', report, fixed = TRUE))
-    expect_true(grepl('"warnings":[]', report, fixed = TRUE))
-    expect_error(mio_pipeline_run_json_report(bad), "Nope")
-    back <- mio_read(out)
-    expect_true("quality:scaled_jacobian" %in% mio_cell_data_names(back))
-    mio_release(back)
-    unlink(dir, recursive = TRUE)
-  } else {
-    expect_error(mio_pipeline_run_json(bad), "MESHIOPLUSPLUS_WITH_JSON")
-    expect_error(mio_pipeline_run_json_report(bad), "MESHIOPLUSPLUS_WITH_JSON")
-  }
+  expect_true(mio_pipeline_has_json())
+  expect_error(mio_pipeline_run_json(bad), "Nope")
+  dir <- tempfile("mio_pipeline")
+  dir.create(dir)
+  inp <- file.path(dir, "in.vtu")
+  out <- file.path(dir, "out.vtu")
+  m <- fixture()
+  mio_write(m, inp)
+  mio_release(m)
+  settings <- file.path(dir, "settings.json")
+  writeLines(sprintf(
+    '{"Input": {"Path": "%s"}, "Operations": [{"Op": "Quality"}], "Output": {"Path": "%s"}}',
+    inp, out
+  ), settings)
+  mio_pipeline_run_file(settings)
+  report <- mio_pipeline_run_file_report(settings)
+  expect_true(grepl('"op":"Quality"', report, fixed = TRUE))
+  expect_true(grepl('"warnings":[]', report, fixed = TRUE))
+  expect_error(mio_pipeline_run_json_report(bad), "Nope")
+  back <- mio_read(out)
+  expect_true("quality:scaled_jacobian" %in% mio_cell_data_names(back))
+  mio_release(back)
+  unlink(dir, recursive = TRUE)
 })
 
 test_that("errors carry the C API's own message", {
@@ -1761,6 +1756,7 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
   expect_error(mio_tile(m, tiles_dir), "overwrite")
   expect_equal(mio_tile(m, tiles_dir, overwrite = TRUE)$num_tiles, 1)
   expect_error(mio_tile(m, tiles_dir, overwrite = TRUE, arrays = "nope"), "nope")
+  expect_error(mio_tile(m, tiles_dir, overwrite = TRUE, compression = "draco"))
   cl <- mio_clip(m, c(0, 0, 0.5), c(0, 0, 1))
   expect_equal(cl$num_loops, 1)
   expect_gt(cl$num_cap_triangles, 0)
@@ -2184,6 +2180,18 @@ test_that("feature edges, Hausdorff, region edits and periodic pairs", {
   expect_equal(range(g$indices), c(1, 8))
   expect_length(mio_adjacency(m, "cell")$indptr, 12 + 1)
   expect_error(mio_adjacency(m, "edge"), "unknown kind")
+  mg <- mio_multiscale_graph(m, num_levels = 1)
+  expect_length(mg$levels, 2)
+  fine <- mg$levels[[1]]
+  expect_equal(dim(fine$points), c(3, 8))
+  expect_equal(dim(fine$edge_index), c(2 * 18, 2))
+  expect_equal(range(fine$edge_index), c(1, 8))
+  expect_equal(dim(fine$edge_features), c(4, 2 * 18))
+  expect_equal(fine$points[, fine$ids], mg$levels[[2]]$points)
+  expect_equal(fine$indptr[9], length(fine$indices) + 1)
+  expect_null(mg$levels[[2]]$ids)
+  expect_null(mg$world_edge_index)
+  expect_error(mio_multiscale_graph(m, coarsening = "random"), "unknown coarsening")
   gpath <- tempfile(fileext = ".graph")
   gs <- mio_write_graph(m, gpath)
   expect_equal(c(gs$num_vertices, gs$num_edges), c(8, 18))
@@ -2623,6 +2631,15 @@ test_that("glTF options colour the exported surface", {
   expect_true(file.exists(bin))
   expect_error(mio_write_gltf(m, path, scale = -1))
   expect_error(mio_write_gltf(m, path, component = 0, color_by = "temperature"))
+  expect_error(mio_write_gltf(m, path, compression = "draco"))
+  packed <- tempfile(fileext = ".glb")
+  on.exit(unlink(packed), add = TRUE)
+  said <- tryCatch({
+    mio_write_gltf(m, packed, compression = "meshopt")
+    ""
+  }, error = conditionMessage)
+  # a build without meshoptimizer names the option
+  expect_true(file.exists(packed) || grepl("MESHOPT", said))
 })
 
 test_that("Exodus series own their grid and expose an idempotent lifecycle", {
@@ -2781,4 +2798,36 @@ test_that("mio_filter_points removes an outlier and maps the points", {
   expect_lt(mio_num_points(v$mesh), 21)
   expect_error(mio_filter_points(m), "no step")
   expect_error(mio_filter_points(m, radius = -1))
+})
+
+test_that("an embedded MCP server answers messages and calls R functions", {
+  dir <- tempfile()
+  dir.create(dir)
+  server <- mio_mcp_server(root = dir, tools = c("icosa_sphere", "info"), name = "solver")
+  call <- function(name, arguments) {
+    mio_mcp_server_handle(server, paste0(
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"', name,
+      '","arguments":', arguments, "}}"))
+  }
+  expect_match(mio_mcp_server_handle(server, '{"jsonrpc":"2.0","id":1,"method":"initialize"}'),
+               '"name":"solver"', fixed = TRUE)
+  expect_null(mio_mcp_server_handle(server,
+                                    '{"jsonrpc":"2.0","method":"notifications/initialized"}'))
+  mio_mcp_server_add_tool(server, "double", "Twice n.", function(arguments) {
+    as.character(2 * as.numeric(sub(".*:([0-9]+).*", "\\1", arguments)))
+  }, schema = '{"type":"object","properties":{"n":{"type":"integer"}}}')
+  mio_mcp_server_add_tool(server, "bad", "", function(arguments) stop("no licence"))
+  mio_mcp_server_add_tool(server, "odd", "", function(arguments) 1)
+  gc()
+  expect_match(call("double", '{"n":21}'), '"text":"42"', fixed = TRUE)
+  expect_match(call("bad", "{}"), "no licence")
+  expect_match(call("odd", "{}"), "one string of JSON")
+  expect_match(call("icosa_sphere", '{"output_path":"s.vtu"}'), "num_points")
+  expect_true(file.exists(file.path(dir, "s.vtu")))
+  expect_match(call("info", '{"input_path":"../s.vtu"}'), "outside the configured root")
+  expect_error(mio_mcp_server(root = ""), "root is empty")
+  expect_error(mio_mcp_server(tools = "no_such_tool"), "no tool named")
+  mio_mcp_server_free(server)
+  mio_mcp_server_free(server)
+  expect_error(mio_mcp_server_handle(server, "{}"))
 })

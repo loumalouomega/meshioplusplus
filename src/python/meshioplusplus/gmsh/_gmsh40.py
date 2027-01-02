@@ -9,6 +9,7 @@ from functools import partial
 
 import numpy as np
 
+from .. import _read_limits as read_limits
 from .._common import num_nodes_per_cell, raw_from_cell_data
 from .._exceptions import ReadError
 from .._mesh import CellBlock, Mesh
@@ -35,6 +36,7 @@ from .common import (
     _write_kept_sections,
     _write_physical_names,
     checked_cell_data,
+    point_data_from_raw,
 )
 
 c_int = np.dtype("i")
@@ -50,7 +52,7 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
     cell_data_raw = {}
     element_node = {}
     cell_tags = {}
-    point_data = {}
+    point_data_raw = {}
     physical_tags = None
     periodic = None
     while True:
@@ -78,7 +80,7 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
                 raise ReadError("Gmsh: duplicate $Periodic section")
             periodic = _read_periodic(f, is_ascii)
         elif environ == "NodeData":
-            _read_data(f, "NodeData", point_data, data_size, is_ascii)
+            _read_data(f, "NodeData", point_data_raw, data_size, is_ascii)
         elif environ == "ElementData":
             _read_data(f, "ElementData", cell_data_raw, data_size, is_ascii)
         elif environ == "ElementNodeData":
@@ -96,11 +98,14 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
             # skip environment
             _fast_forward_to_end_block(f, environ)
 
-    cell_data = checked_cell_data(cells, cell_data_raw)
-    en_cell_data, en_field_data = _element_node_cell_data(cells, element_node)
+    element_tags = cell_tags.pop(ELEMENT_TAGS)
+    point_data = point_data_from_raw(point_data_raw, point_tags)
+    cell_data = checked_cell_data(cells, cell_data_raw, element_tags)
+    en_cell_data, en_field_data = _element_node_cell_data(
+        cells, element_node, element_tags
+    )
     cell_data.update(en_cell_data)
     field_data.update(en_field_data)
-    element_tags = cell_tags.pop(ELEMENT_TAGS, None)
     cell_data.update(cell_tags)
     cell_data.update(_ghost_cell_data(field_data, element_tags))
 
@@ -117,7 +122,7 @@ def read_buffer(f, is_ascii: bool, data_size) -> Mesh:
 
 def _read_entities(f, is_ascii: bool):
     physical_tags = tuple({} for _ in range(4))  # dims 0, 1, 2, 3
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     number = fromfile(f, c_ulong, 4)  # dims 0, 1, 2, 3
 
     for d, n in enumerate(number):
@@ -139,6 +144,7 @@ def _read_nodes(f, is_ascii):
         line = f.readline().decode()
         num_entity_blocks, total_num_nodes = (int(k) for k in line.split())
 
+        read_limits.check_count(total_num_nodes, f, "nodes", 8)
         points = np.empty((total_num_nodes, 3), dtype=float)
         tags = np.empty(total_num_nodes, dtype=int)
 
@@ -157,16 +163,16 @@ def _read_nodes(f, is_ascii):
                 idx += 1
     else:
         # numEntityBlocks(unsigned long) numNodes(unsigned long)
-        num_entity_blocks, _ = np.fromfile(f, count=2, dtype=c_ulong)
+        num_entity_blocks, _ = read_limits.fromfile(f, count=2, dtype=c_ulong)
 
         points = []
         tags = []
         for _ in range(num_entity_blocks):
             # tagEntity(int) dimEntity(int) typeNode(int) numNodes(unsigned long)
-            np.fromfile(f, count=3, dtype=c_int)
-            num_nodes = np.fromfile(f, count=1, dtype=c_ulong)[0]
+            read_limits.fromfile(f, count=3, dtype=c_int)
+            num_nodes = read_limits.fromfile(f, count=1, dtype=c_ulong)[0]
             dtype = [("tag", c_int), ("x", c_double, (3,))]
-            data = np.fromfile(f, count=num_nodes, dtype=dtype)
+            data = read_limits.fromfile(f, count=num_nodes, dtype=dtype)
             tags.append(data["tag"])
             points.append(data["x"])
 
@@ -182,7 +188,7 @@ def _read_nodes(f, is_ascii):
 
 
 def _read_elements(f, point_tags, physical_tags, is_ascii):
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
 
     # numEntityBlocks(unsigned long) numElements(unsigned long)
     num_entity_blocks, _ = fromfile(f, c_ulong, 2)
@@ -208,14 +214,12 @@ def _read_elements(f, point_tags, physical_tags, is_ascii):
     # The msh4 elements array refers to the nodes by their tag, not the index. All other
     # mesh formats use the index, which is far more efficient, too. Hence,
     # unfortunately, we have to do a fairly expensive conversion here.
-    m = np.max(point_tags + 1)
-    itags = -np.ones(m, dtype=int)
-    itags[point_tags] = np.arange(len(point_tags))
+    itags = read_limits.Numbering(point_tags)
 
     # Note that the first column in the data array is the element tag; discard it.
     element_tags = [d[:, 0] for _, _, _, d in data]
     data = [
-        (physical_tag, geom_tag, tpe, itags[d[:, 1:]])
+        (physical_tag, geom_tag, tpe, itags(d[:, 1:]))
         for physical_tag, geom_tag, tpe, d in data
     ]
 
@@ -238,7 +242,7 @@ def _read_elements(f, point_tags, physical_tags, is_ascii):
 
 
 def _read_periodic(f, is_ascii):
-    fromfile = partial(np.fromfile, sep=" " if is_ascii else "")
+    fromfile = partial(read_limits.fromfile, sep=" " if is_ascii else "")
     periodic = []
     num_periodic = _periodic_count(f, fromfile(f, c_int, 1)[0])
     for _ in range(num_periodic):
@@ -351,7 +355,7 @@ def _write_elements(fh, cell_blocks: list[CellBlock], binary: bool):
         total_num_cells = sum(len(cell_block) for cell_block in cell_blocks)
         np.array([len(cell_blocks), total_num_cells], dtype=c_ulong).tofile(fh)
 
-        consecutive_index = 0
+        consecutive_index = 1
         for cell_block in cell_blocks:
             node_idcs = _meshio_to_gmsh_order(cell_block.type, cell_block.data)
 
@@ -386,7 +390,7 @@ def _write_elements(fh, cell_blocks: list[CellBlock], binary: bool):
         total_num_cells = sum(len(cell_block) for cell_block in cell_blocks)
         fh.write(f"{len(cell_blocks)} {total_num_cells}\n".encode())
 
-        consecutive_index = 0
+        consecutive_index = 1
         for cell_block in cell_blocks:
             cell_type = cell_block.type
             cell_data = _meshio_to_gmsh_order(cell_block.type, cell_block.data)

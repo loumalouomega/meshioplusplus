@@ -4,7 +4,6 @@
 ///        `src/python/meshioplusplus/_viewer.py` -- KEEP THEM IN SYNC.
 
 #include "view_payload.hpp"
-#include "polyscope_view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -39,9 +38,9 @@ constexpr std::size_t kMaxComponentQuantities = 16;
 /// Topological dimension of a cell type, including the ragged prefixes the
 /// shared table does not key directly.
 int view_dimension_of(const std::string& rType) {
-    if (rType.rfind("polyhedron", 0) == 0)
+    if (rType.starts_with("polyhedron"))
         return 3;
-    if (rType.rfind("polygon", 0) == 0)
+    if (rType.starts_with("polygon"))
         return 2;
     const auto& table = topological_dimension();
     auto it = table.find(rType);
@@ -251,8 +250,8 @@ void view_quantities_from_array(const std::string& rName, const std::vector<doub
     auto push_scalar = [&](const std::string& rQName, std::vector<double> Values) {
         double lo = 0.0;
         double hi = 0.0;
-        bool nonFinite = false;
-        if (!view_finite_range(Values, lo, hi, nonFinite)) {
+        bool non_finite = false;
+        if (!view_finite_range(Values, lo, hi, non_finite)) {
             rNotes.push_back(rSource + " '" + rQName + "' has no finite values; dropped");
             return;
         }
@@ -263,7 +262,7 @@ void view_quantities_from_array(const std::string& rName, const std::vector<doub
         q.mValues = std::move(Values);
         // Only pin the range when non-finite entries are present; otherwise
         // leave Polyscope to autoscale as it normally would.
-        q.mHasRange = nonFinite;
+        q.mHasRange = non_finite;
         q.mMin = lo;
         q.mMax = hi;
         rOut.push_back(std::move(q));
@@ -336,9 +335,9 @@ void view_collect_quantities(const Mesh& rPointSource, const Mesh& rCellSource,
         view_quantities_from_array(name, flat, comps, PointOn, "point_data", rOut, rNotes);
     }
 
-    std::set<std::string> pointNames;
+    std::set<std::string> point_names;
     for (const auto& q : rOut)
-        pointNames.insert(q.mName);
+        point_names.insert(q.mName);
 
     for (const auto& name : rCellSource.CellDataNames()) {
         std::vector<double> flat;
@@ -358,7 +357,7 @@ void view_collect_quantities(const Mesh& rPointSource, const Mesh& rCellSource,
         // Point and cell arrays share one Polyscope name space per structure,
         // so a name present on both sides would silently shadow.
         std::string qname = name;
-        if (pointNames.count(name)) {
+        if (point_names.count(name)) {
             qname = name + " (cells)";
             rNotes.push_back("'" + name +
                              "' exists as both point and cell data; the cell one is shown "
@@ -377,9 +376,9 @@ bool view_types_changed(const Mesh& rBefore, const Mesh& rAfter) {
         return true;
     auto before = rBefore.CellRange().begin();
     auto after = rAfter.CellRange().begin();
-    const auto beforeEnd = rBefore.CellRange().end();
-    const auto afterEnd = rAfter.CellRange().end();
-    for (; before != beforeEnd && after != afterEnd; ++before, ++after)
+    const auto before_end = rBefore.CellRange().end();
+    const auto after_end = rAfter.CellRange().end();
+    for (; before != before_end && after != after_end; ++before, ++after)
         if ((*before).Type() != (*after).Type())
             return true;
     return false;
@@ -451,7 +450,7 @@ ViewPayload view_build_curve(const Mesh& rMesh, std::vector<std::string> Notes) 
         }
     }
     if (trimmed)
-        Notes.push_back("higher-order line cells are drawn as their end segments");
+        Notes.emplace_back("higher-order line cells are drawn as their end segments");
 
     view_collect_quantities(rMesh, rMesh, ids, QuantityOn::Vertices, QuantityOn::Edges,
                             payload.mQuantities, Notes);
@@ -472,23 +471,23 @@ ViewPayload view_build_surface(const Mesh& rMesh, std::vector<std::string> Notes
     Mesh linearized =
         convert_cells(rMesh, view_convert_options(ConvertCellsMode::Linearize)).mMesh;
     if (view_types_changed(rMesh, linearized))
-        Notes.push_back("higher-order surface cells are drawn as their linear bases");
-    const Mesh* pSource = &linearized;
+        Notes.emplace_back("higher-order surface cells are drawn as their linear bases");
+    const Mesh* p_source = &linearized;
 
     ViewPayload payload;
     payload.mKind = ViewKind::Surface;
-    payload.mVertices = view_vertices_of(*pSource, Notes);
+    payload.mVertices = view_vertices_of(*p_source, Notes);
 
     std::vector<std::size_t> blocks;
-    const std::vector<std::size_t> ids = view_dimension_rows(*pSource, 2, blocks);
+    const std::vector<std::size_t> ids = view_dimension_rows(*p_source, 2, blocks);
     for (std::size_t b : blocks) {
-        const auto block = pSource->Cells(b);
+        const auto block = p_source->Cells(b);
         for (std::size_t c = 0; c < block.NumCells(); ++c)
             payload.mFaces.push_back(view_row(block, c));
     }
 
-    view_collect_quantities(*pSource, *pSource, ids, QuantityOn::Vertices,
-                            QuantityOn::Faces, payload.mQuantities, Notes);
+    view_collect_quantities(*p_source, *p_source, ids, QuantityOn::Vertices, QuantityOn::Faces,
+                            payload.mQuantities, Notes);
     payload.mNotes = std::move(Notes);
     return payload;
 }
@@ -497,12 +496,12 @@ ViewPayload view_build_surface_of_volume(const Mesh& rMesh, std::vector<std::str
     Mesh surface = extract_surface(rMesh, /*recordParentIds=*/true);
     gather_cell_data_onto_surface(rMesh, surface);
     if (!rMesh.CellDataNames().empty())
-        Notes.push_back("cell data is sampled from each boundary face's owning volume cell");
+        Notes.emplace_back("cell data is sampled from each boundary face's owning volume cell");
 
     Mesh linear =
         convert_cells(surface, view_convert_options(ConvertCellsMode::Linearize)).mMesh;
     if (view_types_changed(surface, linear))
-        Notes.push_back("the extracted boundary is drawn with linearized cells");
+        Notes.emplace_back("the extracted boundary is drawn with linearized cells");
     surface = std::move(linear);
 
     ViewPayload payload;
@@ -530,19 +529,19 @@ ViewPayload view_build_volume(const Mesh& rMesh, std::vector<std::string> Notes)
             types.insert(block.Type());
 
     for (const auto& t : types)
-        if (t.rfind("polyhedron", 0) == 0)
+        if (t.starts_with("polyhedron"))
             throw std::invalid_argument(
                 "view: cannot render polyhedron cells ('" + t +
                 "') as a volume mesh; pass --kind surface to draw the boundary instead");
 
-    const Mesh* pSource = &rMesh;
+    const Mesh* p_source = &rMesh;
     Mesh simplexified;
-    bool allNative = true;
+    bool all_native = true;
     for (const auto& t : types)
         if (!view_is_native_volume_type(t))
-            allNative = false;
+            all_native = false;
 
-    if (!allNative) {
+    if (!all_native) {
         // Polyscope holds only tets and hexes, so wedges/pyramids/higher-order
         // must be decomposed. Any hexes present are collateral damage.
         std::string note =
@@ -552,30 +551,30 @@ ViewPayload view_build_volume(const Mesh& rMesh, std::vector<std::string> Notes)
         Notes.push_back(note);
         simplexified =
             convert_cells(rMesh, view_convert_options(ConvertCellsMode::Simplexify)).mMesh;
-        pSource = &simplexified;
+        p_source = &simplexified;
         types.clear();
-        for (const auto& block : pSource->CellRange())
+        for (const auto& block : p_source->CellRange())
             if (view_dimension_of(block.Type()) == 3)
                 types.insert(block.Type());
     }
 
     ViewPayload payload;
     payload.mKind = ViewKind::Volume;
-    payload.mVertices = view_vertices_of(*pSource, Notes);
+    payload.mVertices = view_vertices_of(*p_source, Notes);
 
     std::vector<std::size_t> blocks;
-    const std::vector<std::size_t> ids = view_dimension_rows(*pSource, 3, blocks);
+    const std::vector<std::size_t> ids = view_dimension_rows(*p_source, 3, blocks);
 
-    const bool onlyTets = types.size() == 1 && types.count("tetra") == 1;
-    const bool onlyHexes = types.size() == 1 && types.count("hexahedron") == 1;
+    const bool only_tets = types.size() == 1 && types.count("tetra") == 1;
+    const bool only_hexes = types.size() == 1 && types.count("hexahedron") == 1;
 
     for (std::size_t b : blocks) {
-        const auto block = pSource->Cells(b);
+        const auto block = p_source->Cells(b);
         for (std::size_t c = 0; c < block.NumCells(); ++c) {
             const auto row = view_row(block, c);
-            if (onlyTets) {
+            if (only_tets) {
                 payload.mTets.push_back({row[0], row[1], row[2], row[3]});
-            } else if (onlyHexes) {
+            } else if (only_hexes) {
                 std::array<std::uint32_t, 8> hex{};
                 for (std::size_t k = 0; k < 8; ++k)
                     hex[k] = row[k];
@@ -591,8 +590,8 @@ ViewPayload view_build_volume(const Mesh& rMesh, std::vector<std::string> Notes)
         }
     }
 
-    view_collect_quantities(*pSource, *pSource, ids, QuantityOn::Vertices,
-                            QuantityOn::Cells, payload.mQuantities, Notes);
+    view_collect_quantities(*p_source, *p_source, ids, QuantityOn::Vertices, QuantityOn::Cells,
+                            payload.mQuantities, Notes);
     payload.mNotes = std::move(Notes);
     return payload;
 }
@@ -623,38 +622,3 @@ ViewPayload build_view_payload(const Mesh& rMesh, ViewKind Kind) {
 }
 
 }  // namespace meshioplusplus::cli
-
-#ifndef MESHIOPLUSPLUS_HAS_POLYSCOPE
-
-// Always defined, so `view`/`screenshot` exist in every build and fail with the
-// flag that enables them rather than not existing at all -- the same contract
-// partition_kahip_parts follows for KaHIP. Never a link error, never a silent
-// no-op. The real implementations live in polyscope_view.cpp, which is the only
-// translation unit that includes a Polyscope header.
-
-namespace meshioplusplus::cli {
-
-namespace {
-[[noreturn]] void view_not_built(const char* pVerb) {
-    throw std::runtime_error(
-        std::string(pVerb) +
-        ": this build has no viewer; rebuild with -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON "
-        "(and `git submodule update --init --recursive`), or draw it in this terminal "
-        "with `meshioplusplus snapshot INFILE -`");
-}
-}  // namespace
-
-bool has_polyscope() noexcept { return false; }
-
-void view_mesh(const Mesh&, ViewKind, const std::string&, const std::string&) {
-    view_not_built("view");
-}
-
-void screenshot_mesh(const Mesh&, ViewKind, const std::string&, const std::string&,
-                     const std::string&, int, int, bool) {
-    view_not_built("screenshot");
-}
-
-}  // namespace meshioplusplus::cli
-
-#endif  // MESHIOPLUSPLUS_HAS_POLYSCOPE

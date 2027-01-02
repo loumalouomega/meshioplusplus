@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <numbers>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -39,7 +40,7 @@ namespace {
 /// The least coefficient the barrier works towards, over the straight cell's
 /// determinant: a proof is what counts, and a higher one bends good cells.
 constexpr double kCuTarget = 0.02;
-constexpr double kCuPi = 3.14159265358979323846;
+constexpr double kCuPi = std::numbers::pi;
 
 /// What an element's bound must clear, over its largest coefficient, to count
 /// as positive: a node pushed until a corner's angle closes leaves rounding.

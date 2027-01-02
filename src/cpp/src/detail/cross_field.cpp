@@ -21,6 +21,7 @@
 #include <cmath>
 #include <complex>
 #include <map>
+#include <numbers>
 
 // Project includes
 #include "cross_field.hpp"
@@ -28,12 +29,11 @@
 #include "sparse_solve.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kCfPi = 3.14159265358979323846;
+constexpr double kCfPi = std::numbers::pi;
 
 using CfComplex = std::complex<double>;
 
@@ -315,5 +315,4 @@ CrossField cross_field(const std::vector<PatchVec>& rPts, const std::vector<Patc
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

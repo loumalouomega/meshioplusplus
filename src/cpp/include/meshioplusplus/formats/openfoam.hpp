@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -47,9 +48,8 @@
  * `detail/face_mesh.hpp`'s global face table, which is also what CGNS's
  * `NFACE_n` writer uses. Since v15.5.0 (roadmap §1.1) an `OpenFoamWriteOptions`
  * overload writes binary too, little-endian only, at the same `label=32/64`,
- * `scalar=32/64` widths the reader already accepts; a big-endian host refuses
- * a binary request by name rather than writing bytes the reader could not
- * read back on its own machine.
+ * `scalar=32/64` widths the reader already accepts, whatever the host's byte
+ * order is.
  *
  * Only mesh topology is read or written; OpenFOAM field files (`U`, `p`,
  * `T`, …) under a case's time directories are never touched by this module,
@@ -225,13 +225,14 @@ MESHIOPLUSPLUS_API Mesh read_openfoam(const std::string& rPath, const ReadOption
  * @brief Read one Lagrangian cloud of a case: the particles as `vertex` cells at their positions,
  *        with the cloud's per-particle fields as `point_data`.
  *
- * `<case>/<time>/lagrangian/<cloud>/coordinates` (Cartesian positions) and every ASCII list file of
- * the same length beside it (`d`, `U`, ...). `ReadOptions::mTimeStep` selects among the time
- * directories that hold the cloud. A cloud written with only barycentric `positions` is refused:
- * placing a particle needs the mesh's tetrahedra. A particle is not a node of the case's mesh, so
- * this is a separate mesh, not part of `read_openfoam`.
+ * `<case>/<time>/lagrangian/<cloud>/` holds the positions and a list file of the same length per
+ * field (`d`, `U`, ...), text or binary. Cartesian `positions` are used where there are any;
+ * barycentric ones (`positions` in the Foundation's OpenFOAM, `coordinates` in OpenCFD's) are
+ * placed in the tetrahedra of the case's mesh, which is read for that. `ReadOptions::mTimeStep`
+ * selects among the time directories that hold the cloud. A particle is not a node of the case's
+ * mesh, so this is a separate mesh, not part of `read_openfoam`.
  *
- * @throws ReadError when no time directory holds the cloud, it has no `coordinates`, or the step is
+ * @throws ReadError when no time directory holds the cloud, it has no positions, or the step is
  *         out of range
  */
 MESHIOPLUSPLUS_API Mesh read_openfoam_cloud(const std::string& rPath, const std::string& rCloud,
@@ -274,9 +275,9 @@ MESHIOPLUSPLUS_API MeshMetadata read_openfoam_metadata(const std::string& rPath,
  * because it means an internal bug rather than bad input.
  *
  * Boundary patches are recovered from `cell_data["cell_tags"]`'s negative
- * values together with @p rInfo. A mesh carrying none — anything converted
- * from another format — gets a single `defaultFaces` patch of type `patch`,
- * which is what `blockMesh` itself produces and yields a loadable case.
+ * values together with @p rInfo. In a mesh converted from another format each
+ * named region of boundary cells or sides is a patch of type `patch`, and the
+ * faces in none of them join `defaultFaces`, as `blockMesh` itself does.
  * Patches are **not** synthesized from geometry.
  *
  * ASCII only: a binary polyMesh is a documented follow-up, so an explicit
@@ -303,7 +304,7 @@ MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMe
  * writes `points`/`owner`/`neighbour`/zone label lists as raw little-endian
  * bytes (count, `(`, bytes, `)`) and `faces` the same length-prefixed-per-face
  * way the reader already expects (see "Binary write" in `doc/formats/openfoam.md`) —
- * not `CompactListList`, which this reader does not read. The header's
+ * not the `faceCompactList` OpenFOAM itself writes; it reads both. The header's
  * `format`/`arch` lines record the encoding and widths, exactly as the reader
  * requires to parse it back (see `read_openfoam`'s `detect_format`).
  *
@@ -311,8 +312,7 @@ MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMe
  * @param rMesh the mesh to write
  * @param rInfo patch names and types, as the three-argument overload
  * @param rOptions binary flag and label/scalar widths (see #OpenFoamWriteOptions)
- * @throws WriteError for the same reasons as the three-argument overload,
- *         plus a binary request on a big-endian host
+ * @throws WriteError for the same reasons as the three-argument overload
  */
 MESHIOPLUSPLUS_API void write_openfoam(const std::string& rPath, const Mesh& rMesh,
                                        const OpenFoamInfo& rInfo,
@@ -335,8 +335,8 @@ MESHIOPLUSPLUS_API void write_openfoam_region(const std::string& rPath, const Me
  *        processor named in `cell_data["partition:part"]` (`meshioplusplus.partition_labels`), with
  *        `processor` patches between neighbours, the four `*ProcAddressing` lists the reader
  *        reassembles the global case from, and each processor's share of the fields in
- *        `processorN/0/`. Zones (`cellZones`/`faceZones`/`pointZones`) are written per processor
- *        in processor-local ids and merged back on read. Write into a fresh directory: a serial
+ *        `processorN/0/`. Zones (`cellZones`/`faceZones`/`pointZones`) and sets are written per
+ * processor in processor-local ids and merged back on read. Write into a fresh directory: a serial
  *        `constant/polyMesh` beside the processors is the one a reader prefers.
  * @throws WriteError as `write_openfoam`, and without `partition:part` labels
  */

@@ -109,8 +109,8 @@ void fe_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
         const std::size_t base = static_cast<std::size_t>(bases[bi++]);
         if (cb.IsPolyhedron())
             continue;
-        const std::string type(cb.Type());
-        const bool polygon = cb.IsRagged() || type.rfind("polygon", 0) == 0;
+        const std::string& type(cb.Type());
+        const bool polygon = cb.IsRagged() || type.starts_with("polygon");
         std::vector<std::size_t> corners;
         if (!polygon) {
             const CellType ct = cell_type_from_name(type);
@@ -196,7 +196,7 @@ FeatureEdgeResult feature_edges(const Mesh& rMesh, const FeatureEdgeOptions& rOp
         result.mNumBoundary += e.IsBoundary() ? 1 : 0;
         result.mNumInconsistent += e.mInconsistent ? 1 : 0;
         result.mNumFeature += e.mSharp ? 1 : 0;
-        FeatureEdgeKind k;
+        FeatureEdgeKind k{};
         if (e.IsNonManifold() && rOptions.mNonManifold)
             k = FeatureEdgeKind::NonManifold;
         else if (e.IsBoundary() && rOptions.mBoundary)

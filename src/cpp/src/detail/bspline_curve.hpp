@@ -47,8 +47,7 @@
 // Project includes (private, not installed)
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A polynomial B-spline curve in 3D.
 struct BsplineCurve {
@@ -138,5 +137,4 @@ struct CurveFitResult {
 CurveFitResult bspline_curve_fit(const std::vector<PatchVec>& rPts,
                                  const CurveFitOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

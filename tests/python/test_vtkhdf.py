@@ -417,7 +417,7 @@ def test_not_an_hdf5_file(tmp_path):
         meshioplusplus.vtkhdf.read(p)
 
 
-@pytest.mark.parametrize("unsupported", ["ImageData", "HyperTreeGrid", "Table"])
+@pytest.mark.parametrize("unsupported", ["ImageData", "HyperTreeGrid"])
 def test_unsupported_types_are_named(unsupported, tmp_path):
     p = tmp_path / "u.vtkhdf"
     with h5py.File(p, "w") as f:
@@ -464,7 +464,7 @@ def test_polyhedra_are_decoded_whatever_the_declared_version(tmp_path):
 def test_unwritable_inputs(tmp_path):
     with pytest.raises(meshioplusplus.WriteError, match="unknown dataset_type"):
         meshioplusplus.vtkhdf.write(
-            tmp_path / "x.vtkhdf", _tets(), dataset_type="StructuredGrid"
+            tmp_path / "x.vtkhdf", _tets(), dataset_type="HyperTreeGrid"
         )
     with pytest.raises(meshioplusplus.WriteError, match="not one"):
         meshioplusplus.vtkhdf.write(
@@ -623,29 +623,32 @@ def _raw_polydata(path, strips=False, poly_vertex=False, poly_line=False):
         g.create_group("FieldData")
 
 
+@pytest.mark.parametrize("lenient", [False, True])
 @pytest.mark.parametrize(
-    "kwargs, what, kept",
+    "kwargs, want",
     [
-        (
-            {"strips": True},
-            "triangle-strip",
-            3,
-        ),  # vertex, line, polygon survive; the strip goes
-        ({"poly_vertex": True}, "poly-vertex", 2),  # line and polygon survive
-        ({"poly_line": True}, "poly-line", 2),  # vertex and polygon survive
+        # [vertex], line, polygon, [strip]: each part with its parent's row
+        ({"strips": True}, [("vertex", 0), ("line", 1)] + [("triangle", 2)]),
+        ({"poly_vertex": True}, [("vertex", 0)] * 3 + [("line", 1), ("triangle", 2)]),
+        ({"poly_line": True}, [("vertex", 0)] + [("line", 1)] * 2 + [("triangle", 2)]),
     ],
 )
-def test_polydata_constructs_without_a_meshio_type(kwargs, what, kept, tmp_path, capfd):
+def test_polydata_cells_of_several_parts(kwargs, want, lenient, tmp_path):
     p = tmp_path / "raw.vtkhdf"
     _raw_polydata(p, **kwargs)
-    with pytest.raises(meshioplusplus.ReadError, match=what):
-        meshioplusplus.vtkhdf.read(p)
-    capfd.readouterr()
-    mesh = meshioplusplus.vtkhdf.read(p, lenient=True)
-    assert what in capfd.readouterr().err
-    n = sum(len(c) for c in mesh.cells)
-    assert n == kept  # the unrepresentable cell is dropped...
-    assert sum(len(a) for a in mesh.cell_data["c"]) == n  # ...with its cell data row
+    if "strips" in kwargs:
+        want = want + [("triangle", 3)] * 2
+    for read in (meshioplusplus.vtkhdf.read, _vtkhdf.read):
+        mesh = read(p, lenient=lenient)
+        got = [
+            (block.type, int(row))
+            for block, rows in zip(mesh.cells, mesh.cell_data["c"])
+            for row in np.ravel(rows)
+        ]
+        assert got == want
+        assert [len(c.data) for c in mesh.cells] == [
+            len(rows) for rows in mesh.cell_data["c"]
+        ]
 
 
 # ---- composites --------------------------------------------------------------- #
@@ -1120,8 +1123,8 @@ def _writers():
     if getattr(_core, "__has_hdf5__", False):
         out.append(
             pytest.param(
-                lambda p, m, dataset_type: _core.vtkhdf_write(
-                    str(p), m, 4, dataset_type, None
+                lambda p, m, dataset_type, version=None: _core.vtkhdf_write(
+                    str(p), m, 4, dataset_type, version
                 ),
                 id="core",
             )
@@ -1398,6 +1401,86 @@ def test_vtk_amr_reads_as_vtk_reads_it(tmp_path, read):
     assert hidden.any()
 
 
+@pytest.mark.parametrize("write", _writers())
+@pytest.mark.parametrize("read", _readers())
+def test_overlapping_amr_round_trips(tmp_path, read, write):
+    _amr_file(tmp_path / "a.vtkhdf")
+    mesh = read(tmp_path / "a.vtkhdf")
+    # a second fine box, over the coarse cell (0, 1, 0)
+    fine = mesh.points[18:] - [1.0, -1.0, 0.0]
+    second = np.asarray(mesh.cells[1].data) + 27
+    mesh = meshioplusplus.Mesh(
+        np.concatenate([mesh.points, fine]),
+        [mesh.cells[0], ("hexahedron", np.concatenate([mesh.cells[1].data, second]))],
+        point_data={"p": np.arange(72 * 2.0).reshape(72, 2)},
+        cell_data={"c": [np.arange(4), np.arange(16)]},
+    )
+    path = tmp_path / "b.vtkhdf"
+    write(path, mesh, dataset_type="OverlappingAMR")
+    with h5py.File(path) as f:
+        g = f["VTKHDF"]
+        assert g.attrs["Version"].tolist() == [2, 2]
+        assert g["Level1/AMRBox"][()].tolist() == [
+            [2, 3, 0, 1, 0, 1],
+            [0, 1, 2, 3, 0, 1],
+        ]
+    back = read(path)
+    np.testing.assert_allclose(back.points, mesh.points)
+    for a, b in zip(back.cells, mesh.cells):
+        np.testing.assert_array_equal(a.data, b.data)
+    np.testing.assert_array_equal(back.point_data["p"], mesh.point_data["p"])
+    np.testing.assert_array_equal(back.cell_data["c"][1], np.arange(16))
+    assert back.cell_data["vtkhdf:amr:blanked"][0].tolist() == [0, 1, 1, 0]
+    write(path, back, dataset_type="OverlappingAMR")  # with the level arrays now
+    assert set(read(path).cell_data) == set(back.cell_data)
+
+    vtk = pytest.importorskip("vtk")
+    reader = vtk.vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    amr = reader.GetOutput()
+    assert amr.GetNumberOfLevels() == 2
+    assert [amr.GetNumberOfBlocks(k) for k in (0, 1)] == [1, 2]
+    grid = amr.GetDataSetAsImageData(1, 1)
+    np.testing.assert_allclose(grid.GetPoint(0), mesh.points[45])
+    assert grid.GetCellData().GetArray("c").GetValue(0) == 8
+
+
+@pytest.mark.parametrize("write", _writers())
+def test_overlapping_amr_refuses_what_is_no_amr(tmp_path, write):
+    path = tmp_path / "a.vtkhdf"
+    _amr_file(path)
+    good = _vtkhdf.read(path)
+
+    def refuse(match, **changes):
+        points = changes.get("points", good.points)
+        cells = changes.get("cells", [c.data for c in good.cells])
+        mesh = meshioplusplus.Mesh(
+            points,
+            [("hexahedron", c) for c in cells],
+            cell_data=changes.get("cell_data", {}),
+        )
+        with pytest.raises(meshioplusplus.WriteError, match=match):
+            write(tmp_path / "b.vtkhdf", mesh, dataset_type="OverlappingAMR")
+
+    coarse, fine = (np.asarray(c.data) for c in good.cells)
+    refuse("starts no box", cells=[coarse[::-1], fine])
+    refuse("not ordered as a lattice", cells=[coarse[[0, 1, 3, 2]], fine])
+    refuse("belong to no box", cells=[coarse])
+    refuse("is not 0", cell_data={"vtkhdf:amr:level": [np.ones(4), np.zeros(8)]})
+    moved = good.points.copy()
+    moved[18:] += 0.2
+    refuse("do not lie on one grid", points=moved)
+    bent = good.points.copy()
+    bent[4] += 0.1
+    refuse("uniform spacing", points=bent)
+    stretched = good.points.copy()
+    stretched[18:] = stretched[0] + (stretched[18:] - stretched[18]) * 1.5
+    refuse("whole number", points=stretched)
+    with pytest.raises(meshioplusplus.WriteError, match="one block of hexahedra"):
+        write(path, _tets(), dataset_type="OverlappingAMR")
+
+
 def _write_two_cube_vtkhdf(path, shared=True, bad_piece1_id=None, two_pieces=False):
     import h5py
 
@@ -1539,3 +1622,259 @@ def test_polyhedron_face_id_out_of_range_two_pieces(tmp_path, read):
     _write_two_cube_vtkhdf(bad_path, shared=True, bad_piece1_id=-7, two_pieces=True)
     with pytest.raises(meshioplusplus.ReadError, match="out of range"):
         read(bad_path)
+
+
+# --------------------------------------------------------------------------- #
+# structured writers, tables, block names, pixels and voxels                   #
+# --------------------------------------------------------------------------- #
+def _dense_grid(kind):
+    mesh = _lattice_mesh()
+    x, y, z = mesh.points.T.copy()
+    mesh.points = np.stack([x**2, y, z], axis=1)  # graded along x
+    if kind == "StructuredGrid":
+        mesh.points[:, 1] += 0.1 * mesh.points[:, 0]
+    mesh.field_data["meshio:structured:0"] = np.array([4, 3, 2])
+    mesh.field_data["run"] = np.array([42])
+    return mesh
+
+
+@pytest.mark.parametrize("write", _writers())
+@pytest.mark.parametrize("read", _readers())
+@pytest.mark.parametrize("kind", ["RectilinearGrid", "StructuredGrid"])
+def test_structured_grids_are_written_as_vtk_reads_them(tmp_path, kind, read, write):
+    mesh = _dense_grid(kind)
+    path = tmp_path / "g.vtkhdf"
+    write(path, mesh, dataset_type=kind)
+    with h5py.File(path) as f:
+        g = f["VTKHDF"]
+        assert g.attrs["Type"] == kind.encode()
+        assert g.attrs["Version"].tolist() == [2, 7]
+        assert g.attrs["Dimensions"].tolist() == [4, 3, 2]
+        assert g["PointData/v"].shape == (2, 3, 4, 3)
+        assert list(g["FieldData"]) == ["run"]
+    back = read(path)
+    np.testing.assert_allclose(back.points, mesh.points)
+    np.testing.assert_array_equal(back.cells[0].data, mesh.cells[0].data)
+    np.testing.assert_array_equal(back.point_data["v"], mesh.point_data["v"])
+    np.testing.assert_array_equal(back.cell_data["c"][0], mesh.cell_data["c"][0])
+    assert back.field_data["run"].tolist() == [42]
+    assert back.field_data["meshio:structured:0"].tolist() == [4, 3, 2]
+
+    with pytest.raises(meshioplusplus.WriteError, match="2.7"):
+        write(path, mesh, dataset_type=kind, version=(2, 6))
+    with pytest.raises(meshioplusplus.WriteError, match="dense structured grid"):
+        write(path, _tets(), dataset_type=kind)
+    if kind == "StructuredGrid":
+        with pytest.raises(meshioplusplus.WriteError, match="axis-aligned planes"):
+            write(path, mesh, dataset_type="RectilinearGrid")
+
+
+@pytest.mark.parametrize("write", _writers())
+@pytest.mark.parametrize("kind", ["RectilinearGrid", "StructuredGrid"])
+def test_vtk_reads_our_structured_grids(tmp_path, kind, write):
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import vtk_to_numpy
+
+    if not hasattr(vtk, "vtkGenerateTimeSteps"):
+        pytest.skip("this VTK's vtkHDFReader knows no structured grids")
+    mesh = _dense_grid(kind)
+    path = tmp_path / "g.vtkhdf"
+    write(path, mesh, dataset_type=kind)
+    reader = vtk.vtkHDFReader()
+    reader.SetFileName(str(path))
+    reader.Update()
+    grid = reader.GetOutput()
+    assert grid.GetClassName() == f"vtk{kind}"
+    points = np.array([grid.GetPoint(i) for i in range(grid.GetNumberOfPoints())])
+    np.testing.assert_allclose(points, mesh.points)
+    np.testing.assert_array_equal(
+        vtk_to_numpy(grid.GetCellData().GetArray("c")), mesh.cell_data["c"][0]
+    )
+
+
+@pytest.mark.parametrize("ext", [".vtr", ".vts"])
+def test_structured_xml_survives_a_detour_through_vtkhdf(tmp_path, ext):
+    kind = {".vtr": "RectilinearGrid", ".vts": "StructuredGrid"}[ext]
+    mesh = _dense_grid(kind)
+    meshioplusplus.write(tmp_path / f"a{ext}", mesh)
+    first = meshioplusplus.read(tmp_path / f"a{ext}")
+    meshioplusplus.write(tmp_path / "b.vtkhdf", first, dataset_type=kind)
+    meshioplusplus.write(
+        tmp_path / f"c{ext}", meshioplusplus.read(tmp_path / "b.vtkhdf")
+    )
+    back = meshioplusplus.read(tmp_path / f"c{ext}")
+    np.testing.assert_allclose(back.points, first.points)
+    assert set(back.point_data) == set(first.point_data)
+    for name, values in first.point_data.items():
+        np.testing.assert_array_equal(back.point_data[name], values)
+    np.testing.assert_array_equal(back.cell_data["c"][0], first.cell_data["c"][0])
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_transient_rectilinear_grid(tmp_path, read):
+    # The layout VTK 9.7.3's vtkHDFWriter gives a moving grid.
+    path = tmp_path / "r.vtkhdf"
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 8])
+        g.attrs["Type"] = np.bytes_("RectilinearGrid")
+        g.attrs["Dimensions"] = np.array([3, 2, 2])
+        g["XCoordinates"] = np.array([0.0, 1, 2, 0, 2, 4])
+        g["YCoordinates"] = np.array([0.0, 1])  # no offsets: static
+        g["ZCoordinates"] = np.array([0.0, 1, 0, 3])
+        g["PointData/u"] = np.arange(24.0).reshape(2, 2, 2, 3)
+        s = g.create_group("Steps")
+        s.attrs["NSteps"] = 2
+        s["Values"] = np.array([0.0, 0.5])
+        s["XCoordinatesOffsets"] = np.array([0, 3])
+        s["ZCoordinatesOffsets"] = np.array([0, 2])
+        s["PointDataOffsets/u"] = np.array([0, 1, 2])
+    a, b = read(path), read(path, time_step=-1)
+    assert a.points[-1].tolist() == [2, 1, 1]
+    assert b.points[-1].tolist() == [4, 1, 3]
+    assert b.point_data["u"].tolist() == list(range(12, 24))
+    assert b.field_data["meshio:time"].tolist() == [0.5]
+    assert meshioplusplus.read_metadata(path)["time_values"] == [0.0, 0.5]
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_transient_structured_grid(tmp_path, read):
+    path = tmp_path / "s.vtkhdf"
+    points = np.stack([_dense_grid("StructuredGrid").points] * 2)
+    points[1] += 1.0
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 7])
+        g.attrs["Type"] = np.bytes_("StructuredGrid")
+        g.attrs["Dimensions"] = np.array([4, 3, 2])
+        g["Points"] = points.reshape(2, 2, 3, 4, 3)
+        s = g.create_group("Steps")
+        s.attrs["NSteps"] = 3
+        s["PointOffsets"] = np.array([0, 1, 5])
+    np.testing.assert_array_equal(read(path).points, points[0])
+    np.testing.assert_array_equal(read(path, time_step=1).points, points[1])
+    with pytest.raises(meshioplusplus.ReadError, match="Points holds 2 rows"):
+        read(path, time_step=2)
+
+
+def _table_file(path, offsets="RowDataOffsets"):
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 8])
+        g.attrs["Type"] = np.bytes_("Table")
+        g["NumberOfRows"] = np.array([2, 3])
+        g["RowData/x"] = np.arange(5, dtype=np.int32)
+        g["RowData/v"] = np.arange(15.0).reshape(5, 3)
+        g["RowData/fixed"] = np.arange(3.0)
+        g["RowData/label"] = np.array([b"a", b"b", b"c"])
+        s = g.create_group("Steps")
+        s.attrs["NSteps"] = 2
+        s["Values"] = np.array([0.25, 0.75])
+        for name in ("x", "v"):
+            s[f"{offsets}/{name}"] = np.array([0, 2])
+
+
+@pytest.mark.parametrize("read", _readers())
+# the specification spells the group both ways
+@pytest.mark.parametrize("offsets", ["RowDataOffsets", "RowDataOffets"])
+def test_table_columns_are_field_data(tmp_path, read, offsets, capfd):
+    path = tmp_path / "t.vtkhdf"
+    _table_file(path, offsets)
+    mesh = read(path, time_step=1)
+    assert mesh.points.shape == (0, 3) and not mesh.cells
+    assert set(mesh.field_data) == {"x", "v", "fixed", "meshio:time"}
+    assert mesh.field_data["x"].tolist() == [2, 3, 4]
+    assert mesh.field_data["x"].dtype == np.int32
+    assert mesh.field_data["v"].tolist() == [[6, 7, 8], [9, 10, 11], [12, 13, 14]]
+    assert mesh.field_data["meshio:time"].tolist() == [0.75]
+    captured = capfd.readouterr()
+    assert "label" in captured.out + captured.err
+    assert set(read(path, arrays=["x"]).field_data) == {"x", "meshio:time"}
+    assert set(read(path, points_only=True).field_data) <= {"meshio:time"}
+    assert meshioplusplus.read_metadata(path)["time_values"] == [0.25, 0.75]
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_vtk_written_table(tmp_path, read):
+    vtk = pytest.importorskip("vtk")
+    from vtk.util.numpy_support import numpy_to_vtk
+
+    if not hasattr(vtk, "vtkGenerateTimeSteps"):
+        pytest.skip("this VTK's vtkHDFWriter writes no table")
+    table = vtk.vtkTable()
+    for name, values in (("t", np.arange(4.0)), ("v", np.arange(12).reshape(4, 3))):
+        array = numpy_to_vtk(values, deep=True)
+        array.SetName(name)
+        table.AddColumn(array)
+    path = tmp_path / "t.vtkhdf"
+    writer = vtk.vtkHDFWriter()
+    writer.SetFileName(str(path))
+    writer.SetInputDataObject(table)
+    assert writer.Write() == 1
+    mesh = read(path)
+    assert mesh.field_data["t"].tolist() == [0, 1, 2, 3]
+    assert mesh.field_data["v"].tolist() == np.arange(12).reshape(4, 3).tolist()
+
+
+@pytest.mark.parametrize("read", _readers())
+def test_block_names(tmp_path, read):
+    def block(parent, name, label=None):
+        g = parent.create_group(name)
+        with h5py.File(tmp_path / "one.vtkhdf") as src:
+            for key in src["VTKHDF"]:
+                src.copy(f"VTKHDF/{key}", g)
+            for key, value in src["VTKHDF"].attrs.items():
+                g.attrs[key] = value
+        if label:
+            g.attrs["Name"] = label
+
+    meshioplusplus.vtkhdf.write(tmp_path / "one.vtkhdf", _tets())
+
+    def names(path):
+        return sorted(r.name for r in read(path).regions)
+
+    path = tmp_path / "pdc.vtkhdf"
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 10])
+        g.attrs["Type"] = np.bytes_("PartitionedDataSetCollection")
+        # VTK strips a block's name to a valid node name for the assembly group.
+        block(g, "ball one")
+        g["Assembly/ballone/ball one"] = h5py.SoftLink("/VTKHDF/ball one")
+        block(g, "b", "Leaf (own name)")
+        g["Assembly/b/b"] = h5py.SoftLink("/VTKHDF/b")
+        block(g, "c")
+        g["Assembly/c/c"] = h5py.SoftLink("/VTKHDF/c")
+        g["Assembly/c"].attrs["Name"] = "group's name"
+    assert names(path) == ["Leaf (own name)", "ball one", "group's name"]
+
+    path = tmp_path / "mb.vtkhdf"
+    with h5py.File(path, "w") as f:
+        g = f.create_group("VTKHDF")
+        g.attrs["Version"] = np.array([2, 10])
+        g.attrs["Type"] = np.bytes_("MultiBlockDataSet")
+        block(g, "b0")
+        block(g, "b1", "tip")
+        g["Assembly/outer/b0"] = h5py.SoftLink("/VTKHDF/b0")
+        g["Assembly/outer/b1"] = h5py.SoftLink("/VTKHDF/b1")
+        g["Assembly/outer"].attrs["Name"] = "Outer wing"
+    assert names(path) == ["Outer wing/b0", "Outer wing/tip"]
+
+
+@pytest.mark.parametrize("read", _readers())
+@pytest.mark.parametrize("kind", ["PartitionedDataSetCollection", "MultiBlockDataSet"])
+def test_composite_blocks_keep_their_names_beside_cell_data(tmp_path, kind, read):
+    from meshioplusplus.vtkhdf import _vtkhdf
+
+    mesh = meshioplusplus.Mesh(
+        [[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]],
+        [("tetra", [[0, 1, 2, 3], [1, 2, 3, 4]])],
+        cell_data={"a": [np.array([1.0, 2.0])], "b": [np.array([3.0, 4.0])]},
+        regions=[
+            meshioplusplus.Region("left", "cell", np.array([0])),
+            meshioplusplus.Region("right", "cell", np.array([1])),
+        ],
+    )
+    path = tmp_path / "named.vtkhdf"
+    _vtkhdf.write(path, mesh, dataset_type=kind)
+    assert sorted(r.name for r in read(path).regions) == ["left", "right"]

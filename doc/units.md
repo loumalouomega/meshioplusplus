@@ -23,7 +23,7 @@ mm = mp.convert_units(mesh, "mm-t-s")  # stress in MPa, u and the points in mm
 | --- | --- | --- |
 | [Selafin](/formats/selafin) | a variable's 16-character unit, when it names a known unit (Telemac's upper case, `M/S`, `KG/M3`, is understood) | the declared unit's name, when the variable has no `selafin:unit:<name>` of its own |
 | [MED](/formats/med) | a field's `UNI` attribute, when every component names the same known unit (Python reader) | the declared unit's name in `UNI`, 16 characters per component (both engines) |
-| [CGNS](/formats/cgns) | a solution array's `DimensionalExponents_t`, `AdditionalExponents_t`, `DataConversion_t` and `DimensionalUnits_t` (raw HDF5, cgnslib and Python readers) | the same SIDS nodes, in SI `DimensionalUnits` with the scale as `ConversionScale`; the array's unit is then left out of `FieldData` |
+| [CGNS](/formats/cgns) | a solution array's `DimensionalExponents_t`, `AdditionalExponents_t`, `DataConversion_t` and `DimensionalUnits_t` (both engines) | the same SIDS nodes, in SI `DimensionalUnits` with the scale as `ConversionScale`; the array's unit is then left out of `FieldData` |
 
 EnSight Gold, UNV and every other format without a per-array unit slot carry the units as ordinary field data where they keep field data at all. UNV's dataset 164 states the file's system of units (kept as `unv:units` and `unv:unit_factors`), not a unit per dataset, so it is not mapped.
 

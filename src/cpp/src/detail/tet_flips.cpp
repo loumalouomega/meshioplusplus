@@ -38,8 +38,7 @@
 #include "vertex_cell_csr.hpp"
 #include "visit_levels.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 void tet_flip_fill_q(const std::vector<double>& rXyz, const std::vector<TetFlipTet>& rTets,
                      double eps_vol6, TetFlipQ& rQ) {
@@ -594,7 +593,7 @@ std::int64_t tet_flip_pass_edge_removal(std::vector<double>& rXyz, std::vector<T
         tet_flip_bad_vertices(rXyz.size() / 3, rTets, tet_q, SkipAbove);
     std::vector<detail::TetFlipEdgeRec> recs = gather_ordered<detail::TetFlipEdgeRec>(
         nt, kTetFlipGatherBlock, [&](std::size_t t, std::vector<detail::TetFlipEdgeRec>& rItems) {
-            for (auto& ev : kEdges) {
+            for (auto& ev : kEdges) {  // NOSONAR(cpp:S836): a constexpr table
                 const auto key = tet_flip_edge_key(rTets[t][static_cast<std::size_t>(ev[0])],
                                                    rTets[t][static_cast<std::size_t>(ev[1])]);
                 if (!bad[static_cast<std::size_t>(key[0])] ||
@@ -1322,7 +1321,7 @@ std::int64_t tet_flip_smooth_worst(std::vector<double>& rXyz, const std::vector<
         for (std::int64_t k = star.mStart[v]; k < star.mStart[v + 1]; ++k)
             m = std::min(m, q[static_cast<std::size_t>(star.mTets[static_cast<std::size_t>(k)])]);
         if (m < Threshold && m >= 0.0)
-            order.push_back({m, static_cast<std::int64_t>(v)});
+            order.emplace_back(m, static_cast<std::int64_t>(v));
     }
     std::sort(order.begin(), order.end());
     if (order.empty())
@@ -1383,5 +1382,4 @@ std::vector<std::uint8_t> tet_flip_boundary_mask(std::size_t N,
     return on;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

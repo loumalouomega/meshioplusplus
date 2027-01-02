@@ -55,8 +55,7 @@
 #include "bspline_lsq.hpp"
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The noise deviation of a triangle patch, estimated from its vertex rings
 /// (see the file comment); 0 for a patch too small to tell.
@@ -100,5 +99,4 @@ double surface_normal_deviation_deg(const BsplineSurface& rS, const std::vector<
                                     const std::vector<PatchTri>& rTris,
                                     const std::vector<double>& rU, const std::vector<double>& rV);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

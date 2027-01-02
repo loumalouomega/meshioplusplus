@@ -471,6 +471,28 @@ def test_writer_completes_serendipity_cells_and_drops_data(engine, tmp_path, cap
     np.testing.assert_allclose(x[8], mids[0])
 
 
+def test_a_set_holds_its_own_cells(engine, tmp_path):
+    """Overlapping regions, and cells of none, share no attribute with a region."""
+    mesh = meshioplusplus.box((2, 2, 2), cell_type="hexahedron")
+    skin = meshioplusplus.extract_surface(mesh)
+    index = {tuple(p): i for i, p in enumerate(np.asarray(mesh.points).tolist())}
+    quads = [[index[tuple(skin.points[i])] for i in q] for q in skin.cells[0].data]
+    mesh = meshioplusplus.Mesh(
+        mesh.points,
+        [*mesh.cells, ("quad", quads)],
+        regions=[
+            meshioplusplus.Region("a", "cell", [0, 1, 2, 3], tag=4),
+            meshioplusplus.Region("b", "cell", [2, 3, 4]),
+            meshioplusplus.Region("c", "cell", [3, 6, 7]),
+            meshioplusplus.Region("d", "side", [[0, 0]], tag=1),
+        ],
+    )
+    path = tmp_path / "sets.mesh"
+    engine.write(path, mesh)
+    back = {r.name: r.entries.tolist() for r in engine.read(path).regions if r.tag < 0}
+    assert back == {"a": [0, 1, 2, 3], "b": [2, 3, 4], "c": [3, 6, 7], "d": [32]}
+
+
 def test_side_regions_become_boundary_elements(engine, tmp_path):
     points = np.array(
         [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]], dtype=float
@@ -1075,3 +1097,29 @@ def test_nurbs_nc_patch(engine, tmp_path):
     np.testing.assert_array_equal(mesh2.point_data["refine:hanging"], hanging)
     with pytest.raises(ValueError, match="non-conforming patch topology"):
         meshioplusplus.iga_refine(mesh, subdivisions=2)
+
+
+@pytest.mark.parametrize("order", [3, 4])
+@pytest.mark.parametrize("cell_type", ["triangle", "quad", "tetra", "hexahedron"])
+def test_elevated_cells(engine, tmp_path, cell_type, order):
+    """`convert_cells` names a cubic cell `tetra20` and orders its nodes as Gmsh."""
+    planar = cell_type in ("triangle", "quad")
+    mesh = (meshioplusplus.rectangle if planar else meshioplusplus.box)(
+        (1, 1) if planar else (1, 1, 1), cell_type=cell_type
+    )
+    mesh.regions = []
+    mesh = meshioplusplus.convert_cells(mesh, "elevate", order=order, full=True)
+    points = np.array(mesh.points, dtype=float)
+    points[:, 0] += 0.2 * points[:, 1] ** 3
+    mesh = meshioplusplus.Mesh(points, mesh.cells, point_data={"y": points[:, 1]})
+    path = tmp_path / "high.mesh"
+    engine.write(path, mesh, grid_functions=True)
+    back = engine.read(path, {"y": tmp_path / "high.y.gf"})
+    assert back.cells[0].type.startswith("VTK_LAGRANGE_")
+
+    def sorted_points(m):
+        x = np.asarray(m.points)[np.asarray(m.cells[0].data)].round(12) + 0.0
+        return [sorted(map(tuple, cell)) for cell in x.tolist()]
+
+    np.testing.assert_allclose(sorted_points(back), sorted_points(mesh), atol=1e-11)
+    np.testing.assert_allclose(back.point_data["y"], back.points[:, 1], atol=1e-12)

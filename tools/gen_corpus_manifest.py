@@ -98,7 +98,7 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "third_party": False,
     },
     "tests/python/meshes/cgns": {
-        "producer": "cgnslib",
+        "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
         "licence": "MIT",
         "source": "tests/python/meshes/cgns/README.md",
         "third_party": False,
@@ -132,6 +132,66 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "licence": "BSD-3-Clause",
         "source": "tests/python/meshes/exodus/README.md",
         "third_party": True,
+    },
+    "tests/python/meshes/exodus_vtk": {
+        "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/exodus_vtk/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/cgns_vtk": {
+        "producer": "VTK 9.3.0 test data",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/cgns_vtk/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/3mf_consortium": {
+        "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+        "licence": "BSD-2-Clause",
+        "source": "tests/python/meshes/3mf_consortium/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/gltf_meshopt": {
+        "producer": "gltfpack 1.3.0 (npm)",
+        "licence": "MIT",
+        "source": "tests/python/test_gltf_read.py, gltfpack [-c | -cz] -kn -kv -ke",
+        "third_party": False,
+    },
+    "tests/python/meshes/step_ap242": {
+        "producer": "OpenCASCADE 8.0 STEP writer",
+        "licence": "MIT",
+        "source": "tools/gen_step_fixtures.py",
+        "third_party": False,
+    },
+    "tests/python/meshes/plot3d_vtk": {
+        "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/plot3d_vtk/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/fluent_vtk": {
+        "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/fluent_vtk/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/nek5000": {
+        "producer": "Nek5000 (VTK 9.3.0 test data)",
+        "licence": "BSD-3-Clause",
+        "source": "tests/python/meshes/nek5000/README.md",
+        "third_party": True,
+    },
+    "tests/python/meshes/amrex": {
+        "producer": "AMReX 26.12, run by gen.cpp there",
+        "licence": "MIT",
+        "source": "tests/python/meshes/amrex/README.md",
+        "third_party": False,
+    },
+    "tests/python/meshes/pyfr": {
+        "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+        "licence": "MIT",
+        "source": "tests/python/meshes/pyfr/README.md",
+        "third_party": False,
     },
     "tests/python/meshes/febio": {
         "producer": "FEBio / meshio++ test fixtures",
@@ -271,6 +331,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "source": "https://github.com/SteveDoyle2/pyNastran",
         "third_party": True,
     },
+    "tests/python/meshes/nemesis": {
+        "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+        "licence": "MIT",
+        "source": "tests/python/meshes/nemesis/README.md",
+        "third_party": False,
+    },
     "tests/python/meshes/netgen": {
         "producer": "Netgen / meshio++ test fixtures",
         "licence": "MIT",
@@ -293,6 +359,12 @@ DIRECTORY_METADATA: dict[str, dict[str, object]] = {
         "producer": "meshio++ test fixtures",
         "licence": "MIT",
         "source": "meshio++ test suite",
+        "third_party": False,
+    },
+    "tests/python/meshes/openfoam": {
+        "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+        "licence": "MIT",
+        "source": "tools/gen_openfoam_fixtures.py",
         "third_party": False,
     },
     "tests/python/meshes/patran": {

@@ -219,8 +219,13 @@ def main(argv=None):
     sources += sorted((repo / "src" / "cpp" / "src").rglob("*.cpp"))
     # The providers (OpenCASCADE, Netgen, MMG), each guarded by its
     # MESHIOPLUSPLUS_HAS_* macro; the add-ons' Python modules under addon/ are not
-    # part of the library.
-    sources += sorted((repo / "src" / "cpp" / "providers").glob("*/*.cpp"))
+    # part of the library. Nor is Polyscope, which only the CLI and its plugin
+    # compile.
+    sources += sorted(
+        p
+        for p in (repo / "src" / "cpp" / "providers").glob("*/*.cpp")
+        if p.parent.name != "polyscope"
+    )
 
     prelude = close_private_deps(sources, amalg.project_deps, amalg.emitted)
 

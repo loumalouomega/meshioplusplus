@@ -181,7 +181,7 @@ bool sniff_is_op2(const std::string& rHead) {
         const auto u32 = [&](std::size_t At) -> std::int64_t {
             if (At + 4 > rHead.size())
                 return -1;
-            std::uint32_t v;
+            std::uint32_t v = 0;
             std::memcpy(&v, rHead.data() + At, 4);
             if (big != (std::endian::native == std::endian::big))
                 v = detail::bswap32(v);
@@ -205,7 +205,7 @@ bool sniff_is_op2(const std::string& rHead) {
         const auto word = [&](std::size_t Block) {
             if (ws == 4)
                 return u32(blocks[Block].first);
-            std::uint64_t v;
+            std::uint64_t v = 0;
             std::memcpy(&v, rHead.data() + blocks[Block].first, 8);
             if (big != (std::endian::native == std::endian::big))
                 v = detail::bswap64(v);
@@ -311,6 +311,19 @@ bool sniff_is_radioss(const std::string& rStripped) {
     return false;
 }
 
+/// Whether @p rPath is the header of an AMReX plotfile: its first line is the version
+/// (`HyperCLaw-V1.1`, or a code's own name before the `-V1.1`).
+bool is_amrex_header(const std::filesystem::path& rPath) {
+    std::error_code ec;
+    if (rPath.filename() != "Header" || !std::filesystem::is_regular_file(rPath, ec))
+        return false;
+    auto in = detail::make_classic_ifstream(rPath, std::ios::binary);
+    std::string head(128, '\0');
+    in.read(head.data(), static_cast<std::streamsize>(head.size()));
+    head.resize(static_cast<std::size_t>(in.gcount()));
+    return head.substr(0, head.find('\n')).find("-V1.1") != std::string::npos;
+}
+
 std::string sniff_directory(const std::filesystem::path& rDir) {
     namespace fs = std::filesystem;
     std::error_code ec;
@@ -321,13 +334,20 @@ std::string sniff_directory(const std::filesystem::path& rDir) {
     };
 
     const auto is_partitioning = [&](const fs::path& rPath) {
-        return rPath.filename().string().rfind("partitioning.", 0) == 0 &&
+        return rPath.filename().string().starts_with("partitioning.") &&
                is_file(rPath / "part.1.header");
     };
     // An ADIOS2 BP4/BP5 directory (DOLFINx VTXWriter output): its index and
     // first data file. Checked first -- neither Elmer nor OpenFOAM writes them.
     if (is_file(rDir / "md.idx") && is_file(rDir / "data.0"))
         return "vtx";
+    if (is_amrex_header(rDir / "Header"))
+        return "amrex";
+    // A Zarr store, and PhysicsNeMo's memory map: the metadata of each says so.
+    if (is_file(rDir / "zarr.json") || is_file(rDir / ".zgroup"))
+        return "zarr";
+    if (is_file(rDir / "meta.json") && is_dir(rDir / "_tensordict"))
+        return "pmsh";
     bool elmer = is_file(rDir / "mesh.header") || is_partitioning(rDir);
     for (auto it = fs::directory_iterator(rDir, ec);
          !elmer && !ec && it != fs::directory_iterator(); it.increment(ec))
@@ -354,6 +374,9 @@ std::string sniff_format(const std::string& rPath) {
         // The header of an Elmer mesh directory stands for the directory.
         if (path.filename() == "mesh.header" && fs::is_regular_file(path, ec))
             return "elmer";
+        // So does that of an AMReX plotfile.
+        if (is_amrex_header(path))
+            return "amrex";
         // Z88's input and output files have fixed names.
         if (is_z88_filename(rPath) && fs::is_regular_file(path, ec))
             return "z88";
@@ -378,6 +401,10 @@ std::string sniff_format(const std::string& rPath) {
     // Tecplot binary (.plt): "#!TDV" and a three-character version.
     if (head.size() >= 5 && head.compare(0, 5, "#!TDV") == 0)
         return "tecplot";
+    // Nek5000: a field file (#std) or a binary mesh.
+    if (head.compare(0, 5, "#std ") == 0 || head.compare(0, 5, "#v002") == 0 ||
+        head.compare(0, 5, "#v004") == 0)
+        return "nek5000";
     // Tecplot SZL (.szplt): "#!SZPLT", read through TecIO.
     if (head.size() >= 7 && head.compare(0, 7, "#!SZPLT") == 0)
         return "szplt";
@@ -453,6 +480,11 @@ std::string sniff_format(const std::string& rPath) {
             return "vts";
         if (sniff_contains(head, "RectilinearGrid"))
             return "vtr";
+        // The longer name first: it contains the other.
+        if (sniff_contains(head, "vtkPartitionedDataSetCollection"))
+            return "vtpc";
+        if (sniff_contains(head, "vtkPartitionedDataSet"))
+            return "vtpd";
         if (sniff_contains(head, "MultiBlockDataSet"))
             return "vtm";
     }

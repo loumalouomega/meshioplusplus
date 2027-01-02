@@ -243,10 +243,19 @@ Mesh merge_by_global_id(const std::vector<Mesh>& rPieces, const char* pWho) {
     std::vector<NDArray> parts, gids_out;
     bool cell_identity = true;
     std::int64_t next = 0;
-    for (std::size_t g = 0; g < groups.size(); ++g) {
-        auto& rows = groups[g];
+    // Groups by their smallest global id, so that their order is not that in which
+    // the pieces happen to hold them.
+    std::vector<std::size_t> group_order(groups.size());
+    std::iota(group_order.begin(), group_order.end(), std::size_t{0});
+    for (auto& rows : groups)
         std::stable_sort(rows.begin(), rows.end(),
                          [](const Row& a, const Row& b) { return a.mGid < b.mGid; });
+    std::stable_sort(group_order.begin(), group_order.end(), [&](std::size_t a, std::size_t b) {
+        const auto first = [&](std::size_t g) { return groups[g].empty() ? 0 : groups[g][0].mGid; };
+        return first(a) < first(b);
+    });
+    for (const std::size_t g : group_order) {
+        auto& rows = groups[g];
         std::vector<Row> kept;
         for (const Row& r : rows) {
             const auto [it, fresh] = cell_index.emplace(r.mGid, next);

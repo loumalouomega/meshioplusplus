@@ -47,8 +47,7 @@
 #include "bucket_build.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 class PointKnn {
 public:
@@ -191,5 +190,4 @@ private:
     BucketTable mGrid{1.0};
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

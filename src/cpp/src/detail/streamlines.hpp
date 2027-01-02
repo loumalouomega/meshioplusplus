@@ -48,8 +48,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 struct StreamlineOptions {
     /// About this many lines (at most the number of simplices).
@@ -129,5 +128,4 @@ struct StreamlineTraces {
 StreamlineTraces trace_streamlines_timed(const Mesh& rMesh, const double* pXyz, const double* pVec,
                                          const StreamlineTraceOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

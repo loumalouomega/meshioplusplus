@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -574,7 +575,7 @@ private:
         // (variable-node-count meshio names like "polyhedron12"); a name
         // neither table knows and that is not a meshio spelling is an error.
         if (type == CellType::Custom && cell_type_from_name(rKratosName) == CellType::Custom &&
-            rKratosName.rfind("polygon", 0) != 0 && rKratosName.rfind("polyhedron", 0) != 0)
+            !rKratosName.starts_with("polygon") && !rKratosName.starts_with("polyhedron"))
             throw std::invalid_argument("meshio++ ModelPart: unknown entity type name '" +
                                         rKratosName + "'");
         return type;

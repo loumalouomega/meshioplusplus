@@ -27,6 +27,9 @@ endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# No source here is a C++20 module; CMake would run a dependency scan per source
+# with Clang and MSVC all the same (half of the build's steps).
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ---------------------------------------------------------------------------
@@ -275,13 +278,13 @@ endif()
 # (EXT_meshopt_compression, MIT). Both default OFF; without them the reader
 # refuses such files by name, as it always did. Each ships its own CMake package.
 option(MESHIOPLUSPLUS_WITH_DRACO "Read Draco-compressed glTF (KHR_draco_mesh_compression)" OFF)
-option(MESHIOPLUSPLUS_WITH_MESHOPT "Read meshopt-compressed glTF (EXT_meshopt_compression)" OFF)
+option(MESHIOPLUSPLUS_WITH_MESHOPT "Read and write meshopt-compressed glTF (EXT/KHR_meshopt_compression)" OFF)
 option(MESHIOPLUSPLUS_WITH_LAZ "Read and write LAZ-compressed LAS point clouds via lazperf" OFF)
 option(MESHIOPLUSPLUS_WITH_E57 "Read and write E57 terrestrial LiDAR point clouds via libE57Format" OFF)
-if(MESHIOPLUSPLUS_WITH_DRACO AND NOT EMSCRIPTEN)
+if(MESHIOPLUSPLUS_WITH_DRACO AND _mio_probe_optional)
   find_package(draco CONFIG QUIET)
 endif()
-if(MESHIOPLUSPLUS_WITH_MESHOPT AND NOT EMSCRIPTEN)
+if(MESHIOPLUSPLUS_WITH_MESHOPT AND _mio_probe_optional)
   find_package(meshoptimizer CONFIG QUIET)
 endif()
 if(MESHIOPLUSPLUS_WITH_LAZ AND NOT EMSCRIPTEN)
@@ -352,14 +355,21 @@ if(MESHIOPLUSPLUS_WITH_KAHIP AND (NOT EMSCRIPTEN OR KAHIP_ROOT OR DEFINED ENV{KA
   find_package(KaHIP QUIET)
 endif()
 
+# Provider plugins for the native CLI, the C API and Python: shared libraries a host
+# loads through MESHIOPLUSPLUS_PLUGIN_PATH (cmake/plugins.cmake). A provider below is
+# looked for when its own option is on, which compiles it into the core, or when the
+# plugins are built, which does not.
+option(MESHIOPLUSPLUS_BUILD_PLUGINS
+       "Build the providers that are found as loadable plugins (doc/c_plugins.md)" OFF)
+
 option(MESHIOPLUSPLUS_WITH_METIS "Build the METIS graph partitioner provider (Apache-2.0)" OFF)
-if(MESHIOPLUSPLUS_WITH_METIS AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_METIS OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_path(METIS_INCLUDE_DIR metis.h HINTS ${METIS_ROOT}/include $ENV{METIS_ROOT}/include)
   find_library(METIS_LIBRARY metis HINTS ${METIS_ROOT}/lib $ENV{METIS_ROOT}/lib)
 endif()
 
 option(MESHIOPLUSPLUS_WITH_SCOTCH "Build the Scotch graph partitioner provider (CeCILL-C)" OFF)
-if(MESHIOPLUSPLUS_WITH_SCOTCH AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_SCOTCH OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_path(SCOTCH_INCLUDE_DIR scotch.h HINTS ${SCOTCH_ROOT}/include $ENV{SCOTCH_ROOT}/include
             PATH_SUFFIXES scotch)
   find_library(SCOTCH_LIBRARY scotch HINTS ${SCOTCH_ROOT}/lib $ENV{SCOTCH_ROOT}/lib)
@@ -370,7 +380,7 @@ endif()
 # convert_coordinates(system="crs") (roadmap 9.10.2). OFF by default and
 # bring-your-own: the system package (libproj-dev) or PROJ_ROOT.
 option(MESHIOPLUSPLUS_WITH_PROJ "Build the PROJ coordinate reference system provider (MIT)" OFF)
-if(MESHIOPLUSPLUS_WITH_PROJ AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_PROJ OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_package(PROJ CONFIG QUIET HINTS ${PROJ_ROOT} $ENV{PROJ_ROOT})
   if(NOT TARGET PROJ::proj)
     find_path(PROJ_INCLUDE_DIR proj.h HINTS ${PROJ_ROOT}/include $ENV{PROJ_ROOT}/include)
@@ -379,22 +389,13 @@ if(MESHIOPLUSPLUS_WITH_PROJ AND NOT EMSCRIPTEN)
 endif()
 
 option(MESHIOPLUSPLUS_WITH_MANIFOLD "Build the Manifold surface boolean provider (Apache-2.0)" OFF)
-if(MESHIOPLUSPLUS_WITH_MANIFOLD AND NOT EMSCRIPTEN)
+if((MESHIOPLUSPLUS_WITH_MANIFOLD OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
   find_package(manifold CONFIG QUIET HINTS ${MANIFOLD_ROOT} $ENV{MANIFOLD_ROOT})
 endif()
 
 option(MESHIOPLUSPLUS_WITH_OPENVDB "Build the OpenVDB (.vdb) sparse-volume provider (Apache-2.0 >= 12.0)" OFF)
-if(MESHIOPLUSPLUS_WITH_OPENVDB AND NOT EMSCRIPTEN)
-  if(DEFINED OPENVDB_ROOT)
-    list(APPEND CMAKE_MODULE_PATH "${OPENVDB_ROOT}/lib/cmake/OpenVDB"
-                                  "${OPENVDB_ROOT}/lib64/cmake/OpenVDB")
-  elseif(DEFINED ENV{OPENVDB_ROOT})
-    list(APPEND CMAKE_MODULE_PATH "$ENV{OPENVDB_ROOT}/lib/cmake/OpenVDB"
-                                  "$ENV{OPENVDB_ROOT}/lib64/cmake/OpenVDB")
-  endif()
-  list(APPEND CMAKE_MODULE_PATH "/usr/lib/x86_64-linux-gnu/cmake/OpenVDB"
-                                "/usr/local/lib/cmake/OpenVDB")
-  find_package(OpenVDB QUIET)
+if((MESHIOPLUSPLUS_WITH_OPENVDB OR MESHIOPLUSPLUS_BUILD_PLUGINS) AND NOT EMSCRIPTEN)
+  include(cmake/MioFindOpenVDB.cmake)
 endif()
 
 # CutCells (MIT), the backend of the level-set cutting operations cut_level_set
@@ -448,17 +449,14 @@ endif()
 
 # The official CGNS library (cgnslib / the CGNS Mid-Level Library). OFF by
 # default and bring-your-own, exactly like KaHIP: never vendored, never
-# downloaded. It is an ADDITIVE backend -- the hand-rolled ADF-over-HDF5 CGNS
-# reader and writer are unchanged and remain the default -- that buys what the
-# raw-HDF5 path cannot have: files in the ADF container (a raw-HDF5 reader can
-# never open one) and the CGNS 3.x layout of NGON_n/NFACE_n polyhedral sections
-# (inline face lengths, no ElementStartOffset), which the MLL absorbs. The
-# CGNS 4.x polyhedral layout needs no cgnslib: the raw HDF5 path reads and
-# writes it. Point CGNS_ROOT at an install; cgnslib ships its own CMake config
+# downloaded. meshio++ reads and writes CGNS over HDF5 itself; what the library
+# adds is reading files in the older ADF container, which its low-level layer
+# copies into an HDF5 file for that reader (src/cpp/src/detail/cgns_adf.cpp).
+# Point CGNS_ROOT at an install; cgnslib ships its own CMake config
 # (targets CGNS::cgns_shared / CGNS::cgns_static), so no Find module is needed
 # and the exported package stays relocatable.
 option(MESHIOPLUSPLUS_WITH_CGNSLIB
-       "Use the official CGNS library for CGNS (ADF containers + the 3.x NGON_n/NFACE_n layout)" OFF)
+       "Use the official CGNS library to read CGNS files in the ADF container" OFF)
 if(MESHIOPLUSPLUS_WITH_CGNSLIB)
   find_package(CGNS CONFIG QUIET)
   if(NOT TARGET CGNS::cgns_shared AND NOT TARGET CGNS::cgns_static AND CGNS_ROOT)
@@ -654,7 +652,8 @@ if(HDF5_FOUND AND NOT EMSCRIPTEN)
   # a theoretical concern. NOTFOUND (find_library's own default when nothing
   # is set yet) is what makes the plain `if(... AND MESHIOPLUSPLUS_HDF5_HL_LIBRARY)`
   # checks below work correctly with no separate not-found variable needed.
-  find_library(MESHIOPLUSPLUS_HDF5_HL_LIBRARY NAMES hdf5_hl HINTS ${_mio_hdf5_hl_hints})
+  # libhdf5_hl: how HDF5 names its static library under MSVC.
+  find_library(MESHIOPLUSPLUS_HDF5_HL_LIBRARY NAMES hdf5_hl libhdf5_hl HINTS ${_mio_hdf5_hl_hints})
 endif()
 if(MESHIOPLUSPLUS_WITH_NETCDF)
   # Also look in ~/.local for a user-built netcdf-c (no-sudo installs).
@@ -667,15 +666,16 @@ endif()
 
 # Polyscope (MIT), the native viewer behind the CLI's `view`/`screenshot`
 # verbs. OFF by default and, unlike every other optional dependency here,
-# attached to the **CLI target only** -- never to meshioplusplus_core_obj. The
-# core, the C API, the Fortran module and the wasm build therefore cannot see
-# it at all, which is what keeps "the core is dependency-free" literally true
-# rather than true-by-default: Polyscope pulls in OpenGL, GLFW and X11.
+# attached to the **CLI target** or to its own plugin (MESHIOPLUSPLUS_BUILD_PLUGINS,
+# cmake/plugins.cmake) -- never to meshioplusplus_core_obj. The core, the C API, the
+# Fortran module and the wasm build therefore cannot see it at all, which is what
+# keeps "the core is dependency-free" literally true rather than true-by-default:
+# Polyscope pulls in OpenGL, GLFW and X11.
 #
 # Vendored as a git submodule at src/cpp/third_party/polyscope (it is in no package
 # manager and its own docs offer only add_subdirectory/FetchContent). It has
 # nested submodules, so `git submodule update --init --recursive` is required;
-# with a plain --init the EXISTS guard below simply leaves the viewer out.
+# with a plain --init the EXISTS guard of cmake/polyscope.cmake leaves the viewer out.
 option(MESHIOPLUSPLUS_WITH_POLYSCOPE
        "Build the CLI's native viewer (needs OpenGL/GLFW; see src/cpp/third_party/polyscope)"
        OFF)
@@ -1194,7 +1194,7 @@ elseif(MESHIOPLUSPLUS_WITH_LZ4)
   message(STATUS "meshio++: lz4 requested but not found - lz4 files fall back to Python")
 endif()
 
-if(MESHIOPLUSPLUS_WITH_DRACO AND draco_FOUND AND NOT EMSCRIPTEN)
+if(MESHIOPLUSPLUS_WITH_DRACO AND draco_FOUND)
   message(STATUS "meshio++: Draco glTF decoding enabled")
   list(APPEND _mio_core_defs MESHIOPLUSPLUS_HAS_DRACO)
   if(TARGET draco::draco_static AND MESHIOPLUSPLUS_PREFER_STATIC_DEPS)
@@ -1207,8 +1207,8 @@ if(MESHIOPLUSPLUS_WITH_DRACO AND draco_FOUND AND NOT EMSCRIPTEN)
 elseif(MESHIOPLUSPLUS_WITH_DRACO)
   message(STATUS "meshio++: Draco requested but not found - Draco glTF stays refused")
 endif()
-if(MESHIOPLUSPLUS_WITH_MESHOPT AND meshoptimizer_FOUND AND NOT EMSCRIPTEN)
-  message(STATUS "meshio++: meshopt glTF decoding enabled")
+if(MESHIOPLUSPLUS_WITH_MESHOPT AND meshoptimizer_FOUND)
+  message(STATUS "meshio++: meshopt glTF compression enabled")
   list(APPEND _mio_core_defs MESHIOPLUSPLUS_HAS_MESHOPT)
   list(APPEND _mio_core_libs meshoptimizer::meshoptimizer)
 elseif(MESHIOPLUSPLUS_WITH_MESHOPT)
@@ -1450,7 +1450,7 @@ endif()
 # its availableFormats()/has*() reporters that is not linked would be a lie.
 # configure-wasm.sh --without-occt leaves OpenCASCADE unrequested instead.
 if(MESHIOPLUSPLUS_WASM_FULL)
-  foreach(_mio_full_lib OCCT ZSTD LZ4 BZIP2 NETGEN MMG KAHIP)
+  foreach(_mio_full_lib OCCT ZSTD LZ4 MESHOPT DRACO BZIP2 NETGEN MMG KAHIP)
     if(MESHIOPLUSPLUS_WITH_${_mio_full_lib} AND NOT "MESHIOPLUSPLUS_HAS_${_mio_full_lib}" IN_LIST _mio_core_defs)
       message(FATAL_ERROR
               "meshio++: the full wasm artifact asks for ${_mio_full_lib} but its wasm32 build was "
@@ -1495,7 +1495,7 @@ elseif(MESHIOPLUSPLUS_WITH_CGNSLIB AND CGNS_LIBRARY AND CGNS_INCLUDE_DIR)
   list(APPEND _mio_core_libs ${CGNS_LIBRARY})
 elseif(MESHIOPLUSPLUS_WITH_CGNSLIB)
   message(STATUS "meshio++: cgnslib requested but not found (set CGNS_ROOT) - "
-                 "ADF containers and NGON_n/NFACE_n sections will raise by name")
+                 "CGNS files in the ADF container will raise by name")
 endif()
 
 if(MESHIOPLUSPLUS_WITH_HDF5 AND HDF5_FOUND)
@@ -1557,31 +1557,11 @@ else()
   message(STATUS "meshio++: Eigen not found/disabled - MED transpose uses the plain loop")
 endif()
 
-# nlohmann/json (header-only, vendored as a git submodule at
-# src/cpp/third_party/json, pinned to v3.12.0): used only by the JSON pipeline
-# front-end (operations/pipeline.cpp's parse_pipeline_*). Optional -- when the
-# submodule is not checked out (e.g. an sdist without submodules) the typed
-# pipeline API still compiles and only the JSON-parsing entry points throw,
-# naming this option. Run `git submodule update --init` to enable it.
-option(MESHIOPLUSPLUS_WITH_JSON "Build the JSON pipeline parser (vendored nlohmann/json)" ON)
-if(MESHIOPLUSPLUS_WITH_JSON AND
-   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/third_party/json/single_include/nlohmann/json.hpp")
-  message(STATUS "meshio++: nlohmann/json enabled (pipeline settings parser)")
-  list(APPEND _mio_core_defs MESHIOPLUSPLUS_HAS_JSON)
-  # PRIVATE for exactly Eigen's reason above: a submodule path inside the
-  # source tree must never leak into meshioplusplusTargets.cmake, and no
-  # installed header names an nlohmann type (pipeline.cpp only).
-  list(APPEND _mio_core_sys_incs
-       ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/third_party/json/single_include)
-else()
-  message(STATUS "meshio++: nlohmann/json not found/disabled - pipeline JSON parsing raises")
-endif()
-
 # gidpost's include dir is PRIVATE for pugixml's exact reason above: only
 # src/cpp/src/formats/gid.cpp names a GiD_ type, no installed header does, and
 # a PUBLIC entry would put the vendored copy on the include path of a
 # consumer that vendors its own gidpost -- Kratos does, at
-# external_libraries/gidpost. The MACRO is PUBLIC, as with HAS_JSON/HAS_EIGEN.
+# external_libraries/gidpost. The MACRO is PUBLIC, as with HAS_EIGEN.
 if(_mio_gidpost_enabled)
   list(APPEND _mio_core_defs MESHIOPLUSPLUS_HAS_GIDPOST)
   if(_mio_gidpost_hdf5)
@@ -1950,6 +1930,13 @@ function(meshioplusplus_add_core_variant backend)
     target_link_options(${_lib} PRIVATE "LINKER:--exclude-libs,${_mio_hidden_archives}")
   endif()
   if(MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
+    # One unversioned file. A wheel is a zip that stores no symbolic links, so
+    # the .so, .so.<abi> and .so.<version> of a versioned library each become a
+    # full copy: 40 MB of every Linux wheel up to v23.1.1. The ABI stays
+    # enforced without the SONAME, by the abi_version_is_<N> symbol every
+    # consumer refers to (detail/abi_version_check.hpp) and by the add-ons' pin.
+    set_property(TARGET ${_lib} PROPERTY VERSION)
+    set_property(TARGET ${_lib} PROPERTY SOVERSION)
     set_target_properties(${_lib} PROPERTIES
       CXX_VISIBILITY_PRESET default C_VISIBILITY_PRESET default
       VISIBILITY_INLINES_HIDDEN OFF
@@ -1982,12 +1969,40 @@ function(meshioplusplus_add_core_variant backend)
     target_compile_definitions(${_lib} PRIVATE MESHIOPLUSPLUS_CORE_BUILDING)
   endif()
 
+  set(_module_install "")
+  if(MESHIOPLUSPLUS_BUILD_MODULE)
+    # The C++20 module, generated by tools/gen_cpp_module.py. Only the interface's
+    # initialiser is compiled into the library: a consumer's build compiles the
+    # interface itself, with its own compiler, from the installed source.
+    target_sources(${_lib} PUBLIC FILE_SET CXX_MODULES
+                   BASE_DIRS src/cpp/modules
+                   FILES src/cpp/modules/meshioplusplus.cppm)
+    set(_module_install FILE_SET CXX_MODULES
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus/modules)
+  endif()
+
   add_library(meshioplusplus::core_${_lc} ALIAS ${_lib})
   install(TARGETS ${_lib} EXPORT meshioplusplusTargets
           LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
           ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+          ${_module_install})
 endfunction()
+
+option(MESHIOPLUSPLUS_BUILD_MODULE
+       "Add the C++20 named module (import meshioplusplus;) to the installable C++ API" OFF)
+if(MESHIOPLUSPLUS_BUILD_MODULE)
+  if(NOT MESHIOPLUSPLUS_INSTALL_CPP)
+    message(FATAL_ERROR
+      "meshio++: MESHIOPLUSPLUS_BUILD_MODULE needs MESHIOPLUSPLUS_INSTALL_CPP=ON")
+  endif()
+  if(CMAKE_VERSION VERSION_LESS 3.28)
+    message(FATAL_ERROR
+      "meshio++: MESHIOPLUSPLUS_BUILD_MODULE needs CMake 3.28 or newer (this is "
+      "${CMAKE_VERSION}), a compiler that scans for modules (GCC 14, Clang 16, "
+      "MSVC 19.34) and the Ninja or Visual Studio 2022 generator")
+  endif()
+endif()
 
 if(MESHIOPLUSPLUS_INSTALL_CPP)
   include(CMakePackageConfigHelpers)
@@ -1997,7 +2012,7 @@ if(MESHIOPLUSPLUS_INSTALL_CPP)
   # without it does not compile.
   install(DIRECTORY src/cpp/include/meshioplusplus/
           DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus
-          FILES_MATCHING PATTERN "*.hpp")
+          FILES_MATCHING PATTERN "*.hpp" PATTERN "plugin_api.h")
 
   foreach(_backend IN LISTS MESHIOPLUSPLUS_INSTALL_CPP_BACKENDS)
     string(TOUPPER "${_backend}" _backend)
@@ -2039,7 +2054,7 @@ endif()
 # it reports what the build actually compiled in: `-DMESHIOPLUSPLUS_WITH_HDF5=OFF`
 # on a machine that happens to have HDF5 now correctly reports "no HDF5".
 # ---------------------------------------------------------------------------
-foreach(_f ZLIB ZSTD LZ4 LZMA BZIP2 DRACO MESHOPT KAHIP CUTCELLS HDF5 NETCDF EIGEN JSON CGNSLIB ADIOS2 TECIO OCCT NETGEN MMG)
+foreach(_f ZLIB ZSTD LZ4 LZMA BZIP2 DRACO MESHOPT KAHIP CUTCELLS HDF5 NETCDF EIGEN CGNSLIB ADIOS2 TECIO OCCT NETGEN MMG)
   if("MESHIOPLUSPLUS_HAS_${_f}" IN_LIST _mio_core_defs)
     set(_mio_has_${_f} TRUE)
   else()
@@ -2050,7 +2065,8 @@ endforeach()
 # Normalized to literal TRUE/FALSE because these are substituted into if()
 # conditions in the generated config: an unset variable would expand to nothing
 # and make `if(X AND )` a hard CMake error at the consumer's find_package().
-foreach(_v _mio_hdf5_needs_mpi _mio_parallel_needs_tbb _mio_hdf5_imported)
+set(_mio_build_module ${MESHIOPLUSPLUS_BUILD_MODULE})
+foreach(_v _mio_hdf5_needs_mpi _mio_parallel_needs_tbb _mio_hdf5_imported _mio_build_module)
   if(${_v})
     set(${_v} TRUE)
   else()
@@ -2072,10 +2088,29 @@ foreach(_pair "zstd_FOUND:_mio_zstd_config" "lz4_FOUND:_mio_lz4_config"
   endif()
 endforeach()
 
+# The directories of both .pc files: relative to the file, so that the prefix can
+# move, unless the packager gives absolute ones (Nix, whose headers and libraries
+# are in different prefixes).
+set(MIO_PC_LIBDIR "\${pcfiledir}/..")
+set(MIO_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+  set(MIO_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+  set(MIO_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+
 # Libs.private for both .pc files: whatever optional deps this configure linked
 # (a static-link aid -- `pkg-config --static --libs`).
 set(MIO_PC_LIBS_PRIVATE "")
+if(MESHIOPLUSPLUS_HAS_CGNSLIB IN_LIST _mio_core_defs)
+  string(APPEND MIO_PC_LIBS_PRIVATE " -lcgns")
+endif()
 if(_mio_has_HDF5)
+  # gidpost calls the high-level library, which a linker must see first
+  if(_mio_gidpost_hdf5)
+    string(APPEND MIO_PC_LIBS_PRIVATE " -lhdf5_hl")
+  endif()
   string(APPEND MIO_PC_LIBS_PRIVATE " -lhdf5")
 endif()
 if(_mio_has_NETCDF)
@@ -2125,6 +2160,46 @@ if(_mio_has_OCCT)
     string(APPEND MIO_PC_LIBS_PRIVATE " -l${_t}")
   endforeach()
 endif()
+# The runtime the parallel backend's templates and the core's objects call.
+if(_meshioplusplus_parallel STREQUAL "OPENMP")
+  foreach(_f IN LISTS OpenMP_CXX_FLAGS)
+    string(APPEND MIO_PC_LIBS_PRIVATE " ${_f}")
+  endforeach()
+elseif(_mio_parallel_needs_tbb)
+  string(APPEND MIO_PC_LIBS_PRIVATE " -ltbb")
+endif()
+if(UNIX AND NOT EMSCRIPTEN)
+  string(APPEND MIO_PC_LIBS_PRIVATE " -pthread")
+  foreach(_f IN LISTS CMAKE_DL_LIBS)
+    string(APPEND MIO_PC_LIBS_PRIVATE " -l${_f}")
+  endforeach()
+endif()
+# A library outside the linker's own directories needs its -L as well: Ubuntu
+# keeps libhdf5 under hdf5/serial, a cluster keeps each package in its prefix.
+set(_mio_pc_dirs "")
+foreach(_lib IN LISTS _mio_core_libs HDF5_C_LIBRARIES)
+  set(_path "")
+  if(TARGET "${_lib}")
+    foreach(_prop IMPORTED_LOCATION IMPORTED_LOCATION_RELEASE IMPORTED_LOCATION_NOCONFIG
+                  IMPORTED_LOCATION_RELWITHDEBINFO)
+      get_target_property(_at "${_lib}" ${_prop})
+      if(_at AND NOT _path)
+        set(_path "${_at}")
+      endif()
+    endforeach()
+  elseif(IS_ABSOLUTE "${_lib}")
+    set(_path "${_lib}")
+  endif()
+  if(_path)
+    get_filename_component(_dir "${_path}" DIRECTORY)
+    if(NOT _dir IN_LIST CMAKE_CXX_IMPLICIT_LINK_DIRECTORIES AND NOT _dir IN_LIST _mio_pc_dirs)
+      list(APPEND _mio_pc_dirs "${_dir}")
+    endif()
+  endif()
+endforeach()
+foreach(_dir IN LISTS _mio_pc_dirs)
+  string(PREPEND MIO_PC_LIBS_PRIVATE " -L${_dir}")
+endforeach()
 
 if(MESHIOPLUSPLUS_BUILD_PYTHON)
   # The pybind11 extension: bindings + the shared core object library.
@@ -2181,10 +2256,7 @@ if(MESHIOPLUSPLUS_BUILD_PYTHON)
   endif()
 endif()
 
-# Provider plugins for the native CLI and the C API (roadmap 4.7.3): shared
-# libraries a host loads through MESHIOPLUSPLUS_PLUGIN_PATH. See cmake/plugins.cmake.
-option(MESHIOPLUSPLUS_BUILD_PLUGINS
-       "Build the OpenCASCADE, Netgen and MMG providers as loadable plugins (not Windows)" OFF)
+# Provider plugins (the option is declared with the providers it looks for).
 if(MESHIOPLUSPLUS_BUILD_PLUGINS)
   include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/plugins.cmake)
 endif()
@@ -2311,6 +2383,9 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
     bindings/c/c_api_mesh.cpp
     bindings/c/c_api_ops_surface.cpp
     bindings/c/c_api_ops_cad.cpp
+    bindings/c/c_api_ops_graph.cpp
+    bindings/c/c_api_arrow.cpp
+    bindings/c/c_api_mcp.cpp
     bindings/c/c_api_ops_field.cpp
     bindings/c/c_api_io.cpp
     bindings/c/c_api_ops_geo.cpp
@@ -2320,6 +2395,11 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
     bindings/c/c_api_ops_render.cpp
     bindings/c/c_api_ops_repair.cpp)
   set_target_properties(meshioplusplus_c_obj PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  # As for meshioplusplus_core_obj above: /MT is chosen per object file.
+  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND MSVC AND NOT MESHIOPLUSPLUS_BUILD_PYTHON)
+    set_property(TARGET meshioplusplus_c_obj PROPERTY
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
   target_include_directories(meshioplusplus_c_obj
     PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/bindings/c/include>)
   # MIO_SHARED/MIO_BUILDING drive the MIO_API dllexport/dllimport macro on
@@ -2345,13 +2425,32 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
   set_target_properties(meshioplusplus PROPERTIES
     VERSION ${PROJECT_VERSION}
     SOVERSION 0)  # C ABI declared unstable pre-1.0 of the C API
+  if(MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    target_link_options(meshioplusplus PRIVATE -static-libgcc -static-libstdc++)
+    if(NOT APPLE)
+      # Exporting the static libstdc++ would mix it with the system's one that R or
+      # Julia has loaded (the #306 crash above), so only the C interface is exported.
+      set(_mio_exports_map ${CMAKE_CURRENT_SOURCE_DIR}/bindings/c/exports.map)
+      target_link_options(meshioplusplus PRIVATE "LINKER:--version-script=${_mio_exports_map}")
+      set_target_properties(meshioplusplus PROPERTIES LINK_DEPENDS ${_mio_exports_map})
+    endif()
+  elseif(MESHIOPLUSPLUS_STATIC_RUNTIME AND MSVC)
+    set_property(TARGET meshioplusplus PROPERTY
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  endif()
 
+  # With Ninja `meshioplusplus` names the CLI's file when the tree builds that too.
+  add_custom_target(meshioplusplus_c_library DEPENDS meshioplusplus)
+
+  # The component `c` is what tools/build_c_library.sh installs out of a tree that
+  # holds the CLI as well.
   install(TARGETS meshioplusplus EXPORT meshioplusplusTargets
-          LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+          LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT c
+          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT c
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT c)
   install(FILES bindings/c/include/meshioplusplus/meshioplusplus.h
-          DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus)
+                src/cpp/include/meshioplusplus/plugin_api.h
+          DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/meshioplusplus COMPONENT c)
   # NOTE: the export set, the package config and the version file are written
   # once, after this block, because MESHIOPLUSPLUS_INSTALL_CPP feeds the same
   # meshioplusplusTargets export -- either option alone must still produce a
@@ -2362,7 +2461,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API)
   configure_file(cmake/meshioplusplus.pc.in
                  ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplus.pc @ONLY)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplus.pc
-          DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig COMPONENT c)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -2374,8 +2473,13 @@ endif()
 if(MESHIOPLUSPLUS_BUILD_C_API OR MESHIOPLUSPLUS_INSTALL_CPP)
   include(CMakePackageConfigHelpers)
 
+  set(_mio_export_modules "")
+  if(MESHIOPLUSPLUS_BUILD_MODULE)
+    set(_mio_export_modules CXX_MODULES_DIRECTORY modules)
+  endif()
   install(EXPORT meshioplusplusTargets NAMESPACE meshioplusplus::
-          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus)
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus
+          ${_mio_export_modules} COMPONENT c)
   configure_package_config_file(cmake/meshioplusplusConfig.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplusConfig.cmake
     INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus)
@@ -2384,7 +2488,7 @@ if(MESHIOPLUSPLUS_BUILD_C_API OR MESHIOPLUSPLUS_INSTALL_CPP)
     COMPATIBILITY SameMajorVersion)
   install(FILES ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplusConfig.cmake
                 ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplusConfigVersion.cmake
-          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus)
+          DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/meshioplusplus COMPONENT c)
 endif()
 
 # A second pkg-config file for the C++ API, deliberately NOT an extension of the
@@ -2397,6 +2501,12 @@ if(MESHIOPLUSPLUS_INSTALL_CPP AND _mio_default_backend_lc)
   set(MIO_CXX_PC_CFLAGS_EXTRA "")
   if(MESHIOPLUSPLUS_NO_STD_SPAN)
     string(APPEND MIO_CXX_PC_CFLAGS_EXTRA " -DMESHIOPLUSPLUS_NO_STD_SPAN")
+  endif()
+  # The .pc file's prefix is two directories above it: in a wheel that is the
+  # package directory, which CMAKE_INSTALL_INCLUDEDIR names once more.
+  set(MIO_CXX_PC_INCLUDEDIR "${MIO_PC_INCLUDEDIR}")
+  if(MESHIOPLUSPLUS_PYTHON_SHARED_CORE)
+    set(MIO_CXX_PC_INCLUDEDIR "\${prefix}/include")
   endif()
   configure_file(cmake/meshioplusplus-cxx.pc.in
                  ${CMAKE_CURRENT_BINARY_DIR}/meshioplusplus-cxx.pc @ONLY)
@@ -2478,7 +2588,7 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
   # The Polyscope payload builder is CLI-side but deliberately Polyscope-free,
   # so its invariants are tested here in the default build -- no OpenGL needed.
   target_sources(meshioplusplus_tests
-                 PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/terminal.cpp
+                 PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/viewers.cpp src/cpp/cli/terminal.cpp
                          src/cpp/cli/render_args.cpp src/cpp/cli/tui/input.cpp
                          src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp
       src/cpp/cli/tui/music.cpp)
@@ -2500,6 +2610,23 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
     # then needs no install RPATH and the per-backend CI legs stay one-target.
     target_link_libraries(meshioplusplus_tests PRIVATE meshioplusplus_c_obj)
   endif()
+
+  # Plugins of the C contract (plugin_api.h): pure C99, one header, nothing linked.
+  # On MSVC the plugin takes the other C runtime than the tests' (/MT against /MD).
+  foreach(_flavour c99 c99refuses)
+    add_library(meshioplusplus_plugin_${_flavour} MODULE tests/cpp/plugin/fake_c_plugin.c)
+    set_target_properties(meshioplusplus_plugin_${_flavour} PROPERTIES
+      PREFIX "" OUTPUT_NAME meshioplusplus_plugin_${_flavour} C_STANDARD 99 C_EXTENSIONS OFF
+      MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+      LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/test_plugins/${_flavour}")
+    target_include_directories(meshioplusplus_plugin_${_flavour} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/include)
+    add_dependencies(meshioplusplus_tests meshioplusplus_plugin_${_flavour})
+  endforeach()
+  target_compile_definitions(meshioplusplus_plugin_c99refuses PRIVATE FAKE_C_PLUGIN_REFUSES)
+  target_compile_definitions(meshioplusplus_tests PRIVATE
+    MESHIOPLUSPLUS_TEST_C_PLUGIN="$<TARGET_FILE:meshioplusplus_plugin_c99>"
+    MESHIOPLUSPLUS_TEST_C_PLUGIN_REFUSES="$<TARGET_FILE:meshioplusplus_plugin_c99refuses>")
 
   if(NOT WIN32)
     # Plugin tests: the executable exports the core's functions (-rdynamic) and
@@ -2613,7 +2740,11 @@ if(MESHIOPLUSPLUS_BUILD_FUZZERS)
   target_link_libraries(meshioplusplus_fuzz_roundtrip PRIVATE meshioplusplus_core_obj)
   add_executable(meshioplusplus_fuzz_pipeline_json tests/fuzz/fuzz_parsers.cpp)
   target_link_libraries(meshioplusplus_fuzz_pipeline_json PRIVATE meshioplusplus_core_obj)
-  set(_mio_extra_fuzzers meshioplusplus_fuzz_roundtrip meshioplusplus_fuzz_pipeline_json)
+  add_executable(meshioplusplus_fuzz_mcp tests/fuzz/fuzz_mcp.cpp)
+  target_link_libraries(meshioplusplus_fuzz_mcp PRIVATE meshioplusplus_core_obj)
+  target_include_directories(meshioplusplus_fuzz_mcp PRIVATE src/cpp/src)
+  set(_mio_extra_fuzzers meshioplusplus_fuzz_roundtrip meshioplusplus_fuzz_pipeline_json
+      meshioplusplus_fuzz_mcp)
   foreach(_op IN LISTS _mio_fuzz_mesh_ops)
     add_executable(meshioplusplus_fuzz_op_${_op} tests/fuzz/fuzz_ops_mesh.cpp)
     target_link_libraries(meshioplusplus_fuzz_op_${_op} PRIVATE meshioplusplus_core_obj)
@@ -2682,12 +2813,12 @@ if(MESHIOPLUSPLUS_BUILD_TESTS)
         add_test(NAME fuzz_regression_${_fmt}
                  COMMAND meshioplusplus_fuzz_replay -format=${_fmt} ${_d})
       endif()
-      # The h5m input is a huge metadata allocation that HDF5 reports as an
-      # error only when null allocations are allowed, as the instrumented
-      # HDF5 campaign runs (fuzz.yml). Keep the sanitizer policy of the leg
-      # and allow null allocations for this one replay.
-      if(_fmt STREQUAL "h5m")
-        set_tests_properties(fuzz_regression_h5m PROPERTIES
+      # An h5m and a fluent_h5 input make HDF5 ask for a huge metadata
+      # allocation, which it reports as an error only when null allocations are
+      # allowed, as the HDF5 campaigns run (fuzz.yml). Keep the sanitizer policy
+      # of the leg and allow null allocations for these replays.
+      if(_fmt STREQUAL "h5m" OR _fmt STREQUAL "fluent_h5")
+        set_tests_properties(fuzz_regression_${_fmt} PROPERTIES
           ENVIRONMENT "ASAN_OPTIONS=detect_leaks=1:abort_on_error=1:strict_string_checks=1:allocator_may_return_null=1")
       endif()
     endif()
@@ -2746,32 +2877,28 @@ if(MESHIOPLUSPLUS_BUILD_CLI)
     src/cpp/cli/cli_ops_mesh.cpp
     src/cpp/cli/cli_ops_remesh.cpp
     src/cpp/cli/cli_data.cpp)
-  target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/terminal.cpp
+  target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/view_payload.cpp src/cpp/cli/viewers.cpp src/cpp/cli/terminal.cpp
                                            src/cpp/cli/render_args.cpp src/cpp/cli/tui/input.cpp
                                            src/cpp/cli/tui/loop.cpp src/cpp/cli/tui/probe.cpp src/cpp/cli/tui/session_file.cpp src/cpp/cli/tui/series.cpp
       src/cpp/cli/tui/music.cpp)
   target_link_libraries(meshioplusplus_cli PRIVATE meshioplusplus_core_obj)
-  if(NOT WIN32)
-    # Plugins (MESHIOPLUSPLUS_PLUGIN_PATH) resolve the core's functions from the CLI.
+  if(NOT WIN32 AND NOT (MESHIOPLUSPLUS_STATIC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"))
+    # A plugin of the C++ contract resolves the core's functions from the CLI. Not with
+    # a static libstdc++: exporting that would mix it with the system's, which the
+    # libraries of the other plugins load (the #306 crash above). Such a CLI takes the
+    # plugins of the C contract, which need nothing of it.
     set_target_properties(meshioplusplus_cli PROPERTIES ENABLE_EXPORTS ON)
   endif()
   target_compile_definitions(meshioplusplus_cli
     PRIVATE MESHIOPLUSPLUS_CLI_VERSION="${PROJECT_VERSION}")
 
-  # The viewer half. PRIVATE on purpose -- nothing else in the project may
-  # acquire an OpenGL dependency through it. EXCLUDE_FROM_ALL keeps Polyscope's
-  # own examples and tests out of the build.
+  # The viewer. PRIVATE on purpose -- nothing else in the project may acquire an
+  # OpenGL dependency through it.
   if(MESHIOPLUSPLUS_WITH_POLYSCOPE AND NOT EMSCRIPTEN)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/cpp/third_party/polyscope/CMakeLists.txt")
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/polyscope.cmake)
+    if(TARGET polyscope)
       message(STATUS "meshio++: Polyscope viewer enabled (CLI only)")
-      add_subdirectory(src/cpp/third_party/polyscope EXCLUDE_FROM_ALL)
-      if(TARGET polyscope)
-        get_target_property(_ps_incs polyscope INTERFACE_INCLUDE_DIRECTORIES)
-        if(_ps_incs)
-          set_target_properties(polyscope PROPERTIES INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_ps_incs}")
-        endif()
-      endif()
-      target_sources(meshioplusplus_cli PRIVATE src/cpp/cli/polyscope_view.cpp)
+      target_sources(meshioplusplus_cli PRIVATE src/cpp/providers/polyscope/polyscope_provider.cpp)
       target_link_libraries(meshioplusplus_cli PRIVATE polyscope)
       target_compile_definitions(meshioplusplus_cli PRIVATE MESHIOPLUSPLUS_HAS_POLYSCOPE)
     else()

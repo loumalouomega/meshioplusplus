@@ -1726,3 +1726,32 @@ def test_native_convert_compression_gzips_an_openfoam_case(tmp_path):
         ["convert", str(infile), str(tmp_path / "o.vtu"), "--compression", "gzip"]
     )
     assert code != 0
+
+
+def test_native_convert_and_tile_compress_gltf(tmp_path):
+    if NATIVE is None:
+        pytest.skip("no native CLI built")
+    axis = np.linspace(0.0, 1.0, 21)
+    x, y = (a.ravel() for a in np.meshgrid(axis, axis))
+    i = (np.arange(20)[:, None] * 21 + np.arange(20)).ravel()
+    infile = tmp_path / "in.vtu"
+    mio.write(
+        infile,
+        mio.Mesh(
+            np.column_stack([x, y, x * y]),
+            [("quad", np.column_stack([i, i + 1, i + 22, i + 21]))],
+        ),
+    )
+    packed, plain = str(tmp_path / "packed.glb"), str(tmp_path / "plain.glb")
+    flag = ["--compression", "meshopt"]
+    run = [NATIVE, "convert", str(infile), packed, *flag]
+    done = subprocess.run(run, capture_output=True, text=True)
+    if done.returncode != 0:  # a build without the library says so
+        assert "MESHOPT" in done.stderr
+        return
+    assert _native(["convert", str(infile), plain])[0] == 0
+    assert os.path.getsize(packed) < os.path.getsize(plain)
+    assert b"EXT_meshopt_compression" in open(packed, "rb").read()
+    tiles = tmp_path / "tiles"
+    assert _native(["tile", str(infile), str(tiles), *flag])[0] == 0
+    assert b"EXT_meshopt_compression" in (tiles / "tiles/0/0_0_0.glb").read_bytes()

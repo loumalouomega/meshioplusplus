@@ -77,8 +77,7 @@
 #include "closed_facets.hpp"
 #include "step_stream.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A freeform B-spline face for a patch (v17.12.0, `fit_cad`'s native
 /// backend outside the legacy mode): written as a `B_SPLINE_SURFACE_WITH_KNOTS`
@@ -447,5 +446,4 @@ std::int64_t step_fan_next(const std::vector<std::int64_t>& rStart,
     return -1;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

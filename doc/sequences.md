@@ -111,6 +111,10 @@ mp.write_sequence("series.xdmf",
 
 A fan-in to XDMF needs no help: the series records its own step times, and a later `sequence_entries` on it reports `file`.
 
+### Write options
+
+Further keyword arguments of `write_sequence` go to the format's own writer, and one it does not take is a `TypeError` naming those it does. An XDMF series takes `data_format="HDF"` or `"XML"`, and `compression="gzip"` with a level in `compression_opts` (4 when left out) for its HDF5 companion; a VTKHDF series takes [the options of its `TimeSeriesWriter`](./vtkhdf_time_series.md), `dataset_type` included. GiD, Selafin and UGRID series take none. Before v24.0.0 these five ignored every option.
+
 ## `{step}` and `{index}`
 
 `{index}` is the plain decimal index. `{step}` is that index zero-padded to `max(4, digits(count - 1))`, so a 12-step run writes `out_0000 … out_0011` and a 20000-step run widens to `out_00005` rather than sorting wrongly in a directory listing.
@@ -163,7 +167,7 @@ Two different questions, answered two different ways:
 
 **Fan-out is the answer for everything else**, which is most of the format table.
 
-> **Directory stores in a glob.** `pmsh` and `zarr` write a *directory* per step, and a DOLFINx VTX file is a `.bp` directory, which an ordinary file glob would skip. `read_sequence("out_*.pmsh")` and `read_sequence("run_*.bp")` match them anyway: a plan entry is a file, or a directory whose suffix is one of those three. Deliberately narrower than "any directory", so an unrelated subdirectory that happens to match a pattern is still ignored. The C++ `sequence_expand` keeps `.bp` directories (v16.13.0) and not the other two, which costs nothing there — `pmsh` and `zarr` are Python-only and unreadable from that surface. An Elmer mesh directory has no suffix, so both globs keep a matching directory by its files instead (`mesh.header`, or a `partitioning.N` child), since v16.17.0: `read_sequence("step_*")` over `step_1/`, `step_2/`… reads one Elmer mesh per step. An OpenFOAM case is not kept, since it holds several steps itself.
+> **Directory stores in a glob.** `pmsh` and `zarr` write a *directory* per step, and a DOLFINx VTX file is a `.bp` directory, which an ordinary file glob would skip. `read_sequence("out_*.pmsh")` and `read_sequence("run_*.bp")` match them anyway: a plan entry is a file, a directory whose suffix is one of those three, or an Elmer mesh directory or [AMReX plotfile](./formats/amrex.md), known by its files. Deliberately narrower than "any directory", so an unrelated subdirectory that happens to match a pattern is still ignored. The C++ `sequence_expand` keeps the same three (`.bp` since v16.13.0, the other two since v24.0.0). An Elmer mesh directory has no suffix, so both globs keep a matching directory by its files instead (`mesh.header`, or a `partitioning.N` child), since v16.17.0: `read_sequence("step_*")` over `step_1/`, `step_2/`… reads one Elmer mesh per step. An OpenFOAM case is not kept, since it holds several steps itself.
 
 ## Never a silent truncation
 

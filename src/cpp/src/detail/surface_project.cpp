@@ -47,7 +47,7 @@ int spj_count(const NurbsPatch& rPatch, std::size_t D) {
 }  // namespace
 
 SurfaceProjector::SurfaceProjector(const BrepSurfaceEval& rSurface, const NurbsPatch& rPatch)
-    : pSurface(&rSurface) {
+    : mpSurface(&rSurface) {
     const auto& r_b = rSurface.Box();
     const int nu = spj_count(rPatch, 0), nv = spj_count(rPatch, 1);
     for (int j = 0; j <= nv; ++j)
@@ -62,18 +62,18 @@ SurfaceProjector::SurfaceProjector(const BrepSurfaceEval& rSurface, const NurbsP
 }
 
 double SurfaceProjector::Polish(const EdgeVec3& rP, std::array<double, 2>& rUv) const {
-    const auto& r_b = pSurface->Box();
+    const auto& r_b = mpSurface->Box();
     const double eps_u = 1e-14 * std::max(1.0, r_b[1] - r_b[0]);
     const double eps_v = 1e-14 * std::max(1.0, r_b[3] - r_b[2]);
     const auto dist = [&](double U, double V) {
         EdgeVec3 x{};
-        pSurface->Eval(U, V, x.data(), nullptr, nullptr);
+        mpSurface->Eval(U, V, x.data(), nullptr, nullptr);
         return vec3_norm(vec3_sub(x, rP));
     };
     double best = dist(rUv[0], rUv[1]);
     for (int it = 0; it < 50; ++it) {
         double s[3], su[3], sv[3], suu[3], suv[3], svv[3];
-        pSurface->Eval2(rUv[0], rUv[1], s, su, sv, suu, suv, svv);
+        mpSurface->Eval2(rUv[0], rUv[1], s, su, sv, suu, suv, svv);
         const double r[3] = {s[0] - rP[0], s[1] - rP[1], s[2] - rP[2]};
         const double g0 = detail::MathUtils::Dot(r, su), g1 = detail::MathUtils::Dot(r, sv);
         double h00 = detail::MathUtils::Dot(su, su) + detail::MathUtils::Dot(r, suu);
@@ -141,7 +141,7 @@ std::array<double, 2> SurfaceProjector::Project(const EdgeVec3& rP, EdgeVec3& rX
             best_uv = uv;
         }
     }
-    pSurface->Eval(best_uv[0], best_uv[1], rX.data(), nullptr, nullptr);
+    mpSurface->Eval(best_uv[0], best_uv[1], rX.data(), nullptr, nullptr);
     return best_uv;
 }
 

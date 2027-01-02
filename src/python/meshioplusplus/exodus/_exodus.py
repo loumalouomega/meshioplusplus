@@ -11,9 +11,11 @@ import re
 import numpy as np
 
 from .. import _ghosts, _node_order, _provenance
-from .._common import warn
+from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
+from .._files import is_nemesis_member
 from .._mesh import Mesh, topological_dimension
+from .._read_limits import open_netcdf
 
 exodus_to_meshio_type = {
     "SPHERE": "vertex",
@@ -52,8 +54,8 @@ exodus_to_meshio_type = {
     "HEX27": "hexahedron27",
     #
     "TETRA": "tetra",
-    "TETRA4": "tetra4",
-    "TET4": "tetra4",
+    "TETRA4": "tetra",
+    "TET4": "tetra",
     "TETRA8": "tetra8",
     "TETRA10": "tetra10",
     "TETRA14": "tetra14",
@@ -64,8 +66,45 @@ exodus_to_meshio_type = {
     "WEDGE6": "wedge",
     "WEDGE": "wedge",
     "WEDGE15": "wedge15",
+    "WEDGE18": "wedge18",
 }
 meshio_to_exodus_type = {v: k for k, v in exodus_to_meshio_type.items()}
+meshio_to_exodus_type["tetra"] = "TETRA"
+meshio_to_exodus_type["tetra4"] = "TET4"
+
+# The cell types of each family of element names (`_cell_type_of`).
+_FAMILIES = {
+    **dict.fromkeys(("SPHERE", "CIRCLE", "POINT"), ("vertex",)),
+    **dict.fromkeys(
+        ("BEAM", "BAR", "TRUSS", "ROD", "EDGE"), ("line", "line3", "line4")
+    ),
+    **dict.fromkeys(
+        ("TRI", "TRIANGLE", "TRISHELL"), ("triangle", "triangle6", "triangle7")
+    ),
+    "QUAD": ("quad", "quad5", "quad8", "quad9"),
+    "SHELL": ("quad", "quad8", "quad9", "triangle", "triangle6"),
+    **dict.fromkeys(("TET", "TETRA"), ("tetra", "tetra8", "tetra10", "tetra14")),
+    **dict.fromkeys(
+        ("HEX", "HEXAHEDRON"),
+        ("hexahedron", "hexahedron9", "hexahedron20", "hexahedron27"),
+    ),
+    "WEDGE": ("wedge", "wedge15", "wedge18"),
+    **dict.fromkeys(("PYRAMID", "PYRA"), ("pyramid", "pyramid13", "pyramid14")),
+}
+
+
+def _cell_type_of(elem_type, n):
+    """The mesh cell type of an element block: its ``elem_type``, an exact name of
+    the table when the node count agrees, else the family the name's letters give
+    with that count ("HEX" of 27 nodes is a hexahedron27, "SHELL" of 3 a
+    triangle), as SEACAS's own tools decide; ``None`` when there is no such type.
+    Twin of ``exo_cell_type``."""
+    exact = exodus_to_meshio_type.get(elem_type)
+    if exact is not None and num_nodes_per_cell.get(exact) == n:
+        return exact
+    family = _FAMILIES.get(re.split(r"\d", elem_type, maxsplit=1)[0], ())
+    return next((t for t in family if num_nodes_per_cell.get(t) == n), None)
+
 
 #: ``cell_data`` name prefix marking an Exodus per-element attribute. Twin of
 #: ``kExodusAttributePrefix`` in ``src/cpp/include/meshioplusplus/formats/exodus.hpp``
@@ -217,10 +256,17 @@ def read(filename, time_step=0, piece=None):
     return mesh
 
 
-def _read_one(filename, time_step=0):  # noqa: C901
-    import netCDF4
+def _open(filename):
+    try:
+        return open_netcdf(filename)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ReadError(f"Exodus: cannot open '{filename}': {exc}") from None
 
-    with netCDF4.Dataset(filename) as nc:
+
+def _read_one(filename, time_step=0):  # noqa: C901
+    with _open(filename) as nc:
         # assert nc.version == np.float32(5.1)
         # assert nc.api_version == np.float32(5.1)
         # assert nc.floating_point_word_size == 8
@@ -230,6 +276,12 @@ def _read_one(filename, time_step=0):  # noqa: C901
         # assert b''.join(nc.variables['coor_names'][2]) == b'Z'
 
         points = np.zeros((len(nc.dimensions["num_nodes"]), 3))
+        # Our own files: the points' dimension and type are the variables'.
+        exact_points = (
+            EXACT_POINTS in nc.ncattrs() and int(nc.getncattr(EXACT_POINTS)) == 1
+        )
+        axes = {}
+        point_arrays, cell_arrays = [], []
         point_data_names = []
         number_maps = {}  # node_num_map / elem_num_map, the global ids
         cell_data_names = []
@@ -323,6 +375,8 @@ def _read_one(filename, time_step=0):  # noqa: C901
                 ragged_counts[_block_suffix(key, "ebepecnt") or 1] = np.asarray(
                     value[:], dtype=np.int64
                 )
+            elif key[:7] == "facconn" and "connect" + key[7:] in nc.variables:
+                pass  # the faces of ordinary elements, which their nodes give
             elif key[:7] == "facconn":
                 # NFACED element block: the face ids of every element
                 value.set_auto_mask(False)
@@ -338,9 +392,13 @@ def _read_one(filename, time_step=0):  # noqa: C901
             elif key[:6] == "fbconn":
                 # face block: the node ids of every face
                 value.set_auto_mask(False)
-                face_nodes[_block_suffix(key, "fbconn") or 1] = (
-                    np.asarray(value[:], dtype=np.int64).ravel() - 1
-                )
+                k = _block_suffix(key, "fbconn") or 1
+                nodes = np.asarray(value[:], dtype=np.int64)
+                if nodes.ndim == 2:
+                    # (faces, nodes per face): a face block of one shape, which
+                    # has no fbepecnt
+                    face_counts.setdefault(k, np.full(len(nodes), nodes.shape[1]))
+                face_nodes[k] = nodes.ravel() - 1
             elif key[:7] == "connect" and _elem_type(value) == "NSIDED":
                 value.set_auto_mask(False)
                 k = int(key[7:] or 1)
@@ -350,9 +408,11 @@ def _read_one(filename, time_step=0):  # noqa: C901
                 )
             elif key[:7] == "connect":
                 elem_type = _elem_type(value)
-                if elem_type not in exodus_to_meshio_type:
+                meshio_type = _cell_type_of(
+                    elem_type, value.shape[1] if value.ndim == 2 else 1
+                )
+                if meshio_type is None:
                     raise ReadError(f"Exodus: unknown element type {elem_type}")
-                meshio_type = exodus_to_meshio_type[elem_type]
                 block_keys.append(int(key[7:] or 1))
                 # Exodus's quadratic solids list their nodes in SEACAS's order,
                 # the "exodus" entries of the node-ordering registry.
@@ -365,6 +425,8 @@ def _read_one(filename, time_step=0):  # noqa: C901
                 number_maps[key] = np.asarray(value[:], dtype=np.int64).ravel()
             elif key == "coord":
                 points = nc.variables["coord"][:].T
+            elif key in ("coordx", "coordy", "coordz") and exact_points:
+                axes[key] = np.asarray(value[:])
             elif key == "coordx":
                 points[:, 0] = value[:]
             elif key == "coordy":
@@ -393,13 +455,21 @@ def _read_one(filename, time_step=0):  # noqa: C901
             elif key == "name_nod_var":
                 value.set_auto_mask(False)
                 point_data_names = [b"".join(c).decode("UTF-8") for c in value[:]]
+                point_arrays = _split_arrays(value, point_data_names)
             elif key[:12] == "vals_nod_var":
                 idx = 0 if len(key) == 12 else int(key[12:]) - 1
                 value.set_auto_mask(False)
-                pd[idx] = _slice_step(value, key)
+                values = _slice_step(value, key)
+                if len(key) == 12 and values.ndim == 2:
+                    # The classic layout of the Exodus II 2.x API, one variable for
+                    # them all: vals_nod_var(time_step, num_nod_var, num_nodes).
+                    pd.update(enumerate(values))
+                else:
+                    pd[idx] = values
             elif key == "name_elem_var":
                 value.set_auto_mask(False)
                 cell_data_names = [b"".join(c).decode("UTF-8") for c in value[:]]
+                cell_arrays = _split_arrays(value, cell_data_names)
             elif key[:13] == "vals_elem_var":
                 # eb: element block
                 m = re.match("vals_elem_var(\\d+)?(?:eb(\\d+))?", key)
@@ -446,19 +516,40 @@ def _read_one(filename, time_step=0):  # noqa: C901
             elif key.startswith("side_ss"):  # side set: Exodus side numbers
                 side_sides[int(key[7:] or 1)] = np.asarray(value[:])
 
-        cells, block_keys = _resolve_ragged_blocks(
-            cells, block_keys, ragged_counts, ragged_faces, face_counts, face_nodes
+        # Blocks in the file's own order, whatever that of its variables.
+        order = sorted(range(len(cells)), key=block_keys.__getitem__)
+        cells, block_keys, block_rows = _resolve_ragged_blocks(
+            [cells[k] for k in order],
+            [block_keys[k] for k in order],
+            ragged_counts,
+            ragged_faces,
+            face_counts,
+            face_nodes,
         )
+        elements = _element_order([len(c[1]) for c in cells], block_keys, block_rows)
 
-        # merge element block data; can't handle blocks yet
-        for k, value in cd.items():
-            cd[k] = np.concatenate(list(value.values()))
+        if axes:
+            points = np.column_stack([axes[k] for k in sorted(axes)])
+
+        for k, name in enumerate(point_data_names):
+            if k not in pd:
+                raise ReadError(f"Exodus: no values for the nodal variable '{name}'")
+
+        # The arrays this library split itself first, each as it was.
+        point_data = {}
+        joined = set()
+        for first, count, trailing, name in point_arrays:
+            joined.update(range(first, first + count))
+            point_data[name] = np.column_stack(
+                [pd[k] for k in range(first, first + count)]
+            ).reshape(-1, *trailing)
+        rest = [k for k in range(len(point_data_names)) if k not in joined]
+        point_data_names = [point_data_names[k] for k in rest]
+        pd = {k: pd[old] for k, old in enumerate(rest)}
 
         # Check if there are any <name>R, <name>Z tuples or <name>X, <name>Y, <name>Z
         # triplets in the point data. If yes, they belong together.
         single, double, triple = categorize(point_data_names)
-
-        point_data = {}
         for name, idx in single:
             point_data[name] = pd[idx]
         for name, idx0, idx1 in double:
@@ -466,19 +557,38 @@ def _read_one(filename, time_step=0):  # noqa: C901
         for name, idx0, idx1, idx2 in triple:
             point_data[name] = np.column_stack([pd[idx0], pd[idx1], pd[idx2]])
 
+        cell_trailing = {}
+        for first, count, trailing, name in cell_arrays:
+            span = range(first, first + count)
+            if not all(k in cd for k in span):
+                continue
+            blocks = set.intersection(*(set(cd[k]) for k in span))
+            stacked = {b: np.column_stack([cd[k][b] for k in span]) for b in blocks}
+            if not stacked:
+                continue
+            for k in span:
+                del cd[k]
+            cd[first], cell_data_names[first] = stacked, name
+            cell_trailing[first] = trailing
+
         cell_data = {}
-        k = 0
-        for _, cell in cells:
-            n = len(cell)
-            for name, data in zip(cell_data_names, cd.values()):
-                if name not in cell_data:
-                    cell_data[name] = []
-                cell_data[name].append(data[k : k + n])
-            k += n
+        for k, name in enumerate(cell_data_names):
+            if k in cd:
+                cell_data[name] = _element_variable(
+                    name, cd[k], [len(c[1]) for c in cells], block_keys, block_rows
+                )
+                if k in cell_trailing:
+                    cell_data[name] = [
+                        a.reshape(len(a), *cell_trailing[k]) for a in cell_data[name]
+                    ]
 
         cell_data.update(
             _attributes_to_cell_data(
-                [len(cell) for _, cell in cells], block_keys, attribs, attrib_names
+                [len(cell) for _, cell in cells],
+                block_keys,
+                block_rows,
+                attribs,
+                attrib_names,
             )
         )
 
@@ -492,6 +602,7 @@ def _read_one(filename, time_step=0):  # noqa: C901
         number_maps.get("elem_num_map"), sum(len(c[1]) for c in cells)
     )
     if cell_ids is not None:
+        cell_ids = cell_ids[elements]
         cell_data[_ghosts.GLOBAL_CELL_ID] = np.split(
             cell_ids, np.cumsum([len(c[1]) for c in cells])[:-1]
         )
@@ -546,6 +657,8 @@ def _read_one(filename, time_step=0):  # noqa: C901
         side_elems,
         side_sides,
         len(mesh.points),
+        block_keys,
+        elements,
     )
     # Side channel like `.regions`/`.info`: `read_metadata`'s generic
     # (no-native-core) fallback builds its summary from an already-read Mesh
@@ -690,11 +803,90 @@ def _add_assembly_regions(mesh, assemblies):
 _TYPE_NAMES = {1: "element block", 2: "node set", 3: "side set", 16: "assembly"}
 
 
+def _assemblies_for_write(mesh):
+    """The mesh's own assemblies, or those its regions describe."""
+    piece = getattr(mesh, "_exodus_piece", None)
+    if piece is not None:
+        return piece.assemblies
+    return getattr(mesh, "exodus_assemblies", None) or _assemblies_from_regions(mesh)
+
+
+def _assemblies_from_regions(mesh):
+    """The assemblies the cell regions describe, for a mesh that brings none of its
+    own. Twin of ``exo_assemblies_from_regions``, which has the rules."""
+    named = {}
+    for r in getattr(mesh, "regions", None) or []:
+        named.setdefault(r.name, []).append(r)
+    bases = np.cumsum([0] + [len(cb.data) for cb in mesh.cells])
+
+    def blocks_of(entries):
+        """The blocks a region is made of; none when it holds part of one."""
+        out = [
+            k
+            for k in range(len(mesh.cells))
+            if bases[k + 1] > bases[k] and np.isin(bases[k], entries)
+        ]
+        size = sum(int(bases[k + 1] - bases[k]) for k in out)
+        whole = [np.arange(bases[k], bases[k + 1]) for k in out]
+        same = size == len(entries) and out
+        return out if same and np.array_equal(np.concatenate(whole), entries) else []
+
+    def segments(path):
+        return [s for s in path.split("/") if s]
+
+    found, has_name = {}, set()
+    for name in sorted(named):
+        if len(named[name]) != 1 or named[name][0].kind != "cell":
+            continue
+        blocks = blocks_of(np.asarray(named[name][0].entries))
+        if not blocks:
+            continue
+        nested = len(segments(name)) > 1
+        if len(blocks) > 1 or nested or any(n.startswith(name + "/") for n in named):
+            if "/".join(segments(name)) == name:
+                found[name] = blocks
+        else:
+            has_name.add(blocks[0])
+    for k in range(len(mesh.cells)):
+        over = [p for p, blocks in found.items() if blocks == [k]]
+        if over and k not in has_name:
+            del found[max(over, key=lambda p: len(segments(p)))]
+    if not found:
+        return []
+
+    def leaf(path):
+        return path.rpartition("/")[2]
+
+    leaves = [leaf(p) for p in found]
+    linked, out = set(), []
+    for path, blocks in found.items():  # sorted: a parent before what is below it
+        below = [p for p in found if p.rpartition("/")[0] == path]
+        a = {"name": leaf(path) if path in linked else path, "id": len(out) + 1}
+        # a chain of leaves gives the path back only from a root down
+        whole_path = path in linked or "/" not in path
+        unique = all(leaves.count(leaf(p)) == 1 for p in below)
+        if (
+            whole_path
+            and unique
+            and set().union(*(found[p] for p in below)) == {*blocks}
+        ):
+            linked.update(below)
+            a.update(type=16, members=[leaf(p) for p in below])
+        else:
+            a.update(type=1, members=blocks)
+        out.append(a)
+    names = _block_names_from_regions(mesh, _assembly_paths(out))
+    for a in out:
+        if a["type"] == 1:
+            a["members"] = [names[k] or f"Block {k}" for k in a["members"]]
+    return out
+
+
 def _write_assemblies(rootgrp, mesh, node_sets, side_sets):
     """``mesh.exodus_assemblies`` as ``assembly_entity<id>`` variables, their members
     mapped to the ids this write gives the blocks and sets. Twin of
     ``exo_put_assemblies``."""
-    assemblies = getattr(mesh, "exodus_assemblies", None) or []
+    assemblies = _assemblies_for_write(mesh)
     if not assemblies:
         return
     blocks = _block_names_from_regions(mesh)
@@ -705,7 +897,9 @@ def _write_assemblies(rootgrp, mesh, node_sets, side_sets):
         for m in a["members"]:
             found = None
             if kind == 1:
-                found = next((k for k, b in enumerate(blocks) if b == m), None)
+                found = next(
+                    (k for k, b in enumerate(blocks) if (b or f"Block {k}") == m), None
+                )
             elif kind in (2, 3):
                 found = next(
                     (
@@ -797,10 +991,12 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
     element's face ids and ``ebepecnt{k}`` how many each has; the faces are the
     rows of the face blocks (``fbconn{j}``, ``fbepecnt{j}``) numbered through
     them in block order. Polyhedra are grouped by node count into
-    ``polyhedron<N>`` blocks, in first-seen order.
+    ``polyhedron<N>`` blocks, in first-seen order; the third value returned says
+    which elements of its file block each mesh block holds (``None``: all, in
+    order).
     """
     if not any(isinstance(d, tuple) for _, d in cells):
-        return cells, block_keys
+        return cells, block_keys, [None] * len(cells)
     face_rows = []
     for j in sorted(face_nodes):
         sizes = face_counts.get(j)
@@ -814,10 +1010,12 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
         ]
     out_cells = []
     out_keys = []
+    out_rows = []
     for (cell_type, data), key in zip(cells, block_keys):
         if not isinstance(data, tuple):
             out_cells.append((cell_type, data))
             out_keys.append(key)
+            out_rows.append(None)
             continue
         per_element = counts.get(key)
         if per_element is None:
@@ -832,6 +1030,7 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
             rows = [flat[offsets[i] : offsets[i + 1]] for i in range(len(per_element))]
             out_cells.append(("polygon", rows))
             out_keys.append(key)
+            out_rows.append(None)
             continue
         ids = faces[key]
         if offsets[-1] != len(ids):
@@ -842,14 +1041,52 @@ def _resolve_ragged_blocks(cells, block_keys, counts, faces, face_counts, face_n
         for i in range(len(per_element)):
             cell = [face_rows[f] for f in ids[offsets[i] : offsets[i + 1]]]
             n = np.unique(np.concatenate(cell)).size if cell else 0
-            groups.setdefault(n, []).append(cell)
+            groups.setdefault(n, []).append((i, cell))
         for n, group in groups.items():
-            out_cells.append((f"polyhedron{n}", group))
+            out_cells.append((f"polyhedron{n}", [cell for _, cell in group]))
             out_keys.append(key)
-    return out_cells, out_keys
+            out_rows.append(np.array([i for i, _ in group], dtype=np.int64))
+    return out_cells, out_keys, out_rows
 
 
-def _attributes_to_cell_data(block_sizes, block_keys, attribs, attrib_names):
+def _element_order(block_sizes, block_keys, block_rows):
+    """The file element of each mesh cell. A block of polyhedra becomes one mesh
+    block per node count, so its elements no longer run in mesh order. Twin of
+    ``ExoElementOrder``."""
+    out, first, at = [], 0, 0
+    for b, (n, rows) in enumerate(zip(block_sizes, block_rows)):
+        if b == 0 or block_keys[b] != block_keys[b - 1]:
+            first = at
+        out.append(first + rows if rows is not None else np.arange(at, at + n))
+        at += n
+    return np.concatenate(out).astype(np.int64) if out else np.zeros(0, dtype=np.int64)
+
+
+def _element_variable(name, of_block, block_sizes, block_keys, block_rows):
+    """An element variable as one array per mesh block, NaN on a block the file has
+    no values for (a zero of ``elem_var_tab``)."""
+    first = np.asarray(next(iter(of_block.values())))
+    out = []
+    for n, key, rows in zip(block_sizes, block_keys, block_rows):
+        values = of_block.get(key - 1)
+        if values is None:
+            dtype = first.dtype if first.dtype.kind == "f" else np.float64
+            out.append(np.full((n,) + first.shape[1:], np.nan, dtype=dtype))
+            continue
+        total = sum(m for m, k in zip(block_sizes, block_keys) if k == key)
+        if len(values) != total:
+            raise ReadError(
+                f"Exodus: the values of element variable '{name}' do not fit block {key}"
+            )
+        out.append(values if rows is None else values[rows])
+    if len({a.dtype for a in out}) > 1:
+        out = [a.astype(np.float64) for a in out]
+    return out
+
+
+def _attributes_to_cell_data(
+    block_sizes, block_keys, block_rows, attribs, attrib_names
+):
     """Turn Exodus per-element attributes into ``cell_data`` arrays.
 
     Twin of ``exo_add_attributes`` in ``src/cpp/src/formats/exodus.cpp`` — KEEP
@@ -886,6 +1123,8 @@ def _attributes_to_cell_data(block_sizes, block_keys, attribs, attrib_names):
             values = np.full(n, np.nan)
             column = columns.get(b)
             if column is not None:
+                if block_rows[b] is not None:
+                    column = column[block_rows[b]]
                 m = min(n, len(column))
                 values[:m] = column[:m]
             blocks.append(values)
@@ -905,6 +1144,8 @@ def _build_regions(  # noqa: C901
     side_elems,
     side_sides,
     num_points,
+    block_keys,
+    elements,
 ):
     """Turn Exodus element blocks, node sets and side sets into Regions.
 
@@ -918,16 +1159,23 @@ def _build_regions(  # noqa: C901
     total_cells = int(bases[-1]) if len(bases) else 0
     regions = []
 
-    # Element blocks -> Cell regions. The name and tag come from per-block
-    # arrays, which is what keeps two blocks of the SAME element type
-    # distinguishable — exactly what a materials assignment depends on.
-    for b, cb in enumerate(cells):
+    # Element blocks -> Cell regions, one per file block whatever number of mesh
+    # blocks it became. The name and tag come from per-block arrays at the file's
+    # own block number (a block without elements has no `connect{k}`), which is
+    # what keeps two blocks of the SAME element type distinguishable — exactly
+    # what a materials assignment depends on.
+    for first, cb in enumerate(cells):
+        key = block_keys[first]
+        if first > 0 and block_keys[first - 1] == key:
+            continue
+        last = first + block_keys.count(key)
+        b = max(key, 1) - 1
         tag = eb_ids[b] if b < len(eb_ids) else -1
         regions.append(
             Region(
                 _group_name(eb_names, eb_ids, b, "Block"),
                 "cell",
-                np.arange(bases[b], bases[b + 1], dtype=np.int64),
+                np.arange(bases[first], bases[last], dtype=np.int64),
                 dim=topological_dimension.get(cb.type, -1),
                 tag=tag,
             )
@@ -949,6 +1197,7 @@ def _build_regions(  # noqa: C901
     # Side sets -> Side regions: (global cell, local facet) pairs. The facet goes
     # through exodus_face_index; an unmappable pair is skipped rather than stored
     # pointing at the wrong face.
+    cell_of = np.argsort(elements)  # file element -> mesh cell
     for k, set_id in enumerate(sorted(side_elems)):
         elems = np.asarray(side_elems[set_id], dtype=np.int64).ravel() - 1
         sides = np.asarray(side_sides.get(set_id, []), dtype=np.int64).ravel()
@@ -956,6 +1205,7 @@ def _build_regions(  # noqa: C901
         for g, side in zip(elems, sides):
             if g < 0 or g >= total_cells:
                 continue
+            g = cell_of[g]
             b = int(np.searchsorted(bases, g, side="right")) - 1
             if b < 0 or b >= len(cells):
                 continue
@@ -1046,7 +1296,7 @@ numpy_to_exodus_dtype = {
 }
 
 
-def _block_names_from_regions(mesh):
+def _block_names_from_regions(mesh, assembly_paths=None):
     """One name per cell block, from the ``Cell`` region covering exactly it.
 
     The inverse of the reader's element-block half: it gives every ``connect{k}``
@@ -1056,12 +1306,17 @@ def _block_names_from_regions(mesh):
     ``""`` — which is what SEACAS itself writes when it has none. Twin of
     ``exo_block_names_from_regions`` in the C++ writer.
     """
+    piece = getattr(mesh, "_exodus_piece", None)
+    if piece is not None:
+        return piece.block_names
     names = ["" for _ in mesh.cells]
     regions = getattr(mesh, "regions", None) or []
     if not regions:
         return names
     # An assembly's region (roadmap 8.5) does not name a block.
-    skip = set(_assembly_paths(getattr(mesh, "exodus_assemblies", None) or []))
+    if assembly_paths is None:
+        assembly_paths = _assembly_paths(_assemblies_for_write(mesh))
+    skip = set(assembly_paths)
     bases = [0]
     for cb in mesh.cells:
         bases.append(bases[-1] + len(cb.data))
@@ -1080,7 +1335,133 @@ def _block_names_from_regions(mesh):
     return names
 
 
-def _write_element_variables(rootgrp, mesh):
+# The attribute of a name variable saying which variables are the components of one
+# array: for each, its first variable (0-based), its number of trailing dimensions,
+# and those. Twin of the C++ `kExoShapes` and `kExoExactPoints`.
+SHAPES = "meshio_shapes"
+EXACT_POINTS = "meshio_exact_points"
+
+
+def _component_suffix(trailing, component):
+    """What the name of an array's component ends in: Exodus holds scalars only, and
+    names a vector's ``<name>X``, ``<name>Y``, ``<name>Z``."""
+    if tuple(trailing) == (3,):
+        return "XYZ"[component]
+    if all(d == 1 for d in trailing):
+        return ""
+    return f"_{component + 1}"
+
+
+def _num_components(shape):
+    return int(np.prod(shape[1:], dtype=np.int64)) if len(shape) > 1 else 1
+
+
+class _Variables:
+    """The arrays of one kind (nodal or element) as the variables they become."""
+
+    def __init__(self):
+        self.names = []  # by variable
+        self.shapes = []  # the `meshio_shapes` attribute
+        self.first = [0]  # by array: its first variable
+
+    def add(self, name, shape):
+        trailing = [int(d) for d in shape[1:]]
+        if trailing:
+            self.shapes += [len(self.names), len(trailing), *trailing]
+        self.names += [
+            name + _component_suffix(trailing, c) for c in range(_num_components(shape))
+        ]
+        self.first.append(len(self.names))
+
+    def define(self, rootgrp, dim, variable):
+        rootgrp.createDimension(dim, len(self.names))
+        var = rootgrp.createVariable(variable, "S1", (dim, "len_string"))
+        var.set_auto_mask(False)
+        if self.shapes:
+            var.setncattr(SHAPES, np.asarray(self.shapes, dtype=np.int64))
+        for k, name in enumerate(self.names):
+            encoded = name.encode("utf-8")
+            if encoded:
+                var[k, : len(encoded)] = np.frombuffer(encoded, dtype="S1")
+
+
+def _data_variables(mesh):
+    """``(nodal arrays, their variables, element arrays, their variables)``."""
+    nodal, element = _Variables(), _Variables()
+    nodal_names = sorted(n for n in mesh.point_data if n != _ghosts.GLOBAL_NODE_ID)
+    for name in nodal_names:
+        nodal.add(name, np.shape(mesh.point_data[name]))
+    element_names = []
+    is_piece = getattr(mesh, "_exodus_piece", None) is not None
+    for name in sorted(mesh.cell_data):
+        if name.startswith(ATTRIBUTE_PREFIX) or name == _ghosts.GLOBAL_CELL_ID:
+            continue
+        if is_piece and name == _ghosts.PARTITION_PART:
+            continue
+        shapes = [np.shape(a) for a in mesh.cell_data[name]]
+        if (
+            not shapes
+            or len(shapes) != len(mesh.cells)
+            or len({_num_components(shape) for shape in shapes}) != 1
+        ):
+            warn(
+                f"Exodus: cell_data '{name}' does not have one shape on every one of "
+                f"the {len(mesh.cells)} blocks; not written as an element variable."
+            )
+            continue
+        element_names.append(name)
+        element.add(name, shapes[0])
+    return nodal_names, nodal, element_names, element
+
+
+def _write_components(rootgrp, prefix, first, suffix, entries, data):
+    """``<prefix><k><suffix>(time_step, entries)`` for each component of ``data``."""
+    data = np.asarray(data)
+    columns = data.reshape(len(data), -1) if data.size else data
+    for c in range(_num_components(data.shape)):
+        var = rootgrp.createVariable(
+            f"{prefix}{first + c + 1}{suffix}",
+            numpy_to_exodus_dtype[data.dtype.name],
+            ("time_step", entries),
+            fill_value=False,
+        )
+        if data.size:
+            var[0] = columns[:, c]
+
+
+def _split_arrays(value, names):
+    """The arrays ``meshio_shapes`` describes, as ``(first, count, trailing, name)``, or
+    none when the attribute does not fit the names (a tool rewrote them)."""
+    if SHAPES not in value.ncattrs():
+        return []
+    v = [int(x) for x in np.atleast_1d(np.asarray(value.getncattr(SHAPES)))]
+    out, at, following = [], 0, 0
+    while at < len(v):
+        if at + 2 > len(v) or not following <= v[at] < len(names):
+            return []
+        first, ndim = v[at], v[at + 1]
+        trailing = v[at + 2 : at + 2 + ndim]
+        if ndim < 1 or len(trailing) != ndim or min(trailing) < 1:
+            return []
+        count = 1
+        for extent in trailing:
+            count *= extent
+        if count > len(names) - first:
+            return []
+        suffix = _component_suffix(trailing, 0)
+        if not names[first].endswith(suffix):
+            return []
+        name = names[first][: len(names[first]) - len(suffix)]
+        if names[first : first + count] != [
+            name + _component_suffix(trailing, c) for c in range(count)
+        ]:
+            return []
+        out.append((first, count, trailing, name))
+        at, following = at + 2 + ndim, first + count
+    return out
+
+
+def _write_element_variables(rootgrp, mesh, names, variables):
     """Write ordinary ``cell_data`` as Exodus element variables.
 
     ``name_elem_var`` plus one ``vals_elem_var{j}eb{k}`` per (variable, block),
@@ -1089,51 +1470,24 @@ def _write_element_variables(rootgrp, mesh):
     per-element *attributes* and already went out as ``attrib{k}``, a different
     Exodus concept — which is exactly why that prefix has to be explicit.
 
-    Trailing dimensions become extra netCDF dimensions, as the nodal-variable
-    path already does, so a multi-component cell field round-trips rather than
-    being dropped. Standard Exodus element variables are scalar per element, so
-    a k>1 array here is a meshio++ extension of the same kind the nodal path is.
-    Twin of the C++ writer's identical block.
+    An array of several values per cell is one variable per component, as Exodus
+    has scalars only. Twin of the C++ writer's identical block.
     """
-    var_names = sorted(
-        n
-        for n in mesh.cell_data
-        if not n.startswith(ATTRIBUTE_PREFIX) and n != _ghosts.GLOBAL_CELL_ID
-    )
-    if not var_names:
+    if not variables.names:
         return
-
-    rootgrp.createDimension("num_elem_var", len(var_names))
-    name_var = rootgrp.createVariable(
-        "name_elem_var", "S1", ("num_elem_var", "len_string")
-    )
-    name_var.set_auto_mask(False)
+    variables.define(rootgrp, "num_elem_var", "name_elem_var")
     tab = rootgrp.createVariable("elem_var_tab", "i4", ("num_el_blk", "num_elem_var"))
-    tab[:, :] = np.ones((len(mesh.cells), len(var_names)), dtype="i4")
-
-    for j, name in enumerate(var_names):
-        for i, ch in enumerate(name[:33]):
-            name_var[j, i] = ch.encode()
-        blocks = mesh.cell_data[name]
-        if len(blocks) != len(mesh.cells):
-            warn(
-                f"Exodus: cell_data '{name}' covers {len(blocks)} of "
-                f"{len(mesh.cells)} blocks; not written as an element variable."
+    tab[:, :] = np.ones((len(mesh.cells), len(variables.names)), dtype="i4")
+    for j, name in enumerate(names):
+        for k, arr in enumerate(mesh.cell_data[name]):
+            _write_components(
+                rootgrp,
+                "vals_elem_var",
+                variables.first[j],
+                f"eb{k + 1}",
+                f"num_el_in_blk{k + 1}",
+                arr,
             )
-            continue
-        for k, arr in enumerate(blocks):
-            arr = np.asarray(arr)
-            dims = ["time_step", f"num_el_in_blk{k + 1}"]
-            for i, extent in enumerate(arr.shape[1:]):
-                dn = f"dim_elem_var{j}_{k}_{i}"
-                if dn not in rootgrp.dimensions:
-                    rootgrp.createDimension(dn, extent)
-                dims.append(dn)
-            dtype = numpy_to_exodus_dtype[arr.dtype.name]
-            data = rootgrp.createVariable(
-                f"vals_elem_var{j + 1}eb{k + 1}", dtype, tuple(dims), fill_value=False
-            )
-            data[0] = arr
 
 
 def _write_attributes(rootgrp, mesh):
@@ -1188,7 +1542,7 @@ def _sets_for_write(mesh, kind):
     from .._regions import block_bases
 
     # An assembly's region (roadmap 8.5) goes back as the assembly, not as a set.
-    skip = set(_assembly_paths(getattr(mesh, "exodus_assemblies", None) or []))
+    skip = set(_assembly_paths(_assemblies_for_write(mesh)))
     regions = sorted(
         (r for r in mesh.regions if r.kind == kind and r.name not in skip),
         key=lambda r: (r.name, r.dim, r.tag),
@@ -1272,15 +1626,22 @@ def _write_file(filename, mesh, emit_step=True, double_time=False):
 
     node_sets = _sets_for_write(mesh, "point")
     side_sets = _sets_for_write(mesh, "side")
-    string_size = max(
-        [33] + [len(s[0].encode("utf-8")) + 1 for s in node_sets + side_sets]
+    nodal_names, nodal, element_names, element = (
+        _data_variables(mesh) if emit_step else ([], _Variables(), [], _Variables())
     )
+    names = [s[0] for s in node_sets + side_sets] + nodal.names + element.names
+    string_size = max([33] + [len(n.encode("utf-8")) + 1 for n in names])
     with netCDF4.Dataset(filename, "w") as rootgrp:
         # set global data
         rootgrp.title = "\n".join(_provenance.lines(_provenance.SlotTier.BLOCK))
         rootgrp.version = np.float32(5.1)
         rootgrp.api_version = np.float32(5.1)
         rootgrp.floating_point_word_size = 8
+        # The large model of the Exodus library: `coordx`... and one variable per nodal
+        # variable. Without it the library looks for the other names.
+        rootgrp.file_size = np.int32(1)
+        # The points are read back as they were, not as (n, 3) doubles.
+        rootgrp.setncattr(EXACT_POINTS, np.int32(1))
 
         # set dimensions
         total_num_elems = sum(len(c.data) for c in mesh.cells)
@@ -1325,12 +1686,13 @@ def _write_file(filename, mesh, emit_step=True, double_time=False):
         coor_names[1, 0] = b"Y"
         if mesh.points.shape[1] == 3:
             coor_names[2, 0] = b"Z"
-        data = rootgrp.createVariable(
-            "coord",
-            numpy_to_exodus_dtype[mesh.points.dtype.name],
-            ("num_dim", "num_nodes"),
-        )
-        data[:] = mesh.points.T
+        for c, axis in enumerate("xyz"[: mesh.points.shape[1]]):
+            data = rootgrp.createVariable(
+                f"coord{axis}",
+                numpy_to_exodus_dtype[mesh.points.dtype.name],
+                ("num_nodes",),
+            )
+            data[:] = mesh.points[:, c]
         _write_number_maps(rootgrp, mesh)
 
         # cells
@@ -1372,41 +1734,20 @@ def _write_file(filename, mesh, emit_step=True, double_time=False):
         _write_face_blocks(rootgrp, face_blocks)
 
         _write_attributes(rootgrp, mesh)
-        _write_element_variables(rootgrp, mesh)
+        _write_element_variables(rootgrp, mesh, element_names, element)
 
-        # point data
-        # The variable `name_nod_var` holds the names and indices of the node variables, the
-        # variables `vals_nod_var{1,2,...}` hold the actual data.
-        nodal = {
-            k: v for k, v in mesh.point_data.items() if k != _ghosts.GLOBAL_NODE_ID
-        }
-        num_nod_var = len(nodal)
-        if num_nod_var > 0:
-            rootgrp.createDimension("num_nod_var", num_nod_var)
-            # set names
-            point_data_names = rootgrp.createVariable(
-                "name_nod_var", "S1", ("num_nod_var", "len_string")
-            )
-            point_data_names.set_auto_mask(False)
-            for k, name in enumerate(nodal.keys()):
-                for i, letter in enumerate(name):
-                    point_data_names[k, i] = letter.encode()
-
-            # Set data. ParaView might have some problems here, see
-            # <https://gitlab.kitware.com/paraview/paraview/-/issues/18403>.
-            for k, (name, data) in enumerate(nodal.items()):
-                for i, s in enumerate(data.shape):
-                    rootgrp.createDimension(f"dim_nod_var{k}{i}", s)
-                dims = ["time_step"] + [
-                    f"dim_nod_var{k}{i}" for i in range(len(data.shape))
-                ]
-                node_data = rootgrp.createVariable(
-                    f"vals_nod_var{k + 1}",
-                    numpy_to_exodus_dtype[data.dtype.name],
-                    tuple(dims),
-                    fill_value=False,
+        # Point data: `name_nod_var` holds the names, `vals_nod_var{1,2,...}` the values.
+        if nodal.names:
+            nodal.define(rootgrp, "num_nod_var", "name_nod_var")
+            for j, name in enumerate(nodal_names):
+                _write_components(
+                    rootgrp,
+                    "vals_nod_var",
+                    nodal.first[j],
+                    "",
+                    "num_nodes",
+                    mesh.point_data[name],
                 )
-                node_data[0] = data
 
         _write_info_records(rootgrp, mesh)
         _write_qa_records(rootgrp, mesh)
@@ -1416,6 +1757,8 @@ def _write_file(filename, mesh, emit_step=True, double_time=False):
         _write_sets(rootgrp, node_sets)
         _write_assemblies(rootgrp, mesh, node_sets, side_sets)
         _write_sets(rootgrp, side_sets, side=True)
+        if getattr(mesh, "_exodus_piece", None) is not None:
+            _write_piece(rootgrp, mesh, mesh._exodus_piece)
         if emit_step:
             _write_set_variables(rootgrp, mesh, node_sets, side_sets)
 
@@ -1574,7 +1917,276 @@ def _write_globals(rootgrp, mesh):
     values[0] = [v for _, v in globals_]
 
 
+class _Piece:
+    """What a member of a Nemesis family says besides its own mesh. Twin of ``ExoPiece``."""
+
+    def __init__(self, mesh, assemblies, block_names, node_sets, side_sets, count):
+        self.assemblies = assemblies
+        self.block_names = block_names
+        # The whole mesh's counts.
+        self.num_nodes = len(mesh.points)
+        self.block_sizes = [len(c.data) for c in mesh.cells]
+        self.node_sets = [(s[1], len(s[2])) for s in node_sets]
+        self.side_sets = [(s[1], len(s[2])) for s in side_sets]
+        self.count = count
+        # Local 1-based numbers: the nodes no other piece has and the others, the
+        # elements with no side on another piece and the others.
+        self.internal_nodes, self.border_nodes = [], []
+        self.internal_elems, self.border_elems = [], []
+        # By neighbouring piece, what is shared with it, in the order both have it.
+        self.node_maps, self.elem_maps = {}, {}
+
+
+def _write_piece(rootgrp, mesh, piece):
+    """The Nemesis part of a family's member, as SEACAS's ``decomp`` lays it out. Twin
+    of ``exo_put_piece``."""
+
+    def ints(name, dim, values):
+        values = np.asarray(values, dtype=np.int64)
+        fits = values.size == 0 or np.abs(values).max() <= np.iinfo(np.int32).max
+        rootgrp.createVariable(name, "i4" if fits else "i8", (dim,))[:] = values
+
+    rootgrp.nemesis_file_version = np.float32(2.6)
+    rootgrp.nemesis_api_version = np.float32(2.6)
+    rootgrp.createDimension("num_nodes_global", piece.num_nodes)
+    rootgrp.createDimension("num_elems_global", sum(piece.block_sizes))
+    rootgrp.createDimension("num_processors", piece.count)
+    rootgrp.createDimension("num_procs_file", 1)
+    rootgrp.createVariable("nem_ftype", "i4", ())[...] = 0
+
+    rootgrp.createDimension("num_el_blk_global", len(piece.block_sizes))
+    ints("el_blk_ids_global", "num_el_blk_global", range(len(piece.block_sizes)))
+    ints("el_blk_cnt_global", "num_el_blk_global", piece.block_sizes)
+    ints("eb_status", "num_el_blk", [int(len(c.data) > 0) for c in mesh.cells])
+    for sets, prefix, entries in (
+        (piece.node_sets, "ns", "node"),
+        (piece.side_sets, "ss", "side"),
+    ):
+        if sets:
+            dim = f"num_{prefix}_global"
+            rootgrp.createDimension(dim, len(sets))
+            ints(f"{prefix}_ids_global", dim, [tag for tag, _ in sets])
+            ints(f"{prefix}_{entries}_cnt_global", dim, [n for _, n in sets])
+            ints(f"{prefix}_df_cnt_global", dim, [0] * len(sets))
+
+    for status, dim, name, values in (
+        ("int_n_stat", "num_int_node", "node_mapi", piece.internal_nodes),
+        ("bor_n_stat", "num_bor_node", "node_mapb", piece.border_nodes),
+        ("ext_n_stat", "num_ext_node", "node_mape", []),
+        ("int_e_stat", "num_int_elem", "elem_mapi", piece.internal_elems),
+        ("bor_e_stat", "num_bor_elem", "elem_mapb", piece.border_elems),
+    ):
+        ints(status, "num_procs_file", [int(len(values) > 0)])
+        if len(values):
+            rootgrp.createDimension(dim, len(values))
+            ints(name, dim, values)
+
+    # The communication maps, one after another; `*_data_idx` is where each ends.
+    for kind, maps, columns in (
+        ("n", piece.node_maps, ("nids",)),
+        ("e", piece.elem_maps, ("eids", "sids")),
+    ):
+        if not maps:
+            continue
+        neighbours = sorted(maps)
+        sizes = [len(maps[p]) for p in neighbours]
+        dim, count = f"num_{kind}_cmaps", f"{kind}cnt_cmap"
+        rootgrp.createDimension(dim, len(maps))
+        rootgrp.createDimension(count, sum(sizes))
+        ints(f"{kind}_comm_ids", dim, neighbours)
+        ints(f"{kind}_comm_stat", dim, [1] * len(maps))
+        ints(f"{kind}_comm_data_idx", dim, np.cumsum(sizes))
+        rows = np.concatenate(
+            [np.reshape(maps[p], (-1, len(columns))) for p in neighbours]
+        )
+        for c, column in enumerate(columns):
+            ints(f"{kind}_comm_{column}", count, rows[:, c])
+        ints(f"{kind}_comm_proc", count, np.repeat(neighbours, sizes))
+
+
+def _family_ids(arrays, count, name):
+    """A mesh's global ids, or ``1..n`` when it has none that number its rows apart. Twin
+    of ``exo_family_ids``."""
+    if arrays is None:
+        return np.arange(1, count + 1)
+    arrays = [np.asarray(a).ravel() for a in arrays]
+    if (
+        sum(a.size for a in arrays) == count
+        and arrays
+        and all(np.issubdtype(a.dtype, np.integer) for a in arrays)
+    ):
+        ids = np.concatenate(arrays).astype(np.int64)
+        if ids.size == 0 or (ids.min() > 0 and len(np.unique(ids)) == ids.size):
+            return ids
+    warn(
+        f"Exodus: '{name}' does not number the {count} entries of the mesh with positive "
+        f"integers of their own; the family is numbered 1 to {count}"
+    )
+    return np.arange(1, count + 1)
+
+
+def _family_parts(mesh, count):
+    """The part of every cell, block-major. Twin of ``exo_family_parts``."""
+    blocks = mesh.cell_data[_ghosts.PARTITION_PART]
+    if len(blocks) != len(mesh.cells) or any(b is None for b in blocks):
+        raise WriteError("Exodus: partition:part must cover every cell block")
+    blocks = [np.asarray(b) for b in blocks]
+    for b, c in zip(blocks, mesh.cells):
+        if b.size != len(c.data) or not np.issubdtype(b.dtype, np.integer):
+            raise WriteError("Exodus: partition:part must hold one integer per cell")
+    flat = [b.ravel().astype(np.int64) for b in blocks]
+    parts = np.concatenate(flat) if flat else np.zeros(0, np.int64)
+    bad = parts[(parts < 0) | (parts >= count)]
+    if bad.size:
+        raise WriteError(
+            f"Exodus: partition:part holds {bad[0]}, and the family's name says "
+            f"{count} pieces"
+        )
+    empty = np.flatnonzero(np.bincount(parts, minlength=count) == 0)
+    if empty.size:
+        raise WriteError(
+            f"Exodus: piece {empty[0]} of the {count} of the family's name has no cell"
+        )
+    return parts
+
+
+def _shared_sides(mesh, bases, shared):
+    """``(cell, side)`` of every side of shared nodes only, grouped by its corners in the
+    order both pieces list them."""
+    from .._skin import _CELL_FACES
+    from .._surface import _CELL_EDGES
+
+    groups = {}
+    for b, block in enumerate(mesh.cells):
+        base_type = _EXODUS_FACET_BASE.get(block.type, block.type)
+        table = _CELL_FACES.get(block.type) or _CELL_EDGES.get(block.type)
+        if base_type not in _EXODUS_SIDE_TO_FACET or not table or not len(block.data):
+            continue
+        for side, facet in enumerate(_EXODUS_SIDE_TO_FACET[base_type], 1):
+            _, corners, local = table[facet]
+            nodes = np.asarray(block.data)[:, list(local[:corners])]
+            for c in np.flatnonzero(shared[nodes].all(axis=1)):
+                key = tuple(sorted([-1] * (4 - corners) + nodes[c].tolist()))
+                groups.setdefault(key, []).append((bases[b] + int(c), side))
+    return [sorted(groups[key]) for key in sorted(groups)]
+
+
+def _write_family(base, count, mesh):
+    """The members of the Nemesis family ``base`` of ``count`` pieces, one per value of
+    ``partition:part``. Twin of ``exo_write_family``."""
+    from .._crop import _subset_py
+    from .._regions import Region, block_bases
+
+    parts = _family_parts(mesh, count)
+    if any(isinstance(c.data, list) or np.ndim(c.data) != 2 for c in mesh.cells):
+        raise WriteError(
+            "Exodus: a family of polygons or polyhedra of different sizes needs the C++ core"
+        )
+    bases = [int(b) for b in block_bases(mesh.cells)]
+    kept = [
+        [
+            np.flatnonzero(parts[bases[b] : bases[b + 1]] == p)
+            for b in range(len(mesh.cells))
+        ]
+        for p in range(count)
+    ]
+    num_points = len(mesh.points)
+    has = np.zeros((count, num_points), dtype=bool)
+    for p in range(count):
+        for block, rows in zip(mesh.cells, kept[p]):
+            has[p, np.asarray(block.data)[rows]] = True
+    owners = has.sum(axis=0)
+    if (owners == 0).any():
+        warn(
+            f"Exodus: {int((owners == 0).sum())} points belong to no cell and so to no "
+            "piece; not written"
+        )
+    ids = mesh.point_data.get(_ghosts.GLOBAL_NODE_ID)
+    node_ids = _family_ids(
+        None if ids is None else [ids], num_points, _ghosts.GLOBAL_NODE_ID
+    )
+    cell_ids = _family_ids(
+        mesh.cell_data.get(_ghosts.GLOBAL_CELL_ID), len(parts), _ghosts.GLOBAL_CELL_ID
+    )
+    assemblies = _assemblies_for_write(mesh)
+    names = _block_names_from_regions(mesh)
+    sets = _sets_for_write(mesh, "point"), _sets_for_write(mesh, "side")
+    pieces = [_Piece(mesh, assemblies, names, *sets, count) for _ in range(count)]
+
+    # Every cell's and every node's number in its piece: cells block-major, nodes
+    # ascending (what `_subset_py` gives them).
+    cell_number = np.zeros(len(parts), dtype=np.int64)
+    for p in range(count):
+        mine = parts == p
+        cell_number[mine] = np.arange(1, mine.sum() + 1)
+    node_number = np.cumsum(has, axis=1)
+    for p, piece in enumerate(pieces):
+        piece.internal_nodes = node_number[p][has[p] & (owners == 1)]
+        piece.border_nodes = node_number[p][has[p] & (owners > 1)]
+        for q in range(count):
+            both = has[p] & has[q]
+            if q != p and both.any():
+                piece.node_maps[q] = node_number[p][both]
+    at_border = np.zeros(len(parts), dtype=bool)
+    for group in _shared_sides(mesh, bases, owners > 1):
+        for i, (cell_a, side_a) in enumerate(group):
+            for cell_b, side_b in group[i + 1 :]:
+                a, b = int(parts[cell_a]), int(parts[cell_b])
+                if a == b:
+                    continue
+                at_border[[cell_a, cell_b]] = True
+                pieces[a].elem_maps.setdefault(b, []).append(
+                    (cell_number[cell_a], side_a)
+                )
+                pieces[b].elem_maps.setdefault(a, []).append(
+                    (cell_number[cell_b], side_b)
+                )
+    for p, piece in enumerate(pieces):
+        piece.internal_elems = cell_number[(parts == p) & ~at_border]
+        piece.border_elems = cell_number[(parts == p) & at_border]
+
+    for p, piece in enumerate(pieces):
+        out, point_map, cell_maps = _subset_py(mesh, kept[p], False)
+        out.point_data[_ghosts.GLOBAL_NODE_ID] = node_ids[has[p]]
+        out.cell_data[_ghosts.GLOBAL_CELL_ID] = [
+            cell_ids[bases[b] + rows] for b, rows in enumerate(kept[p])
+        ]
+        # Every set in every member, empty or not. The blocks' names are the whole's.
+        cell_map = np.full(len(parts), -1, dtype=np.int64)
+        cell_map[parts == p] = np.arange((parts == p).sum())
+        regions = []
+        for region in mesh.regions:
+            entries = np.asarray(region.entries, dtype=np.int64)
+            if region.kind == "point":
+                entries = point_map[entries]
+                entries = entries[entries >= 0]
+            elif region.kind == "side":
+                entries = np.column_stack([cell_map[entries[:, 0]], entries[:, 1]])
+                entries = entries[entries[:, 0] >= 0]
+            else:
+                continue
+            regions.append(
+                Region(region.name, region.kind, entries, region.dim, region.tag)
+            )
+        out.regions = regions
+        out.info = getattr(mesh, "info", None)
+        out.qa_records = getattr(mesh, "qa_records", None)
+        out._exodus_piece = piece
+        # SEACAS's name: the piece as wide as the count.
+        _write_file(f"{base}.{count}.{p:0{len(str(count))}d}", out)
+
+
 def write(filename, mesh):
+    """Write a file, or the whole Nemesis family when ``filename`` is a member's
+    (``mesh.e.4.0``) and ``partition:part`` says which piece each cell is in."""
+    if _ghosts.PARTITION_PART in mesh.cell_data and is_nemesis_member(filename):
+        base, count, _ = str(filename).rsplit(".", 2)
+        if not 1 <= int(count) <= 1000000:
+            raise WriteError(
+                f"Exodus: '{filename}' does not name a family of 1 to 1000000 pieces"
+            )
+        _write_family(base, int(count), mesh)
+        return
     _write_file(filename, mesh)
 
 
@@ -1635,35 +2247,39 @@ class TimeSeriesWriter:
             )
         fields = []
         nodal = sorted(n for n in mesh.point_data if n != _ghosts.GLOBAL_NODE_ID)
-        for j, name in enumerate(nodal, 1):
-            fields.append(
-                (
-                    name,
-                    f"vals_nod_var{j}",
-                    np.asarray(mesh.point_data[name]),
-                    len(mesh.points),
-                )
-            )
+        following = 0
+        for name in nodal:
+            data = np.asarray(mesh.point_data[name])
+            fields.append((name, "vals_nod_var", following, "", data, len(mesh.points)))
+            following += _num_components(data.shape)
         names = sorted(
             n
             for n in mesh.cell_data
             if not n.startswith(ATTRIBUTE_PREFIX) and n != _ghosts.GLOBAL_CELL_ID
         )
-        for j, name in enumerate(names, 1):
-            if len(mesh.cell_data[name]) != len(mesh.cells):
+        following = 0
+        for name in names:
+            blocks = [np.asarray(a) for a in mesh.cell_data[name]]
+            if len(blocks) != len(mesh.cells):
                 raise WriteError(
                     f"Exodus: series field '{name}' must cover every cell block"
                 )
-            for b, data in enumerate(mesh.cell_data[name], 1):
+            counts = {_num_components(a.shape) for a in blocks}
+            if len(counts) > 1:
+                raise WriteError(f"Exodus: series field '{name}' has an invalid shape")
+            for b, data in enumerate(blocks, 1):
                 fields.append(
                     (
                         name,
-                        f"vals_elem_var{j}eb{b}",
-                        np.asarray(data),
+                        "vals_elem_var",
+                        following,
+                        f"eb{b}",
+                        data,
                         len(mesh.cells[b - 1].data),
                     )
                 )
-        for name, _, data, rows in fields:
+            following += counts.pop() if counts else 0
+        for name, _, _, _, data, rows in fields:
             if not name or len(name.encode("utf-8")) > 33 or "\0" in name:
                 raise WriteError(
                     "Exodus: series field names must contain 1 to 33 non-NUL bytes"
@@ -1671,7 +2287,8 @@ class TimeSeriesWriter:
             if data.ndim == 0 or data.shape[0] != rows or 0 in data.shape[1:]:
                 raise WriteError(f"Exodus: series field '{name}' has an invalid shape")
         schema = [
-            (name, var, data.dtype.str, data.shape) for name, var, data, _ in fields
+            (name, prefix, first, suffix, data.dtype.str, data.shape)
+            for name, prefix, first, suffix, data, _ in fields
         ]
         if self._schema is not None and schema != self._schema:
             raise WriteError("Exodus: series field schema changed")
@@ -1685,9 +2302,11 @@ class TimeSeriesWriter:
             self._file = netCDF4.Dataset(self.filename, "r+")
             self._schema = schema
             self._geometry = None
-        for _, var, data, _ in fields:
+        for _, prefix, first, suffix, data, _ in fields:
             if data.size:
-                self._file.variables[var][self.num_steps] = data
+                for c, column in enumerate(data.reshape(len(data), -1).T):
+                    var = self._file.variables[f"{prefix}{first + c + 1}{suffix}"]
+                    var[self.num_steps] = column
         self._file.variables["time_whole"][self.num_steps] = float(time)
         self.num_steps += 1
 

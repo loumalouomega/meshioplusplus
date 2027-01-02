@@ -1,5 +1,6 @@
 """PLOT3D (roadmap 2.4.2): every variant generated here, read in both engines."""
 
+import pathlib
 import struct
 
 import numpy as np
@@ -9,6 +10,8 @@ import meshioplusplus as mio
 from meshioplusplus import _fallback
 from meshioplusplus._fortran_records import fortran_record
 from meshioplusplus.plot3d import _plot3d
+
+_VTK_FILES = pathlib.Path(__file__).resolve().parent / "meshes" / "plot3d_vtk"
 
 
 def _blocks(dim=3):
@@ -179,3 +182,180 @@ def test_a_mesh_that_is_not_blocks_is_refused(tmp_path):
     for writer in (mio.plot3d.write, _plot3d.write):
         with pytest.raises(mio.WriteError, match="plot3d:dims"):
             writer(tmp_path / "x.x", mesh)
+
+
+# --- files other programs wrote ---------------------------------------------------
+
+_PAIRS = [
+    ("multi-bin.xyz", "multi-bin-oflow.q", [[8, 12, 12]] * 2),
+    ("multi-bin-2D.xyz", "multi-bin-2D.q", [[11, 17, 1]] * 2),
+]
+
+
+@pytest.mark.parametrize("grid, solution, dims", _PAIRS)
+def test_blunt_fin(engine, grid, solution, dims):
+    mesh = engine(_VTK_FILES / grid, solution=_VTK_FILES / solution)
+    assert np.asarray(mesh.field_data["plot3d:dims"]).tolist() == dims
+    np.testing.assert_allclose(mesh.points.min(axis=0), [-7.81575, 0, 0], atol=1e-5)
+    # Mach number, angle of attack, Reynolds number and time of the run.
+    reference = np.asarray(mesh.field_data["plot3d:q_reference"])
+    np.testing.assert_allclose(reference, [[2.95, 0.0, 2.1e6, 1.3911]] * 2, rtol=1e-6)
+    # The state is physical only with its five columns in order: no point gains more
+    # density than bringing the free stream to rest does, and the pressure is positive.
+    density = mesh.point_data["density"]
+    speed = np.linalg.norm(mesh.point_data["momentum"], axis=1) / density
+    pressure = 0.4 * (mesh.point_data["energy"] - 0.5 * density * speed**2)
+    assert 0 < density.min() and density.max() < (1 + 0.2 * 2.95**2) ** 2.5
+    assert 0 < pressure.min()
+    assert speed.max() < (2.95**2 + 5) ** 0.5  # expansion into a vacuum
+    overflow = mesh.field_data.get("plot3d:overflow_reference")
+    if "oflow" in solution:
+        assert np.asarray(overflow).shape == (2, 12)
+    else:
+        assert overflow is None
+
+
+@pytest.mark.parametrize("grid, solution, dims", _PAIRS)
+def test_blunt_fin_as_vtk_reads_it(engine, grid, solution, dims):
+    vtk = pytest.importorskip("vtkmodules.vtkIOParallel")
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    reader = vtk.vtkMultiBlockPLOT3DReader()
+    reader.SetXYZFileName(str(_VTK_FILES / grid))
+    reader.SetQFileName(str(_VTK_FILES / solution))
+    reader.AutoDetectFormatOn()
+    reader.Update()
+    blocks = [reader.GetOutput().GetBlock(b) for b in range(len(dims))]
+    mesh = engine(_VTK_FILES / grid, solution=_VTK_FILES / solution)
+
+    def joined(get):
+        return np.concatenate([vtk_to_numpy(get(b)) for b in blocks])
+
+    np.testing.assert_array_equal(
+        mesh.points, joined(lambda b: b.GetPoints().GetData())
+    )
+    for ours, theirs in [
+        ("density", "Density"),
+        ("momentum", "Momentum"),
+        ("energy", "StagnationEnergy"),
+    ]:
+        np.testing.assert_allclose(
+            mesh.point_data[ours],
+            joined(lambda b, name=theirs: b.GetPointData().GetArray(name)),
+            rtol=1e-7,
+        )
+
+
+def test_vtk_opens_a_written_grid(tmp_path):
+    vtk = pytest.importorskip("vtkmodules.vtkIOParallel")
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    mesh = mio.plot3d.read(_VTK_FILES / "multi-bin.xyz")
+    out = tmp_path / "out.x"
+    mio.write(out, mesh)
+    reader = vtk.vtkMultiBlockPLOT3DReader()
+    reader.SetXYZFileName(str(out))
+    reader.AutoDetectFormatOn()
+    reader.Update()
+    points = [
+        vtk_to_numpy(reader.GetOutput().GetBlock(b).GetPoints().GetData())
+        for b in range(2)
+    ]
+    np.testing.assert_allclose(np.concatenate(points), mesh.points, rtol=1e-7)
+    np.testing.assert_array_equal(mio.plot3d.read(out).points, mesh.points)
+
+
+def _overflow_solution(blocks, nq, nqc, w=8):
+    """OVERFLOW's ``.q``: ``nq`` and ``nqc`` end the dimensions; each block has its
+    references, with the integer ``igam`` after the seventh, then ``nq`` arrays."""
+    layout, real = (4, "<"), "<f4" if w == 4 else "<f8"
+    header = np.array([n for d, _ in blocks for n in d] + [nq, nqc], "<i4")
+    out = [struct.pack("<i", len(blocks)), header.tobytes()]
+    nref = 13 + max(2, nqc)
+    for b, (_, xyz) in enumerate(blocks):
+        ref = (np.arange(nref) + 100.0 * b).astype(real)
+        out.append(ref[:7].tobytes() + struct.pack("<i", 1) + ref[7:].tobytes())
+        values = np.arange(nq * len(xyz), dtype=real) + 1000 * b
+        out.append(values.tobytes())
+    return b"".join(fortran_record(r, layout) for r in out)
+
+
+@pytest.mark.parametrize("w", [4, 8])
+@pytest.mark.parametrize("nq, nqc", [(5, 0), (6, 0), (7, 0), (8, 0), (9, 3), (10, 2)])
+def test_overflow_solution(tmp_path, engine, nq, nqc, w):
+    blocks = _blocks(3)
+    (tmp_path / "g.x").write_bytes(_encode(blocks))
+    (tmp_path / "g.q").write_bytes(_overflow_solution(blocks, nq, nqc, w))
+    mesh = engine(tmp_path / "g.x", solution=tmp_path / "g.q")
+    values = np.concatenate(
+        [
+            np.arange(nq * len(xyz), dtype=float).reshape(nq, -1) + 1000 * b
+            for b, (_, xyz) in enumerate(blocks)
+        ],
+        axis=1,
+    )
+    data = mesh.point_data
+    np.testing.assert_array_equal(data["density"], values[0])
+    np.testing.assert_array_equal(data["momentum"], values[1:4].T)
+    np.testing.assert_array_equal(data["energy"], values[4])
+    rest = values[5:]
+    for name, count in [
+        ("gamma", min(nq - 5, 1)),
+        ("plot3d:species", nqc),
+        ("plot3d:turbulence", max(nq - 6 - nqc, 0)),
+    ]:
+        assert (name in data) == (count > 0)
+        if count:
+            want = rest[0] if count == 1 else rest[:count].T
+            np.testing.assert_array_equal(data[name], want)
+            rest = rest[count:]
+    reference = np.asarray(mesh.field_data["plot3d:q_reference"])
+    np.testing.assert_array_equal(reference, [[0, 1, 2, 3], [100, 101, 102, 103]])
+    more = np.asarray(mesh.field_data["plot3d:overflow_reference"])
+    first = [4, 5, 6, 1, *range(7, 13 + max(2, nqc))]
+    np.testing.assert_array_equal(more[0], first)
+
+
+def test_vtk_names_the_same_overflow_variables(tmp_path):
+    vtk = pytest.importorskip("vtkmodules.vtkIOParallel")
+    from vtkmodules.util.numpy_support import vtk_to_numpy
+
+    blocks = _blocks(3)
+    (tmp_path / "g.x").write_bytes(_encode(blocks))
+    (tmp_path / "g.q").write_bytes(_overflow_solution(blocks, 10, 2))
+    mesh = mio.plot3d.read(tmp_path / "g.x", solution=tmp_path / "g.q")
+    reader = vtk.vtkMultiBlockPLOT3DReader()
+    reader.SetXYZFileName(str(tmp_path / "g.x"))
+    reader.SetQFileName(str(tmp_path / "g.q"))
+    reader.AutoDetectFormatOn()
+    reader.Update()
+    theirs = reader.GetOutput().GetBlock(0).GetPointData()
+    count = len(blocks[0][1])
+    species = mesh.point_data["plot3d:species"]
+    turbulence = mesh.point_data["plot3d:turbulence"]
+    for ours, name in [
+        (mesh.point_data["gamma"], "Gamma"),
+        (species[:, 0], "Species Density #1"),
+        (species[:, 1], "Species Density #2"),
+        (turbulence[:, 0], "Turb Field Quant #1"),
+        (turbulence[:, 1], "Turb Field Quant #2"),
+    ]:
+        np.testing.assert_array_equal(
+            ours[:count], vtk_to_numpy(theirs.GetArray(name)), err_msg=name
+        )
+
+
+def test_zero_padding_after_a_raw_solution(tmp_path, engine):
+    """NASA's ``bluntfinq.bin`` ends in 484 zero bytes; anything else there refuses."""
+    blocks = _blocks(3)
+    (tmp_path / "g.x").write_bytes(_encode(blocks, enc="raw", w=4, big=True))
+    body = [struct.pack(">i", 2), np.array([d for d, _ in blocks], ">i4").tobytes()]
+    for _, xyz in blocks:
+        body.append(np.arange(4 + 5 * len(xyz), dtype=">f4").tobytes())
+    path = tmp_path / "g.q"
+    path.write_bytes(b"".join(body) + bytes(484))
+    mesh = engine(tmp_path / "g.x", solution=path)
+    np.testing.assert_array_equal(mesh.point_data["density"][:3], [4, 5, 6])
+    path.write_bytes(b"".join(body) + bytes(483) + b"\x01")
+    with pytest.raises(mio.ReadError, match="not a PLOT3D or OVERFLOW solution"):
+        engine(tmp_path / "g.x", solution=path)

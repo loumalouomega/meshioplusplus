@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -43,8 +44,7 @@
 #include "meshioplusplus/formats/ansysinp.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How an element routine's nodes become a cell: a point, a line (quadratic when
 /// its third node is set), a shell or plane, a degenerate brick, a native
@@ -143,5 +143,4 @@ struct AnsysElementTypes {
  */
 MESHIOPLUSPLUS_API AnsysElementTypes ansys_element_types(const Mesh& rMesh, std::string_view What);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

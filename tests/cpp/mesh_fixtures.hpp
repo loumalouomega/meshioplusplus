@@ -384,6 +384,14 @@ inline Mesh tri_quad_mesh() {
 
 // ---- comparison / round-trip ----
 
+/// Whether the build can compress: for tests that take zlib where there is one and are
+/// about something else.
+#ifdef MESHIOPLUSPLUS_HAS_ZLIB
+inline constexpr bool kHasZlib = true;
+#else
+inline constexpr bool kHasZlib = false;
+#endif
+
 /**
  * @brief Generate a unique path in the system temp directory for a round-trip
  *        test file.
@@ -616,6 +624,13 @@ inline Mesh data_mesh() {
 
     m.AddFieldData("meta", data_array({1.0, 2.0, 3.0}));
     return m;
+}
+
+/// Whether two arrays hold the same bytes under one dtype.
+inline bool same_bytes(const meshioplusplus::NDArray& rA, const meshioplusplus::NDArray& rB) {
+    return rA.Dtype() == rB.Dtype() && rA.Nbytes() == rB.Nbytes() &&
+           std::equal(rA.As<unsigned char>(), rA.As<unsigned char>() + rA.Nbytes(),
+                      rB.As<unsigned char>());
 }
 
 /**

@@ -195,8 +195,6 @@ def test_every_read_only_page_links_its_reason(fmt):
 _TWIN = re.compile(r"\b_(?:py|main)_(read|write)\b")
 # `openvdb` is served by the core or the optional provider add-on alone (no twin).
 _PYTHON_ONLY_LAYERS = {
-    "pmsh",
-    "zarr",
     "cae",
     "usd",
     "pvti",

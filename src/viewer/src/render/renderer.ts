@@ -169,6 +169,7 @@ export class Renderer {
     private currentRange: ScalarRange | null = null;
     private bodyColor: Vector3 = BODY_COLOR;
     private background: Vector3 = [0.118, 0.118, 0.118];
+    private readonly onWindowResize = () => this.window.resize();
 
     constructor(container: HTMLElement) {
         this.window = vtkGenericRenderWindow.newInstance({
@@ -202,7 +203,14 @@ export class Renderer {
         this.makeClippable(this.edgeMapper);
 
         this.window.resize();
-        window.addEventListener('resize', () => this.window.resize());
+        window.addEventListener('resize', this.onWindowResize);
+    }
+
+    /** Release the WebGL context and the listeners; the renderer is unusable after. */
+    dispose(): void {
+        window.removeEventListener('resize', this.onWindowResize);
+        this.window.setContainer(null as unknown as HTMLElement);
+        this.window.delete();
     }
 
     /** A mapper for edges drawn over the surface they belong to. */

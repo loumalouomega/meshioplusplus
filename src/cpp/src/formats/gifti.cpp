@@ -39,6 +39,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 #include "../detail/open_source.hpp"
+#include "../detail/read_limits.hpp"
 #include "pugixml.hpp"
 #include "../detail/text_utils.hpp"
 
@@ -79,8 +80,9 @@ std::string gii_meta(const pugi::xml_node& Node, const std::string& rKey) {
     return {};
 }
 
-std::string gii_trim(std::string Text) {
-    return meshioplusplus::detail::TextUtils::Trim(Text, meshioplusplus::detail::TextUtils::kBlanks);
+std::string gii_trim(const std::string& Text) {
+    return meshioplusplus::detail::TextUtils::Trim(Text,
+                                                   meshioplusplus::detail::TextUtils::kBlanks);
 }
 
 /// One `DataArray`'s values, row-major, of its own dtype.
@@ -100,6 +102,13 @@ NDArray gii_decode(const pugi::xml_node& Array) {
     }
     const std::string encoding = Array.attribute("Encoding").value();
     const std::string text = Array.child("Data").text().get();
+    // An ASCII value takes at least a digit, and inflating has its own limit
+    // (`detail/read_limits.hpp`), so the dimensions are checked before they are used.
+    if (count > text.size() && encoding != "GZipBase64Binary")
+        throw ReadError("meshio++: gifti: a DataArray of " + std::to_string(text.size()) +
+                        " characters cannot hold the values its dimensions need");
+    if (encoding == "GZipBase64Binary")
+        detail::check_expansion(count * dtype_size(dt), text.size(), "a gifti DataArray");
     NDArray out(dt, shape);
     const std::size_t itemsize = out.Nbytes() / std::max<std::size_t>(count, 1);
     if (encoding == "ASCII") {

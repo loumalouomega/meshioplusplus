@@ -127,12 +127,14 @@ SEXP R_mio_read(SEXP path, SEXP format, SEXP points_only, SEXP metadata_only, SE
     return mio_r_wrap_mesh(m);
 }
 
-SEXP R_mio_write(SEXP mesh, SEXP path, SEXP format, SEXP encoding, SEXP codec, SEXP float_format) {
+SEXP R_mio_write(SEXP mesh, SEXP path, SEXP format, SEXP encoding, SEXP codec, SEXP float_format,
+                 SEXP share_faces) {
     mio_write_opts opts;
     mio_write_opts_init(&opts);
     opts.encoding = mio_r_int(encoding, "encoding");
     opts.codec = mio_r_int(codec, "codec");
     opts.float_format = mio_r_opt_string(float_format);
+    opts.share_faces = mio_r_bool(share_faces, "share_faces");
     mio_r_check(mio_write_ex(mio_r_string(path, "path"), mio_r_mesh(mesh),
                           mio_r_opt_string(format), &opts),
                 "write");
@@ -148,7 +150,7 @@ SEXP R_mio_convert(SEXP in_path, SEXP in_format, SEXP out_path, SEXP out_format)
 }
 
 SEXP R_mio_write_gltf(SEXP mesh, SEXP path, SEXP options) {
-    if (TYPEOF(options) != VECSXP || XLENGTH(options) != 19)
+    if (TYPEOF(options) != VECSXP || XLENGTH(options) != 20)
         Rf_error("invalid glTF option list");
     mio_gltf_opts opts;
     mio_gltf_opts_init(&opts);
@@ -171,6 +173,7 @@ SEXP R_mio_write_gltf(SEXP mesh, SEXP path, SEXP options) {
     opts.color_by = mio_r_opt_string(VECTOR_ELT(options, 16));
     opts.cmap = mio_r_opt_string(VECTOR_ELT(options, 17));
     opts.nan_color = mio_r_opt_string(VECTOR_ELT(options, 18));
+    opts.compression = (int64_t)mio_r_double(VECTOR_ELT(options, 19), "compression");
     mio_r_check(mio_write_gltf(mio_r_string(path, "path"), mio_r_mesh(mesh), &opts), "write_gltf");
     return R_NilValue;
 }
@@ -837,6 +840,50 @@ SEXP R_mio_add_field_data(SEXP mesh, SEXP name, SEXP data) {
     return add_data(mesh, name, data, 2);
 }
 
+/* --- Apache Arrow ------------------------------------------------------- */
+
+/* The structure behind one of nanoarrow's external pointers. */
+static void* arrow_pointer(SEXP ptr, const char* what) {
+    void* p = TYPEOF(ptr) == EXTPTRSXP ? R_ExternalPtrAddr(ptr) : NULL;
+    if (!p) {
+        Rf_error("%s is not a nanoarrow object", what);
+    }
+    return p;
+}
+
+static mio_data_location arrow_location(const char* location) {
+    return strcmp(location, "cell") == 0 ? MIO_DATA_CELL : MIO_DATA_POINT;
+}
+
+SEXP R_mio_to_nanoarrow(SEXP mesh, SEXP location, SEXP name, SEXP block, SEXP schema, SEXP array) {
+    const mio_mesh* m = mio_r_mesh(mesh);
+    const char* where = mio_r_string(location, "location");
+    const char* nm = name == R_NilValue ? NULL : mio_r_string(name, "name");
+    const int64_t b = (int64_t)Rf_asReal(block) - 1;
+    struct ArrowSchema* s = (struct ArrowSchema*)arrow_pointer(schema, "schema");
+    struct ArrowArray* a = (struct ArrowArray*)arrow_pointer(array, "array");
+    mio_status st;
+    if (strcmp(where, "points") == 0) {
+        st = mio_mesh_export_points_arrow(m, s, a);
+    } else if (strcmp(where, "cells") == 0) {
+        st = mio_mesh_export_cells_arrow(m, b, s, a);
+    } else {
+        st = mio_mesh_export_data_arrow(m, arrow_location(where), nm, b, s, a);
+    }
+    mio_r_check(st, "to_nanoarrow");
+    return R_NilValue;
+}
+
+SEXP R_mio_from_nanoarrow(SEXP mesh, SEXP location, SEXP name, SEXP schema, SEXP array) {
+    mio_r_check(mio_mesh_import_data_arrow(mio_r_mesh(mesh),
+                                           arrow_location(mio_r_string(location, "location")),
+                                           name == R_NilValue ? NULL : mio_r_string(name, "name"),
+                                           (struct ArrowSchema*)arrow_pointer(schema, "schema"),
+                                           (struct ArrowArray*)arrow_pointer(array, "array")),
+                "from_nanoarrow");
+    return R_NilValue;
+}
+
 /* --- named regions ------------------------------------------------------ */
 
 typedef struct {
@@ -1076,6 +1123,63 @@ SEXP R_mio_adjacency(SEXP mesh, SEXP kind) {
     SEXP values[] = {vp, vi};
     SEXP out = PROTECT(mio_r_named_list(2, names, values));
     UNPROTECT(3);
+    return out;
+}
+
+/* One array of a level: a column without `matrix`, else (cols, rows), which is
+ * the C buffer as it lies. NULL when absent; integers become 1-based. */
+static SEXP R_mio_multiscale_array(const mio_multiscale_graph* g, int64_t level, const char* name,
+                                   int ints, int matrix) {
+    int64_t rows = -1, cols = 0;
+    const int64_t* pi = NULL;
+    const double* pd = NULL;
+    if (ints)
+        pi = mio_multiscale_graph_ints(g, level, name, &rows, &cols);
+    else
+        pd = mio_multiscale_graph_reals(g, level, name, &rows, &cols);
+    if (rows < 0)
+        return R_NilValue;
+    SEXP out = PROTECT(matrix ? Rf_allocMatrix(REALSXP, (int)cols, (int)rows)
+                              : Rf_allocVector(REALSXP, (R_xlen_t)rows));
+    double* dst = REAL(out);
+    const R_xlen_t n = (R_xlen_t)rows * (R_xlen_t)cols;
+    for (R_xlen_t i = 0; i < n; ++i)
+        dst[i] = ints ? (double)pi[i] + 1.0 : pd[i];
+    UNPROTECT(1);
+    return out;
+}
+
+SEXP R_mio_multiscale_graph(SEXP mesh, SEXP num_levels, SEXP coarsening, SEXP kind, SEXP ratio,
+                            SEXP edge_features, SEXP world_radius) {
+    mio_multiscale_graph* g = mio_multiscale_graph_create(
+        mio_r_mesh(mesh), mio_r_string(coarsening, "coarsening"), mio_r_string(kind, "kind"),
+        (int64_t)Rf_asReal(num_levels), Rf_asReal(ratio), Rf_asLogical(edge_features) == TRUE,
+        Rf_asReal(world_radius));
+    if (g == NULL)
+        mio_r_fail("multiscale_graph");
+    static const char* kNames[] = {"points", "edge_index", "edge_features", "ids",
+                                   "indptr", "indices",    "weights"};
+    static const int kInts[] = {0, 1, 0, 1, 1, 1, 0};
+    static const int kMatrix[] = {1, 1, 1, 0, 0, 0, 0};
+    const int64_t count = mio_multiscale_graph_num_levels(g);
+    SEXP levels = PROTECT(Rf_allocVector(VECSXP, (R_xlen_t)count));
+    for (int64_t l = 0; l < count; ++l) {
+        SEXP values[7];
+        for (int k = 0; k < 7; ++k)
+            values[k] = PROTECT(R_mio_multiscale_array(g, l, kNames[k], kInts[k], kMatrix[k]));
+        const char* names[7];
+        for (int k = 0; k < 7; ++k)
+            names[k] = kNames[k];
+        SET_VECTOR_ELT(levels, (R_xlen_t)l, mio_r_named_list(7, names, values));
+        UNPROTECT(7);
+    }
+    SEXP we = PROTECT(R_mio_multiscale_array(g, 0, "world_edge_index", 1, 1));
+    SEXP wf = PROTECT(R_mio_multiscale_array(g, 0, "world_edge_features", 0, 1));
+    mio_multiscale_graph_free(g);
+    const char* names[] = {"levels", "world_edge_index", "world_edge_features"};
+    SEXP values[] = {levels, we, wf};
+    SEXP out = PROTECT(mio_r_named_list(3, names, values));
+    UNPROTECT(4);
     return out;
 }
 

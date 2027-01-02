@@ -20,7 +20,9 @@
 
 // System includes
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <map>
@@ -38,6 +40,7 @@
 #include "meshioplusplus/providers.hpp"
 
 // Project includes (private, not installed)
+#include "detail/c_plugin_host.hpp"
 #include "detail/dynlib.hpp"
 #include "detail/thread_annotations.hpp"
 
@@ -118,6 +121,8 @@ struct ProvidersState {
     /// The quad remeshers (roadmap 7.7.3), by name, and every one ever added.
     std::map<std::string, std::shared_ptr<const QuadRemesherProvider>> mQuad MIO_GUARDED_BY(mMutex);
     std::vector<std::shared_ptr<const QuadRemesherProvider>> mQuadRetained MIO_GUARDED_BY(mMutex);
+    std::map<std::string, std::shared_ptr<const ViewerProvider>> mViewer MIO_GUARDED_BY(mMutex);
+    std::vector<std::shared_ptr<const ViewerProvider>> mViewerRetained MIO_GUARDED_BY(mMutex);
     /// The profile-solid providers (roadmap 7.7.4), by name, and every one ever added.
     std::map<std::string, std::shared_ptr<const ProfileSolidProvider>> mProfile
         MIO_GUARDED_BY(mMutex);
@@ -247,6 +252,41 @@ std::shared_ptr<const QuadRemesherProvider> quad_remesher(const std::string& rNa
     return it == r_state.mQuad.end() ? nullptr : it->second;
 }
 
+void add_viewer(ViewerProvider Provider) {
+    ProvidersState& r_state = providers_state();
+    auto p_new = std::make_shared<const ViewerProvider>(std::move(Provider));
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    if (t_loading_plugin && r_state.mViewer.count(p_new->mName))
+        return;
+    r_state.mViewerRetained.push_back(p_new);
+    r_state.mViewer[p_new->mName] = std::move(p_new);
+}
+
+void remove_viewer(const std::string& rName) noexcept {
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    r_state.mViewer.erase(rName);
+}
+
+std::shared_ptr<const ViewerProvider> viewer(const std::string& rName) noexcept {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    const auto it = r_state.mViewer.find(rName);
+    return it == r_state.mViewer.end() ? nullptr : it->second;
+}
+
+std::vector<std::string> viewer_names() {
+    register_builtin_providers();
+    ProvidersState& r_state = providers_state();
+    const detail::AnnotatedLockGuard lock(r_state.mMutex);
+    std::vector<std::string> names;
+    names.reserve(r_state.mViewer.size());
+    for (const auto& r_entry : r_state.mViewer)
+        names.push_back(r_entry.first);
+    return names;
+}
+
 void add_profile_solid_provider(ProfileSolidProvider Provider) {
     ProvidersState& r_state = providers_state();
     auto p_new = std::make_shared<const ProfileSolidProvider>(std::move(Provider));
@@ -279,6 +319,7 @@ std::vector<std::string> profile_solid_provider_names() {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     std::vector<std::string> names;
+    names.reserve(r_state.mProfile.size());
     for (const auto& r_entry : r_state.mProfile)
         names.push_back(r_entry.first);
     return names;
@@ -289,6 +330,7 @@ std::vector<std::string> quad_remesher_names() {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     std::vector<std::string> names;
+    names.reserve(r_state.mQuad.size());
     for (const auto& r_entry : r_state.mQuad)
         names.push_back(r_entry.first);
     return names;
@@ -324,6 +366,7 @@ std::vector<std::string> graph_partitioner_names() {
     ProvidersState& r_state = providers_state();
     const detail::AnnotatedLockGuard lock(r_state.mMutex);
     std::vector<std::string> names;
+    names.reserve(r_state.mPartitioners.size());
     for (const auto& r_entry : r_state.mPartitioners)
         names.push_back(r_entry.first);
     return names;
@@ -395,20 +438,44 @@ detail::AnnotatedRecursiveMutex& plugin_scan_mutex() {  // NOSONAR(cpp:S8462): s
         new detail::AnnotatedRecursiveMutex;  // NOSONAR(cpp:S8462,cpp:S8474)
     return *s_mutex;
 }
+// NOLINTNEXTLINE(cert-err58-cpp): only the thread-safety annotation names the mutex
 bool g_plugins_scan_started MIO_GUARDED_BY(plugin_scan_mutex()) = false;
 std::atomic<bool> g_plugins_scan_done{false};  // the lock-free fast path
+
+/// Marks this thread as one that loads a plugin, for as long as it lives.
+class PluginLoading {
+public:
+    PluginLoading() { t_loading_plugin = true; }
+    ~PluginLoading() { t_loading_plugin = false; }
+    PluginLoading(const PluginLoading&) = delete;
+    PluginLoading& operator=(const PluginLoading&) = delete;
+};
+
+/// Runs the entry point of a plugin of the C contract (plugin_api.h). Returns
+/// what went wrong, or nothing.
+std::string plugin_init_c(mio_plugin_init_fn pInit) {
+    std::array<char, 1024> message{};
+    const PluginLoading loading;
+    const std::int32_t status = pInit(&detail::c_plugin_host(), message.data(), message.size());
+    message.back() = '\0';
+    if (status == MIO_PLUGIN_OK)
+        return {};
+    return message[0] ? std::string(message.data())
+                      : "its registration failed with status " + std::to_string(status);
+}
 
 using PluginAbiFn = int (*)();
 using PluginRegisterFn = void (*)();
 
 bool is_plugin_file(const std::filesystem::path& rPath) {
     const std::string name = rPath.filename().string();
-    return name.rfind("meshioplusplus_plugin_", 0) == 0 ||
-           name.rfind("libmeshioplusplus_plugin_", 0) == 0;
+    return name.starts_with("meshioplusplus_plugin_") ||
+           name.starts_with("libmeshioplusplus_plugin_");
 }
 
 }  // namespace
 
+// NOLINTNEXTLINE(bugprone-exception-escape): the outer catch (...) takes it all
 bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
     const auto fail = [&](const std::string& rWhy) {
         if (pError)
@@ -424,6 +491,13 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
         void* p_lib = detail::dynlib_open(rPath, error);
         if (!p_lib)
             return fail(error);
+        // A library that is opened stays open: its providers hold code from it, and
+        // one that failed half-way may have registered some.
+        if (const auto p_init = reinterpret_cast<mio_plugin_init_fn>(
+                detail::dynlib_symbol(p_lib, MIO_PLUGIN_INIT_SYMBOL))) {
+            const std::string why = plugin_init_c(p_init);
+            return why.empty() ? true : fail(why);
+        }
         const auto p_abi = reinterpret_cast<PluginAbiFn>(
             detail::dynlib_symbol(p_lib, "meshioplusplus_plugin_abi_version"));
         const auto p_register = reinterpret_cast<PluginRegisterFn>(
@@ -431,7 +505,7 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
         if (!p_abi || !p_register) {
             detail::dynlib_close(p_lib);
             return fail(
-                "it exports no meshioplusplus_plugin_abi_version / "
+                "it exports neither mio_plugin_init_v1 nor meshioplusplus_plugin_abi_version / "
                 "meshioplusplus_register_plugin");
         }
         const int abi = p_abi();
@@ -440,15 +514,12 @@ bool load_plugin(const std::string& rPath, std::string* pError) noexcept {
             return fail("it was built for ABI version " + std::to_string(abi) +
                         ", this library is " + std::to_string(MESHIOPLUSPLUS_ABI_VERSION));
         }
-        // The library stays loaded: its providers hold code from it.
-        t_loading_plugin = true;
         try {
+            const PluginLoading loading;
             p_register();
         } catch (...) {
-            t_loading_plugin = false;
             return fail("its registration threw");
         }
-        t_loading_plugin = false;
         return true;
     } catch (...) {
         return false;
@@ -489,6 +560,7 @@ int load_plugins(const std::string& rPaths) noexcept {
             }
         }
     } catch (...) {
+        // Ignored: what loaded so far is the answer of a function that cannot throw.
     }
     return loaded;
 }
@@ -507,6 +579,7 @@ void register_compiled_in_providers() noexcept {
             using Provider = std::decay_t<decltype(Make())>;
             rSlot.Set(std::make_shared<const Provider>(Make()));
         } catch (...) {
+            // Ignored: a provider that cannot be made is not registered.
         }
     };
     (void)install;
@@ -563,6 +636,7 @@ void register_compiled_in_providers() noexcept {
                 r_state.mPartitionersRetained.push_back(p_new);
                 r_state.mPartitioners[p_new->mName] = std::move(p_new);
             } catch (...) {
+                // Ignored: as above.
             }
         };
         (void)add_named;
@@ -593,6 +667,7 @@ void register_compiled_in_providers() noexcept {
                 r_state.mQuad[p_new->mName] = std::move(p_new);
             }
         } catch (...) {
+            // Ignored: as above.
         }
     }
 }

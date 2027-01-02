@@ -64,7 +64,7 @@ MMG is an [optional backend](./mmg.md); without it the metric can still be writt
 
 ![The cell shapes the metric asks for across a curved front](/images/math_metric_ellipses.png)
 
-The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

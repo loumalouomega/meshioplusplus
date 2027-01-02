@@ -50,8 +50,7 @@
 #include "meshioplusplus/detail/vtu_binary.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief A base64 text, its valid characters counted once per fixed chunk:
@@ -162,5 +161,4 @@ inline std::string_view vtu_strip_view(const char* pS) {
     return t.substr(b, e - b);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -42,8 +42,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Planar facets in CSR form, with their source cells, points and normals.
 struct ClosedFacets {
@@ -70,5 +69,4 @@ struct ClosedFacets {
  */
 ClosedFacets closed_facets(const Mesh& rSurface, const std::string& rPrefix);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

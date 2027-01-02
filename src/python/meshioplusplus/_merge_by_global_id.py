@@ -139,8 +139,13 @@ def merge_by_global_id(pieces, who="Exodus"):
     cell_new = [np.full(len(ids), -1, dtype=np.int64) for ids in cell_ids]
     out_cells, out_data, parts, out_gids = [], {n: [] for n in cell_names}, [], []
     identity, nxt = True, 0
-    for key, rows in zip(keys, groups):
-        rows = sorted(rows, key=lambda r: r[4])  # stable: piece order among equal ids
+    # Groups by their smallest global id, so that their order is not that in which
+    # the pieces happen to hold them; stable, as are the rows' among equal ids.
+    ordered = sorted(
+        ((key, sorted(rows, key=lambda r: r[4])) for key, rows in zip(keys, groups)),
+        key=lambda group: group[1][0][4] if group[1] else 0,
+    )
+    for key, rows in ordered:
         kept = []
         for row in rows:
             if row[4] not in cell_index:

@@ -226,10 +226,11 @@ TEST(Stl, FileOf80To83BytesIsAsciiWithoutATriangleCount) {
     // Too short for a binary header's triangle count, so ASCII, whose first
     // line is the header: nothing is left to read.
     for (const std::size_t size : {80u, 81u, 83u}) {
-        const std::string text = std::string(size - 1, 'x') + "\n";
+        const std::string text = "solid " + std::string(size - 7, 'x') + "\n";
         const mt::Mesh m = read_stl_text(text);
         EXPECT_EQ(m.NumCellBlocks(), 0u) << size;
         EXPECT_EQ(m.NumPoints(), 0u) << size;
+        EXPECT_THROW(read_stl_text(std::string(size, 'x')), meshioplusplus::ReadError) << size;
     }
 }
 

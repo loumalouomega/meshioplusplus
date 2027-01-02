@@ -36,6 +36,4 @@ An element that spans too much of a tightly curved face is folded whatever its n
 
 ## References
 
-- A. Johnen, J.-F. Remacle and C. Geuzaine, "Geometrical validity of curvilinear finite elements", *J. Comput. Phys.* 233 (2013).
-- T. Toulorge, C. Geuzaine, J.-F. Remacle and J. Lambrechts, "Robust untangling of curvilinear meshes", *J. Comput. Phys.* 254 (2013).
-- T. Toulorge, J. Lambrechts and J.-F. Remacle, "Optimizing the geometrical accuracy of curvilinear meshes", *J. Comput. Phys.* 310 (2016).
+[Johnen et al. 2013](./references.md#johnen-et-al-2013); [Toulorge et al. 2013](./references.md#toulorge-et-al-2013); [Toulorge et al. 2016](./references.md#toulorge-et-al-2016).

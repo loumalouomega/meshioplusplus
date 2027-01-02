@@ -1,8 +1,7 @@
 """MCP registration layer: typed wrappers over :mod:`._tools`.
 
 This is the only module in the package that imports the ``mcp`` SDK, so it is
-only importable with the ``[mcp]`` extra installed (which needs Python >= 3.10
-— the SDK's own floor, not meshio++'s). All behaviour lives in the pure layer;
+only importable with the ``[mcp]`` extra installed. All behaviour lives in the pure layer;
 each wrapper here contributes exactly two things: the typed signature the SDK
 derives the tool's JSON schema from, and the docstring the client shows the
 model. Wrappers never leak tracebacks — every call is guarded and failures
@@ -16,7 +15,8 @@ import functools
 import inspect
 import json
 import os
-from typing import Dict, List, Optional, Union
+import sys
+from typing import Any, Dict, List, Optional, Union
 
 try:  # mcp >= 2 renamed FastMCP to MCPServer (and moved it)
     from mcp.server.mcpserver import Image
@@ -30,6 +30,7 @@ except ImportError:  # mcp 1.x
 
 from ..__about__ import __version__
 from . import _tools
+from ._args import add_args
 
 _INSTRUCTIONS = """\
 meshio++ mesh I/O and processing. All tools are file-path based:
@@ -94,8 +95,13 @@ def _tool_annotations(fn):
     return ToolAnnotations(readOnlyHint=not writes, destructiveHint=writes)
 
 
-def create_server(root: Optional[str] = None, host: Optional[str] = None) -> FastMCP:
+def create_server(
+    root: Optional[str] = None, host: Optional[str] = None, hosted=None
+) -> FastMCP:
     """Build the MCP server with every tool and resource registered.
+
+    ``hosted`` (a :class:`._hosted.HostedTools`) makes it the server of
+    ``--hosted``: the tools it allows, each in a workspace, and its own.
 
     ``host`` matters only for the HTTP front-end: the SDK enables its
     DNS-rebinding protection (Host/Origin allow-lists) when the host is a
@@ -107,12 +113,22 @@ def create_server(root: Optional[str] = None, host: Optional[str] = None) -> Fas
     if root is not None:
         _tools.set_root(root)
     kwargs = {"host": host} if host is not None and _HOST_IN_CTOR else {}
-    server = FastMCP("meshioplusplus", instructions=_INSTRUCTIONS, **kwargs)
+    instructions = _INSTRUCTIONS
+    if hosted is not None:
+        instructions = hosted.instructions
+        if _HOST_IN_CTOR:
+            kwargs.update(stateless_http=True, json_response=True)
+    server = FastMCP("meshioplusplus", instructions=instructions, **kwargs)
     server._meshioplusplus_host = host
+    server._meshioplusplus_hosted = hosted is not None
     orig_tool = server.tool
 
     def _annotated_tool(*targs, **tkwargs):
         def _wrap(fn):
+            if hosted is not None and fn.__name__ in _tools.TOOL_REGISTRY:
+                fn = hosted.wrap(fn)
+                if fn is None:
+                    return None
             kw = dict(tkwargs)
             if "annotations" not in kw:
                 ann = _tool_annotations(fn)
@@ -131,6 +147,8 @@ def create_server(root: Optional[str] = None, host: Optional[str] = None) -> Fas
     _register_training(server)
     _register_gated(server)
     _register_resources(server)
+    if hosted is not None:
+        hosted.register(server)
     return server
 
 
@@ -139,6 +157,9 @@ def http_app(server: FastMCP):
     ``sse`` on an SDK older than streamable HTTP)."""
     host = None if _HOST_IN_CTOR else getattr(server, "_meshioplusplus_host", None)
     kwargs = {"host": host} if host is not None else {}
+    if getattr(server, "_meshioplusplus_hosted", False) and not _HOST_IN_CTOR:
+        # Any process can answer any request: the workspace is an argument.
+        kwargs.update(stateless_http=True, json_response=True)
     if hasattr(server, "streamable_http_app"):
         return server.streamable_http_app(**kwargs), "streamable-http"
     return server.sse_app(**kwargs), "sse"  # pragma: no cover
@@ -616,6 +637,8 @@ def _register_conversion(server: FastMCP) -> None:
         write_nurbs: Optional[bool] = None,
         heal: bool = False,
         sew_tolerance: float = 0.0,
+        share_faces: bool = False,
+        cad_geometry: str = "auto",
     ) -> dict:
         """Convert a mesh between formats (formats inferred from extensions
         unless given). grid_functions ({name: path}) reads MFEM .gf fields onto
@@ -625,7 +648,7 @@ def _register_conversion(server: FastMCP) -> None:
         output as <stem>.<name>.gf files beside it; elmer_halo adds ElmerGrid's
         -halo layer to the partitioning an Elmer output writes from
         partition:part. points_only/arrays/time_step narrow the read; piece
-        keeps one partition/block of a partitioned file (VTKHDF, .pvtu/.pvtp,
+        keeps one partition/block of a partitioned file (VTKHDF, .pvtu/.pvtp, a CGNS base,
         or one part of a .pvd step) instead of the merged mesh; ghosts=drop
         removes the ghost cells (halo) of a .pvtu/.pvtp/.pvd. mode selects ascii|binary output where the format
         supports it, or raw_appended (VTU: raw binary in one <AppendedData>
@@ -634,7 +657,7 @@ def _register_conversion(server: FastMCP) -> None:
         'none' to decompress. MDPA-to-MDPA preserves nested geometry/constraint
         membership as raw file ids; constraints remain opaque, and other
         output formats may drop that side-channel content. Gmsh input versions
-        2.2/4.0/4.1, including periodic links, use the native reader. Gmsh output
+        2.2/4.0/4.1/4.2, including periodic links, use the native reader. Gmsh output
         is 4.1, or 2.2 via gmsh22; both preserve periodic links. Serial VTK XML
         inputs (VTU/VTP/VTS/VTR/VTI) accept appended raw/base64 arrays natively;
         Multiple pieces concatenate without welding; VTP/VTS/VTR/VTI retain
@@ -645,7 +668,9 @@ def _register_conversion(server: FastMCP) -> None:
         True refuses anything else. heal (STEP/IGES) heals the shape before it
         is read (ShapeFix_Shape, then sewing at sew_tolerance, a length; 0 is
         1e-5 of the bounding-box diagonal, and a positive value sews without
-        heal)."""
+        heal). cad_geometry (STEP) is brep (needs OpenCASCADE), tessellated (the
+        triangles an AP242 file stores) or auto. share_faces (VTU/VTKHDF output) stores a polyhedron face shared
+        by two cells once: smaller, but only recent VTK reads it."""
 
     @server.tool()
     @_forward(_tools.tool_export_gltf)
@@ -669,6 +694,7 @@ def _register_conversion(server: FastMCP) -> None:
         scale: float = 1.0,
         by_region: bool = True,
         container: str = "auto",
+        compression: Optional[str] = None,
     ) -> dict:
         """Export the surface of a mesh as glTF 2.0 -- a web-native format
         three.js, Blender, model viewers and dashboards load directly. A .glb
@@ -693,7 +719,9 @@ def _register_conversion(server: FastMCP) -> None:
         (source unit to metres) and the bounding-box centre recenter subtracts
         all live on the root node, not in the coordinates, so the transform is
         exactly reversible, and glTF files read back (any glTF 2.0 or GLB
-        file is a valid input to every other tool). A valid glTF-Validator pass with zero
+        file is a valid input to every other tool). compression="meshopt" stores
+        the vertex and index data as EXT_meshopt_compression, lossless, in a
+        build that has meshoptimizer. A valid glTF-Validator pass with zero
         errors and warnings is part of the test suite."""
 
     @server.tool()
@@ -1266,6 +1294,7 @@ def _register_operations(server: FastMCP) -> None:
         normals: bool = True,
         arrays: Optional[List[str]] = None,
         overwrite: bool = False,
+        compression: Optional[str] = None,
     ) -> dict:
         """Write a surface (a volume's skin) as an OGC 3D Tiles 1.1 tileset in
         the directory output_path: tileset.json and a level-of-detail pyramid of
@@ -1277,7 +1306,8 @@ def _register_operations(server: FastMCP) -> None:
         some of them, fields false leaves all out. up_axis (z, y or x) and scale
         (source unit to metres) go into the root transform. A directory that is
         not empty is refused without overwrite, which removes an earlier tileset
-        and nothing else. Reports num_tiles, num_leaves, num_levels,
+        and nothing else. compression="meshopt" compresses the tiles, lossless
+        (EXT_meshopt_compression). Reports num_tiles, num_leaves, num_levels,
         num_triangles, num_tile_triangles, num_root_triangles, num_oversized,
         num_bytes, root_error (in source units), warnings and output_path."""
 
@@ -2745,7 +2775,7 @@ def _register_operations(server: FastMCP) -> None:
         relative: bool = True,
         fill_style: str = "curved",
         refine: bool = True,
-        density: float = 2**0.5,
+        density: float = 1.4142135623730951,
         keep_boundaries: Optional[list[str]] = None,
         fill_value: Optional[float] = None,
         region_for_new_cells: Optional[str] = None,
@@ -6866,12 +6896,16 @@ def _register_gated(server: FastMCP) -> None:
         location: str = "point",
         dataset_format: str = "parquet",
         mesh_id: str = "stem",
+        multiscale: Optional[Dict[str, Any]] = None,
     ) -> dict:
         """Export a SET of meshes as one dataset keyed by mesh_id — a
         hive-partitioned Parquet directory (dataset_format: parquet, needs the
         [arrow] extra) or chunked zarr/hdf5 groups ([zarr] / h5py). Give
         exactly one of input_pattern (a glob) or input_paths; mesh_id: stem |
-        index. Returns the dataset manifest."""
+        index. multiscale (zarr/hdf5 only) also stores each mesh's graph
+        hierarchy: a dictionary with any of num_levels, coarsening
+        (bistride | decimate | agglomerate), kind, ratio, edge_features and
+        world_radius. Returns the dataset manifest."""
 
     @server.tool()
     @_forward(_tools.tool_export_cae)
@@ -6970,76 +7004,54 @@ def main(argv=None) -> int:
         description="meshio++ MCP server (stdio transport).",
     )
     parser.add_argument(
-        "--root",
-        default=os.environ.get("MESHIOPLUSPLUS_MCP_ROOT") or None,
-        help=(
-            "confine every tool's input/output paths to this directory "
-            "(default: the MESHIOPLUSPLUS_MCP_ROOT env var, else unrestricted)"
-        ),
-    )
-    parser.add_argument(
         "--version", action="version", version=f"meshioplusplus {__version__}"
     )
-    http = parser.add_argument_group(
-        "HTTP front-end",
-        "serve the browser dataset manager's JSON API and MCP over HTTP from "
-        "this process instead of stdio (needs the [dashboard] extra; "
-        "doc/dashboard.md)",
-    )
-    http.add_argument("--http", action="store_true", help="serve over HTTP")
-    http.add_argument("--host", default=None, help="bind address (default 127.0.0.1)")
-    http.add_argument("--port", type=int, default=None, help="port (default 8765)")
-    http.add_argument(
-        "--token",
-        default=None,
-        help="the bearer token to require (default: a fresh random one, printed)",
-    )
-    http.add_argument(
-        "--no-token",
-        action="store_true",
-        help="require no token (only on a machine you alone use)",
-    )
-    http.add_argument(
-        "--allow-origin",
-        action="append",
-        default=[],
-        metavar="ORIGIN",
-        help="an extra browser origin to admit (loopback origins and the hosted "
-        "docs site are always admitted); repeatable",
-    )
-    http.add_argument(
-        "--runs-dir",
-        default=None,
-        help="where training runs land (default: <root or cwd>/runs)",
-    )
-    http.add_argument(
-        "--webhook",
-        default=None,
-        metavar="URL",
-        help="POST a JSON payload to this URL when a training job finishes, "
-        "fails or is stopped (server-side by design: a client-supplied URL "
-        "would be server-side request forgery)",
-    )
-    args = parser.parse_args(argv)
+    add_args(parser)
+    return run(parser.parse_args(argv))
+
+
+def run(args) -> int:
+    """Serve as the parsed command line ``args`` (:mod:`._args`) asks."""
     if args.runs_dir:
         _tools.set_runs_dir(args.runs_dir)
     if args.webhook:
         _tools.set_webhook(args.webhook)
+    if args.hosted and not args.http:
+        print("meshio++: mcp server: --hosted needs --http", file=sys.stderr)
+        return 2
     if not args.http:
         create_server(root=args.root).run()
         return 0
+    return _run_http(args)
+
+
+def _run_http(args) -> int:
     from . import _require_http
 
     try:
         _http = _require_http()
     except ImportError as e:
-        import sys
-
         print(str(e), file=sys.stderr)
         return 1
-    host = args.host or _http.DEFAULT_HOST
-    port = args.port if args.port is not None else _http.DEFAULT_PORT
-    token = None if args.no_token else (args.token or _http.new_token())
+    env = os.environ
+    host = args.host or env.get("MESHIOPLUSPLUS_MCP_HOST") or _http.DEFAULT_HOST
+    port = args.port
+    if port is None:
+        # PORT is what container platforms set.
+        port = int(
+            env.get("MESHIOPLUSPLUS_MCP_PORT") or env.get("PORT") or _http.DEFAULT_PORT
+        )
+    given = args.token or env.get("MESHIOPLUSPLUS_MCP_TOKEN")
+    token = None if args.no_token else (given or _http.new_token())
+    if args.hosted:
+        return _run_hosted(args, _http, host, port, token, show_token=not given)
+    if args.no_token and not _http.is_loopback(host):
+        print(
+            f"meshio++: mcp server: --no-token is refused on {host}: anyone reaching "
+            "it could read and write files under the root",
+            file=sys.stderr,
+        )
+        return 2
     app = _http.build_app(
         create_server(root=args.root, host=host),
         token=token,
@@ -7048,5 +7060,34 @@ def main(argv=None) -> int:
         runs_dir=args.runs_dir,
         watch_jobs=bool(args.webhook),
     )
-    _http.serve(app, host=host, port=port)
+    _http.serve(app, host=host, port=port, show_token=not given)
+    return 0
+
+
+def _run_hosted(args, _http, host, port, token, show_token) -> int:
+    from ._hosted import Host, Limits
+
+    # The container sets a root in its environment, which says nothing here.
+    root = args.root and args.root != os.environ.get("MESHIOPLUSPLUS_MCP_ROOT")
+    if root or args.runs_dir or args.webhook:
+        print(
+            "meshio++: mcp server: --hosted keeps its own directories and trains "
+            "nothing: leave out --root, --runs-dir and --webhook",
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        hosted = Host(
+            Limits.parse(args.limit),
+            fetch_hosts=args.fetch_host,
+            public_url=args.public_url or f"http://{host}:{port}",
+        )
+    except (RuntimeError, ValueError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+    try:
+        app = _http.build_hosted_app(hosted, token=token)
+        _http.serve(app, host=host, port=port, show_token=show_token)
+    finally:
+        hosted.close()
     return 0

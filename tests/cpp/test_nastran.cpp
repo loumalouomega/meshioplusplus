@@ -217,7 +217,7 @@ TEST(Nastran, SkipsUnknownCardsWithoutFailing) {
 }
 
 TEST(Nastran, ErrorPaths) {
-    EXPECT_THROW(meshioplusplus::read_nastran(nas_write_file("GRID    1\n")), ReadError);
+    EXPECT_THROW(meshioplusplus::read_nastran(nas_write_file("CTETRA  1\n")), ReadError);
     // a CTETRA with neither 4 nor 10 nodes
     EXPECT_THROW(meshioplusplus::read_nastran(nas_write_file(
                      "BEGIN BULK\nCTETRA  1       1       1       2       3\nENDDATA\n")),
@@ -269,6 +269,44 @@ TEST(Nastran, WritesRegionsAsHyperMeshComponents) {
     EXPECT_THROW(meshioplusplus::write_nastran(mt::temp_path(".fem"), bad), WriteError);
 }
 
+// Bars have no default orientation: the axis the bar is furthest from, never along it.
+TEST(Nastran, BarsCarryAnOrientation) {
+    Mesh mesh;
+    meshioplusplus::NDArray points(meshioplusplus::DType::Float64, {4, 3});
+    const double xyz[12] = {0, 0, 0, 2, 1, 0, 2, 1, -3, 0, 0, -3};
+    std::copy(xyz, xyz + 12, points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    meshioplusplus::NDArray conn(meshioplusplus::DType::Int64, {3, 2});
+    const std::int64_t nodes[6] = {0, 1, 1, 2, 2, 0};
+    std::copy(nodes, nodes + 6, conn.As<std::int64_t>());
+    mesh.AddCellBlock("line", std::move(conn));
+    const std::string path = mt::temp_path(".bdf");
+    meshioplusplus::write_nastran(path, mesh);
+    const std::string text = nas_read_text(path);
+    const std::string head = "CBAR    ";
+    EXPECT_NE(text.find(head + "1       1       1       2       0.0     0.0     1.0\n"),
+              std::string::npos);
+    EXPECT_NE(text.find(head + "2       1       2       3       0.0     1.0     0.0\n"),
+              std::string::npos);
+    EXPECT_NE(text.find(head + "3       1       3       1       0.0     1.0     0.0\n"),
+              std::string::npos);
+    const Mesh back = meshioplusplus::read_nastran(path);
+    ASSERT_EQ(back.Cells(0).NumCells(), 3u);
+    EXPECT_EQ(nas_node(back, 0, 1), 1);
+}
+
+TEST(Nastran, ReadsADeckWithoutBeginBulk) {
+    const std::string cards =
+        "$ Created by Gmsh\n"
+        "GRID    1       0       0.00E+000.00E+003.000000\n"
+        "GRID    2       0       1.00E+000.00E+000.00E+00\n"
+        "CBAR    1       1       1       2\n";
+    const Mesh mesh = meshioplusplus::read_nastran(nas_write_file(cards + "ENDDATA\n"));
+    EXPECT_EQ(mesh.NumPoints(), 2u);
+    EXPECT_EQ(mesh.NumCellBlocks(), 1u);
+    EXPECT_THROW(meshioplusplus::read_nastran(nas_write_file("SOL 101\nCEND\n")), ReadError);
+}
+
 TEST(Nastran, QuadraticRoundTripAndRefs) {
     const Mesh mesh = mt::hex20_mesh();
     const std::string path = mt::temp_path(".bdf");
@@ -278,7 +316,7 @@ TEST(Nastran, QuadraticRoundTripAndRefs) {
     EXPECT_EQ(back.Cells(0).Type(), "hexahedron20");
     for (std::size_t j = 0; j < 20; ++j)
         EXPECT_EQ(nas_node(back, 0, j), nas_node(mesh, 0, j));
-    // no nastran:ref on the input: every field is blank, so none comes back
-    EXPECT_FALSE(back.HasCellData("nastran:ref"));
+    // no nastran:ref on the input: a solid needs a property, so all of them get 1
+    EXPECT_EQ(detail::read_int(back.CellData("nastran:ref", 0), 0), 1);
     EXPECT_FALSE(back.HasPointData("nastran:ref"));
 }

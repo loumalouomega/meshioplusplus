@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -60,8 +61,7 @@
 #include <string>
 #include <utility>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * Pins @p rStream to the classic locale, whatever `std::locale::global` says.
@@ -127,5 +127,4 @@ inline std::ofstream make_classic_ofstream(const std::filesystem::path& rPath,
     return stream;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -26,6 +26,7 @@ from .._exceptions import ReadError, WriteError
 from .._files import is_buffer, open_file
 from .._mesh import Mesh, topological_dimension
 from .._node_order import node_order
+from .._read_limits import check_count
 from .._regions import Region
 
 __all__ = ["read", "write"]
@@ -556,6 +557,7 @@ def read(filename, results=True):
     kflag = head[5] if legacy else (head[4] if len(head) >= 5 else 0)
     i += 1
 
+    check_count(nnodes, len(lines), "nodes")
     coords = np.zeros((nnodes, 3))
     node_index = {}
     node_dof = 0

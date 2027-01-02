@@ -12,6 +12,7 @@ from .._common import warn
 from .._exceptions import ReadError
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
+from .._read_limits import read_bytes
 
 
 def write(filename, mesh):
@@ -28,7 +29,7 @@ def write_buffer(f, mesh):
     vertices = np.asarray(mesh.points, "<f")
     skip = [c for c in mesh.cells if c.type != "triangle"]
     if skip:
-        warn('Neuroglancer only supports triangle cells. Skipping {", ".join(skip)}.')
+        warn(f'Neuroglancer only supports triangle cells. Skipping {", ".join(skip)}.')
 
     f.write(struct.pack("<I", vertices.shape[0]))
     f.write(vertices.tobytes(order="C"))
@@ -53,7 +54,7 @@ def read_buffer(file):
     # Use frombuffer instead of np.fromfile, because the latter expects a
     # real file and performs direct I/O on file.fileno(), which can fail or
     # read garbage e.g. if the file is an instance of gzip.GzipFile.
-    buf = file.read(4 * 3 * num_vertices)
+    buf = read_bytes(file, 4 * 3 * num_vertices)
     if len(buf) != 4 * 3 * num_vertices:
         raise ReadError("The precomputed mesh data is too short")
     flat_vertices = np.frombuffer(buf, "<f")

@@ -65,6 +65,132 @@
    "source": "meshio++ test suite"
   },
   {
+   "path": "tests/python/meshes/3mf_consortium/2ProductionBoxes_OneSliceFile.3mf",
+   "bytes": 20147,
+   "sha256": "3fea5eda0e3ba1eab9deb5134d53c7bb30abb128171e05343c000681383e2713",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/3mfbase10_box.3mf",
+   "bytes": 4316,
+   "sha256": "813ce09c8e15b8220e0d6dc46ab48c51abfbff33f9e6e25e944427adbdc6e26a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/3mfbase12_holed_cube.3mf",
+   "bytes": 2423,
+   "sha256": "8b7a5e18bdaac2b0a37fdb3caec2a4b2d3c59c789d86d8a6f8ddae1b26e04a5c",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Box_ExtensionCustom.3mf",
+   "bytes": 1776,
+   "sha256": "391e6a10723b9f0757263fc9b18e83899596436791b2153561d75373070bec29",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Box_OverridePositive.3mf",
+   "bytes": 1788,
+   "sha256": "2632f317fc0d18aab9df12fb96dd6da9f4920d2976131baa16931f4d7e86800b",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Box_Simple.3mf",
+   "bytes": 1743,
+   "sha256": "39ca1acefef1e7c82256ec4f69c798783526d362d954a26291c4c55af610d7c8",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/HierarchicalComponent.3mf",
+   "bytes": 1663,
+   "sha256": "edb56dd69d6e7f31a086e592cbde3a8caa0117913a149f1ac771122fd0d49f47",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/LICENSE.BSD-2-Clause",
+   "bytes": 1292,
+   "sha256": "305e9d4e08d674687f9f992d95fddb332f755cfe5d6ad95681239a0391d54e09",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/MultiSliceStack_TwoFiles.3mf",
+   "bytes": 3407,
+   "sha256": "f51a25e17cc1478c0b0a5a6d329ae9545da6a2b1318b28c85ab6ab36977ffe76",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/NotListed.3mf",
+   "bytes": 1650,
+   "sha256": "1b9d04fc7b163fb3c0d7ac691de5c920f656aeee8b0888e5ee104ed86bc7252a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Pass.3mf",
+   "bytes": 1622,
+   "sha256": "0ee4a5197cbc4af8acbaf0744efbaf09f3a4c37ece594abd25feaea6a0db2c09",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Replaces_PP_701_04.3mf",
+   "bytes": 2770,
+   "sha256": "a20c46e8cfb2ad06ff097b6c923e5acfe264e65f0f1440af4b90db5f5e8a955a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Slice_MustFail_TooRefsTooDeep.3mf",
+   "bytes": 3272,
+   "sha256": "412f762bb49cc24ec50199314cd790ee04e221f376a46131bf183d124045f64a",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
+   "path": "tests/python/meshes/3mf_consortium/Unsupported.3mf",
+   "bytes": 1648,
+   "sha256": "6228bb2d4c93b5b39766db747074a35d044458ca0ddbf8db9d31f0297132a3a2",
+   "readme": "tests/python/meshes/3mf_consortium/README.md",
+   "producer": "3MF Consortium (lib3mf 1.8.1 test files)",
+   "licence": "BSD-2-Clause",
+   "source": "tests/python/meshes/3mf_consortium/README.md"
+  },
+  {
    "path": "tests/python/meshes/abaqus/UUea.inp",
    "bytes": 7338,
    "sha256": "0263bf32e6bd93bbdaf9fe0ff531aaad9ac9af8722100ef8f92813f8c2ccdb3b",
@@ -252,6 +378,618 @@
    "producer": "Abaqus 2023 (6.23-1)",
    "licence": "MIT",
    "source": "https://github.com/cristobaltapia/pybaqus"
+  },
+  {
+   "path": "tests/python/meshes/amrex/gen.cpp",
+   "bytes": 4166,
+   "sha256": "7ddf9ccbea22ae956a87bdafb8eccc9147e1629b9872919a42a1a88a56ef6bcc",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Header",
+   "bytes": 226,
+   "sha256": "b167eaead49f55dbc7cd864d68202fc1aa8789c209b0c4012076b7d4d577eb3b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_0/Cell_D_00000",
+   "bytes": 276,
+   "sha256": "ec53311584416a4cadbaa3d63e1cd7643fd2a22191fa5264d1427762e472d062",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_0/Cell_H",
+   "bytes": 306,
+   "sha256": "6d184b0612f0f66e4b6bfcb90b9bf26e49ed45f439da016f31f1dbbef03baed5",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_0/nu_nd_D_00000",
+   "bytes": 228,
+   "sha256": "5d997651a340ae2d1f55db109d2b71f592a2ea72bfac24a83843d046a51c94da",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_0/nu_nd_H",
+   "bytes": 213,
+   "sha256": "e4c7f3330eebf0c029cae49e5e44cd7f3015cf8a600dc8df8f1606117bc5c6f6",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_1/Cell_D_00000",
+   "bytes": 277,
+   "sha256": "766ddb9cf66280c325cb3ee7a29d98483e30de0463c244e55ded4193331f538b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_1/Cell_H",
+   "bytes": 307,
+   "sha256": "b60127621a4c55dfd7358c9c5a92cc614710f806c20ea3c671a0154ca4d91117",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_1/nu_nd_D_00000",
+   "bytes": 229,
+   "sha256": "7f36ca96a0d67de4a9d8f0d57446abf15315d2ed7fb597c98aef26641d76fb9f",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt1d/Level_1/nu_nd_H",
+   "bytes": 214,
+   "sha256": "1964d8eac366e5eae647a08253154392df97c9b2d70b3a2200df9afdb5938c77",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Header",
+   "bytes": 446,
+   "sha256": "e8fd9c590551f72b17a30e7749143278cae351c3a7e54074dd7a81637d10bb68",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_0/Cell_D_00000",
+   "bytes": 1344,
+   "sha256": "11ab90ff5f7cd2c4bdbfd7ec2c041790f9149a81ccfbf20a1dd745e0d76b9a1c",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_0/Cell_H",
+   "bytes": 617,
+   "sha256": "a274b8ec1f82e5f8b8aae80759d4e5f2dc2661a5ff0ea93ee02f0b9465d9fc62",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_0/nu_nd_D_00000",
+   "bytes": 1920,
+   "sha256": "66e27dd38265c3272e84b1a35b7856b22f323869437d7e4a457d64ae4acf3d3b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_0/nu_nd_H",
+   "bytes": 619,
+   "sha256": "66fdc6d4a59090e52fce8bddcc15cbd7a862aa4b575f21d2c1f9d0c5013bf1d1",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_1/Cell_D_00000",
+   "bytes": 673,
+   "sha256": "d64c96ef56d3e1e623dd802b4725b9a380716be2636b1d863c4a285a0f78bf41",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_1/Cell_H",
+   "bytes": 319,
+   "sha256": "0167449dd9d4bd2d6a64518bd3646ca378f2fa980ffd77749bb24853525d760c",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_1/nu_nd_D_00000",
+   "bytes": 961,
+   "sha256": "86b17671dd0b4ab301e50166d9eb022f456f55175a7f5892d0ff1baaf8b045f2",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_1/nu_nd_H",
+   "bytes": 324,
+   "sha256": "3c1399b54fce028e4035c79e6820613c453aec8a911395dcbb02f493f0c9fdf8",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_2/Cell_D_00000",
+   "bytes": 1106,
+   "sha256": "a36fda0011abbff78abc17d32576fa7a9904f8cd22e7ba10df3283189c0814b8",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_2/Cell_H",
+   "bytes": 174,
+   "sha256": "f11ff662c97bd6370acc2813283cc5ad54f8c4d76130ba87aef18308c2789e31",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_2/nu_nd_D_00000",
+   "bytes": 1378,
+   "sha256": "5f0731189fdd2f2a2ab6c93418c0cbdf8fc309e70420fdee3ce234e4c089c489",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d/Level_2/nu_nd_H",
+   "bytes": 177,
+   "sha256": "ce38f84433a0e9219448995a6dabcf9676c823359036ea27e1de09ab15425c42",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Header",
+   "bytes": 348,
+   "sha256": "30463ec3cb7880ef8bd9f0ee24126f3ebf3b38f399840f0ddd066ea4bcf0193b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_0/Cell_D_00000",
+   "bytes": 512,
+   "sha256": "8856a672c9af4f8ae81ebafbc2b6af4d8ac621f0952c6540c97ef2f875e33a5c",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_0/Cell_H",
+   "bytes": 660,
+   "sha256": "50ca318dbe8fd29d30f105c52b808160d147d3131dc3fac94264b2d5527820bc",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_0/nu_nd_D_00000",
+   "bytes": 800,
+   "sha256": "fc3e876c4dbf7f00fb47b7a1eb2d4186cfe84e55ce1a9ffc4ca0799bc8f43d7b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_0/nu_nd_H",
+   "bytes": 662,
+   "sha256": "56133636787c5ab535fcce27b7ded708b6b13e6a29d0622f36bf8d2a7980b8be",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_1/Cell_D_00000",
+   "bytes": 256,
+   "sha256": "0f7364c3d86d01888f6b429b849d1b5a091c2768c317e456f780a2404b9ac09d",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_1/Cell_H",
+   "bytes": 363,
+   "sha256": "f11377245d4bbc6bb6aff8c235687fe84832155866189ce756ec21596221b21a",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_1/nu_nd_D_00000",
+   "bytes": 400,
+   "sha256": "076142f2bf960f69cec2177c53dba050eb8b67129d8b75bd8f0fd6a91b5577c5",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_f3/Level_1/nu_nd_H",
+   "bytes": 368,
+   "sha256": "2dd6987d320d1523f70946acdb9544c1b35d1ee8f1fccfbc3075e06a0b8596bf",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Header",
+   "bytes": 344,
+   "sha256": "e2ddeca6c1d4811d086a5f8e3e4b42c7a2924402250c9d16932b1127ed437657",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_0/Cell_D_00000",
+   "bytes": 1348,
+   "sha256": "8a954aa73dff3e77a1d46d6dabc45f0abf724c18e7d315f32dc0e393dcd567a2",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_0/Cell_H",
+   "bytes": 624,
+   "sha256": "8346b0de5d94fed4e7508f26cebec7285a34f4dd9939e9ffd069a73590769c4a",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_0/nu_nd_D_00000",
+   "bytes": 1924,
+   "sha256": "da81ecf2003a6feb687a9fbf54d9e35db0c58ddf42d8f1e359154a48cf25a36e",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_0/nu_nd_H",
+   "bytes": 631,
+   "sha256": "dd75aeda3d3c1ae06022ee310d7106bbd10da6c9ad67120f40b4dca8ac455c25",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_1/Cell_D_00000",
+   "bytes": 675,
+   "sha256": "897cf50930ce701fa329030be837a2d3560118d8480620fac63de10f42bf4429",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_1/Cell_H",
+   "bytes": 325,
+   "sha256": "3d2a2d745ac820b24e2ac108e97921f4baca2b5d787f28562d21d401de7836d5",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_1/nu_nd_D_00000",
+   "bytes": 963,
+   "sha256": "500c28860dc184af46744f0142641b821d0363050f92394cccaf3f0640337fdb",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_shift/Level_1/nu_nd_H",
+   "bytes": 331,
+   "sha256": "d9f85c0f815b2598f441c6c479c00f6adac65471d089b2053dbaf4f5001336a6",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Header",
+   "bytes": 348,
+   "sha256": "30463ec3cb7880ef8bd9f0ee24126f3ebf3b38f399840f0ddd066ea4bcf0193b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_0/Cell_D_00000",
+   "bytes": 1024,
+   "sha256": "4aea472bcf0eb1ff4de85659a15dd9cf4a78dc50688ca337b654d590ede4aacc",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_0/Cell_H",
+   "bytes": 263,
+   "sha256": "2c02da45da43cfa0543811dfc84adb5c9dc5b7ebcb60c6938eef113c9a306bd5",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_0/nu_nd_D_00000",
+   "bytes": 1600,
+   "sha256": "2f2c5731ecffd48f81c356ba1d67bec8f76d2e063127840d2ce6c60e416b0a0e",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_0/nu_nd_H",
+   "bytes": 268,
+   "sha256": "bdd87df9bdd0d5318342102d4d693eb95f501c2fd948fc68b513ddafc7115975",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_1/Cell_D_00000",
+   "bytes": 512,
+   "sha256": "4a2669b2e788b3bc2c5d2a2af7ad09bd665a07293b905d01598236bb83a54c28",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_1/Cell_H",
+   "bytes": 168,
+   "sha256": "c21dc6df955d4201304038a875786fb8070cc0a83f682d32d63f03db2ea7818b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_1/nu_nd_D_00000",
+   "bytes": 800,
+   "sha256": "7540038db2d0973245862cb8a519e8ffb9104278bb6fa07babc8e834ba1f9bc2",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v2/Level_1/nu_nd_H",
+   "bytes": 170,
+   "sha256": "c4c32949403910bab3192ccba18f2214bfe190eb00fed38bcdbb533b953a956e",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Header",
+   "bytes": 348,
+   "sha256": "30463ec3cb7880ef8bd9f0ee24126f3ebf3b38f399840f0ddd066ea4bcf0193b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_0/Cell_D_00000",
+   "bytes": 1024,
+   "sha256": "4aea472bcf0eb1ff4de85659a15dd9cf4a78dc50688ca337b654d590ede4aacc",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_0/Cell_H",
+   "bytes": 363,
+   "sha256": "7e4903b6be363e4a50205e13a5fd8a0cf24b3890ff9fbc4afb56cd6b49cbfa47",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_0/nu_nd_D_00000",
+   "bytes": 1600,
+   "sha256": "2f2c5731ecffd48f81c356ba1d67bec8f76d2e063127840d2ce6c60e416b0a0e",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_0/nu_nd_H",
+   "bytes": 368,
+   "sha256": "08b64fd82dcbb7651c9bd0e2a582687e2abfe5231e70a60cad9edaaacc472cbc",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_1/Cell_D_00000",
+   "bytes": 512,
+   "sha256": "4a2669b2e788b3bc2c5d2a2af7ad09bd665a07293b905d01598236bb83a54c28",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_1/Cell_H",
+   "bytes": 266,
+   "sha256": "50c4d711a71b53296df487c43f7d1a92aeb30a413488cbb630c637ee7e41a4b6",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_1/nu_nd_D_00000",
+   "bytes": 800,
+   "sha256": "7540038db2d0973245862cb8a519e8ffb9104278bb6fa07babc8e834ba1f9bc2",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt2d_v4/Level_1/nu_nd_H",
+   "bytes": 270,
+   "sha256": "b0e0ccdbfa122ac9da26c3891952fd7365ceba823dd611b217370366663669c9",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Header",
+   "bytes": 529,
+   "sha256": "f7e37ee77f440fc8a37b063e1a60e97c72d51f2b1bbc9aa996a212fc6486323c",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_0/Cell_D_00000",
+   "bytes": 8880,
+   "sha256": "45185264106d3b707e09028345a2aa2b3e3f5121d4022ec73876ae840abf5554",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_0/Cell_H",
+   "bytes": 1260,
+   "sha256": "fecc2b4f1ec8303cc09e2dfce26ecc9e456ba3b1ac541a4086ddfd27c9808b73",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_0/nu_nd_D_00000",
+   "bytes": 24688,
+   "sha256": "2090d0e058d0d6e6cd50372c23f92688f80ac0abf1ad07972a728637e60f50e8",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_0/nu_nd_H",
+   "bytes": 1657,
+   "sha256": "83af3efcadd7371a4c35beeac6b675c0c721abfc571f24d03d6256cbbd4037b1",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_1/Cell_D_00000",
+   "bytes": 2221,
+   "sha256": "dddfd7912017914f12537de966e81cc9e896e87f21f88bab1d6b0264d576b8aa",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_1/Cell_H",
+   "bytes": 332,
+   "sha256": "09582502ebc8bbc29700c5f546dc56c698053cc7fd4cc7ee3cefa5b07aa4d76b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_1/nu_nd_D_00000",
+   "bytes": 6173,
+   "sha256": "973d69e6d711149ce7650acad36ec26e9da0d61454b8c9378f6cad304ff23b5b",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
+  },
+  {
+   "path": "tests/python/meshes/amrex/plt3d/Level_1/nu_nd_H",
+   "bytes": 433,
+   "sha256": "62a67d0a3631a1e1cceff74cff5fe70da744d393d5a69cceb6d9bd636a9aca58",
+   "readme": "tests/python/meshes/amrex/README.md",
+   "producer": "AMReX 26.12, run by gen.cpp there",
+   "licence": "MIT",
+   "source": "tests/python/meshes/amrex/README.md"
   },
   {
    "path": "tests/python/meshes/ansys/ErnoRadiation.cdb",
@@ -627,7 +1365,7 @@
    "bytes": 20538,
    "sha256": "fdb207a67107032047eb975009b3fea1688ae00dd99c37d8da2b5f175830a353",
    "readme": "tests/python/meshes/cgns/README.md",
-   "producer": "cgnslib",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
    "licence": "MIT",
    "source": "tests/python/meshes/cgns/README.md"
   },
@@ -636,7 +1374,16 @@
    "bytes": 25884,
    "sha256": "6f97dcd8c32f845adb4c0d745be0362304b879d9245227ff9c23c17f44d33304",
    "readme": "tests/python/meshes/cgns/README.md",
-   "producer": "cgnslib",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
+   "licence": "MIT",
+   "source": "tests/python/meshes/cgns/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns/polyhedra_paraview.cgns",
+   "bytes": 25320,
+   "sha256": "18d9310620e0e0b5fdd179f6f60b8ddd59998a501f919f13c7c8ec969ad09bf3",
+   "readme": "tests/python/meshes/cgns/README.md",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
    "licence": "MIT",
    "source": "tests/python/meshes/cgns/README.md"
   },
@@ -645,9 +1392,72 @@
    "bytes": 17913,
    "sha256": "112ba34baa59d99727b7116eaad050103ae35ab8941ad106048594884e37cbc0",
    "readme": "tests/python/meshes/cgns/README.md",
-   "producer": "cgnslib",
+   "producer": "cgnslib; polyhedra_paraview.cgns ParaView 6.2.1",
    "licence": "MIT",
    "source": "tests/python/meshes/cgns/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/BCDirichletStructured.cgns",
+   "bytes": 33058,
+   "sha256": "07c9b7f1440169f9dd9fd575b6c0e0c40792abe90583e49445212a4d0f6223fe",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/BCNeumannUnstructured.cgns",
+   "bytes": 29777,
+   "sha256": "094459c3c3c57b94ed73dbff6b06a2ccbf377188af085fe29073d4a7de2b9745",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/Example_mixed.cgns",
+   "bytes": 94208,
+   "sha256": "17a98cbdab5e2ff68a469503ad179ceed922660c4a0bf4e51d752c2ae6819cd2",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/Example_mixed_hdf5.cgns",
+   "bytes": 171598,
+   "sha256": "2e102394e001fc217108385b941c0ed90b949319ed6f6d09b8c4f9ab104e56fd",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/Example_ngon_pe.cgns",
+   "bytes": 68561,
+   "sha256": "70337e2653ef5a3f0a9b5dbb6f960c3ee0fd7dad95c541096951ce6ffa084fa7",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/cgns_vtk/bc_struct.cgns",
+   "bytes": 32322,
+   "sha256": "f20e8fa92e7933b4c8b4bff42ad32d81109ad00c88bd84535b622a44ee0aabbe",
+   "readme": "tests/python/meshes/cgns_vtk/README.md",
+   "producer": "VTK 9.3.0 test data",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/cgns_vtk/README.md"
   },
   {
    "path": "tests/python/meshes/code_aster/all_elements.mail",
@@ -1073,6 +1883,60 @@
    "source": "tests/python/meshes/exodus/README.md"
   },
   {
+   "path": "tests/python/meshes/exodus_vtk/Assembly-Example.g.gz",
+   "bytes": 62224,
+   "sha256": "2ce5304c4401356f45cc2be4bb20757f34168bec87e9cff9efe412ac0b0c6c34",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/edgeFaceElem.exii",
+   "bytes": 9720,
+   "sha256": "e607fe767a9dafc4d56b888eb44411271f6983d7cdb70773efdb53c0a3012f12",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/face_table.exo",
+   "bytes": 2220,
+   "sha256": "6800f3d6f42a3c07ceb0d69d5cbd8ba35f24855b5ba92b48cbcb5bc057ef7f1a",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/shared_face_polyhedra.exo",
+   "bytes": 3140,
+   "sha256": "fa47090df8da02069ed32a42711d8a452d99bec3dd761e46c8186aabbf1a319e",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/exodus_vtk/wedge18.e",
+   "bytes": 27660,
+   "sha256": "12c86203d33dee04c6f9a8760b854b650834f98e9efb93022c8ae9280a49895c",
+   "readme": "tests/python/meshes/exodus_vtk/README.md",
+   "producer": "SEACAS IOSS / Exodus II (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/exodus_vtk/README.md"
+  },
+  {
    "path": "tests/python/meshes/febio/all_elements_v40.feb",
    "bytes": 7385,
    "sha256": "c876343b2525444380f985280346dddfd84804fbc520fa73a972f4060f349e9f",
@@ -1467,6 +2331,51 @@
    "producer": "FLAC3D / meshio++ test fixtures",
    "licence": "MIT",
    "source": "meshio++ test suite"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.cas.gz",
+   "bytes": 92598,
+   "sha256": "79d98e9b8cb28052b84ca07a8fcec8e6b12c80d83cb95497527921ec21593c0c",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.cas.h5",
+   "bytes": 489614,
+   "sha256": "cbfbb263036462392a5d53c2d8466d65596595513417a664962d482fb9b8bc83",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.dat.gz",
+   "bytes": 255978,
+   "sha256": "58e3092fdaed1d3918ced5545d076640b545c7ec555f9fa9508d7e26cdee3ed2",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/fluent_vtk/room.dat.h5",
+   "bytes": 403783,
+   "sha256": "037f0fd543510cdb1b27a47f9b2a7e8fa9c6d6205661426df55c65321eefc276",
+   "readme": "tests/python/meshes/fluent_vtk/README.md",
+   "producer": "Ansys Fluent 6.1 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/fluent_vtk/README.md"
   },
   {
    "path": "tests/python/meshes/flux/solids.pf3",
@@ -2052,6 +2961,33 @@
    "producer": "GiD / meshio++ test fixtures",
    "licence": "MIT",
    "source": "meshio++ test suite"
+  },
+  {
+   "path": "tests/python/meshes/gltf_meshopt/bumpy.glb",
+   "bytes": 6840,
+   "sha256": "26b4ac4c1df6a1a5186bcafc1a0fb8f7da2f33a882c48a9a0ea9a6ca6a1a03ea",
+   "readme": null,
+   "producer": "gltfpack 1.3.0 (npm)",
+   "licence": "MIT",
+   "source": "tests/python/test_gltf_read.py, gltfpack [-c | -cz] -kn -kv -ke"
+  },
+  {
+   "path": "tests/python/meshes/gltf_meshopt/bumpy_ext.glb",
+   "bytes": 5036,
+   "sha256": "70b0a86bb74b4c66cd2527a8dd65cbf18156063f03920b39c6bf9d37e9eac259",
+   "readme": null,
+   "producer": "gltfpack 1.3.0 (npm)",
+   "licence": "MIT",
+   "source": "tests/python/test_gltf_read.py, gltfpack [-c | -cz] -kn -kv -ke"
+  },
+  {
+   "path": "tests/python/meshes/gltf_meshopt/bumpy_khr.glb",
+   "bytes": 4640,
+   "sha256": "44a876d673267c0db0209ab227fd70d87115e39e3edd8e5a4feed4811436a20e",
+   "readme": null,
+   "producer": "gltfpack 1.3.0 (npm)",
+   "licence": "MIT",
+   "source": "tests/python/test_gltf_read.py, gltfpack [-c | -cz] -kn -kv -ke"
   },
   {
    "path": "tests/python/meshes/gmsh/indented.msh",
@@ -4268,6 +5204,78 @@
    "source": "https://github.com/SteveDoyle2/pyNastran"
   },
   {
+   "path": "tests/python/meshes/nek5000/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/nek5000/README.md",
+   "producer": "Nek5000 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/nek5000/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nek5000/eddy_uv.nek5000",
+   "bytes": 65,
+   "sha256": "2a72b9596ef26d4ab7cb3d112a85780c5961ef58de68b4ccd12db752052e752b",
+   "readme": "tests/python/meshes/nek5000/README.md",
+   "producer": "Nek5000 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/nek5000/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nek5000/eddy_uv0.f00002",
+   "bytes": 328840,
+   "sha256": "2fb8b8ccb33be87a541b35f018b3ab6911c639504c472865b2807fb754261b06",
+   "readme": "tests/python/meshes/nek5000/README.md",
+   "producer": "Nek5000 (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/nek5000/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e",
+   "bytes": 54135,
+   "sha256": "9d8c763320d59d6a72f1b4bd3e36e2c33cac71448113895178fe2214653fc004",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.0",
+   "bytes": 8864,
+   "sha256": "f649aaef93b3fdd71b7ac16df05321fbe68f45f9a1db6485b05d118ec8e4e3fa",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.1",
+   "bytes": 8796,
+   "sha256": "c8fa61a431d7ccbfce1139cd84a814e0b00064d7412f3330cfe8f5c93633ec20",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.2",
+   "bytes": 8936,
+   "sha256": "8a511defb0857b247288785808f61373c4f90241ec874a8dfa07f65e87cc55f4",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
+   "path": "tests/python/meshes/nemesis/box.e.4.3",
+   "bytes": 8872,
+   "sha256": "bf7df0f5db188ab577e469a4cfe1a2766131595d655341e856b8a0d6084e0a70",
+   "readme": "tests/python/meshes/nemesis/README.md",
+   "producer": "meshio++, decomposed by SEACAS decomp (trilinos 15.1.1)",
+   "licence": "MIT",
+   "source": "tests/python/meshes/nemesis/README.md"
+  },
+  {
    "path": "tests/python/meshes/netgen/periodic_1d.vol",
    "bytes": 9854,
    "sha256": "6fd137054fdea70eb0e23779902884e72d6323d45733eadb88366bf30b8da94b",
@@ -4329,6 +5337,1338 @@
    "producer": "meshio++ test fixtures",
    "licence": "MIT",
    "source": "meshio++ test suite"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.02/U",
+   "bytes": 1996,
+   "sha256": "1dcd90681378153158ff2bf72e1526aa90ec24812e725f41917254464fb5c9c6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.02/p",
+   "bytes": 1436,
+   "sha256": "50ce20b25d06ab5fa21e7df1663e97996db4038e96ba92e5c87fff2261710650",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/U",
+   "bytes": 1996,
+   "sha256": "bc5890420271996d1871f6d0411724cab7966f0d22df602c52599fc927f392d7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 1081,
+   "sha256": "bba189511baa147d439d8d5ba8261dc35c42c32001e0cb9a604c0020c22507b0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 928,
+   "sha256": "8b8f20595b320c85c8da076423e1d239774444aa331fad70f5f039427f4dbaa9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 929,
+   "sha256": "ff0e642d76f1ff7248c8a6f5218fd997b4068a7232ca650a77c9c71988720e33",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 974,
+   "sha256": "bda1e35e4ea41e8d409d68dfd26c883ad60ab9bbb14f17b91bd38d568a81db60",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/coordinates",
+   "bytes": 1167,
+   "sha256": "76046e7c79e5a081a3ffdc425150baf51baf57b32cb2b2362f518a8b526c0918",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 973,
+   "sha256": "edbfc446643d386d1f0457436332a2f5238a07d1b296db4ce1ed5cc0aa525956",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 934,
+   "sha256": "af7fe007bab899aef440fa665e0997308ca836ea44a3ecff16de01c5dce13d3a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 1081,
+   "sha256": "dd09366b1de53298106bcba4ca26c706f1c83a72087a9b3121340664c012bcc0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/boundary",
+   "bytes": 1282,
+   "sha256": "38b5bda46b92f7b33e5da707515a22d0d070e9ea05093e0e13ddc8bbf5a834cd",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/cellZones",
+   "bytes": 1291,
+   "sha256": "c8ade219658b4c4986cd6901785a123bc6981cb3dcafa3d108673af020ab1817",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/faceZones",
+   "bytes": 1112,
+   "sha256": "1fab14cd345947f0c13c6469f101fbedfea21fda2a0d733e45e3d612c095c1ae",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/faces",
+   "bytes": 2124,
+   "sha256": "e01071cb2673094f7e7550768db639617e643b95720f2e7dbd255a0520d177ee",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/neighbour",
+   "bytes": 1086,
+   "sha256": "7b8c95a4876ef96a7e317d035cec12ed5cd5ce913c2eb898449d406e3e0504ba",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/owner",
+   "bytes": 1194,
+   "sha256": "f20da82e9d2cfee03aea06a666a37e02aa20a1e887fa14522e1d799a427d8019",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/points",
+   "bytes": 1808,
+   "sha256": "b0844a7c4907645502de44a1869745a5e4ad9fea4cdf5421e49aa6a394fc7bec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/sets/core",
+   "bytes": 927,
+   "sha256": "e4949d1bdbb1b82ec53a55845e732a0abe1a0115a023595630bde8c3b99ebeb0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/sets/corner",
+   "bytes": 925,
+   "sha256": "8d6bbc289991e1aafb03df9b1ba73efd34bbeb831a7ec1f897a58c5cd2e677a4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_ascii/constant/polyMesh/sets/inflow",
+   "bytes": 927,
+   "sha256": "e44ace216f3becc9c2462719bebd0b43e5b46d14ad564fd805e4dc9ff2cf51d8",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.02/U",
+   "bytes": 1694,
+   "sha256": "187c8be85c238c9c95a3d9c12085b1722e221afa87402d693e8bce39176471e9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.02/p",
+   "bytes": 1374,
+   "sha256": "f76712f3a0d07e027ef17d761677b51932200031b9ce11d63c0d09b6d72b399a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/U",
+   "bytes": 1694,
+   "sha256": "b4ed8cbfeac1610027128717b7bc24ed29c43441278ddfc2e3a63551f8df137f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 1022,
+   "sha256": "2068cefc865800a9f684cdd8a3d5c728993d20e3e872c2a9d71948927da16029",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 946,
+   "sha256": "294d0687d76c28eff4311edd604a47a205a1b6236aa4cd4e336b54db5594430d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 960,
+   "sha256": "f25c1b23e0c7878365b8f7b327304a475fd8986931cb67dc66fd85cb3336d378",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 987,
+   "sha256": "f7615a671fd56b766c2c6f9871b2a704a200da319574393fbf19cbf47437734c",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/coordinates",
+   "bytes": 1150,
+   "sha256": "99e9575a6332ecb2b9004774d46895022b69c7ddd74739d95161d0e84aadcfce",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 958,
+   "sha256": "f130741e5a67218fabdf7deed09bd90f9480425b0a1fcd3b44354cf7a645ea7e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 946,
+   "sha256": "279e9856cb2b00783344cfd195a96ecd7b280a4bd1f335fe347a5b817a5948c2",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 1084,
+   "sha256": "e9092b2a3cce5e2dd70c1d16b10175ec6c311de846b2f99fe9559b51195cb011",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/boundary",
+   "bytes": 1283,
+   "sha256": "446cec842c8243511b541cb912c6516fbe0c370beb3f0edd8bd9765da2e07986",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/cellZones",
+   "bytes": 1336,
+   "sha256": "4680f129b530ee118c7324767a6e1e1a4ad62358cb522cfff719e23424115ed4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/faceZones",
+   "bytes": 1125,
+   "sha256": "c6d23434bbd0ab8f615453e28bee10c7486deefda6b6105f36c687cc2127a619",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/faces",
+   "bytes": 2613,
+   "sha256": "13b16c996309305ada2169f82edcc9f3b362b47ac11adbfcb7a649624994be61",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/neighbour",
+   "bytes": 1135,
+   "sha256": "85627a0259cc86a47376aa23ec815bbd217f94a12c44795e3699984f8cdf28b6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/owner",
+   "bytes": 1323,
+   "sha256": "9d545fe40dc7086a86300416e4fda581ae110de483cc2b0cc4d190cedc6ed29d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/points",
+   "bytes": 2215,
+   "sha256": "919f34f42cdb007d86c3006c98ad06ffa08ddaf082e17f80b280dca889ff117b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/sets/core",
+   "bytes": 928,
+   "sha256": "f8837f57b0b216cefa4bdeb83926a70ab0bb294f9b33cc8874870b65b32a82e3",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/sets/corner",
+   "bytes": 926,
+   "sha256": "dcb5d64a8d40af2664750392bba10d979d941b6de53498669e6e383eca9b1e2d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_binary/constant/polyMesh/sets/inflow",
+   "bytes": 928,
+   "sha256": "90a1a291305e69d2ef36afcbc5447b4dd45c3948ed68f170acb5ffda85f66538",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/U",
+   "bytes": 3226,
+   "sha256": "1d698478e185ed2a8f72a387b44ffd0e81e1808484f8c93df4cb2e56bed27190",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/p",
+   "bytes": 2334,
+   "sha256": "c5989d2f47dea4c934f627782c3836cb7653e1fdb4bc4a49a778265800b5ba67",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/uniform/cumulativeContErr",
+   "bytes": 1001,
+   "sha256": "bcd6dea7b00306784490bded35bd57cf4889a33e773218214fb0271f06231c20",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/uniform/functionObjects/functionObjectProperties",
+   "bytes": 940,
+   "sha256": "662ecd367eff1be3edd7f9e92f2f061d88f7d7b8a23f2e5218c88edf11c81579",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/0.02/uniform/time",
+   "bytes": 1034,
+   "sha256": "0b94c0e41322503f6cb4f6e887dac307e1b94c8c948fcb07ebd93a6e6be600d6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/boundary",
+   "bytes": 2424,
+   "sha256": "7cf3a89aa5e9245f5b7e6003bc0af8bea61c871627c1d4c1ffd5536f52d196f7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/boundaryProcAddressing",
+   "bytes": 1173,
+   "sha256": "9f086b367613b6b4a0524eefb7ead10363c45557fb5a9109fb2ff45b5741967b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/cellProcAddressing",
+   "bytes": 1199,
+   "sha256": "93df6f03bf76de945d46b622a5098c0fdd903ca2f07c438a3639f7c889720e6a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/cellZones",
+   "bytes": 1796,
+   "sha256": "797dedd5d7c30f21ebebdf913f8755740eb8d0e582a48a012b3a5d24917b6bef",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/faceProcAddressing",
+   "bytes": 1427,
+   "sha256": "6391e15783090cccd9979e7a758f35f665b26465c6d8bdd2db1c83cc26115143",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/faceZones",
+   "bytes": 1512,
+   "sha256": "56dbf41d1f55774cbebd14220bb1c3d4a57a9bb40eb9067615df1141e668622a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/faces",
+   "bytes": 2393,
+   "sha256": "699139ba7cef8cee3f4e4f65c29398938ed40ee0369d3c764adffbee9354d520",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/neighbour",
+   "bytes": 1343,
+   "sha256": "ad75f2be8307298a9e59df9041a7d9f1e761fd0747d95691949b0878a11547cb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/owner",
+   "bytes": 1455,
+   "sha256": "87839be3fc30bb1b33e26a31b8bfcfa4fbc0cc4b696f024d56cd2101ae2f5ca0",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/pointProcAddressing",
+   "bytes": 1348,
+   "sha256": "11510516b1b3aa4e485285350db22c03c6515165faf2dc0c68c642da51085444",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/points",
+   "bytes": 2252,
+   "sha256": "c1dfe2eeddadbca595d45b91108abbaf548121183c4e4eb3826da6d978b1c81d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/sets/core",
+   "bytes": 1136,
+   "sha256": "a3ad507395331a73894c1ea8c56b6dabc3508dd5c8c28cd81fef10a0ab116eec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/sets/corner",
+   "bytes": 1140,
+   "sha256": "52c4cc2c5595a13365aeccbe7866fcbb58853de01b70134ef565dca7e949bbb1",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_collated/processors2/constant/polyMesh/sets/inflow",
+   "bytes": 1141,
+   "sha256": "d4b9b0e4bd2745143aa6a796b690d2f71bb8bdd69a7529ba40f86caf33a065ff",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.02/U.gz",
+   "bytes": 710,
+   "sha256": "23d48fda83a8e06211188d2da38bf1875bd9769174a5acd201f8520d60b94501",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.02/p.gz",
+   "bytes": 515,
+   "sha256": "3e34f0f6ae53534ec82d1c1151c9cbfb5c4980293418e4b3c6eaa85172705466",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/U.gz",
+   "bytes": 710,
+   "sha256": "28832fded18c2cc351ab1a853fc5d8e5a72244710f4b46ef568c6398e29cd1ae",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/U.gz",
+   "bytes": 432,
+   "sha256": "d7f417f1d117c2e4803a751260ec15226900e990cf52d9579d7a2555ab97ee1b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/active.gz",
+   "bytes": 330,
+   "sha256": "3282c5885076b60bb93474f995682f93dc0b51333374a1b3b773af290b8b81d6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/age.gz",
+   "bytes": 329,
+   "sha256": "b089f039a922db50fbaf760c637dccea5fb8cc472b10be6f87ce83874271d812",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed.gz",
+   "bytes": 354,
+   "sha256": "09e78b19a5693576d85bbe992dfd4051549894168c30a2fbd697f43b0892fd14",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/coordinates.gz",
+   "bytes": 486,
+   "sha256": "cb3c6d8a77f6f8f11b01a10ea7e62aff2830f19bc12f08c93cd193409f938556",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/d.gz",
+   "bytes": 358,
+   "sha256": "9cd14b8f70f32695edc19fe895df12a137b9bf7fbaba21c725395aea871d9c5e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/origId.gz",
+   "bytes": 336,
+   "sha256": "5a7e16506ca0f8e62b60add6f32194c98dabd1c936045dada7b0cf9e406ff22a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/0.04/lagrangian/kinematicCloud/positions.gz",
+   "bytes": 434,
+   "sha256": "86b436e82a19aff3deade3f6ed96825ae1b2d8bfd5d4354a2d20c5b967d769f7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/boundary",
+   "bytes": 1282,
+   "sha256": "38b5bda46b92f7b33e5da707515a22d0d070e9ea05093e0e13ddc8bbf5a834cd",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/cellZones.gz",
+   "bytes": 461,
+   "sha256": "f79a6b614da74f8320f5a70a1c768e6d214d1d7a6c1c4ec57e88ff34dc357354",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/faceZones.gz",
+   "bytes": 416,
+   "sha256": "a636aebf1ab03f7f13fc60935e808980a4d91af656e7b9640d1ed3c2c5e39bea",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/faces.gz",
+   "bytes": 806,
+   "sha256": "501ab8c89e4623d42adce5ff8af91fcaec72c4255ea144b55fa7e9282b01c3d6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/neighbour.gz",
+   "bytes": 423,
+   "sha256": "e0f6746418081665ecc53f29df13be01ae38c9baaf77cd724e5108ecd0205b5b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/owner.gz",
+   "bytes": 461,
+   "sha256": "729717c3a0631b5c34de48e28f41ac1dfe89375c6accc23594bc6bc8a479baaf",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/points.gz",
+   "bytes": 536,
+   "sha256": "1ff014f05f60244963dc4667278cae6ceead39b4ef1717e22c679c60b29fcc2b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/sets/core.gz",
+   "bytes": 333,
+   "sha256": "8317a8ab1a7d3338304cecb94ea7682af83f18570ea18903dadcca06b7f55f14",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/sets/corner.gz",
+   "bytes": 331,
+   "sha256": "5d2f46ced53a814af81e8632ea4a8120c9f71c073dd76c0a46b5ac02957ccbe9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_gzip/constant/polyMesh/sets/inflow.gz",
+   "bytes": 334,
+   "sha256": "206803cc697656d170da58c5525085b142fbacd9602743a0f0a04f86a8776d3f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/0.02/U",
+   "bytes": 1207,
+   "sha256": "1f51be0540e754519302efe322bf63bff10f37e802664d48c8d765fa6e35fc43",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/0.02/p",
+   "bytes": 1200,
+   "sha256": "6c8e29a480d0bd7ab0023d50d78caacad441ca60a22720d4a5a438f5920c068e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/boundary",
+   "bytes": 1278,
+   "sha256": "b5a74ae8979c951d0234d64cdb847c1455ab80fdb8e14ea4cdd385139f2a1197",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/cellZones",
+   "bytes": 1143,
+   "sha256": "f118713aaffd6395b23d7f9d562dc39189cd0ee25caf36be4170540b9890f1a7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/faceZones",
+   "bytes": 1102,
+   "sha256": "6d820f92e8e760e22f4cedca8c7709da4a2acc82c6a3d8e76507f52597ed10aa",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/faces",
+   "bytes": 981,
+   "sha256": "4d8ec5ac2652474fcc0389cde69399d61f8a84640fd732081fff7ea92854053b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/neighbour",
+   "bytes": 983,
+   "sha256": "33a49af8e87255809d1bfbc346ec3359631c416a5145261606adb702abb73b60",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/owner",
+   "bytes": 980,
+   "sha256": "8f33292ef61d4abe037d8d66ffed80281baa1da5b0cb512a11cfe4a7ce5df980",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/points",
+   "bytes": 978,
+   "sha256": "b4ba2b526a1bb3ec95bb6e79ee0c3fe245f3176e81dbc2a598ea4a704914de7a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/sets/core",
+   "bytes": 915,
+   "sha256": "c067ec78a040376bd37d7912f613546fd9bb39e6dc7cfbc2f5b1625a81f96bfb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/sets/corner",
+   "bytes": 918,
+   "sha256": "86fdb023cd38f204e521f908c2b472c4e04d3dc129387dc4f16932ad141adc6b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell/constant/polyMesh/sets/inflow",
+   "bytes": 917,
+   "sha256": "1902f83dbec60df41cd978f35187afe13c284b10fe90d112376944659b4ffd02",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/0.02/U",
+   "bytes": 1208,
+   "sha256": "f33a0b3e9ab177bdbdf0bd4d0f91881b8509611e18f14e6990fb005948d30723",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/0.02/p",
+   "bytes": 1201,
+   "sha256": "cff565b7efb708ebfe7a3e3fad36a9476351f451e62e7251499bfcb55329564b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/boundary",
+   "bytes": 1279,
+   "sha256": "f46bf068523ca04bba159224c9e61f1c06240ecee0cefab6677319ada04d6966",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/cellZones",
+   "bytes": 1154,
+   "sha256": "053e7b83d93746253c9ff62750decb1eef46da0bee2ec7a659bc6ee6865c5153",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/faceZones",
+   "bytes": 1110,
+   "sha256": "f0519886eb0269b7d31484b08c34312f3c4aedcdf93bb86b41a9fe709a3762c6",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/faces",
+   "bytes": 1051,
+   "sha256": "7e7addb05e551b3c7de71dd3b4b63d08e471f3a32a52a3c447626fc7e5e663df",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/neighbour",
+   "bytes": 984,
+   "sha256": "f82832143d7d94dbcf8f79c124ab3ed367eae1038b16e15dad1f6dc537f9bafb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/owner",
+   "bytes": 1006,
+   "sha256": "71d104904dd383f78b82ca2915e4e9fb9cbf54ece84d46de2fca37ac9d6e8930",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/points",
+   "bytes": 1110,
+   "sha256": "28d536dbd73bce06c43d83805bfcf8ab3a9fe096d42d99ed8dea59f6a4577ef1",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/sets/core",
+   "bytes": 916,
+   "sha256": "5a91c056406ebd0c91d62394a60d51540d8b20e9086c448de7d15e05b74f91b7",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/sets/corner",
+   "bytes": 919,
+   "sha256": "15b42b4544076f85e0bb00b9cf7da6294daa85b1723b3dfde1444514468ad5cc",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/esi_one_cell_binary/constant/polyMesh/sets/inflow",
+   "bytes": 918,
+   "sha256": "78d9f20da404a10083a0d80ebc7c80d82efed39a7ed3fc0f531ef97ca8fdf2f9",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.02/U",
+   "bytes": 1761,
+   "sha256": "67962ffc2c60ca4f1f7d7ee78083c640eed3bde72b0f3d28a569a1148bba7c06",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.02/p",
+   "bytes": 1208,
+   "sha256": "8874a2c9f3bde415aa1235bd516dfd498433356ed390ae8469a048a1068da772",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/U",
+   "bytes": 1766,
+   "sha256": "9f1dd330a5833519335c0ee2ef6864c2e3dc35d4cd3fd0c92a970b6fa21ef2e4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 842,
+   "sha256": "80627d64e63bc2c8dfa1bffcab42cea0fb665109c9cb07c77474210124f50adb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 688,
+   "sha256": "fd333ded3aada85612544788cf875aa0df561a1d97d6d0440bd916db02e98b7a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 689,
+   "sha256": "32d2f878e5cf30147d1fbe351bcc5754bd419dacc23bb2b9d4389032703cb47b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 734,
+   "sha256": "35680c9fa34d7858f8c78a9cbdfb37f608a57f9efbbc4b7df8ea81f3f5e9d90e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 732,
+   "sha256": "371b3839fc6cd9dcf1509a79e360cdb1a1e379f645ae5fb0433477efaca71fd4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 694,
+   "sha256": "750cb6bb9a9c3d2b37609eaa960177a4810881a2499a603717b797018239e3ec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 908,
+   "sha256": "fb25e1755f12bbd6393d499347e40fdadcb5f71648f5ba5c31756dd4751059ec",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/0.04/p",
+   "bytes": 1216,
+   "sha256": "0303120292dee7379572a4058585b8c778d05393ee41595e6cb2575e3f7f3d02",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/boundary",
+   "bytes": 1062,
+   "sha256": "e6be2fce82e616358577a212d2eedb3693c107a7617c918f277b9dd8db3c4cdc",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/cellZones",
+   "bytes": 946,
+   "sha256": "289923c8a1616ecd0ac42f6544e727877d11841cd1bdcb2f71336366d96daaa3",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/faceZones",
+   "bytes": 804,
+   "sha256": "45fee177895aa898dde206333f3d0743e29cfb67866d0000b510222a6e0c4fa5",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/faces",
+   "bytes": 1893,
+   "sha256": "acf83bc313e81442ff41ab5fa9c79836d31a9fdcb34d1260834e891f818f2954",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/neighbour",
+   "bytes": 856,
+   "sha256": "f0de6cb6b50fb49c05e35f19bf1b6685c004d204066fa71ad71663cba1378800",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/owner",
+   "bytes": 964,
+   "sha256": "72cadd7f32d401241547d6ee5220d3a36e638d236769ed29ec270d145c41fea8",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/points",
+   "bytes": 1577,
+   "sha256": "94574447197f0abfde76c31491f0ec80ef271f7a6d46208f5ace47dfb997b03b",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/sets/core",
+   "bytes": 706,
+   "sha256": "bb4cfbb0edba110878939872573fc0eea26639edab6b8fda397c76c608763c67",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/sets/corner",
+   "bytes": 702,
+   "sha256": "cb077f937c71bf191b998d3fd1368925f0c1e6f230f3530c8b1b2393ba2a0122",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_ascii/constant/polyMesh/sets/inflow",
+   "bytes": 704,
+   "sha256": "e38a2588c3acd8ad6e63b301d7901a32137cc3fb9705880ed7ced42134e29d08",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.02/U",
+   "bytes": 1463,
+   "sha256": "cf97255c81c09988805cfb58a3704b15482299100a8a360f8d9446551c603cad",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.02/p",
+   "bytes": 1143,
+   "sha256": "b5a0d9ac3c40129bef5d8895612652bafe9f04d7b229a1245abc6d8f307257fb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/U",
+   "bytes": 1463,
+   "sha256": "5015fb2f2a0396d22a83bf84d3a00c2d3d28cdfcc4e98efa33ea3d7b72fb135c",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/U",
+   "bytes": 782,
+   "sha256": "4818f0dbea3558aa097bc08e0f3fbaef73d795e0702f574a305452e36d13754e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/active",
+   "bytes": 706,
+   "sha256": "d97f3755f2a9a3a988e31832886a9cc06c643c0500ada61988f0d7ea3ce786ba",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/age",
+   "bytes": 720,
+   "sha256": "e817b160486fcf40031920d5a7e02ac78fe595f6a192335c964f4c3a515b422d",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/collisionRecordsPairAccessed",
+   "bytes": 747,
+   "sha256": "cbdc8a6e57797734a9822274aabd47d132be7b35464ff0c7f3c18442f805e39a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/d",
+   "bytes": 718,
+   "sha256": "61ea8e6ca1f3e918a454e019e2d68d7611351f977b871e9bd28248f1485c2f18",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/origId",
+   "bytes": 706,
+   "sha256": "72efbe80608156aa8ec991f78bed11d76007c7a821570faf745f197ed845cc73",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/lagrangian/kinematicCloud/positions",
+   "bytes": 882,
+   "sha256": "f90afc7b46aa6363129f98ad0459a9800ac1784acf4b386516423aa40cef0fb8",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/0.04/p",
+   "bytes": 1143,
+   "sha256": "41b8238d31375d79bcc613afe5b3b66deb29ec86eb868d2c5ef5ce1145357e45",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/boundary",
+   "bytes": 1063,
+   "sha256": "e6e6de434f3909e6fc54fd7219bda9b3e49d2d695013a4c8f19f506e0554374f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/cellZones",
+   "bytes": 991,
+   "sha256": "508128776572bbb0958df548ef989ee4588350bc8294d0b53b9dbc8258a9e564",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/faceZones",
+   "bytes": 813,
+   "sha256": "89583e10941d1f3c41a4dab3ad6073a6283d3aaed51d31e986cd15c2d3e9edd4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/faces",
+   "bytes": 2382,
+   "sha256": "9233a48359401b1c8247feafc245cffa7a7c0197385f2172ae968694aed9ed8f",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/neighbour",
+   "bytes": 905,
+   "sha256": "bb9671176723d4e2e43729c52af7a9e01160b73ddbd2a24a9dc11e06529d4afb",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/owner",
+   "bytes": 1093,
+   "sha256": "59654a6a9bca8989701330fbaf16d604fc358b40a01751addb04e2ac79d61b8a",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/points",
+   "bytes": 1984,
+   "sha256": "fca7aaa96956551caf3047c085f8c91e44b83b7081ece8cb152ada5f5b023c6c",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/sets/core",
+   "bytes": 707,
+   "sha256": "8650ec0ffdf83dbe0e9d2a8b7bfed2bf4ac830cacf128ea34faa5ac5ca3195a4",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/sets/corner",
+   "bytes": 703,
+   "sha256": "9500db26af598e7435139899af375628bfc639e4dcc37c0e01fd6fcf8a965e6e",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/openfoam/foundation_binary/constant/polyMesh/sets/inflow",
+   "bytes": 705,
+   "sha256": "e7faf52177eedf146c70cb1fe73dc3a474e165b37032a477a1ad33bec567e2c2",
+   "readme": "tests/python/meshes/openfoam/README.md",
+   "producer": "tools/gen_openfoam_fixtures.py (OpenFOAM v2412, OpenFOAM 11)",
+   "licence": "MIT",
+   "source": "tools/gen_openfoam_fixtures.py"
   },
   {
    "path": "tests/python/meshes/patran/mixed_linear.pat",
@@ -4484,6 +6824,51 @@
    "source": "https://github.com/PointCloudLibrary/pcl"
   },
   {
+   "path": "tests/python/meshes/plot3d_vtk/LICENSE.BSD-3-Clause",
+   "bytes": 1761,
+   "sha256": "11232448be82e0ea2c2c66219c2e36389f42249894070ee10c549ff182fc08b6",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin-2D.q",
+   "bytes": 12052,
+   "sha256": "2cc8a7dba36ac865594cea02cbc562fa42852ebd3c35ed1a377ef10873780908",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin-2D.xyz",
+   "bytes": 6004,
+   "sha256": "79c429b1280e008b237aaf476b961fbd92779cbfff2062ba5cd3f7b40b8cce26",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin-oflow.q",
+   "bytes": 92492,
+   "sha256": "8d9ef7cf8f8df81913a8e3a2ef4107147dffa6da61ae8df8ee4a6ba5f25146c7",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
+   "path": "tests/python/meshes/plot3d_vtk/multi-bin.xyz",
+   "bytes": 55356,
+   "sha256": "d701d5734dbff6f1e23e8b7b7f7ac38f2ae32574e38aa5201b46e3a1965ac911",
+   "readme": "tests/python/meshes/plot3d_vtk/README.md",
+   "producer": "NASA blunt fin, cut into blocks (VTK 9.3.0 test data)",
+   "licence": "BSD-3-Clause",
+   "source": "tests/python/meshes/plot3d_vtk/README.md"
+  },
+  {
    "path": "tests/python/meshes/ply/bun_zipper_res4.ply",
    "bytes": 34359,
    "sha256": "2ca4b1c9206eb2768f10eeb06f30d2dcf576c21f69243335660c896605d1f0ab",
@@ -4500,6 +6885,87 @@
    "producer": "meshio++ test fixtures",
    "licence": "MIT",
    "source": "meshio++ test suite"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/exports.npz",
+   "bytes": 20138,
+   "sha256": "788866cde2284fe4a1bdd53ad002a8ebf620f1f6df2af5cc18ac6393b5be4c90",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half.msh",
+   "bytes": 8501,
+   "sha256": "8944f58d5a7c037a3d69cdf00e2396801eb618139903ee9e884950f5787e85a9",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half.pyfrm",
+   "bytes": 14483,
+   "sha256": "c82a3de4bc0fde5f695f9c331e47228793dd17207332ce5b689e1e4b5f621ca3",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half.pyfrs",
+   "bytes": 13507,
+   "sha256": "3aee5503dc6342180dd2b4a337f2d7ee80d1a85ccefaa87c34e03066a1663127",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half_v2.pyfrm",
+   "bytes": 9472,
+   "sha256": "825edc256a330ddf6d494da583ef0713032846f514b8987fd9befcc9edd3388f",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/half_v2.pyfrs",
+   "bytes": 11333,
+   "sha256": "4b6deccdf15bbacbe929817ca320235ca9820934d2a9befe716014593c3d9eb6",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/mixed.msh",
+   "bytes": 2029,
+   "sha256": "276ec68d2030923520cd1a8d78802985a4e6dee2264d37b10a4e23ee254f22ef",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/mixed.pyfrm",
+   "bytes": 14896,
+   "sha256": "396f4c6e1821e672b256d2b81dc648a5df1c3bc1d298453b7685ec8d006c8f90",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
+  },
+  {
+   "path": "tests/python/meshes/pyfr/mixed.pyfrs",
+   "bytes": 15868,
+   "sha256": "17937db1a9566a7cc7fba9c1384150bfbf9182165043bfd63d6378eb6781fc53",
+   "readme": "tests/python/meshes/pyfr/README.md",
+   "producer": "PyFR 3.1 and 2.1 on meshio++ cases",
+   "licence": "MIT",
+   "source": "tests/python/meshes/pyfr/README.md"
   },
   {
    "path": "tests/python/meshes/radioss/deck_0000.rad",
@@ -4653,6 +7119,33 @@
    "producer": "OpenRadioss latest-20260728",
    "licence": "MIT",
    "source": "tests/python/meshes/radioss_th/column/README.md"
+  },
+  {
+   "path": "tests/python/meshes/step_ap242/plate_assembly.step",
+   "bytes": 32392,
+   "sha256": "291dee84d8046218c61552284921a3511f8f38c6bf3191f5f113146cc0314f6a",
+   "readme": "tests/python/meshes/step_ap242/README.md",
+   "producer": "OpenCASCADE 8.0 STEP writer",
+   "licence": "MIT",
+   "source": "tools/gen_step_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/step_ap242/plate_pmi.step",
+   "bytes": 34026,
+   "sha256": "208fcc44d58c005959b2574ba8e81f7c41d22b9388b4d24e449b1d1ba26fab62",
+   "readme": "tests/python/meshes/step_ap242/README.md",
+   "producer": "OpenCASCADE 8.0 STEP writer",
+   "licence": "MIT",
+   "source": "tools/gen_step_fixtures.py"
+  },
+  {
+   "path": "tests/python/meshes/step_ap242/plate_shell.step",
+   "bytes": 12848,
+   "sha256": "a784d5576036ba651ef752da1c87a8a18e99d81ec8824eef6dbf7a300cd99876",
+   "readme": "tests/python/meshes/step_ap242/README.md",
+   "producer": "OpenCASCADE 8.0 STEP writer",
+   "licence": "MIT",
+   "source": "tools/gen_step_fixtures.py"
   },
   {
    "path": "tests/python/meshes/su2/mixgrid.su2",

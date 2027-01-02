@@ -171,6 +171,7 @@ module meshioplusplus
     ! `mio_sequence`'s fan-in is the type-bound `%to_timeseries`; only the
     ! fan-out (which starts from a path, not a handle) is module-level.
     public :: mio_sequence, mio_timeseries_to_sequence
+    public :: mio_mcp_server, mio_mcp_tool
     public :: mio_surface_query
     public :: mio_sequence_pipeline_run_file, mio_sequence_pipeline_run_json
     public :: mio_format_readable, mio_format_writable, mio_load_plugins
@@ -208,7 +209,8 @@ module meshioplusplus
     type, bind(c) :: mio_write_opts_c
         integer(c_int) :: encoding = 0, codec = 0
         type(c_ptr) :: float_format = c_null_ptr
-        integer(c_int64_t) :: reserved(5) = 0
+        integer(c_int64_t) :: share_faces = 0
+        integer(c_int64_t) :: reserved(4) = 0
     end type
 
     ! Public owning options; strings never have to be passed as C pointers.
@@ -220,6 +222,7 @@ module meshioplusplus
         logical :: component_set = .false., vmin_set = .false., vmax_set = .false.
         real(c_double) :: split_angle = 30, scale = 1, vmin = 0, vmax = 0
         character(:), allocatable :: color_by, cmap, nan_color
+        character(:), allocatable :: compression ! 'none' or 'meshopt'
     end type
 
     type, bind(c) :: mio_gltf_opts_c
@@ -228,7 +231,8 @@ module meshioplusplus
         integer(c_int) :: component = 0, component_set = 0, vmin_set = 0, vmax_set = 0
         real(c_double) :: split_angle = 30, scale = 1, vmin = 0, vmax = 0
         type(c_ptr) :: color_by = c_null_ptr, cmap = c_null_ptr, nan_color = c_null_ptr
-        integer(c_int64_t) :: reserved(8) = 0
+        integer(c_int64_t) :: compression = 0
+        integer(c_int64_t) :: reserved(7) = 0
     end type
 
     ! What is wrong with a surface (bind(c); layout must match
@@ -2518,6 +2522,19 @@ module meshioplusplus
         real(real64), allocatable :: values(:)
     end type mio_csr
 
+    !> One level of a multiscale graph (`mesh%multiscale_graph`), **1-based**. An
+    !> array that is absent is not allocated.
+    type, public :: mio_multiscale_level
+        real(real64), allocatable :: points(:, :)        !< (d, n)
+        integer(int64), allocatable :: edge_index(:, :)  !< (e, 2), both directions
+        real(real64), allocatable :: edge_features(:, :) !< (d + 1, e): source - target, length
+        integer(int64), allocatable :: ids(:)            !< the nodes the next level keeps
+        !> The interpolation from the next level: row `i` is
+        !> `indptr(i):indptr(i + 1) - 1` of `indices` and `weights`.
+        integer(int64), allocatable :: indptr(:), indices(:)
+        real(real64), allocatable :: weights(:)
+    end type mio_multiscale_level
+
     !> The exterior calculus of a mesh (`mio_dec_operators`): the points (0-based)
     !> of each edge and face, the incidence matrices and the diagonals of the
     !> Hodge stars. `d2` and `star3` are empty on triangles.
@@ -3003,7 +3020,8 @@ module meshioplusplus
         integer(c_int32_t) :: overwrite = 0
         type(c_ptr) :: arrays = c_null_ptr
         integer(c_int64_t) :: num_arrays = 0
-        integer(c_int64_t) :: reserved(4) = 0
+        integer(c_int64_t) :: compression = 0
+        integer(c_int64_t) :: reserved(3) = 0
     end type
 
     !> `mio_tile_report` (112 bytes): what `mio_tile` wrote.
@@ -3599,6 +3617,9 @@ module meshioplusplus
     !> NURBS side-channel sections (an 'mfem' handle; see meshioplusplus.h).
     integer(c_int32_t), parameter, public :: MIO_NURBS_PATCHES = 0, MIO_NURBS_FIELDS = 1, &
                                              MIO_NURBS_TOPOLOGY = 2, MIO_NURBS_CELL_MAP = 3
+    !> Exodus side-channel sections (an 'exodus' handle; see meshioplusplus.h).
+    integer(c_int32_t), parameter, public :: MIO_EXODUS_INFO_RECORDS = 0, &
+                                             MIO_EXODUS_QA_RECORDS = 1, MIO_EXODUS_ASSEMBLIES = 2
     !> B-rep side-channel sections (a 'cad_json' handle, or 'step'/'iges' with
     !> OpenCASCADE; see meshioplusplus.h). Curve fields are 10 and up.
     integer(c_int32_t), parameter, public :: MIO_BREP_FILE = 0, MIO_BREP_BREPS = 1, &
@@ -3678,7 +3699,7 @@ module meshioplusplus
         !> Constraints blocks). Not "ignore all errors": a malformed file still
         !> fails. Takes a second former `reserved` slot; size unchanged.
         integer(c_int64_t) :: lenient = 0
-        !> Which piece of a partitioned file to keep (VTKHDF partitions or composite
+        !> Which piece of a partitioned file to keep (CGNS bases, VTKHDF partitions or composite
         !> blocks); meaningful only when `piece_set` is nonzero. 0 is the first,
         !> negative counts from the end. Takes a third former `reserved` slot; size
         !> unchanged.
@@ -3701,7 +3722,9 @@ module meshioplusplus
         real(c_double) :: deflection = 0.0_c_double
         real(c_double) :: angular_deflection = 0.5_c_double
         integer(c_int32_t) :: heal = 0
-        integer(c_int32_t) :: reserved32 = 0
+        !> STEP only: 0 automatic, 1 the B-rep, 2 the triangles the file stores.
+        !> The former `reserved32`; size unchanged.
+        integer(c_int32_t) :: geometry = 0
         real(c_double) :: sew_tolerance = 0.0_c_double
         integer(c_int64_t) :: reserved(4) = 0
     end type
@@ -4113,6 +4136,7 @@ module meshioplusplus
         procedure :: remove_region => mesh_remove_region
         procedure :: match_periodic_nodes => mesh_match_periodic_nodes
         procedure :: adjacency => mesh_adjacency
+        procedure :: multiscale_graph => mesh_multiscale_graph
         procedure :: write_graph => mesh_write_graph
         procedure :: check_quality => mesh_check_quality
         procedure :: repair => mesh_repair
@@ -4357,6 +4381,63 @@ module meshioplusplus
         integer(c_int64_t), allocatable :: unmatched(:)
     end type
 
+    !> Mirror of `mio_mcp_opts`; field order and types are ABI.
+    type, bind(c) :: mcp_opts
+        type(c_ptr) :: root
+        type(c_ptr) :: tools
+        integer(c_int64_t) :: num_tools
+        integer(c_int64_t) :: cache_bytes
+        type(c_ptr) :: name
+        type(c_ptr) :: version
+        type(c_ptr) :: instructions
+        integer(c_int64_t) :: reserved(4)
+    end type
+
+    abstract interface
+        !> A tool of the host's own: `arguments` is the call's arguments as JSON.
+        !> Give `result` the tool's result as JSON; with `failed` set to true it
+        !> is a message for the model instead.
+        subroutine mio_mcp_tool(arguments, result, failed)
+            character(*), intent(in) :: arguments
+            character(:), allocatable, intent(out) :: result
+            logical, intent(inout) :: failed
+        end subroutine
+    end interface
+
+    !> What the C side hands back to find the Fortran procedure.
+    type :: mcp_tool_slot
+        procedure(mio_mcp_tool), pointer, nopass :: run => null()
+    end type
+
+    type :: mcp_tool_ref
+        type(mcp_tool_slot), pointer :: slot => null()
+    end type
+
+    !> An embedded Model Context Protocol server: the mesh operations as tools
+    !> an AI agent calls with JSON-RPC messages.
+    !>
+    !> ```fortran
+    !> type(mio_mcp_server) :: server
+    !> character(:), allocatable :: reply
+    !> call server%create(root='work')
+    !> call server%handle(message, reply)   ! '' for a notification
+    !> call server%free()
+    !> ```
+    !>
+    !> See doc/mcp.md, "Embedding the server".
+    type :: mio_mcp_server
+        private
+        type(c_ptr) :: handle_ = c_null_ptr
+        type(mcp_tool_ref), allocatable :: tools(:)
+    contains
+        procedure :: create => mcp_server_create
+        procedure :: free => mcp_server_free
+        procedure :: is_valid => mcp_server_is_valid
+        procedure :: handle => mcp_server_handle
+        procedure :: add_tool => mcp_server_add_tool
+        procedure :: serve_stdio => mcp_server_serve_stdio
+    end type
+
     !> A multi-file / transient dataset: an ordered PLAN over a set of files
     !> (or the steps inside one multi-step file), read ONE STEP AT A TIME.
     !>
@@ -4502,6 +4583,9 @@ module meshioplusplus
         procedure :: gmsh_tags => format_info_gmsh_tags
         procedure :: gmsh_affine => format_info_gmsh_affine
         procedure :: gmsh_pairs => format_info_gmsh_pairs
+        procedure :: exodus_count => format_info_exodus_count
+        procedure :: exodus_int => format_info_exodus_int
+        procedure :: exodus_string => format_info_exodus_string
         procedure :: nurbs_count => format_info_nurbs_count
         procedure :: nurbs_int => format_info_nurbs_int
         procedure :: nurbs_degrees => format_info_nurbs_degrees
@@ -4589,6 +4673,62 @@ module meshioplusplus
         function c_mio_mesh_backend() bind(c, name="mio_mesh_backend") result(p)
             import :: c_ptr
             type(c_ptr) :: p
+        end function
+
+        subroutine c_mio_mcp_opts_init(opts) bind(c, name="mio_mcp_opts_init")
+            import :: mcp_opts
+            type(mcp_opts), intent(out) :: opts
+        end subroutine
+
+        function c_mio_mcp_server_create(opts) bind(c, name="mio_mcp_server_create") result(p)
+            import :: c_ptr, mcp_opts
+            type(mcp_opts), intent(in) :: opts
+            type(c_ptr) :: p
+        end function
+
+        subroutine c_mio_mcp_server_free(server) bind(c, name="mio_mcp_server_free")
+            import :: c_ptr
+            type(c_ptr), value :: server
+        end subroutine
+
+        function c_mio_mcp_server_handle(server, message, message_len, reply, reply_len) &
+                bind(c, name="mio_mcp_server_handle") result(s)
+            import :: c_ptr, c_char, c_int, c_int64_t
+            type(c_ptr), value :: server
+            character(kind=c_char), dimension(*), intent(in) :: message
+            integer(c_int64_t), value :: message_len
+            type(c_ptr), intent(out) :: reply
+            integer(c_int64_t), intent(out) :: reply_len
+            integer(c_int) :: s
+        end function
+
+        function c_mio_mcp_server_add_tool(server, name, description, schema, fn, user_data) &
+                bind(c, name="mio_mcp_server_add_tool") result(s)
+            import :: c_ptr, c_funptr, c_char, c_int
+            type(c_ptr), value :: server
+            character(kind=c_char), dimension(*), intent(in) :: name, description, schema
+            type(c_funptr), value :: fn
+            type(c_ptr), value :: user_data
+            integer(c_int) :: s
+        end function
+
+        subroutine c_mio_mcp_reply_json(reply, json) bind(c, name="mio_mcp_reply_json")
+            import :: c_ptr, c_char
+            type(c_ptr), value :: reply
+            character(kind=c_char), dimension(*), intent(in) :: json
+        end subroutine
+
+        subroutine c_mio_mcp_reply_error(reply, message) bind(c, name="mio_mcp_reply_error")
+            import :: c_ptr, c_char
+            type(c_ptr), value :: reply
+            character(kind=c_char), dimension(*), intent(in) :: message
+        end subroutine
+
+        function c_mio_mcp_server_serve_stdio(server) &
+                bind(c, name="mio_mcp_server_serve_stdio") result(s)
+            import :: c_ptr, c_int
+            type(c_ptr), value :: server
+            integer(c_int) :: s
         end function
 
         function c_mio_last_error() bind(c, name="mio_last_error") result(p)
@@ -5972,6 +6112,50 @@ module meshioplusplus
         end function
 
         subroutine c_mio_adjacency_free(g) bind(c, name="mio_adjacency_free")
+            import :: c_ptr
+            type(c_ptr), value :: g
+        end subroutine
+
+        function c_mio_multiscale_graph_create(h, coarsening, kind, num_levels, ratio, &
+                                               edge_features, world_radius) &
+                bind(c, name="mio_multiscale_graph_create") result(r)
+            import :: c_ptr, c_char, c_int64_t, c_int32_t, c_double
+            type(c_ptr), value :: h
+            character(kind=c_char), dimension(*), intent(in) :: coarsening, kind
+            integer(c_int64_t), value :: num_levels
+            real(c_double), value :: ratio, world_radius
+            integer(c_int32_t), value :: edge_features
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_multiscale_graph_num_levels(g) &
+                bind(c, name="mio_multiscale_graph_num_levels") result(r)
+            import :: c_ptr, c_int64_t
+            type(c_ptr), value :: g
+            integer(c_int64_t) :: r
+        end function
+
+        function c_mio_multiscale_graph_ints(g, level, name, rows, cols) &
+                bind(c, name="mio_multiscale_graph_ints") result(r)
+            import :: c_ptr, c_char, c_int64_t
+            type(c_ptr), value :: g
+            integer(c_int64_t), value :: level
+            character(kind=c_char), dimension(*), intent(in) :: name
+            integer(c_int64_t), intent(out) :: rows, cols
+            type(c_ptr) :: r
+        end function
+
+        function c_mio_multiscale_graph_reals(g, level, name, rows, cols) &
+                bind(c, name="mio_multiscale_graph_reals") result(r)
+            import :: c_ptr, c_char, c_int64_t
+            type(c_ptr), value :: g
+            integer(c_int64_t), value :: level
+            character(kind=c_char), dimension(*), intent(in) :: name
+            integer(c_int64_t), intent(out) :: rows, cols
+            type(c_ptr) :: r
+        end function
+
+        subroutine c_mio_multiscale_graph_free(g) bind(c, name="mio_multiscale_graph_free")
             import :: c_ptr
             type(c_ptr), value :: g
         end subroutine
@@ -8438,6 +8622,34 @@ module meshioplusplus
             integer(c_int) :: st
         end function
 
+        function c_mio_exodus_info_count(info, section) &
+                bind(c, name="mio_exodus_info_count") result(n)
+            import :: c_ptr, c_int32_t, c_int64_t
+            type(c_ptr), value :: info
+            integer(c_int32_t), value :: section
+            integer(c_int64_t) :: n
+        end function
+
+        function c_mio_exodus_info_int(info, section, index, field, value) &
+                bind(c, name="mio_exodus_info_int") result(st)
+            import :: c_ptr, c_int, c_int32_t, c_int64_t
+            type(c_ptr), value :: info
+            integer(c_int32_t), value :: section, field
+            integer(c_int64_t), value :: index
+            integer(c_int64_t), intent(out) :: value
+            integer(c_int) :: st
+        end function
+
+        function c_mio_exodus_info_string(info, section, index, field, buf, buflen) &
+                bind(c, name="mio_exodus_info_string") result(n)
+            import :: c_ptr, c_char, c_int32_t, c_int64_t
+            type(c_ptr), value :: info
+            integer(c_int32_t), value :: section
+            integer(c_int64_t), value :: index, field, buflen
+            character(kind=c_char), dimension(*), intent(inout) :: buf
+            integer(c_int64_t) :: n
+        end function
+
         function c_mio_nurbs_info_count(info, section) &
                 bind(c, name="mio_nurbs_info_count") result(n)
             import :: c_ptr, c_int32_t, c_int64_t
@@ -9755,9 +9967,7 @@ contains
     end subroutine
 
     !> Run a whole settings.json pipeline (read -> operation chain -> write;
-    !> PascalCase vocabulary, see doc/pipeline.md). Needs a build with the
-    !> JSON parser (-DMESHIOPLUSPLUS_WITH_JSON=ON); otherwise the error names
-    !> the flag. mio_pipeline_has_json() reports which build this is.
+    !> PascalCase vocabulary, see doc/pipeline.md).
     subroutine mio_pipeline_run_file(settings_path, stat, errmsg)
         character(*), intent(in) :: settings_path
         integer, intent(out), optional :: stat
@@ -10414,7 +10624,7 @@ contains
         logical, intent(in), optional :: lenient
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
-        !> Keep only this piece of a partitioned file (VTKHDF partitions or
+        !> Keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
         !> composite blocks): 0 is the first, negative counts from the end.
         !> Omitted merges every piece into one mesh with one cell region per
         !> piece. Out of range fails, never clamps. Last in the argument list so
@@ -10565,14 +10775,17 @@ contains
         end do
     end subroutine
 
-    !> Write the mesh to a file.
-    subroutine mesh_write(self, path, format, stat, errmsg, encoding, codec, float_format)
+    !> Write the mesh to a file. share_faces stores a polyhedron face shared by
+    !> two cells once (vtu and vtkhdf).
+    subroutine mesh_write(self, path, format, stat, errmsg, encoding, codec, float_format, &
+                          share_faces)
         class(mio_mesh), intent(in) :: self
         character(*), intent(in) :: path
         character(*), intent(in), optional :: format
         integer, intent(out), optional :: stat
         character(:), allocatable, intent(out), optional :: errmsg
         character(*), intent(in), optional :: encoding, codec, float_format
+        logical, intent(in), optional :: share_faces
         character(:), allocatable :: fmt
         character(kind=c_char), allocatable, target :: ff(:)
         type(mio_write_opts_c) :: opts
@@ -10605,9 +10818,21 @@ contains
             ff = c_str(float_format)
             opts%float_format = c_loc(ff(1))
         end if
+        if (present(share_faces)) opts%share_faces = merge(1_c_int64_t, 0_c_int64_t, share_faces)
         call handle_status(c_mio_write_ex(c_str(path), self%handle, c_str(fmt), opts), 'write', &
                            stat, errmsg)
     end subroutine
+
+    ! 0 or 1; an unknown name is -1, which the library refuses.
+    pure function gltf_compression(name) result(value)
+        character(*), intent(in) :: name
+        integer(c_int64_t) :: value
+        select case (name)
+        case ('none', ''); value = 0
+        case ('meshopt'); value = 1
+        case default; value = -1
+        end select
+    end function
 
     subroutine mesh_write_gltf(self, path, options, stat, errmsg)
         class(mio_mesh), intent(in) :: self
@@ -10646,6 +10871,8 @@ contains
                 nan_color = c_str(options%nan_color)
                 opts%nan_color = c_loc(nan_color(1))
             end if
+            if (allocated(options%compression)) &
+                opts%compression = gltf_compression(options%compression)
         end if
         if (c_sizeof(opts) /= 168_c_size_t) then
             call handle_failure('write_gltf', 'glTF option layout mismatch', stat, errmsg)
@@ -12347,11 +12574,14 @@ contains
     !> tileset in `directory`: `tileset.json` and a level-of-detail pyramid of
     !> `.glb` tiles of at most `max_triangles` (65536) triangles (roadmap 4.22,
     !> doc/tile.md). `up_axis` is 'z', 'y' or 'x'; `arrays` picks the data to
-    !> export (all when absent); `overwrite` replaces an earlier tileset.
+    !> export (all when absent); `overwrite` replaces an earlier tileset;
+    !> `compression` is 'none' or 'meshopt' (lossless).
     subroutine mio_tile(mesh, directory, max_triangles, max_depth, feature_angle, scale, &
-                        up_axis, fields, normals, arrays, overwrite, report, stat, errmsg)
+                        up_axis, fields, normals, arrays, overwrite, report, stat, errmsg, &
+                        compression)
         type(mio_mesh), intent(in) :: mesh
         character(*), intent(in) :: directory
+        character(*), intent(in), optional :: compression
         integer(int64), intent(in), optional :: max_triangles
         integer, intent(in), optional :: max_depth
         real(real64), intent(in), optional :: feature_angle, scale
@@ -12385,6 +12615,7 @@ contains
         if (present(fields)) opts%fields = merge(1_c_int32_t, 0_c_int32_t, fields)
         if (present(normals)) opts%normals = merge(1_c_int32_t, 0_c_int32_t, normals)
         if (present(overwrite)) opts%overwrite = merge(1_c_int32_t, 0_c_int32_t, overwrite)
+        if (present(compression)) opts%compression = gltf_compression(trim(compression))
         if (present(arrays)) then
             call c_str_array(arrays, storage, cptrs, arr, count)
             opts%arrays = arr
@@ -15293,6 +15524,127 @@ contains
         end if
         call c_mio_adjacency_free(g)
         call clear_status(stat, errmsg)
+    end subroutine
+
+    !> The mesh's graph and `num_levels` coarsenings of it (default 3), the
+    !> finest first, in `levels(1:num_levels + 1)`. `coarsening` is "bistride"
+    !> (the default: every other breadth-first level of each component),
+    !> "decimate" (triangle meshes, to `ratio` of the triangles) or
+    !> "agglomerate" (groups of cells). With a `world_radius`,
+    !> `world_edge_index` and `world_edge_features` join the finest level's nodes
+    !> closer than it that share no edge. See `mio_multiscale_level` and
+    !> doc/proximity_graphs.md.
+    subroutine mesh_multiscale_graph(self, levels, num_levels, coarsening, kind, ratio, &
+                                     edge_features, world_radius, world_edge_index, &
+                                     world_edge_features, stat, errmsg)
+        class(mio_mesh), intent(in) :: self
+        type(mio_multiscale_level), allocatable, intent(out) :: levels(:)
+        integer, intent(in), optional :: num_levels
+        character(*), intent(in), optional :: coarsening, kind
+        real(real64), intent(in), optional :: ratio, world_radius
+        logical, intent(in), optional :: edge_features
+        integer(int64), allocatable, intent(out), optional :: world_edge_index(:, :)
+        real(real64), allocatable, intent(out), optional :: world_edge_features(:, :)
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(c_ptr) :: g
+        integer(c_int64_t) :: count, features, l
+        real(c_double) :: share, radius
+        character(:), allocatable :: how, k
+
+        count = 3
+        if (present(num_levels)) count = int(num_levels, c_int64_t)
+        how = 'bistride'
+        if (present(coarsening)) how = coarsening
+        k = ''
+        if (present(kind)) k = kind
+        share = 0.25_c_double
+        if (present(ratio)) share = ratio
+        features = 1
+        if (present(edge_features)) features = merge(1, 0, edge_features)
+        radius = 0.0_c_double
+        if (present(world_radius)) radius = world_radius
+        g = c_mio_multiscale_graph_create(self%handle, c_str(how), c_str(k), count, share, &
+                                          int(features, c_int32_t), radius)
+        if (.not. c_associated(g)) then
+            allocate (levels(0))
+            call handle_failure('multiscale_graph', mio_error_message(), stat, errmsg)
+            return
+        end if
+        allocate (levels(c_mio_multiscale_graph_num_levels(g)))
+        do l = 1, size(levels, kind=c_int64_t)
+            call multiscale_reals(g, l - 1, 'points', levels(l)%points)
+            call multiscale_ints(g, l - 1, 'edge_index', levels(l)%edge_index)
+            call multiscale_reals(g, l - 1, 'edge_features', levels(l)%edge_features)
+            call multiscale_int_list(g, l - 1, 'ids', levels(l)%ids)
+            call multiscale_int_list(g, l - 1, 'indptr', levels(l)%indptr)
+            call multiscale_int_list(g, l - 1, 'indices', levels(l)%indices)
+            call multiscale_real_list(g, l - 1, 'weights', levels(l)%weights)
+        end do
+        if (present(world_edge_index)) &
+            call multiscale_ints(g, 0_c_int64_t, 'world_edge_index', world_edge_index)
+        if (present(world_edge_features)) &
+            call multiscale_reals(g, 0_c_int64_t, 'world_edge_features', world_edge_features)
+        call c_mio_multiscale_graph_free(g)
+        call clear_status(stat, errmsg)
+    end subroutine
+
+    ! One array of a level, left unallocated when it is absent. The C buffer is
+    ! row-major, so its dimensions come out exchanged; integers become 1-based.
+    subroutine multiscale_ints(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        integer(int64), allocatable, intent(out) :: out(:, :)
+        integer(c_int64_t) :: rows, cols
+        integer(c_int64_t), pointer :: p(:, :)
+        type(c_ptr) :: raw
+
+        raw = c_mio_multiscale_graph_ints(g, level, c_str(name), rows, cols)
+        if (rows < 0) return
+        allocate (out(cols, rows))
+        if (size(out) == 0) return
+        call c_f_pointer(raw, p, [cols, rows])
+        out = int(p, int64) + 1_int64
+    end subroutine
+
+    subroutine multiscale_reals(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        real(real64), allocatable, intent(out) :: out(:, :)
+        integer(c_int64_t) :: rows, cols
+        real(c_double), pointer :: p(:, :)
+        type(c_ptr) :: raw
+
+        raw = c_mio_multiscale_graph_reals(g, level, c_str(name), rows, cols)
+        if (rows < 0) return
+        allocate (out(cols, rows))
+        if (size(out) == 0) return
+        call c_f_pointer(raw, p, [cols, rows])
+        out = p
+    end subroutine
+
+    subroutine multiscale_int_list(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        integer(int64), allocatable, intent(out) :: out(:)
+        integer(int64), allocatable :: table(:, :)
+
+        call multiscale_ints(g, level, name, table)
+        if (allocated(table)) out = table(1, :)
+    end subroutine
+
+    subroutine multiscale_real_list(g, level, name, out)
+        type(c_ptr), intent(in) :: g
+        integer(c_int64_t), intent(in) :: level
+        character(*), intent(in) :: name
+        real(real64), allocatable, intent(out) :: out(:)
+        real(real64), allocatable :: table(:, :)
+
+        call multiscale_reals(g, level, name, table)
+        if (allocated(table)) out = table(1, :)
     end subroutine
 
     !> Write the mesh's `kind` graph (see `adjacency`) to `path` as a METIS
@@ -22415,9 +22767,12 @@ contains
     !> A format without one reads as `m%read` and leaves `info` invalid.
     !> STEP and IGES take `deflection`, `angular_deflection` (radians), `heal`
     !> and `sew_tolerance` (see mio_cad_read_opts); the heal report is the
-    !> "heal" member of the MIO_BREP_FILE string.
+    !> "heal" member of the MIO_BREP_FILE string. STEP also takes `geometry`:
+    !> 'brep' (needs OpenCASCADE), 'tessellated' (the triangles an AP242 file
+    !> stores) or 'auto', the default.
     subroutine mesh_read_with_info(self, path, info, format, lenient, stat, errmsg, &
-                                   deflection, angular_deflection, heal, sew_tolerance)
+                                   deflection, angular_deflection, heal, sew_tolerance, &
+                                   geometry)
         class(mio_mesh), intent(inout) :: self
         character(*), intent(in) :: path
         class(mio_format_info), intent(inout) :: info
@@ -22428,6 +22783,7 @@ contains
         character(:), allocatable, intent(out), optional :: errmsg
         real(c_double), intent(in), optional :: deflection, angular_deflection, sew_tolerance
         logical, intent(in), optional :: heal
+        character(*), intent(in), optional :: geometry
         character(:), allocatable :: fmt
         type(mio_read_opts_t), target :: opts
         type(mio_cad_read_opts_t), target :: cad
@@ -22447,6 +22803,20 @@ contains
         if (present(sew_tolerance)) cad%sew_tolerance = sew_tolerance
         if (present(heal)) then
             if (heal) cad%heal = 1
+        end if
+        if (present(geometry)) then
+            select case (geometry)
+            case ('auto')
+                cad%geometry = 0
+            case ('brep')
+                cad%geometry = 1
+            case ('tessellated')
+                cad%geometry = 2
+            case default
+                call handle_failure('read_with_info', &
+                    "geometry must be 'auto', 'brep' or 'tessellated'", stat, errmsg)
+                return
+            end select
         end if
         h = c_mio_read_with_info2(c_str(path), c_str(fmt), c_loc(opts), c_loc(cad), ih)
         if (.not. c_associated(h)) then
@@ -22574,6 +22944,52 @@ contains
         if (shp(1) == 0) return
         call c_f_pointer(p, vals, [shp(2), shp(1)])
         pairs = int(vals, int64) + 1
+    end function
+
+    !> Number of items in a MIO_EXODUS_* section; -1 on error (not an 'exodus'
+    !> handle).
+    integer function format_info_exodus_count(self, section)
+        class(mio_format_info), intent(in) :: self
+        integer, intent(in) :: section
+        format_info_exodus_count = int(c_mio_exodus_info_count(self%handle, int(section, c_int32_t)))
+    end function
+
+    !> Integer field `field` (0-based) of assembly `index` (1-based): its id
+    !> (0), what its members are (1: 1 element blocks, 2 node sets, 3 side
+    !> sets, 16 assemblies) or how many there are (2).
+    function format_info_exodus_int(self, section, index, field, stat, errmsg) result(v)
+        class(mio_format_info), intent(in) :: self
+        integer, intent(in) :: section, index, field
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        integer(int64) :: v
+        integer(c_int64_t) :: cv
+        cv = 0
+        call handle_status(c_mio_exodus_info_int(self%handle, int(section, c_int32_t), &
+                                                 int(index - 1, c_int64_t), int(field, c_int32_t), &
+                                                 cv), 'exodus_int', stat, errmsg)
+        v = int(cv, int64)
+    end function
+
+    !> String field `field` of item `index` (1-based); '' on error. An info
+    !> record has its text (0), a QA record name, version, date and time (0 to
+    !> 3), an assembly its name (0) and the names of its members (1 and up).
+    function format_info_exodus_string(self, section, index, field) result(text)
+        class(mio_format_info), intent(in) :: self
+        integer, intent(in) :: section, index, field
+        character(:), allocatable :: text
+        character(kind=c_char), allocatable :: buf(:)
+        integer(c_int64_t) :: n
+        text = ''
+        allocate (buf(1))
+        n = c_mio_exodus_info_string(self%handle, int(section, c_int32_t), int(index - 1, c_int64_t), &
+                                     int(field, c_int64_t), buf, 0_c_int64_t)
+        if (n <= 0) return
+        deallocate (buf)
+        allocate (buf(n + 1))
+        n = c_mio_exodus_info_string(self%handle, int(section, c_int32_t), int(index - 1, c_int64_t), &
+                                     int(field, c_int64_t), buf, n + 1)
+        text = from_c_buf(buf, int(n))
     end function
 
     !> Number of items in a MIO_NURBS_* section; -1 on error (not an 'mfem'
@@ -25408,5 +25824,166 @@ contains
         end if
         call clear_status(stat, errmsg)
     end function
+
+    !> Create a server. No path a client gives may leave `root` (absent: no
+    !> limit); `tools` names the built-in tools to offer (absent: all);
+    !> `cache_bytes` bounds the meshes kept between calls (0 none, negative the
+    !> default of 512 MiB); `name`, `version` and `instructions` replace
+    !> meshio++'s own.
+    subroutine mcp_server_create(self, root, tools, cache_bytes, name, version, instructions, &
+                                 stat, errmsg)
+        class(mio_mcp_server), intent(inout) :: self
+        character(*), intent(in), optional :: root
+        character(*), intent(in), optional :: tools(:)
+        integer(int64), intent(in), optional :: cache_bytes
+        character(*), intent(in), optional :: name, version, instructions
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        character(kind=c_char), allocatable, target :: storage(:, :)
+        type(c_ptr), allocatable, target :: cptrs(:)
+        type(c_ptr) :: arr
+        integer(c_int64_t) :: count
+        character(kind=c_char, len=:), allocatable, target :: croot, cname, cversion, ctext
+        type(mcp_opts) :: opts
+        call mcp_server_free(self)
+        call c_mio_mcp_opts_init(opts)
+        if (present(root)) then
+            if (len_trim(root) == 0) then
+                call handle_failure('mcp server create', 'the root is empty', stat, errmsg)
+                return
+            end if
+            croot = c_str(root)
+            opts%root = c_loc(croot)
+        end if
+        if (present(tools)) then
+            if (size(tools) <= 0) then
+                call handle_failure('mcp server create', 'the tool list is empty', stat, errmsg)
+                return
+            end if
+            call c_str_array(tools, storage, cptrs, arr, count)
+            opts%tools = arr
+            opts%num_tools = count
+        end if
+        if (present(cache_bytes)) opts%cache_bytes = int(cache_bytes, c_int64_t)
+        if (present(name)) then
+            cname = c_str(name)
+            opts%name = c_loc(cname)
+        end if
+        if (present(version)) then
+            cversion = c_str(version)
+            opts%version = c_loc(cversion)
+        end if
+        if (present(instructions)) then
+            ctext = c_str(instructions)
+            opts%instructions = c_loc(ctext)
+        end if
+        self%handle_ = c_mio_mcp_server_create(opts)
+        if (.not. c_associated(self%handle_)) then
+            call handle_failure('mcp server create', mio_error_message(), stat, errmsg)
+            return
+        end if
+        allocate(self%tools(0))
+        call clear_status(stat, errmsg)
+    end subroutine
+
+    !> Release the server. Idempotent.
+    subroutine mcp_server_free(self)
+        class(mio_mcp_server), intent(inout) :: self
+        integer :: i
+        if (c_associated(self%handle_)) call c_mio_mcp_server_free(self%handle_)
+        self%handle_ = c_null_ptr
+        if (.not. allocated(self%tools)) return
+        do i = 1, size(self%tools)
+            deallocate(self%tools(i)%slot)
+        end do
+        deallocate(self%tools)
+    end subroutine
+
+    !> Whether this handle currently holds a server.
+    function mcp_server_is_valid(self) result(v)
+        class(mio_mcp_server), intent(in) :: self
+        logical :: v
+        v = c_associated(self%handle_)
+    end function
+
+    !> Answer one JSON-RPC message, or a batch of them; `reply` is '' for a
+    !> message that gets none, a notification.
+    subroutine mcp_server_handle(self, message, reply, stat, errmsg)
+        class(mio_mcp_server), intent(in) :: self
+        character(*), intent(in) :: message
+        character(:), allocatable, intent(out) :: reply
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        type(c_ptr) :: p
+        integer(c_int64_t) :: n
+        integer(c_int) :: s
+        reply = ''
+        s = c_mio_mcp_server_handle(self%handle_, c_str(message), -1_c_int64_t, p, n)
+        if (s == 0_c_int) reply = c_ptr_to_string(p)
+        call handle_status(s, 'mcp server handle', stat, errmsg)
+    end subroutine
+
+    !> Runs a host's tool for the C side.
+    subroutine mcp_run_tool(arguments, user_data, reply) bind(c)
+        type(c_ptr), value :: arguments, user_data, reply
+        type(mcp_tool_slot), pointer :: slot
+        character(:), allocatable :: text
+        logical :: failed
+        failed = .false.
+        call c_f_pointer(user_data, slot)
+        call slot%run(c_ptr_to_string(arguments), text, failed)
+        if (.not. allocated(text)) then
+            call c_mio_mcp_reply_error(reply, c_str('the tool gave no result'))
+        else if (failed) then
+            call c_mio_mcp_reply_error(reply, c_str(text))
+        else
+            call c_mio_mcp_reply_json(reply, c_str(text))
+        end if
+    end subroutine
+
+    !> Offer a tool of your own. `schema` is the JSON Schema of its arguments, an
+    !> object's; absent, it takes none.
+    subroutine mcp_server_add_tool(self, name, description, tool, schema, stat, errmsg)
+        class(mio_mcp_server), intent(inout) :: self
+        character(*), intent(in) :: name, description
+        procedure(mio_mcp_tool) :: tool
+        character(*), intent(in), optional :: schema
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        character(:), allocatable :: text
+        type(mcp_tool_ref), allocatable :: grown(:)
+        type(mcp_tool_ref) :: added
+        integer(c_int) :: s
+        integer :: n
+        if (.not. c_associated(self%handle_)) then
+            call handle_failure('mcp server add_tool', 'the server is not open', stat, errmsg)
+            return
+        end if
+        text = ''
+        if (present(schema)) text = schema
+        allocate(added%slot)
+        added%slot%run => tool
+        s = c_mio_mcp_server_add_tool(self%handle_, c_str(name), c_str(description), &
+                                      c_str(text), c_funloc(mcp_run_tool), c_loc(added%slot))
+        if (s == 0_c_int) then
+            n = size(self%tools)
+            allocate(grown(n + 1))
+            grown(1:n) = self%tools
+            grown(n + 1) = added
+            call move_alloc(grown, self%tools)
+        else
+            deallocate(added%slot)
+        end if
+        call handle_status(s, 'mcp server add_tool', stat, errmsg)
+    end subroutine
+
+    !> Serve MCP on standard input and output until input ends.
+    subroutine mcp_server_serve_stdio(self, stat, errmsg)
+        class(mio_mcp_server), intent(in) :: self
+        integer, intent(out), optional :: stat
+        character(:), allocatable, intent(out), optional :: errmsg
+        call handle_status(c_mio_mcp_server_serve_stdio(self%handle_), 'mcp server serve_stdio', &
+                           stat, errmsg)
+    end subroutine
 
 end module meshioplusplus

@@ -41,8 +41,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The component of every cell, and how many components there are.
 struct CellComponents {
@@ -60,5 +59,4 @@ CellComponents cell_components(const Mesh& rMesh);
 /// of each one's lowest global cell. Serial (roadmap 7.8.1).
 CellComponents cell_components_by_edge(const Mesh& rMesh);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

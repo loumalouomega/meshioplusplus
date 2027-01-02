@@ -32,8 +32,7 @@
 #include "parallel_workers.hpp"
 #include "sparse_solve.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -1212,5 +1211,4 @@ SparseSolveReport csr_bicgstab(const SparseCsr& rA, const double* pB, double* pX
     return rep;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

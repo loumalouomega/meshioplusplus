@@ -66,7 +66,7 @@ OfsSurface ofs_read(const Mesh& rMesh, const char* pOp) {
     for (std::size_t i = 0; i < 3 * np; ++i)
         s.mX[i] = detail::read_double(r_pts, i);
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if ((type != "triangle" && type != "quad") || cb.IsRagged())
             ofs_fail(pOp, "a '" + type + "' block: only triangles and quads are offset " +
                               "(extract_surface or linearize first)");

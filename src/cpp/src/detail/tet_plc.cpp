@@ -2793,7 +2793,10 @@ bool TetPlc::GiftWrap(const std::vector<Tri>& rShell, const std::vector<Vertex>&
                 apex = behind[best];
             behind.erase(behind.begin() + static_cast<std::ptrdiff_t>(best));
         }
-        if (apex == kNone || ++made > limit)
+        if (apex == kNone)
+            return false;
+        ++made;
+        if (made > limit)
             return false;
         rOut.push_back({f[0], f[1], f[2], apex});
         open[f] = false;
@@ -3296,7 +3299,7 @@ bool TetPlc::MoveIn(Vertex S, double Least, double& rBest) {
         std::vector<Vertex> path;
         for (const auto& [a, b] : fan)
             if (std::none_of(fan.begin(), fan.end(),
-                             [&](const auto& rE) { return rE.second == a; }))
+                             [first = a](const auto& rE) { return rE.second == first; }))
                 path.push_back(a);
         if (within != path.empty() || path.size() > 1)
             return false;
@@ -3336,9 +3339,10 @@ bool TetPlc::MoveIn(Vertex S, double Least, double& rBest) {
         std::map<std::int32_t, std::vector<Tri>> whole;
         bool fine = true;
         for (const auto& [t, path] : paths) {
-            const Vertex apex = std::find_if(groups.begin(), groups.end(), [&](const Group& rG) {
-                                    return rG.mApex.count(t) != 0;
-                                })->mApex.at(t);
+            const Vertex apex =
+                std::find_if(groups.begin(), groups.end(), [key = t](const Group& rG) {
+                    return rG.mApex.count(key) != 0;
+                })->mApex.at(t);
             const Tri& r_t = mTriangles[static_cast<std::size_t>(t)];
             const int up = Orient(r_t[0], r_t[1], r_t[2], apex);
             const auto turn = [&](Vertex A, Vertex B, Vertex C) {

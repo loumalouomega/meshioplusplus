@@ -25,13 +25,13 @@
 // scalar -- live here rather than inline.
 
 // System includes
+#include <cmath>
 #include <stdexcept>
 
 // Project includes
 #include "meshioplusplus/detail/colormap.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -1216,9 +1216,8 @@ Rgb colormap_lookup(const std::uint8_t* pTable, double t) {
         t = 0.0;
     if (t > 1.0)
         t = 1.0;
-    const int i = static_cast<int>(t * 255.0 + 0.5);
+    const auto i = static_cast<std::size_t>(std::floor(t * 255.0 + 0.5));
     return Rgb{pTable[i * 3], pTable[i * 3 + 1], pTable[i * 3 + 2]};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

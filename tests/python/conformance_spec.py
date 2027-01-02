@@ -417,6 +417,7 @@ SPEC: dict[str, dict] = {
             "tetra": "exact",
             "hexahedron": "exact",
             "wedge": "exact",
+            "pyramid": "exact",
         },
         "points": "exact",
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
@@ -524,10 +525,10 @@ SPEC: dict[str, dict] = {
         },
         "points": "exact",
         "point_data": {"p_f64": "float64", "p_i32": "float64", "p_vec": "float64"},
-        "cell_data": {"c_f64": "missing", "c_i32": "missing"},
+        "cell_data": {"c_f64": "float64?", "c_i32": "float64?"},
         "field_data": True,
         "regions": ["cell", "point"],
-        "note": "Cell data cannot be written for the probe: it mixes cell dimensions, which a zone-wide `CellCenter` solution cannot span. Side regions are not written, and a region's cells must lie in fixed-size sections.",
+        "note": "Cell values on `vertex` cells read back as NaN; those of faces and edges are written as `ZoneSubRegion_t` nodes. A side region is written as a boundary condition when it has a type (`cgns:bc_type:<region>`), exactly for polyhedra and as its facets' points for other cells.",
     },
     "code_aster": {
         "cells": {
@@ -816,7 +817,7 @@ SPEC: dict[str, dict] = {
         "point_data": {"p_f64": "float64", "p_i32": "int32", "p_vec": "float64"},
         "cell_data": {"c_f64": "float64", "c_i32": "int32"},
         "field_data": False,
-        "regions": [],
+        "regions": ["cell", "point"],
     },
     "hmf": {
         "cells": {
@@ -1148,7 +1149,12 @@ SPEC: dict[str, dict] = {
         "regions": [],
     },
     "obj": {
-        "cells": {"triangle": "exact", "quad": "exact"},
+        "cells": {
+            "vertex": "exact",
+            "line": "exact",
+            "triangle": "exact",
+            "quad": "exact",
+        },
         "points": "exact",
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
@@ -1157,7 +1163,12 @@ SPEC: dict[str, dict] = {
         "note": "A cell region is a `usemtl` material (the faces in none get one more, `material0`).",
     },
     "off": {
-        "cells": {"triangle": "exact", "quad": "exact"},
+        "cells": {
+            "vertex": "exact",
+            "line": "exact",
+            "triangle": "exact",
+            "quad": "exact",
+        },
         "points": "exact",
         "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
@@ -1323,6 +1334,18 @@ SPEC: dict[str, dict] = {
     "plot3d": {
         "error": "no cell type round-trips",
         "note": "PLOT3D holds lattice blocks (`plot3d:dims`); the canonical mesh is not one, so the writer refuses it by name.",
+    },
+    "grdecl": {
+        "error": "no cell type round-trips",
+        "note": "A corner-point grid is `nx * ny * nz` hexahedra on straight pillars; the canonical mesh is not one, so the writer refuses it by name.",
+    },
+    "egrid": {
+        "error": "no cell type round-trips",
+        "note": "A corner-point grid is `nx * ny * nz` hexahedra on straight pillars; the canonical mesh is not one, so the writer refuses it by name.",
+    },
+    "amrex": {
+        "error": "no cell type round-trips",
+        "note": "An AMReX plotfile holds levels of lattices of hexahedra or quads; the canonical mesh is not one, so the writer refuses it by name.",
     },
     "pvtp": {
         "cells": {
@@ -1714,10 +1737,27 @@ SPEC: dict[str, dict] = {
         "note": "Triangle reads and writes 2-D triangulations only, so this row is observed "
         "on the planar part of the canonical mesh.",
     },
+    "fluent_h5": {
+        "cells": {
+            "triangle": "lost",
+            "quad": "lost",
+            "tetra": "reordered",
+            "hexahedron": "reordered",
+            "wedge": "exact",
+            "pyramid": "exact",
+        },
+        "points": "exact",
+        "point_data": {"p_f64": "missing", "p_i32": "missing", "p_vec": "missing"},
+        "cell_data": {"c_f64": "float64", "c_i32": "float64"},
+        "field_data": False,
+        "regions": ["cell"],
+        "note": "The cells of a legacy `.msh` (see `ansys`), and the values of the data "
+        "file beside a `.cas.h5`, which are floating point.",
+    },
     "pyfr": {
         "cells": {
-            "triangle": "exact",
-            "quad": "exact",
+            "triangle": "lost",
+            "quad": "lost",
             "tetra": "exact",
             "hexahedron": "exact",
             "wedge": "exact",
@@ -1728,7 +1768,7 @@ SPEC: dict[str, dict] = {
         "cell_data": {"c_f64": "missing", "c_i32": "missing"},
         "field_data": False,
         "regions": ["side"],
-        "note": "PyFR .pyfrm holds shape points and `bcon_<name>_p<n>` side boundary conditions; solutions live in companion .pyfrs files.",
+        "note": "PyFR .pyfrm holds the cells of the highest dimension and the name of every boundary side, so a side in no region becomes one of `boundary`; solutions live in companion .pyfrs files.",
     },
     "nek5000": {
         "cells": {"quad": "?", "hexahedron": "?"},
@@ -1898,6 +1938,23 @@ SPEC: dict[str, dict] = {
         "field_data": False,
         "regions": ["cell"],
     },
+    "vtpc": {
+        "cells": {
+            "vertex": "exact",
+            "line": "exact",
+            "triangle": "exact",
+            "quad": "exact",
+            "tetra": "exact",
+            "hexahedron": "exact",
+            "wedge": "exact",
+            "pyramid": "exact",
+        },
+        "points": "exact",
+        "point_data": {"p_f64": "float64", "p_i32": "int32", "p_vec": "float64"},
+        "cell_data": {"c_f64": "float64", "c_i32": "int32"},
+        "field_data": True,
+        "regions": ["cell", "point", "side"],
+    },
     "vtpd": {
         "cells": {
             "vertex": "exact",
@@ -1991,7 +2048,7 @@ SPEC: dict[str, dict] = {
         "points": "exact",
         "point_data": {"p_f64": "float64", "p_i32": "int32", "p_vec": "float64"},
         "cell_data": {"c_f64": "float64", "c_i32": "int32"},
-        "field_data": False,
+        "field_data": True,
         "regions": ["cell", "point", "side"],
     },
     "xyz": {
@@ -2133,8 +2190,8 @@ ENGINE_EXEMPT = {
         "OpenCASCADE kernel, which only the core links."
     ),
     ("step", "read"): (
-        "Exempt, not a gap (roadmap non-goals: every format reads and writes): reading a CAD model needs the "
-        "OpenCASCADE kernel, which only the core links."
+        "Exempt, not a gap (roadmap non-goals: every format reads and writes): reading the B-rep of a CAD model needs the "
+        "OpenCASCADE kernel, which only the core links; the Python twin reads the triangles an AP242 file stores."
     ),
     ("openfoam", "write"): (
         "Exempt, not a gap (roadmap non-goals: every format reads and writes): the OpenFOAM case writer (polyMesh, "

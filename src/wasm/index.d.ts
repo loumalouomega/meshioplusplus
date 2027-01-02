@@ -1636,12 +1636,23 @@ export interface MfemInfo {
   boundaryCellPatch: BigInt64Array | number[];
 }
 
-/** Exodus's side channel: info/QA records. Read-only -- there is no Info-bearing Exodus writer. */
+/** One Exodus assembly: a named group of blocks, sets or other assemblies. */
+export interface ExodusAssembly {
+  name: string;
+  id: number;
+  /** What the members are: 1 element blocks, 2 node sets, 3 side sets, 16 assemblies. */
+  type: number;
+  /** The members' names (region names, or an assembly's). */
+  members: string[];
+}
+
+/** Exodus's side channel: info and QA records, assemblies. */
 export interface ExodusInfo {
   format: 'exodus';
   infoRecords: string[];
   /** One `[code name, version, date, time]` per producing code. */
   qaRecords: string[][];
+  assemblies: ExodusAssembly[];
 }
 
 /**
@@ -1859,6 +1870,8 @@ export interface GltfWriteOptions {
   byRegion?: boolean;
   unlit?: boolean;
   nanColor?: string;
+  /** `meshopt` is the lossless EXT_meshopt_compression; only the full build has it. */
+  compression?: "none" | "meshopt";
 }
 
 export interface MeshWriteOptions {
@@ -1868,14 +1881,16 @@ export interface MeshWriteOptions {
   codec?: "none" | "zlib" | "lz4" | "zstd" | "lzf";
   /** `printf`-style float format for ASCII writers that take one (e.g. `".16e"`, the default). */
   floatFormat?: string;
+  /** Store a polyhedron face shared by two cells once (`vtu` and `vtkhdf`). */
+  shareFaces?: boolean;
 }
 
 /**
  * `writeMesh`'s own options: `MeshWriteOptions` plus `info`, a format's
  * side-channel metadata to write (see {@link MeshInfo}) -- wins over a
  * `mesh.info` whose own `format` matches this write's. Given for a format
- * with no side-channel writer (openfoam/mdpa/ansysinp/unv/gmsh/med are the
- * writable ones; exodus is read-only) throws naming it.
+ * with no side-channel writer (openfoam/mdpa/ansysinp/unv/gmsh/med/mfem/
+ * cad_json/exodus are the writable ones) throws naming it.
  */
 export interface MeshWriteOptionsWithInfo extends MeshWriteOptions {
   info?: MeshInfo;
@@ -2765,7 +2780,7 @@ export interface MeshioPlusPlusModule {
    * info-bearing reader takes selective-read options (med/mdpa/gmsh/exodus).
    *
    * `piece` keeps one partition or composite block of a partitioned file
-   * (VTKHDF): `0` is the first, negative counts from the end. `null` (the
+   * (VTKHDF), or one base of a CGNS file: `0` is the first, negative counts from the end. `null` (the
    * default) merges every piece into one mesh with one `cell` region per piece.
    *
    * `dropGhosts: true` removes the ghost cells (halo) of a partitioned `.pvtu`,
@@ -2778,7 +2793,9 @@ export interface MeshioPlusPlusModule {
    * the shape before it is extracted (`ShapeFix_Shape`, then sewing at
    * `sewTolerance`, at most 0 automatic; a positive `sewTolerance` sews without
    * `heal`). The heal report is the `heal` member of `JSON.parse` of the B-rep
-   * side channel's file-level `extra` (with `info: true`).
+   * side channel's file-level `extra` (with `info: true`). STEP also takes
+   * `geometry`: `'brep'`, `'tessellated'` (the triangles an AP242 file stores,
+   * which every artifact reads) or `'auto'`, the default.
    *
    * @throws {Error} on an out-of-range `timeStep` or `piece`.
    */
@@ -2798,6 +2815,7 @@ export interface MeshioPlusPlusModule {
         angularDeflection?: number;
         heal?: boolean;
         sewTolerance?: number;
+        geometry?: 'auto' | 'brep' | 'tessellated';
       } | null;
     }
   ): Mesh;
@@ -3156,6 +3174,12 @@ export interface MeshioPlusPlusModule {
 
   /** Whether the VTK XML lz4 block codec is linked in (the full artifact). */
   hasLz4(): boolean;
+
+  /** Whether meshopt-compressed glTF is read and written (the full artifact). */
+  hasMeshopt(): boolean;
+
+  /** Whether Draco-compressed glTF is read (the full artifact). */
+  hasDraco(): boolean;
 
   /** Whether bzip2 is linked in, for libMesh `.xda.bz2`/`.xdr.bz2` (the full artifact). */
   hasBzip2(): boolean;
@@ -3745,6 +3769,8 @@ export interface MeshioPlusPlusModule {
       fields?: boolean;
       normals?: boolean;
       arrays?: Iterable<string>;
+      /** `meshopt` compresses the tiles, lossless; only the full build has it. */
+      compression?: 'none' | 'meshopt';
     },
   ): {
     files: { path: string; bytes: Uint8Array }[];
@@ -5132,6 +5158,37 @@ export interface MeshioPlusPlusModule {
   };
 
   /**
+   * An embedded Model Context Protocol server: the mesh operations as tools an
+   * AI agent calls with JSON-RPC messages, on MEMFS paths. `handle` answers one
+   * message (text, or the parsed object) as JSON text, or `null` for a
+   * notification; what carries the messages is yours. `root` is a directory no
+   * path may leave, `tools` the built-in tools to offer (all by default),
+   * `cacheBytes` the meshes kept between calls (0 none, negative 512 MiB).
+   * `addTool` offers a synchronous function of your own: it takes the call's
+   * arguments and returns a JSON-serializable result, and what it throws is the
+   * tool's error. Call `free()` when done. See doc/mcp.md.
+   * @throws {Error} on an unknown tool, a root that is not a directory, or a
+   *   tool name already taken.
+   */
+  createMcpServer(options?: {
+    root?: string;
+    tools?: string[];
+    cacheBytes?: number;
+    name?: string;
+    version?: string;
+    instructions?: string;
+  }): {
+    handle(message: string | object): string | null;
+    addTool(
+      name: string,
+      description: string,
+      schema: object | null,
+      run: (args: Record<string, unknown>) => unknown,
+    ): void;
+    free(): void;
+  };
+
+  /**
    * A reusable surface query handle (roadmap 9.3.2): the surface's triangle
    * soup and hierarchies built once, queried many times. Call `free()` when
    * done. See doc/ray_queries.md.
@@ -5385,6 +5442,15 @@ export interface MeshioPlusPlusModule {
     mesh: Mesh,
     kind?: 'node' | 'clique' | 'cell',
   ): { indptr: Int32Array; indices: Int32Array };
+
+  /**
+   * The mesh's graph and `numLevels` coarsenings of it (default 3), the finest
+   * first. `coarsening` is `'bistride'` (the default: every other breadth-first
+   * level of each component), `'decimate'` (triangle meshes, to `ratio` of the
+   * triangles) or `'agglomerate'` (groups of cells). See doc/proximity_graphs.md.
+   * @throws {Error} on a level too small to connect, or past 2^31 entries.
+   */
+  multiscaleGraph(mesh: Mesh, options?: MultiscaleGraphOptions): MultiscaleGraph;
 
   /**
    * Writes the mesh's `kind` graph to `path` (in `FS`) as a METIS
@@ -7616,6 +7682,45 @@ export interface FitCadFaceRecord {
     | 'kernelMeshCoarse'
     | 'budgetExceeded'
     | 'other';
+}
+
+/** The options of {@link MeshioPlusPlusModule.multiscaleGraph}; every key is optional. */
+export interface MultiscaleGraphOptions {
+  /** How many coarsenings (default 3). */
+  numLevels?: number;
+  coarsening?: 'bistride' | 'decimate' | 'agglomerate';
+  /** The graph; by default the one the coarsening needs (`'node'` for bistride). */
+  kind?: 'node' | 'cell';
+  /** The share of its triangles or cells a level keeps (default 0.25). */
+  ratio?: number;
+  /** Compute the edges' displacements and lengths (default true). */
+  edgeFeatures?: boolean;
+  /** Also join the finest level's nodes closer than this that share no edge (default 0: none). */
+  worldRadius?: number;
+}
+
+/** One level of a {@link MultiscaleGraph}; `null` where an array is absent. */
+export interface MultiscaleGraphLevel {
+  /** Row-major, `pointDim` values a node. */
+  points: Float64Array;
+  pointDim: number;
+  /** The `e` sources, then the `e` targets; both directions of every edge. */
+  edgeIndex: Int32Array;
+  /** `pointDim + 1` values an edge: source minus target, then its length. */
+  edgeFeatures: Float64Array | null;
+  /** The nodes the next level keeps (`'bistride'`). */
+  ids: Int32Array | null;
+  /** The interpolation from the next level, in compressed rows. */
+  indptr: Int32Array | null;
+  indices: Int32Array | null;
+  weights: Float64Array | null;
+}
+
+export interface MultiscaleGraph {
+  /** The finest first. */
+  levels: MultiscaleGraphLevel[];
+  worldEdgeIndex: Int32Array | null;
+  worldEdgeFeatures: Float64Array | null;
 }
 
 /**

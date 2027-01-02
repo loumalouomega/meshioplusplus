@@ -1,0 +1,12 @@
+# The libraries benchmark/compare.py times beside meshio++ (roadmap 14.4):
+# the versions the paper compares. Moved with `--upgrade`, and the results re-run.
+meshio
+pyvista
+trimesh
+# What trimesh's decimation and signed distance need.
+fast-simplification
+rtree
+scipy
+# What meshio's and meshio++'s HDF5 formats need.
+h5py
+numpy

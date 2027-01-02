@@ -37,6 +37,16 @@ updates:
       docs:
         patterns: ["*"]
 
+  - package-ecosystem: npm
+    directories:
+      - "/requirements/gltf-validator"
+      - "/requirements/tiles-validator"
+    schedule:
+      interval: weekly
+    groups:
+      validators:
+        patterns: ["*"]
+
   # The packages the build and the tests install by name (pyproject.toml and
   # the packages/python add-ons). Their lower bounds are deliberate: Dependabot
   # proposes a bump, a maintainer decides whether the floor moves.
@@ -52,3 +62,6 @@ updates:
     ignore:
       - dependency-name: "kahip"
         versions: [">=3.27"]
+# requirements/*.txt are not here: Dependabot would rewrite the one resolution
+# they hold for every platform. `python tools/lock_requirements.py --upgrade`
+# moves them.

@@ -97,7 +97,7 @@ int cmd_boundary_layer(const std::vector<std::string>& rArgs) {
 }
 
 // The --name=x,y,z vector of a sweep or mirror verb, or its default.
-std::array<double, 3> cli_vec3(const cli_parsed& rP, const char* pName, const char* pVerb,
+std::array<double, 3> cli_vec3(const CliParsed& rP, const char* pName, const char* pVerb,
                                const std::array<double, 3>& rDefault) {
     if (!has_opt(rP, pName))
         return rDefault;
@@ -107,7 +107,7 @@ std::array<double, 3> cli_vec3(const cli_parsed& rP, const char* pName, const ch
     return {v[0], v[1], v[2]};
 }
 
-void cli_sweep_report(const meshioplusplus::SweepResult& rR, const cli_parsed& rP, bool Revolve) {
+void cli_sweep_report(const meshioplusplus::SweepResult& rR, const CliParsed& rP, bool Revolve) {
     if (has_flag(rP, "json")) {
         meshioplusplus::cli::JsonOut json(std::cout);
         json.BeginObject();
@@ -560,7 +560,7 @@ int cli_decimate(const std::vector<std::string>& rArgs, const char* pVerb, const
                  const char* pUnit, const char* pRemovedLabel, TOp&& rOp, TRemoved&& rRemoved) {
     // decimate alone takes max_deviation, coverage and max_faces (roadmap 7.8.5).
     constexpr bool is_bounded = std::is_same_v<TOptions, meshioplusplus::DecimateOptions>;
-    std::vector<cli_opt_spec> bounded;
+    std::vector<CliOptSpec> bounded;
     if constexpr (is_bounded)
         bounded = {{"max-deviation", {}, true}, {"coverage", {}, true}, {"max-faces", {}, true}};
     auto p = cli_parse(rArgs, cli_specs({io_flag_specs(),
@@ -643,7 +643,7 @@ int cmd_decimate_volume(const std::vector<std::string>& rArgs) {
 }
 
 // The options every MMG subcommand takes (roadmap 3.2).
-std::vector<cli_opt_spec> cli_mmg_options(std::vector<cli_opt_spec> Extra) {
+std::vector<CliOptSpec> cli_mmg_options(std::vector<CliOptSpec> Extra) {
     return cli_specs({io_flag_specs(),
                       {
                           {"hmin", {}, true},
@@ -667,7 +667,7 @@ std::vector<cli_opt_spec> cli_mmg_options(std::vector<cli_opt_spec> Extra) {
                       std::move(Extra)});
 }
 
-meshioplusplus::MmgParameters cli_mmg_parameters(const cli_parsed& rP, const Mesh& rMesh) {
+meshioplusplus::MmgParameters cli_mmg_parameters(const CliParsed& rP, const Mesh& rMesh) {
     meshioplusplus::MmgParameters o;
     cli_opt_double(rP, "hmin", o.mHmin);
     cli_opt_double(rP, "hmax", o.mHmax);
@@ -1408,13 +1408,22 @@ std::string stats_g6(double v) {
 }
 
 /// Shared options for `view` and `screenshot`, which differ only in output.
-std::vector<cli_opt_spec> view_common_specs() {
+std::vector<CliOptSpec> view_common_specs() {
     return cli_specs({input_flag_specs(),
                       {
                           {"kind", {}, true},
                           {"color-by", {}, true},
                           {"name", {}, true},
                       }});
+}
+
+meshioplusplus::ViewerOptions viewer_options(const CliParsed& rParsed) {
+    meshioplusplus::ViewerOptions options;
+    options.mKind = opt_value(rParsed, "kind", "auto");
+    meshioplusplus::cli::view_kind_from_name(options.mKind);  // throws for another name
+    options.mColorBy = opt_value(rParsed, "color-by");
+    options.mName = opt_value(rParsed, "name", "mesh");
+    return options;
 }
 
 int cmd_tui(const std::vector<std::string>& rArgs);
@@ -1426,20 +1435,12 @@ int cmd_view(const std::vector<std::string>& rArgs) {
     if (p.positionals.size() != 1)
         throw std::runtime_error("view requires exactly INFILE");
 
-    // auto: the Polyscope window when this build has one, else the terminal
-    // viewer when standard input and output are terminals, else Polyscope's
-    // "built without it" error (which points at `snapshot`). The native CLI has
-    // no browser backend.
-    std::string backend = opt_value(p, "backend", "auto");
-    if (backend != "auto" && backend != "polyscope" && backend != "terminal")
-        throw std::runtime_error("view: unknown backend '" + backend +
-                                 "' (expected auto, polyscope or terminal)");
-    if (backend == "auto")
-        backend = !meshioplusplus::cli::has_polyscope() &&
-                          meshioplusplus::cli::stdin_is_terminal() &&
-                          meshioplusplus::cli::stdout_is_terminal()
-                      ? "terminal"
-                      : "polyscope";
+    // auto: the window of a viewer (Polyscope, linked in or a plugin) when there is
+    // one and a display, else the terminal viewer when standard input and output are
+    // terminals. The native CLI has no browser backend.
+    const std::string backend = meshioplusplus::cli::view_backend(
+        opt_value(p, "backend", "auto"), meshioplusplus::cli::has_display(),
+        meshioplusplus::cli::stdin_is_terminal() && meshioplusplus::cli::stdout_is_terminal());
     if (backend == "terminal") {
         std::vector<std::string> targs = {p.positionals[0]};
         if (has_opt(p, "input-format")) {
@@ -1454,9 +1455,7 @@ int cmd_view(const std::vector<std::string>& rArgs) {
     }
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-    meshioplusplus::cli::view_mesh(
-        mesh, meshioplusplus::cli::view_kind_from_name(opt_value(p, "kind", "auto")),
-        opt_value(p, "color-by"), opt_value(p, "name", "mesh"));
+    meshioplusplus::cli::find_viewer(backend)->mView(mesh, viewer_options(p));
     return 0;
 }
 
@@ -1482,8 +1481,9 @@ int cmd_screenshot(const std::vector<std::string>& rArgs) {
     }
 
     Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-    if (!meshioplusplus::cli::has_polyscope()) {
-        // No window system in this build: the software rasterizer draws the
+    auto p_viewer = meshioplusplus::cli::find_viewer();
+    if (!p_viewer || !p_viewer->mScreenshot) {
+        // Nothing with a window system here: the software rasterizer draws the
         // PNG instead (what `snapshot` does), rather than failing.
         meshioplusplus::RenderOptions render;
         render.mWidth = width;
@@ -1494,15 +1494,16 @@ int cmd_screenshot(const std::vector<std::string>& rArgs) {
                                  ? meshioplusplus::RenderColor{0, 0, 0, 0}
                                  : meshioplusplus::RenderColor{255, 255, 255, 255};
         meshioplusplus::log::info(
-            "screenshot: no Polyscope in this build; drawing with the software "
+            "screenshot: no viewer here (Polyscope); drawing with the software "
             "rasterizer (see `snapshot` for its options)");
         meshioplusplus::write_snapshot(p.positionals[1], mesh, render);
         return 0;
     }
-    meshioplusplus::cli::screenshot_mesh(
-        mesh, meshioplusplus::cli::view_kind_from_name(opt_value(p, "kind", "auto")),
-        opt_value(p, "color-by"), opt_value(p, "name", "mesh"), p.positionals[1], width, height,
-        has_flag(p, "transparent"));
+    meshioplusplus::ViewerOptions options = viewer_options(p);
+    options.mWidth = width;
+    options.mHeight = height;
+    options.mTransparent = has_flag(p, "transparent");
+    p_viewer->mScreenshot(mesh, options, p.positionals[1]);
     return 0;
 }
 
@@ -1511,23 +1512,23 @@ int cmd_screenshot(const std::vector<std::string>& rArgs) {
 // --------------------------------------------------------------------------
 
 int cmd_snapshot(const std::vector<std::string>& rArgs) {
-    const std::vector<cli_opt_spec> specs = cli_specs({render_flag_specs(),
-                                                       input_flag_specs(),
-                                                       {
-                                                           {"width", {}, true},
-                                                           {"height", {}, true},
-                                                           {"cols", {}, true},
-                                                           {"rows", {}, true},
-                                                           {"encoding", {}, true},
-                                                           {"color-depth", {}, true},
-                                                           {"cell-aspect", {}, true},
-                                                           {"tmux", {}, false},
-                                                           {"no-notes", {}, false},
-                                                           {"png-compress", {}, true},
-                                                           {"cast-frames", {}, true},
-                                                           {"cast-fps", {}, true},
-                                                           {"cast-degrees", {}, true},
-                                                       }});
+    const std::vector<CliOptSpec> specs = cli_specs({render_flag_specs(),
+                                                     input_flag_specs(),
+                                                     {
+                                                         {"width", {}, true},
+                                                         {"height", {}, true},
+                                                         {"cols", {}, true},
+                                                         {"rows", {}, true},
+                                                         {"encoding", {}, true},
+                                                         {"color-depth", {}, true},
+                                                         {"cell-aspect", {}, true},
+                                                         {"tmux", {}, false},
+                                                         {"no-notes", {}, false},
+                                                         {"png-compress", {}, true},
+                                                         {"cast-frames", {}, true},
+                                                         {"cast-fps", {}, true},
+                                                         {"cast-degrees", {}, true},
+                                                     }});
     auto p = cli_parse(rArgs, specs);
     if (p.positionals.size() != 2)
         throw std::runtime_error(
@@ -1616,7 +1617,7 @@ int parse_music_key(const std::string& rText) {
 }
 
 int cmd_tui(const std::vector<std::string>& rArgs) {
-    const std::vector<cli_opt_spec> specs =
+    const std::vector<CliOptSpec> specs =
         cli_specs({render_flag_specs(),
                    input_flag_specs(),
                    {
@@ -1697,7 +1698,8 @@ int cmd_tui(const std::vector<std::string>& rArgs) {
     if (has_opt(p, "music-out")) {
         meshioplusplus::cli::tui::music_write_wav(opt_value(p, "music-out"), synth);
         std::cerr << "wrote " << opt_value(p, "music-out") << " (a generated loop, "
-                  << meshioplusplus::detail::synth_length(synth) / synth.mSampleRate
+                  << meshioplusplus::detail::synth_length(synth) /
+                         static_cast<std::size_t>(synth.mSampleRate)
                   << " s; play it with your own player)\n";
     }
     const bool reduced_motion =

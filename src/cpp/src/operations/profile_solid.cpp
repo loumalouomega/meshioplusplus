@@ -237,10 +237,12 @@ ProfileSolidResult profile_solid(const Mesh& rSketch, const std::string& rStepPa
                     continue;
                 if (close(pieces[q].mStart, loop.back().mEnd)) {
                     loop.push_back(as_piece(pieces[q], false));
-                    used[q] = found = true;
+                    found = true;
+                    used[q] = 1;
                 } else if (close(pieces[q].mEnd, loop.back().mEnd)) {
                     loop.push_back(as_piece(pieces[q], true));
-                    used[q] = found = true;
+                    found = true;
+                    used[q] = 1;
                 }
             }
             if (!found)

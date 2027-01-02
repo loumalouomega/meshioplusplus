@@ -25,7 +25,7 @@ import pathlib
 import numpy as np
 
 from .. import _provenance
-from .._common import warn
+from .._common import flat_rows, fortran_real, warn
 from .._exceptions import ReadError, WriteError
 from .._fortran_records import fortran_records, sniff_fortran_records
 from .._grid import lattice_cells
@@ -81,9 +81,12 @@ def _permute(cell_type, conn):
     return conn
 
 
+_CASE_SUFFIXES = (".case", ".encas")
+
+
 def _case_geo_paths(filename):
     filename = pathlib.Path(filename)
-    if filename.suffix == ".case":
+    if filename.suffix in _CASE_SUFFIXES:
         return filename, filename.parent / (filename.stem + ".geo")
     if filename.suffix == ".geo":
         return filename.parent / (filename.stem + ".case"), filename
@@ -163,31 +166,27 @@ def _parse_case_info(case_path):
     measured_value = ""
     info = {
         "time_values": [],
-        "start": 0,
-        "increment": 1,
+        "main_time_set": None,
         "variables": [],
         "constants": [],
         "time_sets": {},
         "geo_pattern": "",
-        "geo_path": None,
         "geo_time_set": None,
         "change_coords_only": False,
         "measured_pattern": "",
-        "measured_path": None,
         "measured_time_set": None,
     }
-    in_time_values = False
+    numbers_of = None  # the time set's list that a line of numbers continues
     cur_ts_id = None
-    first_ts_id = None
     with open(case_path) as f:
         for raw in f:
             line = raw.strip()
             if not line or line.startswith("#"):
-                in_time_values = False
+                numbers_of = None
                 continue
             if line in _CASE_SECTIONS:
                 section = line
-                in_time_values = False
+                numbers_of = None
                 continue
             if section == "FORMAT" and line.startswith("type:"):
                 format_type = line[5:].strip()
@@ -263,15 +262,14 @@ def _parse_case_info(case_path):
                     cur_ts_id = (
                         ts_val if ts_val is not None else len(info["time_sets"]) + 1
                     )
-                    if first_ts_id is None:
-                        first_ts_id = cur_ts_id
                     info["time_sets"][cur_ts_id] = {
                         "start": 0,
                         "increment": 1,
                         "time_values": [],
+                        "numbers": [],
                         "num_steps": -1,
                     }
-                    in_time_values = False
+                    numbers_of = None
                 elif cur_ts_id is not None:
                     ts = info["time_sets"][cur_ts_id]
                     if line.startswith("number of steps:"):
@@ -284,33 +282,45 @@ def _parse_case_info(case_path):
                         ts["increment"] = _leading_int(
                             line[len("filename increment:") :]
                         )
+                    elif line.startswith("filename numbers:"):
+                        numbers_of = "numbers"
+                        ts["numbers"] += _numbers_prefix(
+                            line[len("filename numbers:") :], int
+                        )
                     elif line.startswith("time values:"):
-                        in_time_values = True
-                        ts["time_values"] += _floats_prefix(line[len("time values:") :])
-                    elif in_time_values:
-                        ts["time_values"] += _floats_prefix(line)
+                        numbers_of = "time_values"
+                        ts["time_values"] += _numbers_prefix(
+                            line[len("time values:") :], float
+                        )
+                    elif numbers_of is not None:
+                        ts[numbers_of] += _numbers_prefix(
+                            line, int if numbers_of == "numbers" else float
+                        )
                         if (
-                            ts["num_steps"] >= 0
+                            numbers_of == "time_values"
+                            and ts["num_steps"] >= 0
                             and len(ts["time_values"]) >= ts["num_steps"]
                         ):
-                            in_time_values = False
+                            numbers_of = None
 
-    if first_ts_id is not None:
-        first_ts = info["time_sets"][first_ts_id]
-        info["start"] = first_ts["start"]
-        info["increment"] = first_ts["increment"]
-        info["time_values"] = list(first_ts["time_values"])
+    # A requested step counts in the first time set with the most steps.
+    for ts_id, ts in info["time_sets"].items():
+        main = info["main_time_set"]
+        if main is None or len(ts["time_values"]) > len(info["time_values"]):
+            info["main_time_set"] = ts_id
+            info["time_values"] = list(ts["time_values"])
 
-    if "ensight gold" not in format_type:
+    # "ensight gold", or "ensight" for EnSight 6; the geometry file shows which.
+    if not format_type.startswith("ensight"):
         raise ReadError(
-            f"EnSight: case file is not 'type: ensight gold' (got '{format_type}')"
+            "EnSight: case file is not 'type: ensight gold' or 'type: ensight' "
+            f"(got '{format_type}')"
         )
     if not model_value and not measured_value:
         raise ReadError(
             "EnSight: case file has no GEOMETRY 'model:' or 'measured:' entry"
         )
 
-    parent = pathlib.Path(case_path).parent
     if model_value:
         geo_ts, tokens = _leading_ints_and_tokens(model_value)
         if not tokens:
@@ -319,7 +329,6 @@ def _parse_case_info(case_path):
         info["geo_pattern"] = geo_name
         info["geo_time_set"] = geo_ts
         info["change_coords_only"] = "change_coords_only" in tokens[1:]
-        info["geo_path"] = parent / geo_name
     if measured_value:
         meas_ts, mtoks = _leading_ints_and_tokens(measured_value)
         if not mtoks:
@@ -327,24 +336,18 @@ def _parse_case_info(case_path):
         mname = mtoks[0]
         info["measured_pattern"] = mname
         info["measured_time_set"] = meas_ts
-        info["measured_path"] = parent / mname
     return info
 
 
-def _floats_prefix(text):
-    """The leading run of numbers of a line (``>>`` into a double stops at a non-number)."""
+def _numbers_prefix(text, kind):
+    """The numbers a line starts with (``>>`` stops at anything else)."""
     out = []
     for tok in text.split():
         try:
-            out.append(float(tok))
+            out.append(kind(tok))
         except ValueError:
             break
     return out
-
-
-def _parse_case(case_path):
-    """Parse the .case file and return the resolved geometry file path."""
-    return _parse_case_info(case_path)["geo_path"]
 
 
 def _resolve_wildcard(pattern, number):
@@ -361,11 +364,28 @@ def _resolve_wildcard(pattern, number):
     return pattern[:star] + digits + pattern[star + width :]
 
 
+# The columns of EnSight's ASCII files: ``12.5e`` numbers, and EnSight 6's ``i8``
+# ids. A number that fills its columns leaves no blank before the next one.
+_FLOAT_WIDTH = 12
+_ID_WIDTH = 8
+
+
+def _real(text):
+    try:
+        return fortran_real(text)
+    except ValueError:
+        raise ReadError(f"EnSight: expected a number, got: {text}")
+
+
 class _AsciiCursor:
-    """Record/number stream over an ASCII Gold geometry file."""
+    """Record/number stream over an ASCII geometry or variable file."""
+
+    swapped = False
+    binary = False
 
     def __init__(self, text):
         self.lines = text.splitlines()
+        self.size = len(text)
         self.li = 0
         self.toks = []
 
@@ -395,6 +415,10 @@ class _AsciiCursor:
         self.li, self.toks = saved_li, saved_toks
         return rec
 
+    def most_numbers(self):
+        """At most how many numbers the file can hold."""
+        return self.size // 2 + 1
+
     def _next_token(self):
         while not self.toks:
             if self.li >= len(self.lines):
@@ -413,34 +437,89 @@ class _AsciiCursor:
         return np.array([self.next_int() for _ in range(n)], dtype=np.int64)
 
     def read_floats(self, n):
-        try:
-            return np.array(
-                [float(self._next_token()) for _ in range(n)], dtype=np.float64
-            )
-        except ValueError:
-            raise ReadError("EnSight: expected a number in geometry file")
+        out = []
+        while len(out) < n:
+            token = self._next_token()
+            try:
+                out.append(float(token))
+                continue
+            except ValueError:
+                pass
+            # Full columns run together: cut them from the end, the first being
+            # the one that may be shorter.
+            first = len(token) % _FLOAT_WIDTH or _FLOAT_WIDTH
+            cuts = [0, *range(first, len(token) + 1, _FLOAT_WIDTH)]
+            if len(out) + len(cuts) - 1 > n:
+                raise ReadError(f"EnSight: expected a number, got: {token}")
+            out += [_real(token[a:b]) for a, b in zip(cuts, cuts[1:])]
+        return np.array(out, dtype=np.float64)
 
     def skip_ints(self, n):
         for _ in range(n):
             self._next_token()
 
+    def read_point_rows(self, n, with_ids):
+        """EnSight 6: ``(ids or None, xyz)`` of ``n`` rows of ``[id] x y z``."""
+        if not with_ids:
+            return None, self.read_floats(3 * n).reshape(n, 3)
+        ids = np.empty(n, dtype=np.int64)
+        xyz = np.empty((n, 3), dtype=np.float64)
+        for i in range(n):
+            while self.li < len(self.lines) and not self.lines[self.li].strip():
+                self.li += 1
+            if self.li >= len(self.lines):
+                raise ReadError("EnSight: unexpected end of geometry file")
+            row = self.lines[self.li]
+            self.li += 1
+            fields = row.split()
+            if len(fields) != 4:
+                # Fields run together: read them by their columns.
+                at = [0] + [_ID_WIDTH + c * _FLOAT_WIDTH for c in range(4)]
+                fields = [row[a:b].strip() for a, b in zip(at, at[1:])]
+            try:
+                ids[i] = int(fields[0])
+            except ValueError:
+                raise ReadError(f"EnSight: malformed coordinate row: {row}")
+            xyz[i] = [_real(field) for field in fields[1:]]
+        return ids, xyz
+
+    def read_element_rows(self, n, npc, with_ids):
+        """EnSight 6: ``n`` rows of ``[id] node1 ... nodeN``, without the ids."""
+        width = npc + bool(with_ids)
+        return self.read_ints(n * width).reshape(n, width)[:, width - npc :]
+
     def check_swap(self, maximum, prefer_smaller=False):
+        pass
+
+    def check_swap_of_rows(self, numbers_per_row):
         pass
 
 
 class _BinaryCursor:
-    """Record/number stream over a C-binary Gold geometry file (or a
-    Fortran-binary one with its record markers stripped)."""
+    """Record/number stream over a C-binary file (or a Fortran-binary one with
+    its record markers stripped), from its first record after the
+    ``C Binary``/``Fortran Binary`` one."""
 
-    def __init__(self, data, order="=", start=80):
-        # `order` seeds the byte order when the file says it (Fortran markers).
+    binary = True
+
+    def __init__(self, data, order="="):
+        # `order` seeds the byte order when something says it: a Fortran file's
+        # markers, or the geometry file a variable file belongs to.
         self.data = data
-        self.pos = start  # past the leading "C Binary"/"Fortran Binary" record
+        self.pos = 0
         self.i4 = np.dtype(np.int32).newbyteorder(order)
         self.f4 = np.dtype(np.float32).newbyteorder(order)
 
+    @property
+    def swapped(self):
+        return not self.i4.isnative
+
     def at_end(self):
         return self.pos >= len(self.data)
+
+    def most_numbers(self):
+        """At most how many numbers the rest of the file can hold."""
+        return (len(self.data) - self.pos) // 4
 
     def next_record(self):
         if self.pos + 80 > len(self.data):
@@ -460,24 +539,32 @@ class _BinaryCursor:
     def next_int(self):
         return int(self.read_ints(1)[0])
 
-    def read_ints(self, n):
+    def _read(self, n, dtype):
         if self.pos + 4 * n > len(self.data):
             raise ReadError("EnSight: truncated binary geometry file")
-        out = np.frombuffer(self.data, dtype=self.i4, count=n, offset=self.pos)
+        out = np.frombuffer(self.data, dtype=dtype, count=n, offset=self.pos)
         self.pos += 4 * n
-        return out.astype(np.int64)
+        return out
+
+    def read_ints(self, n):
+        return self._read(n, self.i4).astype(np.int64)
 
     def read_floats(self, n):
-        if self.pos + 4 * n > len(self.data):
-            raise ReadError("EnSight: truncated binary geometry file")
-        out = np.frombuffer(self.data, dtype=self.f4, count=n, offset=self.pos)
-        self.pos += 4 * n
-        return out.astype(np.float64)
+        return self._read(n, self.f4).astype(np.float64)
 
     def skip_ints(self, n):
-        if self.pos + 4 * n > len(self.data):
-            raise ReadError("EnSight: truncated binary geometry file")
-        self.pos += 4 * n
+        self._read(n, self.i4)
+
+    def read_point_rows(self, n, with_ids):
+        """EnSight 6: every id, if there are any, then every ``x y z`` row."""
+        ids = self.read_ints(n) if with_ids else None
+        return ids, self.read_floats(3 * n).reshape(n, 3)
+
+    def read_element_rows(self, n, npc, with_ids):
+        """EnSight 6: every id, if there are any, then every row of nodes."""
+        if with_ids:
+            self.skip_ints(n)
+        return self.read_ints(n * npc).reshape(n, npc)
 
     def check_swap(self, maximum, prefer_smaller=False):
         """Enable byte-swapping when the next int32 is implausible as-is but
@@ -496,10 +583,61 @@ class _BinaryCursor:
             self.i4 = swapped
             self.f4 = self.f4.newbyteorder("S")
 
+    def check_swap_of_rows(self, numbers_per_row):
+        """EnSight 6's count of points, whose records follow it: keep the byte
+        order in which ``numbers_per_row`` numbers per point lead to a ``part``
+        record or to the end of the file. A count alone may be plausible in both."""
+        for dtype in (self.i4, self.i4.newbyteorder("S")):
+            raw = self.data[self.pos : self.pos + 4]
+            n = int(np.frombuffer(raw, dtype=dtype)[0]) if len(raw) == 4 else -1
+            end = self.pos + 4 + 4 * numbers_per_row * n
+            if 0 <= n and end <= len(self.data):
+                if self.data[end : end + 4] in (b"", b"part"):
+                    if dtype != self.i4:
+                        self.i4 = dtype
+                        self.f4 = self.f4.newbyteorder("S")
+                    return
+
+
+_BEGIN_STEP = b"BEGIN TIME STEP"
+_END_STEP = b"END TIME STEP"
+
+
+def _step_of(data, step, binary, path):
+    """One step of a file that holds several: what lies between its ``BEGIN TIME
+    STEP`` and ``END TIME STEP`` records.
+
+    ``data`` starts at the file's first record; without that record it is
+    returned whole, and a file with one step serves every ``step``.
+    """
+    lead = 0 if binary else len(data) - len(data.lstrip())
+    if not data.startswith(_BEGIN_STEP, lead):
+        return data
+    begin = lead
+    count = 1
+    while count <= step:
+        after = data.find(_BEGIN_STEP, begin + 1)
+        if after < 0:
+            break
+        begin = after
+        count += 1
+    if 1 < count <= step:
+        raise ReadError(
+            f"EnSight: '{path}' holds {count} time step(s), fewer than the case "
+            "file gives"
+        )
+    if binary:
+        first = begin + 80
+    else:
+        eol = data.find(b"\n", begin)
+        first = len(data) if eol < 0 else eol + 1
+    last = data.find(_END_STEP, first)
+    return data[first:] if last < 0 else data[first:last]
+
 
 def _ids_in_file(record, what):
     # "given" and "ignore" both put id arrays in the file; only the presence
-    # matters — Gold connectivity is positional, so ids are always skipped.
+    # matters in Gold files, whose connectivity is positional.
     mode = record.split()[-1]
     if mode in ("given", "ignore"):
         return True
@@ -508,7 +646,146 @@ def _ids_in_file(record, what):
     raise ReadError(f"EnSight: malformed '{what} id' record: {record}")
 
 
-def _parse_geo(cur, layout=None):
+def _v6_part_number(record):
+    """The number in an EnSight 6 part record (``part 1``)."""
+    try:
+        if record.startswith("part"):
+            return int(record[4:])
+    except ValueError:
+        pass
+    raise ReadError(f"EnSight: expected 'part <number>' record, got: {record}")
+
+
+class _Layout:
+    """What a variable file is read against.
+
+    ``parts`` holds, in file order, one dictionary per part: ``id``, ``offset``
+    and ``count`` of its points, whether it is ``structured``, and its
+    ``sections``, each ``(keyword, number of cells, [(block, rows or None)])``
+    (an ``nfaced`` section is split over several blocks by node count).
+    ``shared`` is the size of an EnSight 6 file's ``coordinates`` list, which
+    every unstructured part indexes, and ``None`` for EnSight Gold.
+    """
+
+    def __init__(self):
+        self.parts = []
+        self.shared = None
+
+
+class _Geometry:
+    """A geometry file as it is read."""
+
+    def __init__(self):
+        self.points = []
+        self.num_points = 0
+        self.blocks = []  # (cell_type, data, num_cells, part_id)
+        self.iblank = []  # (point_offset, array)
+        self.structured_dims = {}  # block index -> (ni, nj, nk)
+        self.layout = _Layout()
+
+    def add_points(self, xyz):
+        """Append points and return the offset of the first."""
+        offset = self.num_points
+        self.points.append(xyz)
+        self.num_points += len(xyz)
+        return offset
+
+    def add_part(self, part_id, offset, count, structured=False):
+        self.layout.parts.append(
+            {
+                "id": part_id,
+                "offset": offset,
+                "count": count,
+                "structured": structured,
+                "sections": [],
+            }
+        )
+
+    def add_section(self, keyword, num_cells):
+        self.layout.parts[-1]["sections"].append((keyword, num_cells, []))
+
+    def add_block(self, cell_type, data, rows=None):
+        """A block holding the cells ``rows`` of the section last added."""
+        part = self.layout.parts[-1]
+        part["sections"][-1][2].append((len(self.blocks), rows))
+        self.blocks.append((cell_type, data, len(data), part["id"]))
+
+    def finish(self):
+        points = (
+            np.concatenate(self.points)
+            if self.points
+            else np.empty((0, 3), dtype=np.float64)
+        )
+        cell_data = {}
+        if len(self.layout.parts) >= 2:
+            cell_data["ensight:part"] = [
+                np.full(ne, part_id, dtype=np.int64)
+                for _, _, ne, part_id in self.blocks
+            ]
+        point_data = {}
+        if self.iblank:
+            # EnSight's iblank array is per node: 0 blanked, 1 visible, others
+            # (ghost, boundary markers) kept as they are.
+            mask = np.ones(len(points), dtype=np.uint8)
+            for offset, values in self.iblank:
+                mask[offset : offset + len(values)] = values
+            point_data["ensight:iblank"] = mask
+        return Mesh(
+            points,
+            [CellBlock(cell_type, data) for cell_type, data, _, _ in self.blocks],
+            point_data=point_data,
+            cell_data=cell_data,
+            field_data={
+                f"meshio:structured:{i}": np.asarray(dims, dtype=np.int64)
+                for i, dims in self.structured_dims.items()
+            },
+        )
+
+
+def _read_count(cur, what):
+    """A count that a file gives, checked before it sizes anything."""
+    cur.check_swap(_PLAUSIBLE_MAX)
+    n = cur.next_int()
+    if n < 0:
+        raise ReadError(f"EnSight: negative {what} count")
+    if n > cur.most_numbers():
+        raise ReadError(f"EnSight: the file is too short for its {what} count")
+    return n
+
+
+def _read_offsets(cur, n, what):
+    """``n`` sizes, as the offsets of the rows they give."""
+    sizes = cur.read_ints(n)
+    if (sizes < 0).any():
+        raise ReadError(f"EnSight: negative {what} count")
+    offsets = np.concatenate([[0], np.cumsum(sizes)]).astype(np.int64)
+    if offsets[-1] > cur.most_numbers():
+        raise ReadError(f"EnSight: the file is too short for its {what} counts")
+    return offsets
+
+
+def _resolve(conn, count, offset):
+    """1-based positions among ``count`` entries, as indices from ``offset``."""
+    out = np.asarray(conn, dtype=np.int64) - 1
+    if out.size > 0 and (out.min() < 0 or out.max() >= count):
+        raise ReadError("EnSight: connectivity index out of range")
+    return out + offset
+
+
+def _base_keyword(keyword):
+    """Ghost cells (``g_tria3``) are read as their base type."""
+    return keyword[2:] if keyword.startswith("g_") else keyword
+
+
+def _section_type(keyword):
+    cell_type = ensight_to_meshio_type.get(_base_keyword(keyword))
+    if cell_type is None:
+        raise ReadError(f"EnSight: unsupported element keyword: {keyword}")
+    return cell_type, ensight_type_num_nodes[_base_keyword(keyword)]
+
+
+def _parse_geo(cur):
+    """``(mesh, layout)`` of a geometry file."""
     cur.next_record()  # description line 1
     cur.next_record()  # description line 2
     node_id_rec = cur.next_record()
@@ -517,222 +794,199 @@ def _parse_geo(cur, layout=None):
     elem_id_rec = cur.next_record()
     if not elem_id_rec.startswith("element id"):
         raise ReadError(f"EnSight: expected 'element id' record, got: {elem_id_rec}")
-    node_ids_in_file = _ids_in_file(node_id_rec, "node")
-    elem_ids_in_file = _ids_in_file(elem_id_rec, "element")
+    node_ids = _ids_in_file(node_id_rec, "node")
+    elem_ids = _ids_in_file(elem_id_rec, "element")
 
     if cur.peek_record().startswith("extents"):
         cur.next_record()
         cur.read_floats(6)
 
-    all_points = []
-    blocks = []  # (cell_type, data, num_cells, part_id)
-    parts = []  # (part_id, point_offset, num_points), in file order
-    iblank_parts = []  # (point_offset, iblank array or None) of the block parts
-    structured_dims = {}  # block_index -> (ni, nj, nk)
-    num_parts = 0
+    geo = _Geometry()
+    if cur.peek_record().startswith("coordinates"):
+        named = node_id_rec.endswith("given")
+        _parse_v6_parts(cur, node_ids, named, elem_ids, geo)
+    else:
+        _parse_gold_parts(cur, node_ids, elem_ids, geo)
+    return geo.finish(), geo.layout
 
+
+def _parse_gold_parts(cur, node_ids, elem_ids, geo):
+    """The parts of an EnSight Gold geometry file: each with its own coordinates,
+    one component after the other, and connectivity by position in them."""
     while not cur.at_end():
         rec = cur.next_record()
         if not rec.startswith("part"):
             raise ReadError(f"EnSight: expected 'part' record, got: {rec}")
         cur.check_swap(_PLAUSIBLE_MAX, prefer_smaller=True)
         part_id = cur.next_int()
-        num_parts += 1
         cur.next_record()  # part description
 
         rec = cur.next_record()
         if rec.startswith("block"):
-            point_offset = sum(p.shape[0] for p in all_points)
-            xyz, cell_type, conn, iblank, dims = _read_block(
-                cur, rec, node_ids_in_file, return_dims=True
-            )
-            parts.append((part_id, point_offset, xyz.shape[0]))
-            all_points.append(xyz)
-            structured_dims[len(blocks)] = dims
-            blocks.append((cell_type, conn + point_offset, len(conn), part_id))
-            iblank_parts.append((point_offset, iblank))
+            _read_block(cur, rec, part_id, node_ids, elem_ids, geo)
             continue
         if not rec.startswith("coordinates"):
             raise ReadError(f"EnSight: expected 'coordinates' record, got: {rec}")
-        cur.check_swap(_PLAUSIBLE_MAX)
-        nn = cur.next_int()
-        if nn < 0:
-            raise ReadError("EnSight: negative node count")
-        point_offset = sum(p.shape[0] for p in all_points)
-        parts.append((part_id, point_offset, nn))
-
-        if node_ids_in_file:
+        nn = _read_count(cur, "node")
+        if node_ids:
             cur.skip_ints(nn)
-        x = cur.read_floats(nn)
-        y = cur.read_floats(nn)
-        z = cur.read_floats(nn)
-        all_points.append(np.column_stack([x, y, z]))
-
-        def resolve(conn, nn=nn, point_offset=point_offset):
-            # 1-based positional index within this part -> global 0-based.
-            out = np.asarray(conn, dtype=np.int64) - 1
-            if out.size > 0 and (out.min() < 0 or out.max() >= nn):
-                raise ReadError("EnSight: connectivity index out of range")
-            return out + point_offset
+        offset = geo.add_points(np.column_stack([cur.read_floats(nn) for _ in "xyz"]))
+        geo.add_part(part_id, offset, nn)
 
         while not cur.at_end():
             kw = cur.peek_record()
             if not kw or kw.startswith("part"):
                 break
             cur.next_record()
-            if kw.startswith("g_"):  # ghost cells carry the same data
-                kw = kw[2:]
-
-            cur.check_swap(_PLAUSIBLE_MAX)
-            ne = cur.next_int()
-            if ne < 0:
-                raise ReadError("EnSight: negative element count")
-            if elem_ids_in_file:
+            ne = _read_count(cur, "element")
+            if elem_ids:
                 cur.skip_ints(ne)
-
-            if kw == "nsided":
-                sizes = cur.read_ints(ne)
-                flat = resolve(cur.read_ints(int(sizes.sum())))
-                offsets = np.concatenate([[0], np.cumsum(sizes)])
-                rows = [flat[offsets[c] : offsets[c + 1]] for c in range(ne)]
-                blocks.append(("polygon", rows, ne, part_id))
-            elif kw == "nfaced":
-                nfaces = cur.read_ints(ne)
-                fsizes = cur.read_ints(int(nfaces.sum()))
-                flat = resolve(cur.read_ints(int(fsizes.sum())))
-                cells = []
-                face_at = 0
-                node_at = 0
-                for c in range(ne):
-                    faces = []
-                    for _ in range(int(nfaces[c])):
-                        size = int(fsizes[face_at])
-                        face_at += 1
-                        faces.append(flat[node_at : node_at + size])
-                        node_at += size
-                    cells.append(faces)
-                # Group by unique node count into "polyhedron<N>" blocks,
-                # preserving first-seen order (the openfoam convention).
-                groups = {}
-                order = []
-                for cell in cells:
-                    n = np.unique(np.concatenate(cell)).size
-                    if n not in groups:
-                        groups[n] = []
-                        order.append(n)
-                    groups[n].append(cell)
-                for n in order:
-                    blocks.append(
-                        (f"polyhedron{n}", groups[n], len(groups[n]), part_id)
-                    )
+            geo.add_section(kw, ne)
+            if _base_keyword(kw) == "nsided":
+                offsets = _read_offsets(cur, ne, "nsided node")
+                flat = _resolve(cur.read_ints(int(offsets[-1])), nn, offset)
+                geo.add_block("polygon", np.split(flat, offsets[1:-1]) if ne else [])
+            elif _base_keyword(kw) == "nfaced":
+                _read_nfaced(cur, ne, nn, offset, geo)
             else:
-                if kw not in ensight_to_meshio_type:
-                    raise ReadError(f"EnSight: unsupported element keyword: {kw}")
-                npc = ensight_type_num_nodes[kw]
-                cell_type = ensight_to_meshio_type[kw]
+                cell_type, npc = _section_type(kw)
                 conn = cur.read_ints(ne * npc).reshape(ne, npc)
-                conn = resolve(_permute(cell_type, conn))
-                blocks.append((cell_type, conn, ne, part_id))
+                geo.add_block(
+                    cell_type, _resolve(_permute(cell_type, conn), nn, offset)
+                )
 
-    points = (
-        np.concatenate(all_points) if all_points else np.empty((0, 3), dtype=np.float64)
-    )
-    cells = [CellBlock(cell_type, data) for cell_type, data, _, _ in blocks]
-    if layout is not None:
-        for part_id, offset, count in parts:
-            layout.append(
-                {
-                    "id": part_id,
-                    "offset": offset,
-                    "count": count,
-                    "blocks": [
-                        (i, ne)
-                        for i, b in enumerate(blocks)
-                        if b[3] == part_id
-                        for ne in (b[2],)
-                    ],
-                }
-            )
-    cell_data = {}
-    if num_parts >= 2:
-        cell_data["ensight:part"] = [
-            np.full(ne, part_id, dtype=np.int64) for _, _, ne, part_id in blocks
+
+def _read_nfaced(cur, ne, nn, offset, geo):
+    face_offsets = _read_offsets(cur, ne, "nfaced face")
+    node_offsets = _read_offsets(cur, int(face_offsets[-1]), "nfaced face node")
+    flat = _resolve(cur.read_ints(int(node_offsets[-1])), nn, offset)
+    # Group by unique node count into "polyhedron<N>" blocks, preserving
+    # first-seen order (the openfoam convention).
+    groups = {}
+    for c in range(ne):
+        faces = [
+            flat[node_offsets[f] : node_offsets[f + 1]]
+            for f in range(face_offsets[c], face_offsets[c + 1])
         ]
-    point_data = {}
-    if any(ib is not None for _, ib in iblank_parts):
-        # EnSight's iblank array is per node: 0 blanked, 1 visible, others
-        # (ghost, boundary markers) kept as they are.
-        mask = np.ones(points.shape[0], dtype=np.uint8)
-        for offset, ib in iblank_parts:
-            if ib is not None:
-                mask[offset : offset + len(ib)] = ib
-        point_data["ensight:iblank"] = mask
-    field_data = {
-        f"meshio:structured:{bi}": np.asarray(dims, dtype=np.int64)
-        for bi, dims in structured_dims.items()
-    }
-    return Mesh(
-        points,
-        cells,
-        point_data=point_data,
-        cell_data=cell_data,
-        field_data=field_data,
-    )
+        n = np.unique(np.concatenate(faces)).size if faces else 0
+        cells, rows = groups.setdefault(n, ([], []))
+        cells.append(faces)
+        rows.append(c)
+    for n, (cells, rows) in groups.items():
+        geo.add_block(f"polyhedron{n}", cells, rows)
 
 
-def _read_block(cur, record, node_ids_in_file, return_dims=False):
-    """A structured ``block`` part: ``(points, cell type, connectivity, iblank)``.
+def _parse_v6_parts(cur, node_ids, named, elem_ids, geo):
+    """An EnSight 6 geometry file from its ``coordinates`` record on: one list of
+    points that every unstructured part indexes, then the parts, whose records
+    hold their number. Connectivity names nodes by their ids when the file says
+    ``node id given`` (``named``), and by position otherwise."""
+    cur.next_record()  # coordinates
+    cur.check_swap_of_rows(4 if node_ids else 3)
+    nn = _read_count(cur, "node")
+    if 3 * nn > cur.most_numbers():
+        raise ReadError("EnSight: the file is too short for its node count")
+    ids, xyz = cur.read_point_rows(nn, node_ids)
+    geo.add_points(xyz)
+    geo.layout.shared = nn
+    position = {}
+    if named:
+        for i, node in enumerate(ids.tolist()):
+            position.setdefault(node, i + 1)
+
+    while not cur.at_end():
+        part_id = _v6_part_number(cur.next_record())
+        cur.next_record()  # part description
+        if cur.at_end():
+            break
+        rec = cur.peek_record()
+        if rec.startswith("block"):
+            cur.next_record()
+            _read_block(cur, rec, part_id, False, False, geo)
+            continue
+        geo.add_part(part_id, 0, nn)
+        while not cur.at_end():
+            kw = cur.peek_record()
+            if not kw or kw.startswith("part"):
+                break
+            cur.next_record()
+            cell_type, npc = _section_type(kw)
+            ne = _read_count(cur, "element")
+            conn = cur.read_element_rows(ne, npc, elem_ids)
+            if named:
+                try:
+                    flat = [position[node] for node in conn.reshape(-1).tolist()]
+                except KeyError:
+                    raise ReadError(
+                        "EnSight: an element names a node the file does not have"
+                    )
+                conn = np.array(flat, dtype=np.int64).reshape(ne, npc)
+            geo.add_section(kw, ne)
+            geo.add_block(cell_type, _resolve(_permute(cell_type, conn), nn, 0))
+
+
+def _read_block(cur, record, part_id, node_ids, elem_ids, geo):
+    """A structured ``block`` part.
 
     ``block`` is curvilinear (every coordinate given), ``block uniform`` is an
     origin and a spacing, ``block rectilinear`` one coordinate line per axis;
-    ``iblanked`` adds a per-node integer array. The points are expanded with
-    ``i`` fastest, and the lattice becomes hexahedra, quads or lines.
+    ``iblanked`` adds a per-node integer array and ``with_ghost`` a per-cell
+    one. The points are expanded with ``i`` fastest, and the lattice becomes
+    hexahedra, quads or lines.
     """
-    words = record.split()[1:]
-    kind = "curvilinear"
-    for w in words:
-        if w in ("uniform", "rectilinear"):
-            kind = w
-    iblanked = "iblanked" in words
+    if "range" in record:
+        raise ReadError(
+            "EnSight: a block given as a 'range' of a larger one is not supported"
+        )
     cur.check_swap(_PLAUSIBLE_MAX)
     ni, nj, nk = (int(v) for v in cur.read_ints(3))
     if min(ni, nj, nk) < 1:
         raise ReadError("EnSight: a block needs at least one node in each direction")
     n = ni * nj * nk
-    if kind == "uniform":
-        org = cur.read_floats(3)
-        delta = cur.read_floats(3)
-        z, y, x = np.meshgrid(
-            org[2] + delta[2] * np.arange(nk),
-            org[1] + delta[1] * np.arange(nj),
-            org[0] + delta[0] * np.arange(ni),
-            indexing="ij",
-        )
-        xyz = np.column_stack([x.reshape(-1), y.reshape(-1), z.reshape(-1)])
-    elif kind == "rectilinear":
-        xs = cur.read_floats(ni)
-        ys = cur.read_floats(nj)
-        zs = cur.read_floats(nk)
+    if n > _PLAUSIBLE_MAX:
+        raise ReadError("EnSight: implausible block size")
+    if "uniform" in record or "rectilinear" in record:
+        if "uniform" in record:
+            org = cur.read_floats(3)
+            delta = cur.read_floats(3)
+            xs, ys, zs = (
+                org[d] + delta[d] * np.arange(m) for d, m in enumerate((ni, nj, nk))
+            )
+        else:
+            xs, ys, zs = (cur.read_floats(m) for m in (ni, nj, nk))
         z, y, x = np.meshgrid(zs, ys, xs, indexing="ij")
         xyz = np.column_stack([x.reshape(-1), y.reshape(-1), z.reshape(-1)])
     else:
-        if node_ids_in_file:
-            cur.skip_ints(n)
-        xyz = np.column_stack(
-            [cur.read_floats(n), cur.read_floats(n), cur.read_floats(n)]
-        )
-    iblank = None
-    if iblanked:
-        iblank = np.asarray(cur.read_ints(n), dtype=np.uint8)
+        xyz = np.column_stack([cur.read_floats(n) for _ in "xyz"])
+    offset = geo.add_points(xyz)
+    geo.add_part(part_id, offset, n, structured=True)
+    if "iblanked" in record:
+        geo.iblank.append((offset, np.asarray(cur.read_ints(n), dtype=np.uint8)))
     cell_type, conn = lattice_cells(ni, nj, nk)
-    if return_dims:
-        return xyz, cell_type, conn.astype(np.int64), iblank, (ni, nj, nk)
-    return xyz, cell_type, conn.astype(np.int64), iblank
+    geo.structured_dims[len(geo.blocks)] = (ni, nj, nk)
+    geo.add_section("block", len(conn))
+    geo.add_block(cell_type, conn.astype(np.int64) + offset)
+    if "with_ghost" in record:
+        cur.skip_ints(len(conn))
+    # The header may announce ids that the block does not carry (EnSight 7.3
+    # writes such files): they are there when no part follows.
+    if (
+        (node_ids or elem_ids)
+        and not cur.at_end()
+        and not cur.peek_record().startswith("part")
+    ):
+        cur.skip_ints((n if node_ids else 0) + (len(conn) if elem_ids else 0))
+
+
+def _is_c_binary(data):
+    """Whether ``data`` starts with a C-binary file's record ("C Binary", which
+    some producers write "C binary")."""
+    return len(data) >= 80 and data[:8] in (b"C Binary", b"C binary")
 
 
 def _unframe_fortran(data):
-    """The joined payloads of a Fortran-binary geometry file and their byte order
-    (``"<"`` or ``">"``), or ``None``.
+    """The joined payloads of a Fortran-binary geometry file after its first
+    record, and their byte order (``"<"`` or ``">"``), or ``None``.
 
     Fortran binary is the C-binary stream with every WRITE framed as a Fortran
     sequential unformatted record; its first record is the 80-byte ``Fortran
@@ -745,7 +999,7 @@ def _unframe_fortran(data):
     if not data[width : width + 80].startswith(b"Fortran Binary"):
         return None
     records = fortran_records(data, layout, "EnSight geometry file")
-    return b"".join(data[off : off + size] for off, size in records), layout[1]
+    return b"".join(data[off : off + size] for off, size in records)[80:], layout[1]
 
 
 def _unframe_variable_fortran(data):
@@ -767,55 +1021,138 @@ def _variable_ncomp(kind):
     return 1
 
 
+def _rows_are_whole(cur, layout, part):
+    """Whether a section's vectors and tensors are written one after the other.
+
+    In EnSight 6 they are, except in the structured parts of ASCII files; that
+    the structured parts of binary files have them so is how VTK reads and
+    writes them.
+    """
+    return layout.shared is not None and (cur.binary or not part["structured"])
+
+
+def _read_values(cur, record, n, ncomp, rows):
+    """The values of one variable section as ``(n, ncomp)``, NaN where the file
+    gives none.
+
+    ``undef`` after the section's keyword puts a value that stands for "none"
+    first, ``partial`` the entries that have values. Every component follows the
+    one before it, unless ``rows`` are whole (see :func:`_rows_are_whole`).
+    """
+    if rows:
+        return cur.read_floats(n * ncomp).reshape(n, ncomp)
+    words = record.split()
+    if "partial" in words and "undef" not in words:
+        count = _read_count(cur, "value")
+        if count > n:
+            raise ReadError(
+                "EnSight: a partial variable gives more values than there are entries"
+            )
+        entries = _resolve(cur.read_ints(count), n, 0)
+        out = np.full((n, ncomp), np.nan)
+        for c in range(ncomp):
+            out[entries, c] = cur.read_floats(count)
+        return out
+    undef = cur.read_floats(1)[0] if "undef" in words else None
+    out = np.empty((n, ncomp), dtype=np.float64)
+    for c in range(ncomp):
+        out[:, c] = cur.read_floats(n)
+    if undef is not None:
+        out[out == undef] = np.nan
+    return out
+
+
+def _find_section(part, keyword, read):
+    """The section of ``part`` that a variable file's keyword names: the first
+    not read yet, by the same keyword or, for ghost cells, by the same base
+    type."""
+    for spell in (str, _base_keyword):
+        for i, section in enumerate(part["sections"]):
+            if i not in read and spell(section[0]) == spell(keyword):
+                read.add(i)
+                return section
+    raise ReadError(
+        f"EnSight: a variable file has values for '{keyword}' elements that part "
+        f"{part['id']} does not have"
+    )
+
+
 def _read_variable_file(cur, per_node, ncomp, layout, total_points):
-    """One variable file against the geometry's part/block layout."""
+    """One variable file against the geometry's layout: the values per node, or
+    a dictionary of the values per block. Entries the file leaves out are NaN."""
     cur.next_record()  # description line
-    point_out = None
-    if per_node:
-        shape = (total_points,) if ncomp == 1 else (total_points, ncomp)
-        point_out = np.zeros(shape, dtype=np.float64)
+    v6 = layout.shared is not None
+    point_out = np.full((total_points if per_node else 0, ncomp), np.nan)
     block_out = {}
-    for part in layout:
+    if per_node:
+        if v6:
+            point_out[: layout.shared] = cur.read_floats(layout.shared * ncomp).reshape(
+                -1, ncomp
+            )
+    else:
+        for part in layout.parts:
+            for _, num_cells, slices in part["sections"]:
+                for block, rows in slices:
+                    n = num_cells if rows is None else len(rows)
+                    block_out[block] = np.full((n, ncomp), np.nan)
+
+    parts_read = set()
+    while not cur.at_end():
         rec = cur.next_record()
         if not rec.startswith("part"):
             raise ReadError(
                 f"EnSight: expected 'part' record in variable file, got: {rec}"
             )
-        cur.check_swap(_PLAUSIBLE_MAX, prefer_smaller=True)
-        if cur.next_int() != part["id"]:
+        if v6:
+            part_id = _v6_part_number(rec)
+        else:
+            cur.check_swap(_PLAUSIBLE_MAX, prefer_smaller=True)
+            part_id = cur.next_int()
+        for index, part in enumerate(layout.parts):
+            if index not in parts_read and part["id"] == part_id:
+                parts_read.add(index)
+                break
+        else:
             raise ReadError(
-                "EnSight: variable file's part sequence does not match the geometry's"
+                f"EnSight: a variable file has values for part {part_id}, which the "
+                "geometry does not have"
             )
         if per_node:
+            # A part without nodes may have no section at all.
+            if cur.at_end() or cur.peek_record().startswith("part"):
+                continue
             rec = cur.next_record()
-            if not rec.startswith("coordinates"):
+            if not rec.startswith(("coordinates", "block")):
                 raise ReadError(
                     "EnSight: expected 'coordinates' record in variable file, "
                     f"got: {rec}"
                 )
             lo, n = part["offset"], part["count"]
-            for c in range(ncomp):
-                values = cur.read_floats(n)
-                if ncomp == 1:
-                    point_out[lo : lo + n] = values
-                else:
-                    point_out[lo : lo + n, c] = values
+            point_out[lo : lo + n] = _read_values(
+                cur, rec, n, ncomp, _rows_are_whole(cur, layout, part)
+            )
             continue
-        for block_index, num_cells in part["blocks"]:
-            cur.next_record()  # element type; not re-validated by name
-            shape = (num_cells,) if ncomp == 1 else (num_cells, ncomp)
-            block = np.zeros(shape, dtype=np.float64)
-            for c in range(ncomp):
-                values = cur.read_floats(num_cells)
-                if ncomp == 1:
-                    block[:] = values
-                else:
-                    block[:, c] = values
-            block_out[block_index] = block
-    return point_out if per_node else block_out
+        sections_read = set()
+        while not cur.at_end():
+            rec = cur.peek_record()
+            if not rec or rec.startswith("part"):
+                break
+            cur.next_record()
+            _, num_cells, slices = _find_section(part, rec.split()[0], sections_read)
+            values = _read_values(
+                cur, rec, num_cells, ncomp, _rows_are_whole(cur, layout, part)
+            )
+            for block, rows in slices:
+                block_out[block] = values if rows is None else values[rows]
+    if per_node:
+        return point_out[:, 0] if ncomp == 1 else point_out
+    return {b: v[:, 0] if ncomp == 1 else v for b, v in block_out.items()}
 
 
-def _read_variable_file_auto(path, encoding, per_node, ncomp, layout, total_points):
+def _read_variable_file_auto(
+    path, numbers, step, per_node, ncomp, layout, total_points
+):
+    encoding, order = numbers
     data = pathlib.Path(path).read_bytes()
     binary_layout = (
         len(data) >= 160 and data[80:].startswith(b"part") and b"\n" not in data[:80]
@@ -832,13 +1169,15 @@ def _read_variable_file_auto(path, encoding, per_node, ncomp, layout, total_poin
                 f"EnSight: variable file '{path}' is not Fortran binary like its "
                 "geometry file"
             )
-        cur = _BinaryCursor(unframed[0], unframed[1], start=0)
+        cur = _BinaryCursor(_step_of(unframed[0], step, True, path), unframed[1])
     elif encoding == "cbinary":
         standard = len(data) >= 160 and data[80:].startswith(b"part")
-        start = 80 if (not standard and data.startswith(b"C Binary")) else 0
-        cur = _BinaryCursor(data, start=start)
+        if not standard and data.startswith(b"C Binary"):
+            data = data[80:]
+        cur = _BinaryCursor(_step_of(data, step, True, path), order)
     else:
-        cur = _AsciiCursor(data.decode("utf-8", errors="replace"))
+        text = _step_of(data, step, False, path)
+        cur = _AsciiCursor(text.decode("utf-8", errors="replace"))
     return _read_variable_file(cur, per_node, ncomp, layout, total_points)
 
 
@@ -850,17 +1189,14 @@ def _swap_tensor_symm(arr):
     return out
 
 
-def _step_file_number(case_info, time_step, time_set=None):
-    """The file number of a time step: ``start + step * increment``."""
-    ts = case_info.get("time_sets", {}).get(time_set) if time_set is not None else None
-    times = ts["time_values"] if ts is not None else case_info["time_values"]
-    start = ts["start"] if ts is not None else case_info["start"]
-    increment = ts["increment"] if ts is not None else case_info["increment"]
+def _resolve_step(case_info, time_step, time_set):
+    """``(step, file number)`` of an entry of time set ``time_set`` (``None``: the
+    main one, which ``time_step`` counts in). A set with other steps gives its
+    last one that is not after the requested time."""
+    times = case_info["time_values"]
     step = 0
     if times:
-        step = time_step
-        if step < 0:
-            step += len(times)
+        step = time_step + len(times) if time_step < 0 else time_step
         if not 0 <= step < len(times):
             raise ReadError(
                 f"EnSight: time step {time_step} out of range for {len(times)} step(s)"
@@ -870,47 +1206,80 @@ def _step_file_number(case_info, time_step, time_set=None):
             "EnSight: mTimeStep requested but the case file has no TIME section to "
             "resolve it against"
         )
-    return start + step * increment
+    time_sets = case_info["time_sets"]
+    ts = time_sets.get(time_set, time_sets.get(case_info["main_time_set"]))
+    if ts is None:
+        return step, 0
+    own = ts["time_values"]
+    if len(own) != len(times):
+        now = times[step] if times else 0.0
+        now += 1e-6 * abs(now)
+        step = 0
+        while step + 1 < len(own) and own[step + 1] <= now:
+            step += 1
+    if not ts["numbers"]:
+        return step, ts["start"] + step * ts["increment"]
+    if step >= len(ts["numbers"]):
+        raise ReadError(
+            "EnSight: the case file has fewer 'filename numbers:' than steps"
+        )
+    return step, ts["numbers"][step]
 
 
-def _read_geo_file(geo_path, layout):
-    with open(geo_path, "rb") as f:
-        data = f.read()
+def _step_file(case_info, parent, pattern, time_step, time_set):
+    """The path of a case file's entry at a step, and which of the steps in that
+    file to read: a name with ``*`` is one file per step."""
+    step, number = _resolve_step(case_info, time_step, time_set)
+    if "*" not in pattern:
+        return parent / pattern, step
+    return parent / _resolve_wildcard(pattern, number), 0
+
+
+def _read_geo_file(geo_path, step=0):
+    """``((encoding, byte order), mesh, layout)`` of a geometry file."""
+    data = pathlib.Path(geo_path).read_bytes()
     unframed = _unframe_fortran(data)
     if unframed is not None:
-        return "fortran", _parse_geo(_BinaryCursor(*unframed), layout)
-    if len(data) >= 80 and data.startswith(b"C Binary"):
-        return "cbinary", _parse_geo(_BinaryCursor(data), layout)
-    return "ascii", _parse_geo(
-        _AsciiCursor(data.decode("utf-8", errors="replace")), layout
-    )
+        cur = _BinaryCursor(_step_of(unframed[0], step, True, geo_path), unframed[1])
+        encoding = "fortran"
+    elif _is_c_binary(data):
+        cur = _BinaryCursor(_step_of(data[80:], step, True, geo_path))
+        encoding = "cbinary"
+    else:
+        text = _step_of(data, step, False, geo_path)
+        cur = _AsciiCursor(text.decode("utf-8", errors="replace"))
+        encoding = "ascii"
+    mesh, layout = _parse_geo(cur)
+    return (encoding, "S" if cur.swapped else "="), mesh, layout
 
 
-def _read_measured_geo_file(path):
-    """Read an EnSight Gold measured geometry (`particle coordinates`) file."""
+def _read_measured_geo_file(path, step):
+    """``((encoding, byte order), points)`` of a measured geometry (`particle
+    coordinates`) file."""
     data = pathlib.Path(path).read_bytes()
 
     def _parse_bin(cur):
         cur.next_record()  # description
-        hdr = cur.next_record().strip()
-        if "particle coordinates" not in hdr:
+        if "particle coordinates" not in cur.next_record():
             raise ReadError(
                 "EnSight: measured geometry file missing 'particle coordinates' header"
             )
-        n = int(cur.next_int())
-        if n < 0:
-            raise ReadError("EnSight: negative measured particle count")
+        n = _read_count(cur, "measured particle")
         cur.skip_ints(n)  # particle IDs
-        coords = np.asarray(cur.read_floats(n * 3), dtype=np.float64).reshape(n, 3)
-        return coords
+        return cur.read_floats(n * 3).reshape(n, 3)
 
     unframed = _unframe_fortran(data)
     if unframed is not None:
-        return "fortran", _parse_bin(_BinaryCursor(*unframed))
-    if len(data) >= 80 and data[:8] == b"C Binary":
-        return "cbinary", _parse_bin(_BinaryCursor(data))
+        cur = _BinaryCursor(_step_of(unframed[0], step, True, path), unframed[1])
+        pts = _parse_bin(cur)
+        return ("fortran", "S" if cur.swapped else "="), pts
+    if _is_c_binary(data):
+        cur = _BinaryCursor(_step_of(data[80:], step, True, path))
+        pts = _parse_bin(cur)
+        return ("cbinary", "S" if cur.swapped else "="), pts
 
-    lines = data.decode("utf-8", errors="replace").splitlines()
+    text = _step_of(data, step, False, path)
+    lines = text.decode("utf-8", errors="replace").splitlines()
     if len(lines) < 3 or "particle coordinates" not in lines[1]:
         raise ReadError(
             "EnSight: measured geometry file missing 'particle coordinates' header"
@@ -928,38 +1297,37 @@ def _read_measured_geo_file(path):
         raise ReadError("EnSight: truncated ASCII measured particle coordinates")
     pts = np.empty((n, 3), dtype=np.float64)
     for i in range(n):
-        pts[i, 0] = float(toks[i * 4 + 1])
-        pts[i, 1] = float(toks[i * 4 + 2])
-        pts[i, 2] = float(toks[i * 4 + 3])
-    return "ascii", pts
+        pts[i] = [_real(tok) for tok in toks[i * 4 + 1 : i * 4 + 4]]
+    return ("ascii", "="), pts
 
 
-def _read_measured_variable_file(path, preferred, num_measured, ncomp):
+def _read_measured_variable_file(path, preferred, step, num_measured, ncomp):
     """Read an EnSight Gold `per measured node` variable file."""
     data = pathlib.Path(path).read_bytes()
     total = num_measured * ncomp
+    encoding, order = preferred
 
-    unframed = _unframe_fortran(data)
+    def _shape(values):
+        return values if ncomp == 1 else values.reshape(num_measured, ncomp)
+
+    unframed = _unframe_variable_fortran(data) if encoding == "fortran" else None
     if unframed is not None:
-        payload, swap = unframed
+        payload = _step_of(unframed[0], step, True, path)
         if len(payload) >= 80 + total * 4:
-            cur = _BinaryCursor(payload, swap=swap, start=80)
-            vals = np.asarray(cur.read_floats(total), dtype=np.float64)
-            return vals if ncomp == 1 else vals.reshape(num_measured, ncomp)
+            return _shape(_BinaryCursor(payload[80:], unframed[1]).read_floats(total))
 
+    data = _step_of(data, step, encoding == "cbinary", path)
     head = data[:80]
     has_nul = b"\x00" in head
     has_nl = b"\n" in head
     exact_bin = len(data) == 80 + total * 4
     looks_bin = (
-        (preferred == "cbinary" and (exact_bin or (has_nul and not has_nl)))
+        (encoding == "cbinary" and (exact_bin or (has_nul and not has_nl)))
         or (has_nul and not has_nl)
         or (exact_bin and not has_nl)
     )
     if looks_bin and len(data) >= 80 + total * 4:
-        cur = _BinaryCursor(data, start=80)
-        vals = np.asarray(cur.read_floats(total), dtype=np.float64)
-        return vals if ncomp == 1 else vals.reshape(num_measured, ncomp)
+        return _shape(_BinaryCursor(data[80:], order).read_floats(total))
 
     lines = data.decode("utf-8", errors="replace").splitlines()
     if not lines:
@@ -967,81 +1335,54 @@ def _read_measured_variable_file(path, preferred, num_measured, ncomp):
     toks = " ".join(lines[1:]).split()
     if len(toks) < total:
         raise ReadError("EnSight: truncated ASCII measured variable file")
-    vals = np.array([float(t) for t in toks[:total]], dtype=np.float64)
-    return vals if ncomp == 1 else vals.reshape(num_measured, ncomp)
+    return _shape(np.array([_real(t) for t in toks[:total]], dtype=np.float64))
+
+
+def _read_case_geo(case_info, parent, time_step):
+    """``(numbers, mesh, layout)`` of a case file's geometry at a step."""
+    pattern = case_info["geo_pattern"]
+    if not pattern:
+        mesh = Mesh(np.zeros((0, 3), dtype=np.float64), [])
+        return ("ascii", "="), mesh, _Layout()
+    ts = case_info["geo_time_set"]
+    path, step = _step_file(case_info, parent, pattern, time_step, ts)
+    if not case_info["change_coords_only"]:
+        return _read_geo_file(path, step)
+    # Connectivity from the first step, coordinates from the requested one.
+    first, first_step = _step_file(case_info, parent, pattern, 0, ts)
+    numbers, mesh, layout = _read_geo_file(first, first_step)
+    if (path, step) != (first, first_step):
+        _, moved, _ = _read_geo_file(path, step)
+        if moved.points.shape != mesh.points.shape:
+            raise ReadError(
+                "EnSight: a change_coords_only geometry file holds a "
+                "different number of points than the first"
+            )
+        mesh.points = moved.points
+    return numbers, mesh, layout
 
 
 def read(filename, time_step=0):
     filename = pathlib.Path(filename)
-    case_info = None
-    file_number = None
-    if filename.suffix == ".case":
-        case_info = _parse_case_info(filename)
-        geo_path = case_info["geo_path"]
-        if (
-            "*" in case_info["geo_pattern"]
-            or "*" in case_info["measured_pattern"]
-            or case_info["variables"]
-        ):
-            file_number = _step_file_number(case_info, time_step)
-        if geo_path is None:
-            layout = []
-            encoding = "ascii"
-            mesh = Mesh(np.zeros((0, 3), dtype=np.float64), [])
-            return _finish_read(
-                mesh, case_info, filename, encoding, layout, file_number, time_step
-            )
-        if "*" in case_info["geo_pattern"]:
-            parent = filename.parent
-            geo_path = parent / _resolve_wildcard(case_info["geo_pattern"], file_number)
-            if case_info["change_coords_only"]:
-                # Connectivity from the first file, coordinates from the step's.
-                first = parent / _resolve_wildcard(
-                    case_info["geo_pattern"], case_info["start"]
-                )
-                layout = []
-                encoding, mesh = _read_geo_file(first, layout)
-                if geo_path != first:
-                    _, moved = _read_geo_file(geo_path, [])
-                    if moved.points.shape != mesh.points.shape:
-                        raise ReadError(
-                            "EnSight: a change_coords_only geometry file holds a "
-                            "different number of points than the first"
-                        )
-                    mesh.points = moved.points
-                return _finish_read(
-                    mesh, case_info, filename, encoding, layout, file_number, time_step
-                )
-    else:
-        geo_path = filename
-    layout = []
-    encoding, mesh = _read_geo_file(geo_path, layout)
-    return _finish_read(
-        mesh, case_info, filename, encoding, layout, file_number, time_step
-    )
-
-
-def _finish_read(mesh, case_info, filename, encoding, layout, file_number, time_step=0):
-    if case_info is None:
-        return mesh
+    if filename.suffix not in _CASE_SUFFIXES:
+        return _read_geo_file(filename, max(time_step, 0))[1]
+    case_info = _parse_case_info(filename)
+    parent = filename.parent
+    numbers, mesh, layout = _read_case_geo(case_info, parent, time_step)
 
     model_npts = len(mesh.points)
     model_nblocks = len(mesh.cells)
     measured_npts = 0
-    measured_encoding = encoding
-    if case_info["measured_path"] is not None:
-        meas_path = case_info["measured_path"]
-        if "*" in case_info["measured_pattern"]:
-            meas_ts = case_info.get("measured_time_set")
-            meas_num = (
-                _step_file_number(case_info, time_step, meas_ts)
-                if meas_ts is not None
-                else file_number
-            )
-            meas_path = filename.parent / _resolve_wildcard(
-                case_info["measured_pattern"], meas_num
-            )
-        measured_encoding, meas_pts = _read_measured_geo_file(meas_path)
+    measured_numbers = numbers
+    if case_info["measured_pattern"]:
+        meas_path, in_file = _step_file(
+            case_info,
+            parent,
+            case_info["measured_pattern"],
+            time_step,
+            case_info["measured_time_set"],
+        )
+        measured_numbers, meas_pts = _read_measured_geo_file(meas_path, in_file)
         measured_npts = len(meas_pts)
         if measured_npts > 0:
             if model_npts > 0:
@@ -1060,13 +1401,8 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number, time_
                     np.zeros(measured_npts, dtype=np.int64)
                 )
 
-    if not (case_info["variables"] or case_info["constants"]):
-        return mesh
-
     for name, value in case_info["constants"]:
         mesh.field_data[name] = np.array([value], dtype=np.float64)
-    if not case_info["variables"]:
-        return mesh
 
     total_npts = model_npts + measured_npts
     for var in case_info["variables"]:
@@ -1077,19 +1413,14 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number, time_
             continue
         ncomp = _variable_ncomp(var["kind"])
         tensor_symm = var["kind"].startswith("tensor symm")
-        var_ts = var.get("time_set")
-        var_num = (
-            _step_file_number(case_info, time_step, var_ts)
-            if var_ts is not None
-            else file_number
+        var_path, in_file = _step_file(
+            case_info, parent, var["pattern"], time_step, var["time_set"]
         )
-        resolved = _resolve_wildcard(var["pattern"], var_num)
-        var_path = filename.parent / resolved
         if per_measured:
             if measured_npts == 0:
                 continue
             mvals = _read_measured_variable_file(
-                var_path, measured_encoding, measured_npts, ncomp
+                var_path, measured_numbers, in_file, measured_npts, ncomp
             )
             if tensor_symm and mvals.size:
                 mvals = _swap_tensor_symm(mvals)
@@ -1102,7 +1433,7 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number, time_
             mesh.point_data[var["name"]] = out
         elif per_node:
             values = _read_variable_file_auto(
-                var_path, encoding, True, ncomp, layout, model_npts
+                var_path, numbers, in_file, True, ncomp, layout, model_npts
             )
             if tensor_symm:
                 values = _swap_tensor_symm(values)
@@ -1118,7 +1449,7 @@ def _finish_read(mesh, case_info, filename, encoding, layout, file_number, time_
                 mesh.point_data[var["name"]] = values
         else:
             values = _read_variable_file_auto(
-                var_path, encoding, False, ncomp, layout, model_npts
+                var_path, numbers, in_file, False, ncomp, layout, model_npts
             )
             blocks = []
             for i in range(model_nblocks):
@@ -1454,8 +1785,8 @@ def _variable_extension(kind, per_node):
 
 
 def _ncomp(arr):
-    arr = np.asarray(arr)
-    return arr.shape[1] if arr.ndim >= 2 else 1
+    arr = flat_rows(arr)
+    return arr.shape[1] if arr.ndim == 2 else 1
 
 
 def _collect_variables(mesh):
@@ -1489,6 +1820,8 @@ def _collect_variables(mesh):
             continue
         variables.append((name, kind[0], kind[1], False))
     for name in sorted(mesh.field_data):
+        if name.startswith("meshio:structured:"):
+            continue  # a `block` part, which the geometry file says
         arr = np.asarray(mesh.field_data[name])
         if arr.size != 1:
             warn(
@@ -1502,8 +1835,8 @@ def _collect_variables(mesh):
 
 def _variable_columns(array, kind, written):
     """The ``written`` components of ``array`` (n,) or (n, k), in EnSight file order."""
-    array = np.asarray(array, dtype=np.float64)
-    stored = array.shape[1] if array.ndim >= 2 else 1
+    array = flat_rows(array).astype(np.float64)
+    stored = array.shape[1] if array.ndim == 2 else 1
     columns = []
     for comp in range(written):
         source = comp

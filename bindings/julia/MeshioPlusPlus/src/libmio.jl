@@ -149,7 +149,9 @@ struct _CCadReadOpts
     deflection::Float64
     angular_deflection::Float64
     heal::Int32
-    reserved32::Int32
+    # STEP only: 0 automatic, 1 the B-rep, 2 the stored triangles (the former
+    # `reserved32`).
+    geometry::Int32
     sew_tolerance::Float64
     reserved::NTuple{4,Int64}
 end
@@ -3202,7 +3204,8 @@ struct _CTileOpts
     overwrite::Int32
     arrays::Ptr{Cstring}
     num_arrays::Int64
-    reserved::NTuple{4,Int64}
+    compression::Int64
+    reserved::NTuple{3,Int64}
 end
 
 """Mirror of C `mio_tile_report`."""

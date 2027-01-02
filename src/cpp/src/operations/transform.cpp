@@ -127,9 +127,8 @@ NDArray transform_rotate_point_data(const NDArray& rArr, std::size_t n, std::siz
                 double tmp[9];
                 for (std::size_t r = 0; r < 3; ++r)
                     for (std::size_t c = 0; c < 3; ++c)
-                        tmp[r * 3 + c] = rR[r * 3 + 0] * a[0 * 3 + c] +
-                                         rR[r * 3 + 1] * a[1 * 3 + c] +
-                                         rR[r * 3 + 2] * a[2 * 3 + c];
+                        tmp[r * 3 + c] = rR[r * 3 + 0] * a[c] + rR[r * 3 + 1] * a[3 + c] +
+                                         rR[r * 3 + 2] * a[6 + c];
                 // out = tmp * R^T
                 for (std::size_t r = 0; r < 3; ++r)
                     for (std::size_t c = 0; c < 3; ++c)

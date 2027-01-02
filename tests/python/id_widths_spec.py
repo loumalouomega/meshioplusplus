@@ -44,7 +44,7 @@ _TIMEOUT_S = 30
 
 # Formats whose writer needs an optional library (or build option): not pinned when
 # the library is present, because CI legs differ in what they have installed.
-LIBRARY_FORMATS = frozenset({"gid", "szplt", "step", "usd", "vtx", "zarr"})
+LIBRARY_FORMATS = frozenset({"gid", "szplt", "step", "usd", "vtx"})
 
 EXPECTED_IDS = {
     "abaqus": {"cell": "dropped", "point": "dropped"},
@@ -68,7 +68,7 @@ EXPECTED = {
     "avsucd": {"cell": "dropped", "point": "double"},
     "cad_json": {"cell": "dropped", "point": "dropped"},
     "cae": {"cell": "rounded", "point": "dropped"},
-    "cgns": {"cell": "dropped", "point": "double"},
+    "cgns": {"cell": "double", "point": "double"},
     "code_aster": {"cell": "dropped", "point": "dropped"},
     "dex": {"cell": "dropped", "point": "double"},
     "dolfin-xml": {"cell": "exact int64", "point": "exact int64"},
@@ -80,6 +80,7 @@ EXPECTED = {
     "febio": {"cell": "double", "point": "double"},
     "femap": {"cell": "double", "point": "double"},
     "flac3d": {"cell": "dropped", "point": "dropped"},
+    "fluent_h5": {"cell": "double", "point": "dropped"},
     "flux": {"cell": "dropped", "point": "dropped"},
     "frd": {"cell": "dropped", "point": "rounded"},
     "freefem": {"cell": "dropped", "point": "dropped"},
@@ -150,6 +151,7 @@ EXPECTED = {
     "vtkhdf": {"cell": "exact int64", "point": "exact int64"},
     "vtm": {"cell": "exact int64", "point": "exact int64"},
     "vtp": {"cell": "exact int64", "point": "exact int64"},
+    "vtpc": {"cell": "exact int64", "point": "exact int64"},
     "vtpd": {"cell": "exact int64", "point": "exact int64"},
     "vtu": {"cell": "exact int64", "point": "exact int64"},
     "vtx": {"error": "not observed"},
@@ -158,7 +160,7 @@ EXPECTED = {
     "xplt": {"cell": "rounded", "point": "rounded"},
     "xyz": {"cell": "dropped", "point": "double"},
     "z88": {"cell": "dropped", "point": "dropped"},
-    "zarr": {"error": "not observed"},
+    "zarr": {"cell": "exact int64", "point": "exact int64"},
 }
 
 

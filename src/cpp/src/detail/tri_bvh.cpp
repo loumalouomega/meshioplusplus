@@ -35,8 +35,7 @@
 #include "meshioplusplus/parallel.hpp"
 #include "bounding_box_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -517,5 +516,4 @@ std::vector<TriSegmentHit> tri_bvh_segment_hits(const TriBvh& rTree, const Vec3&
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

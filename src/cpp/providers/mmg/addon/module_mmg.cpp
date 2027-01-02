@@ -21,22 +21,15 @@
 // base `_core` converts the arguments and the core reaches the provider
 // in-process.
 
-// External includes
-#include <pybind11/pybind11.h>
-
 // Project includes
+#include "../../addon_module.hpp"
+
 #include "../mmg_provider.hpp"
-#include "meshioplusplus/version.hpp"
 
 #ifndef MESHIOPLUSPLUS_MMG_VERSION
 #define MESHIOPLUSPLUS_MMG_VERSION "unknown"
 #endif
 
-namespace py = pybind11;
-
-PYBIND11_MODULE(_mmg, m) {
-    m.doc() = "MMG remesher for meshio++";
-    meshioplusplus::providers::register_mmg();
-    m.attr("__version__") = MESHIOPLUSPLUS_VERSION_STRING;
-    m.attr("__mmg_version__") = MESHIOPLUSPLUS_MMG_VERSION;
-}
+MESHIOPLUSPLUS_ADDON_MODULE(_mmg, "MMG remesher for meshio++",
+                            meshioplusplus::providers::register_mmg, "__mmg_version__",
+                            MESHIOPLUSPLUS_MMG_VERSION)

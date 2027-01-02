@@ -7,7 +7,8 @@ import pathlib
 
 import numpy as np
 
-from .. import _provenance
+from .. import _node_table, _provenance
+from .. import _read_limits as read_limits
 from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
@@ -158,7 +159,7 @@ def read(filename):
         if dim != 3:
             raise ReadError("Need 3D points.")
 
-        points = np.fromfile(
+        points = read_limits.fromfile(
             f, dtype=float, count=(4 + num_attrs + num_bmarkers) * num_points, sep=" "
         ).reshape(num_points, 4 + num_attrs + num_bmarkers)
 
@@ -188,14 +189,22 @@ def read(filename):
         )
         if num_points_per_tet != 4:
             raise ReadError()
-        cells = np.fromfile(
-            f, dtype=int, count=(5 + num_attrs) * num_tets, sep=" "
+        rows = read_limits.fromfile(
+            f,
+            dtype=float if num_attrs else int,
+            count=(5 + num_attrs) * num_tets,
+            sep=" ",
         ).reshape(num_tets, 5 + num_attrs)
         # read cell (region) attributes, the first is "ref", the others are "ref2",
-        # "ref3", ...
+        # "ref3", ...: integers unless a value is not whole
         for k in range(num_attrs):
             flag = "" if k == 0 else str(k + 1)
-            cell_data["tetgen:ref" + flag] = [cells[:, 5 + k]]
+            values = rows[:, 5 + k]
+            whole = np.all((values == np.trunc(values)) & (np.abs(values) < 9.2e18))
+            cell_data["tetgen:ref" + flag] = [
+                values.astype(np.int64) if whole else values.copy()
+            ]
+        cells = rows.astype(np.int64)
         # remove the leading index column and the attributes
         cells = cells[:, 1:5]
         cells -= node_index_base
@@ -223,61 +232,26 @@ def write(filename, mesh, float_fmt=".16e"):
 
     # write nodes
     with open(node_filename, "w") as fh:
-        # identify ":ref" key
-        attr_keys = list(mesh.point_data.keys())
-        ref_keys = [k for k in attr_keys if ":ref" in k]
-        if len(attr_keys) > 0:
-            if len(ref_keys) > 0:
-                ref_keys = ref_keys[:1]
-                attr_keys.remove(ref_keys[0])
-            else:
-                ref_keys = attr_keys[:1]
-                attr_keys = attr_keys[1:]
-
-        nattr, nref = len(attr_keys), len(ref_keys)
+        attributes, markers = _node_table.split_arrays(mesh)
         fh.write(_provenance.render_lines(_provenance.SlotTier.BLOCK, "# "))
-        if (nattr + nref) > 0:
-            fh.write(
-                "# attribute and marker names: {}\n".format(
-                    ", ".join(attr_keys + ref_keys)
-                )
-            )
-        fh.write(f"{mesh.points.shape[0]} {3} {nattr} {nref}\n")
-        fmt = (
-            "{} "
-            + " ".join((3 + nattr) * ["{:" + float_fmt + "}"])
-            + "".join((nref) * [" {}"])
-            + "\n"
+        if attributes or markers:
+            names = _node_table.column_names(attributes + markers)
+            fh.write(f"# attribute and marker names: {names}\n")
+        fh.write(
+            f"{len(mesh.points)} 3 {_node_table.num_columns(attributes)} {len(markers)}\n"
         )
-        for k, pt in enumerate(mesh.points):
-            data = (
-                list(pt[:3])
-                + [mesh.point_data[key][k] for key in attr_keys]
-                + [mesh.point_data[key][k] for key in ref_keys]
-            )
-            fh.write(fmt.format(k, *data))
+        _node_table.write_rows(fh, mesh, 3, attributes, markers, float_fmt)
 
     if any(c.type != "tetra" for c in mesh.cells):
         string = ", ".join([c.type for c in mesh.cells if c.type != "tetra"])
         warn(f"TetGen only supports tetrahedra, but mesh has {string}. Skipping those.")
 
-    # write cells
+    # One table of elements, whatever the number of tetra blocks.
     with open(ele_filename, "w") as fh:
-        attr_keys = list(mesh.cell_data.keys())
-        ref_keys = [k for k in attr_keys if ":ref" in k]
-        if len(attr_keys) > 0:
-            if len(ref_keys) > 0:
-                attr_keys.remove(ref_keys[0])
-                attr_keys = ref_keys[:1] + attr_keys
-
-        nattr = len(attr_keys)
+        arrays = _node_table.cell_arrays(mesh, "tetra")
         fh.write(_provenance.render_lines(_provenance.SlotTier.BLOCK, "# "))
-        if nattr > 0:
-            fh.write("# attribute names: {}\n".format(", ".join(attr_keys)))
-        for id, c in enumerate(filter(lambda c: c.type == "tetra", mesh.cells)):
-            data = c.data
-            fh.write(f"{data.shape[0]} {4} {nattr}\n")
-            fmt = " ".join((5 + nattr) * ["{}"]) + "\n"
-            for k, tet in enumerate(data):
-                data = list(tet[:4]) + [mesh.cell_data[key][id][k] for key in attr_keys]
-                fh.write(fmt.format(k, *data))
+        if arrays:
+            fh.write(f"# attribute names: {_node_table.column_names(arrays)}\n")
+        ntets = sum(len(c.data) for c in mesh.cells if c.type == "tetra")
+        fh.write(f"{ntets} 4 {_node_table.num_columns(arrays)}\n")
+        _node_table.write_cells(fh, mesh, "tetra", arrays)

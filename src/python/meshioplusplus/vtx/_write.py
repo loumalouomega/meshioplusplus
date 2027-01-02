@@ -279,7 +279,15 @@ class _Model:
             "</VTKFile>\n"
         )
 
+    def one_type(self):
+        return len({g.vtk_type for g in self.groups}) == 1
+
     def write_attributes(self, stream):
+        if not self.one_type():
+            warn(
+                "VTX (.bp): ParaView's reader takes one cell type per file and cannot "
+                "show this mesh of several; the 'fides' schema holds them"
+            )
         stream.write_attribute("vtk.xml", self.schema())
         if self.shared:
             stream.write_attribute(SHARED_ATTRIBUTE, ORIGINAL_IDS)
@@ -323,13 +331,15 @@ class _Model:
                 _local(stream, "geometry", geometry)
             for group in self.groups:
                 _local(stream, "connectivity", group.connectivity)
-            if self.shared:
-                for group in self.groups:
-                    _local(stream, "types", np.array([group.vtk_type], np.uint32))
-            else:
+            if self.one_type():
+                # one value, as every DOLFINx file has it: ParaView's reader shows no
+                # cells where `types` is an array
                 stream.write(
                     "types", np.array(self.groups[0].vtk_type, dtype=np.uint32)
                 )
+            else:
+                for group in self.groups:
+                    _local(stream, "types", np.array([group.vtk_type], np.uint32))
         for name in self.point_names:
             if not with_mesh and name in (GHOST_TYPE, ORIGINAL_IDS) and self.shared:
                 continue

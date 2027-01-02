@@ -43,8 +43,7 @@
 // Project includes (private, not installed)
 #include "dense_chol.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The highest degree these routines take (`fit_cad`'s freeform limit).
 inline constexpr int kBsplineMaxDegree = 8;
@@ -189,5 +188,4 @@ double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, d
 double bspline_project(const BsplineSurface& rS, const double* pP, double& rU, double& rV,
                        double U0, double U1, double V0, double V1, int MaxIterations = 20);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

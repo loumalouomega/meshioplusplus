@@ -24,8 +24,7 @@
 // Project includes
 #include "polyline_chain.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 std::vector<PolylineChain> polyline_chains(
     const std::vector<std::array<std::int64_t, 2>>& rSegments, std::size_t NumPoints) {
@@ -82,5 +81,4 @@ std::vector<PolylineChain> polyline_chains(
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

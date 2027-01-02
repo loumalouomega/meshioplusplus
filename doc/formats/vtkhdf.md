@@ -12,9 +12,11 @@ The one ParaView-native format that puts time, partitions and fields in a single
 
 **`ImageData`** is read and written by both engines. On read, the `WholeExtent`, `Origin`, `Spacing` and `Direction` attributes become the lattice's points (x fastest, at `Origin + Direction · (Spacing × index)`) and hexahedra (quads or lines when a dimension has one point), and the `PointData` and `CellData` datasets, which VTK shapes `(nz, ny, nx[, components])`, are flattened to one row per point or cell. A transient image, as VTK's `vtkHDFWriter` writes one (a `Steps` group; each temporal array stacks its images on a leading axis, `Steps/PointDataOffsets/<name>` and `CellDataOffsets` naming each step's), is read one step at a time (`time_step`), its times in `read_metadata`; an array without offsets is static. On write, `dataset_type="ImageData"` accepts only a mesh that is a lattice (one hexahedron block whose points tile an axis-aligned box with uniform spacing, as `.vti` asks) and writes it in VTK's own layout, which `vtkHDFReader` reads back; anything else is a `WriteError`. The writer is static, and the mesh does not remember it was an image (8.6).
 
-**`OverlappingAMR`** (static) is read by both engines in the layout `vtkHDFReader` reads: per `Level<k>`, its `Spacing` and `AMRBox` rows (`ilo ihi jlo jhi klo khi` in that level's cell indices), each box a lattice at `Origin + lo · Spacing` with its own nodes, and the level's `PointData`/`CellData` arrays concatenated box after box. The mesh has one hexahedral block per level (quads or lines for a lower-dimensional AMR), `cell_data["vtkhdf:amr:level"]` and a `uint8` `cell_data["vtkhdf:amr:blanked"]` flagging each coarse cell a finer level's box covers (VTK's own blanking: equal, cell for cell, to the hidden cells `vtkHDFReader` reports). Boxes are not welded and no hanging-node closure is made. A transient AMR file is refused by name, and AMR is not written: VTK 9.7's `vtkHDFWriter` cannot write one either, so the checks build files from VTK's `vtkAMRGaussianPulseSource` and confirm them with `vtkHDFReader`.
+**`OverlappingAMR`** is read by both engines in the layout `vtkHDFReader` reads: per `Level<k>`, its `Spacing` and `AMRBox` rows (`ilo ihi jlo jhi klo khi` in that level's cell indices), each box a lattice at `Origin + lo · Spacing` with its own nodes, and the level's `PointData`/`CellData` arrays concatenated box after box. The mesh has one hexahedral block per level (quads or lines for a lower-dimensional AMR), `cell_data["vtkhdf:amr:level"]` and a `uint8` `cell_data["vtkhdf:amr:blanked"]` flagging each coarse cell a finer level's box covers (VTK's own blanking: equal, cell for cell, to the hidden cells `vtkHDFReader` reports). Boxes are not welded and no hanging-node closure is made. A transient file is read one step at a time: `Steps/Level<k>` names the boxes of the step and the first row of each array, so a level may have other boxes, or none, at another step. The names `vtkHDFReader` 9.7 asks for (`AMRBoxOffset`, `NumberOfAMRBox`, `CellDataOffset`) and the plural ones of the specification's text are both taken. VTK 9.7's `vtkHDFWriter` has no `OverlappingAMR` output: it writes an AMR as a `PartitionedDataSetCollection` of `ImageData` blocks, one per box or level, which is read as any composite. The checks therefore build files by hand and from VTK's `vtkAMRGaussianPulseSource`, and compare each step with what `vtkHDFReader` gives.
 
-**`StructuredGrid` and `RectilinearGrid`** (VTKHDF 2.x, as VTK 9.7's `vtkHDFWriter` writes them: a `Dimensions` attribute of point counts, `Points` shaped `(nz, ny, nx, 3)` or `XCoordinates`/`YCoordinates`/`ZCoordinates`, and data arrays shaped as `ImageData`'s) are read by both engines, static files only, as their lattice of points and hexahedra; neither is written.
+Since v24.0.0 `write(..., dataset_type="OverlappingAMR")` writes the same static layout (version 2.2) from a mesh shaped as the reader makes it: one block of hexahedra per level, the coarsest first, whose cells are boxes one after another, each a lattice in its own nodes (x fastest). `Origin`, `Spacing` and the `AMRBox` rows are recovered from the points, and a level whose boxes have different spacings, do not lie on one grid, or do not refine the level above by a whole number is refused with its number. `vtkhdf:amr:level` need not be there but must agree when it is; neither it nor `vtkhdf:amr:blanked` is stored, because a reader derives both from the boxes. `vtkHDFReader` opens the result. [AMReX plotfiles](./amrex.md) are read and written in the same shape, so the two convert into each other.
+
+**`StructuredGrid` and `RectilinearGrid`** (VTKHDF 2.7, as VTK 9.7's `vtkHDFWriter` writes them: a `Dimensions` attribute of point counts, `Points` shaped `(nz, ny, nx, 3)` or `XCoordinates`/`YCoordinates`/`ZCoordinates`, and data arrays shaped as `ImageData`'s) are read by both engines as their lattice of points and hexahedra, annotated with [`meshio:structured:0`](../mesh_data_model.md). Since v24.0.0 a transient one is read a step at a time (`Steps/XCoordinatesOffsets` and its siblings, or `Steps/PointOffsets` into a five-dimensional `Points`), and `dataset_type="RectilinearGrid"` or `"StructuredGrid"` writes one: the mesh must be one block of hexahedra that is a dense grid, annotated (as every structured reader leaves it) or uniform, and for a rectilinear grid its points must lie on axis-aligned planes. Anything else is a `WriteError`. The default stays `UnstructuredGrid`, which also carries the annotation (in `FieldData`) and which older VTK readers know.
 
 ## Reading & writing
 
@@ -24,8 +26,9 @@ import meshioplusplus
 meshioplusplus.vtkhdf.write("case.vtkhdf", mesh,
     compression="gzip",        # "gzip" (default) or None; datasets under 4 KiB are never compressed
     compression_opts=4,        # gzip level 0-9
-    dataset_type="UnstructuredGrid",  # or "PolyData", "ImageData", "PartitionedDataSetCollection", "MultiBlockDataSet"
+    dataset_type="UnstructuredGrid",  # or "PolyData", "ImageData", "RectilinearGrid", "StructuredGrid", "OverlappingAMR", "PartitionedDataSetCollection", "MultiBlockDataSet"
     version=None,              # None = the oldest version that covers the content; or (major, minor)
+    share_faces=False,         # True: a face of two polyhedra stored once (version 2.9)
 )
 
 mesh = meshioplusplus.read("case.vtkhdf")                  # every piece merged, step 0
@@ -46,9 +49,10 @@ A transient file is best written through the [time-series writers](../vtkhdf_tim
 | `PartitionedDataSetCollection` | ✓ | ✓ | blocks are `UnstructuredGrid`/`PolyData`; read with time, written static |
 | `MultiBlockDataSet` | ✓ | ✓ | nesting is flattened; read with time, written static |
 | `ImageData` | ✓ | ✓ | read as its lattice, transient too; written from a lattice mesh |
-| `StructuredGrid`, `RectilinearGrid` | ✓ | — | static; read as their lattice |
-| `OverlappingAMR` | ✓ | — | static; one block per level, blanking as a mask |
-| `HyperTreeGrid`, `Table` | — | — | refused by name |
+| `StructuredGrid`, `RectilinearGrid` | ✓ | ✓ | read as their lattice, transient too; written static from a dense structured grid |
+| `Table` | ✓ | — | its columns, as `field_data` of a mesh with no points and no cells |
+| `OverlappingAMR` | ✓ | ✓ | read static or one step of a transient file, written static; one block per level, blanking as a mask; written on request from hexahedral boxes |
+| `HyperTreeGrid` | — | — | refused by name |
 
 ## The mesh side of the deal
 
@@ -66,7 +70,7 @@ A transient file is best written through the [time-series writers](../vtkhdf_tim
 
 ## Versions
 
-The version written is the **oldest that covers the content**, never a fixed maximum: `2.0` for a plain mesh (the version that added time), `2.1` for a composite, `2.5` once a polyhedron is present. Pin one with `version=(major, minor)`; a version too old for the content is a `WriteError` naming the feature (`polyhedral cells needs VTKHDF 2.5 or newer`). VTK master documents `2.10` (with `2.9` adding negative `PolyhedronToFaces` ids `-(n+1)` for reversed shared faces), and this build knows minors up to 10.
+The version written is the **oldest that covers the content**, never a fixed maximum: `2.0` for a plain mesh (the version that added time), `2.1` for a composite, `2.2` for an `OverlappingAMR`, `2.5` once a polyhedron is present, `2.7` for a `RectilinearGrid` or `StructuredGrid`, `2.9` when polyhedra share faces. Pin one with `version=(major, minor)`; a version too old for the content is a `WriteError` naming the feature (`polyhedral cells needs VTKHDF 2.5 or newer`). VTK master documents `2.10` (with `2.9` adding negative `PolyhedronToFaces` ids `-(n+1)` for reversed shared faces), and this build knows minors up to 10.
 
 The reader accepts major versions 1 and 2 and **dispatches on features, not on the declared minor**: if `FaceConnectivity` exists it decodes polyhedra whatever `Version` claims, and if `Steps` exists it honours it. Files in the wild declare sloppy versions, so the minor only produces a good message — a newer minor than 10 is read with a warning, a different major is refused.
 
@@ -80,7 +84,7 @@ Polyhedra are bucketed into `polyhedron<N>` blocks (N = the cell's unique node c
 
 ## Composites
 
-A `PartitionedDataSetCollection` or `MultiBlockDataSet` keeps each block as a flat group directly under `VTKHDF`, with a hierarchy of soft links in an `Assembly` group. On read the blocks are merged in Assembly order — never re-welded, never regrouped by type — and each becomes one cell region named after its Assembly link (a nested block keeps its own name; nesting is flattened). A block that is itself partitioned yields one region per partition, `<block>/piece_<j>`. Pass `piece=k` to select across the flattened `(block, partition)` list.
+A `PartitionedDataSetCollection` or `MultiBlockDataSet` keeps each block as a flat group directly under `VTKHDF`, with a hierarchy of soft links in an `Assembly` group. On read the blocks are merged in Assembly order — never re-welded, never regrouped by type — and each becomes one cell region named after its Assembly link. A nested block is named by its path (`wing/flap`, a [region hierarchy](../regions.md)); the group a `PartitionedDataSetCollection` puts around every block adds nothing to the name. The optional `Name` attribute of version 2.10 on a block or an assembly group overrides its HDF5 name (since v24.0.0). A block that is itself partitioned yields one region per partition, `<block>/piece_<j>`. Pass `piece=k` to select across the flattened `(block, partition)` list.
 
 On write the mesh is carved into blocks along its **cell regions** when they partition the cells (disjoint, covering every cell), and along its cell blocks otherwise (named `block_<i>`, with a warning if regions were present but unusable). Each block is pruned to the points it references. Blocks are written in `(tag, name)` order, which is what a read composite's regions carry, so a read→write round trip restores the order; regions without tags come out in name order. Both engines use the same rule, because the C++ mesh stores regions sorted by name and cannot remember an insertion order.
 
@@ -98,19 +102,28 @@ A static mesh is written **once**: every step's `PartOffsets`, `PointOffsets`, `
 
 Offsets are read tolerantly: the data offset tables may hold `NSteps` or `NSteps + 1` entries (VTK writes the latter), `CellOffsets` may be `(N,)` or `(N, 1)` for an unstructured grid and is `(N, 4)` for `PolyData`, and `Values` may be `float32` or `float64`. For polyhedra the face-level starts are derived from the `NumberOf*` counters rather than from `FaceConnectivityOffsets` and its siblings, because VTK's writer leaves the last piece out of those tables for partitioned steps.
 
-**A transient composite is read one step at a time.** VTK 9.7's `vtkHDFWriter` writes a temporal `PartitionedDataSetCollection`/`MultiBlockDataSet` with a `Steps` group in each block, laid out as a transient leaf's; both engines read every block at the requested `time_step` (a block with one step is static and read at every step), and `read_metadata` reports the times. Blocks that disagree on their step count are refused by name. Checked against a composite VTK wrote over three steps; VTK 9.7's writer crashes on a composite whose data change between steps, so no such file could be produced to check against. A temporal composite is not written.
+**A transient composite is read one step at a time.** VTK 9.7's `vtkHDFWriter` writes a temporal `PartitionedDataSetCollection`/`MultiBlockDataSet` with a `Steps` group in each block, laid out as a transient leaf's; both engines read every block at the requested `time_step` (a block with one step is static and read at every step), and `read_metadata` reports the times. Blocks that disagree on their step count are refused by name. The blocks can be `UnstructuredGrid`, `PolyData`, `ImageData`, `RectilinearGrid` or `StructuredGrid`; those of the last three become the cells of their lattice, without the lattice annotation, since a mesh merged from several is no lattice. Checked against composites VTK 9.7 wrote over three steps with changing data. Since v24.0.0 one is written too: [`TimeSeriesWriter(…, dataset_type="PartitionedDataSetCollection")`](../vtkhdf_time_series.md#composites).
+
+## Tables
+
+A `Table` (VTKHDF 2.8) has no geometry: `NumberOfRows` and one dataset per column under `RowData`. It is read (since v24.0.0) as a mesh with no points and no cells whose `field_data` holds the columns, `(rows,)` or `(rows, k)`, in their own dtype. `time_step=k` picks a step through `Steps/RowDataOffsets/<column>` (a column without offsets is static) and adds `meshio:time`; `arrays` narrows the columns. A column of strings is skipped with a warning. `Table` blocks inside a composite are refused, and no table is written.
+
+```python
+table = meshioplusplus.read("probe.vtkhdf")
+table.field_data["pressure"]        # one value per row
+```
 
 ## Polyhedra
 
 A polyhedral cell is stored with four arrays: for cell `i`, `PolyhedronToFaces[PolyhedronOffsets[i] : PolyhedronOffsets[i+1]]` lists its face ids, and face `f` is `FaceConnectivity[FaceOffsets[f] : FaceOffsets[f+1]]`. `PolyhedronOffsets` has `NumberOfCells + 1` entries and covers **every** cell — a non-polyhedral cell is a zero-length span — which is how a mixed mesh (an OpenFOAM mesh always mixes hexahedra, polyhedra and boundary faces) works. The cell's own `Connectivity` row is its **sorted unique node set**, exactly what the [`.vtu`](./vtu.md) writer emits.
 
-VTKHDF's face table may be shared between neighbouring polyhedra; meshio++ owns faces per cell, so on read the sharing is expanded and not recorded, and on write faces are appended without de-duplication (correct, at some size cost). See [polyhedra](../polyhedra.md).
+VTKHDF's face table may be shared between neighbouring polyhedra; meshio++ owns faces per cell, so on read the sharing is expanded and not recorded, and on write faces are appended without de-duplication, which every reader of 2.5 understands. `share_faces=True` (since v24.0.0; also `--share-faces` in both CLIs and in every binding, see [VTU](./vtu.md#polyhedra)) stores a common face once instead, the second cell naming it as `-(n + 1)`, and declares version 2.9, which no VTK release up to 9.7 knows (they misread or crash on such a file). See [polyhedra](../polyhedra.md).
 
 ## PolyData
 
 `Vertices`, `Lines`, `Polygons` and `Strips` each hold their own connectivity set. On read, `Polygons` rows of 3, 4 or more nodes become `triangle`, `quad` and `polygon`; a `Vertices` row of one node is a `vertex` and a `Lines` row of two nodes a `line`. VTK's cell order — and the order of `CellData` — is **piece-major** (each partition's cells in category order), while the topology arrays are category-major; the reader interleaves accordingly, which is what keeps `cell_data` aligned.
 
-Constructs with no meshio++ type — **poly-vertex, poly-line and triangle strips** — are a `ReadError` naming the construct. `lenient=True` (`ReadOptions::mLenient`) skips them with a warning instead, and drops their `cell_data` rows with them. Triangulating a strip is a deliberate non-goal: it changes the cell count, which is [`convert_cells`](../convert_cells.md)' job.
+**Poly-vertices, poly-lines and triangle strips** are read as the vertices, lines and triangles they are made of, as in every [reader of VTK cells](./vtu.md#cells-read-as-several). A cell of a VTK type meshio++ has none for is a `ReadError`; `lenient=True` (`ReadOptions::mLenient`) skips it with a warning instead, and drops its `cell_data` row with it.
 
 On write, `dataset_type="PolyData"` regroups the blocks into VTK's canonical order (`Vertices`, `Lines`, `Polygons`, `Strips`) and reorders `cell_data` to match, so a mesh whose blocks are in another order does not round-trip block-for-block. Any block that is not a vertex, line, triangle, quad or polygon is a `WriteError` naming it and pointing at `UnstructuredGrid` — deliberately stricter than the [`.vtp`](./vtp.md) writer.
 

@@ -30,8 +30,7 @@
 #include "math_utils.hpp"
 #include "nurbs_eval.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -76,7 +75,7 @@ void bspline_basis_ders(std::size_t Span, double U, int P, int NDer,
     // Fixed-size work arrays: no allocation on a path every projection takes.
     const auto p = static_cast<std::size_t>(P);
     const auto nd = static_cast<std::size_t>(std::max(NDer, 0));
-    std::array<double, (kBsplineMaxDegree + 1) * (kBsplineMaxDegree + 1)> ndu{};
+    std::array<double, std::size_t{kBsplineMaxDegree + 1} * (kBsplineMaxDegree + 1)> ndu{};
     std::array<double, kBsplineMaxDegree + 1> left{}, right{};
     const auto at = [p](std::size_t R, std::size_t C) { return R * (p + 1) + C; };
     bspline_ndu(Span, U, p, rKnots, ndu, left, right);
@@ -86,7 +85,7 @@ void bspline_basis_ders(std::size_t Span, double U, int P, int NDer,
     for (std::size_t j = 0; j <= p; ++j)
         pDers[j] = ndu[at(j, p)];
     const std::size_t n = std::min(nd, p);
-    std::array<double, 2 * (kBsplineMaxDegree + 1)> a{};
+    std::array<double, std::size_t{2} * (kBsplineMaxDegree + 1)> a{};
     for (std::size_t r = 0; r <= p; ++r) {
         double* a0 = a.data();
         double* a1 = a.data() + (p + 1);
@@ -138,7 +137,7 @@ void bspline_eval(const BsplineSurface& rS, double U, double V, int NDer, Bsplin
     const std::size_t sv = nurbs_find_span(rS.mDegreeV, rS.mKnotsV, rS.mNv, V);
     const int nd = std::min(std::max(NDer, 0), 2);
     const auto ndz = static_cast<std::size_t>(nd);
-    std::array<double, 3 * (kBsplineMaxDegree + 1)> bu{}, bv{};
+    std::array<double, std::size_t{3} * (kBsplineMaxDegree + 1)> bu{}, bv{};
     bspline_basis_ders(su, U, rS.mDegreeU, nd, rS.mKnotsU, bu.data());
     bspline_basis_ders(sv, V, rS.mDegreeV, nd, rS.mKnotsV, bv.data());
     double* outs[6] = {rOut.mS, rOut.mSu, rOut.mSv, rOut.mSuu, rOut.mSuv, rOut.mSvv};
@@ -209,8 +208,8 @@ void bspline_add_thin_plate_spans(const BsplineSurface& rS, const std::vector<do
         const double v0 = rS.mKnotsV[sv], v1 = rS.mKnotsV[sv + 1];
         for (std::size_t ju = 0; ju < spans_u.size(); ++ju) {
             const std::size_t su = spans_u[ju];
-            const double Weight = rSpanWeight[ju + spans_u.size() * jv];
-            if (Weight == 0.0)
+            const double weight = rSpanWeight[ju + spans_u.size() * jv];
+            if (weight == 0.0)
                 continue;
             const double u0 = rS.mKnotsU[su], u1 = rS.mKnotsU[su + 1];
             const double jac = 0.25 * (u1 - u0) * (v1 - v0);
@@ -220,7 +219,7 @@ void bspline_add_thin_plate_spans(const BsplineSurface& rS, const std::vector<do
                 for (std::size_t gu = 0; gu < xu.size(); ++gu) {
                     const double u = 0.5 * (u0 + u1) + 0.5 * (u1 - u0) * xu[gu];
                     bspline_basis_ders(su, u, rS.mDegreeU, 2, rS.mKnotsU, bu.data());
-                    const double w = Weight * jac * wu[gu] * wv[gv];
+                    const double w = weight * jac * wu[gu] * wv[gv];
                     std::size_t m = 0;
                     for (std::size_t l = 0; l <= q; ++l)
                         for (std::size_t k = 0; k <= p; ++k, ++m) {
@@ -407,5 +406,4 @@ bool bspline_principal_curvatures(const BsplineEval& rE, BsplineCurvature& rOut)
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

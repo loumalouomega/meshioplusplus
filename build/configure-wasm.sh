@@ -218,6 +218,7 @@ full_deps_prefix() {  # full_deps_prefix <seq|mt>
     # shellcheck disable=SC2086
     fprefix=$("$SCRIPT_DIR/build-wasm-deps.sh" $occt_arg --print-full-prefix "$1")
     if [ ! -f "$fprefix/lib/libzstd.a" ] || [ ! -f "$fprefix/lib/liblz4.a" ] ||
+       [ ! -f "$fprefix/lib/libmeshoptimizer.a" ] || [ ! -f "$fprefix/lib/libdraco.a" ] ||
        [ ! -f "$fprefix/lib/libnglib.a" ] || [ ! -f "$fprefix/lib/libmmg.a" ] || [ ! -f "$fprefix/lib/libcutcells.a" ] ||
        { [ "$WITH_OCCT" = "ON" ] && [ ! -f "$fprefix/lib/libTKernel.a" ]; }; then
         echo "== building the full artifact's libraries ($1; one-off, OpenCASCADE takes long) ==" >&2
@@ -257,6 +258,7 @@ configure_variant() {
             fprefix=$(full_deps_prefix "$flavour")
             full_args="-DMESHIOPLUSPLUS_WASM_FULL=ON -DMESHIOPLUSPLUS_WITH_OCCT=$WITH_OCCT"
             full_args="$full_args -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON"
+            full_args="$full_args -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON"
             full_args="$full_args -DMESHIOPLUSPLUS_WITH_BZIP2=ON"
             full_args="$full_args -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DKAHIP_ROOT=$fprefix"
             full_args="$full_args -DMESHIOPLUSPLUS_WITH_NETGEN=ON -DNETGEN_ROOT=$fprefix"

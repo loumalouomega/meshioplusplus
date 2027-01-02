@@ -9,233 +9,88 @@ from xml.etree import ElementTree as ET
 import numpy as np
 from numpy.typing import ArrayLike
 
-from .._common import cell_data_from_raw, raw_from_cell_data, write_xml
+from .._common import raw_from_cell_data, write_xml
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
+from ._grid import (
+    Document,
+    Leaf,
+    entity_rows,
+    is_temporal,
+    read_attributes,
+    read_set,
+    read_topology,
+    series_mesh_grid,
+    split_cell_data,
+)
 from .common import (
     attribute_type,
     dtype_to_format_string,
     meshio_to_xdmf_type,
     meshio_type_to_xdmf_index,
     numpy_to_xdmf_dtype,
-    translate_mixed_cells,
-    xdmf_to_meshio_type,
-    xdmf_to_numpy_type,
 )
-from .main import XdmfWriter, _read_set
+from .main import XdmfWriter
 
 
 class TimeSeriesReader:
-    def __init__(self, filename):  # noqa: C901
+    """A time series whose steps share the points and cells of one grid. A file whose
+    steps bring their own mesh is read step by step with
+    ``meshioplusplus.read(filename, time_step=k)``."""
+
+    def __init__(self, filename):
         self.filename = pathlib.Path(filename)
-
-        parser = ET.XMLParser()
-        tree = ET.parse(self.filename, parser)
-        root = tree.getroot()
-
-        if root.tag != "Xdmf":
-            raise ReadError()
-
-        version = root.attrib["Version"]
-        if version.split(".")[0] != "3":
-            raise ReadError(f"Unknown XDMF version {version}.")
-
-        domains = list(root)
-        if len(domains) != 1:
-            raise ReadError()
-        self.domain = domains[0]
-        if self.domain.tag != "Domain":
-            raise ReadError()
-
-        grids = list(self.domain)
-
-        # find the collection grid
-        collection_grid = None
-        for g in grids:
-            if g.get("GridType") == "Collection":
-                collection_grid = g
-        if collection_grid is None:
-            raise ReadError("Couldn't find the mesh grid")
-        if collection_grid.tag != "Grid":
-            raise ReadError()
-        if collection_grid.get("CollectionType") != "Temporal":
-            raise ReadError()
-
+        self._doc = Document(filename)
+        grids = self._doc.grids
+        collections = [g for g in grids if is_temporal(g)]
+        if not collections:
+            raise ReadError("XDMF: the document has no temporal collection of grids")
         # get the collection at once
-        self.collection = list(collection_grid)
+        self.collection = collections[0].findall("Grid")
         self.num_steps = len(self.collection)
         self.cells = None
         self.regions = []
-        self.hdf5_files = {}
-
-        # find the uniform grid
-        self.mesh_grid = None
-        for g in grids:
-            if g.get("GridType") == "Uniform":
-                self.mesh_grid = g
-        # if not found, take the first uniform grid in the collection grid
-        if self.mesh_grid is None:
-            for g in self.collection:
-                if g.get("GridType") == "Uniform":
-                    self.mesh_grid = g
-                    break
+        self.mesh_grid = series_mesh_grid(grids)
         if self.mesh_grid is None:
             raise ReadError("Couldn't find the mesh grid")
-        if self.mesh_grid.tag != "Grid":
-            raise ReadError()
+        self._leaf = Leaf(self.mesh_grid, None, "")
+        self._elements = None
+        self._num_points = 0
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        # Those files are opened in _read_data_item()
-        for f in self.hdf5_files.values():
-            f.close()
+        self._doc.close()
 
     def read_points_cells(self):
-        points = None
-        cells = []
-
-        assert self.mesh_grid is not None
-        for c in self.mesh_grid:
-            if c.tag == "Topology":
-                data_items = list(c)
-                if len(data_items) != 1:
-                    raise ReadError()
-                data_item = data_items[0]
-
-                data = self._read_data_item(data_item)
-
-                # The XDMF2 key is `TopologyType`, just `Type` for XDMF3.
-                # Allow both.
-                if "Type" in c.attrib:
-                    if "TopologyType" in c.attrib:
-                        raise ReadError("Both 'Type' and 'TopologyType' keys present")
-                    cell_type = c.attrib["Type"]
-                else:
-                    cell_type = c.attrib["TopologyType"]
-
-                if cell_type == "Mixed":
-                    cells = translate_mixed_cells(data)
-                else:
-                    cells.append(CellBlock(xdmf_to_meshio_type[cell_type], data))
-
-            elif c.tag == "Geometry":
-                if "GeometryType" in c.attrib:
-                    geo_type = c.attrib["GeometryType"]
-                    if geo_type not in ["XY", "XYZ"]:
-                        raise ReadError(f"Unknown geometry_type '{geo_type}'")
-
-                data_items = list(c)
-                if len(data_items) != 1:
-                    raise ReadError()
-                data_item = data_items[0]
-                points = self._read_data_item(data_item)
-
-        self.cells = cells
+        points, self.cells, self._elements = read_topology(self._doc, self._leaf)
+        self._num_points = len(points)
         regions = {}
-        for c in self.mesh_grid.findall("Set"):
-            _read_set(self, c, regions)
+        for c in self._leaf.sets():
+            read_set(self._doc, c, regions)
         self.regions = list(regions.values())
-        return points, cells
+        return points, self.cells
 
     def read_data(self, k: int):
+        if self._elements is None:
+            raise ReadError("XDMF: read_points_cells comes before read_data")
+        grid = self.collection[k]
+        time = grid.find("Time")
+        if time is None:
+            raise ReadError(f"XDMF: step {k} has no <Time>")
         point_data = {}
-        cell_data_raw = {}
-
-        t = None
-
-        for c in list(self.collection[k]):
-            if c.tag == "Time":
-                t = float(c.attrib["Value"])
-            elif c.tag == "Attribute":
-                name = c.get("Name")
-
-                if len(list(c)) != 1:
-                    raise ReadError()
-                data_item = next(iter(c))
-                data = self._read_data_item(data_item)
-
-                if c.get("Center") == "Node":
-                    point_data[name] = data
-                else:
-                    if c.get("Center") != "Cell":
-                        raise ReadError()
-                    cell_data_raw[name] = data
-            else:
-                # skip the xi:included mesh
-                continue
-
-        if self.cells is None:
-            raise ReadError()
-        cell_data = cell_data_from_raw(self.cells, cell_data_raw)
-        if t is None:
-            raise ReadError()
-
-        return t, point_data, cell_data
-
-    def _read_data_item(self, data_item):
-        dims = [int(d) for d in data_item.get("Dimensions").split()]
-
-        # Actually, `NumberType` is XDMF2 and `DataType` XDMF3, but many files out there
-        # use both keys interchangeably.
-        if data_item.get("DataType"):
-            if data_item.get("NumberType"):
-                raise ReadError()
-            data_type = data_item.get("DataType")
-        elif data_item.get("NumberType"):
-            if data_item.get("DataType"):
-                raise ReadError()
-            data_type = data_item.get("NumberType")
-        else:
-            # Default, see
-            # <https://xdmf.org/index.php/XDMF_Model_and_Format#XML_Element_.28Xdmf_ClassName.29_and_Default_XML_Attributes>
-            data_type = "Float"
-
-        try:
-            precision = data_item.attrib["Precision"]
-        except KeyError:
-            precision = "4"
-
-        data_format = data_item.attrib["Format"]
-
-        if data_format == "XML":
-            return np.fromstring(
-                data_item.text,
-                dtype=xdmf_to_numpy_type[(data_type, precision)],
-                sep=" ",
-            ).reshape(dims)
-        elif data_format == "Binary":
-            return np.fromfile(
-                self.filename.resolve().parent / data_item.text.strip(),
-                dtype=xdmf_to_numpy_type[(data_type, precision)],
-            ).reshape(dims)
-
-        if data_format != "HDF":
-            raise ReadError(f"Unknown XDMF Format '{data_format}'.")
-
-        info = data_item.text.strip()
-        filename, h5path = info.split(":")
-
-        # The HDF5 file path is given with respect to the XDMF (XML) file.
-        dirpath = self.filename.resolve().parent
-        full_hdf5_path = dirpath / filename
-
-        if full_hdf5_path in self.hdf5_files:
-            f = self.hdf5_files[full_hdf5_path]
-        else:
-            import h5py
-
-            f = h5py.File(full_hdf5_path, "r")
-            self.hdf5_files[full_hdf5_path] = f
-
-        if h5path[0] != "/":
-            raise ReadError()
-
-        for key in h5path[1:].split("/"):
-            f = f[key]
-        # `[()]` gives a np.ndarray
-        return f[()]
+        cell_data = {}
+        for name, center, data in read_attributes(self._doc, [grid]):
+            if center == "NODE":
+                point_data[name] = entity_rows(
+                    data, self._num_points, self._elements.dims is not None, name
+                )
+            elif center == "CELL":
+                cell_data[name] = split_cell_data(
+                    data, self.cells, self._elements, name
+                )
+        return float(time.attrib["Value"]), point_data, cell_data
 
 
 class TimeSeriesWriter:

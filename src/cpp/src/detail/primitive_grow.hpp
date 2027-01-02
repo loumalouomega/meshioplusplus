@@ -52,8 +52,7 @@
 #include "primitive_geom.hpp"
 #include "surface_rings.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The largest RMS of a grown region, as a share of the tolerance.
 inline constexpr double kPrimitiveGrowExactShare = 0.02;
@@ -70,14 +69,14 @@ struct PrimitiveGrowPair {
 /// The growth's view of the surface: per face its ring, area, normal and
 /// centroid, its smooth neighbours, and the smooth area it lies in.
 struct PrimitiveGrowInput {
-    const std::vector<std::int64_t>* mStart;
-    const std::vector<std::int64_t>* mNodes;
-    const std::vector<double>* mXyz;
-    const std::vector<double>* mNormals;
-    const std::vector<double>* mCentroid;
-    const std::vector<std::int64_t>* mAdjStart;
-    const std::vector<std::pair<std::int64_t, std::int64_t>>* mAdj;
-    const std::vector<PrimitiveGrowPair>* mPairs;
+    const std::vector<std::int64_t>* mStart{};
+    const std::vector<std::int64_t>* mNodes{};
+    const std::vector<double>* mXyz{};
+    const std::vector<double>* mNormals{};
+    const std::vector<double>* mCentroid{};
+    const std::vector<std::int64_t>* mAdjStart{};
+    const std::vector<std::pair<std::int64_t, std::int64_t>>* mAdj{};
+    const std::vector<PrimitiveGrowPair>* mPairs{};
     std::vector<double> mArea;
     std::vector<std::int64_t> mSmoothArea;
     double mTol = 0.0;
@@ -185,5 +184,4 @@ PrimitiveGrowRegion primitive_grow_from_seed(const PrimitiveGrowInput& rIn, std:
 /// index), or -1 for none: `select`'s seed lookup.
 std::int64_t nearest_centroid_face(const std::vector<double>& rCentroid, const double* pPoint);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

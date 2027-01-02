@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numbers>
 #include <numeric>
 #include <utility>
 
@@ -31,12 +32,11 @@
 #include "union_find.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kPfPi = 3.14159265358979323846;
+constexpr double kPfPi = std::numbers::pi;
 
 // Two unit vectors completing @p rA to a right-handed frame.
 void pf_frame(const PatchVec& rA, PatchVec& rE1, PatchVec& rE2) {
@@ -82,6 +82,7 @@ std::vector<std::vector<std::size_t>> pf_components(const std::vector<PatchTri>&
     for (std::size_t i = 0; i < rSubset.size(); ++i)
         by_root[sets.Find(i)].push_back(rSubset[i]);
     std::vector<std::vector<std::size_t>> out;
+    out.reserve(by_root.size());
     for (auto& kv : by_root)
         out.push_back(std::move(kv.second));
     std::sort(out.begin(), out.end(),
@@ -434,5 +435,4 @@ std::vector<std::int64_t> patch_bisect(const std::vector<PatchVec>& rPts,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

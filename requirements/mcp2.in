@@ -1,0 +1,5 @@
+# extras: mcp dashboard
+-r build.in
+httpx
+mcp>=2,<3
+uv

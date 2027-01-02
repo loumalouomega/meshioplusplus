@@ -24,8 +24,7 @@
 // Project includes
 #include "meshioplusplus/detail/degenerate_solid.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 CollapsedBrick collapse_brick(const std::array<std::int64_t, 8>& rNodes) {
     const std::array<std::int64_t, 8>& n = rNodes;
@@ -60,5 +59,4 @@ std::array<std::int64_t, 8> expand_brick(std::string_view Type, const std::int64
     return {r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

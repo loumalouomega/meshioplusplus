@@ -33,6 +33,7 @@
 
 // Project includes (private, not installed)
 #include "json_value.hpp"
+#include "short_number.hpp"
 #include "utf8.hpp"
 
 namespace meshioplusplus::detail {
@@ -41,57 +42,17 @@ namespace {
 
 constexpr int kJsonMaxDepth = 256;
 
-// The offset of the first byte of @p rText that is not well-formed UTF-8
-// (overlong forms, surrogates and code points past U+10FFFF included, as
-// Python's strict decoder rejects them), or npos.
-std::size_t json_invalid_utf8_at(std::string_view Text) noexcept {
-    const auto* p = reinterpret_cast<const unsigned char*>(Text.data());
-    const std::size_t n = Text.size();
-    for (std::size_t i = 0; i < n;) {
-        const unsigned char c = p[i];
-        if (c < 0x80) {
-            ++i;
-            continue;
-        }
-        std::size_t len = 0;
-        unsigned char lo = 0x80, hi = 0xBF;  // the second byte's range
-        if (c >= 0xC2 && c <= 0xDF) {
-            len = 2;
-        } else if (c >= 0xE0 && c <= 0xEF) {
-            len = 3;
-            if (c == 0xE0)
-                lo = 0xA0;  // no overlong forms
-            else if (c == 0xED)
-                hi = 0x9F;  // no surrogates
-        } else if (c >= 0xF0 && c <= 0xF4) {
-            len = 4;
-            if (c == 0xF0)
-                lo = 0x90;
-            else if (c == 0xF4)
-                hi = 0x8F;  // nothing past U+10FFFF
-        } else {
-            return i;
-        }
-        if (i + len > n || p[i + 1] < lo || p[i + 1] > hi)
-            return i;
-        for (std::size_t k = 2; k < len; ++k)
-            if (p[i + k] < 0x80 || p[i + k] > 0xBF)
-                return i;
-        i += len;
-    }
-    return std::string_view::npos;
-}
-
 class JsonParser {
 public:
-    JsonParser(std::string_view Text, const char* pFormat) : mText(Text), mpFormat(pFormat) {
+    JsonParser(std::string_view Text, const char* pFormat, bool Comments)
+        : mText(Text), mpFormat(pFormat), mComments(Comments) {
         if (mText.size() >= 3 && static_cast<unsigned char>(mText[0]) == 0xEF &&
             static_cast<unsigned char>(mText[1]) == 0xBB &&
             static_cast<unsigned char>(mText[2]) == 0xBF)
             mPos = 3;
         // JSON text is UTF-8 (RFC 8259), and a string read from it reaches
         // callers (Python among them) that must be able to decode it.
-        const std::size_t bad = json_invalid_utf8_at(mText);
+        const std::size_t bad = utf8_invalid_at(mText);
         if (bad != std::string_view::npos) {
             mPos = bad;
             Fail("the text is not valid UTF-8");
@@ -119,12 +80,13 @@ private:
     void SkipSpace() {
         while (!AtEnd()) {
             const char c = mText[mPos];
+            const bool slash = mComments && c == '/' && mPos + 1 < mText.size();
             if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
                 ++mPos;
-            } else if (c == '/' && mPos + 1 < mText.size() && mText[mPos + 1] == '/') {
+            } else if (slash && mText[mPos + 1] == '/') {
                 while (!AtEnd() && mText[mPos] != '\n')
                     ++mPos;
-            } else if (c == '/' && mPos + 1 < mText.size() && mText[mPos + 1] == '*') {
+            } else if (slash && mText[mPos + 1] == '*') {
                 const std::size_t close = mText.find("*/", mPos + 2);
                 if (close == std::string_view::npos)
                     Fail("unterminated comment");
@@ -285,7 +247,8 @@ private:
                 case 'u': {
                     unsigned code = ParseHex4();
                     if (code >= 0xD800 && code <= 0xDBFF) {
-                        if (mPos + 2 > mText.size() || mText[mPos] != '\\' || mText[mPos + 1] != 'u')
+                        if (mPos + 2 > mText.size() || mText[mPos] != '\\' ||
+                            mText[mPos + 1] != 'u')
                             Fail("unpaired surrogate");
                         mPos += 2;
                         const unsigned low = ParseHex4();
@@ -367,6 +330,7 @@ private:
 
     std::string_view mText;
     const char* mpFormat;
+    bool mComments;
     std::size_t mPos = 0;
 };
 
@@ -566,8 +530,8 @@ bool json_equal(const JsonValue& rA, const JsonValue& rB) noexcept {
     return false;
 }
 
-JsonValue parse_json(std::string_view Text, const char* pFormat) {
-    return JsonParser(Text, pFormat).ParseDocument();
+JsonValue parse_json(std::string_view Text, const char* pFormat, bool Comments) {
+    return JsonParser(Text, pFormat, Comments).ParseDocument();
 }
 
 std::string write_json(const JsonValue& rValue, int Indent) {
@@ -586,13 +550,7 @@ void append_json_number(std::string& rOut, double Value) {
         rOut += std::to_string(static_cast<std::int64_t>(Value));
         return;
     }
-    char buf[40];
-    for (const char* fmt : {"%.15g", "%.16g", "%.17g"}) {
-        snprintf_c(buf, sizeof(buf), fmt, Value);
-        if (parse_double(std::string(buf)) == Value)
-            break;
-    }
-    rOut += buf;
+    rOut += short_number(Value);
 }
 
 }  // namespace meshioplusplus::detail

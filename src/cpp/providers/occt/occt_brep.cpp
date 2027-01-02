@@ -64,6 +64,7 @@
 #include <Interface_Static.hxx>
 #include <TCollection_HAsciiString.hxx>
 #include <StepData_StepModel.hxx>
+#include <StepShape_FaceSurface.hxx>
 #include <StepBasic_Product.hxx>
 #include <STEPControl_Writer.hxx>
 #include <APIHeaderSection_MakeHeader.hxx>
@@ -90,6 +91,10 @@
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
+#include <TransferBRep.hxx>
+#include <Transfer_TransientProcess.hxx>
+#include <XSControl_TransferReader.hxx>
+#include <XSControl_WorkSession.hxx>
 #include <gp_Pnt2d.hxx>
 
 // Project includes
@@ -469,7 +474,70 @@ OcctQuiet::~OcctQuiet() {
     delete mpImpl;
 }
 
-TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat) {
+namespace {
+
+void ob_collect_step_faces(const STEPControl_Reader& rReader, OcctStepFaces& rFaces) {
+    const auto model = ObHandle<StepData_StepModel>::DownCast(rReader.Model());
+    const auto process = rReader.WS()->TransferReader()->TransientProcess();
+    if (model.IsNull() || process.IsNull())
+        return;
+    for (int i = 1; i <= model->NbEntities(); ++i) {
+        const auto entity = model->Value(i);
+        if (!entity->IsKind(STANDARD_TYPE(StepShape_FaceSurface)))
+            continue;
+        const TopoDS_Shape shape = TransferBRep::ShapeResult(process, entity);
+        // Shape processing may have split a face into several.
+        for (TopExp_Explorer ex(shape, TopAbs_FACE); ex.More(); ex.Next())
+            rFaces.emplace(ex.Current().TShape().get(), model->IdentLabel(entity));
+    }
+}
+
+}  // namespace
+
+void occt_add_step_faces(const TopoDS_Shape& rShape, const TopoDS_Shape& rNurbs,
+                         const OcctStepFaces& rFaces, Mesh& rMesh) {
+    if (!rMesh.HasCellData("cad:id"))
+        return;
+    TopTools_IndexedMapOfShape before, after;
+    TopExp::MapShapes(rShape, TopAbs_FACE, before);
+    TopExp::MapShapes(rNurbs, TopAbs_FACE, after);
+    // The conversion keeps the faces and their order.
+    if (before.Extent() != after.Extent()) {
+        log::debug("occt: {} face(s) became {}; step:face is not kept", before.Extent(),
+                   after.Extent());
+        return;
+    }
+    const auto count = static_cast<std::size_t>(after.Extent()) + 1;
+    std::vector<std::int64_t> face(count, -1), body(count, -1);
+    for (int f = 1; f <= before.Extent(); ++f)
+        if (const auto it = rFaces.find(before(f).TShape().get()); it != rFaces.end())
+            face[static_cast<std::size_t>(f)] = it->second;
+    std::int64_t num_bodies = 0;
+    auto number = [&](TopExp_Explorer Bodies) {
+        for (; Bodies.More(); Bodies.Next(), ++num_bodies)
+            for (TopExp_Explorer ex(Bodies.Current(), TopAbs_FACE); ex.More(); ex.Next())
+                body[static_cast<std::size_t>(after.FindIndex(ex.Current()))] = num_bodies;
+    };
+    number(TopExp_Explorer(rNurbs, TopAbs_SOLID));
+    number(TopExp_Explorer(rNurbs, TopAbs_SHELL, TopAbs_SOLID));
+    const NDArray& r_ids = rMesh.CellData("cad:id", 0);
+    const std::size_t cells = r_ids.Size();
+    std::vector<NDArray> faces, bodies;
+    faces.emplace_back(DType::Int64, std::vector<std::size_t>{cells});
+    bodies.emplace_back(DType::Int64, std::vector<std::size_t>{cells});
+    for (std::size_t c = 0; c < cells; ++c) {
+        const std::int64_t id = r_ids.As<std::int64_t>()[c];
+        const std::size_t at =
+            id > 0 && static_cast<std::size_t>(id) < count ? static_cast<std::size_t>(id) : 0;
+        faces[0].As<std::int64_t>()[c] = face[at];
+        bodies[0].As<std::int64_t>()[c] = body[at];
+    }
+    rMesh.AddCellData("step:face", std::move(faces));
+    rMesh.AddCellData("step:body", std::move(bodies));
+}
+
+TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char* pFormat,
+                                OcctStepFaces* pFaces) {
     const std::string prefix = std::string("meshio++: ") + pFormat + ": ";
     try {
         TopoDS_Shape shape;
@@ -490,6 +558,8 @@ TopoDS_Shape occt_read_cad_file(const std::string& rPath, bool Iges, const char*
                 throw ReadError(prefix + "OpenCASCADE cannot read '" + rPath + "'");
             reader.TransferRoots();
             shape = reader.OneShape();
+            if (pFaces)
+                ob_collect_step_faces(reader, *pFaces);
         }
         if (shape.IsNull())
             throw ReadError(prefix + "'" + rPath + "' holds no shape OpenCASCADE can transfer");

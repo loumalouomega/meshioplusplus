@@ -35,7 +35,6 @@
 #include <proj.h>
 
 // Project includes
-#include "meshioplusplus/abi_version.hpp"
 #include "meshioplusplus/providers.hpp"
 
 namespace meshioplusplus {
@@ -97,14 +96,5 @@ CrsProvider make_proj_provider() {
 
 }  // namespace providers
 }  // namespace meshioplusplus
-
-#ifdef MESHIOPLUSPLUS_PROJ_PLUGIN
-extern "C" int meshioplusplus_plugin_abi_version(void) {
-    return MESHIOPLUSPLUS_ABI_VERSION;
-}
-extern "C" void meshioplusplus_register_plugin(void) {
-    meshioplusplus::register_crs_provider(meshioplusplus::providers::make_proj_provider());
-}
-#endif
 
 #endif  // MESHIOPLUSPLUS_HAS_PROJ

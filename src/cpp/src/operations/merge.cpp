@@ -31,6 +31,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -76,6 +77,28 @@ void merge_copy_rows(NDArray& rOut, std::size_t outRow0, const NDArray& rSrc, st
                     detail::read_double(rSrc, (srcRow0 + r) * ncols + k));
         });
     }
+}
+
+// The shape of `Rows` merged rows of `Cols` values: that of the arrays' own rows
+// (a tensor stays one), or flat where they differ. Null arrays do not count.
+std::vector<std::size_t> merge_shape(const std::vector<const NDArray*>& rArrays, std::size_t Rows,
+                                     std::size_t Cols, bool OneD) {
+    if (OneD && Cols == 1)
+        return {Rows};
+    const std::vector<std::size_t>* p_row = nullptr;
+    for (const NDArray* a : rArrays) {
+        if (a == nullptr)
+            continue;
+        const std::vector<std::size_t>& r_shape = a->Shape();
+        if (p_row != nullptr &&
+            (r_shape.size() != p_row->size() ||
+             !std::equal(r_shape.begin() + 1, r_shape.end(), p_row->begin() + 1)))
+            return {Rows, Cols};
+        p_row = &r_shape;
+    }
+    std::vector<std::size_t> out = *p_row;
+    out[0] = Rows;
+    return out;
 }
 
 // Fill `nrows` rows (`ncols` wide) of `rOut` starting at `outRow0` with NaN.
@@ -280,9 +303,7 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                 if (arrays[m] && arrays[m]->Ndim() > 1)
                     one_d = false;
             const DType dt = merge_common_dtype(arrays, any_missing);
-            std::vector<std::size_t> shape = (one_d && cols == 1)
-                                                 ? std::vector<std::size_t>{total_pts}
-                                                 : std::vector<std::size_t>{total_pts, cols};
+            const std::vector<std::size_t> shape = merge_shape(arrays, total_pts, cols, one_d);
             NDArray concat = NDArray::Uninit(dt, shape);
             for (std::size_t m = 0; m < nm; ++m) {
                 if (arrays[m])
@@ -313,7 +334,8 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
         std::size_t pre_count = 0;
     };
     std::vector<OutBlock> blocks;
-    std::unordered_map<std::string, std::size_t> type_index;
+    // Per group (`block_groups`), its output block of each type.
+    std::map<std::pair<std::int64_t, std::string>, std::size_t> type_index;
     // Per-mesh input-global-cell base per block (for the cell maps).
     std::vector<std::vector<std::size_t>> in_block_base(nm);
     std::vector<std::size_t> in_ncells(nm, 0);
@@ -323,12 +345,14 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
         for (std::size_t b = 0; b < nb; ++b) {
             Mesh::CellView cv = rMeshes[m]->Cells(b);
             in_block_base[m][b + 1] = in_block_base[m][b] + cv.NumCells();
-            const std::string type(cv.Type());
-            std::size_t oi;
-            auto it = type_index.find(type);
+            const std::string& type(cv.Type());
+            std::size_t oi = 0;
+            const std::pair<std::int64_t, std::string> key(
+                rOpts.block_groups.empty() ? 0 : rOpts.block_groups[m], type);
+            auto it = type_index.find(key);
             if (it == type_index.end()) {
                 oi = blocks.size();
-                type_index.emplace(type, oi);
+                type_index.emplace(key, oi);
                 OutBlock ob;
                 ob.type = type;
                 ob.poly = cv.IsPolyhedron();
@@ -339,6 +363,13 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                 oi = it->second;
             }
             OutBlock& ob = blocks[oi];
+            if (ob.pre_count == 0)
+                ob.npc = cv.NodesPerCell();
+            // Polygons of one size are stored rectangular, so a group's blocks of the
+            // type may differ in size or in storage: the output is then ragged.
+            ob.ragged =
+                ob.ragged ||
+                (!ob.poly && (cv.IsRagged() || (cv.NumCells() > 0 && cv.NodesPerCell() != ob.npc)));
             Contribution con{m, b, cv.NumCells(), ob.pre_count};
             ob.pre_count += cv.NumCells();
             ob.contribs.push_back(con);
@@ -389,7 +420,7 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                         nnodes[p] = total;
                     } else {
                         nfaces[p] = 1;
-                        nnodes[p] = cv.RowSize(c);
+                        nnodes[p] = cv.IsRagged() ? cv.RowSize(c) : cv.NodesPerCell();
                     }
                 });
             }
@@ -416,9 +447,11 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                         }
                     } else {
                         bb.prow[p] = pos;
-                        const std::int64_t* row = cv.Row(c);
+                        const std::int64_t* row = cv.IsRagged() ? cv.Row(c) : nullptr;
                         for (std::size_t k = 0; k < nnodes[p]; ++k)
-                            bb.pflat[pos++] = remap_node(con.mesh, row[k]);
+                            bb.pflat[pos++] = remap_node(
+                                con.mesh,
+                                row ? row[k] : detail::read_int(cv.Conn(), c * nnodes[p] + k));
                     }
                 });
             }
@@ -578,8 +611,8 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
             bool any_missing = false, cols_ok = true, cols_set = false;
             std::size_t cols = 0;
             std::vector<const NDArray*> present;  // for common-dtype resolution
-            for (std::size_t oi = 0; oi < blocks.size(); ++oi) {
-                for (const Contribution& con : blocks[oi].contribs) {
+            for (auto& block : blocks) {
+                for (const Contribution& con : block.contribs) {
                     const Mesh* mesh = rMeshes[con.mesh];
                     const NDArray* a = nullptr;
                     if (mesh->HasCellData(name) && con.in_block < mesh->CellDataNumBlocks(name)) {
@@ -615,10 +648,7 @@ MergeResult merge(const std::vector<const Mesh*>& rMeshes, const MergeOptions& r
                 if (a->Ndim() > 1)
                     one_d = false;
             const DType dt = merge_common_dtype(present, any_missing);
-            auto make_shape = [&](std::size_t n) {
-                return (one_d && cols == 1) ? std::vector<std::size_t>{n}
-                                            : std::vector<std::size_t>{n, cols};
-            };
+            auto make_shape = [&](std::size_t n) { return merge_shape(present, n, cols, one_d); };
 
             std::vector<NDArray> outblocks;
             outblocks.reserve(blocks.size());

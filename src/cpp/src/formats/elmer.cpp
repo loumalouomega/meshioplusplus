@@ -29,6 +29,7 @@
 #include <filesystem>
 #include <iterator>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <string>
@@ -212,7 +213,7 @@ public:
             detail::open_source(rFile.string(), "Elmer mesh: cannot open " + rFile.string()));
         mData = mSource->View();
         if (mData.size() >= 4) {
-            std::uint32_t v;
+            std::uint32_t v = 0;
             std::memcpy(&v, mData.data(), 4);
             const auto plausible = [](std::uint32_t x) {
                 return x >= 1 && x < (std::uint32_t{1} << 30);
@@ -229,19 +230,19 @@ public:
     void NextRecord() { ++mRecord; }
 
     std::int32_t Int() {
-        std::uint32_t v;
+        std::uint32_t v = 0;
         Take(&v, 4);
         return static_cast<std::int32_t>(mSwap ? detail::bswap32(v) : v);
     }
     double Real(bool Single) {
         if (Single) {
-            std::uint32_t v;
+            std::uint32_t v = 0;
             Take(&v, 4);
             if (mSwap)
                 v = detail::bswap32(v);
             return std::bit_cast<float>(v);
         }
-        std::uint64_t v;
+        std::uint64_t v = 0;
         Take(&v, 8);
         if (mSwap)
             v = detail::bswap64(v);
@@ -522,7 +523,7 @@ std::vector<fs::path> elm_partition_dirs(const fs::path& rDir) {
     std::error_code ec;
     for (const auto& entry : fs::directory_iterator(rDir, ec)) {
         const std::string name = entry.path().filename().string();
-        if (name.rfind("partitioning.", 0) == 0 && entry.is_directory(ec) &&
+        if (name.starts_with("partitioning.") && entry.is_directory(ec) &&
             elm_count_parts(entry.path()) > 0)
             out.push_back(entry.path());
     }
@@ -539,6 +540,61 @@ void elm_read_serial(const fs::path& rDir, bool Lenient, ElmMesh& rMesh) {
     elm_read_names(rDir / "mesh.names", rMesh);
 }
 
+// `rRec`'s elements by ascending id, when no two of them share one (ElmerGrid
+// numbers the boundary elements of each part from 1: those keep the parts' order).
+void elm_sort_records(ElmRecords& rRec) {
+    const std::vector<std::int64_t>& ids = rRec.mIds;
+    if (std::is_sorted(ids.begin(), ids.end()))
+        return;
+    std::vector<std::size_t> order(rRec.Size());
+    std::iota(order.begin(), order.end(), std::size_t{0});
+    std::sort(order.begin(), order.end(),
+              [&](std::size_t a, std::size_t b) { return ids[a] < ids[b]; });
+    for (std::size_t k = 1; k < order.size(); ++k)
+        if (ids[order[k - 1]] == ids[order[k]])
+            return;
+    ElmRecords out;
+    out.mNodes.reserve(rRec.mNodes.size());
+    for (const std::size_t e : order) {
+        out.mIds.push_back(ids[e]);
+        out.mTags.push_back(rRec.mTags[e]);
+        out.mCodes.push_back(rRec.mCodes[e]);
+        out.mParts.push_back(rRec.mParts[e]);
+        out.mParents.push_back(rRec.mParents[e]);
+        out.mNodes.insert(out.mNodes.end(),
+                          rRec.mNodes.begin() + static_cast<std::ptrdiff_t>(rRec.mOffsets[e]),
+                          rRec.mNodes.begin() + static_cast<std::ptrdiff_t>(rRec.mOffsets[e + 1]));
+        out.mOffsets.push_back(out.mNodes.size());
+    }
+    rRec = std::move(out);
+}
+
+// Nodes and elements by ascending global id, so the merged parts are the serial
+// mesh and not the order its partitioning visited it in.
+void elm_sort_by_id(ElmMesh& rMesh) {
+    const std::vector<std::int64_t>& ids = rMesh.mNodeIds;
+    if (!std::is_sorted(ids.begin(), ids.end())) {
+        std::vector<std::size_t> order(ids.size());
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::sort(order.begin(), order.end(),
+                  [&](std::size_t a, std::size_t b) { return ids[a] < ids[b]; });
+        std::vector<std::int64_t> sorted_ids;
+        std::vector<double> coords;
+        sorted_ids.reserve(ids.size());
+        coords.reserve(rMesh.mCoords.size());
+        for (const std::size_t n : order) {
+            rMesh.mNodeIndex[ids[n]] = static_cast<std::int64_t>(sorted_ids.size());
+            sorted_ids.push_back(ids[n]);
+            coords.insert(coords.end(), rMesh.mCoords.begin() + static_cast<std::ptrdiff_t>(3 * n),
+                          rMesh.mCoords.begin() + static_cast<std::ptrdiff_t>(3 * n + 3));
+        }
+        rMesh.mNodeIds = std::move(sorted_ids);
+        rMesh.mCoords = std::move(coords);
+    }
+    elm_sort_records(rMesh.mBulk);
+    elm_sort_records(rMesh.mBoundary);
+}
+
 // Parts `First`..`Last` (0-based, inclusive) of a partitioning directory, merged.
 void elm_read_parts(const fs::path& rDir, std::size_t First, std::size_t Last, bool Lenient,
                     ElmMesh& rMesh) {
@@ -552,6 +608,8 @@ void elm_read_parts(const fs::path& rDir, std::size_t First, std::size_t Last, b
         elm_read_elements(rDir, stem + ".boundary", true, static_cast<int>(p), Lenient,
                           rMesh.mBoundary, seen, seen_sides);
     }
+    if (Last > First)
+        elm_sort_by_id(rMesh);
     rMesh.mHasParts = true;
     // ElmerGrid keeps mesh.names next to the partitioning directory.
     elm_read_names(rDir.parent_path() / "mesh.names", rMesh);
@@ -693,7 +751,7 @@ Mesh read_elmer(const std::string& rPath, const ReadOptions& rOptions) {
     ElmMesh mesh;
     const bool serial = fs::is_regular_file(dir / "mesh.header", ec);
     fs::path part_dir;
-    if (dir.filename().string().rfind("partitioning.", 0) == 0 && elm_count_parts(dir) > 0) {
+    if (dir.filename().string().starts_with("partitioning.") && elm_count_parts(dir) > 0) {
         part_dir = dir;
     } else {
         const std::vector<fs::path> parts = elm_partition_dirs(dir);
@@ -794,7 +852,7 @@ void write_elmer(const std::string& rPath, const Mesh& rMesh, bool Halo) {
     std::vector<int> codes(n_blocks), dims(n_blocks);
     for (std::size_t b = 0; b < n_blocks; ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         codes[b] = cb.IsRagged() ? -1 : elm_code_of(type);
         if (codes[b] < 0)
             throw WriteError("Elmer mesh writer: cell type '" + type +
@@ -969,7 +1027,7 @@ void write_elmer(const std::string& rPath, const Mesh& rMesh, bool Halo) {
     if (!fs::is_directory(dir, ec))
         throw WriteError("Elmer mesh writer: cannot create directory " + dir.string());
     for (const auto& entry : fs::directory_iterator(dir, ec))
-        if (entry.path().filename().string().rfind("partitioning.", 0) == 0 && !partitioned)
+        if (entry.path().filename().string().starts_with("partitioning.") && !partitioned)
             log::warn(
                 "Elmer mesh writer: {} is left over from an earlier mesh and no longer "
                 "matches it",
@@ -1011,7 +1069,7 @@ void write_elmer(const std::string& rPath, const Mesh& rMesh, bool Halo) {
         const auto cb = rMesh.Cells(b);
         const detail::Int64View conn(cb.Conn());
         const std::size_t k = cb.NodesPerCell();
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const detail::NodeOrder* order = detail::node_order("elmer", type);
         const std::size_t n_corners = elm_num_corners(type);
         const bool bulk = dims[b] == bulk_dim;

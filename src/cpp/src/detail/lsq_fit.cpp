@@ -29,8 +29,7 @@
 #include "lsq_fit.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 void lsq_sym3_eigen(const double* pA, double* pW, double* pV) {
     double a[3][3];
@@ -53,10 +52,10 @@ void lsq_sym3_eigen(const double* pA, double* pW, double* pV) {
                 (theta >= 0.0 ? 1.0 : -1.0) / (std::fabs(theta) + std::sqrt(theta * theta + 1.0));
             const double c = 1.0 / std::sqrt(t * t + 1.0);
             const double s = t * c;
-            for (int k = 0; k < 3; ++k) {
-                const double akp = a[k][p], akq = a[k][q];
-                a[k][p] = c * akp - s * akq;
-                a[k][q] = s * akp + c * akq;
+            for (auto& row : a) {
+                const double akp = row[p], akq = row[q];
+                row[p] = c * akp - s * akq;
+                row[q] = s * akp + c * akq;
             }
             for (int k = 0; k < 3; ++k) {
                 const double apk = a[p][k], aqk = a[q][k];
@@ -65,10 +64,10 @@ void lsq_sym3_eigen(const double* pA, double* pW, double* pV) {
             }
             a[p][q] = 0.0;
             a[q][p] = 0.0;
-            for (int k = 0; k < 3; ++k) {
-                const double vkp = v[k][p], vkq = v[k][q];
-                v[k][p] = c * vkp - s * vkq;
-                v[k][q] = s * vkp + c * vkq;
+            for (auto& row : v) {
+                const double vkp = row[p], vkq = row[q];
+                row[p] = c * vkp - s * vkq;
+                row[q] = s * vkp + c * vkq;
             }
         }
     }
@@ -232,9 +231,9 @@ bool lsq_circle_kasa(const std::vector<double>& rX, const std::vector<double>& r
         }
     }
     // Solve the 3x3 normal equations by Cramer's rule.
-    auto det3 = [](const double* q) {
-        return q[0] * (q[4] * q[8] - q[5] * q[7]) - q[1] * (q[3] * q[8] - q[5] * q[6]) +
-               q[2] * (q[3] * q[7] - q[4] * q[6]);
+    auto det3 = [](const double* pQ) {
+        return pQ[0] * (pQ[4] * pQ[8] - pQ[5] * pQ[7]) - pQ[1] * (pQ[3] * pQ[8] - pQ[5] * pQ[6]) +
+               pQ[2] * (pQ[3] * pQ[7] - pQ[4] * pQ[6]);
     };
     const double d0 = det3(a);
     if (!(std::fabs(d0) > 0.0))
@@ -291,5 +290,4 @@ bool lsq_circle_geometric(const std::vector<double>& rX, const std::vector<doubl
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

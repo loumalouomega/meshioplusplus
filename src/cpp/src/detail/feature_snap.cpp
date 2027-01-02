@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <queue>
 #include <utility>
 #include <vector>
@@ -40,12 +41,11 @@
 #include "fem_kernels.hpp"
 #include "meshioplusplus/log.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kFeatsnapPi = 3.14159265358979323846;
+constexpr double kFeatsnapPi = std::numbers::pi;
 constexpr double kFeatsnapFloorDeg = 2.0;
 // Lower floor for the nodes of a chain: its last step onto the edge can leave a
 // sliver beside a free interior node, which the optimization repairs.
@@ -604,5 +604,4 @@ FeatureSnapReport feature_snap(std::vector<Vec3>& rPoints,
     return report;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

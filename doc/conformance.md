@@ -16,27 +16,30 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | Format | vtx | line | tri | quad | tet | hex | wdg | pyr | Points | Point data | Cell data | F | Regions |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | <span id="3mf">`3mf`</span> |  |  | ✓ |  |  |  |  |  | exact | — | — | — | cell |
-| <span id="abaqus">`abaqus`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | exact | — | — | — | cell, point, side |
+| <span id="abaqus">`abaqus`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point, side |
 | <span id="abaqus-fil">`abaqus_fil`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point, side |
 | <span id="adcirc">`adcirc`</span> |  |  | ✓ |  |  |  |  |  | exact | — | — | — | — |
+| <span id="amrex">`amrex`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="ansys">`ansys`</span> |  |  | ✗ | ✗ | ↻ | ↻ | ✓ | ✓ | exact | — | — | — | cell |
 | <span id="ansys-rst">`ansys_rst`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point |
 | <span id="ansysinp">`ansysInp`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point |
 | <span id="avsucd">`avsucd`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64 | — | — |
 | <span id="cad-json">`cad_json`</span> |  | ✓ |  | ✓ |  |  |  |  | exact | — | — | — | — |
 | <span id="cae">`cae`</span> |  |  | ✗ | ✗ | → tri | → tri | → tri | → tri | subset | — | — | — | — |
-| <span id="cgns">`cgns`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | — | ✓ | cell, point |
+| <span id="cgns">`cgns`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64?, `c_i32` float64? | ✓ | cell, point |
 | <span id="code-aster">`code_aster`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point |
 | <span id="dex">`dex`</span> | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | exact | `p_f64` float64 | — | — | — |
 | <span id="dolfin-xml">`dolfin-xml`</span> |  |  | ✗ |  | ✓ |  |  |  | exact | `p_f64` float64, `p_i32` int64 | `c_f64` float64, `c_i32` int64 | — | — |
 | <span id="dxf">`dxf`</span> |  | ✓ |  |  |  |  |  |  | exact | — | — | — | — |
 | <span id="e57">`e57`</span> | ✓ |  |  |  |  |  |  |  | approx | — | — | — | — |
+| <span id="egrid">`egrid`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="elmer">`elmer`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell |
 | <span id="ensight">`ensight`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | approx | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | — | — |
 | <span id="exodus">`exodus`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | cell, point, side |
 | <span id="febio">`febio`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64?, `c_i32` float64? | — | cell, point, side |
 | <span id="femap">`femap`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64 | `c_f64` float64, `c_i32` float64 | — | cell, point |
 | <span id="flac3d">`flac3d`</span> |  |  | ✓ | ✓ | ✓ | ✓ | ↻ | ✓ | exact | — | — | — | — |
+| <span id="fluent-h5">`fluent_h5`</span> |  |  | ✗ | ✗ | ↻ | ↻ | ✓ | ✓ | exact | — | `c_f64` float64, `c_i32` float64 | — | cell |
 | <span id="flux">`flux`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | — |
 | <span id="frd">`frd`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |  | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | — | — | — |
 | <span id="freefem">`freefem`</span> |  |  | ✓ |  | ✓ |  |  |  | exact | — | — | — | — |
@@ -46,7 +49,8 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="gltf">`gltf`</span> | ✓ | ✓ | ✓ | → tri | → tri | → tri | → tri | → tri | approx | `p_f64` float64, `p_i32` float64, `p_vec` float64 | — | — | cell |
 | <span id="gmsh">`gmsh`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | ✓ | cell |
 | <span id="gmsh22">`gmsh22`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | ✓ | cell |
-| <span id="h5m">`h5m`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
+| <span id="grdecl">`grdecl`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
+| <span id="h5m">`h5m`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | cell, point |
 | <span id="hmf">`hmf`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
 | <span id="ip">`ip`</span> | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | exact | `p_f64` float64, `p_i32` float64 | — | — | — |
 | <span id="las">`las`</span> | ✓ | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | exact | — | — | — | — |
@@ -72,8 +76,8 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="nek5000">`nek5000`</span> |  |  |  | ? |  | ? |  |  | fails: `WriteError` | | | | |
 | <span id="netgen">`netgen`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | ✓ | — |
 | <span id="neuroglancer">`neuroglancer`</span> |  |  | ✓ |  |  |  |  |  | exact | — | — | — | — |
-| <span id="obj">`obj`</span> |  |  | ✓ | ✓ |  |  |  |  | exact | — | — | — | cell |
-| <span id="off">`off`</span> |  |  | ✓ | ✓ |  |  |  |  | exact | — | — | — | — |
+| <span id="obj">`obj`</span> | ✓ | ✓ | ✓ | ✓ |  |  |  |  | exact | — | — | — | cell |
+| <span id="off">`off`</span> | ✓ | ✓ | ✓ | ✓ |  |  |  |  | exact | — | — | — | — |
 | <span id="openfoam">`openfoam`</span> |  |  |  |  | ↻ | ↻ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | — | cell, point, side |
 | <span id="openvdb">`openvdb`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="patran">`patran`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point |
@@ -88,7 +92,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="pvtr">`pvtr`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="pvts">`pvts`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="pvtu">`pvtu`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
-| <span id="pyfr">`pyfr`</span> |  |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | side |
+| <span id="pyfr">`pyfr`</span> |  |  | ✗ | ✗ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | side |
 | <span id="radioss">`radioss`</span> |  | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | — | — | — | cell, point, side |
 | <span id="radioss-anim">`radioss_anim`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | approx | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | — | cell |
 | <span id="radioss-th">`radioss_th`</span> | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | none | — | — | — | — |
@@ -113,13 +117,14 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 | <span id="vtkhdf">`vtkhdf`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | — |
 | <span id="vtm">`vtm`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | cell |
 | <span id="vtp">`vtp`</span> | ✓ | ✓ | ✓ | ✓ |  |  |  |  | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point |
+| <span id="vtpc">`vtpc`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
 | <span id="vtpd">`vtpd`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
 | <span id="vtr">`vtr`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="vts">`vts`</span> |  |  |  |  |  |  |  |  | fails: `no cell type round-trips` | | | | |
 | <span id="vtu">`vtu`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
 | <span id="vtx">`vtx`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | — |
 | <span id="wkt">`wkt`</span> |  |  | ✓ |  |  |  |  |  | exact | — | — | — | — |
-| <span id="xdmf">`xdmf`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | — | cell, point, side |
+| <span id="xdmf">`xdmf`</span> | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | exact | `p_f64` float64, `p_i32` int32, `p_vec` float64 | `c_f64` float64, `c_i32` int32 | ✓ | cell, point, side |
 | <span id="xplt">`xplt`</span> | ✗ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | approx | `p_f64` float64, `p_i32` float64, `p_vec` float64 | `c_f64` float64, `c_i32` float64 | ✓ | cell, point, side |
 | <span id="xyz">`xyz`</span> | ✓ | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | → vtx | exact | `p_f64` float64, `p_i32` float64 | — | — | — |
 | <span id="z88">`z88`</span> |  | ✓ |  |  | ✓ | ✓ |  |  | exact | — | — | — | cell, point |
@@ -130,18 +135,22 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 - **`3mf`**: 3MF's core specification holds triangle objects, a unit and base-material colours (`3mf:color`); a cell region is an object.
 - **`abaqus_fil`**: A results file holds the model and the results Abaqus names: only point data named like a nodal result (`U`, `RF`...) and cell data named like an element result (`S`, `E`...) are written, so the canonical arrays and `fd` have no place; a `vertex` has no Abaqus element. Side regions are contact surfaces.
 - **`adcirc`**: A fort.14 grid holds triangles, a depth per node and named boundary strings (`open_boundary_*`, `land_boundary_*`); results are separate fort.63/64 files, which meshio++ reads but does not write.
+- **`amrex`**: An AMReX plotfile holds levels of lattices of hexahedra or quads; the canonical mesh is not one, so the writer refuses it by name.
 - **`ansys`**: A Fluent mesh stores volume cells and the faces that bound them; lower-dimensional cells that are not boundary faces of a volume cell are dropped with a warning.
 - **`ansys_rst`**: A results file holds the solution MAPDL names: point data called `U`, `ROT`, `TEMP` ... (and `RF` reactions) and cell data `S`, `EPEL`, `EPPL`, `EPCR`, `EPTH` come back; arbitrary arrays such as the probe's are not kept. Side regions are dropped with a warning.
 - **`cad_json`**: Kratos IGA geometry: without a B-rep side channel, quads are written as bilinear NURBS faces and lines as edges.
 - **`cae`**: The physics-ML `.npz` stores the surface of the volume cells.
-- **`cgns`**: Cell data cannot be written for the probe: it mixes cell dimensions, which a zone-wide `CellCenter` solution cannot span. Side regions are not written, and a region's cells must lie in fixed-size sections.
+- **`cgns`**: Cell values on `vertex` cells read back as NaN; those of faces and edges are written as `ZoneSubRegion_t` nodes. A side region is written as a boundary condition when it has a type (`cgns:bc_type:<region>`), exactly for polyhedra and as its facets' points for other cells.
 - **`dex`**: DEX stores one nodal field over a node set: cells are not kept.
 - **`dxf`**: A drawing exchange file: a line mesh is written as one `LINE` per segment, a `fit_curves` sketch as `LINE`, `ARC` and `CIRCLE` entities, and only the drawing comes back (`dxf:entity`, `dxf:type`). Vertex cells are skipped and surface or volume cells are refused by name.
 - **`e57`**: E57 is a terrestrial LiDAR point-cloud format: every node is kept as a vertex, with optional intensity and RGB point data; the pye57 twin stores coordinates in single precision.
+- **`egrid`**: A corner-point grid is `nx * ny * nz` hexahedra on straight pillars; the canonical mesh is not one, so the writer refuses it by name.
+- **`fluent_h5`**: The cells of a legacy `.msh` (see `ansys`), and the values of the data file beside a `.cas.h5`, which are floating point.
 - **`frd`**: Nodal, with no sets: cell data, regions and other field data are dropped with a warning, and values print at six digits (`E12.5`). No vertex or pyramid element exists. Only `frd:group` and `frd:material` come back as cell data.
 - **`freesurfer`**: A FreeSurfer surface holds vertices and triangles; overlays live in their own curv and annot files, which meshio++ reads but does not write.
 - **`gifti`**: A GIFTI surface is one triangle set with per-vertex arrays in float32 or int32; a point region is written only as a LabelTable entry (a non-negative tag).
 - **`gltf`**: A surface export: volume and 2-D cells come back as their triangulated skin, positions are `float32`, and `weld=True` merges the vertices split per smooth fan.
+- **`grdecl`**: A corner-point grid is `nx * ny * nz` hexahedra on straight pillars; the canonical mesh is not one, so the writer refuses it by name.
 - **`ip`**: An integration-point cloud: points and nodal values, no cells.
 - **`las`**: A LAS file is a point cloud with a fixed set of per-point fields (intensity, returns, classification, GPS time, colour); every node is kept as a vertex, and other arrays have no field to go in.
 - **`laz`**: A LAZ file is a compressed LAS point cloud with a fixed set of per-point fields (intensity, returns, classification, GPS time, colour); every node is kept as a vertex, and other arrays have no field to go in.
@@ -168,7 +177,7 @@ The per-format pages say *why* something is lost; this page says *what*. Region 
 - **`pvti`**: Parallel ImageData holds one regular hexahedral lattice split into axis-aligned pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
 - **`pvtr`**: Parallel RectilinearGrid holds one axis-aligned lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
 - **`pvts`**: Parallel StructuredGrid holds one curvilinear lattice split into box pieces; the canonical mesh is not one ([PVTS](./formats/pvts.md)).
-- **`pyfr`**: PyFR .pyfrm holds shape points and `bcon_<name>_p<n>` side boundary conditions; solutions live in companion .pyfrs files.
+- **`pyfr`**: PyFR .pyfrm holds the cells of the highest dimension and the name of every boundary side, so a side in no region becomes one of `boundary`; solutions live in companion .pyfrs files.
 - **`radioss`**: A starter deck holds no data arrays; a `vertex` has no element card.
 - **`radioss_anim`**: Everything is stored as 32-bit floats, so coordinates and data are approximate and integers come back as float64; the animation holds one state, so the data are the state's and field data other than the time are not kept.
 - **`radioss_th`**: A time-history file holds `radioss_th:*` field data only: points, cells, regions and other data are not kept (a warning names the field data dropped); the canonical `fd` is not a `radioss_th:` name.

@@ -50,6 +50,7 @@
 
 // System includes
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 // External includes
@@ -57,6 +58,7 @@
 
 // Project includes
 #include "meshioplusplus/abi_version.hpp"
+#include "meshioplusplus/plugin_api.h"
 #include "meshioplusplus/formats/exodus.hpp"
 
 #ifdef MESHIOPLUSPLUS_HAS_NETCDF
@@ -65,6 +67,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #endif
 #include "meshioplusplus/detail/provenance.hpp"
 #include "meshioplusplus/cell_type.hpp"
+#include "meshioplusplus/mcp.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/properties.hpp"
@@ -78,6 +81,9 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/detail/keyword_card.hpp"
 #include "meshioplusplus/formats/femap.hpp"
 #include "meshioplusplus/formats/frd.hpp"
+#include "meshioplusplus/formats/pyfr.hpp"
+#include "meshioplusplus/formats/pmsh.hpp"
+#include "meshioplusplus/formats/zarr.hpp"
 #include "meshioplusplus/formats/xplt.hpp"
 #ifdef MESHIOPLUSPLUS_HAS_ADIOS2
 #include "meshioplusplus/formats/vtx.hpp"
@@ -121,6 +127,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/adapt_volume.hpp"
 #include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/operations/curvature.hpp"
+#include "meshioplusplus/operations/multiscale_graph.hpp"
 #include "meshioplusplus/operations/neighbors.hpp"
 #include "meshioplusplus/operations/normals.hpp"
 #include "meshioplusplus/operations/repair.hpp"
@@ -203,6 +210,7 @@ static_assert(alignof(meshioplusplus::ExodusTimeSeriesWriter) == alignof(void*))
 #include "meshioplusplus/operations/dec_operators.hpp"
 #include "meshioplusplus/operations/error_metric.hpp"
 #include "meshioplusplus/operations/modal_decomposition.hpp"
+#include "meshioplusplus/operations/merge.hpp"
 #include "meshioplusplus/operations/mortar_interface.hpp"
 #include "meshioplusplus/operations/vector_field_topology.hpp"
 #include "meshioplusplus/operations/vortex_criteria.hpp"
@@ -275,7 +283,8 @@ static_assert(offsetof(meshioplusplus::ReadOptions, mPieceSet) == 64,
               "meshio++ ABI: ReadOptions::mPieceSet moved");
 static_assert(offsetof(meshioplusplus::ReadOptions, mGhosts) == 65,
               "meshio++ ABI: ReadOptions::mGhosts moved (ABI 15 placed it at offset 65)");
-MIO_ABI_LAYOUT(meshioplusplus::WriteOptions, 48, 8);
+// 48 -> 56 in v24.0.0 (ABI 52): `mShareFaces` appended after `mFloatFormat`.
+MIO_ABI_LAYOUT(meshioplusplus::WriteOptions, 56, 8);
 // `CellType::Triangle7` (v16.0.0, ABI 16) was appended to the X-macro, which
 // sits before `Custom`: `Custom` moved from 76 to 77 and the inline name/count/
 // dimension tables grew, so a consumer compiled against v15 headers and a v16
@@ -354,7 +363,7 @@ MIO_ABI_LAYOUT(meshioplusplus::TikzWriteOptions, 328, 8);
 // ABI 42 (roadmap 8.3): the raw array of the XDMF and VTKHDF series writers.
 MIO_ABI_LAYOUT(meshioplusplus::SeriesNamedArray, 64, 8);
 // ABI 38 (roadmap 7.7.1): `mHeal` and `mSewTolerance` appended, 16 -> 32 bytes.
-MIO_ABI_LAYOUT(meshioplusplus::CadReadOptions, 32, 8);
+MIO_ABI_LAYOUT(meshioplusplus::CadReadOptions, 40, 8);
 // v18.0.0 (roadmap 4.7): the CAD kernel a provider registers. Two `std::string`s
 // and three `std::function`s, 32 bytes each with libstdc++. The add-on wheels
 // pin the base wheel's exact version, so this only has to hold within a release.
@@ -455,20 +464,21 @@ MIO_ABI_LAYOUT(meshioplusplus::AbaqusFilWriteOptions, 8, 4);
 // adding a whole new header for the sequence types instead.
 MIO_ABI_LAYOUT(meshioplusplus::PipelineStep, 80, 8);
 MIO_ABI_LAYOUT(meshioplusplus::PipelineInput, 136, 8);
-MIO_ABI_LAYOUT(meshioplusplus::PipelineOutput, 112, 8);
-MIO_ABI_LAYOUT(meshioplusplus::Pipeline, 280, 8);
+MIO_ABI_LAYOUT(meshioplusplus::PipelineOutput, 120, 8);
+MIO_ABI_LAYOUT(meshioplusplus::Pipeline, 288, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SequenceEntry, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SequenceInput, 192, 8);
-MIO_ABI_LAYOUT(meshioplusplus::SequenceOutput, 112, 8);
+MIO_ABI_LAYOUT(meshioplusplus::SequenceOutput, 120, 8);
 // ABI 19 (v16.25.0): `mResample`, an optional SequenceResample, appended.
-MIO_ABI_LAYOUT(meshioplusplus::SequencePipeline, 424, 8);
+MIO_ABI_LAYOUT(meshioplusplus::SequencePipeline, 432, 8);
 // ABI 46: `mPrefetch` took the padding after `mParallel` (offset 341), so the
 // size and `mWorkers` (344) did not move.
-static_assert(offsetof(meshioplusplus::SequencePipeline, mParallel) == 340,
+static_assert(offsetof(meshioplusplus::SequencePipeline, mParallel) == 348,
               "meshio++ ABI: SequencePipeline::mParallel moved");
-static_assert(offsetof(meshioplusplus::SequencePipeline, mPrefetch) == 341,
-              "meshio++ ABI: SequencePipeline::mPrefetch moved (ABI 46 placed it at offset 341)");
-static_assert(offsetof(meshioplusplus::SequencePipeline, mWorkers) == 344,
+static_assert(offsetof(meshioplusplus::SequencePipeline, mPrefetch) == 349,
+              "meshio++ ABI: SequencePipeline::mPrefetch moved (ABI 46 placed it at offset 341, "
+              "ABI 52 at 349)");
+static_assert(offsetof(meshioplusplus::SequencePipeline, mWorkers) == 352,
               "meshio++ ABI: SequencePipeline::mWorkers moved");
 MIO_ABI_LAYOUT(meshioplusplus::SequenceResample, 64, 8);
 
@@ -786,7 +796,7 @@ MIO_ABI_LAYOUT(meshioplusplus::TextGrid, 32, 8);
 
 // GltfWriteOptions is passed by const-ref through the exported `write_gltf()`,
 // pinned from the release that introduces it (the "pin in advance" lesson).
-MIO_ABI_LAYOUT(meshioplusplus::GltfWriteOptions, 168, 8);
+MIO_ABI_LAYOUT(meshioplusplus::GltfWriteOptions, 176, 8);
 // GltfReadOptions is passed by const-ref through the exported `read_gltf()`.
 MIO_ABI_LAYOUT(meshioplusplus::GltfReadOptions, 1, 1);
 
@@ -831,6 +841,8 @@ static_assert(sizeof(meshioplusplus::PcdData) == sizeof(int),
 
 // The CalculiX reader's option struct (v15.3.0, an addition, ABI unchanged): one `bool`.
 MIO_ABI_LAYOUT(meshioplusplus::FrdReadOptions, 1, 1);
+// PyfrReadOptions is a `std::string` plus, since ABI 52, the bool `mDiscontinuous`.
+MIO_ABI_LAYOUT(meshioplusplus::PyfrReadOptions, 40, 8);
 // The CalculiX writer's option struct (v16.39.0, an addition, ABI unchanged): two `bool`s.
 MIO_ABI_LAYOUT(meshioplusplus::FrdWriteOptions, 2, 1);
 // The FEBio plot writer's option struct (v17.4.0, an addition, ABI unchanged): one `bool`.
@@ -925,6 +937,7 @@ static_assert(sizeof(meshioplusplus::InterfaceMode) == 4 &&
 // from the release that introduces them. Both results embed a Mesh.
 // ABI 52 appends mDual and mCollapseEdges: 16 -> 24.
 MIO_ABI_LAYOUT(meshioplusplus::TetToPolyOptions, 24, 8);
+MIO_ABI_LAYOUT(meshioplusplus::MergeOptions, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SelectOptions, 352, 8);
 MIO_ABI_LAYOUT(meshioplusplus::PolyToTetOptions, 1, 1);
 
@@ -932,6 +945,15 @@ MIO_ABI_LAYOUT(meshioplusplus::PolyToTetOptions, 1, 1);
 // the exported write_graph()/graph_summary(), and Adjacency holds two NDArrays.
 MIO_ABI_LAYOUT(meshioplusplus::GraphSummary, 24, 8);
 MIO_ABI_LAYOUT(meshioplusplus::Adjacency, 144, 8);
+// ABI 52 (roadmap 4.15): PhysicsNeMo's stores, two new headers.
+MIO_ABI_LAYOUT(meshioplusplus::StoreRetyped, 96, 8);
+MIO_ABI_LAYOUT(meshioplusplus::StoreReport, 48, 8);
+MIO_ABI_LAYOUT(meshioplusplus::PmshWriteOptions, 8, 4);
+MIO_ABI_LAYOUT(meshioplusplus::ZarrWriteOptions, 24, 8);
+// ABI 52 (roadmap 4.21): multiscale_graph, a new header.
+MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraphOptions, 40, 8);
+MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraphLevel, 504, 8);
+MIO_ABI_LAYOUT(meshioplusplus::MultiscaleGraph, 168, 8);
 // ABI 50 (roadmap 17.1): mIntrinsicDelaunay, here and in MeshOperatorOptions,
 // EigenmodeOptions and SpectralDescriptorsOptions.
 MIO_ABI_LAYOUT(meshioplusplus::GeodesicOptions, 88, 8);
@@ -1042,7 +1064,8 @@ MIO_ABI_LAYOUT(meshioplusplus::SectionsOptions, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::FitCurvesOptions, 56, 8);
 MIO_ABI_LAYOUT(meshioplusplus::SilhouetteOptions, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::StepElementsOptions, 32, 8);
-MIO_ABI_LAYOUT(meshioplusplus::TileOptions, 64, 8);
+MIO_ABI_LAYOUT(meshioplusplus::McpOptions, 160, 8);
+MIO_ABI_LAYOUT(meshioplusplus::TileOptions, 72, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileReport, 96, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileFile, 64, 8);
 MIO_ABI_LAYOUT(meshioplusplus::TileFiles, 120, 8);
@@ -1112,6 +1135,49 @@ MIO_ABI_LAYOUT(meshioplusplus::CellBlock, 200, 8);
 
 #endif  // MIO_ABI_LAYOUT_PINNED
 
+// --- The C plugin contract (plugin_api.h) -------------------------------------
+// Fixed-width members and explicit padding: the same on every 64-bit platform, and
+// for good. A later release may append a field to a struct, which moves its size
+// here; it must not move, remove or change one.
+#if UINTPTR_MAX == UINT64_MAX
+#define MIO_PLUGIN_LAYOUT(Type, Size) \
+    static_assert(sizeof(Type) == (Size), "plugin_api.h: " #Type " changed")
+MIO_PLUGIN_LAYOUT(mio_plugin_cell_block, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_array, 56);
+MIO_PLUGIN_LAYOUT(mio_plugin_region, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_mesh, 80);
+MIO_PLUGIN_LAYOUT(mio_plugin_tet_request, 64);
+MIO_PLUGIN_LAYOUT(mio_plugin_tet_result, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_tet_mesher, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_quad_request, 72);
+MIO_PLUGIN_LAYOUT(mio_plugin_quad_result, 56);
+MIO_PLUGIN_LAYOUT(mio_plugin_quad_remesher, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_graph_request, 64);
+MIO_PLUGIN_LAYOUT(mio_plugin_graph_partitioner, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_boolean_request, 80);
+MIO_PLUGIN_LAYOUT(mio_plugin_surface, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_boolean, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_crs, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_local_size, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_remesh_params, 144);
+MIO_PLUGIN_LAYOUT(mio_plugin_adapt_opts, 32);
+MIO_PLUGIN_LAYOUT(mio_plugin_material, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_levelset_opts, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_domain_opts, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_move_opts, 40);
+MIO_PLUGIN_LAYOUT(mio_plugin_remesh_report, 64);
+MIO_PLUGIN_LAYOUT(mio_plugin_remesher, 72);
+MIO_PLUGIN_LAYOUT(mio_plugin_openvdb, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_view_opts, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_viewer, 48);
+MIO_PLUGIN_LAYOUT(mio_plugin_host, 112);
+static_assert(offsetof(mio_plugin_host, register_openvdb) == 96 &&
+                  offsetof(mio_plugin_remesh_params, local) == 136 &&
+                  offsetof(mio_plugin_mesh, regions) == 72 &&
+                  offsetof(mio_plugin_remesher, move) == 64,
+              "plugin_api.h: a field moved");
+#endif
+
 /// Reports one type's layout, so a mismatch on an unpinned platform is
 /// actionable rather than merely skipped.
 template <class T>
@@ -1167,6 +1233,7 @@ TEST(AbiLayout, SnapshotIsPinnedOnTheReferenceConfiguration) {
     report<meshioplusplus::XyzReadOptions>("XyzReadOptions");
     report<meshioplusplus::detail::CardField>("CardField");
     report<meshioplusplus::FrdReadOptions>("FrdReadOptions");
+    report<meshioplusplus::PyfrReadOptions>("PyfrReadOptions");
     report<meshioplusplus::FrdWriteOptions>("FrdWriteOptions");
     report<meshioplusplus::XpltWriteOptions>("XpltWriteOptions");
     report<meshioplusplus::PipelineStep>("PipelineStep");

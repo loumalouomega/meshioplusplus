@@ -54,8 +54,7 @@
 #define MIO_RETURN_CAPABILITY(x) MIO_THREAD_ANNOTATION(lock_returned(x))
 #define MIO_NO_THREAD_SAFETY_ANALYSIS MIO_THREAD_ANNOTATION(no_thread_safety_analysis)
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Zero-overhead `std::mutex` wrapper annotated as a Clang capability.
 class MIO_CAPABILITY("mutex") AnnotatedMutex {
@@ -126,5 +125,4 @@ private:
     std::unique_lock<std::mutex> mLock;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

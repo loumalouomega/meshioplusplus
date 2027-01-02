@@ -33,8 +33,7 @@
 #include <cmath>
 #include <cstddef>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Diagonalises the symmetric N x N row-major matrix @p pA in place by
@@ -93,5 +92,4 @@ inline void jacobi_eigen_sym(double* pA, std::size_t N, double* pW, double* pV, 
         pW[i] = pA[i * N + i];
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -459,6 +459,60 @@ function adjacency(m::Mesh; kind::AbstractString="node")
 end
 
 """
+    multiscale_graph(mesh; num_levels=3, coarsening="bistride", kind=nothing,
+                     ratio=0.25, edge_features=true, world_radius=0)
+        -> (; levels, world_edge_index, world_edge_features)
+
+The mesh's graph and `num_levels` coarsenings of it, the finest first.
+`coarsening` is `"bistride"` (every other breadth-first level of each
+component), `"decimate"` (triangle meshes) or `"agglomerate"` (groups of
+cells). Each level is a named tuple, `nothing` where an array is absent:
+`points` (`d x n`), `edge_index` (`e x 2`, **1-based**, both directions),
+`edge_features` (`(d + 1) x e`: source minus target, then its length), `ids` (the
+nodes the next level keeps), and `indptr`, `indices` and `weights`: the
+interpolation from the next level, whose row `i` is
+`indptr[i]:indptr[i + 1] - 1`. See `doc/proximity_graphs.md`.
+"""
+function multiscale_graph(m::Mesh; num_levels::Integer=3,
+                          coarsening::AbstractString="bistride",
+                          kind::Union{Nothing,AbstractString}=nothing, ratio::Real=0.25,
+                          edge_features::Bool=true, world_radius::Real=0)
+    handle = ccall(_sym(:mio_multiscale_graph_create), Ptr{Cvoid},
+                   (Ptr{Cvoid}, Cstring, Cstring, Int64, Cdouble, Int32, Cdouble),
+                   _handle(m), String(coarsening), kind === nothing ? "" : String(kind),
+                   Int64(num_levels), Float64(ratio), Int32(edge_features),
+                   Float64(world_radius))
+    _check_ptr(handle)
+    try
+        take(::Type{T}, sym, level, name) where {T} = begin
+            rows, cols = Ref{Int64}(-1), Ref{Int64}(0)
+            p = ccall(_sym(sym), Ptr{T},
+                      (Ptr{Cvoid}, Int64, Cstring, Ptr{Int64}, Ptr{Int64}),
+                      handle, level, name, rows, cols)
+            rows[] < 0 && return nothing
+            shape = (Int(cols[]), Int(rows[]))
+            prod(shape) == 0 ? Matrix{T}(undef, shape) :
+                copy(unsafe_wrap(Array, p, shape; own=false))
+        end
+        reals(level, name) = take(Cdouble, :mio_multiscale_graph_reals, level, name)
+        ints(level, name) = begin
+            a = take(Int64, :mio_multiscale_graph_ints, level, name)
+            a === nothing ? nothing : a .+ 1
+        end
+        flat(a) = a === nothing ? nothing : vec(a)
+        count = ccall(_sym(:mio_multiscale_graph_num_levels), Int64, (Ptr{Cvoid},), handle)
+        levels = [(points=reals(l, "points"), edge_index=ints(l, "edge_index"),
+                   edge_features=reals(l, "edge_features"), ids=flat(ints(l, "ids")),
+                   indptr=flat(ints(l, "indptr")), indices=flat(ints(l, "indices")),
+                   weights=flat(reals(l, "weights"))) for l in 0:(count - 1)]
+        (levels=levels, world_edge_index=ints(0, "world_edge_index"),
+         world_edge_features=reals(0, "world_edge_features"))
+    finally
+        ccall(_sym(:mio_multiscale_graph_free), Cvoid, (Ptr{Cvoid},), handle)
+    end
+end
+
+"""
     write_graph(path, mesh; kind="node", format=nothing)
         -> (; num_vertices, num_edges, max_degree)
 

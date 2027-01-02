@@ -10,7 +10,8 @@ hierarchy, and the writer's root node (up axis, scale, recentring) undone.
 A node name becomes a cell region, ``_NAME`` attributes become ``point_data``,
 ``COLOR_0`` becomes ``gltf:color``, ``TEXCOORD_0`` becomes ``uv`` (``v``
 flipped back) and a ``POINTS`` primitive's ``NORMAL`` becomes ``normals``.
-Draco and meshopt are refused by name.
+Draco and meshopt data is decoded with the ``DracoPy`` and ``meshoptimizer``
+packages, and refused by name without them.
 """
 
 from __future__ import annotations
@@ -198,7 +199,7 @@ def _buffers(root, binary, directory):
         length = _uint_or(b, "byteLength", 0, "buffer")
         uri = b.get("uri")
         ext = b.get("extensions")
-        mx = ext.get("EXT_meshopt_compression") if isinstance(ext, dict) else None
+        mx = _meshopt_extension(ext)
         if uri is None and isinstance(mx, dict) and mx.get("fallback") is True:
             out.append(None)  # a meshopt fallback buffer: no bytes
             continue
@@ -225,9 +226,9 @@ def _span(ctx, view, byte_offset, elem_size, count, use_view_stride):
         _fail("a bufferView index is out of range")
     v = _object(views[view], f"bufferViews[{view}]")
     ext = v.get("extensions")
-    mx = ext.get("EXT_meshopt_compression") if isinstance(ext, dict) else None
+    mx = _meshopt_extension(ext)
     if mx is not None:
-        data = _meshopt_view(ctx, view, _object(mx, "EXT_meshopt_compression"))
+        data = _meshopt_view(ctx, view, _object(mx, "meshopt view"))
         offset, length = 0, len(data)
     else:
         buffer = _uint_or(v, "buffer", -1, "bufferView")
@@ -252,8 +253,38 @@ def _span(ctx, view, byte_offset, elem_size, count, use_view_stride):
     return data, offset + byte_offset, stride
 
 
+def _meshopt_extension(extensions):
+    """The meshopt member of an ``extensions`` object: the ratified KHR extension,
+    whose members are the EXT one's, or the EXT one itself."""
+    if not isinstance(extensions, dict):
+        return None
+    for name in ("KHR_meshopt_compression", "EXT_meshopt_compression"):
+        if name in extensions:
+            return extensions[name]
+    return None
+
+
+def _decode_color(data, stride):
+    """The COLOR filter of KHR_meshopt_compression, which the package lacks:
+    YCoCg with the scale in the top bit of alpha, to normalized RGBA."""
+    kind, signed = (np.uint8, np.int8) if stride == 4 else (np.uint16, np.int16)
+    rows = np.frombuffer(data.tobytes(), kind).reshape(-1, 4)
+    scale = rows[:, 3].astype(np.int32)
+    for shift in (1, 2, 4, 8):
+        scale |= scale >> shift
+    y = rows[:, 0].astype(np.int32)
+    co = rows[:, 1].astype(signed).astype(np.int32)
+    cg = rows[:, 2].astype(signed).astype(np.int32)
+    alpha = rows[:, 3].astype(np.int32)
+    alpha = ((alpha << 1) & scale) | (alpha & 1)
+    out = np.stack([y + co - cg, y + cg, y - co - cg, alpha], axis=1)
+    factor = np.float32(np.iinfo(kind).max) / np.maximum(scale, 1).astype(np.float32)
+    out = out.astype(np.float32) * factor[:, None] + np.float32(0.5)
+    return out.astype(np.int32).astype(kind).view(np.uint8).reshape(-1)
+
+
 def _meshopt_view(ctx, view, ext):
-    """A buffer view compressed with EXT_meshopt_compression, decoded once.
+    """A buffer view compressed with meshopt, decoded once.
 
     Uses the ``meshoptimizer`` package (twin of ``gltfr_meshopt_view``); only
     its float32 vertex path and its uint32 index buffers, whose allocations
@@ -265,20 +296,26 @@ def _meshopt_view(ctx, view, ext):
         import meshoptimizer
     except ImportError:
         _fail(
-            "EXT_meshopt_compression needs the meshoptimizer package (or a core "
+            "meshopt compression needs the meshoptimizer package (or a core "
             "built with MESHIOPLUSPLUS_WITH_MESHOPT)"
         )
-    buffer = _uint_or(ext, "buffer", -1, "EXT_meshopt_compression")
+    buffer = _uint_or(ext, "buffer", -1, "meshopt view")
     if buffer < 0 or buffer >= len(ctx.buffers) or ctx.buffers[buffer] is None:
         _fail("a meshopt buffer view names no buffer with data")
-    offset = _uint_or(ext, "byteOffset", 0, "EXT_meshopt_compression")
-    length = _uint_or(ext, "byteLength", 0, "EXT_meshopt_compression")
-    stride = _uint_or(ext, "byteStride", 0, "EXT_meshopt_compression")
-    count = _uint_or(ext, "count", 0, "EXT_meshopt_compression")
+    offset = _uint_or(ext, "byteOffset", 0, "meshopt view")
+    length = _uint_or(ext, "byteLength", 0, "meshopt view")
+    stride = _uint_or(ext, "byteStride", 0, "meshopt view")
+    count = _uint_or(ext, "count", 0, "meshopt view")
     src = ctx.buffers[buffer]
     if offset > len(src) or length > len(src) - offset:
         _fail("a meshopt buffer view runs past the end of its buffer")
-    if count > _MAX_COUNT or stride == 0 or stride > 256:
+    # the densest stream is a run of equal vertices, two bits for 256 bytes
+    if (
+        count > _MAX_COUNT
+        or stride == 0
+        or stride > 256
+        or count * stride > (length + 1) * 1024
+    ):
         _fail("a meshopt buffer view has a count or byteStride out of range")
     mode = ext.get("mode")
     mode = mode if isinstance(mode, str) else ""
@@ -319,6 +356,8 @@ def _meshopt_view(ctx, view, ext):
                 out = meshoptimizer.decode_filter_quat(out, count, stride)
             elif filt == "EXPONENTIAL":
                 out = meshoptimizer.decode_filter_exp(out, count, stride)
+            elif filt == "COLOR" and stride in (4, 8):
+                out = _decode_color(out, stride)
             else:
                 _fail(f"meshopt filter '{filt}' does not fit a byteStride of {stride}")
     except (RuntimeError, ValueError) as exc:
@@ -894,9 +933,12 @@ def read(filename, points_only=False, arrays=None, weld=False, time_step=0):
                 "KHR_draco_mesh_compression needs the DracoPy package (or a core "
                 "built with MESHIOPLUSPLUS_WITH_DRACO)"
             )
-        if ext == "EXT_meshopt_compression" and not _importable("meshoptimizer"):
+        if ext in (
+            "EXT_meshopt_compression",
+            "KHR_meshopt_compression",
+        ) and not _importable("meshoptimizer"):
             _fail(
-                "EXT_meshopt_compression needs the meshoptimizer package (or a core "
+                f"{ext} needs the meshoptimizer package (or a core "
                 "built with MESHIOPLUSPLUS_WITH_MESHOPT)"
             )
     ctx = _Ctx(root, _buffers(root, binary, directory))

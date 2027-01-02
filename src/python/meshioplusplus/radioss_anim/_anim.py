@@ -68,7 +68,7 @@ def _parts(ends, texts, count):
     ids = np.zeros(count, dtype=np.int64)
     names = []
     start = 0
-    for end, text in zip(ends.tolist(), texts):
+    for end, text in zip(np.minimum(ends, count).tolist(), texts):
         head, _, tail = text.partition(":")
         try:
             pid = int(head)

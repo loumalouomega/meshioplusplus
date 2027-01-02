@@ -307,6 +307,7 @@ Mesh vox_build_pixels(const std::array<std::int64_t, 2>& rDims,
         const std::int64_t g = static_cast<std::int64_t>(p);
         const detail::Vec3 world = rFrame.Unpermute(
             detail::Vec3{{rOrigin[0] + static_cast<double>(g % px) * rSpacing[0],
+                          // NOLINTNEXTLINE(bugprone-integer-division): the row of point g
                           rOrigin[1] + static_cast<double>(g / px) * rSpacing[1], rOrigin[2]}});
         pdst[slot * 3 + 0] = world[0];
         pdst[slot * 3 + 1] = world[1];
@@ -386,6 +387,7 @@ VoxelResult vox_voxelize_pixels(const Mesh& rMesh, const VoxelOptions& rOptions)
             spacing[k] = (hi[k] - lo[k]) / static_cast<double>(dims[k]);
         }
     } else {
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): checked above
         const double cell = *rOptions.mCellSize;
         if (!(cell > 0.0))
             throw std::invalid_argument(std::string(kVoxPrefix) + "cell_size must be positive");
@@ -448,9 +450,10 @@ VoxelResult vox_voxelize_pixels(const Mesh& rMesh, const VoxelOptions& rOptions)
         occupied.assign(static_cast<std::size_t>(ncells), 0);
         parallel_for_bw(static_cast<std::size_t>(ncells), [&](std::size_t c) {
             const std::int64_t g = static_cast<std::int64_t>(c);
-            const detail::Vec3 centre{{origin[0] + (static_cast<double>(g % nx) + 0.5) * spacing[0],
-                                       origin[1] + (static_cast<double>(g / nx) + 0.5) * spacing[1],
-                                       origin[2]}};
+            const detail::Vec3 centre{
+                {origin[0] + (static_cast<double>(g % nx) + 0.5) * spacing[0],
+                 // NOLINTNEXTLINE(bugprone-integer-division): the row of cell g
+                 origin[1] + (static_cast<double>(g / nx) + 0.5) * spacing[1], origin[2]}};
             occupied[c] = detail::polyline_signed_distance_2d(skin, centre, false) < 0.0 ? 1 : 0;
         });
     }

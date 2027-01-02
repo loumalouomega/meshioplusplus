@@ -68,7 +68,7 @@ A cylinder and a cone stand for their axes and a sphere for its centre wherever 
 
 ### Dimensions
 
-`{"name", "type": "distance" | "angle", "between": [a, b], "nominal", "tolerance"}`. A distance is between points (their distance), a point and a plane or a line (perpendicular), two lines (the distance between them, for parallel lines the distance of one's point from the other), a line and a plane (0 when they meet, else the distance), or two planes (the distance of the second's point from the first, with a warning when they are not parallel). An angle is the acute angle between two lines or two planes' normals, or between a line and a plane (90 minus the angle to its normal), in degrees. With a `nominal`, the report gives `deviation = value - nominal`; with a `tolerance` as well, PASS when `|deviation| <= tolerance`.
+`{"name", "type": "distance" | "angle" | "diameter" | "radius", "between": [a, b], "nominal", "tolerance"}`. A distance is between points (their distance), a point and a plane or a line (perpendicular), two lines (the distance between them, for parallel lines the distance of one's point from the other), a line and a plane (0 when they meet, else the distance), or two planes (the distance of the second's point from the first, with a warning when they are not parallel). An angle is the acute angle between two lines or two planes' normals, or between a line and a plane (90 minus the angle to its normal), in degrees. A diameter and a radius are of one cylinder or sphere (`"between": "bore"`). With a `nominal`, the report gives `deviation = value - nominal`; with a `tolerance` as well, PASS when `|deviation| <= tolerance`, or, for a `tolerance` of two limits `[lower, upper]`, when the deviation lies between them.
 
 ### Tolerances
 
@@ -82,12 +82,32 @@ A cylinder and a cone stand for their axes and a sphere for its centre wherever 
 | the same | an axis (a plane or an axis) | between its ends (its points' extent along it): a cylindrical zone along the datum direction for an axis perpendicular to a plane or parallel to an axis (the ends' offset across it), else two planes at the basic angle (the ends' offset along their normal) |
 | `coaxiality` | an axis (an axis or a point) | twice the larger distance of the axis' ends from the datum |
 | `concentricity` | a centre (an axis or a point) | twice its distance from the datum |
+| `position` | an axis, a centre or a measured plane; `"nominal"`, the exact element, `{"kind", "point", "dir"}` | twice the largest distance of the axis' ends, the centre or the plane's points from it |
+| `surface_profile` | a measured plane, cylinder or sphere; `"nominal"`, as above with `"radius"` | twice the largest distance of its points from it |
 
-A zone's orientation about the datum is the feature's own: for a plane perpendicular to a datum plane, the zone planes contain the datum normal and face the way the feature's fitted normal does (projected). Position, runout and datum reference frames with more than one datum are the next additions once this is used.
+A zone's orientation about the datum is the feature's own: for a plane perpendicular to a datum plane, the zone planes contain the datum normal and face the way the feature's fitted normal does (projected). A position and a profile are measured where the mesh is: align the scan first ([datum alignment](#datum-alignment), [registration](./registration.md)). Runout, and moving a scan within a datum reference frame, are not measured.
+
+### The callouts of a CAD file
+
+`"pmi"` adds the datums, tolerances and dimensions a STEP file carries ([tolerances and datums](./formats/step.md#tolerances-and-datums)) as elements and checks, after the spec's own, so a scan is checked against the model with nothing typed in:
+
+```python
+measured, report = meshioplusplus.measure(scan, {"pmi": "bracket.step"})
+```
+
+| `"pmi"` | Checks |
+|---|---|
+| `true` | the callouts and regions the mesh itself carries, as read from the STEP file |
+| a path | the callouts of that file, on a scan already registered to it |
+| `{"reference": path, "max_distance", "max_angle", "tolerance"}` | the same; `max_distance` (1% of the scan's diagonal) and `max_angle` (45 degrees) are how far, and how differently turned, a scan's cell may be from the face it is taken for; `tolerance` (a length, `max_distance` by default) is how far 90% of a feature's points must stay within its fit for it to be measured at all |
+
+A cell of the scan belongs to the face its centre is nearest to, and gets that face's `pmi:` regions. Each face a callout names is fitted on the model, which gives the kind of primitive and the exact geometry a position or a profile is measured from, and then on the scan. The elements are named after the datum (`A`) or the face (`face402`), and the spec's own dimensions may use them; an element of the same name in the spec stands for it.
+
+The report's `skipped` lists the callouts that were not measured, each with the reason: a feature the scan does not show, a face no plane, cylinder, cone or sphere fits, a type measured by none of the tolerances above. Position and profile are measured in the model's coordinates, and the bonus a material condition allows is not added: a part that fails by less than that bonus may still be good.
 
 ### The report
 
-`elements` (name, kind, point, dir, radius, angle, form_error, measured, source, inputs, num_points), `dimensions` and `tolerances` (name, type, of, value, nominal, tolerance, deviation, pass), `num_fail` and `warnings`. The table on the mesh is the `elements` list without the points.
+`elements` (name, kind, point, dir, radius, angle, form_error, measured, source, inputs, num_points), `dimensions` and `tolerances` (name, type, of, value, nominal, tolerance, lower, deviation, pass), `num_fail`, `warnings` and `skipped` (name, reason). The table on the mesh is the `elements` list without the points.
 
 ## Datum alignment
 

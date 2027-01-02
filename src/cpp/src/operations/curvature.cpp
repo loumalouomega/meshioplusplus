@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 
@@ -38,7 +39,7 @@ namespace {
 using detail::Vec3;
 
 constexpr double kCurvTwoPi = 6.283185307179586476925286766559;
-constexpr double kCurvPi = 3.141592653589793238462643383279;
+constexpr double kCurvPi = std::numbers::pi;
 
 /// One triangle corner's angle and the cotangent of it.
 ///

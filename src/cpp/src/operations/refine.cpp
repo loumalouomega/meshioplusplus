@@ -574,7 +574,7 @@ RefineResult refine_once(const Mesh& rMesh, const std::vector<char>* pRedSeed,
     {
         std::vector<char> needs(entities.size(), 0);
         for (std::size_t e = 0; e < entities.size(); ++e)
-            needs[e] = entities[e][0] < 0 ? split[e] : 0;
+            needs[e] = entities[e][0] < 0 ? split[e] : char{0};
         for (std::size_t b = 0; b < nblocks; ++b) {
             const RefineBlockDesc& d = descs[b];
             const std::size_t nedges = d.mpEdges->size();
@@ -639,7 +639,7 @@ RefineResult refine_once(const Mesh& rMesh, const std::vector<char>* pRedSeed,
         // The appended rows only: indexed from `num_points`, stored by one
         // commit instead of a dtype switch per coordinate.
         out.AssignPoints(detail::append_rows(
-            points_arr, num_points, num_points_out - num_points, dim, [&](double* const new_xyz) {
+            points_arr, num_points, num_points_out - num_points, dim, [&](double* const pNewXyz) {
                 parallel_for_bw(new_entities.size(), [&](std::size_t i) {
                     const RefineNodeKey& key = entities[static_cast<std::size_t>(new_entities[i])];
                     const std::size_t first = key[0] < 0 ? 2 : 0;
@@ -648,7 +648,7 @@ RefineResult refine_once(const Mesh& rMesh, const std::vector<char>* pRedSeed,
                         double sum = 0.0;
                         for (std::size_t c = first; c < 4; ++c)
                             sum += points[static_cast<std::size_t>(key[c]) * dim + k];
-                        new_xyz[i * dim + k] = sum * inv;
+                        pNewXyz[i * dim + k] = sum * inv;
                     }
                 });
                 // Body centres: the mean of the parent's eight corners.
@@ -673,7 +673,7 @@ RefineResult refine_once(const Mesh& rMesh, const std::vector<char>* pRedSeed,
                                         static_cast<std::size_t>(conn[c * npc + n]);
                                     sum += points[p * dim + k];
                                 }
-                                new_xyz[(static_cast<std::size_t>(body) - num_points) * dim + k] =
+                                pNewXyz[(static_cast<std::size_t>(body) - num_points) * dim + k] =
                                     sum * inv;
                             }
                         });
@@ -770,7 +770,7 @@ RefineResult refine_once(const Mesh& rMesh, const std::vector<char>* pRedSeed,
         out.AddPointData(
             name,
             detail::append_rows(
-                a, num_points, num_points_out - num_points, ncomp, [&](double* const new_vals) {
+                a, num_points, num_points_out - num_points, ncomp, [&](double* const pNewVals) {
                     parallel_for_bw(new_entities.size(), [&](std::size_t i) {
                         const RefineNodeKey& key =
                             entities[static_cast<std::size_t>(new_entities[i])];
@@ -780,7 +780,7 @@ RefineResult refine_once(const Mesh& rMesh, const std::vector<char>* pRedSeed,
                             double sum = 0.0;
                             for (std::size_t c = first; c < 4; ++c)
                                 sum += av[static_cast<std::size_t>(key[c]) * ncomp + k];
-                            new_vals[i * ncomp + k] = sum * inv;
+                            pNewVals[i * ncomp + k] = sum * inv;
                         }
                     });
                     if (total_bodies > 0) {
@@ -804,7 +804,7 @@ RefineResult refine_once(const Mesh& rMesh, const std::vector<char>* pRedSeed,
                                             static_cast<std::size_t>(conn[c * npc + n]);
                                         sum += av[p * ncomp + k];
                                     }
-                                    new_vals[(static_cast<std::size_t>(body) - num_points) * ncomp +
+                                    pNewVals[(static_cast<std::size_t>(body) - num_points) * ncomp +
                                              k] = sum * inv;
                                 }
                             });
@@ -1458,8 +1458,8 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
                 }
             }
             if (mask == 0) {
-                for (int k = 0; k < 4; ++k)
-                    out_quads.push_back(q[k]);
+                for (const std::int64_t k : q)
+                    out_quads.push_back(k);
             } else if (mask == 15) {
                 const std::int64_t ctr = static_cast<std::int64_t>(pts.size() / pdim);
                 for (std::size_t d = 0; d < pdim; ++d)
@@ -1471,23 +1471,20 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
                                                  {mid[0], q[1], mid[1], ctr},
                                                  {ctr, mid[1], q[2], mid[2]},
                                                  {mid[3], ctr, mid[2], q[3]}};
-                for (int s = 0; s < 4; ++s)
-                    for (int k = 0; k < 4; ++k)
-                        out_quads.push_back(subs[s][k]);
+                for (const auto& sub : subs)
+                    out_quads.insert(out_quads.end(), std::begin(sub), std::end(sub));
             } else if (mask == 5) {
                 // Opposite edges 0 and 2 split -> 2 quads
                 const std::int64_t subs[2][4] = {{q[0], mid[0], mid[2], q[3]},
                                                  {mid[0], q[1], q[2], mid[2]}};
-                for (int s = 0; s < 2; ++s)
-                    for (int k = 0; k < 4; ++k)
-                        out_quads.push_back(subs[s][k]);
+                for (const auto& sub : subs)
+                    out_quads.insert(out_quads.end(), std::begin(sub), std::end(sub));
             } else if (mask == 10) {
                 // Opposite edges 1 and 3 split -> 2 quads
                 const std::int64_t subs[2][4] = {{q[0], q[1], mid[1], mid[3]},
                                                  {mid[3], mid[1], q[2], q[3]}};
-                for (int s = 0; s < 2; ++s)
-                    for (int k = 0; k < 4; ++k)
-                        out_quads.push_back(subs[s][k]);
+                for (const auto& sub : subs)
+                    out_quads.insert(out_quads.end(), std::begin(sub), std::end(sub));
             } else {
                 // 1, 2-adjacent, or 3 split edges -> fan from centroid into conforming triangles
                 const std::int64_t ctr = static_cast<std::int64_t>(pts.size() / pdim);
@@ -1758,10 +1755,9 @@ RefineResult refine(const Mesh& rMesh, const RefineOptions& rOptions) {
                     rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
     for (int level = 1; level < rOptions.mLevels; ++level) {
         const std::vector<char> current = std::move(next_seed);
+        next_seed = {};
         RefineResult next = refine_once(
             acc.mMesh, selective ? &current : nullptr, effective_closure, rOptions.mRecordLevels,
-            // NOLINTNEXTLINE(bugprone-use-after-move): next_seed is refilled by refine_once before
-            // it is read again
             rOptions.mRecordHierarchy, selective ? &next_seed : nullptr);
         refine_compose_maps(acc, next);     // reads next's maps first
         acc.mMesh = std::move(next.mMesh);  // sequenced after

@@ -241,8 +241,8 @@ NeighborPairs neighbor_pairs(const NDArray& rPoints, const NeighborOptions& rOpt
             std::vector<std::array<std::int64_t, 3>> seen;
             for (std::int64_t R = 0; R <= 1; ++R)
                 nb_ring(lat, lat.mCellOf[i], R, seen,
-                        [&](const std::int64_t* first, const std::int64_t* last) {
-                            for (const std::int64_t* p = first; p != last; ++p) {
+                        [&](const std::int64_t* pFirst, const std::int64_t* pLast) {
+                            for (const std::int64_t* p = pFirst; p != pLast; ++p) {
                                 const std::size_t j = static_cast<std::size_t>(*p);
                                 if (j > i && nb_d2(xyz, i, j, dim, box) <= r2)
                                     emit(j);
@@ -320,8 +320,8 @@ NeighborPairs neighbor_pairs(const NDArray& rPoints, const NeighborOptions& rOpt
         };
         for (std::int64_t R = 0;; ++R) {
             nb_ring(lat, lat.mCellOf[q], R, seen,
-                    [&](const std::int64_t* first, const std::int64_t* last) {
-                        for (const std::int64_t* p = first; p != last; ++p)
+                    [&](const std::int64_t* pFirst, const std::int64_t* pLast) {
+                        for (const std::int64_t* p = pFirst; p != pLast; ++p)
                             if (static_cast<std::size_t>(*p) != q)
                                 cand.emplace_back(
                                     nb_d2(xyz, q, static_cast<std::size_t>(*p), dim, box), *p);

@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -94,8 +95,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/cell_type.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// One `(cell type, split-edge mask)` subdivision.
 struct RefineMaskTemplate {
@@ -159,5 +159,4 @@ MESHIOPLUSPLUS_API std::uint16_t refine_promote_mask(CellType Type, std::uint16_
 MESHIOPLUSPLUS_API const RefineMaskTemplate& refine_mask_template(CellType Type,
                                                                   std::uint16_t Mask);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

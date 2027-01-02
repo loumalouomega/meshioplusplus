@@ -1725,10 +1725,6 @@ RemesherProvider make_mmg_provider() {
     return provider;
 }
 
-void register_mmg() {
-    register_remesher(make_mmg_provider());
-}
-
 }  // namespace providers
 
 }  // namespace meshioplusplus

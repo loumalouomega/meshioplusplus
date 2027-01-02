@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -22,12 +23,12 @@
  * -compressed), shared helpers behind the VTU (VTK XML) reader/writer's
  * binary I/O.
  *
- * VTU's binary encoding wraps raw little-endian bytes (optionally compressed
+ * VTU's binary encoding wraps raw bytes in the host's byte order (optionally compressed
  * in fixed-size blocks) as base64 text inside the XML. This header declares
  * both halves: plain base64 encode/decode (`b64encode`/`b64decode`), and the
  * VTU-specific framing on top of it — `vtu_decode_uncompressed`/
  * `vtu_encode_binary(codec=None)` for the uncompressed scheme (a
- * little-endian byte-count header followed by raw data) and
+ * byte-count header followed by raw data) and
  * `vtu_decode_blocks`/`vtu_encode_binary(codec=...)` for the compressed block
  * scheme (num_blocks / max_block_size / last_block_size header, then each
  * block's compressed size, then the concatenated compressed blocks). All
@@ -59,8 +60,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /** @brief The standard base64 alphabet (RFC 4648), indexed by 6-bit value. */
 MESHIOPLUSPLUS_API const char* b64_table();
@@ -168,7 +168,7 @@ MESHIOPLUSPLUS_API std::uint64_t read_uint_le(const unsigned char* pP, std::size
 
 /**
  * @brief Decodes an uncompressed VTU "binary" `DataArray`: base64 text of a
- * little-endian byte-count header followed by the raw payload.
+ * byte-count header followed by the raw payload.
  * @param pText Base64-encoded DataArray text.
  * @param len Length of `pText` in characters.
  * @param hsz `header_type` item size in bytes (4 for `UInt32`, 8 for `UInt64`).
@@ -211,10 +211,10 @@ MESHIOPLUSPLUS_API std::vector<unsigned char> vtu_decode_blocks(const char* pTex
                                                                 std::size_t hsz, VtkCodec codec);
 
 /**
- * @brief Encodes raw little-endian bytes as a VTU "binary" `DataArray` text,
+ * @brief Encodes raw bytes as a VTU "binary" `DataArray` text,
  * either uncompressed or compressed with @p codec (block scheme).
  *
- * Uncompressed (`codec == VtkCodec::None`): a 4-byte little-endian length
+ * Uncompressed (`codec == VtkCodec::None`): a 4-byte length in the host's byte order
  * header followed by the raw bytes, base64-encoded as one unit.
  *
  * Compressed: splits `data` into fixed 32 KiB blocks, compresses each
@@ -238,7 +238,7 @@ MESHIOPLUSPLUS_API std::string vtu_encode_binary(const unsigned char* pData, std
 /**
  * @brief As above, with the file's `header_type` item size: every size in the
  * array's header (the byte count, or the block counts and sizes) is written as
- * a little-endian integer of @p hsz bytes. The three-argument form is this with
+ * an integer in the host's byte order of @p hsz bytes. The three-argument form is this with
  * @p hsz = 4, what a file with no `header_type` attribute means.
  *
  * An **overload**, not a changed signature (`vtu_binary.hpp` is installed).
@@ -259,5 +259,4 @@ MESHIOPLUSPLUS_API std::string vtu_encode_binary(const unsigned char* pData, std
  */
 MESHIOPLUSPLUS_API std::size_t vtu_header_bytes_for(std::uint64_t maxArrayBytes);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

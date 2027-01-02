@@ -25,6 +25,8 @@
 export interface WorkspaceFile {
     relPath: string;
     bytes(): Promise<ArrayBuffer>;
+    /** The file as a `Blob`, without reading it (for a Blob URL). */
+    blob(): Promise<Blob>;
     /** Epoch milliseconds of the file's last modification, or null when the
      * backend cannot say (the overview cards and the scan cache key on it). */
     lastModified(): Promise<number | null>;
@@ -41,6 +43,8 @@ export interface Workspace {
     readText(relPath: string): Promise<string>;
     /** Write the manifest; returns how ('in-place' only under FSA). */
     saveManifest(relPath: string, text: string): Promise<'in-place' | 'download'>;
+    /** Write a binary file, creating its folders; returns how, as above. */
+    saveBlob(relPath: string, blob: Blob): Promise<'in-place' | 'download'>;
 }
 
 export function hasFsAccess(): boolean {
@@ -67,6 +71,7 @@ function fsaFile(relPath: string, handle: FileSystemFileHandle): WorkspaceFile {
     return {
         relPath,
         bytes: async () => (await handle.getFile()).arrayBuffer(),
+        blob: () => handle.getFile(),
         lastModified: async () => {
             const file = await handle.getFile();
             return Number.isFinite(file.lastModified) ? file.lastModified : null;
@@ -114,14 +119,32 @@ class FsaWorkspace implements Workspace {
         // The manifest lives at the workspace root (it is the resolution
         // anchor for every relative source in it).
         const handle = await this.root.getFileHandle(relPath, { create: true });
+        await this.write(relPath, handle, text);
+        return 'in-place';
+    }
+
+    async saveBlob(relPath: string, blob: Blob): Promise<'in-place'> {
+        await this.ensureWritable();
+        const parts = relPath.split('/');
+        const name = parts.pop() ?? '';
+        let dir = this.root;
+        for (const part of parts) dir = await dir.getDirectoryHandle(part, { create: true });
+        await this.write(relPath, await dir.getFileHandle(name, { create: true }), blob);
+        return 'in-place';
+    }
+
+    private async write(
+        relPath: string,
+        handle: FileSystemFileHandle,
+        data: string | Blob,
+    ): Promise<void> {
         const writable = await handle.createWritable();
-        await writable.write(text);
+        await writable.write(data);
         await writable.close();
         if (!this.byPath.has(relPath)) {
             this.byPath.set(relPath, handle);
             this.files.push(fsaFile(relPath, handle));
         }
-        return 'in-place';
     }
 }
 
@@ -129,7 +152,10 @@ class FallbackWorkspace implements Workspace {
     readonly kind = 'fallback' as const;
     readonly files: WorkspaceFile[];
 
-    constructor(fileList: File[], private readonly download: (text: string, name: string) => void) {
+    constructor(
+        fileList: File[],
+        private readonly download: (data: string | Blob, name: string) => void,
+    ) {
         // webkitRelativePath is `<picked-dir>/<...>`; strip the top segment so
         // paths are workspace-relative like the FSA side's.
         this.byPath = new Map(
@@ -144,6 +170,7 @@ class FallbackWorkspace implements Workspace {
         this.files = [...this.byPath.entries()].map(([relPath, file]) => ({
             relPath,
             bytes: () => file.arrayBuffer(),
+            blob: async () => file,
             lastModified: async () =>
                 Number.isFinite(file.lastModified) ? file.lastModified : null,
         }));
@@ -167,6 +194,11 @@ class FallbackWorkspace implements Workspace {
         // The browser cannot write into the picked directory — a download is
         // the honest fallback, and the UI says so rather than pretending.
         this.download(text, relPath.split('/').pop() ?? 'dataset.json');
+        return 'download';
+    }
+
+    async saveBlob(relPath: string, blob: Blob): Promise<'download'> {
+        this.download(blob, relPath.split('/').pop() ?? 'file');
         return 'download';
     }
 }
@@ -206,7 +238,7 @@ export async function pickWorkspaceFsa(): Promise<Workspace> {
 /** Open a workspace from a `webkitdirectory` input's FileList. */
 export function workspaceFromFileList(
     fileList: FileList | File[],
-    download: (text: string, name: string) => void,
+    download: (data: string | Blob, name: string) => void,
 ): Workspace {
     return new FallbackWorkspace([...fileList], download);
 }

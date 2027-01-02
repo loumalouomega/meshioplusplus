@@ -1166,8 +1166,8 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         // marking) array attached.
         ErrorOptions opts;
         opts.mArrayName = pipe_text(rStep, "Array", "");
-        opts.mMethod = error_method_from_name(pipe_text(rStep, "Method", ""));
-        opts.mMarking = error_marking_from_name(pipe_text(rStep, "Marking", ""));
+        opts.mMethod = error_method_from_name(pipe_text(rStep, "Method", "zz"));
+        opts.mMarking = error_marking_from_name(pipe_text(rStep, "Marking", "none"));
         opts.mMarkingValue = pipe_number(rStep, "MarkingValue", 0.0);
         opts.mOutputName = pipe_text(rStep, "Output", "");
         opts.mMarkedName = pipe_text(rStep, "Marked", "");
@@ -1873,7 +1873,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         return pipe_apply_transform(mesh, rStep, rReport);
     if (op == "ConvertCells") {
         ConvertCellsOptions opts;
-        opts.mMode = convert_cells_mode_from_name(pipe_text(rStep, "Mode", ""));
+        opts.mMode = convert_cells_mode_from_name(pipe_text(rStep, "Mode", "linearize"));
         opts.mRecordParentIds = pipe_flag(rStep, "RecordParentIds", false);
         const int order = static_cast<int>(pipe_number(rStep, "Order", 0));
         opts.mOrder = order > 0 ? order : (opts.mMode == ConvertCellsMode::Reduce ? 1 : 2);
@@ -2025,7 +2025,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         return out;
     }
     if (op == "Reorder") {
-        auto result = reorder(mesh, reorder_method_from_name(pipe_text(rStep, "Method", "")));
+        auto result = reorder(mesh, reorder_method_from_name(pipe_text(rStep, "Method", "rcm")));
         pipe_push_step(rReport, rStep);
         return std::move(result.mMesh);
     }
@@ -2068,13 +2068,13 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
     }
     if (op == "DataCondition") {
         DataConditionOptions opts;
-        opts.mode = condition_mode_from_name(pipe_text(rStep, "Mode", ""));
+        opts.mode = condition_mode_from_name(pipe_text(rStep, "Mode", "clamp"));
         opts.location = data_location_from_name(pipe_text(rStep, "Location", "point"));
         opts.names = pipe_svec(rStep, "Names");
-        opts.scope = condition_scope_from_name(pipe_text(rStep, "Scope", ""));
+        opts.scope = condition_scope_from_name(pipe_text(rStep, "Scope", "component"));
         opts.lo = pipe_number(rStep, "Lo", 0.0);
         opts.hi = pipe_number(rStep, "Hi", 1.0);
-        opts.nan_policy = nan_policy_from_name(pipe_text(rStep, "NanPolicy", ""));
+        opts.nan_policy = nan_policy_from_name(pipe_text(rStep, "NanPolicy", "ignore"));
         opts.nan_replacement = pipe_number(rStep, "NanReplacement", 0.0);
         opts.suffix = pipe_text(rStep, "Suffix", "");
         Mesh out = data_condition(mesh, opts);
@@ -2102,7 +2102,7 @@ std::optional<Mesh> pipe_try_dispatch_b(Mesh& mesh, const PipelineStep& rStep,
         if (op == "ToCell") {
             out = point_data_to_cell_data(mesh, opts);
         } else {
-            opts.weight = cell_point_weight_from_name(pipe_text(rStep, "Weight", ""));
+            opts.weight = cell_point_weight_from_name(pipe_text(rStep, "Weight", "uniform"));
             out = cell_data_to_point_data(mesh, opts);
         }
         pipe_push_step(rReport, rStep);

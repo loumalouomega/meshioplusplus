@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -52,8 +53,7 @@
 #include "meshioplusplus/detail/vtu_binary.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Map an `NDArray` dtype to its VTK-XML type-name string.
@@ -175,5 +175,4 @@ MESHIOPLUSPLUS_API void vtu_write_field_array(std::ostream& rOs, const std::stri
                                               const NDArray& rArray, bool Binary, VtkCodec Codec,
                                               std::size_t Hsz);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

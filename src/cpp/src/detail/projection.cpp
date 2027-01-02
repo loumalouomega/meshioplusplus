@@ -17,19 +17,20 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <string>
 
 // Project includes
 #include "meshioplusplus/detail/projection.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 CameraBasis camera_basis(double azimuth, double elevation, double roll) {
-    constexpr double deg = 3.141592653589793 / 180.0;
+    constexpr double deg = std::numbers::pi / 180.0;
     const double az = azimuth * deg;
     const double el = elevation * deg;
     const double caz = std::cos(az);
@@ -40,7 +41,7 @@ CameraBasis camera_basis(double azimuth, double elevation, double roll) {
     const double w1 = cel * saz;
     const double w2 = sel;
 
-    double u0, u1, u2;
+    double u0 = NAN, u1 = NAN, u2 = NAN;
     if (std::fabs(w2) > 1.0 - 1.0e-12) {
         // Looking straight along z: use y as the up reference.
         // u = normalize(cross((0,1,0), w))
@@ -122,7 +123,7 @@ ProjectedSurface project_surface(const Mesh& rMesh, double azimuth, double eleva
         const std::size_t ncols = cols(conn);
         const std::size_t n = cb.NumCells();
         for (std::size_t r = 0; r < n; ++r) {
-            ProjectedFace face;
+            ProjectedFace face{};
             face.mNodes = {-1, -1, -1, -1};
             face.mNumNodes = n_corner;
             face.mIsLine = is_line;
@@ -144,5 +145,4 @@ ProjectedSurface project_surface(const Mesh& rMesh, double azimuth, double eleva
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

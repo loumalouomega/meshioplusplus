@@ -61,9 +61,9 @@ std::vector<SplitGroup> split_by_type(const Mesh& rMesh) {
     std::unordered_map<std::string, std::size_t> index;
     std::size_t b = 0;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         auto it = index.find(type);
-        std::size_t gi;
+        std::size_t gi = 0;
         if (it == index.end()) {
             gi = groups.size();
             index[type] = gi;
@@ -193,7 +193,7 @@ std::vector<SplitGroup> split_by_tag(const Mesh& rMesh, const std::string& rTagN
         for (std::size_t c = 0; c < cb.NumCells(); ++c) {
             const std::int64_t v = detail::read_int(tag, c);
             auto it = index.find(v);
-            std::size_t gi;
+            std::size_t gi = 0;
             if (it == index.end()) {
                 gi = groups.size();
                 index[v] = gi;

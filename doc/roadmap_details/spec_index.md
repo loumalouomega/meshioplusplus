@@ -4,13 +4,13 @@
 
 ### Specification index
 
-Entries unmarked below were checked against a search result for the title, authors and venue on 10 December 2026; entries marked † could not be opened or matched and must be checked before relying on them (the legend of [format reach](#format-reach)). Most hosts behind the † links are not reachable from the CI sandbox, so a reader with a browser closes the rest.
+Entries unmarked below were checked against a search result for the title, authors and venue on 10 December 2026; entries marked † could not be opened or matched and must be checked before relying on them (the legend of [format reach](./02_format_reach.md)). Most hosts behind the † links are not reachable from the CI sandbox, so a reader with a browser closes the rest.
 
 | Topic | Where to read |
 | --- | --- |
 | meshio (upstream) | github.com/nschloe/meshio † |
 | VTK legacy and XML, VTKHDF, `.vtpd`/`.vtpc` | docs.vtk.org: *VTK File Formats* (`design_documents/VTKFileFormats.html`) and *VTKHDF File Format* (`vtk_file_formats/vtkhdf_file_format/`, whose changelog adds `PartitionedDataSetCollection` in version 2.1, `StructuredGrid` and `RectilinearGrid` in 2.7, `Table` in 2.8 and shared polyhedron faces in 2.9); *VTK XML* (`vtk_file_formats/vtkxml_file_format.html`), for the polyhedron arrays of versions 2.3 and 2.5; the class page of `vtkXMLPartitionedDataSetCollectionReader` was not opened † |
-| Gmsh MSH 2.2 and 4.1 | gmsh.info, *Gmsh file formats* † |
+| Gmsh MSH 2.2, 4.1 and 4.2 | gmsh.info, *Gmsh file formats* †; 4.2 from the files Gmsh 5.0.0 writes |
 | CGNS SIDS and MLL | cgns.github.io †; cgns.org, *SIDS*, *Grid* (`standard/SIDS/grid.html`: `NGON_n`, `NFACE_n`) |
 | Fluent Common Fluids Format (`.cas.h5`, `.dat.h5`) | docs.vtk.org, `IO/FLUENTCFF`, and the `vtkFLUENTCFFReader` class page |
 | Exodus, Nemesis, `exodiff` | SEACAS documentation (sandialabs.github.io/seacas-docs) † |
@@ -19,7 +19,6 @@ Entries unmarked below were checked against a search result for the title, autho
 | PyFR `.pyfrm` / `.pyfrs` | pyfr.org and github.com/PyFR/PyFR (`BSD-3-Clause`, verified) |
 | Nek5000 / NekRS `.re2` / `.fld` | nek5000.github.io/NekDoc and github.com/Nek5000/nekRS (`BSD-3-Clause`, verified) |
 | STEP AP242 tessellated & PMI | ISO 10303-242 (*Managed model-based 3D engineering*), CAx-IF Recommended Practices for Tessellated Geometry and PMI (cax-if.org) † |
-| Eclipse / OPM corner-point grids (`.grdecl`, `.egrid`) | OPM Flow manual and `opm-common` deck/EGRID format documentation (opm-project.org) † |
 | AMReX plotfiles | amrex-codes.github.io/amrex/docs_html/Visualization.html † |
 | libMeshb (`.meshb`) | github.com/LoicMarechal/libMeshb † |
 | glTF, Draco, meshopt, 3D Tiles | github.com/KhronosGroup/glTF (`KHR_draco_mesh_compression`, `EXT_meshopt_compression`, `KHR_meshopt_compression`); registry.khronos.org/glTF and github.com/CesiumGS/3d-tiles (`3DTILES_content_gltf`) † |
@@ -33,7 +32,7 @@ Entries unmarked below were checked against a search result for the title, autho
 | nanobind | github.com/wjakob/nanobind, nanobind.readthedocs.io (*Packaging*, *Split mode*) |
 | Python packaging and versions | PEP 619 and 790 (3.10 and 3.15 schedules), PEP 740 (attestations), PEP 779 (free-threading), PEP 803 (`abi3t`), at peps.python.org |
 | OSS-Fuzz | google.github.io/oss-fuzz (*Accepting new projects*, *New project guide*, *Continuous integration*) |
-| ManimCommunity, ManimGL | github.com/ManimCommunity/manim and docs.manim.community; github.com/3b1b/manim and 3b1b.github.io/manim (the second backend of 13.3.6) † |
+| ManimCommunity, ManimGL | github.com/ManimCommunity/manim and docs.manim.community; github.com/3b1b/manim and 3b1b.github.io/manim ([animation with manim](../manim.md)) † |
 | WebVTT | w3.org/TR/webvtt1 † |
 | arXiv: submission, TeX, categories, licences, endorsement, AI policy | info.arxiv.org/help (*submit*, *submit_tex*, *endorsement*, *license*), arxiv.org/category_taxonomy, info.arxiv.org/help/moderation † |
 | Journal author guidelines | joss.readthedocs.io (JOSS); the *Guide for authors* of SoftwareX, Advances in Engineering Software and Computer Physics Communications at sciencedirect.com; dl.acm.org/journal/toms (ACM TOMS); link.springer.com/journal/366 (Engineering with Computers) † |

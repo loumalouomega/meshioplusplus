@@ -14,10 +14,10 @@ lives in the pure payload layer :mod:`._tools` (imports only meshioplusplus +
 numpy + stdlib, works on every supported Python, tested in the default CI
 matrix with no ``mcp`` installed), while the thin registration layer
 :mod:`._server` is the only thing importing the ``mcp`` SDK — which needs the
-``[mcp]`` extra and Python >= 3.10 (the SDK's floor, not meshio++'s).
+``[mcp]`` extra.
 
-Run it with the ``meshioplusplus-mcp`` console script or
-``python -m meshioplusplus.mcp`` (both take ``--root DIR`` /
+Run it with the ``meshioplusplus-mcp`` console script, ``meshioplusplus mcp`` or
+``python -m meshioplusplus.mcp`` (all take ``--root DIR`` /
 ``MESHIOPLUSPLUS_MCP_ROOT`` to sandbox paths). Docs: ``doc/mcp.md``.
 
 ``--http`` turns the same process into the browser dataset manager's
@@ -67,8 +67,7 @@ def _require_http():
     if not has_dashboard():
         raise ImportError(
             "meshio++: mcp server: the HTTP front-end needs starlette and "
-            "uvicorn; install them with `pip install meshioplusplus[dashboard]` "
-            "(requires Python >= 3.10)"
+            "uvicorn; install them with `pip install meshioplusplus[dashboard]`"
         )
     from . import _http
 
@@ -79,7 +78,7 @@ def _require_server():
     if not has_mcp():
         raise ImportError(
             "meshio++: mcp server: mcp is not installed; install it with "
-            "`pip install meshioplusplus[mcp]` (requires Python >= 3.10)"
+            "`pip install meshioplusplus[mcp]`"
         )
     from . import _server
 
@@ -91,8 +90,7 @@ def create_server(root=None):
     return _require_server().create_server(root=root)
 
 
-def main(argv=None) -> int:
-    """Console entry point (``meshioplusplus-mcp``); runs on stdio."""
+def _serve(entry, argument) -> int:
     try:
         server_mod = _require_server()
     except ImportError as e:
@@ -100,4 +98,15 @@ def main(argv=None) -> int:
 
         print(str(e), file=sys.stderr)
         return 1
-    return server_mod.main(argv)
+    code: int = getattr(server_mod, entry)(argument)
+    return code
+
+
+def main(argv=None) -> int:
+    """Console entry point (``meshioplusplus-mcp``); runs on stdio."""
+    return _serve("main", argv)
+
+
+def run(args) -> int:
+    """The server as a parsed command line asks (the CLI's ``mcp`` verb)."""
+    return _serve("run", args)

@@ -15,6 +15,10 @@
 //  Main authors:    Vicente Mataix Ferrandiz
 //
 //
+// System includes
+#include <numbers>
+
+// Project includes
 #include "cli_internal.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 
@@ -25,6 +29,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                                          {{"float-format", {"-f"}, true},
                                           {"ascii", {"-a"}, false},
                                           {"appended", {}, false},
+                                          {"share-faces", {}, false},
                                           {"compression", {}, true},
                                           {"sets-to-int-data", {"-s"}, false},
                                           {"int-data-to-sets", {"-d"}, false},
@@ -46,6 +51,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                                           {"no-sequence", {}, false},
                                           {"heal", {}, false},
                                           {"sew-tolerance", {}, true},
+                                          {"cad-geometry", {}, true},
                                           {"json", {}, false}}}));
     if (p.positionals.size() != 2)
         throw std::runtime_error("convert requires exactly INFILE and OUTFILE");
@@ -59,6 +65,9 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     const bool appended = has_flag(p, "appended");
     if (ascii && appended)
         throw std::runtime_error("--ascii and --appended are mutually exclusive");
+    const bool share_faces = has_flag(p, "share-faces");
+    if (share_faces && has_opt(p, "compression"))
+        throw std::runtime_error("--share-faces and --compression are mutually exclusive");
 
     // Selective read: --points-only drops every data array, --arrays keeps only
     // the named ones. Connectivity is kept either way, so the output is still a
@@ -76,7 +85,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     // --time-step is not a narrowing option: no post-filter can recover a step
     // that was never read, so it goes to the reader or nowhere.
     cli_opt_int(p, "time-step", opts.mTimeStep);
-    // --piece keeps one partition / composite block of a partitioned file (VTKHDF)
+    // --piece keeps one partition / composite block of a partitioned file (VTKHDF, a CGNS base)
     // instead of the merged mesh. Like --time-step it cannot be emulated after the
     // fact, so it goes to the reader or fails there.
     if (has_opt(p, "piece")) {
@@ -122,6 +131,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         throw std::invalid_argument("--cloud cannot be combined with sequences or --mesh-name");
     if (sequence && has_opt(p, "compression"))
         throw std::invalid_argument("--compression is not available for a sequence");
+    if (sequence && share_faces)
+        throw std::invalid_argument("--share-faces is not available for a sequence");
     if (sequence)
         return convert_sequence(p, infile, outfile, in_fmt, out_fmt, opts, ascii, appended,
                                 float_fmt, extra_inputs);
@@ -130,13 +141,18 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
     // before the read so a bad flag combination fails immediately rather than
     // after loading a big mesh.
     const bool color = has_opt(p, "color-by");
-    const bool gltf_flags = has_opt(p, "split-angle") || has_opt(p, "up-axis");
+    const bool meshopt = has_opt(p, "compression") && opt_value(p, "compression") == "meshopt";
+    const bool gltf_flags = has_opt(p, "split-angle") || has_opt(p, "up-axis") || meshopt;
     std::string target_fmt;
     if (color || gltf_flags)
         target_fmt = meshioplusplus::resolve_write_format(outfile, out_fmt);
     if (gltf_flags && target_fmt != "gltf")
-        throw std::runtime_error("--split-angle/--up-axis only apply to glTF output, not '" +
-                                 target_fmt + "'");
+        throw std::runtime_error(
+            std::string(meshopt ? "--compression meshopt" : "--split-angle/--up-axis") +
+            (meshopt ? " only applies" : " only apply") + " to glTF output, not '" + target_fmt +
+            "'");
+    if (meshopt && (ascii || appended))
+        throw std::runtime_error("--compression and --ascii/--appended are mutually exclusive");
     if (!color) {
         for (const char* flag : {"component", "cmap", "vmin", "vmax", "nan-color"})
             if (has_opt(p, flag))
@@ -150,6 +166,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         if (ascii || appended)
             throw std::runtime_error(std::string(ascii ? "--ascii" : "--appended") +
                                      " has no meaning for " + target_fmt + " output");
+        if (share_faces)
+            throw std::runtime_error("--share-faces has no meaning for " + target_fmt + " output");
         if (target_fmt == "gltf" && has_flag(p, "colorbar"))
             throw std::runtime_error("--colorbar has no meaning for gltf output (svg/tikz only)");
     }
@@ -171,14 +189,19 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                 // NOLINTNEXTLINE(bugprone-empty-catch): the formats are resolved below
             } catch (const std::exception&) {
             }
-            const meshioplusplus::CadReadOptions cad = cli_cad_read_options(p);
+            meshioplusplus::CadReadOptions cad = cli_cad_read_options(p);
             const bool healing = cad.mHeal || cad.mSewTolerance > 0.0;
+            const bool chosen = cad.mGeometry != meshioplusplus::CadGeometry::Auto;
+            if (chosen && from != "step")
+                throw std::invalid_argument("--cad-geometry applies to STEP inputs");
             if (healing && from != "step" && from != "iges" && from != "openscad")
                 throw std::invalid_argument(
                     "--heal/--sew-tolerance apply to STEP, IGES and OpenSCAD inputs");
             if (to == "cad_json" &&
                 (from == "cad_json" || from == "step" || from == "iges" || from == "openscad")) {
                 brep.emplace();
+                if (!chosen)  // CAD JSON holds a B-rep only
+                    cad.mGeometry = meshioplusplus::CadGeometry::Brep;
                 if (from == "cad_json")
                     return meshioplusplus::read_cad_json(infile, *brep);
                 if (from == "step")
@@ -189,7 +212,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
                 scad_opts.mCad = cad;
                 return meshioplusplus::read_openscad(infile, *brep, scad_opts);
             }
-            if (healing) {
+            if (healing || chosen) {
                 meshioplusplus::BrepInfo info;
                 if (from == "step")
                     return meshioplusplus::read_step(infile, info, cad);
@@ -235,6 +258,8 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         cli_opt_double(p, "split-angle", gltf.mSplitAngle);
         if (has_opt(p, "up-axis"))
             gltf.mUpAxis = meshioplusplus::gltf_up_axis_from_name(opt_value(p, "up-axis"));
+        if (meshopt)
+            gltf.mCompression = meshioplusplus::GltfCompression::Meshopt;
         if (color) {
             gltf.mColorBy = opt_value(p, "color-by");
             gltf.mComponent = component;
@@ -252,7 +277,7 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         // file of the case.
         const std::string fmt = meshioplusplus::resolve_format(outfile, out_fmt);
         if (opt_value(p, "compression") != "gzip")
-            throw std::runtime_error("--compression: expected gzip, got '" +
+            throw std::runtime_error("--compression: expected gzip or meshopt, got '" +
                                      opt_value(p, "compression") + "'");
         if (fmt != "openfoam")
             throw std::runtime_error("--compression: format '" + fmt +
@@ -264,6 +289,17 @@ int cmd_convert(const std::vector<std::string>& rArgs) {
         wopts.mCodecSet = true;
         if (ascii)
             wopts.mEncoding = meshioplusplus::WriteEncoding::Ascii;
+        meshioplusplus::registry_write_ex(outfile, mesh, fmt, wopts);
+    } else if (share_faces) {
+        const std::string fmt = meshioplusplus::resolve_write_format(outfile, out_fmt);
+        meshioplusplus::WriteOptions wopts;
+        wopts.mShareFaces = true;
+        if (ascii || appended)
+            wopts.mEncoding = ascii ? meshioplusplus::WriteEncoding::Ascii
+                                    : meshioplusplus::WriteEncoding::RawAppended;
+        std::string why;
+        if (!meshioplusplus::registry_write_supports(fmt, wopts, why))
+            throw std::runtime_error("--share-faces: " + why);
         meshioplusplus::registry_write_ex(outfile, mesh, fmt, wopts);
     } else if (ascii) {
         std::string fmt = meshioplusplus::resolve_write_format(outfile, out_fmt);
@@ -610,7 +646,7 @@ void cli_print_regions_json(meshioplusplus::cli::JsonOut& rJson, const Mesh& rMe
 int cmd_regions(const std::vector<std::string>& rArgs) {
     static const char* const edits[] = {"union",  "intersection", "difference",
                                         "rename", "retag",        "delete"};
-    std::vector<cli_opt_spec> specs =
+    std::vector<CliOptSpec> specs =
         cli_specs({io_flag_specs(), {{"json", {}, false}, {"drop-inputs", {}, false}}});
     for (const char* e : edits)
         specs.push_back({e, {}, true});
@@ -620,20 +656,20 @@ int cmd_regions(const std::vector<std::string>& rArgs) {
         })) {
         if (p.positionals.size() != 2)
             throw std::runtime_error("regions: edits need exactly INFILE and OUTFILE");
-        std::vector<meshioplusplus::RegionEdit> edits;
+        std::vector<meshioplusplus::RegionEdit> requested;
         for (const auto& [name, value] : p.ordered)
             if (name != "input-format" && name != "output-format")
-                edits.push_back(cli_region_edit(name, value, !has_flag(p, "drop-inputs")));
+                requested.push_back(cli_region_edit(name, value, !has_flag(p, "drop-inputs")));
         Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-        Mesh out = meshioplusplus::edit_regions(mesh, edits);
+        Mesh out = meshioplusplus::edit_regions(mesh, requested);
         write_mesh_cli(p.positionals[1], out, opt_value(p, "output-format"));
         if (has_flag(p, "json")) {
             meshioplusplus::cli::JsonOut json(std::cout);
             cli_print_regions_json(json, out);
             return 0;
         }
-        std::cout << "<meshio++ mesh regions> (" << out.NumRegions() << ") after " << edits.size()
-                  << " edit(s)\n";
+        std::cout << "<meshio++ mesh regions> (" << out.NumRegions() << ") after "
+                  << requested.size() << " edit(s)\n";
         for (std::size_t i = 0; i < out.NumRegions(); ++i) {
             const meshioplusplus::Region& r = out.Region(i);
             std::cout << "  " << r.mName << " (" << meshioplusplus::region_kind_name(r.mKind)
@@ -822,12 +858,12 @@ std::string quality_value(double v) {
 std::string right(const std::string& rS, int w) {
     if (static_cast<int>(rS.size()) >= w)
         return rS;
-    return std::string(w - rS.size(), ' ') + rS;
+    return std::string(static_cast<std::size_t>(w) - rS.size(), ' ') + rS;
 }
 std::string left(const std::string& rS, int w) {
     if (static_cast<int>(rS.size()) >= w)
         return rS;
-    return rS + std::string(w - rS.size(), ' ');
+    return rS + std::string(static_cast<std::size_t>(w) - rS.size(), ' ');
 }
 
 int cmd_quality(const std::vector<std::string>& rArgs) {

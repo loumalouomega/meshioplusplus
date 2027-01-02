@@ -83,7 +83,7 @@ The report of `sweep_path`; `loft` has the same but `holonomy`, and its `length`
 
 A disk with a triangle core and rings of quads swept along a closed trefoil of 160 points gives 11,520 wedges and 7,680 hexahedra. [`check_conformity`](./check_conformity.md) finds no facet of more than two cells, every volume is positive, and a turn of 127.5 degrees is taken out. Along an S-bend in a plane, across its inflection, a point's distance to the plane is kept to 1e-12. `tests/cpp/test_sweep_path.cpp` holds a straight rail to `extrude` to 1e-12.
 
-The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/107_curved_swept_meshes.ipynb) draws it.
+The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/107_curved_swept_meshes.ipynb) draws it.
 
 ## Bindings
 

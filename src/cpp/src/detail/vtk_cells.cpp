@@ -25,6 +25,7 @@
 
 // Project includes
 #include "block_sink.hpp"
+#include "vtk_split.hpp"
 #include "meshioplusplus/detail/vtk_cells.hpp"
 #include "meshioplusplus/detail/vtu_binary.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -32,8 +33,7 @@
 #include "meshioplusplus/types.hpp"
 #include "meshioplusplus/vtk_common.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 void parallel_copy_i64(std::int64_t* pDst, const std::int64_t* pSrc, std::size_t n) {
     if (n == 0)
@@ -74,11 +74,7 @@ NDArray slice_rows(const NDArray& rA, std::size_t r0, std::size_t r1) {
     return out;
 }
 
-namespace {
-
-/// Rows `rIdx` of `rA` (any rank >= 1), as an owning array: what a polyhedron bucket needs,
-/// because its members are not contiguous in the file.
-NDArray vtkcells_gather_rows(const NDArray& rA, const std::vector<std::size_t>& rIdx) {
+NDArray vtk_gather_rows(const NDArray& rA, const std::vector<std::size_t>& rIdx) {
     std::size_t nc = 1;
     for (std::size_t k = 1; k < rA.Shape().size(); ++k)
         nc *= rA.Shape()[k];
@@ -95,13 +91,89 @@ NDArray vtkcells_gather_rows(const NDArray& rA, const std::vector<std::size_t>& 
     return out;
 }
 
-}  // namespace
+std::size_t vtk_split_count(std::int64_t VtkType, std::size_t NumNodes) {
+    switch (VtkType) {
+        case 0:
+            return 0;
+        case 2:
+            return NumNodes;
+        case 4:
+            return NumNodes < 2 ? 0 : NumNodes - 1;
+        case 6:
+            return NumNodes < 3 ? 0 : NumNodes - 2;
+        default:
+            return 1;
+    }
+}
+
+bool vtk_split_cells(const std::int64_t* pConn, const std::vector<std::int64_t>& rOffsets,
+                     const std::vector<std::int64_t>& rTypes, VtkSplitCells& rOut) {
+    if (std::none_of(rTypes.begin(), rTypes.end(), vtk_type_splits))
+        return false;
+    VtkSplitCells out;
+    const auto add = [&](std::int64_t Type, std::size_t Parent, const auto&... rNode) {
+        (out.mConn.push_back(rNode), ...);
+        out.mOffsets.push_back(static_cast<std::int64_t>(out.mConn.size()));
+        out.mTypes.push_back(Type);
+        out.mParent.push_back(Parent);
+    };
+    for (std::size_t c = 0; c < rTypes.size(); ++c) {
+        const std::int64_t begin = c == 0 ? 0 : rOffsets[c - 1];
+        const std::int64_t* p_node = pConn + begin;
+        const auto n = static_cast<std::size_t>(rOffsets[c] - begin);
+        const std::size_t parts = vtk_split_count(rTypes[c], n);
+        if (!vtk_type_splits(rTypes[c])) {
+            out.mConn.insert(out.mConn.end(), p_node, p_node + n);
+            add(rTypes[c], c);
+            continue;
+        }
+        for (std::size_t i = 0; i < parts; ++i) {
+            if (rTypes[c] == 2)
+                add(1, c, p_node[i]);
+            else if (rTypes[c] == 4)
+                add(3, c, p_node[i], p_node[i + 1]);
+            else if (i % 2 == 0)
+                add(5, c, p_node[i], p_node[i + 1], p_node[i + 2]);
+            else  // every other triangle of a strip runs the other way round
+                add(5, c, p_node[i + 1], p_node[i], p_node[i + 2]);
+        }
+    }
+    rOut = std::move(out);
+    return true;
+}
 
 std::vector<CellBlockInfo> summarize_cells(const std::vector<std::int64_t>& rOffsets,
                                            const std::vector<std::int64_t>& rTypes) {
+    std::vector<CellBlockInfo> blocks;
+    if (std::any_of(rTypes.begin(), rTypes.end(), vtk_type_splits)) {
+        if (rOffsets.size() != rTypes.size())
+            throw ReadError("VTK: a summary of poly-lines, poly-vertices or strips needs offsets");
+        // Counted, not taken apart: no connectivity has checked these offsets.
+        std::int64_t prev = 0, last_type = -1;
+        for (std::size_t c = 0; c < rTypes.size(); ++c) {
+            if (rOffsets[c] < prev)
+                throw ReadError("VTK: cell offsets decrease");
+            const auto size = static_cast<std::size_t>(rOffsets[c] - prev);
+            const std::size_t parts = vtk_split_count(rTypes[c], size);
+            prev = rOffsets[c];
+            if (parts == 0)
+                continue;
+            const std::int64_t type =
+                vtk_type_splits(rTypes[c]) ? rTypes[c] - 1 : rTypes[c];  // 2, 4, 6 -> 1, 3, 5
+            std::vector<CellBlockInfo> one =
+                summarize_cells({static_cast<std::int64_t>(size)}, {type});
+            if (type == last_type && one[0].mNodesPerCell == blocks.back().mNodesPerCell) {
+                blocks.back().mNumCells += parts;
+                continue;
+            }
+            one[0].mNumCells = parts;
+            blocks.push_back(std::move(one[0]));
+            last_type = type;
+        }
+        return blocks;
+    }
     const auto& vmap = vtk_to_meshio_type();
     const std::size_t ncells = rTypes.size();
-    std::vector<CellBlockInfo> blocks;
 
     std::size_t start = 0;
     while (start < ncells) {
@@ -155,6 +227,8 @@ std::vector<CellBlockInfo> summarize_cells(const std::vector<std::int64_t>& rOff
 bool cells_need_offsets(const std::vector<std::int64_t>& rTypes) {
     const auto& vmap = vtk_to_meshio_type();
     for (std::int64_t t : rTypes) {
+        if (vtk_type_splits(t))
+            return true;
         auto it = vmap.find(static_cast<int>(t));
         if (it != vmap.end() && is_special_cell(it->second))
             return true;
@@ -205,6 +279,26 @@ void reconstruct_cells(const std::int64_t* pConn, const std::vector<std::int64_t
                        const std::vector<std::int64_t>* pFaces,
                        const std::vector<std::int64_t>& rFaceOffsets, Mesh& rMesh,
                        std::vector<std::int64_t>* pFileToGlobal) {
+    VtkSplitCells split;
+    if (vtk_split_cells(pConn, rOffsets, rTypes, split)) {
+        std::unordered_map<std::string, NDArray> data;
+        for (const auto& [name, arr] : rCellDataRaw)
+            data.emplace(name, vtk_gather_rows(arr, split.mParent));
+        std::vector<std::int64_t> face_offsets;
+        if (rFaceOffsets.size() == rTypes.size())
+            for (const std::size_t parent : split.mParent)
+                face_offsets.push_back(rFaceOffsets[parent]);
+        std::vector<std::int64_t> part_to_global;
+        reconstruct_cells(split.mConn.data(), split.mOffsets, split.mTypes, data, pFaces,
+                          face_offsets, rMesh, &part_to_global);
+        if (pFileToGlobal) {
+            // A cell that became several is where its first part is.
+            pFileToGlobal->assign(rTypes.size(), -1);
+            for (std::size_t k = part_to_global.size(); k-- > 0;)
+                (*pFileToGlobal)[split.mParent[k]] = part_to_global[k];
+        }
+        return;
+    }
     const auto& vmap = vtk_to_meshio_type();
     const std::size_t ncells = rTypes.size();
     // The next global cell index a file cell will take.
@@ -335,7 +429,7 @@ void reconstruct_cells(const std::int64_t* pConn, const std::vector<std::int64_t
                 rMesh.AddPolyhedronBlock("polyhedron" + std::to_string(order[g]), std::move(flat),
                                          std::move(row_offsets), std::move(cell_face));
                 for (const auto& kv : rCellDataRaw)
-                    rMesh.AppendCellData(kv.first, vtkcells_gather_rows(kv.second, file_rows));
+                    rMesh.AppendCellData(kv.first, vtk_gather_rows(kv.second, file_rows));
             }
             start = end;
             continue;
@@ -488,5 +582,4 @@ std::size_t vtk_xml_header_bytes(const BlockShell& rShell) {
     return vtk_xml_header_bytes_of(rShell);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

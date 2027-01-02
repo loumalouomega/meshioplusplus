@@ -112,12 +112,16 @@ TEST(Providers, NoKernelNamesTheAddOn) {
     EXPECT_FALSE(cad_read_has_occt());
     EXPECT_FALSE(fit_cad_has_occt());
     EXPECT_STREQ(fit_cad_occt_version(), "");
+    // A STEP file is opened first: the triangles it may store need no kernel.
+    const std::string step = mt::temp_path(".step");
+    write_step(step, mt::make_mesh({{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, "tetra",
+                                   {{0, 1, 2, 3}}));
     for (bool iges : {false, true}) {
         try {
             if (iges)
                 read_iges("any.iges");
             else
-                read_step("any.step");
+                read_step(step);
             FAIL() << "expected Unsupported";
         } catch (const Unsupported& rErr) {
             EXPECT_NE(std::string(rErr.what()).find("meshioplusplus-occt"), std::string::npos);

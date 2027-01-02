@@ -35,8 +35,7 @@
 #include <functional>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Eigen-decomposition of a symmetric 3x3 matrix by cyclic Jacobi sweeps.
@@ -93,5 +92,4 @@ bool lsq_circle_kasa(const std::vector<double>& rX, const std::vector<double>& r
 bool lsq_circle_geometric(const std::vector<double>& rX, const std::vector<double>& rY, double& rCx,
                           double& rCy, double& rR, int MaxIterations = 50);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

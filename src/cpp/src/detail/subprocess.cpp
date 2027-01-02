@@ -38,6 +38,7 @@
 
 #include <atomic>
 #else
+// NOLINTNEXTLINE(modernize-deprecated-headers): POSIX's mkdtemp is not in <cstdlib>
 #include <stdlib.h>  // mkdtemp
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -249,6 +250,7 @@ ProcessResult run_process_ex(const std::vector<std::string>& rArgv, const std::s
     // program directly (no shell), with its output in the log.
     std::vector<std::string> args = rArgv;
     std::vector<char*> argv;
+    argv.reserve(args.size());
     for (std::string& r_arg : args)
         argv.push_back(r_arg.data());
     argv.push_back(nullptr);

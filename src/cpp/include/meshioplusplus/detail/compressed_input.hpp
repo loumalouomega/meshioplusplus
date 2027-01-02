@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -42,8 +43,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A whole-file compression wrapper.
 enum class Compression : std::int32_t {
@@ -88,7 +88,8 @@ MESHIOPLUSPLUS_API std::string decompressed_name(const std::string& rPath, Compr
 
 /**
  * @brief A compressed file decompressed into a private temporary directory,
- * removed again when this goes out of scope.
+ * removed again when this goes out of scope. The compressed data file beside a Fluent
+ * `run.cas.gz` (`run.dat.gz`) is decompressed next to it.
  */
 class MESHIOPLUSPLUS_API DecompressedFile {
 public:
@@ -110,5 +111,4 @@ private:
     std::string mPath;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

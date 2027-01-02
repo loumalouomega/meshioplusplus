@@ -36,10 +36,13 @@
  * result's index maps and counters -- so `tools/bench_ops.sh --check` can
  * prove a row's output is byte-identical across parallel backends and thread
  * counts (roadmap §3, "The determinism check the section assumes"). The warmup
- * run is the one hashed, so hashing never enters a timing.
+ * run is the one hashed, so hashing never enters a timing. `--canonical` hashes the
+ * values without their width, to compare mesh backends (`mesh_digest.hpp`).
  *
  * Usage: `meshioplusplus_bench_ops [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash]
- * [--instructions] [--list]`.
+ * [--canonical] [--dump DIR] [--instructions] [--list]`. `--dump` (with `--hash
+ * --canonical`) writes what each row hashes to `DIR/<op>_<cells>.bin`, which
+ * `tools/compare_digests.py` compares between platforms.
  *
  * `--instructions` replaces the timed runs by one run between Cachegrind's
  * start and stop requests, after the untimed warmup that builds the row's
@@ -111,6 +114,7 @@
 #include "meshioplusplus/operations/crop.hpp"
 #include "meshioplusplus/operations/extrude.hpp"
 #include "meshioplusplus/operations/find_intersections.hpp"
+#include "meshioplusplus/operations/multiscale_graph.hpp"
 #include "meshioplusplus/operations/neighbors.hpp"
 #include "meshioplusplus/operations/tet_poly.hpp"
 #include "meshioplusplus/operations/thickness.hpp"
@@ -464,8 +468,8 @@ void bench_ops_sparsify_gmsh22(const std::string& rPath) {
 void bench_ops_sparsify_abaqus(const std::string& rPath) {
     std::vector<std::string> lines = bench_ops_lines(bench_ops_read_text(rPath));
     for (std::size_t i = 0; i < lines.size(); ++i) {
-        const bool nodes = lines[i].rfind("*NODE", 0) == 0;
-        if (!nodes && lines[i].rfind("*ELEMENT", 0) != 0)
+        const bool nodes = lines[i].starts_with("*NODE");
+        if (!nodes && !lines[i].starts_with("*ELEMENT"))
             continue;
         std::size_t last = i + 1;
         while (last < lines.size() && !lines[last].empty() && lines[last][0] != '*')
@@ -505,12 +509,12 @@ void bench_ops_sparsify_nastran(const std::string& rPath) {
     };
     for (std::size_t i = 0; i < lines.size(); ++i) {
         std::string& l = lines[i];
-        if (l.rfind("GRID*", 0) == 0) {
+        if (l.starts_with("GRID*")) {
             field(l, 8, 16, true);
             grid_first = std::min(grid_first, i);
             grid_last = i + 2;
             ++i;  // its continuation line
-        } else if (l.rfind("C", 0) == 0 && l.size() > 8 && l.rfind("CTETRA", 0) == 0) {
+        } else if (l.starts_with("C") && l.size() > 8 && l.starts_with("CTETRA")) {
             field(l, 8, 8, true);
             for (std::size_t at = 24; at < l.size(); at += 8)
                 field(l, at, 8, true);
@@ -770,6 +774,8 @@ int main(int argc, char** argv) {
     std::vector<std::string> ops;
     int runs = 3;
     bool hash = false;
+    bool canonical = false;
+    std::string dump;
     bool instructions = false;
     bool allocs = false;
     bool list = false;
@@ -789,6 +795,10 @@ int main(int argc, char** argv) {
             runs = std::max(1, std::atoi(argv[++i]));
         } else if (a == "--hash") {
             hash = true;
+        } else if (a == "--canonical") {
+            canonical = true;
+        } else if (a == "--dump" && i + 1 < argc) {
+            dump = argv[++i];
         } else if (a == "--instructions") {
             instructions = true;
         } else if (a == "--allocs") {
@@ -796,10 +806,11 @@ int main(int argc, char** argv) {
         } else if (a == "--list") {
             list = true;
         } else {
-            std::fprintf(stderr,
-                         "usage: %s [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash] "
-                         "[--instructions] [--allocs] [--list]\n",
-                         argv[0]);
+            std::fprintf(
+                stderr,
+                "usage: %s [--tier S|M|L|XL]... [--ops a,b,...] [--runs N] [--hash] [--canonical] "
+                "[--dump DIR] [--instructions] [--allocs] [--list]\n",
+                argv[0]);
             return 2;
         }
     }
@@ -928,8 +939,18 @@ int main(int argc, char** argv) {
         const auto row = [&](const char* pOp, const Hashed& rFn) {
             if (!wanted(pOp))
                 return;
-            MeshDigest digest;
+            MeshDigest digest(canonical);
+            std::FILE* p_dump = nullptr;
+            if (hash && !dump.empty()) {
+                const std::string path = dump + "/" + pOp + "_" + std::to_string(ncells) + ".bin";
+                p_dump = std::fopen(path.c_str(), "wb");
+                if (p_dump == nullptr)
+                    std::fprintf(stderr, "cannot write %s\n", path.c_str());
+            }
+            digest.DumpTo(p_dump);
             rFn(hash ? &digest : nullptr);  // warmup, hashed with --hash
+            if (p_dump != nullptr)
+                std::fclose(p_dump);
             char dig[24] = "";
             if (hash)
                 std::snprintf(dig, sizeof dig, "%016llx",
@@ -2731,6 +2752,22 @@ int main(int argc, char** argv) {
                 pD->U64(static_cast<std::uint64_t>(r.mPoissonIterations));
             }
         });
+        for (const auto coarsening :
+             {mio::MultiscaleCoarsening::Bistride, mio::MultiscaleCoarsening::Decimate}) {
+            const bool bistride = coarsening == mio::MultiscaleCoarsening::Bistride;
+            row(bistride ? "multiscale_graph" : "multiscale_graph_decimate", [&](MeshDigest* pD) {
+                mio::MultiscaleGraphOptions o;
+                o.mCoarsening = coarsening;
+                auto g = mio::multiscale_graph(bistride ? volume : surface, o);
+                if (!pD)
+                    return;
+                for (const auto& level : g.mLevels)
+                    for (const NDArray* p_array :
+                         {&level.mEdgeIndex, &level.mEdgeFeatures, &level.mIndptr, &level.mIndices,
+                          &level.mWeights})
+                        pD->Array(*p_array);
+            });
+        }
         row("streamlines", [&](MeshDigest* pD) {
             mio::StreamlinesOptions o;
             o.mArray = "velocity";

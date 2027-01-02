@@ -459,6 +459,26 @@ step('exodus SPHERE elements and per-element attributes round-trip', () => {
     assert.deepEqual(Array.from(radius[0]), [0.5, 0.25, 0.125]);
 });
 
+step('exodus keeps its records and assemblies through {info}', () => {
+    const quads = {
+        points: [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 2, 0, 0, 2, 1, 0],
+        dim: 3,
+        cells: [{ type: 'quad', data: [0, 1, 2, 3, 1, 4, 5, 2], nodesPerCell: 4 }],
+        regions: [{ name: 'plate', kind: 'cell', dim: 2, tag: 7, entries: [0, 1] }],
+    };
+    const info = {
+        format: 'exodus',
+        infoRecords: ['made by the smoke test'],
+        qaRecords: [['smoke', '1.0', '2026/12/31', '10:00:00']],
+        assemblies: [{ name: 'all', id: 100, type: 1, members: ['plate'] }],
+    };
+    m.writeMesh('/info.exo', quads, 'exodus', { info });
+    const back = m.readMeshSelective('/info.exo', { format: 'exodus', info: true });
+    assert.deepEqual(back.info, info);
+    m.writeMesh('/info2.exo', back, 'exodus');
+    assert.deepEqual(m.readMeshSelective('/info2.exo', { format: 'exodus', info: true }).info, info);
+});
+
 step('an ASCII read still works after netCDF/HDF5 has run (stack-size guard)', () => {
     // Regression guard for a silent, global corruption, not a niceties check.
     // HDF5's and netCDF-4's frames overran Emscripten's default 64 KiB stack,
@@ -2766,6 +2786,8 @@ step('every binding is reachable through the wrapper', () => {
         'tetrahedralize',
         'hasZstd',
         'hasLz4',
+        'hasMeshopt',
+        'hasDraco',
         'hasBzip2',
         'buildFlavour',
         'fitCad',
@@ -2955,11 +2977,30 @@ step('availableFormats reports what this build can read and write', () => {
     // Emscripten build never links: compiled out, like KaHIP.
     for (const fmt of ['vtx', 'szplt'])
         assert.ok(!readers.includes(fmt) && !writers.includes(fmt), `unexpected format: ${fmt}`);
-    // STEP is written as a faceted solid by every build; STEP and IGES are
-    // read only where OpenCASCADE is linked, the full artifact (roadmap 6.2.1).
+    // STEP goes both ways in every build (a B-rep is read by the full one); IGES
+    // is read only where OpenCASCADE is linked, the full artifact (roadmap 6.2.1).
     assert.ok(writers.includes('step') && !writers.includes('iges'));
-    for (const fmt of ['step', 'iges'])
-        assert.equal(readers.includes(fmt), full, `${fmt} reader in the ${full ? 'full' : 'lean'} build`);
+    assert.ok(readers.includes('step'));
+    assert.equal(readers.includes('iges'), full, `iges reader in the ${full ? 'full' : 'lean'} build`);
+});
+
+step('STEP: the triangles a file stores need no CAD kernel', () => {
+    m.FS.writeFile('/face.step', [
+        "ISO-10303-21;",
+        "HEADER;",
+        "ENDSEC;",
+        "DATA;",
+        "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));",
+        "#2=TRIANGULATED_FACE('',#1,3,(),$,(),((1,2,3)));",
+        "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),$);",
+        "ENDSEC;",
+        "END-ISO-10303-21;",
+    ].join('\n'));
+    for (const geometry of ['auto', 'tessellated']) {
+        const mesh = m.readMeshSelective('/face.step', { cadRead: { geometry } });
+        assert.equal(mesh.points.length, 9);
+    }
+    assert.throws(() => m.readMeshSelective('/face.step', { cadRead: { geometry: 'mesh' } }), /tessellated/);
 });
 
 step('MMG: the full artifact remeshes, the lean one names it (roadmap 3.1.8)', () => {
@@ -3010,8 +3051,8 @@ step('the stays-out set is exactly what this artifact reports (roadmap 6.2.4)', 
     // stay out of the lean pair; the full artifact adds OpenCASCADE, the codecs
     // KaHIP and Netgen.
     const expected = full
-        ? { hasOcct: true, hasZstd: true, hasLz4: true, hasBzip2: true, hasKahip: true, hasNetgen: true, hasMmg: true }
-        : { hasOcct: false, hasZstd: false, hasLz4: false, hasBzip2: false, hasKahip: false, hasNetgen: false, hasMmg: false };
+        ? { hasOcct: true, hasZstd: true, hasLz4: true, hasMeshopt: true, hasDraco: true, hasBzip2: true, hasKahip: true, hasNetgen: true, hasMmg: true }
+        : { hasOcct: false, hasZstd: false, hasLz4: false, hasMeshopt: false, hasDraco: false, hasBzip2: false, hasKahip: false, hasNetgen: false, hasMmg: false };
     for (const [name, value] of Object.entries(expected))
         assert.equal(m[name](), value, name);
     assert.equal(m.hasCgnslib(), true);
@@ -3228,13 +3269,20 @@ step('parameterized glTF writes colour and preserves the written-paths contract'
     const mesh = {points: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), dim: 3,
         cells: [{type: 'triangle', data: new Int32Array([0, 1, 2]), nodesPerCell: 3}],
         point_data: {temperature: new Float64Array([0, 1, 2])}};
-    const paths = m.writeGltf('/colored.gltf', mesh,
-        {colorBy: 'temperature', cmap: 'turbo', vmin: 0, vmax: 2, upAxis: 'x', scale: 0.001});
+    const options = {colorBy: 'temperature', cmap: 'turbo', vmin: 0, vmax: 2, upAxis: 'x', scale: 0.001};
+    const paths = m.writeGltf('/colored.gltf', mesh, options);
     assert.ok(paths.includes('/colored.gltf'));
     assert.ok(paths.includes('/colored.bin'));
     const json = JSON.parse(m.FS.readFile('/colored.gltf', {encoding: 'utf8'}));
     assert.ok(json.meshes[0].primitives[0].attributes.COLOR_0 !== undefined);
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {scale: -1}));
+    assert.throws(() => m.writeGltf('/bad.gltf', mesh, {compression: 'draco'}), /compression/);
+    if (m.hasMeshopt()) {
+        m.writeGltf('/packed.glb', mesh, {...options, compression: 'meshopt'});
+        assert.equal(m.meshesEqual(m.readMesh('/packed.glb'), m.readMesh('/colored.gltf'), 0, 0, false), true);
+    } else {
+        assert.throws(() => m.writeGltf('/packed.glb', mesh, {compression: 'meshopt'}), /MESHOPT/);
+    }
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {upAxis: 'bad'}));
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {unknown: true}));
 });
@@ -6308,6 +6356,20 @@ step('tile returns a tileset', () => {
     assert.throws(() => m.tile(cubeSurface, { depth: 2 }), /depth/);
 });
 
+step('multiscaleGraph', () => {
+    const g = m.multiscaleGraph(cubeSurface, { numLevels: 1, worldRadius: 1.1 });
+    assert.equal(g.levels.length, 2);
+    const [fine, coarse] = g.levels;
+    assert.equal(fine.pointDim, 3);
+    assert.equal(fine.edgeIndex.length, 2 * 2 * 18);
+    assert.equal(fine.edgeFeatures.length, 4 * 2 * 18);
+    assert.equal(fine.indptr[8], fine.weights.length);
+    assert.equal(coarse.points.length, 3 * fine.ids.length);
+    assert.equal(coarse.ids, null);
+    assert.equal(g.worldEdgeIndex.length, 0); // every pair that near has an edge
+    assert.throws(() => m.multiscaleGraph(cubeSurface, { coarsening: 'random' }), /unknown/);
+});
+
 step('adjacency and writeGraph', () => {
     const g = m.adjacency(cubeSurface);
     assert.equal(g.indptr.length, 9);
@@ -6533,6 +6595,39 @@ step('findInterface, contactPairs and splitInterface', () => {
     assert.equal(split.report.numDuplicatedPoints, 3);
     assert.equal(split.report.numCohesiveCells, 1);
     assert.equal(split.mesh.cells[1].type, 'wedge');
+});
+
+step('createMcpServer: messages, MEMFS tools and a JavaScript tool', () => {
+    m.FS.mkdirTree('/mcp');
+    const server = m.createMcpServer({ root: '/mcp', name: 'app' });
+    const ask = (method, params) =>
+        JSON.parse(server.handle({ jsonrpc: '2.0', id: 1, method, params })).result;
+    const call = (name, args) => ask('tools/call', { name, arguments: args });
+    assert.equal(ask('initialize', {}).serverInfo.name, 'app');
+    assert.equal(
+        server.handle('{"jsonrpc":"2.0","method":"notifications/initialized"}'), null);
+    assert.ok(ask('tools/list', {}).tools.length > 150);
+
+    const ball = call('icosa_sphere', { output_path: 'ball.vtk', subdivisions: 1 });
+    assert.ok(!ball.isError, ball.content[0].text);
+    assert.equal(m.readMesh('/mcp/ball.vtk').points.length, 3 * 42);
+    assert.equal(call('info', { input_path: 'ball.vtk' }).structuredContent.num_points, 42);
+    assert.ok(call('info', { input_path: '../ball.vtk' }).isError);
+
+    server.addTool('selection', 'What is selected.',
+        { type: 'object', properties: { n: { type: 'integer' } }, required: ['n'] },
+        ({ n }) => ({ ids: Array.from({ length: n }, (_, i) => i) }));
+    server.addTool('broken', '', null, () => { throw new Error('no selection'); });
+    assert.deepEqual(call('selection', { n: 3 }).structuredContent, { ids: [0, 1, 2] });
+    assert.ok(call('selection', {}).isError);
+    const broken = call('broken', {});
+    assert.ok(broken.isError && broken.content[0].text.includes('no selection'));
+    assert.throws(() => server.addTool('info', '', null, () => 0), /already/);
+    server.free();
+    server.free();
+    assert.throws(() => server.handle('{}'), /already-freed/);
+    assert.throws(() => m.createMcpServer({ tools: ['no_such_tool'] }), /no_such_tool/);
+    assert.throws(() => m.createMcpServer({ root: '' }), /root is empty/);
 });
 
 if (failed) {

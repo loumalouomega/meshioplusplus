@@ -44,8 +44,7 @@
 // Project includes (private, not installed)
 #include "dtype_table.hpp"
 
-namespace meshioplusplus {
-namespace xdmfcommon {
+namespace meshioplusplus::xdmfcommon {
 
 const char* meshio_to_xdmf(const std::string& rT) {
     static const std::unordered_map<std::string, const char*> m = {
@@ -154,7 +153,9 @@ NDArray concat_cell_data(const Mesh& rMesh, const std::string& rName) {
 
 std::vector<NDArray> split_raw_cell_data(const NDArray& rRaw,
                                          const std::vector<std::size_t>& rSizes) {
-    std::size_t ncols = rRaw.Ndim() >= 2 ? rRaw.Shape()[1] : 1;
+    std::size_t ncols = 1;
+    for (std::size_t d = 1; d < rRaw.Ndim(); ++d)
+        ncols *= rRaw.Shape()[d];
     std::size_t total = 0;
     for (std::size_t bs : rSizes) {
         if (bs > rRaw.Size() || total > rRaw.Size() - bs)
@@ -347,7 +348,7 @@ void DataItemStore::OpenExisting() {
     // it holds.
     int next = 0;
     for (const std::string& r_name : h5::link_names(mImpl->mH5File)) {
-        if (r_name.rfind("data", 0) != 0)
+        if (!r_name.starts_with("data"))
             continue;
         const std::string digits = r_name.substr(4);
         if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos)
@@ -400,8 +401,8 @@ std::string DataItemStore::Store(const NDArray& rArr) {
                 detail::snprintf_c(buf, sizeof(buf), f32 ? "%.7e" : "%.16e",
                                    detail::read_double(rArr, i));
             } else {
-                std::snprintf(buf, sizeof(buf), "%lld",
-                              static_cast<long long>(detail::read_int(rArr, i)));
+                (void)std::snprintf(buf, sizeof(buf), "%lld",
+                                    static_cast<long long>(detail::read_int(rArr, i)));
             }
             if (cc)
                 text += " ";
@@ -412,5 +413,4 @@ std::string DataItemStore::Store(const NDArray& rArr) {
     return text;
 }
 
-}  // namespace xdmfcommon
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::xdmfcommon

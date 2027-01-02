@@ -1,0 +1,9 @@
+[project]
+name = "meshioplusplus-desktop-extension"
+version = "23.1.1"
+description = "The meshio++ MCP server as a desktop extension"
+requires-python = ">=3.11"
+dependencies = ["meshioplusplus[mcp]==23.1.1", "h5py", "netCDF4"]
+
+[tool.uv]
+package = false

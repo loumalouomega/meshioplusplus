@@ -5,10 +5,12 @@ Latest official up-to-date documentation and a reference C implementation at
 """
 
 import struct
+import tempfile
 from ctypes import c_double, c_float
 
 import numpy as np
 
+from .. import _read_limits as read_limits
 from .._common import _pick_first_int_data, warn
 from .._exceptions import ReadError, WriteError
 from .._files import open_file
@@ -19,12 +21,27 @@ from ..medit_sol._medit_sol import components as _sol_components
 from ._medit_internal import medit_codes
 
 
+def _without_comments(f):
+    """``f``, or a temporary file without its comments: ``numpy.fromfile`` reads the
+    rows, and stops at one."""
+    text = f.read()
+    f.seek(0)
+    if "#" not in text:
+        return f
+    plain = tempfile.TemporaryFile("w+", encoding="utf-8")
+    plain.writelines(
+        line.partition("#")[0] + "\n" for line in text.splitlines() if line[:1] != "#"
+    )
+    plain.seek(0)
+    return plain
+
+
 def read(filename):
     if str(filename)[-1] == "b":
         with open_file(filename, "rb") as f:
             return read_binary_buffer(f)
-    with open_file(filename) as f:
-        return read_ascii_buffer(f)
+    with open_file(filename) as f, _without_comments(f) as plain:
+        return read_ascii_buffer(plain)
 
 
 def _produce_dtype(string_type, dim, itype, ftype):
@@ -432,7 +449,7 @@ def read_ascii_buffer(f):
                     raise ReadError(
                         "Medit: cannot tell the dimension from the Vertices rows"
                     )
-            rest = np.fromfile(
+            rest = read_limits.fromfile(
                 f,
                 count=(num_verts - (1 if first else 0)) * (dim + 1),
                 dtype=dtype,
@@ -448,7 +465,7 @@ def read_ascii_buffer(f):
             # The first value is the number of elements
             num_cells = int(f.readline())
 
-            out = np.fromfile(
+            out = read_limits.fromfile(
                 f, count=num_cells * (points_per_cell + 1), dtype=int, sep=" "
             ).reshape(num_cells, points_per_cell + 1)
 
@@ -464,55 +481,59 @@ def read_ascii_buffer(f):
                     f"{len(reference)}"
                 )
             values = len(reference) * len(reference[0])
-            tuples = np.fromfile(f, count=values, dtype=int, sep=" ")
+            tuples = read_limits.fromfile(f, count=values, dtype=int, sep=" ")
             if len(tuples) != values:
                 raise ReadError(f"Medit: {items[0]} is truncated")
             perms[cell_type] = _ordering_permutation(cell_type, tuples)
         elif items[0] in _ID_LIST_KEYWORDS:
             # Vertex or element ids (1-based), kept as a region.
             count = int(f.readline())
-            ids = np.fromfile(f, count=count, dtype=int, sep=" ")
+            ids = read_limits.fromfile(f, count=count, dtype=int, sep=" ")
             id_lists[items[0]] = ids - 1
         elif items[0] == "Normals":
             num_normals = int(f.readline())
-            normals = np.fromfile(f, count=num_normals * dim, dtype=dtype, sep=" ")
+            normals = read_limits.fromfile(
+                f, count=num_normals * dim, dtype=dtype, sep=" "
+            )
             normals = normals.reshape(num_normals, dim)
         elif items[0] == "NormalAtVertices":
             num_normal_at_vertices = int(f.readline())
-            normal_at = np.fromfile(
+            normal_at = read_limits.fromfile(
                 f, count=num_normal_at_vertices * 2, dtype=int, sep=" "
             ).reshape(num_normal_at_vertices, 2)
         elif items[0] == "Tangents":
             num_tangents = int(f.readline())
-            tangents = np.fromfile(f, count=num_tangents * dim, dtype=dtype, sep=" ")
+            tangents = read_limits.fromfile(
+                f, count=num_tangents * dim, dtype=dtype, sep=" "
+            )
             tangents = tangents.reshape(num_tangents, dim)
         elif items[0] == "TangentAtVertices":
             num_tangent_at_vertices = int(f.readline())
-            tangent_at = np.fromfile(
+            tangent_at = read_limits.fromfile(
                 f, count=num_tangent_at_vertices * 2, dtype=int, sep=" "
             ).reshape(num_tangent_at_vertices, 2)
         elif items[0] == "SubDomainFromMesh":
             # those are just discarded
             num_sub_domain_from_mesh = int(f.readline())
-            np.fromfile(
+            read_limits.fromfile(
                 f, count=num_sub_domain_from_mesh * 4, dtype=int, sep=" "
             ).reshape(num_sub_domain_from_mesh, 4)
         elif items[0] == "VertexOnGeometricVertex":
             # those are just discarded
             num_vertex_on_geometric_vertex = int(f.readline())
-            np.fromfile(
+            read_limits.fromfile(
                 f, count=num_vertex_on_geometric_vertex * 2, dtype=int, sep=" "
             ).reshape(num_vertex_on_geometric_vertex, 2)
         elif items[0] == "VertexOnGeometricEdge":
             # those are just discarded
             num_vertex_on_geometric_edge = int(f.readline())
-            np.fromfile(
+            read_limits.fromfile(
                 f, count=num_vertex_on_geometric_edge * 3, dtype=float, sep=" "
             ).reshape(num_vertex_on_geometric_edge, 3)
         elif items[0] == "EdgeOnGeometricEdge":
             # those are just discarded
             num_edge_on_geometric_edge = int(f.readline())
-            np.fromfile(
+            read_limits.fromfile(
                 f, count=num_edge_on_geometric_edge * 2, dtype=int, sep=" "
             ).reshape(num_edge_on_geometric_edge, 2)
         elif items[0] == "Identifier" or items[0] == "Geometry":
@@ -520,9 +541,9 @@ def read_ascii_buffer(f):
         elif items[0] in _SOL_KEYWORDS:
             # A solution inside the mesh file: its home is a `.sol` beside it.
             num_rows = int(f.readline())
-            head = np.fromfile(f, count=1, dtype=int, sep=" ")
+            head = read_limits.fromfile(f, count=1, dtype=int, sep=" ")
             num_types = int(head[0]) if len(head) else -1
-            types = np.fromfile(f, count=max(num_types, 0), dtype=int, sep=" ")
+            types = read_limits.fromfile(f, count=max(num_types, 0), dtype=int, sep=" ")
             if (
                 num_rows < 0
                 or num_types < 1
@@ -531,7 +552,9 @@ def read_ascii_buffer(f):
             ):
                 raise ReadError(f"Medit: {items[0]} has an impossible header")
             total = sum(_sol_components(int(t), dim) for t in types)
-            values = np.fromfile(f, count=num_rows * total, dtype=float, sep=" ")
+            values = read_limits.fromfile(
+                f, count=num_rows * total, dtype=float, sep=" "
+            )
             if len(values) != num_rows * total:
                 raise ReadError(f"Medit: {items[0]} is truncated")
             warn(

@@ -56,6 +56,12 @@ mesh.CellData("gmsh:physical", blockIndex);
 
 Dtype rules: MESHIO stores arrays exactly as received; NATIVE and KRATOS canonicalize **within kind** (floats → Float64, ints → Int64 — an integer tag array never becomes float, so "first integer cell_data is the tag" format conventions survive). Owning arrays that are already canonical are *moved*, not copied, and readers produce canonical dtypes almost everywhere, so ingest is near-free. One observable consequence: under NATIVE/KRATOS, a file with Float32 points is re-written as Float64.
 
+**The three give the same results.** `MESH_BACKENDS="MESHIO NATIVE KRATOS" tools/bench_ops.sh out.csv "SEQ" "1" -- --hash --tier S --runs 1` runs every operation row on each and compares [canonical digests](./benchmarks.md#determinism-check), which hash values without their width; the weekly workflow repeats it. Two rows of 257 differ (December 2026), and the script expects them:
+
+| Row | Cause |
+| --- | --- |
+| `refine_narrow`, `elevate_narrow` | Both compute new nodes from `float32` input. MESHIO stores the result in the input's own dtype, rounding each midpoint to `float32`; NATIVE and KRATOS widened the input when it arrived and keep the `float64` midpoint |
+
 ## The NATIVE backend
 
 `meshioplusplus::NativeMesh` (`backends/native_mesh.hpp`) adds a fast-consumer surface on top of the uniform API:

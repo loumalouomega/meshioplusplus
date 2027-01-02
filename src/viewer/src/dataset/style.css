@@ -37,6 +37,28 @@
     white-space: nowrap;
 }
 
+.ethumb,
+.ethumb img {
+    display: block;
+    flex: none;
+    width: 32px;
+    height: 24px;
+    object-fit: cover;
+    border-radius: 3px;
+}
+
+.ethumb[hidden],
+#d-thumb[hidden] {
+    display: none;
+}
+
+#d-thumb img {
+    display: block;
+    width: 100%;
+    border-radius: 6px;
+    margin-bottom: 0.5rem;
+}
+
 .chip {
     font-size: 0.7rem;
     padding: 0.05rem 0.4rem;

@@ -46,8 +46,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/smooth.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief The nodes `smooth(rTetMesh, rOptions)` would hold still: the
@@ -82,5 +81,4 @@ std::int64_t smooth_odt_pass(std::vector<double>& rXyz,
                              const SmoothOptions& rOptions, const std::vector<std::int64_t>& rStart,
                              const std::vector<std::int64_t>& rAt);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

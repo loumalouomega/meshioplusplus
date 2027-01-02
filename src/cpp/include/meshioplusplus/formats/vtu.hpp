@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -35,9 +36,8 @@
  * is `base64(header[nblocks, blocksize=32768, last_block_size,
  * csize_0..csize_{n-1}])` followed by a **separate** base64 blob of
  * `concat(compressed_block_0..n-1)` — header fields use the file's declared
- * `header_type` dtype throughout. The C++ writer always declares
- * `byte_order="LittleEndian"` (unlike the Python writer, which records the
- * host's native order).
+ * `header_type` dtype throughout. The data is in the host's byte order, which
+ * `byte_order` records.
  *
  * The reader also takes `<AppendedData>` (raw or base64, in either byte
  * order), several `<Piece>` elements (concatenated), polyhedron cells mixed
@@ -65,8 +65,8 @@ namespace meshioplusplus {
  * Emits `<Points>`, `<Cells>` (connectivity/offsets/types, using the full
  * VTK cell-type set including Lagrange high-order cells), `<PointData>`/
  * `<CellData>` (generic key mapping; `cell_sets` round-trip as extra data
- * arrays), and `<FieldData>`. 2D points are silently padded to 3D. Byte
- * order is always declared `LittleEndian`.
+ * arrays), and `<FieldData>`. 2D points are silently padded to 3D. The
+ * byte order is the host's, and declared.
  *
  * @param rPath filesystem path to write
  * @param rMesh the mesh to write
@@ -75,8 +75,7 @@ namespace meshioplusplus {
  * @param zlib true additionally zlib-compresses binary DataArrays in
  *        32768-byte blocks (ignored when `binary` is false); lzma is not
  *        supported by the C++ writer
- * @throws WriteError if the mesh contains polyhedron cells, an unknown cell
- *         type, or the output path cannot be opened
+ * @throws WriteError if the mesh contains an unknown cell type, or the output path cannot be opened
  * @note cell_data key handled specially: `cell_sets` become extra
  *       `<CellData>` arrays (VTU has no native set concept).
  */
@@ -93,11 +92,16 @@ MESHIOPLUSPLUS_API void write_vtu(const std::string& rPath, const Mesh& rMesh, b
  * `vtkZSTDDataCompressor`, which is a **meshio++ extension**: VTK ships no
  * ZSTD compressor, so such a file is readable by meshio++ but not by ParaView.
  *
+ * @param ShareFaces store a face of two polyhedra once (since v24.0.0): the
+ *        four-array layout of VTK XML 2.5, where the second cell names the face
+ *        as `-(n + 1)`. Older VTK readers, and the default here, know only the
+ *        `faces`/`faceoffsets` stream with one copy per cell. No effect on a mesh
+ *        without polyhedra.
  * @throws WriteError naming the CMake option when the codec was not compiled
  *         into this build.
  */
 MESHIOPLUSPLUS_API void write_vtu_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
-                     detail::VtkCodec codec);
+                                        detail::VtkCodec codec, bool ShareFaces = false);
 
 /**
  * @brief Write a `.vtu` with its arrays in one raw `<AppendedData>` section
@@ -108,12 +112,13 @@ MESHIOPLUSPLUS_API void write_vtu_codec(const std::string& rPath, const Mesh& rM
  * compressed blocks -- follow the XML unencoded, after the section's leading
  * underscore: no base64 on either side. VTK, ParaView and vtk.js read it, as
  * does `read_vtu`. `VtkCodec::None` writes the payloads uncompressed.
+ * @p ShareFaces is `write_vtu_codec`'s.
  *
  * @throws WriteError naming the CMake option when the codec was not compiled
  *         into this build.
  */
 MESHIOPLUSPLUS_API void write_vtu_appended(const std::string& rPath, const Mesh& rMesh,
-                                           detail::VtkCodec codec);
+                                           detail::VtkCodec codec, bool ShareFaces = false);
 
 /**
  * @brief Read a `.vtu` file.

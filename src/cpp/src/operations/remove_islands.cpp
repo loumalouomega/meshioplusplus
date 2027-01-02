@@ -94,10 +94,10 @@ RemoveIslandsResult remove_islands(const Mesh& rMesh, const RemoveIslandsOptions
     double total_area = 0.0;
     std::size_t g = 0;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const bool face =
             !cb.IsPolyhedron() &&
-            (type.rfind("polygon", 0) == 0 || cell_type_dimension(cell_type_from_name(type)) == 2);
+            (type.starts_with("polygon") || cell_type_dimension(cell_type_from_name(type)) == 2);
         for (std::size_t c = 0; c < cb.NumCells(); ++c, ++g) {
             const auto k = static_cast<std::size_t>(comps.mLabel[g]);
             ++result.mComponentCells[k];

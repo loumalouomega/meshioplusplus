@@ -1,0 +1,2 @@
+# Later wheels need AVX-512 (SIGILL on import elsewhere); roadmap 3.22.
+kahip<3.27

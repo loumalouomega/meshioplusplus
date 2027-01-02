@@ -17,7 +17,13 @@ import os
 import numpy as np
 
 from .. import _provenance
-from .._common import fortran_exponent, num_nodes_per_cell, unit_vector, warn
+from .._common import (
+    fortran_exponent,
+    fortran_real,
+    num_nodes_per_cell,
+    unit_vector,
+    warn,
+)
 from .._exceptions import ReadError, WriteError
 from .._facets import FacetIndex, facet_nodes
 from .._mesh import Mesh, topological_dimension
@@ -143,17 +149,9 @@ def _real(text, where):
     text = text.strip()
     if not text:
         return 0.0
-    t = fortran_exponent(text)
     try:
-        return float(t)
+        return fortran_real(text)
     except ValueError:
-        # Fortran's 1.5-3 (no exponent letter).
-        k = max(t.rfind("+"), t.rfind("-"))
-        if k > 0 and t[k - 1] not in "eE":
-            try:
-                return float(t[:k] + "E" + t[k:])
-            except ValueError:
-                pass
         raise ReadError(f"Radioss: bad real field '{text}' ({where})")
 
 

@@ -1,5 +1,7 @@
+import functools
 import io
 import pathlib
+import re
 
 import numpy as np
 import pytest
@@ -172,7 +174,7 @@ def test_engines_agree(deck):
 
 def test_errors(read, tmp_path):
     path = tmp_path / "bad.bdf"
-    path.write_text("GRID    1               0.0     0.0     0.0\n")
+    path.write_text("SOL 101\nCEND\n")
     with pytest.raises(meshioplusplus.ReadError, match="BEGIN BULK"):
         read(str(path))
     path.write_text("BEGIN BULK\nCTETRA  1       1       1       2       3\nENDDATA\n")
@@ -266,3 +268,88 @@ def test_point_formats_extreme_coordinates(tmp_path, point_format, writer):
     rtol = 0.5 if point_format == "fixed-small" else 1e-8
     assert back.points.shape == pts.shape
     np.testing.assert_allclose(back.points, pts, rtol=rtol, atol=0.0)
+
+
+def test_a_deck_without_begin_bulk(read, tmp_path):
+    """An include or punch file, and what Gmsh writes."""
+    path = tmp_path / "gmsh.bdf"
+    path.write_text(
+        "$ Created by Gmsh\n"
+        "GRID,1,0,0.00E+00,0.00E+00,3.000000\n"
+        "GRID,2,0,1.00E+00,0.00E+00,0.00E+00\n"
+        "GRID,3,0,0.00E+00,2.00E+00,0.00E+00\n"
+        "CTRIA3,1,4,1,2,3\n"
+        "ENDDATA\n"
+    )
+    mesh = read(str(path))
+    assert mesh.points.tolist() == [[0, 0, 3], [1, 0, 0], [0, 2, 0]]
+    assert mesh.cells[0].data.tolist() == [[0, 1, 2]]
+    assert mesh.cell_data["nastran:ref"][0].tolist() == [4]
+
+
+_WRITERS = {
+    "core": _core.nastran_write,
+    **{
+        f"{p}-{c}": functools.partial(py_nastran.write, point_format=p, cell_format=c)
+        for p in ("fixed-small", "fixed-large", "free")
+        for c in ("fixed-small", "fixed-large", "free")
+    },
+}
+
+
+@pytest.mark.parametrize("name", list(_WRITERS))
+def test_bars_carry_an_orientation(name, tmp_path):
+    points = np.array([[0, 0, 0], [2, 1, 0], [2, 1, -3.0]])
+    mesh = meshioplusplus.Mesh(points, [("line", [[0, 1], [1, 2], [2, 0]])])
+    path = tmp_path / "bars.bdf"
+    _WRITERS[name](str(path), mesh)
+    _, lines = path.read_text().split("BEGIN BULK")
+    axes = [
+        [float(x) for x in re.split(r"[,\s]+", line.replace("*", " ").strip())[-3:]]
+        for line in re.sub(r"\*1\S*\s*\n\*1\S*", "", lines).splitlines()
+        if line.startswith("CBAR")
+    ]
+    assert axes == [[0, 0, 1], [0, 1, 0], [0, 1, 0]]
+    for read in (_core.nastran_read, py_nastran.read):
+        back = read(str(path))
+        assert back.cells[0].data.tolist() == [[0, 1], [1, 2], [2, 0]]
+
+
+@pytest.mark.parametrize("name", list(_WRITERS))
+@pytest.mark.parametrize(
+    "mesh, card",
+    [
+        (helpers.line_mesh, "CBAR"),
+        (helpers.tri_mesh, "CTRIA3"),
+        (helpers.triangle6_mesh, "CTRIA6"),
+        (helpers.quad_mesh, "CQUAD4"),
+        (helpers.quad8_mesh, "CQUAD8"),
+        (helpers.tet_mesh, "CTETRA"),
+        (helpers.tet10_mesh, "CTETRA"),
+        (helpers.pyramid_mesh, "CPYRAM"),
+        (helpers.wedge_mesh, "CPENTA"),
+        (helpers.hex_mesh, "CHEXA"),
+        (helpers.hex20_mesh, "CHEXA"),
+    ],
+    ids=lambda x: x if isinstance(x, str) else None,
+)
+def test_pynastran_reads_the_deck(name, mesh, card, tmp_path):
+    bdf = pytest.importorskip("pyNastran.bdf.bdf", exc_type=ImportError)
+    path = tmp_path / "out.bdf"
+    _WRITERS[name](str(path), mesh)
+    # A punch file: pyNastran wants an executive section before BEGIN BULK
+    text = path.read_text().replace("BEGIN BULK\n", "").replace("ENDDATA\n", "")
+    path.write_text(text)
+    model = bdf.BDF(debug=False, log=None)
+    model.read_bdf(str(path), punch=True, xref=False)
+    assert {e.type for e in model.elements.values()} == {card}
+    got = np.array([model.nodes[k + 1].xyz for k in range(len(mesh.points))])
+    points = np.zeros((len(mesh.points), 3))
+    points[:, : mesh.points.shape[1]] = mesh.points
+    assert np.allclose(got, points, atol=1e-5)
+    corners = {"CBAR": 2, "CTRIA3": 3, "CTRIA6": 3, "CQUAD4": 4, "CQUAD8": 4}
+    corners |= {"CTETRA": 4, "CPYRAM": 5, "CPENTA": 6, "CHEXA": 8}
+    assert [
+        [n - 1 for n in model.elements[k].node_ids[: corners[card]]]
+        for k in sorted(model.elements)
+    ] == [row[: corners[card]].tolist() for c in mesh.cells for row in c.data]

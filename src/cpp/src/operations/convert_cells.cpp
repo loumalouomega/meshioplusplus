@@ -36,6 +36,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -45,6 +46,7 @@
 #include "meshioplusplus/detail/region_remap.hpp"
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/detail/cell_subdivision.hpp"
+#include "meshioplusplus/detail/node_order.hpp"
 #include "meshioplusplus/detail/polyhedron.hpp"
 #include "meshioplusplus/detail/data_ops.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -68,48 +70,38 @@ namespace {
 
 // --- tables ------------------------------------------------------------------
 
-// The linear base of a cell type (identity for types that are already linear or
-// have no linear counterpart). Corner nodes always come first in meshio/VTK
-// orderings, so linearizing is "keep the leading cell_type_num_nodes(base)
-// columns" -- no permutation is ever needed.
-CellType ccells_linear_base(CellType type) {
-    switch (type) {
-        case CellType::Line3:
-        case CellType::Line4:
-            return CellType::Line;
-        case CellType::Triangle6:
-        case CellType::Triangle7:
-        case CellType::Triangle10:
-            return CellType::Triangle;
-        case CellType::Quad8:
-        case CellType::Quad9:
-        case CellType::Quad16:
-            return CellType::Quad;
-        case CellType::Tetra10:
-        case CellType::Tetra20:
-            return CellType::Tetra;
-        case CellType::Hexahedron20:
-        case CellType::Hexahedron24:
-        case CellType::Hexahedron27:
-        case CellType::Hexahedron64:
-            return CellType::Hexahedron;
-        case CellType::Wedge15:
-        case CellType::Wedge18:
-            return CellType::Wedge;
-        case CellType::Pyramid13:
-        case CellType::Pyramid14:
-            return CellType::Pyramid;
-        default:
-            return type;
-    }
+// The linear base of a cell type: `line`, ..., `pyramid` for their higher-order
+// types (`quad25`, `VTK_LAGRANGE_WEDGE`, `VTK_BEZIER_CURVE`, ...), empty for any
+// other. Corner nodes always come first in meshio, VTK and gmsh orderings, so
+// linearizing is "keep the leading cell_type_num_nodes(base) columns" -- no
+// permutation is ever needed.
+std::string_view ccells_linear_base(std::string_view Type) {
+    static constexpr std::array<std::pair<std::string_view, std::string_view>, 7> shapes = {
+        {{"line", "CURVE"},
+         {"triangle", "TRIANGLE"},
+         {"quad", "QUADRILATERAL"},
+         {"tetra", "TETRAHEDRON"},
+         {"hexahedron", "HEXAHEDRON"},
+         {"wedge", "WEDGE"},
+         {"pyramid", "PYRAMID"}}};
+    for (const std::string_view prefix : {"VTK_LAGRANGE_", "VTK_BEZIER_"})
+        if (Type.starts_with(prefix))
+            for (const auto& [base, vtk] : shapes)
+                if (Type.substr(prefix.size()) == vtk)
+                    return base;
+    for (const auto& [base, vtk] : shapes)
+        if (Type.size() > base.size() && Type.starts_with(base) &&
+            Type.find_first_not_of("0123456789", base.size()) == std::string_view::npos)
+            return base;
+    return {};
 }
 
 // One decomposition template: `mNumChildren` simplices of `mChildType`, each
 // listing `mNodesPerChild` local node indices into the parent's connectivity.
 struct CcellsSimplexTemplate {
-    CellType mChildType;
-    std::uint8_t mNodesPerChild;
-    std::uint8_t mNumChildren;
+    CellType mChildType{};
+    std::uint8_t mNodesPerChild{};
+    std::uint8_t mNumChildren{};
     std::vector<std::uint8_t> mNodes;  // mNumChildren * mNodesPerChild entries
 };
 
@@ -156,8 +148,8 @@ bool ccells_is_simplex(CellType type) {
 // corner count, and its edges **in the order the target's mid-node slots
 // expect** (target node `mNumCorners + k` is the midpoint of edge `k`).
 struct CcellsElevateSpec {
-    CellType mTarget;
-    std::uint8_t mNumCorners;
+    CellType mTarget{};
+    std::uint8_t mNumCorners{};
     std::vector<std::array<std::uint8_t, 2>> mEdges;
 };
 
@@ -418,20 +410,21 @@ ConvertCellsResult ccells_linearize(const Mesh& rMesh, bool RecordParentIds) {
             staged.push_back(ccells_stage_passthrough(cb));
             continue;
         }
-        const CellType type = cell_type_from_name(std::string(cb.Type()));
-        const CellType base = ccells_linear_base(type);
-        if (base == type) {
+        const std::string base(ccells_linear_base(cb.Type()));
+        const std::size_t npc_in = cb.NodesPerCell();
+        const std::size_t npc_out =
+            base.empty() ? 0
+                         : static_cast<std::size_t>(cell_type_num_nodes(cell_type_from_name(base)));
+        if (base.empty() || npc_in < npc_out) {
             staged.push_back(ccells_stage_passthrough(cb));
             continue;
         }
-        const std::size_t npc_in = cb.NodesPerCell();
-        const std::size_t npc_out = static_cast<std::size_t>(cell_type_num_nodes(base));
         const NDArray& conn = cb.Conn();
         const detail::Int64View conn_v(conn);
         const std::size_t ncells = cb.NumCells();
 
         CcellsOutBlock out;
-        out.mType = cell_type_name(base);
+        out.mType = base;
         out.mNodesPerCell = npc_out;
         out.mConn.resize(ncells * npc_out);
         std::vector<std::int64_t>& dst = out.mConn;
@@ -482,8 +475,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsRagged())
             continue;
-        const CellType type = cell_type_from_name(std::string(cb.Type()));
-        if (ccells_linear_base(type) != type)
+        if (!ccells_linear_base(cb.Type()).empty())
             needs_linearize = true;
     }
 
@@ -742,7 +734,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
         const detail::DoubleView points_v(points);
         const std::size_t dim = detail::cols(points);
         out.AssignPoints(
-            detail::append_rows(points, num_points, num_new, dim, [&](double* const new_xyz) {
+            detail::append_rows(points, num_points, num_new, dim, [&](double* const pNewXyz) {
                 parallel_for_bw(num_new, [&](std::size_t i) {
                     const std::int64_t* src = src_nodes.data() + src_start[i];
                     const std::size_t count = src_start[i + 1] - src_start[i];
@@ -750,7 +742,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
                         double sum = 0.0;
                         for (std::size_t j = 0; j < count; ++j)
                             sum += points_v[static_cast<std::size_t>(src[j]) * dim + d];
-                        new_xyz[i * dim + d] = sum / static_cast<double>(count);
+                        pNewXyz[i * dim + d] = sum / static_cast<double>(count);
                     }
                 });
             }));
@@ -769,7 +761,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
             const std::size_t ncomp = num_points == 0 ? 0 : a.Size() / num_points;
             new_point_data.emplace_back(
                 name,
-                detail::append_rows(a, num_points, num_new, ncomp, [&](double* const new_vals) {
+                detail::append_rows(a, num_points, num_new, ncomp, [&](double* const pNewVals) {
                     parallel_for_bw(num_new, [&](std::size_t i) {
                         const std::int64_t* src = src_nodes.data() + src_start[i];
                         const std::size_t count = src_start[i + 1] - src_start[i];
@@ -777,7 +769,7 @@ ConvertCellsResult ccells_simplexify(const Mesh& rMesh, bool RecordParentIds,
                             double sum = 0.0;
                             for (std::size_t j = 0; j < count; ++j)
                                 sum += a_v[static_cast<std::size_t>(src[j]) * ncomp + k];
-                            new_vals[i * ncomp + k] = sum / static_cast<double>(count);
+                            pNewVals[i * ncomp + k] = sum / static_cast<double>(count);
                         }
                     });
                 }));
@@ -910,12 +902,12 @@ ConvertCellsResult ccells_elevate(const Mesh& rMesh, bool RecordParentIds) {
     const detail::DoubleView points_v(points);
     const std::size_t dim = detail::cols(points);
     out.AssignPoints(
-        detail::append_rows(points, num_points, new_edges.size(), dim, [&](double* const mid_xyz) {
+        detail::append_rows(points, num_points, new_edges.size(), dim, [&](double* const pMidXyz) {
             parallel_for_bw(new_edges.size(), [&](std::size_t i) {
                 const std::size_t a = static_cast<std::size_t>(new_edges[i].first);
                 const std::size_t b = static_cast<std::size_t>(new_edges[i].second);
                 for (std::size_t k = 0; k < dim; ++k)
-                    mid_xyz[i * dim + k] = 0.5 * (points_v[a * dim + k] + points_v[b * dim + k]);
+                    pMidXyz[i * dim + k] = 0.5 * (points_v[a * dim + k] + points_v[b * dim + k]);
             });
         }));
 
@@ -958,12 +950,12 @@ ConvertCellsResult ccells_elevate(const Mesh& rMesh, bool RecordParentIds) {
         const std::size_t ncomp = num_points == 0 ? 0 : a.Size() / num_points;
         out.AddPointData(
             name, detail::append_rows(
-                      a, num_points, new_edges.size(), ncomp, [&](double* const mid_vals) {
+                      a, num_points, new_edges.size(), ncomp, [&](double* const pMidVals) {
                           parallel_for_bw(new_edges.size(), [&](std::size_t i) {
                               const std::size_t p = static_cast<std::size_t>(new_edges[i].first);
                               const std::size_t q = static_cast<std::size_t>(new_edges[i].second);
                               for (std::size_t k = 0; k < ncomp; ++k)
-                                  mid_vals[i * ncomp + k] =
+                                  pMidVals[i * ncomp + k] =
                                       0.5 * (a_v[p * ncomp + k] + a_v[q * ncomp + k]);
                           });
                       }));
@@ -989,7 +981,6 @@ std::size_t ccells_shape_corners(lagrange::Shape s) {
         case lagrange::Shape::Triangle:
             return 3;
         case lagrange::Shape::Quad:
-            return 4;
         case lagrange::Shape::Tetra:
             return 4;
         case lagrange::Shape::Hexahedron:
@@ -1112,8 +1103,20 @@ std::string ccells_target_lagrange_type(lagrange::Shape s, int q, bool& rUseVtkO
     return "";
 }
 
-std::vector<std::array<int, 3>> ccells_lattice_ijk(lagrange::Shape s, int p, bool vtk_order) {
-    return vtk_order ? lagrange::vtk_lattice(s, p) : lagrange::gmsh_lattice(s, p);
+// The lattice node of each slot of `rType`. A named type of order 3 and up is in
+// gmsh's order (doc/mesh_data_model.md); order 2 is in meshio++'s own, VTK's.
+std::vector<std::array<int, 3>> ccells_lattice_ijk(const std::string& rType, lagrange::Shape s,
+                                                   int p, bool vtk_order) {
+    if (vtk_order)
+        return lagrange::vtk_lattice(s, p);
+    auto gmsh = lagrange::gmsh_lattice(s, p);
+    const detail::NodeOrder* order = p == 2 ? detail::node_order("gmsh", rType) : nullptr;
+    if (order == nullptr)
+        return gmsh;
+    std::vector<std::array<int, 3>> out(gmsh.size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = gmsh[static_cast<std::size_t>(order->mToMeshio[i])];
+    return out;
 }
 
 std::vector<std::array<double, 3>> ccells_ijk_to_coords(const std::vector<std::array<int, 3>>& rIjk,
@@ -1265,6 +1268,11 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
         const bool should_convert = known && ((Elevate && meta.mOrder < TargetOrder) ||
                                               (!Elevate && meta.mOrder > TargetOrder));
 
+        if (Elevate && !known && cell_type_dimension(cell_type_from_name(btype)) >= 2)
+            log::warn(
+                "convert_cells: '{}' cells have no Lagrange elevation and keep their nodes: the "
+                "mesh does not conform where they meet elevated ones",
+                btype);
         if (!should_convert) {
             NDArray conn = NDArray::Uninit(DType::Int64, {ncells, src_nn});
             auto* dst = conn.As<std::int64_t>();
@@ -1279,8 +1287,8 @@ ConvertCellsResult ccells_change_order(const Mesh& rMesh, int TargetOrder, bool 
 
         bool dst_vtk = false;
         const std::string dst_type = ccells_target_lagrange_type(meta.mShape, TargetOrder, dst_vtk);
-        const auto src_ijk = ccells_lattice_ijk(meta.mShape, meta.mOrder, meta.mIsVtkOrder);
-        const auto dst_ijk = ccells_lattice_ijk(meta.mShape, TargetOrder, dst_vtk);
+        const auto src_ijk = ccells_lattice_ijk(btype, meta.mShape, meta.mOrder, meta.mIsVtkOrder);
+        const auto dst_ijk = ccells_lattice_ijk(dst_type, meta.mShape, TargetOrder, dst_vtk);
         const auto src_coords = ccells_ijk_to_coords(src_ijk, meta.mOrder);
         const auto dst_coords = ccells_ijk_to_coords(dst_ijk, TargetOrder);
         const std::vector<double> interp =

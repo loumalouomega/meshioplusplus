@@ -8,9 +8,22 @@ meshioplusplus --help
 meshioplusplus <subcommand> --help
 ```
 
+`python -m meshioplusplus` runs the same command line, for an environment whose scripts are not on `PATH`.
+
 The same verbs are also available as a **standalone native C++ binary** that needs no Python interpreter and no pybind11 extension — see [Native CLI (C API)](./c_api.md#native-command-line-binary) for how to build it (`build/configure.sh --cli --build`), or download a ready-to-run, statically-linked build for Linux/macOS/Windows from the [GitHub Releases](https://github.com/loumalouomega/meshioplusplus/releases) page. It has no Python fallback for formats whose C++ reader raises. Named sets are [regions](./regions.md) in the core: `info` prints them, `diff` compares them, and single-mesh `convert -s/-d` converts point/cell sets↔scalar integer data. Neither conversion flag combines with selective reads or sequences; use the pipeline `SetsToData` / `DataToSets` steps instead. Everything below otherwise applies identically to both, except for the verbs each section marks **Python only**: the `grid-*` family, `subsample`, `proximity-graph`, `predict`, `guard-fit`/`guard-check` and `dataset` have no native binary counterpart (the native binary does have a `surface` alias for `extract-surface`, not documented as its own section since it behaves identically).
 
 ---
+
+## Coming from meshio {#coming-from-meshio}
+
+Every call of upstream meshio 5.3.5's command line runs unchanged with `meshioplusplus` in place of `meshio`, in both CLIs: the verbs `convert` (`c`), `info` (`i`), `ascii` (`a`), `binary` (`b`), `compress` and `decompress` with their options and short options, `--version` and `--help`. Checked in January 2027 by running 108 calls through upstream, the Python CLI and the native one and comparing exit status and the mesh written. What differs:
+
+- `ascii`, `binary` and `compress` keep a Gmsh `.msh` file a Gmsh file. Upstream takes the first format of the extension and rewrites it as Ansys Fluent, without its data.
+- `--float-format` on a writer that takes none is a note, where upstream ends with a `TypeError`.
+- Upstream's `compress` and `decompress` fail on some CGNS and H5M files that these verbs rewrite.
+- The sizes and some encodings of the files differ: XDMF and VTU headers, for instance.
+
+meshio has no `increase-order` or `decrease-order` verb; here they are `meshioplusplus convert-cells`.
 
 ## meshioplusplus convert
 
@@ -30,6 +43,7 @@ meshioplusplus convert [options] INFILE OUTFILE
 | `--output-format FORMAT` | `-o` | Force output format |
 | `--ascii` | `-a` | Write ASCII variant (default: binary where available) |
 | `--compression gzip` | | Gzip every file of an OpenFOAM case (`points.gz`, `faces.gz`, ..., as `writeCompression on` does; [OpenFOAM](formats/openfoam.md#compressed-cases)); any other output format, a sequence, and `--appended` are errors. Combines with `--ascii` |
+| `--share-faces` | | Store a polyhedron face shared by two cells once (`.vtu` and `.vtkhdf`, see [VTU](formats/vtu.md#polyhedra)): a smaller file that older VTK readers do not know. Any other output format, a sequence and `--compression` are errors; combines with `--ascii` and `--appended` |
 | `--appended` | | Write a `.vtu`'s arrays as raw binary in one `<AppendedData>` section, no base64 (see [VTU](formats/vtu.md)); any other output format is an error (a series output such as `.pvd`/`.pvtu`/`.pvtp` included, since its pieces are not named `vtu`), and it is mutually exclusive with `--ascii` |
 | `--float-format FMT` | `-f` | Float format string for ASCII output (default: `.16e`) |
 | `--sets-to-int-data` | `-s` | Convert point/cell sets to integer data arrays |
@@ -77,6 +91,7 @@ Point data colours a face by the mean of its corner values, cell data by its own
 |--------|-------------|
 | `--split-angle DEG` | Duplicate vertices where the surface creases by more than `DEG` degrees, `0` to `180` (default `30`) |
 | `--up-axis {auto,x,y,z}` | The source axis that points up (default `auto`: `y` for a flat mesh, else `z`) |
+| `--compression meshopt` | Lossless [meshopt compression](./formats/gltf.md#compression), in a build with meshoptimizer |
 
 **Examples:**
 
@@ -383,7 +398,7 @@ meshioplusplus split-non-manifold [options] INFILE OUTFILE
 
 ## meshioplusplus fill-holes
 
-[Close the holes of a surface with patches](./fill_holes.md). Each hole is closed by the triangulation of its rim that bends least, refined to the density of the rim and faired, after Liepa (2003). Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
+[Close the holes of a surface with patches](./fill_holes.md). Each hole is closed by the triangulation of its rim that bends least, refined to the density of the rim and faired, after [Liepa (2003)](./references.md#liepa-2003). Exits **0** when nothing of this is left, **1** when some is (the output is written all the same), **2** when it could not run.
 
 ```
 meshioplusplus fill-holes [options] INFILE OUTFILE
@@ -2234,7 +2249,7 @@ meshioplusplus snapshot part.vtu orbit.cast --cast-frames 72        # asciinema 
 
 `--cmap`, `--vmin`, `--vmax`, `--nan-color`, `--colorbar` and `--symmetric` also apply to `--expr` and to the `quality` and `edge-length` diagnostics; without any of those they are refused by name. See [terminal rendering](/tui#field-rendering) for each option.
 
-Without Polyscope (always, in the release binaries) `screenshot` draws its PNG through the same rasterizer, and `view` points at `snapshot`.
+Without Polyscope (in the release binaries: without [its plugin](#provider-plugins)) `screenshot` draws its PNG through the same rasterizer, and `view` points at `snapshot`.
 
 ---
 
@@ -3548,7 +3563,7 @@ The Zienkiewicz-Zhu recovery-based error indicator of a `point_data` field: a co
 | `--overwrite` | Replace an existing array of that name instead of failing |
 | `--json` / `--quiet`, `-q` | The report as JSON / no summary |
 
-The adaptive procedure of Zienkiewicz and Zhu (1987): with `N` cells evaluated, a cell of diameter `h` whose indicator is `eta` asks `h (E / sqrt(N) / eta)^(1/P)`, clamped to the bounds; each point takes the least of its cells' sizes, and a point with no evaluated cell reads `NaN` (no size there). The report gives the cells evaluated, skipped (a non-finite indicator or size) and clamped, and the least and greatest size written. Both CLIs. The intended use closes the adaptive loop: `data estimate-error`, then `data error-size`, then `mesh-cad-surface --background sized.vtu`.
+The adaptive procedure of [Zienkiewicz and Zhu (1987)](./references.md#zienkiewicz-and-zhu-1987): with `N` cells evaluated, a cell of diameter `h` whose indicator is `eta` asks `h (E / sqrt(N) / eta)^(1/P)`, clamped to the bounds; each point takes the least of its cells' sizes, and a point with no evaluated cell reads `NaN` (no size there). The report gives the cells evaluated, skipped (a non-finite indicator or size) and clamped, and the least and greatest size written. Both CLIs. The intended use closes the adaptive loop: `data estimate-error`, then `data error-size`, then `mesh-cad-surface --background sized.vtu`.
 
 ### data integrate
 
@@ -3599,6 +3614,23 @@ meshioplusplus data export in.vtu cells.parquet --location cell
 
 ---
 
+## meshioplusplus mcp
+
+Run the [MCP server](/mcp), which gives AI agents the mesh operations as tools: the same server and options as `meshioplusplus-mcp` (`--root DIR`, `--http` and the rest). Needs the `[mcp]` extra. Python CLI only.
+
+```bash
+meshioplusplus mcp --root .
+```
+
+## meshioplusplus chat
+
+Ask about mesh files in words: a Claude model calls the same tools as the MCP server, on this machine, and answers. Needs the `[chat]` extra and an Anthropic account. Python CLI only. See [Chat](chat.md) for the flags, the sandbox and what is sent.
+
+```bash
+meshioplusplus chat "which of these files has inverted cells?"
+meshioplusplus chat --root cases --read-only        # a conversation; writes nothing
+```
+
 ## meshioplusplus dataset
 
 The second nested group: curate a hand-editable [dataset manifest](datasets.md) — the JSON cataloguing many cases (each possibly a time series) with splits, tags, groups and notes. Python CLI only, like `data export`. Every mutating verb is load → mutate → save against the same file a text editor uses, so hand edits made between two CLI calls survive; sources given on the command line are stored **relative to the manifest's directory** (absolute paths stay absolute), keeping the manifest portable.
@@ -3647,7 +3679,7 @@ A document whose `Input` is a `Pattern`/`Paths`, or whose `Output.Path` carries 
 - Parsing is strict: an unknown op, an unknown key, or an `Output` option the format cannot honour is an error naming the offender.
 - The exit code is nonzero on any error, so the verb composes with `make`/CI.
 
-The verb exists in **both** CLIs. The Python CLI runs the pure-Python engine (and so inherits the per-format Python fallbacks); the native CLI needs a build with the JSON parser (`-DMESHIOPLUSPLUS_WITH_JSON=ON`, the default when the `src/cpp/third_party/json` submodule is checked out — release binaries carry it) and otherwise reports the flag by name. See [the settings pipeline](pipeline.md) for the schema and the full op table.
+The verb exists in **both** CLIs. The Python CLI runs the pure-Python engine (and so inherits the per-format Python fallbacks); the native CLI runs the C++ one. See [the settings pipeline](pipeline.md) for the schema and the full op table.
 
 ---
 
@@ -3711,7 +3743,7 @@ meshioplusplus binary [options] INFILE
 
 The `--input-format` and `--output-format` options accept any of the registered format names. The full list is shown by `meshioplusplus convert --help`. Common values:
 
-`abaqus`, `abaqus_fil`, `ansys`, `ansys_rst`, `ansys_rst_cyclic`, `ansysinp`, `avsucd`, `cgns`, `code_aster`, `dolfin-xml`, `elmer`, `exodus`, `febio`, `femap`, `flac3d`, `gmsh`, `gmsh22`, `h5m`, `hmf`, `libmesh`, `lsdyna`, `lsdyna_binout`, `lsdyna_d3plot`, `marc`, `marc_t19`, `mdpa`, `med`, `medit`, `mfem`, `mphbin`, `mphtxt`, `nastran`, `nastran_op2`, `neuroglancer`, `netgen`, `obj`, `off`, `patran`, `pcd`, `permas`, `ply`, `pvd`, `pvtp`, `pvtu`, `radioss`, `radioss_anim`, `radioss_th`, `stl`, `su2`, `svg`, `szplt` (needs TecIO), `tecplot`, `tetgen`, `ugrid`, `vtk`, `vtk42`, `vtk51`, `vtkhdf`, `vtu`, `vtx` (needs ADIOS2), `wkt`, `xdmf`, `xplt`, `xyz`, `z88`
+`abaqus`, `abaqus_fil`, `amrex`, `ansys`, `ansys_rst`, `ansys_rst_cyclic`, `ansysinp`, `avsucd`, `cgns`, `code_aster`, `dolfin-xml`, `elmer`, `exodus`, `febio`, `femap`, `flac3d`, `gmsh`, `gmsh22`, `h5m`, `hmf`, `libmesh`, `lsdyna`, `lsdyna_binout`, `lsdyna_d3plot`, `marc`, `marc_t19`, `mdpa`, `med`, `medit`, `mfem`, `mphbin`, `mphtxt`, `nastran`, `nastran_op2`, `neuroglancer`, `netgen`, `obj`, `off`, `patran`, `pcd`, `permas`, `ply`, `pvd`, `pvtp`, `pvtu`, `radioss`, `radioss_anim`, `radioss_th`, `stl`, `su2`, `svg`, `szplt` (needs TecIO), `tecplot`, `tetgen`, `ugrid`, `vtk`, `vtk42`, `vtk51`, `vtkhdf`, `vtu`, `vtx` (needs ADIOS2), `wkt`, `xdmf`, `xplt`, `xyz`, `z88`
 
 An input with no recognised extension is sniffed by content, a `.mesh` file whose first line names an MFEM mesh is read as `mfem` rather than Medit (v16.5.0), Z88's fixed file names (`z88i1.txt`, `z88structure.txt`, `z88o2.txt`, `z88o3.txt`) are `z88` rather than xyz, as input and as output (v16.7.0), a `.dat` file that opens as an MSC Marc input deck is read as `marc` rather than Tecplot (v16.8.0), a file named `d3plot` is LS-DYNA's state database, `lsdyna_d3plot`, and its numbered members (`d3plot01`...) are refused with the base file's name (v16.9.0), a file named like `crashA001` (a stem, `A` and three or more digits) is an OpenRadioss animation file, `radioss_anim`, whose run is a sequence (`convert 'crashA*' crash.vtkhdf`, v16.11.0), a file named `binout` (or `binout0000`…) is LS-DYNA's `lsdyna_binout` and one named like `crashT01` an OpenRadioss time-history file, `radioss_th` (both v16.12.0, both also found by content; `radioss_th` is also written, from the `radioss_th:*` field data, to an output named like that or given `-o radioss_th`, and `convert 'in_*.vtu' runT01` of a sequence writes one output per step; `nastran_op2` is written too, to a `.op2` file, and `convert 'in_*.vtu' run.op2` of a sequence writes one file with a block per step; `lsdyna_binout` is written to an output named `binout` or given `-o lsdyna_binout`, and a sequence writes one file with an output folder per step; `abaqus_fil` is written to a `.fil` file, and a sequence writes the model once and an increment per step), and a **directory** by the files it holds (v16.2.0): an Elmer mesh directory, an OpenFOAM case or a DOLFINx VTX `.bp` directory (v16.13.0) needs no `-i` (`meshioplusplus convert box box.vtu`). An output is never sniffed: since v16.17.0, resolving a write goes through `resolve_write_format`, a name-and-extension-only function, so a `.dat` output is always `tecplot` (never `marc`, even though a `.dat` input can read as one) and a Marc deck needs `-o marc` explicitly; writing a directory format to an extension-less path needs `-o` the same way (`meshioplusplus convert box.msh box -o elmer`). Naming a read-only format as the output says so directly ("can be read but not written"), rather than failing as an unknown format. The `ascii`, `binary`, `compress` and `decompress` verbs take the format from the extension alone, so they do not accept a directory.
 
@@ -3732,7 +3764,7 @@ meshioplusplus convert --time-step=-1 run.exo last.vtu  # the last step of a tim
 
 `--drop-ghosts` (both CLIs) removes the ghost cells (halo) of a partitioned `.pvtu`, `.pvtp` or `.pvd` — every cell with a `vtkGhostType` bit set, and the points only they used — so a partition written with `partition --ghost-layers` reads back as the original mesh; every other reader ignores it, and by default ghost cells are kept.
 
-`--heal` (both CLIs) heals a STEP or IGES input before it is read: `ShapeFix_Shape`, then sewing at `--sew-tolerance T` (a length; 0, the default, is 1e-5 of the bounding-box diagonal), and a positive `--sew-tolerance` sews without `--heal` ([STEP reading](formats/step.md#reading)). `convert` and `mesh-cad-surface` take both; on any other input they are refused.
+`--heal` (both CLIs) heals a STEP or IGES input before it is read: `ShapeFix_Shape`, then sewing at `--sew-tolerance T` (a length; 0, the default, is 1e-5 of the bounding-box diagonal), and a positive `--sew-tolerance` sews without `--heal` ([STEP reading](formats/step.md#reading)). `convert` and `mesh-cad-surface` take both; on any other input they are refused. `convert --cad-geometry auto|brep|tessellated` (both CLIs) picks a STEP file's B-rep, which needs OpenCASCADE, or [the triangles an AP242 file stores](formats/step.md#ap242-triangles).
 
 `--piece=N` keeps one piece of a partitioned file (VTKHDF partitions or composite blocks, the pieces of a `.pvtu`/`.pvtp`, or one `part` of a `.pvd` step) instead of the merged mesh: `0` is the first, negative counts from the end (`--piece=-1`). Out of range is an error naming the piece count, and a format with no pieces refuses rather than quietly merging. `compress`/`decompress` deliberately do not handle `vtkhdf`: they rewrite in place from one merged read, which would drop every step but the first from a transient file — use `convert` to a new file instead.
 
@@ -3760,16 +3792,16 @@ meshioplusplus view part.msh --kind surface --color-by material
 meshioplusplus screenshot part.msh out.png --size 1600x1200
 ```
 
-Options: `--input-format/-i`, `--kind {auto,surface,volume,curve,points}`, `--color-by NAME`, `--name NAME`; `view` adds `--backend {auto,polyscope,terminal}` (`auto` is Polyscope when the build has it, else the [terminal viewer](#meshioplusplus-tui) when standard input and output are terminals); `screenshot` adds `--size WIDTHxHEIGHT` and `--transparent`.
+Options: `--input-format/-i`, `--kind {auto,surface,volume,curve,points}`, `--color-by NAME`, `--name NAME`; `view` adds `--backend {auto,polyscope,terminal}` (`auto` is Polyscope when there is one and a display, else the [terminal viewer](#meshioplusplus-tui) when standard input and output are terminals; a [plugin](./c_plugins.md)'s viewer is chosen by its name); `screenshot` adds `--size WIDTHxHEIGHT` and `--transparent`.
 
-These mirror the Python CLI's verbs, but in the **native binary** they are only functional in a build configured with [Polyscope](https://polyscope.run):
+These mirror the Python CLI's verbs. The **native binary** gets [Polyscope](https://polyscope.run) in one of two ways: from the release's [plugins](#provider-plugins), which is how the release executables stay free of OpenGL, GLFW and X11, or linked in by a build from source:
 
 ```sh
 git submodule update --init --recursive     # Polyscope vendors its own submodules
 build/configure.sh --cli --with-polyscope --build
 ```
 
-They are listed in `--help` in every build; without the flag `view` reports it (and points at [`snapshot`](#meshioplusplus-snapshot), which draws in a terminal with no viewer), and `screenshot` draws its PNG with the same software rasterizer instead of failing, noting that on stderr. The **prebuilt release binaries do not include the viewer** — they are deliberately dependency-free single files, and Polyscope needs OpenGL, GLFW and X11 — so they use `snapshot`. Use the Python CLI (`pip install meshioplusplus[viewer]`) or the [browser viewer](/viewer) if you want an interactive window without building from source.
+Without either, `view` says so and points at [`snapshot`](#meshioplusplus-snapshot), which draws in a terminal with no viewer, and `screenshot` draws its PNG with the same software rasterizer, noting that on stderr. Polygons and polyhedra of mixed sizes reach a plugin's viewer as triangles and tetrahedra.
 
 ## `generate`
 
@@ -3931,11 +3963,11 @@ meshioplusplus mesh-cad-surface part.step part.vtu --size 2 --min-angle 25 --rep
 | `--reparam-condition-number K` | mesh a face whose parameters stretch the surface more than `K` (above 1) in a flattening of its coarse mesh instead (any order; 0, the default, is off); reported as `reparametrised` |
 | `--no-virtual-faces` | do not mesh a sliver face, narrower than the size, with the neighbour it meets tangentially (on by default since v19.0.0, at any order; `--virtual-faces` is still accepted); reported as `merged_faces` |
 | `--no-model-tolerances` | do not accept (on by default since v19.0.0; `--model-tolerances` is still accepted) the gaps each edge's own declared tolerance or vertex's own declared tolerance allows (a STEP or IGES read declares OpenCASCADE's; a Kratos file's `tolerances.model_tolerance` is their floor and pairs the trims no edge names); reported as `tolerance_uses` |
-| `--lop-corners` | lop acute corners (Pav and Walkington 2005) in place of concentric shells, and state the angle bound they prove on a planar face; reported as `lopped_corners` |
+| `--lop-corners` | lop acute corners ([Pav and Walkington 2005](./references.md#pav-and-walkington-2005)) in place of concentric shells, and state the angle bound they prove on a planar face; reported as `lopped_corners` |
 | `--metric-background PATH` / `--metric-array NAME` / `--metric-error E` | a mesh whose 9-component point data `NAME` is a field's Hessian (`hessian` writes `<array>:hessian`), or whose 1-component one is the field itself (its Hessian then taken), and the interpolation error `E` (> 0) to reach: the anisotropic metric `R \|Λ\| Rᵀ / (8 E)` sizes and stretches the triangles at any order; reported as `min_metric_angle`, the least corner angle in the metric |
-| `--untangle` | at order 2 or 3, move the high-order nodes of folded elements on the surface to make them valid before any is straightened (Toulorge et al. 2013), then slide the nodes on CAD edges along their edges (quads' nodes too); reported as `num_untangled` |
-| `--quads none\|dominant\|all` | `dominant` recombines triangle pairs into quads by quality (Borouchaki and Frey 1998), `all` splits a mesh at twice the size into quads only and takes no `--virtual-edges`; with `--order 2` or `3` either writes curved `quad9` or `quad16` cells; reported as `num_quads`, `num_leftover_triangles` and `min_quad_scaled_jacobian` |
-| `--quad-pairs matching\|greedy` | how triangles pair into quads: `matching` (the default) a maximum-weight matching per face (Remacle et al. 2012), `greedy` the best pairs first |
+| `--untangle` | at order 2 or 3, move the high-order nodes of folded elements on the surface to make them valid before any is straightened ([Toulorge et al. 2013](./references.md#toulorge-et-al-2013)), then slide the nodes on CAD edges along their edges (quads' nodes too); reported as `num_untangled` |
+| `--quads none\|dominant\|all` | `dominant` recombines triangle pairs into quads by quality ([Borouchaki and Frey 1998](./references.md#borouchaki-and-frey-1998)), `all` splits a mesh at twice the size into quads only and takes no `--virtual-edges`; with `--order 2` or `3` either writes curved `quad9` or `quad16` cells; reported as `num_quads`, `num_leftover_triangles` and `min_quad_scaled_jacobian` |
+| `--quad-pairs matching\|greedy` | how triangles pair into quads: `matching` (the default) a maximum-weight matching per face ([Remacle et al. 2012](./references.md#remacle-et-al-2012)), `greedy` the best pairs first |
 | `--heal` / `--sew-tolerance T` | a STEP or IGES input healed before it is read (`ShapeFix_Shape`, then sewing at `T`, 0 automatic; see [STEP reading](formats/step.md#reading)) |
 | `--json` / `-q/--quiet` | the report as JSON / no summary |
 
@@ -4199,6 +4231,7 @@ meshioplusplus tile INFILE OUTDIR [options]
 | `--array NAME` | point or cell data to export; repeatable (all) |
 | `--no-fields` | leave out the data and the regions |
 | `--no-normals` | leave out the vertex normals |
+| `--compression meshopt` | compress the tiles without loss, in a build with meshoptimizer |
 | `--overwrite` | replace an earlier tileset in the directory, and nothing else |
 | `--json` | the report as JSON |
 | `-i/--input-format` | force the input format |
@@ -4468,4 +4501,16 @@ Write the result as `.vti` to keep the grid header — no other format carries i
 
 ## Provider plugins
 
-The release binaries build with OpenCASCADE linked in; a build without it, or without Netgen or MMG, can load them as shared libraries at run time (not on Windows). Set `MESHIOPLUSPLUS_PLUGIN_PATH` to `:`-separated plugin libraries and directories (searched for `meshioplusplus_plugin_*`), for example `MESHIOPLUSPLUS_PLUGIN_PATH=/opt/meshio/plugins meshioplusplus to-cad skin.stl part.step`; it is read once, when the first backend is asked for. `meshioplusplus --version` ends with a `providers:` line saying which of OpenCASCADE, Netgen and MMG this run has, built in or loaded. A plugin must come from the same release, uses the CLI's C++ runtime and never replaces a backend the binary already has. See [the C++ API](cpp_api.md#providers-and-plugins).
+The release binaries have OpenCASCADE linked in. Netgen and MMG, and any other provider, come as shared libraries that are loaded at run time, on Linux, macOS and Windows: `meshioplusplus-cli-plugins-<version>-<platform>` of the same [release](./download.md#netgen-mmg-and-polyscope) holds both with the libraries they need, and [Polyscope](./viewer.md#from-the-native-cli) for `view` and `screenshot`.
+
+```bash
+tar xzf meshioplusplus-cli-plugins-24.0.0-linux-x86_64.tar.gz -C /opt
+export MESHIOPLUSPLUS_PLUGIN_PATH=/opt/meshioplusplus-cli-plugins-24.0.0-linux-x86_64
+meshioplusplus --version                               # providers: OpenCASCADE yes, Netgen yes, MMG yes
+meshioplusplus tetrahedralize skin.stl solid.vtu --backend netgen
+meshioplusplus adapt solid.vtu fine.vtu --hsiz 0.1
+```
+
+`MESHIOPLUSPLUS_PLUGIN_PATH` names plugin libraries and directories, separated by `:` (`;` on Windows); a directory is searched for `meshioplusplus_plugin_*`. It is read once, when the first backend is asked for. A plugin that cannot be loaded is skipped with a warning, and none ever replaces a backend the binary already has. `meshioplusplus --version` ends with what this run has, built in or loaded.
+
+A plugin of the [C contract](./c_plugins.md), as these are, works with any later release and any build of the CLI, the C API library and Python; [writing one](./c_plugins.md) takes one C header. One of the older [C++ contract](./cpp_api.md#providers-and-plugins) must come from the same release and compiler, and does not load into the release executables for Linux and Windows.

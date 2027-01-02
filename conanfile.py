@@ -13,7 +13,7 @@
 #   * pugixml is vendored in-tree (src/cpp/third_party/pugixml) -- no requirement.
 #   * gidpost (the GiD postprocess writer's backend) is likewise vendored
 #     in-tree (src/cpp/third_party/gidpost) and IS exported below -- unlike
-#     Eigen/nlohmann-json, it is a hardcopy, not a submodule, so it is present
+#     Eigen, it is a hardcopy, not a submodule, so it is present
 #     in a source export and with_gidpost defaults True. It is hard-gated on
 #     zlib (gidpostInt.h includes <zlib.h> unconditionally): with with_zlib
 #     off, the CMake option auto-disables and the `gid` writer raises by name
@@ -66,7 +66,6 @@ class MeshioplusplusConan(ConanFile):
         "with_occt": [True, False],
         "with_gidpost": [True, False],
         "with_eigen": [True, False],
-        "with_json": [True, False],
         "fortran": [True, False],
         # The full C++ API (meshioplusplus::core*) alongside the C API. Off by
         # default so the package stays the small C-API-only artifact it was.
@@ -114,15 +113,12 @@ class MeshioplusplusConan(ConanFile):
         # back to its kernel-free native backend (with_occt=False skips the
         # probe). build/build-occt.sh builds the pinned static one.
         "with_occt": True,
-        # Unlike with_eigen/with_json (submodules, off by default), gidpost is
+        # Unlike with_eigen (a submodule, off by default), gidpost is
         # a vendored hardcopy that IS in exports_sources, so this defaults True
         # like with_hdf5/with_netcdf/with_zlib -- consistent with the CMake
         # option's own ON default.
         "with_gidpost": True,
         "with_eigen": False,  # submodule not in a source export -> fallback transpose
-        # Same reason as with_eigen: the nlohmann/json submodule is not in a
-        # source export, so the pipeline JSON entry points raise by name.
-        "with_json": False,
         "fortran": False,
         "with_cxx_api": False,
         # All three, so one package serves consumers that disagree about the
@@ -132,8 +128,7 @@ class MeshioplusplusConan(ConanFile):
     }
 
     # Everything the C API build needs. pugixml is inside src/cpp/third_party; the
-    # Eigen and nlohmann/json submodules are deliberately not exported
-    # (with_eigen/with_json default off).
+    # Eigen submodule is deliberately not exported (with_eigen defaults off).
     exports_sources = (
         "CMakeLists.txt",
         "LICENSE",
@@ -222,7 +217,6 @@ class MeshioplusplusConan(ConanFile):
             self.options.with_gidpost
         )
         tc.cache_variables["MESHIOPLUSPLUS_WITH_EIGEN"] = bool(self.options.with_eigen)
-        tc.cache_variables["MESHIOPLUSPLUS_WITH_JSON"] = bool(self.options.with_json)
         tc.cache_variables["MESHIOPLUSPLUS_INSTALL_CPP"] = bool(
             self.options.with_cxx_api
         )

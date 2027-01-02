@@ -42,10 +42,12 @@
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "../detail/block_sink.hpp"
 #include "../detail/row_writer.hpp"
+#include "../detail/text_utils.hpp"
 #include "../detail/typed_view.hpp"
 #include "../detail/vtk_xml_write.hpp"
 #include "../detail/vtu_decode.hpp"
 #include "../detail/vtk_hex_order.hpp"
+#include "../detail/vtk_polyhedron.hpp"
 #include "../detail/vtk_write_cell.hpp"
 #include "../detail/ghost_names.hpp"
 
@@ -150,7 +152,7 @@ std::vector<std::pair<std::string, NDArray>> vtu_region_arrays(const detail::Blo
 // `format="appended"` and its payload handed over; otherwise it goes inline.
 template <class M>
 void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCodec codec,
-                   std::size_t hsz, VtuAppended* pAppended) {
+                   std::size_t hsz, VtuAppended* pAppended, bool ShareFaces = false) {
     const bool is_appended = pAppended != nullptr;
     const NDArray& points = rMesh.Points();
     const std::size_t num_points = rMesh.NumPoints();
@@ -163,8 +165,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
 
     const char* fmt = is_appended ? "appended" : (binary ? "binary" : "ascii");
 
-    auto da_header = [&](const char* type, const std::string& name, int ncomp) {
-        os << "<DataArray type=\"" << type << "\" Name=\"" << name << "\"";
+    auto da_header = [&](const char* pType, const std::string& name, int ncomp) {
+        os << "<DataArray type=\"" << pType << "\" Name=\"" << detail::TextUtils::XmlEscape(name)
+           << "\"";
         if (ncomp > 0)
             os << " NumberOfComponents=\"" << ncomp << "\"";
         os << " format=\"" << fmt << "\"";
@@ -185,24 +188,27 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             os << "\n";
         }
     };
-    auto emit_bin = [&](const unsigned char* d, std::size_t n) {
+    auto emit_bin = [&](const unsigned char* pD, std::size_t n) {
         emit_stream(
             n,
-            [d](std::size_t Off, std::size_t N, unsigned char* pDst) {
-                std::memcpy(pDst, d + Off, N);
+            [pD](std::size_t Off, std::size_t N, unsigned char* pDst) {
+                std::memcpy(pDst, pD + Off, N);
             },
-            reinterpret_cast<const std::byte*>(d) != detail::declared_only_tag());
+            reinterpret_cast<const std::byte*>(pD) != detail::declared_only_tag());
     };
 
     // VTK XML 2.2 (VTK 9.1) is the first version whose higher-order hexahedra
     // list edges 10 and 11 in the order meshio++ holds; an older one tells VTK to
     // swap them (detail/vtk_hex_order.hpp), so a mesh with such cells says 2.2.
-    bool hex_order = false;
+    // Shared polyhedron faces need 2.5, the first with -(n + 1) face ids.
+    bool hex_order = false, share_faces = false;
     for (const auto cb : rMesh.CellRange()) {
         const auto vtk_type = detail::vtk_type_for_write(cb.Type());
         hex_order = hex_order || (vtk_type && detail::vtk_hex_order_applies(*vtk_type));
+        share_faces = share_faces || (ShareFaces && cb.IsPolyhedron());
     }
-    detail::vtk_xml_prolog(os, "UnstructuredGrid", hex_order ? "2.2" : "0.1", binary, codec, hsz);
+    const char* version = share_faces ? "2.5" : (hex_order ? "2.2" : "0.1");
+    detail::vtk_xml_prolog(os, "UnstructuredGrid", version, binary, codec, hsz);
     os << "<UnstructuredGrid>\n";
     // Field data belongs to the dataset, not to a piece: VTK writes it on the grid,
     // before the <Piece>. Guarded, so a mesh without any writes the bytes it always did.
@@ -236,8 +242,9 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             }
             // vtu_write_field_array's element, with the payload appended.
             const std::vector<std::size_t>& shape = arr.Shape();
-            os << "<DataArray type=\"" << vtu_type_str(arr.Dtype()) << "\" Name=\"" << name
-               << "\" NumberOfTuples=\"" << (shape.empty() ? 1 : shape[0]) << "\"";
+            os << "<DataArray type=\"" << vtu_type_str(arr.Dtype()) << "\" Name=\""
+               << detail::TextUtils::XmlEscape(name) << "\" NumberOfTuples=\""
+               << (shape.empty() ? 1 : shape[0]) << "\"";
             if (shape.size() >= 2) {
                 std::size_t components = 1;
                 for (std::size_t d = 1; d < shape.size(); ++d)
@@ -333,8 +340,8 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             }
             const auto cell_of = [](const VtuBlockRun& rRun) { return rRun.mCellBase; };
             const auto cells_in = [](const VtuBlockRun& rRun) { return rRun.mNumCells; };
-            const auto stream_i64 = [&](const char* name, std::size_t count, const auto& rItems) {
-                da_header("Int64", name, 0);
+            const auto stream_i64 = [&](const char* pName, std::size_t count, const auto& rItems) {
+                da_header("Int64", pName, 0);
                 emit_stream(count * sizeof(std::int64_t),
                             [&](std::size_t Off, std::size_t N, unsigned char* pDst) {
                                 vtu_fill_items(Off, N, pDst, sizeof(std::int64_t), rItems);
@@ -380,7 +387,11 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
             // a mesh mixing polyhedra with other types, which is why meshio++
             // supports mixing where the Python reference historically did not (an
             // OpenFOAM mesh always mixes hexahedra, polyhedra and boundary faces).
+            // With shared faces the stream gives way to a face table and the ids of
+            // each cell's faces, an empty span for a non-polyhedral cell.
             std::vector<std::int64_t> faces, face_offsets;
+            detail::VtkFaceTable table(/*Share=*/true);
+            std::vector<std::int64_t> faces_per_cell;
             if (any_polyhedron)
                 face_offsets.reserve(ncells);
 
@@ -394,14 +405,21 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                         // exactly -- a different order would give ParaView a
                         // different point set for the same cell.
                         std::vector<std::int64_t> uniq;
-                        faces.push_back(static_cast<std::int64_t>(cb.NumFaces(r)));
+                        if (!share_faces)
+                            faces.push_back(static_cast<std::int64_t>(cb.NumFaces(r)));
                         for (std::size_t f = 0; f < cb.NumFaces(r); ++f) {
                             const auto face = cb.Face(r, f);
-                            faces.push_back(static_cast<std::int64_t>(face.second));
-                            for (std::size_t j = 0; j < face.second; ++j) {
-                                faces.push_back(face.first[j]);
-                                uniq.push_back(face.first[j]);
+                            uniq.insert(uniq.end(), face.first, face.first + face.second);
+                            if (share_faces) {
+                                table.Add(face.first, face.second);
+                                continue;
                             }
+                            faces.push_back(static_cast<std::int64_t>(face.second));
+                            faces.insert(faces.end(), face.first, face.first + face.second);
+                        }
+                        if (share_faces) {
+                            faces_per_cell.resize(types.size(), 0);
+                            faces_per_cell.push_back(static_cast<std::int64_t>(cb.NumFaces(r)));
                         }
                         std::sort(uniq.begin(), uniq.end());
                         uniq.erase(std::unique(uniq.begin(), uniq.end()), uniq.end());
@@ -450,15 +468,21 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                 });
             }
 
-            auto emit_i64 = [&](const char* name, const std::vector<std::int64_t>& v) {
-                detail::vtk_xml_emit_i64(os, binary, da_header, emit_bin, name, v);
+            auto emit_i64 = [&](const char* pName, const std::vector<std::int64_t>& v) {
+                detail::vtk_xml_emit_i64(os, binary, da_header, emit_bin, pName, v);
             };
 
             os << "<Cells>\n";
             emit_i64("connectivity", connectivity);
             emit_i64("offsets", offsets);
             emit_i64("types", types);
-            if (any_polyhedron) {
+            if (share_faces) {
+                faces_per_cell.resize(types.size(), 0);
+                emit_i64("face_connectivity", table.mConnectivity);
+                emit_i64("face_offsets", detail::vtk_span_ends(table.mSizes));
+                emit_i64("polyhedron_to_faces", table.mToFaces);
+                emit_i64("polyhedron_offsets", detail::vtk_span_ends(faces_per_cell));
+            } else if (any_polyhedron) {
                 emit_i64("faces", faces);
                 emit_i64("faceoffsets", face_offsets);
             }
@@ -476,7 +500,7 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
         for (const auto& name : rMesh.PointDataNames()) {
             NDArray scratch;
             const NDArray& d = vtu_doc_array(name, rMesh.PointData(name), scratch);
-            int ncomp = (d.Shape().size() == 2) ? static_cast<int>(cols(d)) : 0;
+            int ncomp = (d.Shape().size() >= 2) ? static_cast<int>(cols(d)) : 0;
             da_header(vtu_type_str(d.Dtype()), name, ncomp);
             if (binary)
                 emit_bin(reinterpret_cast<const unsigned char*>(d.Data()), d.Nbytes());
@@ -497,7 +521,7 @@ void vtu_write_doc(std::ostream& os, const M& rMesh, bool binary, detail::VtkCod
                 continue;
             NDArray scratch;
             const NDArray& first = rMesh.CellData(name, 0);
-            int ncomp = (first.Shape().size() == 2) ? static_cast<int>(cols(first)) : 0;
+            int ncomp = (first.Shape().size() >= 2) ? static_cast<int>(cols(first)) : 0;
             da_header(vtu_type_str(detail::vtu_disk_dtype(name, first.Dtype())), name, ncomp);
             if (binary && nblocks == 1) {
                 // One block: its bytes go out as they are, with no copy.
@@ -543,7 +567,7 @@ constexpr const char* kVtuClose = "</VTKFile>\n";
 
 // The writer behind write_vtu_codec and write_vtu_appended.
 void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
-                    detail::VtkCodec codec, bool Appended) {
+                    detail::VtkCodec codec, bool Appended, bool ShareFaces) {
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
         throw WriteError("Could not open file for writing: " + rPath);
@@ -551,7 +575,7 @@ void vtu_write_impl(const std::string& rPath, const Mesh& rMesh, bool binary,
     // (compressed ones count 32 KiB blocks); everything else keeps its bytes.
     const std::size_t hsz = detail::vtk_xml_size_header_bytes(rMesh, binary, codec);
     VtuAppendedBuffer appended(codec, hsz);
-    vtu_write_doc(os, rMesh, binary, codec, hsz, Appended ? &appended : nullptr);
+    vtu_write_doc(os, rMesh, binary, codec, hsz, Appended ? &appended : nullptr, ShareFaces);
     if (Appended) {
         os << kVtuAppendedOpen;
         os.write(reinterpret_cast<const char*>(appended.mBytes.data()),
@@ -680,7 +704,8 @@ public:
             return [&end, k] { return end += k; };
         });
         PutPerCell([&](std::size_t Block) {
-            const std::int64_t type = *detail::vtk_type_for_write(mrShell.Cells(Block).Type());
+            const std::int64_t type =
+                detail::vtk_type_for_write(mrShell.Cells(Block).Type()).value();
             return [type] { return type; };
         });
     }
@@ -868,12 +893,13 @@ void write_vtu(const std::string& rPath, const Mesh& rMesh, bool binary, bool zl
 }
 
 void write_vtu_codec(const std::string& rPath, const Mesh& rMesh, bool binary,
-                     detail::VtkCodec codec) {
-    vtu_write_impl(rPath, rMesh, binary, codec, /*Appended=*/false);
+                     detail::VtkCodec codec, bool ShareFaces) {
+    vtu_write_impl(rPath, rMesh, binary, codec, /*Appended=*/false, ShareFaces);
 }
 
-void write_vtu_appended(const std::string& rPath, const Mesh& rMesh, detail::VtkCodec codec) {
-    vtu_write_impl(rPath, rMesh, /*binary=*/true, codec, /*Appended=*/true);
+void write_vtu_appended(const std::string& rPath, const Mesh& rMesh, detail::VtkCodec codec,
+                        bool ShareFaces) {
+    vtu_write_impl(rPath, rMesh, /*binary=*/true, codec, /*Appended=*/true, ShareFaces);
 }
 
 }  // namespace meshioplusplus

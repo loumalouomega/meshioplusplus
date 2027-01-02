@@ -21,8 +21,10 @@
 // System includes
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
+#include <system_error>
 #include <vector>
 
 // External includes
@@ -37,10 +39,74 @@
 #include "../formats/library_preflight.hpp"
 #include "hdf5_row_stream.hpp"
 #include "library_lock.hpp"
+#include "read_limits.hpp"
 #include "dtype_table.hpp"
 
-namespace meshioplusplus {
-namespace h5 {
+namespace meshioplusplus::h5 {
+
+namespace {
+
+/// The refusal of an external link that the last traversal on this thread met.
+std::string& h5u_refused_link() {
+    thread_local std::string refused;
+    return refused;
+}
+
+/// HDF5 asks before it opens the file of an external link; a negative answer
+/// fails the traversal.
+herr_t h5u_external_link(const char* pParentFile, const char*, const char* pFile, const char*,
+                         unsigned*, hid_t, void*) {
+    const std::string parent = pParentFile ? pParentFile : "";
+    const std::string target = pFile ? pFile : "";
+    if (detail::external_file_allowed(parent, target))
+        return 0;
+    h5u_refused_link() = detail::external_file_refusal(parent, target);
+    return -1;
+}
+
+/// An access property list of class @p Class whose links are checked, or the
+/// default one when HDF5 cannot make it.
+hid_t h5u_make_access(hid_t Class) {
+    const hid_t list = H5Pcreate(Class);
+    if (list < 0 || H5Pset_elink_cb(list, h5u_external_link, nullptr) < 0)
+        return H5P_DEFAULT;
+    return list;
+}
+
+/// @p Id as it is, or the ReadError of the external link that stopped it.
+hid_t h5u_followed(hid_t Id) {
+    std::string& r_refused = h5u_refused_link();
+    if (Id < 0 && !r_refused.empty()) {
+        const std::string message = std::move(r_refused);
+        r_refused.clear();
+        throw ReadError(message);
+    }
+    r_refused.clear();
+    return Id;
+}
+
+/// `H5Lvisit`'s callback: refuses an external link by what it stores.
+herr_t h5u_visit_link(hid_t Group, const char* pName, const H5L_info_t* pInfo, void* pData) {
+    if (pInfo->type != H5L_TYPE_EXTERNAL)
+        return 0;
+    std::vector<char> value(pInfo->u.val_size + 1, '\0');
+    const char* p_file = nullptr;
+    if (H5Lget_val(Group, pName, value.data(), value.size(), H5P_DEFAULT) < 0 ||
+        H5Lunpack_elink_val(value.data(), pInfo->u.val_size, nullptr, &p_file, nullptr) < 0)
+        return -1;
+    const std::string& r_path = *static_cast<const std::string*>(pData);
+    if (detail::external_file_allowed(r_path, p_file))
+        return 0;
+    h5u_refused_link() = detail::external_file_refusal(r_path, p_file);
+    return -1;
+}
+
+hid_t h5u_link_access() {
+    static const hid_t list = h5u_make_access(H5P_LINK_ACCESS);
+    return list;
+}
+
+}  // namespace
 
 Hid open_file_read(const std::string& rPath) {
     detail::library_preflight_hdf5(rPath, "HDF5");
@@ -48,6 +114,13 @@ Hid open_file_read(const std::string& rPath) {
     if (!f.Valid())
         throw ReadError("HDF5: could not open file " + rPath);
     return f;
+}
+
+void check_external_links(const std::string& rPath) {
+    const Hid file = open_file_read(rPath);
+    std::string path = rPath;
+    if (H5Lvisit(file, H5_INDEX_NAME, H5_ITER_NATIVE, h5u_visit_link, &path) < 0)
+        h5u_followed(-1);
 }
 
 Hid create_file(const std::string& rPath) {
@@ -96,11 +169,25 @@ std::vector<std::string> link_names(hid_t loc) {
 }
 
 bool exists(hid_t loc, const std::string& rName) {
-    return H5Lexists(loc, rName.c_str(), H5P_DEFAULT) > 0;
+    return h5u_followed(H5Lexists(loc, rName.c_str(), h5u_link_access())) > 0;
+}
+
+Hid open_dataset(hid_t Loc, const std::string& rName) {
+    static const hid_t list = h5u_make_access(H5P_DATASET_ACCESS);
+    return {h5u_followed(H5Dopen2(Loc, rName.c_str(), list)), H5Dclose};
+}
+
+Hid open_object(hid_t Loc, const std::string& rName) {
+    return {h5u_followed(H5Oopen(Loc, rName.c_str(), h5u_link_access())), H5Oclose};
+}
+
+Hid find_group(hid_t Loc, const std::string& rName) {
+    static const hid_t list = h5u_make_access(H5P_GROUP_ACCESS);
+    return {h5u_followed(H5Gopen2(Loc, rName.c_str(), list)), H5Gclose};
 }
 
 Hid open_group(hid_t loc, const std::string& rName) {
-    Hid g(H5Gopen2(loc, rName.c_str(), H5P_DEFAULT), H5Gclose);
+    Hid g = find_group(loc, rName);
     if (!g.Valid())
         throw ReadError("HDF5: missing group '" + rName + "'");
     return g;
@@ -364,6 +451,88 @@ bool h5u_read_deflate_chunks(hid_t d, hid_t FileType, NDArray& rOut,
 }
 #endif
 
+/// The name of the file that holds an object, or "" when HDF5 cannot say.
+std::string h5u_file_name(hid_t Id) {
+    const ssize_t n = H5Fget_name(Id, nullptr, 0);
+    if (n <= 0)
+        return "";
+    std::string name(static_cast<std::size_t>(n) + 1, '\0');
+    H5Fget_name(Id, name.data(), name.size());
+    name.resize(static_cast<std::size_t>(n));
+    return name;
+}
+
+/// The size of @p rTarget, a file a dataset of @p rFile takes values from (0 when it
+/// is absent: HDF5 reads fill values), or a ReadError when it may not be opened.
+hsize_t h5u_source_bytes(const std::string& rFile, const std::string& rTarget) {
+    if (!detail::external_file_allowed(rFile, rTarget))
+        throw ReadError(detail::external_file_refusal(rFile, rTarget));
+    const std::filesystem::path target(rTarget);
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(
+        target.is_absolute() ? target : std::filesystem::path(rFile).parent_path() / target, ec);
+    return ec ? 0 : static_cast<hsize_t>(n);
+}
+
+/// The bytes that stand behind a dataset: its own storage, or the files that a
+/// virtual dataset or one with external storage takes its values from.
+hsize_t h5u_stored_bytes(hid_t Dset, hid_t Dcpl, H5D_layout_t Layout) {
+    hsize_t stored = H5Dget_storage_size(Dset);
+    const int external = Layout == H5D_CONTIGUOUS ? H5Pget_external_count(Dcpl) : 0;
+    const std::string file = Layout == H5D_VIRTUAL || external > 0 ? h5u_file_name(Dset) : "";
+    std::string last;
+    const auto add = [&](const std::string& rTarget) {
+        if (rTarget != last)
+            stored += h5u_source_bytes(file, rTarget);
+        last = rTarget;
+    };
+    for (int k = 0; k < external; ++k) {
+        std::vector<char> name(4097, '\0');
+        off_t offset = 0;
+        hsize_t size = 0;
+        if (H5Pget_external(Dcpl, static_cast<unsigned>(k), name.size() - 1, name.data(), &offset,
+                            &size) < 0)
+            throw ReadError("HDF5: could not read the external files of a dataset");
+        add(name.data());
+    }
+    if (Layout == H5D_VIRTUAL) {
+        std::size_t count = 0;
+        if (H5Pget_virtual_count(Dcpl, &count) < 0)
+            throw ReadError("HDF5: could not read the sources of a virtual dataset");
+        for (std::size_t k = 0; k < count; ++k) {
+            const ssize_t n = H5Pget_virtual_filename(Dcpl, k, nullptr, 0);
+            if (n <= 0)
+                throw ReadError("HDF5: could not read a source of a virtual dataset");
+            std::vector<char> name(static_cast<std::size_t>(n) + 1, '\0');
+            H5Pget_virtual_filename(Dcpl, k, name.data(), name.size());
+            const std::string target(name.data());
+            add(target == "." ? std::filesystem::path(file).filename().string() : target);
+        }
+    }
+    return stored;
+}
+
+/// Refuses rows [Row0, Row1) of a dataset when they are far larger than what is
+/// stored of it: chunks never written, a chunk that expands without bound, or a
+/// virtual dataset over nothing.
+void h5u_check_extent(hid_t Dset, hid_t Dcpl, const std::string& rName, H5D_layout_t Layout,
+                      hsize_t Row0, hsize_t Row1) {
+    const hsize_t stored = h5u_stored_bytes(Dset, Dcpl, Layout);
+    Hid space(H5Dget_space(Dset), H5Sclose);
+    Hid type(H5Dget_type(Dset), H5Tclose);
+    const int rank = H5Sget_simple_extent_ndims(space);
+    std::vector<hsize_t> dims(rank > 0 ? static_cast<std::size_t>(rank) : 0);
+    if (rank > 0)
+        H5Sget_simple_extent_dims(space, dims.data(), nullptr);
+    if (!dims.empty())
+        dims[0] = std::min(dims[0], Row1) - std::min(dims[0], Row0);
+    const hsize_t most = std::numeric_limits<hsize_t>::max();
+    hsize_t need = H5Tget_size(type);
+    for (const hsize_t d : dims)
+        need = d != 0 && need > most / d ? most : need * d;
+    detail::check_expansion(need, stored, "HDF5 dataset '" + rName + "'");
+}
+
 /// A compact dataset must store exactly its extent's bytes, and an allocated
 /// contiguous one must lie inside the file; anything else is refused before libhdf5
 /// reads it. Variable-length elements are stored elsewhere, so their datasets are not
@@ -423,6 +592,7 @@ void h5_check_storage(hid_t dset, const std::string& rName, H5D_layout_t Layout)
 void h5_check_chunks(hid_t dset, const std::string& rName, hsize_t Row0, hsize_t Row1) {
     Hid dcpl(H5Dget_create_plist(dset), H5Pclose);
     const H5D_layout_t layout = H5Pget_layout(dcpl);
+    h5u_check_extent(dset, dcpl, rName, layout, Row0, Row1);
     if (layout == H5D_COMPACT || layout == H5D_CONTIGUOUS) {
         h5_check_storage(dset, rName, layout);
         return;
@@ -575,7 +745,7 @@ void verify_chunk_rows(hid_t dset, const std::string& rName, std::size_t Row0, s
 }
 
 NDArray read_dataset(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     verify_chunks(d, rName);
@@ -590,7 +760,7 @@ NDArray read_dataset(hid_t loc, const std::string& rName) {
     if (shape.empty())
         shape.push_back(1);  // scalar -> length-1
 
-    DType mdt;
+    DType mdt{};
     if (H5Tget_class(dt) == H5T_ARRAY) {
         Hid base(H5Tget_super(dt), H5Tclose);
         mdt = dtype_from_h5(base);
@@ -815,7 +985,7 @@ std::string read_attr_string(hid_t loc, const std::string& rName) {
         Hid mt(H5Tcopy(H5T_C_S1), H5Tclose);
         H5Tset_size(mt, H5T_VARIABLE);
         H5Tset_cset(mt, H5Tget_cset(t));
-        if (H5Aread(a, mt, &p) < 0 || p == nullptr)
+        if (H5Aread(a, mt, reinterpret_cast<void*>(&p)) < 0 || p == nullptr)
             throw ReadError("HDF5: failed reading attribute '" + rName + "'");
         std::string out(p);
         H5free_memory(p);
@@ -849,7 +1019,7 @@ void write_attr_string(hid_t loc, const std::string& rName, const std::string& r
     if (!a.Valid())
         throw WriteError("HDF5: could not create attribute '" + rName + "'");
     const char* p = rValue.c_str();
-    H5Awrite(a, t, &p);
+    H5Awrite(a, t, reinterpret_cast<const void*>(&p));
 }
 
 void write_attr_string_fixed(hid_t loc, const std::string& rName, const std::string& rValue) {
@@ -904,7 +1074,7 @@ std::vector<std::int64_t> read_attr_int_array(hid_t loc, const std::string& rNam
 }
 
 std::vector<std::size_t> dataset_shape(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -920,7 +1090,7 @@ std::vector<std::size_t> dataset_shape(hid_t loc, const std::string& rName) {
 
 NDArray read_dataset_rows(hid_t loc, const std::string& rName, std::size_t Row0,
                           std::size_t Count) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -938,13 +1108,13 @@ NDArray read_dataset_rows(hid_t loc, const std::string& rName, std::size_t Row0,
     const DType mdt = dtype_from_h5(dt);
     std::vector<std::size_t> shape(dims.begin(), dims.end());
     shape[0] = Count;
+    verify_chunk_rows(d, rName, Row0, Count);
     NDArray out = NDArray::Uninit(mdt, shape);  // H5Dread fills it, or throws
     if (Count == 0 || out.Size() == 0)
         return out;
 
     std::vector<hsize_t> start(static_cast<std::size_t>(ndim), 0);
     std::vector<hsize_t> count(dims);
-    verify_chunk_rows(d, rName, Row0, Count);
     start[0] = Row0;
     count[0] = Count;
     if (H5Sselect_hyperslab(space, H5S_SELECT_SET, start.data(), nullptr, count.data(), nullptr) <
@@ -1001,7 +1171,7 @@ void create_appendable_dataset(hid_t loc, const std::string& rName, DType dt,
 }
 
 void append_rows(hid_t loc, const std::string& rName, const NDArray& rRows) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw WriteError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -1063,7 +1233,7 @@ void append_rows(hid_t loc, const std::string& rName, const NDArray& rRows) {
 }
 
 std::size_t dataset_num_rows(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -1076,7 +1246,7 @@ std::size_t dataset_num_rows(hid_t loc, const std::string& rName) {
 }
 
 void rewrite_dataset(hid_t loc, const std::string& rName, const NDArray& rArr) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw WriteError("HDF5: missing dataset '" + rName + "'");
     Hid space(H5Dget_space(d), H5Sclose);
@@ -1113,7 +1283,7 @@ void create_soft_link(hid_t loc, const std::string& rName, const std::string& rT
 }
 
 bool is_soft_link(hid_t loc, const std::string& rName) {
-    if (H5Lexists(loc, rName.c_str(), H5P_DEFAULT) <= 0)
+    if (!exists(loc, rName))
         return false;
     H5L_info_t info;
     if (H5Lget_info(loc, rName.c_str(), &info, H5P_DEFAULT) < 0)
@@ -1181,7 +1351,7 @@ std::vector<std::string> group_links_crt(hid_t loc) {
 }
 
 std::vector<CompoundMember> compound_members(hid_t loc, const std::string& rName) {
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     if (!d.Valid())
         throw ReadError("HDF5: missing dataset '" + rName + "'");
     Hid dt(H5Dget_type(d), H5Tclose);
@@ -1229,7 +1399,7 @@ NDArray read_compound_member(hid_t loc, const std::string& rName, const std::str
     if (found == nullptr || !found->mNumeric)
         throw ReadError("HDF5: compound table '" + rName + "' has no numeric member '" + rMember +
                         "'");
-    Hid d(H5Dopen2(loc, rName.c_str(), H5P_DEFAULT), H5Dclose);
+    Hid d = open_dataset(loc, rName);
     Hid space(H5Dget_space(d), H5Sclose);
     if (H5Sget_simple_extent_ndims(space) != 1)
         throw ReadError("HDF5: compound table '" + rName + "' is not one-dimensional");
@@ -1270,7 +1440,6 @@ NDArray read_compound_member(hid_t loc, const std::string& rName, const std::str
     return out;
 }
 
-}  // namespace h5
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::h5
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

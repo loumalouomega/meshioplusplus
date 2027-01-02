@@ -678,7 +678,7 @@ def decimate(
     :param target_faces: absolute face count to stop at. A collapse removes one
         or two faces, so the result lands within one collapse of the target.
     :param max_error: collapse only while the cheapest candidate's quadric
-        error is at most this (squared mesh units).
+        error is at most this (squared distance times area).
     :param placement: where the surviving vertex goes -- ``"optimal"`` (the
         quadric minimizer, midpoint when ill-conditioned), ``"midpoint"``, or
         ``"endpoint"`` (the endpoint with the lower error).

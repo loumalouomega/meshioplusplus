@@ -7,7 +7,7 @@ column sets of the ``INPUT`` element, property and material tables and the ``RES
 nodal and elemental ones, as text, to
 
 - ``src/python/meshioplusplus/nastran_h5/_schema.py`` (a dict), and
-- ``src/cpp/src/formats/nastran_h5.cpp`` (the block between the ``BEGIN/END GENERATED
+- ``src/cpp/src/formats/nastran_h5_write.cpp`` (the block between the ``BEGIN/END GENERATED
   SCHEMA`` markers),
 
 both parsed at run time by the writers the same way. A column reads ``NAME:i8``, ``f8``,
@@ -80,12 +80,12 @@ def main():
         + "\n};\n"
         "// END GENERATED SCHEMA\n"
     )
-    path = ROOT / "src/cpp/src/formats/nastran_h5.cpp"
+    path = ROOT / "src/cpp/src/formats/nastran_h5_write.cpp"
     text = path.read_text()
     begin = text.find("// BEGIN GENERATED SCHEMA")
     end = text.find("// END GENERATED SCHEMA\n")
     if begin < 0 or end < 0:
-        raise SystemExit("the markers are missing from nastran_h5.cpp")
+        raise SystemExit("the markers are missing from nastran_h5_write.cpp")
     path.write_text(
         text[:begin] + block + text[end + len("// END GENERATED SCHEMA\n") :]
     )

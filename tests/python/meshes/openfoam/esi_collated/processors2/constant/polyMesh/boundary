@@ -1,0 +1,101 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  2412                                  |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      binary;
+    arch        "LSB;label=32;scalar=64";
+    class       decomposedBlockData;
+    location    "constant/polyMesh";
+    object      boundary;
+    data.format ascii;
+    data.class  polyBoundaryMesh;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+
+// processor0
+839
+(FoamFile
+{
+    version     2.0;
+    format      ascii;
+    arch        "LSB;label=32;scalar=64";
+    class       polyBoundaryMesh;
+    location    "constant/polyMesh";
+    object      boundary;
+}
+4
+(
+    inlet
+    {
+        type            patch;
+        nFaces          4;
+        startFace       15;
+    }
+    outlet
+    {
+        type            patch;
+        nFaces          0;
+        startFace       19;
+    }
+    walls
+    {
+        type            wall;
+        inGroups        1(wall);
+        nFaces          20;
+        startFace       19;
+    }
+    procBoundary0to1
+    {
+        type            processor;
+        inGroups        1(processor);
+        nFaces          6;
+        startFace       39;
+        matchTolerance  0.0001;
+        transform       unknown;
+        myProcNo        0;
+        neighbProcNo    1;
+    }
+))
+
+// processor1
+643
+(4
+(
+    inlet
+    {
+        type            patch;
+        nFaces          0;
+        startFace       15;
+    }
+    outlet
+    {
+        type            patch;
+        nFaces          4;
+        startFace       15;
+    }
+    walls
+    {
+        type            wall;
+        inGroups        1(wall);
+        nFaces          20;
+        startFace       19;
+    }
+    procBoundary1to0
+    {
+        type            processor;
+        inGroups        1(processor);
+        nFaces          6;
+        startFace       39;
+        matchTolerance  0.0001;
+        transform       unknown;
+        myProcNo        1;
+        neighbProcNo    0;
+    }
+))

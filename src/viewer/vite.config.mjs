@@ -4,6 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
 
+import { stampPage } from './tools/stamp-sources.mjs';
+
 /** Wrapper functions the viewer calls; see src/wasm/src/index.mjs. */
 const REQUIRED_WASM_API = [
     'readMesh',
@@ -152,7 +154,7 @@ function injectCoiServiceWorker() {
 export default defineConfig({
     base: process.env.VITE_BASE ?? '/meshioplusplus/viewer/',
     plugins: embedded
-        ? [viteSingleFile({ removeViteModuleLoader: true })]
+        ? [stampPage(), viteSingleFile({ removeViteModuleLoader: true })]
         : [checkWasmPackage(), injectCoiServiceWorker()],
     define: { __VIEWER_EMBEDDED__: JSON.stringify(embedded) },
     resolve: {

@@ -78,8 +78,7 @@
 #include "linear_octree.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What a lattice vertex is.
 enum class BccVertexType : std::uint8_t {
@@ -118,5 +117,4 @@ BccLattice bcc_octree_lattice(const LinearOctree& rTree, std::int64_t MaxTets);
 std::array<double, 6> tet_dihedral_angles(const Vec3& rA, const Vec3& rB, const Vec3& rC,
                                           const Vec3& rD);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -102,7 +102,7 @@ ShrinkwrapResult shrinkwrap(const Mesh& rMesh, const Mesh& rTarget,
     } catch (const std::invalid_argument& e) {
         std::string what = e.what();
         const std::string kernel = "meshio++: surface distance: ";
-        if (what.rfind(kernel, 0) == 0)
+        if (what.starts_with(kernel))
             what = what.substr(kernel.size());
         throw std::invalid_argument(std::string(kSwrapPrefix) + "target: " + what);
     }

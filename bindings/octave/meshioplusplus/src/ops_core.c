@@ -913,7 +913,7 @@ static mxArray *O_mio_write_step_elements(const mxArray **a) {
 }
 
 /* tile(mesh, directory, max_triangles, max_depth, feature_angle, scale,
- * up_axis, fields, normals, arrays, overwrite) (roadmap 4.22). */
+ * up_axis, fields, normals, arrays, overwrite, compression) (roadmap 4.22). */
 // NOLINTNEXTLINE(misc-use-anonymous-namespace,readability-identifier-naming): C, as its neighbours
 static mxArray* O_mio_tile(const mxArray** a) {
     mio_tile_opts opts;
@@ -926,6 +926,7 @@ static mxArray* O_mio_tile(const mxArray** a) {
     opts.fields = mio_o_bool(a[7], "fields");
     opts.normals = mio_o_bool(a[8], "normals");
     opts.overwrite = mio_o_bool(a[10], "overwrite");
+    opts.compression = (int64_t)mio_o_double(a[11], "compression");
     int64_t n = 0;
     opts.arrays = mio_o_names(a[9], &n, "arrays");
     opts.num_arrays = n;
@@ -3785,7 +3786,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_fit_curves, 6),
     MIO_O_ENTRY(mio_silhouette, 8),
     MIO_O_ENTRY(mio_write_step_elements, 4),
-    MIO_O_ENTRY(mio_tile, 11),
+    MIO_O_ENTRY(mio_tile, 12),
     MIO_O_ENTRY(mio_measure, 2),
     MIO_O_ENTRY(mio_remove_islands, 7),
     MIO_O_ENTRY(mio_flip_normals, 2),

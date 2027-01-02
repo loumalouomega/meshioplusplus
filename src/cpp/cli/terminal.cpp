@@ -210,7 +210,7 @@ bool RawTerminal::Enter(std::string& rError) {
     gResize = 0;
     gActive = this;
     if (!gAtexitRegistered) {
-        std::atexit(leave_at_exit);
+        (void)std::atexit(leave_at_exit);
         gAtexitRegistered = true;
     }
     mActive = true;
@@ -373,7 +373,7 @@ bool RawTerminal::Enter(std::string& rError) {
     gHaveSaved = true;
     gSignal = 0;
     gResize = 0;
-    struct sigaction action;
+    struct sigaction action {};
     std::memset(&action, 0, sizeof(action));
     action.sa_handler = on_signal;
     sigemptyset(&action.sa_mask);
@@ -381,14 +381,14 @@ bool RawTerminal::Enter(std::string& rError) {
     sigaction(SIGTERM, &action, &st.mOldTerm);
     sigaction(SIGHUP, &action, &st.mOldHup);
     sigaction(SIGWINCH, &action, &st.mOldWinch);
-    struct sigaction ignore;
+    struct sigaction ignore {};
     std::memset(&ignore, 0, sizeof(ignore));
     ignore.sa_handler = SIG_IGN;
     sigemptyset(&ignore.sa_mask);
     sigaction(SIGPIPE, &ignore, &st.mOldPipe);
     gActive = this;
     if (!gAtexitRegistered) {
-        std::atexit(leave_at_exit);
+        (void)std::atexit(leave_at_exit);
         gAtexitRegistered = true;
     }
     mActive = true;
@@ -417,7 +417,7 @@ void RawTerminal::Leave() {
 bool RawTerminal::Read(std::string& rBytes, int TimeoutMs) {
     if (!mActive)
         return false;
-    struct pollfd fd;
+    struct pollfd fd {};
     fd.fd = STDIN_FILENO;
     fd.events = POLLIN;
     fd.revents = 0;
@@ -446,7 +446,7 @@ bool RawTerminal::Write(const std::string& rBytes) {
             if (errno == EINTR)
                 continue;
             if (errno == EAGAIN) {
-                struct pollfd fd;
+                struct pollfd fd {};
                 fd.fd = STDOUT_FILENO;
                 fd.events = POLLOUT;
                 fd.revents = 0;

@@ -134,6 +134,7 @@ std::int64_t bl_front_crossings(const detail::LayerSweepResult& rSweep, std::vec
         int mKind;
     };
     std::vector<BlCell> cells;
+    cells.reserve(rSweep.mHexahedra.size());
     for (const auto& r_c : rSweep.mHexahedra)
         cells.push_back({&r_c, 8});
     for (const auto& r_c : rSweep.mWedges)
@@ -331,8 +332,8 @@ BoundaryLayerResult boundary_layer(const Mesh& rSurface, const BoundaryLayerOpti
     std::vector<char> face_block(rSurface.NumCellBlocks(), 0);
     for (std::size_t b = 0; b < rSurface.NumCellBlocks(); ++b) {
         const auto cells = rSurface.Cells(b);
-        const std::string type(cells.Type());
-        if (type.rfind("line", 0) == 0 || type == "vertex")
+        const std::string& type(cells.Type());
+        if (type.starts_with("line") || type == "vertex")
             continue;
         if ((type != "triangle" && type != "quad") || cells.IsRagged())
             bl_fail("a '" + type + "' block: layers grow from triangles and quads, linear or " +

@@ -1,5 +1,6 @@
 import numpy as np
 
+from .._common import num_nodes_per_cell
 from .._exceptions import ReadError
 from .._mesh import CellBlock
 
@@ -108,73 +109,119 @@ xdmf_idx_to_meshio_type = {
 meshio_type_to_xdmf_index = {v: k for k, v in xdmf_idx_to_meshio_type.items()}
 
 
-def translate_mixed_cells(data):
-    # Translate it into the cells dictionary.
-    # `data` is a one-dimensional vector with
-    # (cell_type1, p0, p1, ... ,pk, cell_type2, p10, p11, ..., p1k, ...
+_VERTEX, _LINE, _POLYGON, _POLYHEDRON = 1, 2, 3, 16
 
+
+def _scan_mixed(data):
+    """The elements of a mixed topology as ``(type, first node, nodes or faces)``."""
     # https://xdmf.org/index.php/XDMF_Model_and_Format#Arbitrary
     # https://gitlab.kitware.com/xdmf/xdmf/blob/master/XdmfTopologyType.hpp#L394
-    # The C++ reader's table (xdmf.cpp's xdmf_idx_num_nodes): the quadratic
-    # types were missing here, so a mixed topology holding any of them could
-    # only be read by the core.
-    xdmf_idx_to_num_nodes = {
-        1: 1,  # vertex
-        2: 2,  # line
-        4: 3,  # triangle
-        5: 4,  # quad
-        6: 4,  # tet
-        7: 5,  # pyramid
-        8: 6,  # wedge
-        9: 8,  # hex
-        0x22: 3,  # line3
-        0x23: 9,  # quad9
-        0x24: 6,  # triangle6
-        0x25: 8,  # quad8
-        0x26: 10,  # tetra10
-        0x27: 13,  # pyramid13
-        0x28: 15,  # wedge15
-        0x29: 18,  # wedge18
-        0x30: 20,  # hexahedron20
-        0x31: 24,  # hexahedron24
-        0x32: 27,  # hexahedron27
-    }
+    size = len(data)
 
-    # collect types and offsets
-    types = []
-    offsets = []
-    r = 0
-    while r < len(data):
-        xdmf_type = int(data[r])
-        if xdmf_type not in xdmf_idx_to_num_nodes:
-            raise ReadError(f"XDMF reader: unknown mixed topology index {xdmf_type}")
-        types.append(xdmf_type)
-        offsets.append(r)
-        num_nodes = xdmf_idx_to_num_nodes[xdmf_type]
-        # Polyvertex (1) and Polyline (2) carry their node count after the
-        # type; both writers emit it, so both must be skipped here.
-        head = 2 if xdmf_type in (1, 2) else 1
-        if r + head + num_nodes > len(data):
+    def count_at(i):
+        if i >= size:
             raise ReadError("XDMF reader: mixed topology ends inside a cell")
-        if head == 2 and data[r + 1] != num_nodes:
+        if not 1 <= data[i] <= size:
             raise ReadError(
-                "XDMF reader: Only supports 1-point vertices and 2-point lines for now"
+                f"XDMF reader: mixed topology has a cell of {data[i]} nodes or faces"
             )
-        r += head + num_nodes
+        return data[i]
 
-    types = np.array(types)
-    offsets = np.array(offsets)
+    out = []
+    at = 0
+    while at < size:
+        xdmf_type = data[at]
+        if xdmf_type in (_VERTEX, _LINE, _POLYGON):
+            # The writers put the node count after the type of these three.
+            n = count_at(at + 1)
+            first, end = at + 2, at + 2 + n
+        elif xdmf_type == _POLYHEDRON:
+            n = count_at(at + 1)
+            first = end = at + 2
+            for _ in range(n):
+                end += 1 + count_at(end)
+        elif xdmf_type in xdmf_idx_to_meshio_type:
+            n = num_nodes_per_cell[xdmf_idx_to_meshio_type[xdmf_type]]
+            first, end = at + 1, at + 1 + n
+        else:
+            raise ReadError(f"XDMF reader: unknown mixed topology index {xdmf_type}")
+        if end > size:
+            raise ReadError("XDMF reader: mixed topology ends inside a cell")
+        out.append((xdmf_type, first, n))
+        at = end
+    return out
 
-    b = np.concatenate([[0], np.nonzero(types[:-1] != types[1:])[0] + 1, [len(types)]])
+
+def _polyhedra(data, run):
+    """A run of polyhedra by unique node count, in first-seen order: the blocks, and
+    the position in the run of each cell."""
+    groups = {}
+    for k, (_, at, num_faces) in enumerate(run):
+        faces = []
+        for _ in range(num_faces):
+            faces.append(np.array(data[at + 1 : at + 1 + data[at]], dtype=np.int64))
+            at += 1 + data[at]
+        count = len(np.unique(np.concatenate(faces)))
+        groups.setdefault(count, ([], []))
+        groups[count][0].append(faces)
+        groups[count][1].append(k)
+    blocks = [CellBlock(f"polyhedron{n}", cells) for n, (cells, _) in groups.items()]
+    return blocks, [k for _, rows in groups.values() for k in rows]
+
+
+def translate_mixed_cells(data):
+    """The cells of a mixed topology, ``(type1, p0, p1, ..., type2, p10, ...)``: one
+    block per run of equal types, the number of elements, and the element each cell
+    came from (``None`` when the cells are the elements)."""
+    flat = np.asarray(data, dtype=np.int64)
+    data = flat.tolist()
+    elements = _scan_mixed(data)
     cells = []
-    for start, end in zip(b[:-1], b[1:]):
-        meshio_type = xdmf_idx_to_meshio_type[types[start]]
-        n = xdmf_idx_to_num_nodes[types[start]]
-        point_offsets = offsets[start:end] + (2 if types[start] in (1, 2) else 1)
-        indices = np.array([np.arange(n) + o for o in point_offsets])
-        cells.append(CellBlock(meshio_type, data[indices]))
-
-    return cells
+    parents = []
+    start = 0
+    while start < len(elements):
+        xdmf_type = elements[start][0]
+        end = start + 1
+        while end < len(elements) and elements[end][0] == xdmf_type:
+            end += 1
+        run = elements[start:end]
+        if xdmf_type in (_VERTEX, _LINE):
+            # One of more nodes has no type of its own: the parts it is made of.
+            width = 1 if xdmf_type == _VERTEX else 2
+            parts = [
+                (data[at + i : at + i + width], k)
+                for k, (_, at, n) in enumerate(run, start)
+                for i in range(n - width + 1)
+            ]
+            conn = np.array([p for p, _ in parts], dtype=np.int64).reshape(-1, width)
+            cells.append(CellBlock("vertex" if width == 1 else "line", conn))
+            parents += [k for _, k in parts]
+        elif xdmf_type == _POLYHEDRON:
+            blocks, rows = _polyhedra(data, run)
+            cells += blocks
+            parents += [start + k for k in rows]
+        elif xdmf_type == _POLYGON:
+            rows = [data[at : at + n] for _, at, n in run]
+            same = len({len(r) for r in rows}) == 1
+            cells.append(
+                CellBlock(
+                    "polygon",
+                    (
+                        np.array(rows, dtype=np.int64)
+                        if same
+                        else [np.array(r, dtype=np.int64) for r in rows]
+                    ),
+                )
+            )
+            parents += range(start, end)
+        else:
+            first = np.array([at for _, at, _ in run])
+            index = first[:, None] + np.arange(run[0][2])
+            cells.append(CellBlock(xdmf_idx_to_meshio_type[xdmf_type], flat[index]))
+            parents += range(start, end)
+        start = end
+    identity = parents == list(range(len(elements)))
+    return cells, len(elements), None if identity else np.array(parents, dtype=np.int64)
 
 
 def attribute_type(data):

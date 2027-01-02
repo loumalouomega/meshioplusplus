@@ -34,8 +34,7 @@
 #include "meshioplusplus/detail/space_filling.hpp"
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -552,5 +551,4 @@ bool linear_octree_check(const LinearOctree& rTree, const OctreeAdjacency* pKind
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

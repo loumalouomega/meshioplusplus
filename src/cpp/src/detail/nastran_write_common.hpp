@@ -46,8 +46,7 @@
 
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The card a line or vertex takes from its `nastran:card` number, or nullptr when the
 /// writers hold no cell type for it.
@@ -187,7 +186,7 @@ template <class TCards>
 NastranValues nastran_property_values(const Mesh& rMesh, const TCards& rCards, const char* pWho) {
     NastranValues out;
     for (const std::string& name : rMesh.FieldDataNames()) {
-        if (name.rfind("nastran:", 0) != 0)
+        if (!name.starts_with("nastran:"))
             continue;
         const std::size_t colon = name.rfind(':');
         const std::size_t under = name.rfind('_', colon);
@@ -257,5 +256,4 @@ void nastran_fill_block(const Mesh& rMesh, std::size_t B, const NastranTypeSpec&
                         std::size_t NumPoints, std::int64_t& rSequential, const char* pWho,
                         NastranWriteBlock& rBlk);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

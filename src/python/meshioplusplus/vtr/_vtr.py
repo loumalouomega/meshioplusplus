@@ -21,6 +21,7 @@ from __future__ import annotations
 import numpy as np
 
 from .._exceptions import ReadError
+from .._pvtk_index import quote
 from .._vtk_xml_read import load as _load_xml
 from .._vtk_xml_read import read_pieces
 from ..vti._vti import _encode_binary, read_lattice_piece, write_lattice
@@ -70,7 +71,7 @@ def _write_coordinates(axes, binary, header_type):
         ):
             axis = np.asarray(axis, dtype=np.float64)
             vtu_type = numpy_to_vtu_type[np.dtype(np.float64)]
-            head = f'<DataArray type="{vtu_type}" Name="{name}"'
+            head = f'<DataArray type="{vtu_type}" Name={quote(name)}'
             if binary:
                 lines.append(head + ' format="binary">')
                 lines.append(_encode_binary(axis, compression, header_type))

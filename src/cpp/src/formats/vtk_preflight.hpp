@@ -46,8 +46,7 @@
 #include "meshioplusplus/detail/vtu_binary.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The value of attribute @p Name in the start tag @p Tag, or "" without one.
 inline std::string vtk_preflight_attribute(std::string_view Tag, std::string_view Name) {
@@ -113,5 +112,4 @@ inline void vtk_preflight(const std::string& rPath, const char* pType, const cha
         vtk_codec_require_read(VtkCodec::ZSTD);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

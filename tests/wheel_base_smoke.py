@@ -55,17 +55,37 @@ plane = [((0.3, 0.0, 0.0), (1.0, 0.0, 0.0))]
 _, report = mp.cut_level_set(mp.box((2, 2, 2)), planes=plane, return_report=True)
 assert abs(report["measure"] - 0.3) < 1e-12, report
 
+# A wheel stores no symbolic links: a versioned library would be packed once per
+# name, which cost 40 MB in every Linux and macOS wheel up to v23.1.1.
+_lib_dir = os.path.join(os.path.dirname(mp.__file__), "lib")
+_cores = [
+    f
+    for f in os.listdir(_lib_dir)
+    if "meshioplusplus_core" in f and (".so" in f or f.endswith((".dylib", ".dll")))
+]
+assert len(_cores) == 1, f"the wheel carries the core more than once: {_cores}"
+
+# The include directory of the wheel's pkg-config file, relative to its own place.
+_pc = os.path.join(_lib_dir, "pkgconfig", "meshioplusplus-cxx.pc")
+with open(_pc, encoding="utf-8") as _f:
+    _include = re.search(r"^includedir=\$\{prefix\}/(.*)$", _f.read(), re.M).group(1)
+_header = os.path.join(_lib_dir, "..", _include.strip(), "meshioplusplus", "mesh.hpp")
+assert os.path.isfile(_header), f"{_pc} names a missing include directory"
+
 # --- the permissive libraries (roadmap 4.7.2): Linux and macOS wheels ------------
-# Windows keeps HDF5, netCDF and the codecs on h5py, netCDF4 and the stdlib.
-if sys.platform != "win32":
+# The released Windows wheel keeps HDF5, netCDF and the codecs on h5py, netCDF4 and
+# the stdlib; the weekly job that builds them with MSVC sets the variable.
+if sys.platform != "win32" or os.environ.get("MIO_WHEEL_NATIVE_LIBS"):
     for flag in (
         "__has_hdf5__",
         "__has_netcdf__",
         "__has_cgnslib__",
         "__has_zstd__",
         "__has_lz4__",
+        "__has_meshopt__",
+        "__has_draco__",
         "__has_bzip2__",
-        "__has_kahip__",
+        *(() if sys.platform == "win32" else ("__has_kahip__",)),
     ):
         assert getattr(_core, flag, False), f"the wheel was built without {flag}"
 
@@ -87,11 +107,20 @@ if sys.platform != "win32":
                 line.split()[-1]
                 for line in exported.splitlines()
                 if re.match(
-                    r"(H5|nc_|NC_|cg_|cgi_|ZSTD_|LZ4_|BZ2_|kaffpa)", line.split()[-1]
+                    r"(H5|nc_|NC_|cg_|cgi_|ZSTD_|LZ4_|BZ2_|kaffpa|meshopt_|_ZN5draco|_ZNK5draco)",
+                    line.split()[-1],
                 )
             }
         )
         assert not leaked, f"the core exports its dependencies' symbols: {leaked[:10]}"
+
+    # The wheels are the only builds with cgnslib that most people run, and until
+    # v24.0.0 they read .cgns through it, without its regions.
+    cgns = os.path.join(tempfile.mkdtemp(), "regions.cgns")
+    boxed = mp.box((1, 1, 1))
+    boxed.regions = [mp.Region("inlet", "cell", np.array([0]), dim=3)]
+    mp.write(cgns, boxed)
+    assert [r.name for r in mp.read(cgns).regions] == ["inlet"], mp.read(cgns).regions
 
     # h5py (its own HDF5) and the native core (the static one) in one process, on
     # the same file: each reads what the other wrote. STRICT_CORE makes a fallback

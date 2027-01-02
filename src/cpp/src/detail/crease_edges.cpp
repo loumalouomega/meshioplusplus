@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 // Project includes
@@ -33,8 +34,7 @@
 // Project includes (private, not installed)
 #include "crease_edges.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -116,7 +116,7 @@ std::vector<CreaseEdge> crease_edges(const std::vector<std::int64_t>& rStart,
                                      double FeatureAngleDeg) {
     const std::vector<CreaseEdgeUse> uses = crease_edge_uses(rStart, rNodes);
 
-    const double cos_thr = std::cos(FeatureAngleDeg * 3.14159265358979323846 / 180.0);
+    const double cos_thr = std::cos(FeatureAngleDeg * std::numbers::pi / 180.0);
     const double nan = std::numeric_limits<double>::quiet_NaN();
     std::vector<CreaseEdge> out;
     for (std::size_t b = 0; b < uses.size();) {
@@ -147,7 +147,7 @@ std::vector<CreaseEdge> crease_edges(const std::vector<std::int64_t>& rStart,
                     dot = -dot;
                 edge.mSharp = dot < cos_thr;
                 const double c = dot < -1.0 ? -1.0 : (dot > 1.0 ? 1.0 : dot);
-                edge.mAngleDeg = std::acos(c) * (180.0 / 3.14159265358979323846);
+                edge.mAngleDeg = std::acos(c) * (180.0 / std::numbers::pi);
             }
             report = edge.mInconsistent || edge.mSharp;
         }
@@ -178,5 +178,4 @@ void pin_crease_endpoints(const std::vector<CreaseEdge>& rEdges,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

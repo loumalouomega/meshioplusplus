@@ -6,7 +6,7 @@ I/O for AVS-UCD format, cf.
 import numpy as np
 
 from .. import _provenance
-from .._common import _pick_first_int_data, warn
+from .._common import _pick_first_int_data, flat_rows, shallow_copy, warn
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
 
@@ -68,7 +68,7 @@ def read_buffer(f):
     # Read cell data
     if num_cell_data:
         cdata = _read_data(f, num_cells, cell_ids)
-        sections = np.cumsum([len(c[1]) for c in cells[:-1]])
+        sections = np.cumsum([len(c.data) for c in cells[:-1]])
         for k, v in cdata.items():
             cell_data[k] = np.split(v, sections)
 
@@ -149,6 +149,7 @@ def write(filename, mesh):
             "AVS-UCD requires 3D points, but 2D points given. "
             "Appending 0 third component."
         )
+        mesh = shallow_copy(mesh)
         mesh.points = np.column_stack([mesh.points, np.zeros_like(mesh.points[:, 0])])
 
     with open_file(filename, "w") as f:
@@ -183,14 +184,14 @@ def write(filename, mesh):
             else np.zeros(num_cells, dtype=int)
         )
 
-        num_node_data = [
-            1 if v.ndim == 1 else v.shape[1] for v in mesh.point_data.values()
-        ]
-        num_cell_data = [
-            1 if np.concatenate(v).ndim == 1 else np.concatenate(v).shape[1]
+        node_data = {k: flat_rows(v) for k, v in mesh.point_data.items()}
+        cell_data = {
+            k: np.concatenate([flat_rows(a) for a in v])
             for k, v in mesh.cell_data.items()
             if k != key
-        ]
+        }
+        num_node_data = [1 if v.ndim == 1 else v.shape[1] for v in node_data.values()]
+        num_cell_data = [1 if v.ndim == 1 else v.shape[1] for v in cell_data.values()]
         num_node_data_sum = sum(num_node_data)
         num_cell_data_sum = sum(num_cell_data)
         f.write(f"{num_nodes} {num_cells} {num_node_data_sum} {num_cell_data_sum} 0\n")
@@ -203,18 +204,16 @@ def write(filename, mesh):
 
         # Write node data
         if num_node_data_sum:
-            labels = mesh.point_data.keys()
-            data_array = np.column_stack([v for v in mesh.point_data.values()])
+            labels = node_data.keys()
+            data_array = np.column_stack(list(node_data.values()))
             _write_data(
                 f, labels, data_array, num_nodes, num_node_data, num_node_data_sum
             )
 
         # Write cell data
         if num_cell_data_sum:
-            labels = [k for k in mesh.cell_data.keys() if k != key]
-            data_array = np.column_stack(
-                [np.concatenate(v) for k, v in mesh.cell_data.items() if k != key]
-            )
+            labels = cell_data.keys()
+            data_array = np.column_stack(list(cell_data.values()))
             _write_data(
                 f, labels, data_array, num_cells, num_cell_data, num_cell_data_sum
             )

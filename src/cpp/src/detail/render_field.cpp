@@ -30,8 +30,7 @@
 #include "render_field.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 double render_scale_forward(RenderScale Scale, double Threshold, double v) {
     if (!std::isfinite(v))
@@ -87,6 +86,7 @@ std::vector<double> render_legend_ticks(RenderScale Scale, double Threshold, dou
         if (VMin < 0.0 && VMax > 0.0)
             ticks.push_back(0.0);
         const double top = std::max(std::fabs(VMin), std::fabs(VMax));
+        // NOLINTNEXTLINE(cert-flp30-c): decades, few and exact enough to draw
         for (double e = t; e <= top * (1.0 + 1e-12); e *= 10.0) {
             if (e <= VMax)
                 ticks.push_back(e);
@@ -98,6 +98,7 @@ std::vector<double> render_legend_ticks(RenderScale Scale, double Threshold, dou
     }
     const double step = rf_nice_step(VMax - VMin, Target);
     const double first = std::ceil(VMin / step - 1e-9) * step;
+    // NOLINTNEXTLINE(cert-flp30-c): each tick is snapped to the grid below
     for (double v = first; v <= VMax + step * 1e-9; v += step) {
         // Snap to the grid so 0.30000000000000004 is 0.3, and -0 is 0.
         char buf[48];
@@ -151,5 +152,4 @@ bool render_triangle_contour(const double* pXyz, const double* pValue, double Le
     return n == 2;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

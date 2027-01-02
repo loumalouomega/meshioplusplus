@@ -22,11 +22,13 @@
 // conventions; the ideal (unit) values are pinned by tests.
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <string>
 #include <utility>
 #include <vector>
@@ -174,7 +176,7 @@ double quality_equiangle_skew(double min_angle, double max_angle) {
 
 // --- per-family metric evaluation (writes into m[NUM_METRICS], pre-NaN) -----
 
-void quality_tri(const std::vector<Vec3>& c, bool is2d, double eps, double* m) {
+void quality_tri(const std::vector<Vec3>& c, bool is2d, double eps, double* pM) {
     const Vec3& p0 = c[0];
     const Vec3& p1 = c[1];
     const Vec3& p2 = c[2];
@@ -182,30 +184,30 @@ void quality_tri(const std::vector<Vec3>& c, bool is2d, double eps, double* m) {
     const double b = quality_edge_len(p1, p2);
     const double cc = quality_edge_len(p2, p0);
 
-    double area;
+    double area = NAN;
     if (is2d)
         area = 0.5 * ((p1[0] - p0[0]) * (p2[1] - p0[1]) - (p2[0] - p0[0]) * (p1[1] - p0[1]));
     else
         area = 0.5 * detail::vec3_norm(
                          detail::vec3_cross(detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0)));
-    m[QM_VOLUME] = area;
+    pM[QM_VOLUME] = area;
     const double abs_area = std::fabs(area);
     const bool degenerate = abs_area < eps || a < eps || b < eps || cc < eps;
-    m[QM_INVERTED] = (is2d && area < 0.0) ? 1.0 : 0.0;
-    m[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
+    pM[QM_INVERTED] = (is2d && area < 0.0) ? 1.0 : 0.0;
+    pM[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
     if (degenerate)
         return;
 
     const double a0 = quality_angle_deg(detail::vec3_sub(p1, p0), detail::vec3_sub(p2, p0), eps);
     const double a1 = quality_angle_deg(detail::vec3_sub(p0, p1), detail::vec3_sub(p2, p1), eps);
     const double a2 = quality_angle_deg(detail::vec3_sub(p0, p2), detail::vec3_sub(p1, p2), eps);
-    m[QM_MIN_ANGLE] = std::min({a0, a1, a2});
-    m[QM_MAX_ANGLE] = std::max({a0, a1, a2});
+    pM[QM_MIN_ANGLE] = std::min({a0, a1, a2});
+    pM[QM_MAX_ANGLE] = std::max({a0, a1, a2});
     // Radius ratio R/(2r) = a*b*c*(a+b+c) / (16 A^2); 1 for an equilateral tri.
-    m[QM_ASPECT_RATIO] = a * b * cc * (a + b + cc) / (16.0 * abs_area * abs_area);
+    pM[QM_ASPECT_RATIO] = a * b * cc * (a + b + cc) / (16.0 * abs_area * abs_area);
 }
 
-void quality_quad(const std::vector<Vec3>& c, bool is2d, double eps, double* m) {
+void quality_quad(const std::vector<Vec3>& c, bool is2d, double eps, double* pM) {
     const Vec3& p0 = c[0];
     const Vec3& p1 = c[1];
     const Vec3& p2 = c[2];
@@ -215,7 +217,7 @@ void quality_quad(const std::vector<Vec3>& c, bool is2d, double eps, double* m) 
     const double l2 = quality_edge_len(p2, p3);
     const double l3 = quality_edge_len(p3, p0);
 
-    double area;
+    double area = NAN;
     // The quad's normal: +z in 2-D, the sum of its edges' cross products
     // (twice its vector area) in 3-D.
     Vec3 normal = {0.0, 0.0, 1.0};
@@ -231,27 +233,28 @@ void quality_quad(const std::vector<Vec3>& c, bool is2d, double eps, double* m) 
         if (area > 0.0)
             normal = {n[0] / (2.0 * area), n[1] / (2.0 * area), n[2] / (2.0 * area)};
     }
-    m[QM_VOLUME] = area;
+    pM[QM_VOLUME] = area;
     const double abs_area = std::fabs(area);
     const double lmin = std::min({l0, l1, l2, l3});
     const double lmax = std::max({l0, l1, l2, l3});
     const bool degenerate = abs_area < eps || lmin < eps;
-    m[QM_INVERTED] = (is2d && area < 0.0) ? 1.0 : 0.0;
-    m[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
+    pM[QM_INVERTED] = (is2d && area < 0.0) ? 1.0 : 0.0;
+    pM[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
     if (degenerate)
         return;
 
-    m[QM_ASPECT_RATIO] = lmax / lmin;
+    pM[QM_ASPECT_RATIO] = lmax / lmin;
     // Scaled Jacobian: the least over the corners of (e1 x e2) . n / (|e1|
     // |e2|), e1 and e2 the corner's two edges, n the quad's normal (Verdict's
     // definition); 1 for a rectangle, negative at a reflex or inverted corner.
-    { m[QM_SCALED_JACOBIAN] = detail::GeometryUtils::QuadScaledJacobian(c.data(), normal); }
+    { pM[QM_SCALED_JACOBIAN] = detail::GeometryUtils::QuadScaledJacobian(c.data(), normal); }
     // Equiangle skewness over the four interior corner angles.
     const double t0 = quality_angle_deg(detail::vec3_sub(p1, p0), detail::vec3_sub(p3, p0), eps);
     const double t1 = quality_angle_deg(detail::vec3_sub(p2, p1), detail::vec3_sub(p0, p1), eps);
     const double t2 = quality_angle_deg(detail::vec3_sub(p3, p2), detail::vec3_sub(p1, p2), eps);
     const double t3 = quality_angle_deg(detail::vec3_sub(p0, p3), detail::vec3_sub(p2, p3), eps);
-    m[QM_SKEWNESS] = quality_equiangle_skew(std::min({t0, t1, t2, t3}), std::max({t0, t1, t2, t3}));
+    pM[QM_SKEWNESS] =
+        quality_equiangle_skew(std::min({t0, t1, t2, t3}), std::max({t0, t1, t2, t3}));
 
     // Warpage: max out-of-plane angle over the two diagonal splits (degrees).
     auto split_warp = [&](const Vec3& a0, const Vec3& a1, const Vec3& a2, const Vec3& b0,
@@ -269,7 +272,7 @@ void quality_quad(const std::vector<Vec3>& c, bool is2d, double eps, double* m) 
     const double w0 = split_warp(p0, p1, p2, p2, p3, p0);  // diagonal 0-2
     const double w1 = split_warp(p1, p2, p3, p3, p0, p1);  // diagonal 1-3
     if (std::isfinite(w0) && std::isfinite(w1))
-        m[QM_WARPAGE] = std::max(w0, w1);
+        pM[QM_WARPAGE] = std::max(w0, w1);
 }
 
 // Solve the 3x3 system whose rows are a0,a1,a2 for x (Cramer). ok=false if singular.
@@ -278,13 +281,13 @@ Vec3 quality_solve3(const Vec3& a0, const Vec3& a1, const Vec3& a2, const Vec3& 
     return detail::MathUtils::Solve3(a0, a1, a2, b, eps, rOk);
 }
 
-void quality_tetra(const std::vector<Vec3>& c, double eps, double* m) {
+void quality_tetra(const std::vector<Vec3>& c, double eps, double* pM) {
     const Vec3& p0 = c[0];
     const Vec3& p1 = c[1];
     const Vec3& p2 = c[2];
     const Vec3& p3 = c[3];
     const double vol = detail::tet_volume(p0, p1, p2, p3);
-    m[QM_VOLUME] = vol;
+    pM[QM_VOLUME] = vol;
     const double edges[6] = {quality_edge_len(p0, p1), quality_edge_len(p0, p2),
                              quality_edge_len(p0, p3), quality_edge_len(p1, p2),
                              quality_edge_len(p1, p3), quality_edge_len(p2, p3)};
@@ -303,16 +306,16 @@ void quality_tetra(const std::vector<Vec3>& c, double eps, double* m) {
                                         detail::vec3_sub(p1, p3), eps);
     double sj = QUALITY_NAN;
     if (std::isfinite(j0) && std::isfinite(j1) && std::isfinite(j2) && std::isfinite(j3))
-        sj = std::sqrt(2.0) * std::min({j0, j1, j2, j3});
+        sj = std::numbers::sqrt2 * std::min({j0, j1, j2, j3});
 
     const double abs_vol = std::fabs(vol);
     const bool degenerate =
         abs_vol < eps || emin < eps || (std::isfinite(sj) && std::fabs(sj) < eps);
-    m[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
-    m[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
+    pM[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
+    pM[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
     if (degenerate)
         return;
-    m[QM_SCALED_JACOBIAN] = sj;
+    pM[QM_SCALED_JACOBIAN] = sj;
 
     // Radius (aspect) ratio R / (3 r); 1 for a regular tetra.
     const auto tri_area = [](const Vec3& x, const Vec3& y, const Vec3& z) {
@@ -333,7 +336,7 @@ void quality_tetra(const std::vector<Vec3>& c, double eps, double* m) {
         const Vec3 o = quality_solve3(a0, a1, a2, rhs, eps, ok);
         if (ok && r > eps) {
             const double R = detail::vec3_norm(detail::vec3_sub(o, p0));
-            m[QM_ASPECT_RATIO] = R / (3.0 * r);
+            pM[QM_ASPECT_RATIO] = R / (3.0 * r);
         }
     }
 
@@ -362,22 +365,21 @@ void quality_tetra(const std::vector<Vec3>& c, double eps, double* m) {
     }
     if (fn_ok) {
         double dmin = 360.0, dmax = -360.0;
-        for (int e = 0; e < 6; ++e) {
-            const double dot =
-                std::clamp(detail::vec3_dot(fn[edge_faces[e][0]], fn[edge_faces[e][1]]), -1.0, 1.0);
+        for (const auto& f : edge_faces) {
+            const double dot = std::clamp(detail::vec3_dot(fn[f[0]], fn[f[1]]), -1.0, 1.0);
             const double dih = 180.0 - std::acos(dot) * QUALITY_RAD2DEG;
             dmin = std::min(dmin, dih);
             dmax = std::max(dmax, dih);
         }
-        m[QM_MIN_DIHEDRAL] = dmin;
-        m[QM_MAX_DIHEDRAL] = dmax;
+        pM[QM_MIN_DIHEDRAL] = dmin;
+        pM[QM_MAX_DIHEDRAL] = dmax;
     }
 }
 
 void quality_hex(const std::vector<Vec3>& c, const std::vector<detail::CellFaceDef>& rFaces,
-                 double eps, double* m) {
+                 double eps, double* pM) {
     const double vol = quality_facefan_volume(c, rFaces);
-    m[QM_VOLUME] = vol;
+    pM[QM_VOLUME] = vol;
 
     // 12 edges.
     const int ep[12][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {4, 5}, {5, 6},
@@ -408,11 +410,11 @@ void quality_hex(const std::vector<Vec3>& c, const std::vector<detail::CellFaceD
 
     const double abs_vol = std::fabs(vol);
     const bool degenerate = abs_vol < eps || emin < eps || (sj_ok && std::fabs(sj) < eps) || !sj_ok;
-    m[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
-    m[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
+    pM[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
+    pM[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
     if (degenerate)
         return;
-    m[QM_SCALED_JACOBIAN] = sj;
+    pM[QM_SCALED_JACOBIAN] = sj;
 
     // Equiangle skewness over the 24 face-corner angles.
     double amin = 360.0, amax = -360.0;
@@ -431,13 +433,13 @@ void quality_hex(const std::vector<Vec3>& c, const std::vector<detail::CellFaceD
         }
     }
     if (amax > -360.0)
-        m[QM_SKEWNESS] = quality_equiangle_skew(amin, amax);
+        pM[QM_SKEWNESS] = quality_equiangle_skew(amin, amax);
 }
 
 void quality_wedge(const std::vector<Vec3>& c, const std::vector<detail::CellFaceDef>& rFaces,
-                   double eps, double* m) {
+                   double eps, double* pM) {
     const double vol = quality_facefan_volume(c, rFaces);
-    m[QM_VOLUME] = vol;
+    pM[QM_VOLUME] = vol;
 
     const int ep[9][2] = {{0, 1}, {1, 2}, {2, 0}, {3, 4}, {4, 5}, {5, 3}, {0, 3}, {1, 4}, {2, 5}};
     double emin = std::numeric_limits<double>::max();
@@ -466,17 +468,17 @@ void quality_wedge(const std::vector<Vec3>& c, const std::vector<detail::CellFac
 
     const double abs_vol = std::fabs(vol);
     const bool degenerate = abs_vol < eps || emin < eps || (sj_ok && std::fabs(sj) < eps) || !sj_ok;
-    m[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
-    m[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
+    pM[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
+    pM[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
     if (degenerate)
         return;
-    m[QM_SCALED_JACOBIAN] = (2.0 / std::sqrt(3.0)) * sj;
+    pM[QM_SCALED_JACOBIAN] = (2.0 / std::numbers::sqrt3) * sj;
 }
 
 void quality_pyramid(const std::vector<Vec3>& c, const std::vector<detail::CellFaceDef>& rFaces,
-                     double eps, double* m) {
+                     double eps, double* pM) {
     const double vol = quality_facefan_volume(c, rFaces);
-    m[QM_VOLUME] = vol;
+    pM[QM_VOLUME] = vol;
 
     const int ep[8][2] = {{0, 1}, {1, 2}, {2, 3}, {3, 0}, {0, 4}, {1, 4}, {2, 4}, {3, 4}};
     double emin = std::numeric_limits<double>::max();
@@ -504,11 +506,11 @@ void quality_pyramid(const std::vector<Vec3>& c, const std::vector<detail::CellF
 
     const double abs_vol = std::fabs(vol);
     const bool degenerate = abs_vol < eps || emin < eps || (sj_ok && std::fabs(sj) < eps) || !sj_ok;
-    m[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
-    m[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
+    pM[QM_INVERTED] = vol < 0.0 ? 1.0 : 0.0;
+    pM[QM_DEGENERATE] = degenerate ? 1.0 : 0.0;
     if (degenerate)
         return;
-    m[QM_SCALED_JACOBIAN] = std::sqrt(2.0) * sj;
+    pM[QM_SCALED_JACOBIAN] = std::numbers::sqrt2 * sj;
 }
 
 // The edges of each family, as corner-index pairs in VTK order.
@@ -541,11 +543,12 @@ double quality_cond3(const Vec3& f1, const Vec3& f2, const Vec3& f3) {
 }
 
 // The Verdict metrics after the cell measures (m holds the edge lengths).
-void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, double* m) {
-    const double emin = m[QM_MIN_EDGE];
-    const double emax = m[QM_MAX_EDGE];
+void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, double* pM) {
+    const double emin = pM[QM_MIN_EDGE];
+    const double emax = pM[QM_MAX_EDGE];
     if (emin > 0.0 && std::isfinite(emax))
-        m[QM_EDGE_RATIO] = emax / emin;
+        pM[QM_EDGE_RATIO] = emax / emin;
+    // NOLINTNEXTLINE(modernize-use-std-numbers): std::numbers::inv_sqrt3 is one ulp off
     const double s3 = 1.0 / std::sqrt(3.0);
     const double s6 = 1.0 / std::sqrt(6.0);
     switch (family) {
@@ -561,8 +564,8 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
             const double m12 = detail::vec3_dot(e1, f2);
             const double det = m11 * m22 - m12 * m12;
             if (det > 0.0 && std::isfinite(det)) {
-                m[QM_CONDITION] = (m11 + m22) / (2.0 * std::sqrt(det));
-                m[QM_SHAPE] = 2.0 * std::sqrt(det) / (m11 + m22);
+                pM[QM_CONDITION] = (m11 + m22) / (2.0 * std::sqrt(det));
+                pM[QM_SHAPE] = 2.0 * std::sqrt(det) / (m11 + m22);
             }
             break;
         }
@@ -583,10 +586,10 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
                                 (detail::vec3_norm_sq(a) + detail::vec3_norm_sq(b)) / (2.0 * area));
             }
             if (ok)
-                m[QM_CONDITION] = cond;
+                pM[QM_CONDITION] = cond;
             const double d = std::max(quality_edge_len(c[0], c[2]), quality_edge_len(c[1], c[3]));
             if (d > 0.0)
-                m[QM_STRETCH] = std::sqrt(2.0) * emin / d;
+                pM[QM_STRETCH] = std::numbers::sqrt2 * emin / d;
             const Vec3 x1 =
                 detail::vec3_add(detail::vec3_sub(c[1], c[0]), detail::vec3_sub(c[2], c[3]));
             const Vec3 x2 =
@@ -595,7 +598,7 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
                 detail::vec3_add(detail::vec3_sub(c[0], c[1]), detail::vec3_sub(c[2], c[3]));
             const double den = std::min(detail::vec3_norm(x1), detail::vec3_norm(x2));
             if (den > 0.0)
-                m[QM_TAPER] = detail::vec3_norm(x12) / den;
+                pM[QM_TAPER] = detail::vec3_norm(x12) / den;
             break;
         }
         case QualityFamily::Tetra: {
@@ -608,16 +611,16 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
             const Vec3 f3 = detail::vec3_add(
                 detail::vec3_add(detail::vec3_scale(e1, -s6), detail::vec3_scale(e2, -s6)),
                 detail::vec3_scale(e3, 3.0 * s6));
-            m[QM_CONDITION] = quality_cond3(e1, f2, f3);
+            pM[QM_CONDITION] = quality_cond3(e1, f2, f3);
             const double det = detail::det3(e1, f2, f3);
             if (det == 0.0 || !std::isfinite(det)) {
                 // degenerate: shape stays NaN
             } else if (det < 0.0) {
-                m[QM_SHAPE] = 0.0;
+                pM[QM_SHAPE] = 0.0;
             } else {
                 const double fn2 =
                     detail::vec3_norm_sq(e1) + detail::vec3_norm_sq(f2) + detail::vec3_norm_sq(f3);
-                m[QM_SHAPE] = 3.0 * std::cbrt(det * det) / fn2;
+                pM[QM_SHAPE] = 3.0 * std::cbrt(det * det) / fn2;
             }
             // aspect gamma: (root mean square edge)^3 / (6 sqrt(2) V).
             const double vol = std::fabs(detail::det3(e1, e2, e3)) / 6.0;
@@ -628,7 +631,7 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
                                                                   c[static_cast<std::size_t>(a)]));
             const double srms = std::sqrt(sum2 / 6.0);
             if (vol > 0.0)
-                m[QM_ASPECT_GAMMA] = srms * srms * srms / (6.0 * std::sqrt(2.0) * vol);
+                pM[QM_ASPECT_GAMMA] = srms * srms * srms / (6.0 * std::numbers::sqrt2 * vol);
             break;
         }
         case QualityFamily::Hex: {
@@ -652,14 +655,14 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
                     cond = std::max(cond, cc);
             }
             if (ok)
-                m[QM_CONDITION] = cond;
+                pM[QM_CONDITION] = cond;
             const double d[4] = {quality_edge_len(c[0], c[6]), quality_edge_len(c[1], c[7]),
                                  quality_edge_len(c[2], c[4]), quality_edge_len(c[3], c[5])};
             const double dmax = std::max(std::max(d[0], d[1]), std::max(d[2], d[3]));
             const double dmin = std::min(std::min(d[0], d[1]), std::min(d[2], d[3]));
             if (dmax > 0.0) {
-                m[QM_DIAGONAL_RATIO] = dmin / dmax;
-                m[QM_STRETCH] = std::sqrt(3.0) * emin / dmax;
+                pM[QM_DIAGONAL_RATIO] = dmin / dmax;
+                pM[QM_STRETCH] = std::numbers::sqrt3 * emin / dmax;
             }
             break;
         }
@@ -668,7 +671,7 @@ void quality_verdict_metrics(QualityFamily family, const std::vector<Vec3>& c, d
     }
 }
 
-void quality_cell_measures(QualityFamily family, const std::vector<Vec3>& c, double* m) {
+void quality_cell_measures(QualityFamily family, const std::vector<Vec3>& c, double* pM) {
     const int(*edges)[2] = nullptr;
     int ne = 0;
     switch (family) {
@@ -699,8 +702,8 @@ void quality_cell_measures(QualityFamily family, const std::vector<Vec3>& c, dou
         default:
             return;
     }
-    if (std::isfinite(m[QM_VOLUME]))
-        m[QM_SIZE] = std::fabs(m[QM_VOLUME]);
+    if (std::isfinite(pM[QM_VOLUME]))
+        pM[QM_SIZE] = std::fabs(pM[QM_VOLUME]);
     double emin = std::numeric_limits<double>::infinity();
     double emax = 0.0;
     for (int k = 0; k < ne; ++k) {
@@ -709,42 +712,42 @@ void quality_cell_measures(QualityFamily family, const std::vector<Vec3>& c, dou
         emin = std::min(emin, l);
         emax = std::max(emax, l);
     }
-    m[QM_MIN_EDGE] = emin;
-    m[QM_MAX_EDGE] = emax;
+    pM[QM_MIN_EDGE] = emin;
+    pM[QM_MAX_EDGE] = emax;
     double diag = 0.0;
     for (std::size_t a = 0; a < c.size(); ++a)
         for (std::size_t b = a + 1; b < c.size(); ++b)
             diag = std::max(diag, quality_edge_len(c[a], c[b]));
-    m[QM_DIAGONAL] = diag;
-    quality_verdict_metrics(family, c, m);
+    pM[QM_DIAGONAL] = diag;
+    quality_verdict_metrics(family, c, pM);
 }
 
 // Evaluate one cell's metrics into m (assumed pre-filled with NaN).
 void quality_eval_cell(QualityFamily family, CellType ct, const std::vector<Vec3>& c, bool is2d,
-                       double eps, double* m) {
+                       double eps, double* pM) {
     switch (family) {
         case QualityFamily::Tri:
-            quality_tri(c, is2d, eps, m);
+            quality_tri(c, is2d, eps, pM);
             break;
         case QualityFamily::Quad:
-            quality_quad(c, is2d, eps, m);
+            quality_quad(c, is2d, eps, pM);
             break;
         case QualityFamily::Tetra:
-            quality_tetra(c, eps, m);
+            quality_tetra(c, eps, pM);
             break;
         case QualityFamily::Hex:
-            quality_hex(c, detail::cell_faces(ct), eps, m);
+            quality_hex(c, detail::cell_faces(ct), eps, pM);
             break;
         case QualityFamily::Wedge:
-            quality_wedge(c, detail::cell_faces(ct), eps, m);
+            quality_wedge(c, detail::cell_faces(ct), eps, pM);
             break;
         case QualityFamily::Pyr:
-            quality_pyramid(c, detail::cell_faces(ct), eps, m);
+            quality_pyramid(c, detail::cell_faces(ct), eps, pM);
             break;
         default:
             break;
     }
-    quality_cell_measures(family, c, m);
+    quality_cell_measures(family, c, pM);
 }
 
 using CellMetrics = std::array<double, NUM_METRICS>;

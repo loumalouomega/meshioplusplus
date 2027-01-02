@@ -13,13 +13,13 @@ int main(void) {
     mio_mesh* m = mio_mesh_create();
     if (mio_mesh_set_points(m, MIO_FLOAT64, 5, 3, points) != MIO_OK ||
         mio_mesh_add_cell_block(m, "tetra", 2, 4, MIO_INT64, conn) != MIO_OK ||
-        mio_write("/tmp/mio_example.vtu", m, NULL) != MIO_OK) {
+        mio_write("mio_example.vtu", m, NULL) != MIO_OK) {
         fprintf(stderr, "build/write failed: %s\n", mio_last_error());
         return 1;
     }
     mio_mesh_free(m);
 
-    mio_mesh* r = mio_read("/tmp/mio_example.vtu", NULL);
+    mio_mesh* r = mio_read("mio_example.vtu", NULL);
     if (!r) {
         fprintf(stderr, "read failed: %s\n", mio_last_error());
         return 1;
@@ -38,7 +38,7 @@ int main(void) {
         return 1;
     }
     mio_mesh_free(r);
-    remove("/tmp/mio_example.vtu");
+    remove("mio_example.vtu");
     printf("example.c: OK\n");
     return 0;
 }

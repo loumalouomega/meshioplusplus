@@ -75,7 +75,7 @@ def _count(text, entity):
     return len(re.findall(r"=" + entity + r"\(", text))
 
 
-def test_the_format_reads_through_opencascade_only():
+def test_the_format_is_registered_both_ways():
     formats = mio.formats()
     assert "step" in formats["writable"] and "step" in formats["readable"]
     assert "iges" in formats["readable"] and "iges" not in formats["writable"]

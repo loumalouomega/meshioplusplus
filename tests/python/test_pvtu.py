@@ -555,6 +555,8 @@ def test_generic_io_and_sniffing(tmp_path):
         ("UnstructuredGrid", "vtu"),
         ("PolyData", "vtp"),
         ("vtkMultiBlockDataSet", "vtm"),
+        ("vtkPartitionedDataSet", "vtpd"),
+        ("vtkPartitionedDataSetCollection", "vtpc"),
     ],
 )
 @pytest.mark.parametrize("quote", ['"', "'"])

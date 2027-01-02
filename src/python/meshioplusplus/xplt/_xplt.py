@@ -21,6 +21,7 @@ from .._exceptions import ReadError
 from .._facets import FacetIndex
 from .._mesh import CellBlock, Mesh
 from .._node_order import node_order
+from .._read_limits import inflate
 from .._regions import Region
 
 MAGIC = 0x00464542
@@ -230,15 +231,14 @@ def _top_level(data):
     compressed = False
     while pos < len(data):
         if len(out) >= 2 and compressed:
-            stream = zlib.decompressobj()
             try:
-                chunk = stream.decompress(data[pos:])
+                chunk, rest = inflate(data[pos:], what="FEBio .xplt data")
             except zlib.error:
-                chunk = b""
-            if not stream.eof:
+                rest = None
+            if rest is None:
                 warn("FEBio .xplt: the last state is truncated and was not read")
                 break
-            pos = len(data) - len(stream.unused_data)
+            pos = len(data) - len(rest)
             reader = _Reader(chunk, swap)
             if len(chunk) < 8:
                 break

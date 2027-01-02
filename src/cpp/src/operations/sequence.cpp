@@ -26,18 +26,17 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
-#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
 // Project includes
+#include "../detail/stack_thread.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/ndarray.hpp"
@@ -263,15 +262,20 @@ bool seq_format_may_have_steps(const std::string& rFormat) {
     // radioss_th joined in v16.12.0: its steps are the time-history outputs.
     // vtx joined in v16.13.0: its steps are the ADIOS2 steps of the .bp.
     // szplt joined in v16.13.0: its steps are tecplot's (solution times).
-    return rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" || rFormat == "abaqus_fil" ||
-           rFormat == "lsdyna_d3plot" || rFormat == "lsdyna_binout" || rFormat == "radioss_th" ||
-           rFormat == "radioss_anim" || rFormat == "nastran_op2" || rFormat == "unv" ||
-           rFormat == "nastran_h5" || rFormat == "xplt" || rFormat == "ansys_rst" ||
-           rFormat == "ansys_rst_cyclic" || rFormat == "marc_t19" || rFormat == "femap" ||
-           rFormat == "xdmf" || rFormat == "exodus" || rFormat == "gid" || rFormat == "med" ||
-           rFormat == "cgns" || rFormat == "tecplot" || rFormat == "gmsh" || rFormat == "ensight" ||
-           rFormat == "openfoam" || rFormat == "vtkhdf" || rFormat == "pvd" || rFormat == "gltf" ||
-           rFormat == "ugrid_nc";
+    // nek5000 joined in v24.0.0: its steps are those a .nek5000 file lists.
+    // amrex joined in v24.0.0: a plotfile is one step, but says its time.
+    // selafin joined in v24.0.0, as in Python: its records are its steps.
+    // egrid joined in v24.0.0: its steps are the report steps of the .unrst.
+    return rFormat == "egrid" || rFormat == "nek5000" || rFormat == "amrex" ||
+           rFormat == "selafin" || rFormat == "vtx" || rFormat == "szplt" || rFormat == "frd" ||
+           rFormat == "abaqus_fil" || rFormat == "lsdyna_d3plot" || rFormat == "lsdyna_binout" ||
+           rFormat == "radioss_th" || rFormat == "radioss_anim" || rFormat == "nastran_op2" ||
+           rFormat == "unv" || rFormat == "nastran_h5" || rFormat == "xplt" ||
+           rFormat == "ansys_rst" || rFormat == "ansys_rst_cyclic" || rFormat == "marc_t19" ||
+           rFormat == "femap" || rFormat == "xdmf" || rFormat == "exodus" || rFormat == "gid" ||
+           rFormat == "med" || rFormat == "cgns" || rFormat == "tecplot" || rFormat == "gmsh" ||
+           rFormat == "ensight" || rFormat == "openfoam" || rFormat == "vtkhdf" ||
+           rFormat == "pvd" || rFormat == "gltf" || rFormat == "ugrid_nc";
 }
 
 std::size_t sequence_num_steps(const std::string& rPath, const std::string& rFormat) {
@@ -416,13 +420,13 @@ bool seq_is_d3plot_member(const std::filesystem::path& rPath) {
         rPath.parent_path() / rPath.filename().string().substr(0, 6), ec);
 }
 
-bool seq_is_bp_directory(const std::string& rName) {
-    if (rName.size() < 3)
-        return false;
-    std::string ext = rName.substr(rName.size() - 3);
+/// Whether a directory is one sample by its suffix: a DOLFINx VTX file, or one of
+/// PhysicsNeMo's stores (`DIRECTORY_FORMAT_SUFFIXES` of `_sequence.py`).
+bool seq_is_store_directory(const std::string& rName) {
+    std::string ext = std::filesystem::path(rName).extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return ext == ".bp";
+    return ext == ".bp" || ext == ".pmsh" || ext == ".zarr";
 }
 
 std::vector<std::string> seq_glob(const std::string& rPattern) {
@@ -445,11 +449,14 @@ std::vector<std::string> seq_glob(const std::string& rPattern) {
         if (seq_is_d3plot_member(entry.path()) || !sequence_glob_match(base, name))
             continue;
         // A `.bp` directory is one sample (a DOLFINx VTX file), like a file, and
-        // so is an Elmer mesh directory, which has no suffix and is known by its
-        // files. Other directories, OpenFOAM cases included, are not.
-        if (!is_file && !seq_is_bp_directory(name) &&
-            sniff_format(entry.path().string()) != "elmer")
-            continue;
+        // so are an Elmer mesh directory and an AMReX plotfile, which have no suffix
+        // and are known by their files. Other directories, OpenFOAM cases included,
+        // are not.
+        if (!is_file && !seq_is_store_directory(name)) {
+            const std::string format = sniff_format(entry.path().string());
+            if (format != "elmer" && format != "amrex")
+                continue;
+        }
         out.push_back(entry.path().string());
     }
     std::sort(out.begin(), out.end(), sequence_natural_less);
@@ -673,6 +680,9 @@ void seq_check_series_write_options(const std::string& rFormat, const WriteOptio
     if (!rOptions.mFloatFormat.empty())
         throw WriteError("meshio++: sequence: the transient " + who +
                          " writer does not support FloatFormat");
+    if (rOptions.mShareFaces)
+        throw WriteError("meshio++: sequence: the transient " + who +
+                         " writer does not support ShareFaces");
     if (rOptions.mEncoding == WriteEncoding::RawAppended)
         throw WriteError("meshio++: sequence: the transient " + who +
                          " writer has no raw appended encoding (only vtu does)");
@@ -697,7 +707,7 @@ public:
 /// (`Write`) -- it writes the model with the first step, keeps the steps until it
 /// is finalized, or (`.pvd`, Radioss animation) writes a file per step -- so
 /// `WritePointsCells` has nothing to do.
-template <class TWriter, bool kStaticGrid>
+template <class TWriter, bool KStaticGrid>
 class SeqSink final : public SeqSeriesSink {
 public:
     // Constrained so it never stands in for SeqSink's own copy or move.
@@ -706,11 +716,11 @@ public:
                    (std::is_same_v<std::remove_cvref_t<TArgs>, SeqSink> && ...)))
     explicit SeqSink(TArgs&&... rArgs) : mWriter(std::forward<TArgs>(rArgs)...) {}
     void WritePointsCells(const Mesh& rMesh) override {
-        if constexpr (kStaticGrid)
+        if constexpr (KStaticGrid)
             mWriter.WritePointsCells(rMesh);
     }
     void WriteData(double Time, const Mesh& rMesh) override {
-        if constexpr (kStaticGrid)
+        if constexpr (KStaticGrid)
             mWriter.WriteData(Time, rMesh);
         else
             mWriter.Write(Time, rMesh);
@@ -939,7 +949,7 @@ SequenceMode sequence_resolve_mode(const std::vector<SequenceEntry>& rEntries,
         if (i == 0 || rEntries[i].mPath != rEntries[i - 1].mPath)
             ++files;
 
-    SequenceMode inferred;
+    SequenceMode inferred{};
     if (token) {
         inferred =
             (files == 1 && rEntries.size() > 1) ? SequenceMode::FanOut : SequenceMode::Sequence;
@@ -1148,6 +1158,7 @@ namespace {
 PipelineReport seq_run_resampled(const SequencePipeline& rPipeline,
                                  const std::vector<SequenceEntry>& rEntries,
                                  PipelineReport report) {
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): called only for a resampled run
     SequenceResample rs = *rPipeline.mResample;
     if (rs.mTimes.empty()) {
         if (rs.mTimesFrom.empty())
@@ -1262,25 +1273,24 @@ public:
     }
     Mesh Read(std::size_t Index) {
         Mesh mesh;
-        if (mNext.valid() && mNextIndex == Index) {
-            if (mWorker.joinable())
-                mWorker.join();
-            mesh = mNext.get();
+        const bool ahead = mWorker.joinable() && mNextIndex == Index;
+        if (mWorker.joinable())
+            mWorker.join();
+        if (ahead) {
+            if (mError)
+                std::rethrow_exception(std::exchange(mError, nullptr));
+            mesh = std::move(mNext);
         } else {
-            if (mWorker.joinable())
-                mWorker.join();
-            mNext = {};
+            mError = nullptr;
             mesh = sequence_read_step(mEntries, Index, mFormat, mOptions);
         }
         if (mEnabled && Index + 1 < mEntries.size()) {
             mNextIndex = Index + 1;
-            std::promise<Mesh> prom;
-            mNext = prom.get_future();
-            mWorker = std::thread([this, Index, p = std::move(prom)]() mutable {
+            mWorker = detail::StackThread([this, Index] {
                 try {
-                    p.set_value(sequence_read_step(mEntries, Index + 1, mFormat, mOptions));
+                    mNext = sequence_read_step(mEntries, Index + 1, mFormat, mOptions);
                 } catch (...) {
-                    p.set_exception(std::current_exception());
+                    mError = std::current_exception();
                 }
             });
         }
@@ -1292,9 +1302,12 @@ private:
     const std::string& mFormat;
     const ReadOptions& mOptions;
     bool mEnabled;
-    std::thread mWorker;
-    std::future<Mesh> mNext;
+    // What the worker leaves, read after joining it. No std::promise: it is built on
+    // std::call_once, which the kernel of the C++ notebooks cannot run.
+    Mesh mNext;
+    std::exception_ptr mError;
     std::size_t mNextIndex = 0;
+    detail::StackThread mWorker;
 };
 
 }  // namespace
@@ -1324,7 +1337,7 @@ PipelineReport run_sequence_pipeline(const SequencePipeline& rPipeline) {
             "sequence: no time value found for " + std::to_string(index_fallbacks) + " of " +
             std::to_string(entries.size()) + " entr(ies); using the integer index for those");
     if (rPipeline.mParallel)
-        report.mWarnings.push_back(
+        report.mWarnings.emplace_back(
             "sequence: Parallel is a Python-driver feature; this engine runs the steps "
             "serially (every operation already parallelizes internally)");
     if (rPipeline.mResample)

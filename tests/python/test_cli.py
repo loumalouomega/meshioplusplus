@@ -106,7 +106,8 @@ def test_interface_python_cli_commands(tmp_path):
     assert split == {"num_duplicated_points": 3, "num_cohesive_cells": 1}
 
 
-def test_native_interface_cli_commands_when_available(tmp_path):
+def _native_cli():
+    """The newest built native CLI, or ``$MESHIOPLUSPLUS_NATIVE_CLI``; else skip."""
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     configured = os.environ.get("MESHIOPLUSPLUS_NATIVE_CLI")
     candidates = (
@@ -119,7 +120,19 @@ def test_native_interface_cli_commands_when_available(tmp_path):
     ]
     if not candidates:
         pytest.skip("native CLI is not built")
-    native = max(candidates, key=os.path.getmtime)
+    return max(candidates, key=os.path.getmtime)
+
+
+@pytest.mark.parametrize("verb", ["convert", "c", "data", "ascii"])
+def test_native_verbs_answer_to_help(verb):
+    out = subprocess.run(
+        [_native_cli(), verb, "--help"], capture_output=True, text=True, check=True
+    )
+    assert out.stdout.startswith("usage: meshioplusplus ")
+
+
+def test_native_interface_cli_commands_when_available(tmp_path):
+    native = _native_cli()
     input_path = tmp_path / "parts.vtu"
     meshioplusplus.write(input_path, _interface_mesh())
 
@@ -368,6 +381,31 @@ def test_convert_ascii_and_float_format(tmp_path):
     assert is_same_mesh(helpers.tri_mesh, mesh, atol=1.0e-7)
 
 
+@pytest.mark.parametrize("verb", ["ascii", "binary", "compress"])
+def test_in_place_verbs_keep_a_gmsh_file_gmsh(verb, tmp_path):
+    # `.msh` is Fluent's first and Gmsh's second: the file says which it is.
+    path = tmp_path / "a.msh"
+    mesh = meshioplusplus.Mesh(
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        [("triangle", [[0, 1, 2]])],
+        point_data={"u": [1.0, 2.0, 3.0]},
+    )
+    meshioplusplus.write(path, mesh, file_format="gmsh", binary=verb == "ascii")
+    meshioplusplus._cli.main([verb, str(path)])
+    assert path.read_bytes().startswith(b"$MeshFormat")
+    out = meshioplusplus.read(path, file_format="gmsh")
+    np.testing.assert_allclose(out.point_data["u"].ravel(), [1.0, 2.0, 3.0])
+
+
+def test_convert_float_format_on_a_writer_without_one(tmp_path, capsys):
+    infile = tmp_path / "in.vtu"
+    outfile = tmp_path / "out.obj"
+    meshioplusplus.write(infile, helpers.tri_mesh)
+    meshioplusplus._cli.main(["convert", str(infile), str(outfile), "-f", ".4f"])
+    assert meshioplusplus.read(outfile).points.shape[0] == 4
+    assert "does not apply to 'obj'" in "".join(capsys.readouterr())
+
+
 def test_convert_appended(tmp_path):
     infile = tmp_path / "in.vtk"
     outfile = tmp_path / "out.vtu"
@@ -405,6 +443,14 @@ def test_convert_compression_gzips_an_openfoam_case(tmp_path):
         (
             ["convert", str(infile), str(tmp_path / "o.vtu"), "--compression", "gzip"],
             "only openfoam",
+        ),
+        (
+            ["convert", str(infile), str(tmp_path / "o.glb"), "--compression", "gzip"],
+            "only openfoam",
+        ),
+        (
+            ["convert", str(infile), str(case), "--compression", "meshopt"],
+            "gltf",
         ),
         (
             ["convert", str(infile), str(case), "--compression", "gzip", "--appended"],
@@ -1409,20 +1455,6 @@ def _cad_sphere_skin(tmp_path, size="0.3"):
     return skin
 
 
-def _native_cli():
-    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    configured = os.environ.get("MESHIOPLUSPLUS_NATIVE_CLI")
-    candidates = (
-        [configured]
-        if configured
-        else glob.glob(os.path.join(root, "build", "*", "meshioplusplus"))
-    )
-    candidates = [
-        p for p in candidates if p and os.path.isfile(p) and os.access(p, os.X_OK)
-    ]
-    return max(candidates, key=os.path.getmtime) if candidates else None
-
-
 def test_boundary_layer_collapse_and_front_flags(tmp_path, capsys):
     """Roadmap 6.9.1: --collapse, --normal-smooth and --no-front-check reach
     the operation; the summary and the JSON carry the two new counters."""
@@ -1493,8 +1525,6 @@ def test_native_tetrahedralize_and_boundary_layer_when_available(tmp_path):
     """The native CLI's tetrahedralize verb and boundary-layer flags agree
     with the Python CLI's report."""
     native = _native_cli()
-    if native is None:
-        pytest.skip("native CLI is not built")
     skin = _cad_sphere_skin(tmp_path)
     help_text = subprocess.run(
         [native, "--help"], capture_output=True, text=True

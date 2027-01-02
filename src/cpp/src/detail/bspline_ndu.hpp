@@ -31,8 +31,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Fill the `(Degree + 1) x (Degree + 1)` table `rNdu` at knot span `Span`
 /// and parameter `U` (row-major, entry `(R, C)` at `R * (Degree + 1) + C`).
@@ -59,5 +58,4 @@ inline void bspline_ndu(std::size_t Span, double U, std::size_t Degree,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -43,6 +43,7 @@
 #include "../detail/crease_edges.hpp"
 #include "../detail/step_brep.hpp"
 #include "../detail/step_stream.hpp"
+#include "../detail/step_tessellated.hpp"
 #include "../detail/union_find.hpp"
 
 namespace meshioplusplus {
@@ -80,9 +81,10 @@ void detail::write_step_report(const std::string& rPath, const Mesh& rMesh,
                                const std::vector<StepFreeformFace>* pFreeform,
                                const std::vector<StepEdgeCurve>* pEdgeCurves, bool BuildBrep) {
     if (rOptions.mFaces != StepFaces::Auto && rOptions.mFaces != StepFaces::Planar &&
-        rOptions.mFaces != StepFaces::Fitted && rOptions.mFaces != StepFaces::Facet)
+        rOptions.mFaces != StepFaces::Fitted && rOptions.mFaces != StepFaces::Facet &&
+        rOptions.mFaces != StepFaces::Tessellated)
         throw WriteError(std::string(kStepPrefix) +
-                         "faces must be 'auto', 'planar', 'fitted' or 'facet'");
+                         "faces must be 'auto', 'planar', 'fitted', 'facet' or 'tessellated'");
     if (std::isnan(rOptions.mTolerance) || std::isinf(rOptions.mTolerance))
         throw WriteError(std::string(kStepPrefix) + "the tolerance must be finite");
     // A line mesh is curves (roadmap 7.6.5): a sketch's pieces, else polylines.
@@ -96,11 +98,15 @@ void detail::write_step_report(const std::string& rPath, const Mesh& rMesh,
     if (volume)
         skin = extract_skin(rMesh, /*linearize=*/true);
     const Mesh& surface = volume ? skin : rMesh;
+    if (rOptions.mFaces == StepFaces::Tessellated) {
+        detail::write_step_tessellation(rPath, surface, detail::mesh_length_unit(rMesh));
+        return;
+    }
     detail::ClosedFacets shell;
     try {
         shell = detail::closed_facets(surface, kStepPrefix);
-    } catch (const std::invalid_argument& rErr) {
-        throw WriteError(rErr.what());
+    } catch (const std::invalid_argument& r_err) {
+        throw WriteError(r_err.what());
     }
     if (shell.mNumSkipped > 0) {
         log::warn("step: {} cell(s) that are not surface facets (lines, vertices) are dropped",

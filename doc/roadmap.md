@@ -2,7 +2,7 @@
 
 Status at time of writing: **v24.0.0** (unreleased), ABI 52. What ships is listed where it is documented rather than counted here, where counts went stale: the formats in [supported formats](./formats.md) and the [conformance matrix](./conformance.md), the operations in [architecture](./architecture.md#the-operations-layer), the language surfaces in the [C API](./c_api.md), [Fortran](./fortran.md), [Julia](./julia.md), [R](./r.md), [Octave / MATLAB](./octave.md), [Rust](./rust.md) and [WebAssembly](./wasm.md) pages.
 
-This document lists what is *not* built. Nothing here duplicates shipped functionality; where a feature partially exists, the shipped half is named and the gap is stated explicitly. Release history lives in [`CHANGELOG.md`](https://github.com/loumalouomega/meshioplusplus/blob/main/CHANGELOG.md), not here.
+This document lists what is *not* built. Nothing here duplicates shipped functionality; where a feature partially exists, the shipped half is named and the gap is stated explicitly. Release history lives in [`CHANGELOG.md`](https://github.com/loumalouomega/meshioplusplus/blob/master/CHANGELOG.md), not here.
 
 Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a month or more, **XL** = a project in its own right. An item names a **probe** — the failing test that proves the gap — wherever one is cheap.
 
@@ -10,15 +10,15 @@ Effort key: **XS** = hours, **S** = days, **M** = a couple of weeks, **L** = a m
 
 | Section | Focus | Details |
 | --- | --- | --- |
-| [1. Correctness debts](#correctness-debts) | Data-loss or refusal bugs | [01_correctness_debts.md](./roadmap_details/01_correctness_debts.md) |
-| [2. Format reach](#format-reach) | Licensed verification, format depth, new formats | [02_format_reach.md](./roadmap_details/02_format_reach.md) |
-| [3. Quality of implementation](#quality-of-implementation) | Fuzzing, coverage, determinism, static analysis | [03_quality_of_implementation.md](./roadmap_details/03_quality_of_implementation.md) |
-| [4. Ecosystem reach](#ecosystem-reach) | Packaging, interop, MCP, Arrow, ML graphs | [04_ecosystem_reach.md](./roadmap_details/04_ecosystem_reach.md) |
-| [5. Performance](#performance) | Parallel runtimes, streaming I/O, XL memory & speed | [05_performance.md](./roadmap_details/05_performance.md) |
-| [7. SonarCloud findings](#sonarcloud-findings) | Duplication and complexity tracking | [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md) |
-| [12. Provenance & datasets](#provenance-remote) | Remote datasets and provenance | [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md) |
-| [13. Manim animations](#manim) | Educational scenes and CI | [13_manim.md](./roadmap_details/13_manim.md) |
-| [14. The paper](#paper) | JOSS/preprint experiments and figures | [14_paper.md](./roadmap_details/14_paper.md) |
+| [1. Correctness debts](#correctness-debts) | Data loss, refusals, controls that do nothing | [01_correctness_debts.md](./roadmap_details/01_correctness_debts.md) |
+| [2. Format reach](#format-reach) | Licensed verification, format depth, files still to check | [02_format_reach.md](./roadmap_details/02_format_reach.md) |
+| [3. Quality of implementation](#quality-of-implementation) | A CI that finishes, fuzzing, coverage, determinism, static analysis | [03_quality_of_implementation.md](./roadmap_details/03_quality_of_implementation.md) |
+| [4. Ecosystem reach](#ecosystem-reach) | Registries, packaging, hosted MCP | [04_ecosystem_reach.md](./roadmap_details/04_ecosystem_reach.md) |
+| [5. Performance](#performance) | Lost speed-ups, ASCII decks, sparse solves, rows without a measurement | [05_performance.md](./roadmap_details/05_performance.md) |
+| [7. SonarCloud findings](#sonarcloud-findings) | The quality gate and the checks `master` requires | [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md) |
+| [14. The paper](#paper) | Decisions, final runs, review and submission | [14_paper.md](./roadmap_details/14_paper.md) |
+| [24. Desktop GUI](#desktop-gui) | What the window lacks or makes its user wait for | [24_desktop_gui.md](./roadmap_details/24_desktop_gui.md) |
+| [25. Mesh workflows](#mesh-workflows) | Cached pipelines, decks in editors, meshes in Git | [25_mesh_workflows.md](./roadmap_details/25_mesh_workflows.md) |
 
 ## How this file works
 
@@ -36,8 +36,6 @@ See [Checklist F (formats) and Checklist O (operations)](./roadmap_details/guide
 
 ---
 
----
-
 ## 1. Correctness debts {#correctness-debts}
 
 Full context, code anchors, and probes: [01_correctness_debts.md](./roadmap_details/01_correctness_debts.md).
@@ -47,14 +45,13 @@ Full context, code anchors, and probes: [01_correctness_debts.md](./roadmap_deta
 - **State today.** `src/cpp/src/formats/ansys_rst.cpp` defines `kRstBsparse = 0x08` and `kRstWsparse = 0x10` (lines 67–68), and `RstFile::Record` (lines 118–120) throws `ReadError` when `(flags & kRstBsparse) && (flags & kRstWsparse)` right after the zlib check (`kRstZlib = 0x20`); `src/python/meshioplusplus/ansys_rst/_ansys_rst.py` (`_Reader.record`) mirrors the refusal.
 - **Steps.**
   - **1.1.2 Decode it.** Add a reproducible probe helper `contrib/ansys_dpf/dump_sparse_records.py` (run once on the licensed DPF host from 2.2.3): iterate `ansys.dpf.core.examples`, scan every `.rst` file's 64-bit record headers for `(flags & 0x18) == 0x18`, record the file SHA-256, record word offset, uncompressed payload length `n_total`, raw payload words (after optional `kRstZlib` inflation), and the dense nodal/elemental vector returned by `ansys.dpf.core.Model(path).results` for the corresponding result pointer.
-- **Done when.** Both engines decode the synthesized clean-room fixture and all three DPF example files to bit-exact parity (`max |Δ| == 0`) with DPF's dense arrays… ([Details →](./roadmap_details/01_correctness_debts.md#11-ansys-rst-records-flagged-both-bit-sparse-and-windowed-sparse-are-refused-not-yet-decoded))
+- **Done when.** Both engines decode the synthesized clean-room fixture and all three DPF example files to bit-exact parity (`max |Δ| == 0`) with DPF's dense arrays… ([Details →](./roadmap_details/01_correctness_debts.md#ansys-rst-both-sparse))
 
-### 1.2 Polyhedral VTK output: an option to share faces **S** {#vtk-shared-polyhedron-faces}
+### 1.4 Desktop GUI controls that do nothing or fail **S** {#gui-controls-that-fail}
 
-- **State today.** VTU, PVTU and VTKHDF polyhedra, shared faces included, are read in both engines. The writers store one copy of a face per cell, which older readers understand, and have no option to share a face between its two cells.
-- **Steps.**
-  - **1.2.4 Writers.** Keep one copy of a face per cell by default; sharing faces is an option.
-- **Done when.** A mesh of two cells sharing a face writes it once when the option is set, reads back to the same volumes in both engines and in VTK, and the default output is unchanged. ([Details →](./roadmap_details/01_correctness_debts.md#vtk-shared-polyhedron-faces))
+- **State today.** The Pipeline Graph offers 5 of 141 steps, because it looks for `"name"` in a file whose steps are keyed `"op"`. JSON pipeline macros and Netgen layers start `sys.executable` as a Python, which in the installed program is the program itself (*verify first*). Display groups are stored and never drawn. Old revisions are written to temporary files that are never deleted, while the same meshes stay in memory. About a dozen docks run outside the log the documentation promises.
+- **Steps.** (1) Read `"op"` and test the number of steps offered; (2) a hidden mode of the packaged program that runs the command line or the Netgen worker, tried in `verify-gui`; (3) draw the groups from `layers.visible_cell_indices`; (4) one owner for the old meshes, and directories that are deleted; (5) correct the page until 24.1 closes.
+- **Done when.** Each step has a test that fails on today's code, and the packaged program runs a JSON macro in CI. ([Details →](./roadmap_details/01_correctness_debts.md#gui-controls-that-fail))
 
 ---
 
@@ -64,7 +61,6 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
 
 ### 2.1 Open verification items before coding
 
-
 #### 2.1.1 Every link and call marked † or taken from a reference **S**
 
 - **State today.** The bibliographic entries of the specification index were re-checked by search on 10 December 2026 (see its legend).
@@ -72,7 +68,7 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
   - **2.1.1.1 Open the portal links in a browser.** For each † row of the [specification index](#specification-index), open the link, remove the † if the page says what the row claims, correct the link if it moved, and keep the † otherwise.
   - **2.1.1.2 Re-check the policy rows at submission time.** The arXiv, JOSS and journal rows of §14 change; they are checked when 14.7 starts, not before.
   - **2.1.1.3 Close the two vendor calls with 2.2.4 and 2.2.5.** `femap.feFileWriteNeutral(` in `contrib/femap/export_neutral.py` and `$!READDATASET` in `contrib/tecplot/szplt_to_plt.mcr` are confirmed by those licensed…
-- **Done when.** `grep -rn "†" doc` returns only the legends. **S** ([Details →](./roadmap_details/02_format_reach.md#211-every-link-and-call-marked-or-taken-from-a-reference))
+- **Done when.** `grep -rn "†" doc` returns only the legends. **S** ([Details →](./roadmap_details/02_format_reach.md#links-to-check))
 
 ### 2.2 Awaiting a licensed run {#awaiting-a-licensed-run}
 
@@ -90,10 +86,9 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
 - **2.2.12 Ansys `.rst`.** A file written with `/FCOMP,RST,1` or higher (zlib records): `detail/zlib_inflate` is ready, the record framing needs a sample.
 - **2.2.13 LS-DYNA.** A family from LS-DYNA with adaptive remeshing (`NADAPT`), the `d3thdt` time-history database, the cubic and bubble solids (21P, 15T, 20T, 40P, 64), airbag particles and rigid…
 - **2.2.14 Nastran OP2.** Random element tables, complex SORT2 nodal tables, CBUSH and CGAP forces, CBUSH real stresses, and NX's solid types 300–303 (read from pyNastran's layouts; no sample).
-- **2.2.15 CalculiX `frd`.** `cgx -b` (CalculiX GraphiX) reading a binary file meshio++ writes; `ccx2paraview` parses the ASCII layout only, so no open tool checks the binary variant beyond meshio++'s…
 - **2.2.16 FEBio `.xplt`.** FEBio Studio or `febio4` opening a file meshio++ wrote: the remeshed series (a mesh section per remeshed step), surfaces with per-surface-node variables, and the compressed…
 - **2.2.17 Nastran HDF5.** MSC's own post-processors (Patran, Simcenter) reading a file meshio++ wrote: its tables follow the column sets of the six MSC Nastran 2020 files, but the `CBUSH`, `CGAP`…
-- **2.2.18 DOLFINx VTX.** ParaView's `ADIOS2VTXReader` (`tools/gen_vtx_reference.py` drives it) and DOLFINx reading a file meshio++ wrote with several cell types or parts (one block per type and part…
+- **2.2.19 Fluent.** Fluent opening the `.cas`/`.dat` and `.cas.h5`/`.dat.h5` pairs meshio++ writes, with the solution of the data file and an array of a name Fluent does not know; VTK's two Fluent readers check the layout today.
 | Item | Script or reader | Version recorded in | Stand-in or existing test |
 | --- | --- | --- | --- |
 | 2.2.1 | `contrib/abaqus_odb/odb_to_vtu.py` (with `contrib/common/mio_vtu_series.py`) | [route](./routes/abaqus_odb.md) *Checked against* | `test_contrib_routes.py::test_abaqus_odb_route`, `::test_abaqus_element_table`; compare with `test_abaqus_fil.py` |
@@ -110,160 +105,42 @@ Full context, code anchors, and probes: [02_format_reach.md](./roadmap_details/0
 | 2.2.12 | `ansys_rst.cpp` (the zlib refusal is at lines 112–113) | [Ansys `.rst`](./formats/ansys_rst.md) *Not read* and *Notes* | `test_ansys_rst.py`; `tools/gen_ansys_rst_reference.py` |
 | 2.2.13 | `lsdyna_d3plot.cpp`, `lsdyna_binout.cpp` (no `d3thdt` reader exists) | [d3plot](./formats/lsdyna_d3plot.md) *What is not read* and *Verification*; [binout](./formats/lsdyna_binout.md) *Verification* | `test_lsdyna_d3plot.py`; `tools/gen_d3plot_reference.py` |
 | 2.2.14 | `nastran_op2.cpp` | [OP2](./formats/nastran_op2.md) *Verification* | `test_nastran_op2.py`, `test_nastran_op2_write.py` |
-| 2.2.15 | `frd.cpp` | [CalculiX](./formats/frd.md) *Binary output* | `test_frd.py` |
 | 2.2.16 | `xplt.cpp` | [FEBio](./formats/xplt.md) *Notes* | `test_xplt.py` |
 | 2.2.17 | `nastran_h5.cpp` | [Nastran HDF5](./formats/nastran_h5.md) *Verification* | `test_nastran_h5.py` |
-| 2.2.18 | `vtx.cpp`; `tools/gen_vtx_reference.py` | [VTX](./formats/vtx.md) *Validation* | `test_vtx.py`, `test_vtx.cpp` |
+| 2.2.19 | `ansys.cpp`, `fluent_h5.cpp` | [Fluent](./formats/ansys.md) *Notes*, [Fluent HDF5](./formats/fluent_h5.md) *Test data and compatibility* | `test_ansys.py`, `test_fluent_h5.py` |
 
 Full context and probes: [Details →](./roadmap_details/02_format_reach.md#awaiting-a-licensed-run).
 
 ### 2.3 Depth in formats already read {#format-depth}
 
+#### 2.3.3 EnSight Gold **XS**
 
-#### 2.3.1 CGNS **L**
-
-- **State today.** Two core readers: the raw HDF5 path `cgns.cpp` (reads every zone, reads and writes `NGON_n`/`NFACE_n` since v9.21.0) and the cgnslib path `cgns_mll.cpp` (every zone too, in zone-name order, since 2.3.1's first step closed), tried first when `MESHIOPLUSPLUS_WITH_CGNSLIB=ON` (`cgns.cpp` lines 2141–2158), needed only for ADF containers and the CGNS 3.x inline-length NGON layout (refused by name at `cgns.cpp` lines 389–393).
-- **Steps.**
-  - **2.3.1.2 What the structured read left open.** `BC_t` nodes are written back (a region with a `cgns:bc_type:` entry, both engines, `cgnscheck`-clean), Families are read and written as `/` region paths ([CGNS](./formats/cgns.md)), and structured-grid dimensions already travel in `field_data["meshio:structured:<block>"]` (`detail/structured_grid.hpp`).
-  - **2.3.1.3 Polyhedra checked by CGNS's own tool.** The writer stores a shared face once with signed `NFACE_n` ids, but no CI job runs `cgnscheck`, and no `NGON_n` fixture comes from another CGNS 4 writer.
-- **Done when.** `yf17.cgns` and `bump.cgns`-class examples read with their BC regions in both engines, and `meshioplusplus info` lists them. ([Details →](./roadmap_details/02_format_reach.md#231-cgns))
-
-#### 2.3.2 Exodus II **S**
-
-- **State today.** Global variables, set variables (`exodus:nset:`/`exodus:sset:`), `NSIDED` and `NFACED` blocks, the info and QA records (`mesh.info`, `mesh.qa_records`), and assemblies…
-- **Steps.**
-  - **2.3.2.4 Assemblies: remaining.** Read and verify an upstream SEACAS/Cubit-written assembly fixture against `exodiff`, and expose `ExodusInfo::mAssemblies` on `mio_format_info` across C, Fortran, Julia, R, Octave, Rust, and WASM (`readMetadata` included).
-- **Done when.** `ncdump -h` of a file written back lists the same assembly, global, and set variable names as the SEACAS source, `exodiff` reports no difference on round trip, and C/Rust/WASM inspect… ([Details →](./roadmap_details/02_format_reach.md#232-exodus-ii))
-
-#### 2.3.3 EnSight Gold **M**
-
-- **State today.** `ensight.cpp` / `ensight/_ensight.py`. Written and read in both engines: several parts (`ensight:part`), transient geometry with `change_coords_only`, structured `block` parts on read (annotating `field_data["meshio:structured:<block>"]` via `detail/structured_grid.hpp`; the writer still emits them unstructured), complex variables, and `measured:` / `per measured node` in ASCII, C binary, and Fortran binary.
+- **State today.** `ensight.cpp` / `ensight/_ensight.py`. Read and written in both engines: several parts, transient geometry, structured `block` parts, complex variables, a time set per variable, and `measured:` particles in ASCII, C binary and Fortran binary. The readers were checked against VTK's on its sample files, and the binary measured layout against its documentation only.
 - **Steps.**
   - **2.3.3.5 Measured binary verification.** Verify the C-binary (`80`-char header + `int32` count + `[id, x, y, z]` vs planar `[x..][y..][z..]`) and Fortran-record particle file layout against a binary `measured:` file written by Ansys EnSight itself.
-- **Done when.** A structured `block` part round-trips as `block` in `.geo`, multi-time-set `.case` files resolve each variable's own step table, and an EnSight-written binary particle case reads… ([Details →](./roadmap_details/02_format_reach.md#233-ensight-gold))
-
-#### 2.3.5 OpenFOAM **S**
-
-- **State today.** `openfoam.cpp` + `openfoam_parse.cpp` + `openfoam_write.cpp` / `openfoam/_openfoam.py` (single-region `polyMesh` only, `PARTIAL_ENGINE_EXEMPT["openfoam"]`).
-- **Steps.**
-  - **2.3.5.1 Fixtures.** Commit a `blockMesh` + `simpleFoam` tutorial case written with `writeCompression on`, one with `sets`, one with a `lagrangian` cloud and one collated…
-  - **2.3.5.2 Read-equality tests.** In `tests/python/test_openfoam.py` and `tests/cpp/test_openfoam.cpp`, read each compressed case and its uncompressed twin and compare points, faces…
-  - **2.3.5.3 `checkMesh` job.** An optional job in `.github/workflows/` running ESI and Foundation containers on a case `write_openfoam` wrote.
-- **Done when.** A tutorial case's `sets`, a `lagrangian` cloud, a collated `processors<N>/` case, and a `blockMesh` + `simpleFoam` case written by OpenFOAM with `writeCompression on` read equal to their uncompressed twins (synthetic cases stand in until upstream OpenFOAM fixtures are committed). ([Details →](./roadmap_details/02_format_reach.md#235-openfoam))
-
-#### 2.3.7 The structured VTK family **S**
-
-- **State today.** `.pvts`, `.pvtr`, and `.pvti` are read and written by both engines (splitting by `partition:part` when parts are axis-aligned boxes).
-- **Steps.**
-  - **2.3.7.1 VTKHDF structured writers and transient reads.** In `formats/vtkhdf.cpp` and `vtkhdf/_vtkhdf.py`, emit `Type = "RectilinearGrid"` (`XCoordinates`, `YCoordinates`, `ZCoordinates` datasets + `WholeExtent`) and `Type = "StructuredGrid"` (`Points` + `WholeExtent`) whenever `rectilinear_from_mesh` / `curvilinear_from_mesh` (`detail/structured_grid.hpp`) recognizes a single annotated block (gated by an `as_structured=True` / `WriteOptions` default for `.vtkhdf` when `meshio:structured:0` is present); add transient `Steps/` offset support for `StructuredGrid` and `RectilinearGrid` once a VTK 9.7+ sample confirms point/coordinate step offsets. Declare 2.7, the version that specifies both types.
-  - **2.3.7.2 `OverlappingAMR`: remaining.** Static `OverlappingAMR` reads in both engines as one block per level with `vtkhdf:amr:level` and `vtkhdf:amr:blanked`.
-  - **2.3.7.5 Composites with time, and a `pvpython` gate: remaining.** Temporal composites read in both engines (`Steps` group per leaf block).
-  - **2.3.7.6 VTKHDF `Table`, and the versions after 2.8.** Read `Table` (2.8), refused by name today, into `field_data`; review the changelog up to 2.10.
-- **Done when.** `read("grid.vts") → write("out.vts")` and `read("grid.vtr") → write("out.vtr")` round-trip in both engines, VTKHDF writes `StructuredGrid` and `RectilinearGrid` readable by `vtkHDFReader`… ([Details →](./roadmap_details/02_format_reach.md#237-the-structured-vtk-family))
-
-#### 2.3.8 Decomposed files, read whole without MPI **M**
-
-- **State today.** `detail/merge_by_global_id.{hpp,cpp}` (twin `_merge_by_global_id.py`) merges partitioned pieces by `global:node_id`/`global:cell_id`, used by the Nemesis family reader (`<base>.<N>.<p>`); `pvtu` emits `partition:part` beside `piece_i` regions in both engines; OpenFOAM reconstructs via `*ProcAddressing` (`openfoam.cpp`).
-- **Steps.**
-  - **2.3.8.1 Move Elmer and MFEM onto `merge_by_global_id`.** Refactor `elm_read_parts` (`elmer.cpp` line 543) to parse each partition `p` into a standalone piece `Mesh` carrying `global:node_id` (from `mesh.nodes` first column) and `global:cell_id` (from `mesh.elements` / `mesh.boundary`), then call `detail::merge_by_global_id`; do the same in `mf_read_parallel` (`mfem.cpp` line 1255) and their Python twins (`elmer/_elmer.py`, `mfem/_mfem.py`), verifying `tools/bench_ops.sh --hash` (`read_elmer`) keeps its exact digest or re-recording if global-id canonical ordering replaces partition-arrival ordering (stating the decision in `CHANGELOG.md`).
-  - **2.3.8.2 Nemesis family writer and `decomp` verification.** Emit `<base>.<N>.<p>` partitioned Exodus/Nemesis files from a mesh carrying `partition:part` (computing `node_num_map`, `elem_num_map`, internal/border node and element lists, and shared inter-partition `node_cmap_*` / `elem_cmap_*` communication maps in both engines), and verify reading a 4-rank SEACAS `decomp` family against its serial `.exo` file.
-  - **2.3.8.3 CGNS and MED one file per rank.** Revisit only with a real solver-written multi-file case in hand, since neither standardises a single per-rank filename convention.
-- **Done when.** Elmer, MFEM, and Nemesis share `detail/merge_by_global_id`, a written 4-part Nemesis family round-trips back to the serial mesh, and a 4-rank SEACAS `decomp` set reads equal (after… ([Details →](./roadmap_details/02_format_reach.md#238-decomposed-files-read-whole-without-mpi))
-
-#### 2.3.9 Smaller losses, one fix each **S–M**
-
-- **2.3.9.8 glTF extensions and compression in release wheels.** Draco (`KHR_draco_mesh_compression`), meshopt (`EXT_meshopt_compression`), `EXT_mesh_features`, and `EXT_structural_metadata` are read by both engines (`MESHIOPLUSPLUS_WITH_DRACO`, `MESHIOPLUSPLUS_WITH_MESHOPT`; `DracoPy` and `meshoptimizer` for the Python twin; [glTF](./formats/gltf.md#reading)). Remaining: the decoders in the release wheels, meshopt writing (the tiles of [`tile`](./tile.md) want it), and reading the successor `KHR_meshopt_compression`. **S–M**
-
-Full context and probes: [Details →](./roadmap_details/02_format_reach.md#239-smaller-losses-one-fix-each).
-
-#### 2.3.10 MOAB H5M sets, element tags and DAGMC conventions **M**
-
-- **State today.** `src/cpp/src/formats/h5m.cpp` (lines 216–295) and `src/python/meshioplusplus/h5m/_h5m.py` read and write linear and quadratic MOAB element types and dense tags in both engines, and decode…
-- **Steps.**
-  - **2.3.10.2 Writing `tstt/sets` and DAGMC topology.** Assign contiguous MOAB entity-set handles starting at `max_entity_handle + 1`; build `tstt/sets/list` `(N_sets, 4)` `int64` (`[contents_end_idx, children_end_idx, parents_end_idx, set_flags]`, using `MESHSET_SET = 0x2` and range-compressed `(start_handle, count)` pairs when `MESHSET_COMPACT = 0x8` applies, or flat handles in `tstt/sets/contents`), `tstt/sets/children` and `tstt/sets/parents` from `/` region paths (`detail/region_tree.hpp`) and `dagmc:` volume-to-surface topology; write sparse `tstt/tags/{CATEGORY,NAME,GLOBAL_ID,MATERIAL_SET,NEUMANN_SET,DIRICHLET_SET}/{id_list,values}` datasets and `GEOM_SENSE_2` `(N_surfs, 2)` `[forward_vol_handle, reverse_vol_handle]` from `field_data["dagmc:surface_sense"]`.
-- **Done when.** An OpenMC DAGMC `.h5m` model round-trips its material, boundary, surface, and volume sets in both engines, and `mbsize` reports matching entity, tag, and set counts. ([Details →](./roadmap_details/02_format_reach.md#2310-moab-h5m-sets-element-tags-and-dagmc-conventions))
-
-#### 2.3.11 STEP AP242 tessellated geometry and semantic GD&T PMI **M** {#step-ap242-pmi}
-
-- **State today.** `src/cpp/src/formats/step.cpp` and `src/cpp/src/detail/step_brep.{hpp,cpp}` write AP214 faceted/analytic `ADVANCED_FACE` B-reps without OpenCASCADE, while reading STEP delegates unconditionally to `providers.hpp` (`cad_kernel()`, `src/cpp/providers/occt/`).
-- **Steps.**
-  - **2.3.11.1 Kernel-free AP242 tessellated reader and writer (`faces="ap242_tessellated"`).** Add a lightweight ISO 10303-21 instance scanner in `detail/step_ap242.{hpp,cpp}` and `step/_step.py`: when a STEP file contains `TRIANGULATED_FACE` / `COMPLEX_TRIANGULATED_FACE` / `TESSELLATED_SURFACE_SET` over `COORDINATES_LIST` (and either OpenCASCADE is absent or `ReadOptions` / `prefer_tessellated=True` asks for it), decode vertices, per-vertex normals (`pnindex` / `normals`), triangle lists (`triangles` / `triangle_strips` / `triangle_fans`), and face IDs (`step:face_id` cell regions) directly in both engines with no CAD kernel dependency.
-  - **2.3.11.2 Semantic PMI GD&T extraction for `measure`.** Decode AP242 semantic PMI entities (`DATUM_FEATURE`, `DATUM`, `FLATNESS_TOLERANCE`, `CYLINDRICITY_TOLERANCE`, `PERPENDICULARITY_TOLERANCE`, `PARALLELISM_TOLERANCE`, `COAXIALITY_TOLERANCE`, `POSITION_TOLERANCE`, `SURFACE_PROFILE_TOLERANCE`, `PLUS_MINUS_TOLERANCE`) linked via `GEOMETRIC_ITEM_SPECIFIC_USAGE` to face IDs into structured `field_data["step:pmi:*"]` arrays, and add a helper in `measure` to evaluate a registered scan against every PMI callout on the reference STEP mesh automatically.
-- **Done when.** An AP242 tessellated STEP model reads and writes in both engines on a build with `-DMESHIOPLUSPLUS_WITH_OCCT=OFF` (and in lean WASM), and NIST MBE PMI callouts decode to the exact tolerance… ([Details →](./roadmap_details/02_format_reach.md#step-ap242-pmi))
+- **Done when.** An EnSight-written binary particle case reads identically to its ASCII export. ([Details →](./roadmap_details/02_format_reach.md#ensight-gold))
 
 ### 2.4 New formats {#new-formats}
-
-
-#### 2.4.1 Fluent case and data **S**
-
-- **State today.** `src/cpp/src/formats/ansys.cpp` (`FluentReader`, `read_ansys`) and `ansys/_ansys.py` read the legacy ASCII `.msh`/`.cas` (sections 10, 12, 13, 2010, 3010 and so on) and attach `.dat` sections (`300`, `2300`, `3300`) as cell and face data on hand-built files only.
-- **Steps.**
-  - **2.4.1.2 Legacy `.dat`: verify.** Cross-check VTK's `room.cas`/`room.dat` against `vtkFLUENTReader` and complete the Fluent sub-section ID → variable-name table (`1` pressure, `2` x-velocity, `3` y-velocity, `4` z-velocity, `5` temperature, `6` enthalpy, `101` density, `114` turbulent KE, `115` dissipation rate, …).
-  - **2.4.1.3 CFF `.cas.h5`/`.dat.h5` (`fluent_h5`).** Read `/meshes/1/nodes/coords/<id>`, `/meshes/1/faces/nodes/<id>` + `c0`/`c1` owner/neighbour topology (inverting into cells/polyhedra via a two-pass CSR helper), zone metadata under `/meshes/1/faces/zoneTopology` and `cells/zoneTopology`, and `/results/1/phase-1/{cells,faces}/<field>/1` in both engines (`MESHIOPLUSPLUS_WITH_HDF5` / `h5py`), referencing VTK's `vtkFLUENTCFFReader` (`BSD-3-Clause`) and PyFluent (`MIT`) for group schemas. Refuse overset and AMR cases by name.
-  - **2.4.1.4 Writing.** Emit legacy `.cas`/`.dat` pairs in both engines; emit `.cas.h5`/`.dat.h5` once verified in Fluent (or mark `fluent_h5` in `READ_ONLY` with a 2.2 licensed-run probe until Fluent opens a written file).
-- **Done when.** VTK's `room.cas`/`room.dat` and `room.cas.h5`/`room.dat.h5` read to the exact cell counts, zone regions, and field min/max ranges `vtkFLUENTReader` and `vtkFLUENTCFFReader` report in both… ([Details →](./roadmap_details/02_format_reach.md#241-fluent-case-and-data))
-
-#### 2.4.2 PLOT3D: verify **XS**
-
-- **State today.** `src/cpp/src/formats/plot3d.cpp` and `src/python/meshioplusplus/plot3d/_plot3d.py` read and write single- and multi-block ASCII, C-binary, and Fortran-unformatted `.xyz`/`.p3d`/`.p3dfmt`…
-- **Steps.** Fetch a public-domain NASA Langley Turbulence Modeling Resource (TMR) multi-block `.p3dfmt` / `.ufmt` grid (e.g. 2-D NACA 0012 or 3-D ONERA M6 wing), commit a small slice under `tests/python/meshes/plot3d/` with a `CITATION.cff` attribution, and verify block dimensions, endianness auto-detection, and byte-equal unformatted round-trip in both engines.
-- **Done when.** `MESHIOPLUSPLUS_STRICT_CORE=1 pytest tests/python/test_plot3d.py` reads the committed TMR slice in both engines to the published block dimensions, and rewrites it byte-equal through the… ([Details →](./roadmap_details/02_format_reach.md#242-plot3d-verify))
 
 #### 2.4.3 Coastal and ocean meshes **XS**
 
 - **State today.** `formats/adcirc.cpp`, `formats/ugrid_nc.cpp` and `formats/selafin.cpp` with their Python twins read and write meshes, nodal and elemental fields and time series, tested on inline-built files (`tests/python/test_adcirc.py`, `test_ugrid_nc.py`, `test_selafin.py`).
 - **Steps.**
-  - **2.4.3.2 UGRID-conventions NetCDF: verify.** Test `ugrid_nc` on an upstream Delft3D-FM `_map.nc` (mixed triangles/quads/pentagons with `mesh2d_face_nodes` `_FillValue` padding and face/edge velocity variables).
-  - **2.4.3.3 ADCIRC: verify.** Test `adcirc` on ADCIRC's public quarter-annular tidal harbour benchmark (`fort.14`, `fort.63`, `fort.64`), add weir/barrier pair columns (`IBTYPE = 4, 24` front/back node pairs and crest heights in `field_data`), and verify NetCDF `fort.63.nc` delegates cleanly through `ugrid_nc`.
-  - **2.4.3.4 TELEMAC Selafin: verify.** Cross-check `selafin` single/double-precision 2-D and 3-D sigma-layer (`NPLAN > 1` prisms) outputs against Blue Kenue / QGIS `MDAL` (`MIT`/`LGPL` via subprocess) or a local TELEMAC run.
-- **Done when.** Upstream Delft3D-FM `_map.nc` and ADCIRC quarter-annular fixtures pass in `test_ugrid_nc.py`/`test_adcirc.py` (`MESHIOPLUSPLUS_STRICT_CORE=1`), and `selafin` 3-D prism extrusion matches `MDAL`. ([Details →](./roadmap_details/02_format_reach.md#243-coastal-and-ocean-meshes))
+  - **2.4.3.3 ADCIRC: verify.** Test `adcirc` on ADCIRC's public quarter-annular tidal harbour benchmark (`fort.14`, `fort.63`, `fort.64`), and verify NetCDF `fort.63.nc` delegates cleanly through `ugrid_nc`.
+  - **2.4.3.4 TELEMAC-3D Selafin: elevations.** Read a 3-D file that holds `ELEVATION Z`, as a TELEMAC-3D run writes by default. The one real 3-D file checked (four planes, six steps) holds the two velocities only, so the elevations are checked on inline-built files; `MDAL` refuses 3-D ones.
+- **Done when.** ADCIRC's quarter-annular files read in both engines (`test_adcirc.py`, `MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. ([Details →](./roadmap_details/02_format_reach.md#coastal-and-ocean-meshes))
 
-#### 2.4.5 3MF: verify **XS**
+#### 2.4.7 OpenVDB (`.vdb`): first release of the wheels **XS**
 
-- **State today.** Read and written in both engines (`src/cpp/src/formats/threemf.cpp` over `detail/zip_archive.hpp`, twin `threemf/_threemf.py`, [3MF](./formats/3mf.md)), cross-checked against `lib3mf` both…
-- **Steps.** Run the 3MF Consortium's permissive core specification sample suite (`github.com/3MFConsortium/3mf-samples`, `BSD-2-Clause`†) through both engines (verifying multi-object `<build>` transforms and `<components>` hierarchies) and verify a written multi-part colour/material `.3mf` imports cleanly into PrusaSlicer CLI (`prusa-slicer --info`).
-- **Done when.** `pytest tests/python/test_threemf.py` runs the Consortium sample files through both engines with the expected object, component and build-item counts and transforms, and a written… ([Details →](./roadmap_details/02_format_reach.md#245-3mf-verify))
+- **State today.** `wheels.yml` builds, tests and, on a tag, publishes `meshioplusplus-openvdb` with OpenVDB, oneTBB, Blosc and zlib linked statically from pinned sources; the Linux wheel was tested locally, the job has not run. Written volumes open in Blender 4.2 and 5.3 ([OpenVDB](./formats/openvdb.md#checks)).
+- **Steps.** (1) Run `wheels.yml` and fix what macOS and Windows turn up; (2) register the PyPI trusted publisher (environment `pypi-openvdb`), a repository owner's step; (3) after the first release, name it in the `addons` extra and the `Dockerfile`.
+- **Done when.** `pip install "meshioplusplus[addons]"` installs `meshioplusplus-openvdb` from PyPI on Linux, macOS and Windows. ([Details →](./roadmap_details/02_format_reach.md#openvdb-first-release))
 
-#### 2.4.7 OpenVDB (`.vdb`): release wheels and Blender verification **S**
+#### 2.4.9 Nek5000 `.re2` files of version `#v004` **S**
 
-- **State today.** The `meshioplusplus-openvdb` provider add-on (`OpenVdbProvider` in `providers.hpp` line 294, `formats/openvdb.{hpp,cpp}`, `src/cpp/providers/openvdb/openvdb_provider.cpp`…
-- **Steps.** (1) Add a `wheels-openvdb` matrix job in `.github/workflows/wheels.yml` running `build/build-openvdb.sh` (static `zlib` + `blosc` + `imath`/`half` + `onetbb` + `openvdb` with `-fPIC`, matching the `wheels-occt` / `wheels-netgen` add-on wheel jobs) to build and test `meshioplusplus-openvdb` wheels on Linux, macOS, and Windows, updating `LICENSE-BINARIES.md`; (2) import a meshio++-written narrow-band `GRID_LEVEL_SET` and fog `.vdb` into headless Blender (`blender -b --python` importing `bpy.ops.object.volume_import`) to confirm voxel transforms and active tiles match Blender's OpenVDB loader.
-- **Done when.** `wheels.yml` builds and tests `meshioplusplus-openvdb` wheels on Linux, macOS and Windows, a written narrow-band `GRID_LEVEL_SET` and a fog volume import into headless Blender with matching… ([Details →](./roadmap_details/02_format_reach.md#247-openvdb-vdb-release-wheels-and-blender-verification))
-
-#### 2.4.8 Materials and textures: validator and Blender verification **XS**
-
-- **State today.** `field_data["texture:png"]` round-trips through glTF/GLB (`baseColorTexture` + `TEXCOORD_0` `uv`) and OBJ (`.mtl` `Kd` + `map_Kd` sidecar, `usemtl` regions), and…
-- **Steps.** The Khronos validator already runs in CI: the `gltf-validator` job of `.github/workflows/ci.yml` (`gltf-validator@2.0.0-dev.3.10`, `MESHIOPLUSPLUS_REQUIRE_GLTF_VALIDATOR=1`) runs `test_the_khronos_validator_accepts_the_output` in `tests/python/test_gltf.py`, but only on geometry and field output, not on a textured file.
-- **Done when.** `.github/workflows/ci.yml`'s `gltf-validator` job also validates a textured `.glb` written after `bake_texture` (zero errors, zero warnings with `--max-issues 0`), and the Blender import… ([Details →](./roadmap_details/02_format_reach.md#248-materials-and-textures-validator-and-blender-verification))
-
-#### 2.4.9 High-order spectral-element and flux-reconstruction formats (PyFR and Nek5000/NekRS) **S**
-
-- **State today.** Both readers and writers ship in both engines (`src/cpp/src/formats/pyfr.cpp` + `pyfr/_pyfr.py`, [PyFR](./formats/pyfr.md); `src/cpp/src/formats/nek5000.cpp` + `nek5000/_nek5000.py`…
-- **Steps.** Cross-check against upstream `BSD-3-Clause` solver cases: (1) install `pyfr` in an optional-readers CI step (or generate a frozen `.npz` reference from `pyfr import` + `pyfr export` on PyFR's `inc_cylinder_2d` / `euler_vortex_2d` curved `.pyfrm`/`.pyfrs`) and verify element node permutations and conservative field values match to 10⁻¹²; (2) cross-check Nek5000's `turbChannel` / `eddy_uv` `.re2` + `#std` `.f00001` against VTK's `vtkNek5000Reader` (`pvpython` / `vtk` Python wheel), and add `#v004` double-precision `.re2` writing (`WriteOptions`) alongside `#v002`.
-- **Done when.** Upstream curved PyFR `.pyfrm`/`.pyfrs` and Nek5000 `.re2`/`.f00001` fixtures pass parity against `pyfr export` and `vtkNek5000Reader` in both engines (`MESHIOPLUSPLUS_STRICT_CORE=1`). ([Details →](./roadmap_details/02_format_reach.md#249-high-order-spectral-element-and-flux-reconstruction-formats-pyfr-and-nek5000nekrs))
-
-#### 2.4.10 VTK `PartitionedDataSet` and `PartitionedDataSetCollection` XML (`.vtpd`, `.vtpc`) **S–M** {#vtk-vtpc}
-
-- **State today.** `src/cpp/src/formats/vtm.cpp` (`vtm_parse_index`, `write_vtm_codec`, lines 119–250) and `vtm/_vtm.py` read and write `.vtm` only (`ReadError` on `type="vtkPartitionedDataSetCollection"` at…
-- **Steps.**
-  - **2.4.10.2 `.vtpc` reader and writer with `<DataAssembly>` hierarchy (`formats/vtpc.{hpp,cpp}`, `vtpc/_vtpc.py`).** Parse `<Partition index="i" name="…">` groups and the embedded `<DataAssembly>` XML attribute/child tree (`id`, `label`/`name`, `<DataSetIndices>`), mapping assembly paths onto `/` hierarchical `Cell` regions and `field_data["meshio:tree"]` (`detail/region_tree.hpp`); on write, carve partitions by top-level region or `vtpc:partition` and serialize the `<DataAssembly>` hierarchy so ParaView's *Multiblock Inspector / Data Assembly* tree matches `Exodus` and `CGNS` assembly trees 1-to-1.
-- **Done when.** A multi-assembly Exodus II file converted `exo → vtpc → exo` preserves its nested assembly hierarchy in both engines, and ParaView / `vtkXMLPartitionedDataSetCollectionReader` reads… ([Details →](./roadmap_details/02_format_reach.md#vtk-vtpc))
-
-#### 2.4.11 Subsurface and reservoir corner-point grids (Eclipse / OPM Flow `.grdecl` and `.egrid`) **M** {#eclipse-corner-point}
-
-- **State today.** No `grdecl` or `egrid` format exists: `ls src/cpp/src/formats | grep -E 'grdecl|egrid'` is empty and `detect` does not know the extensions.
-- **Steps.**
-  - **2.4.11.1 ASCII `.grdecl` (`formats/grdecl.{hpp,cpp}`, `grdecl/_grdecl.py`).** Parse `SPECGRID` / `DIMENS` `(nx, ny, nz)`, `MAPAXES` coordinate frame transform, `COORD` `6 * (nx + 1) * (ny + 1)` pillar top/bottom endpoints, `ZCORN` `8 * nx * ny * nz` corner z-values (interpolating `(x, y)` linearly along each pillar `(x_top, y_top, z_top) → (x_bot, y_bot, z_bot)` at `z_corner`, deduplicating coincident corners along unbroken pillars within `mPinchTolerance` while keeping fault-throw split nodes distinct), `ACTNUM` (`cell_data["eclipse:actnum"]`, with an option `drop_inactive=False` keeping the full `nx*ny*nz` logical indexing by default), and arbitrary scalar property keywords (`PORO`, `PERMX`, `PERMY`, `PERMZ`, `SATNUM`, `FIPNUM`) as `cell_data`.
-  - **2.4.11.2 Binary `.egrid` + `.init`/`.unrst` properties.** Parse Eclipse binary Fortran-record `.EGRID` (`FILEHEAD`, `GRIDHEAD`, `MAPAXES`, `COORD`, `ZCORN`, `ACTNUM`, `NNC1`/`NNC2` fault pairs stored in `field_data["eclipse:nnc"]`), optionally attaching static `.INIT` and transient `.X000n`/`.UNRST` step fields (`PRESSURE`, `SWAT`, `SGAS`, `RS`) through the sequence reader.
-- **Done when.** A faulted 3-layer corner-point grid with `MAPAXES`, `ACTNUM` pinch-outs, `PORO`/`PERMX`, and fault `NNC`s round-trips `.grdecl ↔ .egrid` and converts to `.vtu` with positive cell volumes… ([Details →](./roadmap_details/02_format_reach.md#eclipse-corner-point))
-
-#### 2.4.12 Block-structured AMR plotfiles (AMReX / BoxLib directories) **M** {#amrex-plotfile}
-
-- **State today.** No AMReX reader exists: `ls src/cpp/src/formats | grep -i amrex` is empty and `registry.cpp` has no directory sniff for `Header` files.
-- **Steps.**
-  - **2.4.12.1 Multi-level reader (`formats/amrex.{hpp,cpp}`, `amrex/_amrex.py`).** Parse `Header` (variable names, spatial dimension `2` or `3`, `time` → `field_data["meshio:time"]`, `finest_level`, domain `[prob_lo, prob_hi]`, refinement ratios `r_l`, per-level box index bounds, and relative `Level_<l>/Cell` paths), read each `Level_<l>/Cell_H` (`VisMF` box array + byte offsets into `Cell_D_%05d` multi-FAB files), emit one `quad`/`hexahedron` cell block per AMR box (or per level, tagging `amrex:level`, `amrex:box_id`, and `vtkhdf:amr:blanked = 1` on coarse cells covered by refined level l+1 boxes via integer box-intersection arithmetic), and read Fortran column-major `(nx, ny, nz, ncomp)` FAB slabs into `cell_data` in `parallel_for`.
-  - **2.4.12.2 Writer.** Emit `HyperCLaw-V1.1` `Header` + `Level_<l>/Cell_H` + `Cell_D_00000` from any single-level uniform grid (`grid` / `voxelize` / `meshio:structured:0`) or…
-- **Done when.** Upstream AMReX `BSD-3-Clause` 2-D/3-D multi-level plotfile fixtures read in both engines to the exact cell counts, `vtkhdf:amr:blanked` coarse-fine masks, and conserved field integrals… ([Details →](./roadmap_details/02_format_reach.md#amrex-plotfile))
+- **State today.** Both engines read `.re2` meshes that begin with `#v002` or `#v004` and write `#v002`, whose values are already in double precision. PyFR and the rest of Nek5000 are checked against the solvers' own files and exporters ([PyFR](./formats/pyfr.md#checks), [Nek5000](./formats/nek5000.md)). No public file or specification with `#v004` was found: its reader follows what was described of it.
+- **Steps.** Get a `.re2` with `#v004` from a Nek5000 or NekRS user, or read the layout from the solver's source; correct `_read_re2` and its C++ twin; write it too if a solver needs it.
+- **Done when.** A `#v004` file from Nek5000 reads in both engines to the mesh of its `#v002` twin. ([Details →](./roadmap_details/02_format_reach.md#nek5000-re2-v004))
 
 ---
 
@@ -278,8 +155,7 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
   - **3.1.1** In a checkout of `google/oss-fuzz` with the four files under `projects/meshioplusplus/`: run `python3 infra/helper.py build_image meshioplusplus`, then…
   - **3.1.2** Run `build_fuzzers --clean --sanitizer coverage`, unpack one seed corpus, run…
   - **3.1.4** Open the pull request in `google/oss-fuzz`, answer review, and replace the command block in [Fuzzing](./fuzzing.md#oss-fuzz) with the record of what ran…
-  - **3.1.6 Keep a corpus here either way.** Acceptance is not certain. `fuzz.yml` runs weekly but starts from the seeds each time: persist each format's corpus between runs and lengthen the scheduled campaign.
-- **Done when.** The project builds on oss-fuzz.com and its first reports arrive, and the weekly run here starts from the corpus of the run before. ([Details →](./roadmap_details/03_quality_of_implementation.md#31-oss-fuzz-submission))
+- **Done when.** The project builds on oss-fuzz.com and its first reports arrive. ([Details →](./roadmap_details/03_quality_of_implementation.md#oss-fuzz-submission))
 
 ### 3.3 The meshing corpora: sources and first numbers **S**
 
@@ -287,16 +163,14 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
 - **Steps.**
   - **3.3.1 NIST MBE PMI CTC/FTC archives.** Record the downloaded archive SHA-256 hashes from a scheduled `cad_corpus.yml` run (`tools/cad_corpus.py fetch --record`) and commit them to the CAD…
   - **3.3.2 ABC chunk sample.** Record the SHA-256 hashes of the selected ABC STEP chunk from a scheduled `cad_corpus.yml` run and commit them to the manifest.
-- **Done when.** The CAD corpus manifest names the NIST and ABC sources with pinned SHA-256 hashes and `cad_corpus.yml` stays green. ([Details →](./roadmap_details/03_quality_of_implementation.md#33-the-meshing-corpora-sources-and-first-numbers))
+- **Done when.** The CAD corpus manifest names the NIST and ABC sources with pinned SHA-256 hashes and `cad_corpus.yml` stays green. ([Details →](./roadmap_details/03_quality_of_implementation.md#meshing-corpora))
 
-### 3.5 Clang-Tidy beyond includes **S–M**
+### 3.5 Clang-Tidy beyond includes **XS** {#clang-tidy}
 
-- **State today.** `.clang-tidy` enables the families named above; `tools/tidy/{bugprone,cert,cppcoreguidelines,misc,modernize,performance,readability}.json` hold the baselines (`tools/tidy_baseline.py`), `tidy-diff` in `.github/workflows/ci.yml` gates changed lines and `tidy-report` runs on `master`.
+- **State today.** Every check of `.clang-tidy` is clean on the three mesh backends ([static analysis](./static_analysis.md#clang-tidy)): `tidy-diff` in `.github/workflows/ci.yml` gates changed lines and `tidy-report` reads the whole tree on `master`.
 - **Steps.**
-  - **3.5.1** Exclude `bindings/c/include/` from C++-only checks in `.clang-tidy` / `tools/tidy_baseline.py` and re-record `modernize.json` and `readability.json`…
-  - **3.5.2** Add `NATIVE` and `KRATOS` mesh-backend compile-db runs in `tools/tidy_report.py` / `tools/tidy/` (`build/configure.sh --mesh-backend NATIVE` and `KRATOS`…
-  - **3.5.3** *(Repo admin)* Mark `tidy-diff` as a required status check in GitHub branch-protection settings for `master`.
-- **Done when.** All per-family baselines reach zero (or documented `NOLINT(<check>): <reason>`), `NATIVE` and `KRATOS` baselines exist, and `tidy-diff` is required on `master`. ([Details →](./roadmap_details/03_quality_of_implementation.md#35-clang-tidy-beyond-includes))
+  - **3.5.3** *(Repo admin)* Mark `tidy-diff` as a required status check in GitHub branch-protection settings for `master`, in the visit that 7.4 lists.
+- **Done when.** `tidy-diff` is required on `master`, and `Clang-Tidy (full report)`, which failed on its last three `master` runs, is green there. ([Details →](./roadmap_details/03_quality_of_implementation.md#clang-tidy))
 
 ### 3.10 More analyzers, triaged once **S**
 
@@ -304,49 +178,34 @@ Full context, code anchors, and probes: [03_quality_of_implementation.md](./road
 - **Steps.**
   - **3.10.1 Read the alerts.** With a token that has `security-events: read`, run `gh api 'repos/loumalouomega/meshioplusplus/code-scanning/alerts?state=open&severity=high'` and list…
   - **3.10.2 Triage once.** Fix each high-severity alert, or dismiss it in the Security tab with a stated reason; add the reason beside the rule family in [static…
-  - **3.10.3 Require it.** *(Repo admin)* Add the CodeQL check to `master`'s branch-protection rules.
-- **Done when.** Zero high-severity CodeQL alerts are confirmed in the repository Security tab and CodeQL is marked as a required status check in GitHub branch-protection settings. ([Details →](./roadmap_details/03_quality_of_implementation.md#310-more-analyzers-triaged-once))
+  - **3.10.3 Require it.** *(Repo admin)* Add the CodeQL check to `master`'s branch-protection rules, in the visit that 7.4 lists.
+- **Done when.** Zero high-severity CodeQL alerts are confirmed in the repository Security tab and CodeQL is marked as a required status check in GitHub branch-protection settings. ([Details →](./roadmap_details/03_quality_of_implementation.md#more-analyzers))
 
 ### 3.11 Coverage and test depth **S**
 
-- **3.11.4 Examples that run.** Python notebooks (`example/python/*.ipynb`), `pytest --codeblocks README.md doc/` (`codeblocks` job), and advisory `notebooks-julia`, `notebooks-r`, and `notebooks-octave` jobs are wired in `.github/workflows/notebooks.yml`. **S**
-- **3.11.5 Low-coverage production hotspots ranked by SonarCloud.** Direct in-process `_vtx.py` tests (`tests/python/test_vtx_python_twin.py`) are landed using mock `adios2` stand-ins so `_vtx.py` is covered even when `_core` carries ADIOS2. **S**
+- **3.11.4 Examples that run.** The Python, Julia, R, Octave and C++ notebook jobs of `.github/workflows/notebooks.yml`, the xeus-cpp ones included, have finished green. Left: the `codeblocks` job (`pytest --codeblocks README.md doc/`, 279 pages and some 630 blocks), which its 30-minute limit has cancelled every time: time the blocks, split the pages over several jobs, then set the limit and fix the drift it shows. **S**
+- **3.11.5 Low-coverage production hotspots ranked by SonarCloud.** The six files (`_vtx.py`, `_abaqus.py`, `_vtkhdf.py`, `external_mesher.cpp`, `measure.cpp`, `pipeline.cpp`) have tests for what was uncovered, every pipeline step runs in both engines (`tests/python/test_pipeline_every_step.py`), and the coverage job installs the libraries whose tests it skipped (ADIOS2, nibabel, pye57 and others). Left: confirm at least 80% on each in SonarCloud after a `master` scan. **S**
 
-Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#311-coverage-and-test-depth).
+Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#coverage-and-test-depth).
 
 ### 3.14 Supply chain **S**
 
-- **State today.** `SECURITY.md`, `.github/dependabot.yml`, SHA-pinned actions, `.github/workflows/scorecard.yml`, the weekly `deps-pins-check`, build-provenance attestation, `tools/gen_sbom.py` (CycloneDX), `REUSE.toml` and `LICENSES/` are in place.
+- **State today.** `SECURITY.md`, `.github/dependabot.yml`, SHA-pinned actions, `.github/workflows/scorecard.yml`, the weekly `deps-pins-check`, build-provenance attestation, `tools/gen_sbom.py` (CycloneDX), `REUSE.toml`, `LICENSES/`, an SPDX line in every installed header and `reuse lint` in the `lint` job are in place.
 - **Steps.**
-  - **3.14.1 A script.** `tools/add_spdx_headers.py` inserts the line into the banner comment of every installed header that lacks one and is idempotent; `--check` fails on a…
-  - **3.14.2 Land it in an ABI-reviewed release.** Run the script in the release's pull request together with its [ABI review](./abi_reviews.md) row, regenerate the single header (`tools/amalgamate.sh`)…
-  - **3.14.3 Guard it.** Call `tools/add_spdx_headers.py --check` from the `lint` job so a new header cannot omit the line.
-  - **3.14.8 Hash-pinned Python and npm installs in CI.** OpenSSF Scorecard's `PinnedDependencies` check raises 78 open code-scanning alerts: 75 `pip install` commands, 2 `npm` commands and 1 download-then-run step in `.github/workflows/{ci,notebooks,weekly_quality,wheels,wasm,tet_corpus,boolean_corpus,sonarcloud,packages,fuzz,docs}.yml` (`ci.yml` holds 55) install packages by name, so a compromised upload would reach a job unchecked.
-  - **3.14.9 Document the PyPI attestations.** Releases already publish [PEP 740](https://peps.python.org/pep-0740/) attestations through Trusted Publishing; [installation](./installation.md) explains `gh attestation verify` only. Add `pypi-attestations verify pypi`.
-- **Done when.** All 328 installed headers carry SPDX headers (audited in an ABI review) and `reuse lint` passes cleanly. ([Details →](./roadmap_details/03_quality_of_implementation.md#314-supply-chain))
+  - **3.14.8 Hash-pinned Python and npm installs in CI.** Every `pip install` and `npm` step of the workflows installs from a hash-locked file, the wheels' build requirements included ([locked CI requirements](./static_analysis.md#locked-ci-requirements)), checked here by resolving each lock for its platforms and Python versions. The `cli`, `wasm`, `packages`, `notebooks` and `fuzz` workflows have run with them; compile a lock with the `uv` CI uses, because another version writes other markers. Left: a complete `ci.yml` run with them, and what Scorecard still reports on `master` afterwards (it may flag the installs of the project's own checkout, `pip install --no-deps .`, which have nothing to hash).
+- **Done when.** `PinnedDependenciesID` has no open alert. ([Details →](./roadmap_details/03_quality_of_implementation.md#supply-chain))
 
 ### 3.15 The platform matrix **S**
 
-- **3.15.1 Free-threaded CPython.** `py::mod_gil_not_used()`, `cp314t-*` wheel targets (cibuildwheel 4.x dropped `cp313t-*`, commit `97909db`) in `.github/workflows/wheels.yml`, registry/cache locks, and the `ubuntu-24.04` `3.14t` leg (asserting `not sys._is_gil_enabled()`) in `.github/workflows/ci.yml` are landed, and PyPI has carried `cp314t` base wheels since 21.3.0. Remaining: test those wheels with `PYTHON_GIL=0`, and build `cp314t` for the add-ons. **S**
-- **3.15.2 musllinux.** All five `CIBW_SKIP` entries in `.github/workflows/wheels.yml` (lines 113, 248, 345, 445, 533) currently skip `*-musllinux*`. **S–M**
-- **3.15.3 Big-endian.** The weekly `s390x-big-endian` job in `.github/workflows/weekly_quality.yml` now cross-compiles natively on `x86_64` with `g++-s390x-linux-gnu` and executes `ctest` under `qemu-s390x -L /usr/s390x-linux-gnu` (eliminating the 180-minute QEMU compilation timeout). **S**
-- **3.15.5 A Python support policy.** `pyproject.toml` has `requires-python = ">=3.10"`, but 3.10 reached end of life on 1 October 2026. State the policy and raise the floor to 3.11, which also ends the ParaView 5.13 bundle (its Python is 3.10). **S**, **P1**
+- **3.15.3 Big-endian.** The C++ tests pass on s390x under `qemu-s390x`; the weekly job that repeats them was cut down after its previous form was cancelled at 90 minutes. Left: its first scheduled run, inside that limit. **S**
 
-Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#315-the-platform-matrix).
+Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#platform-matrix).
 
 ### 3.16 Documentation checks **S**
 
-- **3.16.1 Links.** `.github/workflows/links.yml` runs `lychee` on docs and is green. **S**
-- **3.16.5 README and page contradictions, and stray root files.** The README says both that the native CLI has `convert -s/-d` and that it is "still Python-only", and three test or viewer outputs are tracked at the repository root. **S**, **P3**
+- **3.16.1 Links.** `.github/workflows/links.yml` runs `lychee` on docs and is green. Left: make it required, which needs a workflow that always starts (3.35.3, 7.4). **S**
 
-Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#316-documentation-checks).
-
-### 3.17 Build ergonomics **S**
-
-- **3.17.1 CMake presets.** `CMakePresets.json` (including `msan`), `build/configure.sh --preset`, and eight CI jobs (`cpp-tests`, `coverage`, `cpp-sanitize`, `cpp-tsan`, `fuzz-msan`, `notebooks-julia`, `notebooks-r`, `notebooks-octave`) use `--preset`. **S**
-- **3.17.3 Compile time.** Optional precompiled headers (`MESHIOPLUSPLUS_USE_PCH`) are landed for `meshioplusplus_tests` in `CMakeLists.txt`, and `CMAKE_UNITY_BUILD=ON` is verified end-to-end on `meshioplusplus_core_obj`, `meshioplusplus_cli`, and `meshioplusplus_c_obj` (`libmeshioplusplus.so`). **M**
-
-Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#317-build-ergonomics).
+Full context and probes: [Details →](./roadmap_details/03_quality_of_implementation.md#documentation-checks).
 
 ### 3.22 The `kahip` wheels from 3.27 on mostly need AVX-512 **S** {#kahip-327}
 
@@ -356,34 +215,13 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
   - **3.22.4 Lift the bound.** Once a release ships baseline x86-64 wheels, raise the bound in `pyproject.toml` and `ci.yml` together. Drop the `kahip` ignore rule of `.github/dependabot.yml`, which stops Dependabot from proposing the bump until then.
 - **Done when.** A release newer than 3.28 imports and partitions on a CPU without AVX-512, and both bounds allow it. ([Details →](./roadmap_details/03_quality_of_implementation.md#kahip-327))
 
-### 3.24 Structural decomposition of high-cognitive-complexity translation units **M** {#cognitive-complexity}
+### 3.27 Operation digests on macOS and Windows **S** {#cross-isa-determinism}
 
-- **State today.** Eight monoliths are split (the *Completed* line in the details); `nastran_h5.cpp` is still whole.
+- **State today.** `tools/compare_digests.py` compares two runs of `meshioplusplus_bench_ops --hash --canonical --dump`, and `weekly_quality.yml` compares x86-64 with aarch64 on Linux. MSVC builds rely on `/fp:precise`, and no digest from macOS or Windows exists.
 - **Steps.**
-  - **3.24.3 Split `nastran_h5.cpp`.** Into `nastran_h5_internal.hpp` and the three units named below on a build with HDF5; `ctest -R NastranH5` and `tests/python/test_nastran_h5.py` unchanged.
-  - **3.24.4 Measure.** Re-run SonarCloud's `cognitive_complexity` on the units of `fit_cad_occt` and `nastran_h5` and record the per-unit numbers here.
-- **Done when.** `nastran_h5.cpp` is split under 1,600 ncloc / 1,200 cognitive complexity per unit in SonarCloud (and post-split SonarCloud confirms all 8 already-split monoliths… ([Details →](./roadmap_details/03_quality_of_implementation.md#cognitive-complexity))
-
-### 3.26 Metamorphic property-based testing across the operations layer **S–M** {#metamorphic-properties}
-
-- **State today.** `tests/python/test_properties.py` tests basic volume conservation and determinism on selected operations; there is no systematic table mapping every operation in `__all__` to its required…
-- **Steps.**
-  - **3.26.1 Operation invariance matrix (`tests/python/test_metamorphic_ops.py` & `tests/cpp/test_metamorphic_ops.cpp`).** Classify every geometry/field operation into checked families tested over multi-block mixed meshes (`tetra` + `wedge` + `hexahedron` + `polyhedron`, with…
-- **Done when.** Every operation in `meshioplusplus.__all__` belongs to at least one automated metamorphic relation in `test_metamorphic_ops.py` (or a documented exemption list with reason), and runs in… ([Details →](./roadmap_details/03_quality_of_implementation.md#metamorphic-properties))
-
-### 3.27 Cross-ISA floating-point determinism audit (`x86_64`, `aarch64`, `wasm32`) **S** {#cross-isa-determinism}
-
-- **State today.** The core's compile options carry `-ffp-contract=off` for GNU and Clang (`_mio_core_copts`, `CMakeLists.txt` lines 836–845); MSVC's default `/fp:precise` never contracts.
-- **Steps.**
-  - **3.27.2 Cross-runner digest comparison (`x86_64` vs `aarch64` vs `wasm32`).** Run `meshioplusplus_bench_ops --hash --tier S` on `ubuntu-24.04` (`x86_64`), `ubuntu-24.04-arm` (`aarch64`), `macos-14` (`arm64`), `windows-latest`, and…
-- **Done when.** No unintended FMA contraction difference exists across Linux/macOS/Windows/WASM builds for pure-algebraic operations, and an `aarch64` determinism check runs in… ([Details →](./roadmap_details/03_quality_of_implementation.md#cross-isa-determinism))
-
-### 3.28 Mesh-backend digest parity (`MESHIO`, `NATIVE`, `KRATOS`) **M** {#mesh-backend-parity}
-
-- **State today.** The matrix legs `{ mesh: NATIVE, parallel: OPENMP }` and `{ mesh: KRATOS, parallel: OPENMP }` of the `cpp-tests` job in `.github/workflows/ci.yml` run `ctest` per backend; `tests/cpp/test_native_backend.cpp`, `test_kratos_backend.cpp` and `test_kratos_bridge.cpp` test the backends themselves.
-- **Steps.**
-  - **3.28.2 Classify the differences.** Run tier S once and sort each differing row into a defect (fix it in the operation), an input-ordering difference of the backend (document it in [mesh…
-- **Done when.** `tools/bench_ops.sh … --hash` with the three mesh backends exits 0 on tier S, or every remaining difference is a documented row of [mesh backends](./cpp_backends.md) with its cause. ([Details →](./roadmap_details/03_quality_of_implementation.md#mesh-backend-parity))
+  - **3.27.2 Digests of Apple Clang and MSVC.** The advisory `platform-digests` and `platform-differences` jobs of `weekly_quality.yml` hash tier S on `macos-15` and `windows-2025` and compare each with the Linux run of its architecture, in the run's summary; they have not run yet. Left: read the first comparison, explain every differing row that does not call the maths library, record the counts in [Benchmarks](./benchmarks.md#across-architectures), and then require the rows that should be equal (a list per platform, as `benchmark/arch_rows.txt` is).
+  - **3.27.3 The mesh backends.** The comparison of MESHIO, NATIVE and KRATOS in the same workflow failed on 27 December 2026. Read which rows differ, and see that the first run after the merge passes: an output that depends on the mesh backend is a correctness debt.
+- **Done when.** Every tier S row that differs on macOS or Windows is explained by a maths function, the three mesh backends agree, and the result is in the benchmarks page. ([Details →](./roadmap_details/03_quality_of_implementation.md#cross-isa-determinism))
 
 ### 3.30 Compile-time memory-safety spike with Safe C++ (`safec++ -fsyntax-only`) **S** {#safe-cxx-spike}
 
@@ -396,11 +234,40 @@ Full context and probes: [Details →](./roadmap_details/03_quality_of_implement
 
 ### 3.34 Automated release artifact smoke matrix **S** {#release-artifact-smoke}
 
-- **State today.** `.github/workflows/cli.yml` verifies Linux x86_64 `.AppImage`, macOS arm64 `.dmg`, and Windows x86_64 `.exe`, plus four static CLI archives, but does not yet test Linux arm64 AppImage, macOS x86_64 DMG, or end-to-end SBOM and provenance verification on downloaded release assets.
+- **State today.** `.github/workflows/cli.yml` builds and verifies the static CLI archives and the GUI packages of Linux x86_64, macOS arm64 and Windows x86_64, checks the SBOM against the CycloneDX schema and attaches an attested `SHA256SUMS.txt`. The Linux aarch64 GUI package passed in all 18 of its runs, and the Intel macOS one passes since OpenSSL is linked statically and the disk image step is retried.
 - **Steps.**
-  - **3.34.1 Expand GUI architecture coverage.** Add Linux `aarch64` `.AppImage` and macOS `x86_64` `.dmg` legs (or universal `.app` bundle) to `cli.yml`'s `gui` and `verify-gui` matrices.
-  - **3.34.2 Verify SBOM and provenance attestations.** Add a post-build check validating `meshioplusplus-cli.cdx.json` against the CycloneDX schema and asserting SHA-256 checksums for every CLI archive and native GUI package.
-- **Done when.** Every supported desktop OS/architecture produces a verified native GUI package and CLI archive with validated CycloneDX SBOM and checksums on tag builds. ([Details →](./roadmap_details/03_quality_of_implementation.md#release-artifact-smoke))
+  - **3.34.1 Stop treating them as optional.** Take `linux-aarch64` and `macos-x86_64` out of `continue-on-error` in the `gui` and `verify-gui` jobs of `.github/workflows/cli.yml`, make their files `required` in the `release` job, and add them to [Download](./download.md) and `tools/gen_gui_manifests.py` (the Homebrew cask is arm64 only).
+- **Done when.** Every supported GUI architecture builds and passes its smoke test in `cli.yml`, with none of them allowed to fail. ([Details →](./roadmap_details/03_quality_of_implementation.md#release-artifact-smoke))
+
+### 3.35 CI that finishes **M** {#ci-that-finishes}
+
+- **State today.** On 2 January 2027 none of the last ten `ci.yml` runs on `master` was green, and a complete one takes 82 jobs, about 52 hours of runners and 7 to 10 hours from start to end. On pull request #336 the next push cancelled 16 of 20 runs before anything but `lint` had passed. In twelve jobs the compiler cache is restored before `actions/checkout`, which then deletes it: 2 hits in some 900 compilations.
+- **Steps.** (1) `ccache` after checkout, then in the seventeen jobs that compile without it; (2) a `concurrency` group for the six pull request workflows that lack one; (3) a first job that decides what a change can break, with the required checks still reporting; (4) coverage in shards, since it met the limit of six hours, and `ctest -j` where it is serial; (5) every check of `lint` reported after one fails; (6) one `apt` action with retries in place of some 36 copies; (7) scheduled runs that fit their limit and open an issue when they fail: `boolean_corpus` was cancelled three weeks running without anybody noticing; (8) a table of minutes, and what moves from each push to the week.
+- **Done when.** A change to the code has all its results within three hours and a change to a page within twenty minutes, a second run of a commit hits the cache above 90%, and five `master` runs in a row are green. ([Details →](./roadmap_details/03_quality_of_implementation.md#ci-that-finishes))
+
+### 3.36 Local checks that match CI **S–M** {#local-preflight}
+
+- **State today.** Most red runs of January 2027 were differences between the machine where a change was checked and CI: another `uv`, `flake8` without its plugin, warnings of one compiler only, and MSVC, which Linux cannot run. Only one job builds with `-k 0`, so each `-Werror` run reports the first failing file.
+- **Steps.** (1) `just preflight`: the steps of `lint` with CI's pinned tools, all reported; (2) `-k 0` in every job that makes warnings errors, with the distinct warnings in the summary; (3) try `clang-cl` on Linux for part of what MSVC reports (*verify first*, its headers' licence included); (4) the Linux jobs' container, published.
+- **Done when.** A change that passes `preflight` passes `lint`. ([Details →](./roadmap_details/03_quality_of_implementation.md#local-preflight))
+
+### 3.37 Tests that silently do not run **S** {#unexpected-skips}
+
+- **State today.** A skipped test is green: a tree without HDF5 reported 4,547 passes while a CGNS test was broken. There are 72 `GTEST_SKIP` calls and some 1,300 places in `tests/python/` that skip; `MESHIOPLUSPLUS_FAIL_ON_SKIP=1` turns them into failures and only the `crosscheck` job sets it.
+- **Steps.** (1) Every test job writes its skips by reason in its summary; (2) a list of the reasons each job may have, and a failure for any other; (3) from all jobs together, an error for a test that none of them runs.
+- **Done when.** Removing HDF5 from a job that should have it turns that job red. ([Details →](./roadmap_details/03_quality_of_implementation.md#unexpected-skips))
+
+### 3.38 Fuzz the two engines against each other **S** {#differential-fuzzing}
+
+- **State today.** Every format has two readers that must agree, and the fuzzers only look for crashes. `tools/fuzz/diff_engines.py` compares the two over a corpus; no workflow and no test runs it, although `fuzz.yml` keeps its corpora. The campaign's log shows no stack for a leak or an uninitialised read, and a leak inside HDF5 is suppressed rather than reported.
+- **Steps.** (1) Run it once over the kept corpora and group the differences; (2) decide what equal means, with exceptions per format; (3) a weekly job whose new differences become regression inputs; (4) print every sanitizer's stack; (5) report the HDF5 leak.
+- **Done when.** The weekly job is green with a list of explained differences, and breaking one twin on purpose turns it red. ([Details →](./roadmap_details/03_quality_of_implementation.md#differential-fuzzing))
+
+### 3.39 The single header in Git **S** {#single-header-in-git}
+
+- **State today.** `src/single_include/meshioplusplus/meshioplusplus.hpp` is 20 MB of generated text that almost every change to the core rewrites: 52 commits of one branch, about 300 MB of objects before packing. It conflicts on every merge and stops `git clang-format`.
+- **Steps.** (1) Measure its packed size in a fresh clone; (2) decide: generate it for each release and remove it from the tree (what the numbers favour), let a bot update it on `master` only, or leave it; (3) move the `README.md` link, the xeus-cpp notebooks and the `AGENTS.md` rule with the decision. History is not rewritten.
+- **Done when.** The decision is in the non-goals with its numbers, and the rule in `AGENTS.md` matches it. ([Details →](./roadmap_details/03_quality_of_implementation.md#single-header-in-git))
 
 ---
 
@@ -412,164 +279,43 @@ Full context, code anchors, and probes: [04_ecosystem_reach.md](./roadmap_detail
 
 | Item | Target | Status today |
 | --- | --- | --- |
-| 4.1.1 | conda-forge | No recipe exists. |
-| 4.1.2 | CRAN | Not submittable as it stands: the package needs a C library CRAN's builders do not have. **M** |
-| 4.1.3 | Julia General, with a JLL | Not registered; no binary package, so `Pkg.add` would give a package that cannot load its library. **M** |
+| 4.1.1 | conda-forge | The recipe is in the tree and built by CI; not submitted. |
+| 4.1.2 | CRAN | The package can install the C library of a release; CRAN itself needs a decision. **M** |
+| 4.1.3 | Julia General, with a JLL | Not registered; the recipe of its binary package is written for each release, and no BinaryBuilder has run it. **M** |
 | 4.1.4 | Blender Extensions Platform | Zips built and attached to every release; only the listing remains. |
-| 4.1.5 | ConanCenter, the vcpkg registry | Recipes are CI-validated but in self-hosted shape, not upstream shape. |
+| 4.1.5 | ConanCenter, the vcpkg registry | The files for both are written for each release; not submitted. |
 | 4.1.6 | A ParaView plugin index | Bundles ship on every release and load in Kitware's binaries; only a listing remains. |
-| 4.1.7 | Homebrew, Nix, winget, Scoop | Not started. |
-| 4.1.8 | A container image | Not started. |
-| 4.1.9 | Octave Packages index, MATLAB File Exchange | Not started. |
-| 4.1.10 | MCP registries and hosted directories (Glama, the official MCP Registry, Smithery, Docker) | Not started; [4.18](#hosted-mcp). |
-- **4.1.1 conda-forge.** A `staged-recipes` pull request with one recipe, two outputs (`libmeshioplusplus`: the C and C++ libraries and the native CLI; `meshioplusplus`: the Python package).
-- **4.1.2 CRAN.** `bindings/r/meshioplusplus/DESCRIPTION` says `SystemRequirements: meshio++ C library (libmeshioplusplus), C99`, and `configure` finds an installed library (`MESHIOPLUSPLUS_CFLAGS`/`LIBS`, `MESHIOPLUSPLUS_HOME`, then `pkg-config`) or exits; `R CMD check --as-cran` passes in CI only because the `r` job builds the C API first (`ci.yml` lines 2640–2663).
-- **4.1.3 Julia.** `bindings/julia/MeshioPlusPlus/Project.toml` has `[compat] julia = "1.9"` only, and `src/libmio.jl` loads `ENV["MESHIOPLUSPLUS_LIB"]` or whatever `Libdl.find_library` finds (lines 35–53); [Julia](./julia.md) says "deliberately no JLL".
+| 4.1.7 | Homebrew, nixpkgs, winget, Scoop | A flake is in the tree and the other three's files are written for each release; no tap or bucket exists and nothing is submitted. |
+| 4.1.9 | Octave Packages index, MATLAB File Exchange | Releases carry the package file and the index's entry; not listed yet. |
+| 4.1.10 | MCP registries and hosted directories (Glama, the official MCP Registry, Smithery, Docker) | Prepared; [4.18](#hosted-mcp). |
+- **4.1.1 conda-forge.** `packages/conda/recipe.yaml` (outputs `libmeshioplusplus` and `meshioplusplus`, MIT, without OpenCASCADE), filled in with the version and the checksum in [the release's manifests](./packaging.md#registry-manifests). Left: the `staged-recipes` pull request, in which every person named under `recipe-maintainers` has to agree, and its macOS and Windows builds, which have never run; then decide whether the add-ons follow as outputs of the feedstock (`meshioplusplus-occt` and the others, as on PyPI).
+- **4.1.2 CRAN.** `configure` of `bindings/r/meshioplusplus/` takes an installed `libmeshioplusplus` or, when asked with `MESHIOPLUSPLUS_DOWNLOAD=1`, the C library archive of the release ([R](./r.md)). CRAN's machines have no library and its policy restricts downloads; compiling the core inside the package is out, as its 513 files take 32 CPU minutes and a check has about 10.
+- **4.1.3 Julia.** `packages/julia/build_tarballs.jl` builds the C library for 64-bit Linux, macOS and Windows with HDF5, netCDF and the codecs from their JLLs; [the release's manifests](./packaging.md#registry-manifests) hold it filled in. It was run against a stand-in for BinaryBuilder, not BinaryBuilder itself.
 - **4.1.4 Blender.** `src/blender/blender_manifest.toml.in` (`id meshioplusplus`, `license ["SPDX:MIT"]`, `blender_version_min 4.2.0`), built per platform by `wheels.yml`'s `blender_extension` job with `cp311` wheels.
-- **4.1.5 ConanCenter and vcpkg.** Conan: the real recipe is the root `conanfile.py`, which uses `exports_sources` with local paths; `packages/conan/` is the test package.
+- **4.1.5 ConanCenter and vcpkg.** Both are in [the release's manifests](./packaging.md#registry-manifests), derived from `conanfile.py` and `packages/vcpkg/meshioplusplus/` without the options whose library the registry lacks. Left: the two pull requests; the vcpkg port built once with the registry's own `libaec` (this repository's overlay replaces it) and its `versions/` entry (`vcpkg x-add-version`); ConanCenter's review may ask for a static library, which the C API does not build today.
 - **4.1.6 ParaView.** `tools/paraview-meshioplusplus-plugin.py` with the bundles of `src/paraview/build_bundle.py`.
-- **4.1.7 Homebrew, Nix.** A formula in a tap first (`loumalouomega/homebrew-meshioplusplus`: the native CLI and the C and C++ libraries, `depends_on "hdf5"`, `"netcdf"`, `"cmake" => :build`), homebrew-core once it has users; a `flake.nix` at the repository root exposing the CLI and the Python package, then nixpkgs.
-- **4.1.8 A container image.** `ghcr.io/loumalouomega/meshioplusplus:<version>`: a slim Python base with `pip install "meshioplusplus[all,addons]"` and the native CLI archive, built and pushed by a job in `wheels.yml` after publishing, with build-provenance attestation (`actions/attest-build-provenance`); for CI pipelines and HPC (Apptainer pulls it).
-- **4.1.9 Octave and MATLAB.** `pkg install` takes a tarball built by hand ([Octave / MATLAB](./octave.md)).
+- **4.1.7 Homebrew, nixpkgs, winget, Scoop.** The formula, the Scoop and the winget manifests are in [the release's manifests](./packaging.md#registry-manifests); none has been tried with its own tool (`brew audit --new` and `brew install`, `winget validate`, `scoop install`). Left: create the tap (`loumalouomega/homebrew-meshioplusplus`) and the Scoop bucket, a `winget-pkgs` pull request, homebrew-core once it has users, and nixpkgs from `packages/nix/`.
+- **4.1.9 Octave and MATLAB.** Each release carries `meshioplusplus-octave-<version>.tar.gz` for `pkg install` (`cli.yml`, from the first tag after v23.1.1). Left: a pull request to `gnu-octave/packages` with the YAML of [the release's manifests](./packaging.md#registry-manifests), and MATLAB itself, which has never been run in CI: add a `matlab-actions/setup-matlab` leg to the `octave` job running the same test directory before listing on File Exchange.
 
-Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#41-registration-and-distribution).
-
-### 4.3 Interop phase 2: Open3D and DOLFINx **S**
-
-- **State today.** `src/python/meshioplusplus/_interop.py`: `to_open3d` (lines 1662–1668) and `to_dolfinx` (1671–1678) call `_phase_two`, which raises `NotImplementedError`; neither is in `__all__`; `has_open3d` and `has_dolfinx` (1025–1032) return a hard-coded `False`.
-- **Steps.**
-  - **4.3.1 Open3D.** `to_open3d(mesh, kind="auto")` from `_to_triangles_payload` to `o3d.geometry.TriangleMesh` (or `PointCloud` for a vertex-only mesh, `TetraMesh` through a new `_to_tetra_payload`), using the tensor API (`o3d.t.geometry`, which takes numpy without the `Vector3dVector` copy the stub's message cites) where present; `from_open3d`; colours and normals as point data.
-  - **4.3.2 DOLFINx.** `to_dolfinx(mesh, comm=MPI.COMM_SELF)`: one cell type only (refuse a mixed mesh by name), the coordinate element from `basix.ufl.element("Lagrange", cell, degree, shape=(gdim,))`, connectivity permuted from VTK to DOLFINx order with `dolfinx.io.utils.cell_perm_vtk`, `dolfinx.mesh.create_mesh`; cell regions to `meshtags`.
-- **Done when.** `test_phase_two_targets_are_not_implemented` (line 481) is deleted because both are. ([Details →](./roadmap_details/04_ecosystem_reach.md#43-interop-phase-2-open3d-and-dolfinx))
-
-### 4.4 A CLI chatbot **S–M**
-
-- **State today.** `TOOL_REGISTRY` (`src/python/meshioplusplus/mcp/_tools.py` line 7665) maps 203 names to `{"fn", "wraps", "gated"}` with no schemas; `call_tool(name, kwargs)` (8517) dispatches and `guard` (8507) turns exceptions into `{"error", "error_type"}`; the sandbox is `_resolve` (325–349) under `_ROOT` (`set_root`, 269); results pass `_sanitize`/`_json_safe` (352–391).
-- **Steps.**
-  - **4.4.1 Reuse, not reimplementation.** The loop calls `_tools.call_tool` in-process: never a second dispatch, sandbox or sanitizer.
-  - **4.4.2 Tool schemas without the MCP SDK.** The provider needs a JSON schema per tool, and the `chat` extra must not require `mcp`.
-  - **4.4.3 v1 scope.** A stateless-per-turn loop (history and tool schemas out, tool calls executed, results fed back until a plain-text reply) over files under the working…
-  - **4.4.4 Packaging.** A `chat` extra carrying the provider's SDK, kept out of `[all]`; a new `_cli/_chat.py` with `chat_cmd` and one `_Verb("chat", "_chat", "chat_cmd", …)` row in `_cli/_main.py`'s `_VERBS`; `test_one_verb_imports_its_module_alone` (`tests/python/test_cli.py` line 300) guards that nothing else imports it.
-  - **4.4.5 Docs.** `doc/chat.md` on the section layout of [MCP](./mcp.md) (installation with the named error, running, the sandbox, what it can call), the sidebar…
-- **Done when.** `meshioplusplus chat --root examples "what cell types does bracket.vtu hold?"` answers by calling `info`, with a fake provider in CI and a real one by hand. ([Details →](./roadmap_details/04_ecosystem_reach.md#44-a-cli-chatbot))
-
-### 4.6 The dataset manager shows the stored thumbnail **S**
-
-- **State today.** A manifest entry's `Thumbnail` is a PNG path the Python API writes and reads (`src/python/meshioplusplus/_dataset.py`: key at line 49, `thumbnail_path` 278, `set_thumbnail` 715, `render_thumbnail` 721).
-- **Steps.** (1) A `thumbnailUrl(entry)` resolver: the companion's `fileUrl` when connected, else a Blob URL from the workspace file, else none.
-- **Done when.** Opening a dataset written by `render_thumbnail` shows its pictures without opening any case. **S** ([Details →](./roadmap_details/04_ecosystem_reach.md#46-the-dataset-manager-shows-the-stored-thumbnail))
+Full context and probes: [Details →](./roadmap_details/04_ecosystem_reach.md#registration-and-distribution).
 
 ### 4.7 Split Python packages: Windows **M**
 
-- **State today.** The provider registry, the add-on wheels and plugin loading work on Linux and macOS ([plan](./python_packages_plan.md)).
+- **State today.** The provider registry, the add-on wheels and the [provider plugins](./c_plugins.md) exist on every platform ([plan](./python_packages_plan.md)); the Windows wheel has no native HDF5, netCDF or compression codecs.
 - **Steps.**
-  - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` refuses MSYS and Cygwin (lines 30–36) and builds with `-fPIC -fvisibility=hidden` and `make`, so the Windows wheel sets `WITH_HDF5=OFF WITH_NETCDF=OFF` (`wheels.yml` lines 166–167) and Python falls back to h5py and netCDF4 (the `__has_hdf5__`-style flags, `bindings/python/_core.cpp` lines 2005–2057).
-  - **4.7.2 Plugins on Windows.** A DLL binds its imports at link time against a named import library, so a plugin cannot borrow its host's symbols as an ELF or Mach-O one does (`ENABLE_EXPORTS`, `CMakeLists.txt` line 2254; `cmake/plugins.cmake` stops with a fatal error on `WIN32`, lines 13–15).
-- **Done when.** The Windows wheel imports `meshioplusplus` with `__has_hdf5__` true and reads and writes `.h5` and `.nc` through the core (the existing HDF5 and netCDF round-trip tests under… ([Details →](./roadmap_details/04_ecosystem_reach.md#47-split-python-packages-windows))
-
-### 4.8 Provider plugins beside the native CLI release **S–M**
-
-- **State today.** `src/cpp/cli/polyscope_view.cpp` (`view_mesh` line 252, `screenshot_mesh` 263) is linked `PRIVATE` when `MESHIOPLUSPLUS_WITH_POLYSCOPE` is on (`CMakeLists.txt` lines 2264–2275).
-- **Steps.**
-  - **4.8.1 MMG and Netgen plugins.**
-  - **4.8.1.2 Measure the risk.** The executable links `-static-libgcc -static-libstdc++` (`CMakeLists.txt` line 2278) with `ENABLE_EXPORTS`, a plugin needs the host's C++ runtime (`providers.hpp`), and no test loads a plugin into that configuration.
-  - **4.8.1.3 Build and ship.** `-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` with Netgen and MMG prefixes in the Linux and macOS legs of `cli.yml`, in the same container and toolchain; `meshioplusplus_plugin_mmg` and `meshioplusplus_plugin_netgen` (`cmake/plugins.cmake` lines 21–43) into `meshioplusplus-cli-plugins-<version>-<os>.tar.gz` with the add-on wheels' `COPYING.LESSER` and `RELINKING.md` (they ship in the wheels now); MMG built without ELAS, as the wheel.
-  - **4.8.2 Polyscope as a viewer plugin.** The executable stays free of OpenGL, GLFW and X11.
-- **Done when.** A release's `meshioplusplus-cli-plugins-<version>-<os>.tar.gz` exists for Linux and macOS, `MESHIOPLUSPLUS_PLUGIN_PATH=plugins ./meshioplusplus --version | grep -E 'Netgen yes, MMG yes'`… ([Details →](./roadmap_details/04_ecosystem_reach.md#48-provider-plugins-beside-the-native-cli-release))
-
-### 4.9 An MCP server for programs that embed meshio++ **L, design pass first**
-
-- **State today.** Native pieces that exist: `detail/json_value.hpp` (core-private: `JsonValue`, `parse_json`, `write_json`, non-finite numbers written as `null`), which the single header and WASM can carry, unlike the pipeline's JSON front end and `pipeline_report_json`, which need the optional nlohmann; `src/cpp/cli/json_out.hpp` (`JsonOut`, a streaming writer with no truncation and no non-finite count); the registry; `apply_pipeline_step` and `run_pipeline_steps` (`include/meshioplusplus/operations/pipeline.hpp` lines 191 and 198) over `PipelineStep {mOp, mParams}`, with the step table generated from `tools/pipeline_steps.json` (111 steps with each key's kind and default).
-- **Steps.**
-  - **4.9.1 Design pass.** Decide and write down in a `doc/mcp_native_plan.md`:
-  - **4.9.2 The core server.** An installed header `meshioplusplus/mcp.hpp`: `McpServer` with `HandleMessage(std::string_view json) -> std::string` (JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`, `ping`), so the host owns its transport; `ServeStdio()` for the common case; `McpOptions` (sandbox root, read-cache budget, tool allow-list, host name and version); `AddTool(name, schema, callback)` for host tools.
-  - **4.9.3 Surfaces.** C: an opaque `mio_mcp_server` with `mio_mcp_server_create(const mio_mcp_opts*)`, `_handle(server, json, out, out_len)` in the `snprintf` convention, `_serve_stdio`, `_free`, and `mio_mcp_server_add_tool` taking a callback with a user pointer: the header's first callback typedef, so state its threading and re-entrancy rules there.
-  - **4.9.4 Tests and docs.** A parity guard beside `test_every_operation_has_a_tool`: every native tool is a Python tool of the same name and schema, every Python tool is native or a…
-- **Done when.** A scripted JSON-RPC session (`initialize`, `tools/list`, `tools/call` of `info` and one pipeline step) against `meshioplusplus mcp` passes in the `mcp` job without Python… ([Details →](./roadmap_details/04_ecosystem_reach.md#49-an-mcp-server-for-programs-that-embed-meshio))
-
-### 4.12 A Jupyter widget **S–M**
-
-- **State today.** `view()` in a notebook embeds a self-contained page per cell: `build_page` (`src/python/meshioplusplus/_viewer_browser.py` line 170) fills three payload slots of `_viewer_assets/viewer.html` (a base64 VTP, stats, the view configuration) and `view_browser` (255) shows it as a `data:` URL iframe (303–310).
-- **Steps.** An anywidget `MeshWidget` (`src/python/meshioplusplus/_widget.py`, a `widget` extra): the front end is an ES module built from `src/viewer` by a third Vite target (`build:widget`, beside `build:web` and `build:embed`) exporting `render({model, el})`; traitlets for `color_by`, `time_step`, `clip`, `camera` (Python to JS) and `picked`, `selection` (JS to Python, wired where `__viewerState` is written); the mesh crosses as a binary buffer (the VTP bytes, not base64 in JSON), re-sent only when it changes.
-- **Done when.** Picking a cell in JupyterLab sets `widget.picked` in the kernel. **S–M** ([Details →](./roadmap_details/04_ecosystem_reach.md#412-a-jupyter-widget))
-
-### 4.14 A C++20 named module **M, design pass first**
-
-- **State today.** 328 installed headers under `src/cpp/include/meshioplusplus/` with no umbrella header; the only single entry point is the amalgamation (`src/single_include/meshioplusplus/meshioplusplus.hpp`).
-- **Steps.** An umbrella header `meshioplusplus/meshioplusplus_all.hpp` (generated; useful on its own); `option(MESHIOPLUSPLUS_BUILD_MODULE)` guarded by `CMAKE_VERSION >= 3.28` and a scanning-capable…
-- **Done when.** A translation unit with `import meshioplusplus;` reads a `.vtu`, calls `clean`, writes a `.msh`, and builds on GCC 14, Clang 18 and MSVC 19.38 in a CI leg with… ([Details →](./roadmap_details/04_ecosystem_reach.md#414-a-c20-named-module))
-
-### 4.15 The training-set stores in the core **M, design pass first**
-
-- **State today.** `zarr/_zarr.py` writes the PhysicsNeMo layout with zarr-python 3 only (Zarr v3): root attributes (`physicsnemo_mesh_type`, `__tensordict__`, provenance), arrays `points` and `cells`, groups `point_data`, `cell_data`, `global_data`, chunks of at most 200,000 rows, Zstandard level 3 or none (lines 81–166).
-- **Steps.** By [checklist F](#landing-checklists): `formats/pmsh.{hpp,cpp}` and `formats/zarr.{hpp,cpp}` (directory formats: the registry's directory sniffing, as OpenFOAM and Elmer); the Python…
-- **Done when.** `meshioplusplus info store.zarr` and `meshioplusplus info store.pmsh` answer in the native CLI, the dataset manager opens a `.pmsh` entry, and a store `write_dataset` wrote reads… ([Details →](./roadmap_details/04_ecosystem_reach.md#415-the-training-set-stores-in-the-core))
-
-### 4.16 Solver adapters beyond DOLFINx **L, design pass first** {#solver-adapters}
-
-- **State today.** Open3D and DOLFINx are 4.3; scikit-fem and xarray have landed ([interop](./interop.md)); deal.II is a [non-goal](#format-reach) (it reads and writes formats meshio++ reads).
-- **Steps.**
-  - **PETSc DMPlex (`to_petsc_dmplex` / `from_petsc_dmplex`)**: pure payload `_to_dmplex_payload` permuting VTK hexahedron/prism/tet corner ordering into PETSc's…
-  - **4.16.1 PETSc DMPlex first.** `to_petsc_dmplex` and `from_petsc_dmplex` in `_interop.py` with the corner-ordering permutation tested as a pure payload function, then the gated…
-  - **4.16.2 PyMFEM and Kratos next.** Each with its payload test and a gated test in its own CI job, `_NOT_TOOLS` entries in `tests/python/test_mcp.py`.
-  - **4.16.3 preCICE last.** Vertex registration and the ID map, tested against `pyprecice`'s mock participant.
-  - **4.16.4 Document.** One section per adapter in [interop](./interop.md).
-- **Done when.** Each landed adapter solves a reference 2-D/3-D Poisson or interface-transfer problem on a mesh meshio++ read in a conda/pip CI job, with `_NOT_TOOLS` entries in `test_mcp.py` and… ([Details →](./roadmap_details/04_ecosystem_reach.md#solver-adapters))
-
-### 4.17 A nanobind spike **M, spike** {#nanobind-spike}
-
-- **State today.** pybind11 is the only binding layer: `bindings/python/_core.cpp` (12,353 lines), `bindings/python/np_conversions.hpp` and the five add-on modules under `packages/python/`.
-- **Steps.**
-  - **4.17.1 Measure the baseline.** Record the five measurements of the paragraph above for the pybind11 build on `ubuntu-24.04`, with `python -X importtime`, `size` on the stripped…
-  - **4.17.2 Port one slice.** After 3.17.3 splits `_core.cpp`, port one domain unit to nanobind on a branch and repeat the five measurements, including the capsule lifetime tests of… Build it in linked mode and in split mode, the one that can target `abi3t`.
-  - **4.17.3 Decide.** Write the numbers into [spikes](./spikes.md) and either add a *Non-goals* entry or open a phased migration with the `NB_DOMAIN` question answered.
-- **Done when.** [Spikes](./spikes.md) has an entry with the five before-and-after numbers and a decision, and the branch is deleted or merged by it. ([Details →](./roadmap_details/04_ecosystem_reach.md#nanobind-spike))
+  - **4.7.1 The permissive libraries on Windows.** `build/build-permissive-libs.sh` has an MSVC branch (run from Git Bash; zlib and bzip2 included, KaHIP left out because it is POSIX code), and the weekly `windows-native-libs` job builds a wheel with it, runs `tests/wheel_base_smoke.py` with the native libraries required and the HDF5 and netCDF tests under `MESHIOPLUSPLUS_STRICT_CORE=1`. Neither has run yet: it was written without a Windows machine. Left: make that job green; then give `CIBW_ENVIRONMENT_WINDOWS` in `wheels.yml` the job's options, cache the prefix in the Windows leg as the other two do, and drop the `MIO_WHEEL_NATIVE_LIBS` condition from the smoke test.
+- **Done when.** The Windows wheel imports `meshioplusplus` with `__has_hdf5__` true and reads and writes `.h5` and `.nc` through the core (the existing HDF5 and netCDF round-trip tests under… ([Details →](./roadmap_details/04_ecosystem_reach.md#split-packages-windows))
 
 ### 4.18 Hosted MCP: registries, a container and a public endpoint **S** {#hosted-mcp}
 
-- **State today.** `pyproject.toml` has `mcp = ["mcp>=1.2,<3"]` and `dashboard` (adds Starlette and uvicorn), neither in `[all]`; `_server.py` is the only module importing the SDK and supports both majors.
+- **State today.** The server's container (`Dockerfile`, target `mcp`), the registry entry (`server.json`), the desktop extension (`packages/mcp/bundle/`), `glama.json` and the `uvx` command are in the tree; `ci.yml`'s `mcp` job probes the image and `uvx` over stdio (`tests/mcp_stdio_probe.py`), and `wheels.yml` publishes them on a release tag, which has not happened yet ([MCP](./mcp.md#in-a-container)).
 - **Steps.**
-  - **4.18.1 A container image of the server.** `Dockerfile.mcp`: a slim Python 3.12 base, `pip install "meshioplusplus[mcp,dashboard]"` plus the HDF5 and netCDF Python packages, a non-root user, `WORKDIR /data` with `MESHIOPLUSPLUS_MCP_ROOT=/data`, `ENTRYPOINT ["meshioplusplus-mcp"]` (stdio, which is what registries introspect) and a documented `--http --host 0.0.0.0 --token "$MESHIOPLUSPLUS_MCP_TOKEN"` form with a `HEALTHCHECK` on `/api/health`.
-  - **4.18.2 Glama.** [glama.ai/mcp/servers](https://glama.ai/mcp/servers) indexes GitHub repositories, builds the repository's `Dockerfile` and introspects the server.
-  - **4.18.3 The official MCP Registry.** `registry.modelcontextprotocol.io` is what Smithery-like aggregators, PulseMCP and clients ingest.
+  - **4.18.1 The first published image.** On the first tag after v23.1.1, check that `container_images` and `container_manifest` of `wheels.yml` pushed `ghcr.io/loumalouomega/meshioplusplus-mcp` and `ghcr.io/loumalouomega/meshioplusplus`, and make both packages public once in GitHub's package settings: a new one is private, and the registry (4.18.3) reads it anonymously. **Done when** `docker run -i ghcr.io/loumalouomega/meshioplusplus-mcp:<version>` answers a scripted session from a machine with no login. **S**
+  - **4.18.2 Glama.** [glama.ai/mcp/servers](https://glama.ai/mcp/servers) indexes GitHub repositories, builds the repository's `Dockerfile` (whose default target is the server) and introspects it. `glama.json` names the maintainer; claim the listing, check that the build passes and put the badge in `README.md` and [MCP](./mcp.md). **Done when** the Glama page lists the tools and shows a successful build. **S**
+  - **4.18.3 The first registry entry.** The `mcp_registry` job of `wheels.yml` publishes `server.json` after the image; it fails until 4.18.1's image is public, and can be run again then. A `remotes` entry joins `server.json` with 4.18.7. **Done when** `registry.modelcontextprotocol.io` returns the entry for the released version. **S**
   - **4.18.4 Directories fed by the above or by a form.** One row each, status "not started":
-  - **4.18.5 A desktop extension.** A `manifest.json` for an `.mcpb` bundle (stdio, launching through `uv`, with a `user_config` field for the workspace root passed as `--root`), built and attached to each release in `wheels.yml`: Claude Desktop installs it by opening the file, with no JSON editing and no Python on the user's path.
-  - **4.18.6 A zero-install launcher.** Confirm `uvx --from "meshioplusplus[mcp]" meshioplusplus-mcp --root .` starts on a machine with only `uv` (CI step in the `mcp` job, `ci.yml` lines 1972–2031), and document it in [MCP](./mcp.md) and in `server.json`.
-  - **4.18.7 A hosted, public endpoint.** The design pass writes `doc/mcp_hosting_plan.md` and decides:
+  - **4.18.7 A hosted, public endpoint.** The server is in the tree: `meshioplusplus-mcp --http --hosted` ([how to run it](./mcp.md#serving-strangers-hosted), [design](./mcp_hosting_plan.md)). Left, for the maintainers: choose the platform and the size, which fixes the monthly cost ([what it needs](./mcp_hosting_plan.md#where-it-can-run)); a domain with TLS, a privacy notice and a contact; whether it is open to anyone or behind a token; then a deploy workflow and the `remotes` entry of 4.18.3. OAuth 2.1 when a directory that asks for it is chosen. **Done when** an agent with no local install fetches a mesh by URL from the public endpoint, calls `quality`, converts it and downloads the result. **S after the decisions**
 - **Done when.** All sub-items verified; see [Details →](./roadmap_details/04_ecosystem_reach.md#hosted-mcp). ([Details →](./roadmap_details/04_ecosystem_reach.md#hosted-mcp))
-
-### 4.19 A C-ABI plugin contract for providers **M–L, design pass first** {#c-abi-plugins}
-
-- **State today.** `src/cpp/include/meshioplusplus/providers.hpp` (lines 65–310) defines **eight** provider structs with C++ STL members: `CadKernelProvider` (line 65), `TetMesherProvider` (line 104), `QuadRemesherProvider` (line 146), `RemesherProvider` (line 154), `GraphPartitionerProvider` (line 220, METIS/Scotch), `BooleanProvider` (line 253, Manifold), `CrsProvider` (line 278, PROJ), and `OpenVdbProvider` (line 294).
-- **Steps.**
-  - **4.19.1 Header and host loader.** Land `bindings/c/include/meshioplusplus/plugin_api.h` (`static_assert` layout tests in `test_abi_layout.cpp`), extend `providers.cpp` to probe `mio_plugin_init_v1` first, and translate `mio_status` + `err_buf` into `Unsupported` / `ReadError` / `std::runtime_error` on the host side.
-  - **4.19.2 Reference C99 plugin and cross-runtime test.** Add `tests/cpp/plugin/fake_c_plugin.c` compiled as pure C99 with an incompatible C++/CRT configuration (`/MT` host + `/MD` plugin on Windows; `-static-libstdc++` host + `-fvisibility=hidden` C plugin on Linux) and assert clean registration, execution, and structured error propagation.
-  - **4.19.3 Migrate CLI plugin archives (4.8.1, 4.8.2)** onto `mio_plugin_init_v1` so release plugins survive minor/major C++ ABI bumps and static-runtime CLIs on Linux, macOS, and Windows. **M**
-- **Done when.** A pure-C99 plugin and a Rust `cdylib` plugin compiled independently load into the statically linked Linux and Windows CLI executables and return structured errors without crossing C++… ([Details →](./roadmap_details/04_ecosystem_reach.md#c-abi-plugins))
-
-### 4.20 Zero-copy Apache Arrow C Data Interface in the core **S–M** {#arrow-c-data}
-
-- **State today.** `to_arrow` and `from_arrow` exist in Python only (`src/python/meshioplusplus/_interop.py` lines 1302–1450) and require `pyarrow`.
-- **Steps.**
-  - **4.20.1 `NDArray` and ragged CSR ↔ Arrow C Data Interface.** Installed header `include/meshioplusplus/arrow_c_data.hpp` (embedding the standard ABI-stable `struct ArrowSchema` and `struct ArrowArray` guarded by `#ifndef ARROW_C_DATA_INTERFACE`†): `export_ndarray_to_arrow(const NDArray&, ArrowSchema*, ArrowArray*)` maps 1-D scalars to primitive formats (`"g"` Float64, `"f"` Float32, `"l"` Int64, `"i"` Int32, `"C"` UInt8) and 2-D `(N, K)` vectors/connectivity to fixed-size list `"+w:K"` with one child `ArrowArray` pointing at the **exact** `NDArray::Data()` address, holding a heap-allocated `std::shared_ptr<void>` copy in `private_data` freed by `ArrowArray::release`; `export_ragged_block_to_arrow` exports 64-bit CSR `offsets` + `nodes` as large-list `"+L"` (`int64` offsets, zero copy); `import_ndarray_from_arrow` wraps an incoming `ArrowArray` buffer inside `NDArray`'s custom deleter calling the producer's `release`.
-  - **4.20.2 C API and flat bindings.** `mio_mesh_export_points_arrow`, `mio_mesh_export_cells_arrow`, `mio_mesh_export_data_arrow`, and `mio_mesh_import_data_arrow` in `bindings/c/include/meshioplusplus/meshioplusplus.h` and `c_api.cpp`; expose Python's PyCapsule `__arrow_c_array__` protocol on thin array wrappers so `pyarrow.array(x)`, `polars.from_arrow(x)`, and `duckdb` ingest without importing `pyarrow`, and add zero-copy tests in Rust (`arrow-array` FFI), R (`nanoarrow`†), Julia (`Arrow.jl`†), and Python.
-- **Done when.** Exporting a 10⁶-point coordinate and field array from C++ / C / Python / Rust into PyArrow or DuckDB copies zero payload bytes (verified by base-pointer equality) and passes ASan/LSan with… ([Details →](./roadmap_details/04_ecosystem_reach.md#arrow-c-data))
-
-### 4.21 Native multi-scale graph-hierarchy builder (`multiscale_graph`) for physics-ML neural operators **M** {#multiscale-ml-graph}
-
-- **State today.** `src/python/meshioplusplus/_ml.py` builds single-level PyTorch Geometric `Data` objects (`to_pyg`, calling `operations/neighbors.hpp` for k-NN / radius / mesh-edge CSR graphs), `operations/decimate.hpp` and `operations/agglomerate.hpp` coarsen surface and volume meshes, and `operations/transfer_operator.hpp` builds two-level sparse CSR prolongation/restriction matrices (`TransferOperatorResult`).
-- **Steps.**
-  - **4.21.1 Core `multiscale_graph` operation (`include/meshioplusplus/operations/multiscale_graph.hpp`).** `MultiscaleGraphOptions` (`mNumLevels = 3`, `mCoarsenMethod = BiStrideBfs|GeometricDecimate|Agglomerate`, `mCoarsenRatio = 0.25`, `mIncludeWorldEdges = false`, `mWorldRadius = 0.0`, `mComputeEdgeFeatures = true`).
-  - **4.21.2 Zero-copy PyG / PhysicsNeMo / Arrow / DLPack handoff.** Expose `to_multiscale_pyg(mesh, levels=3, ...)` in `_ml.py` (wrapping the native `NDArray` buffers via DLPack / `torch.from_dlpack` with zero copies on…
-- **Done when.** Building a 4-level hierarchy on a 250k-node mixed aerodynamic surface+volume mesh completes in < 80 ms in C++ (`BiStrideBfs`, > 25× faster than Python NetworkX/SciPy preprocessing)… ([Details →](./roadmap_details/04_ecosystem_reach.md#multiscale-ml-graph))
-
-### 4.24 A round-trip matrix for PyVista and upstream meshio **S–M** {#interop-roundtrip-matrix}
-
-- **State today.** `_interop.py` has `to_pyvista`/`from_pyvista`, `to_trimesh`/`from_trimesh` and the table bridges; `grep -n "import meshio" tests/python/*.py` finds no use of upstream meshio.
-- **Steps.**
-  - **4.24.1 A PyVista sweep.** For every cell type PyVista can hold, build a one-cell mesh with point and cell data, round-trip it through `to_pyvista` and `from_pyvista` and compare…
-  - **4.24.3 The badge.** Generate the supported-types table of 4.24.1 into [interop](./interop.md) and let the README link it; nothing in the README is typed by hand.
-- **Done when.** `pytest tests/python/test_interop.py -k roundtrip` runs the sweep and the gated `meshio` test passes in the `interop` CI job. ([Details →](./roadmap_details/04_ecosystem_reach.md#interop-roundtrip-matrix))
 
 ### 4.25 IDE JSON Schema integration for pipeline files **S** {#ide-pipeline-schema}
 
@@ -591,110 +337,74 @@ Full context, code anchors, and probes: [05_performance.md](./roadmap_details/05
   - **5.35.5 Measure on 8 threads.** On one 8-core machine, the median of five warm runs of both rows with `OPENMP` and `THREADS` at 1, 4 and 8 threads, tiers M and L; the octree rows and the THREADS wheel ([its table](./benchmarks.md#a-threads-backend-for-the-linux-wheels)) in the same session. No code is known to be missing: if either row falls short of the simulation, memory bandwidth is the first suspect.
 - **Done when.** Both rows are recorded at 8 threads, at 3.5 times one thread or more or with the stage that holds them named. ([Details →](./roadmap_details/05_performance.md#perf-parallel-tet-sweeps))
 
+### 5.56 Loops over chunks that run on one thread **XS** {#perf-chunk-grain}
+
+- **State today.** `parallel_for` runs inline below its grain, 2,048 by default, and some loops over 8 to 64 chunks do not name one: `operations/conservative_interpolate.cpp`, `detail/bcc_octree_tets.cpp`, `operations/tet_poly.cpp`. On four threads `conservative_interpolate` was 2.5 times faster on 13 December 2026 (3.23 and 1.32 s at tier M) and no faster two weeks later (3.39 and 3.38 s). The output is the same, so no gate noticed.
+- **Steps.** (1) Grain 1 at those sites, as `detail/slot_runs.hpp` has; (2) judge the other candidates, and a test for the pattern; (3) the weekly benchmark names a row that lost its speed-up.
+- **Done when.** `conservative_interpolate` is at least 2.4 times faster on four threads with the same digest, and a speed-up lost on purpose is reported. ([Details →](./roadmap_details/05_performance.md#perf-chunk-grain))
+
+### 5.57 Writing ASCII decks **S–M** {#perf-deck-writers}
+
+- **State today.** Nastran, Radioss, Marc, Patran, UNV, Femap and FLUX build their rows in one loop, though `write_row_chunks` (`detail/row_writer.hpp`) serves eleven other writers: 0.36 to 0.44 s for the first four against 0.06 for Abaqus. Several find the shortest number by printing and parsing it again with one more digit each time.
+- **Steps.** (1) Benchmark rows and a profile (5.65); (2) one helper for the shortest number that fits a width; (3) the writers onto `write_row_chunks`, slowest first.
+- **Done when.** The same bytes, no slower on one thread and at least twice as fast on four. ([Details →](./roadmap_details/05_performance.md#perf-deck-writers))
+
+### 5.58 Reading ASCII decks **M** {#perf-deck-readers}
+
+- **State today.** `detail/chunked_parse.hpp` lets eight readers parse in parallel. Fluent (0.50 s), Patran (0.41), Radioss (0.28) and Femap (0.26) read line by line.
+- **Steps.** (1) Measure and profile; (2) parse regular sections in parallel and go back to the serial loop at the first odd line, as `gmsh22_parallel_elements` does; (3) the four in that order; (4) find why `read_gmsh22_ascii` stopped gaining from threads.
+- **Done when.** Each is at least twice as fast on four threads, with the same mesh and the same messages on malformed files. ([Details →](./roadmap_details/05_performance.md#perf-deck-readers))
+
+### 5.59 `.mdpa` files read by Python **S–M** {#perf-mdpa-read}
+
+- **State today.** `read()` uses the Python reader on purpose, because only that one gives the layout its page documents. It is the slowest of the weekly table, 1.19 s against 0.50 for the next.
+- **Steps.** (1) Time `_core.mdpa_read_info` with the dictionary it needs; (2) build the documented layout from it; (3) compare on every fixture; (4) keep the Python reader as fallback and reference.
+- **Done when.** The same mesh on every fixture in at most twice the core's own time. ([Details →](./roadmap_details/05_performance.md#perf-mdpa-read))
+
+### 5.60 The winding numbers of `wrap` **S–M** {#perf-wrap-windings}
+
+- **State today.** `wrap_close` takes 67 s on one thread and 30 on four at tier L, mostly in winding numbers. `ims_project` (`detail/implicit_surface.cpp`) asks for every point again on each pass, also for those that have settled.
+- **Steps.** (1) Count the queries of each phase; (2) ask only for points that moved, which should keep the bits; (3) then weigh fewer bisections, which changes the output.
+- **Done when.** Step 2 lands with equal digests and its drop recorded, or the count shows that it cannot help. ([Details →](./roadmap_details/05_performance.md#perf-wrap-windings))
+
+### 5.61 Shape functions that invert a matrix at every call **XS–S** {#perf-shape-functions}
+
+- **State today.** `lagrange_shape_and_ders` (`detail/reference_element.hpp`) builds and inverts a matrix at every quadrature point. `estimate_error_spr`, which uses it, makes 72 allocations per cell, the most of any row.
+- **Steps.** (1) Profile the inversion's share; (2) one table per shape and order, made once; (3) scratch kept by the caller.
+- **Done when.** The number of allocations no longer grows with the cells, and the digests are equal. ([Details →](./roadmap_details/05_performance.md#perf-shape-functions))
+
+### 5.62 Rows that gain nothing from threads **S–M** {#perf-serial-rows}
+
+- **State today.** At tier L one and four threads take 4.24 and 4.22 s in `tessellate`, 1.47 and 1.41 in `check_conformity`, 1.38 and 1.40 in `poly_to_tet`, 1.27 and 1.30 in `split_interface`.
+- **Steps.** (1) Profile `tessellate`; (2) its sort and copies in parallel; (3) keys per chunk, merged in order; (4) profile the others and give each an item or a reason to stay serial.
+- **Done when.** `tessellate` is at least twice as fast on four threads with the same digest. ([Details →](./roadmap_details/05_performance.md#perf-serial-rows))
+
+### 5.63 `untangle_curved` visits every cell in every sweep **S** {#perf-untangle-curved}
+
+- **State today.** It is the heaviest row of the instruction gate (13.6 thousand million). `Sweep` (`detail/curved_barrier.cpp`) computes every cell again although only those round a moved node can have changed.
+- **Steps.** (1) Profile; (2) only the cells touched since the last sweep; (3) then the Bernstein coefficients of the one node that moves.
+- **Done when.** Equal digests and a lower count in `benchmark/instructions_S.csv`. ([Details →](./roadmap_details/05_performance.md#perf-untangle-curved))
+
+### 5.64 The sparse factorisation and `helmholtz_hodge` **M** {#perf-sparse-solver}
+
+- **State today.** `CsrLdlt::FactorOrdered` (`detail/sparse_solve.cpp`) is serial, and deformation, eigenmodes, parameterisation, cross fields and the skeleton rest on it. `helmholtz_hodge` gains nothing from four threads.
+- **Steps.** (1) Times of assembly, factor and solve; (2) the independent loops; (3) the separate branches of the elimination tree in parallel; (4) the better preconditioner for `helmholtz_hodge`, which changes digits inside the tolerance.
+- **Done when.** The factorisation is at least twice as fast on four threads and identical for any number of them. ([Details →](./roadmap_details/05_performance.md#perf-sparse-solver))
+
+### 5.65 Rows the benchmark lacks **S** {#perf-missing-rows}
+
+- **State today.** The gates see only operations with a row in `bench_ops.cpp`. [Benchmarks](./benchmarks.md#rows-for-every-operation) says five have none; now `skeleton`, `denoise_surface`, `subdivide_surface`, `spectral_descriptors`, `critical_points`, `shortest_path`, `evaluate_cells`, `transfer_operator` and others have none either, nor do the writers of 5.57.
+- **Steps.** (1) The rows; (2) the Nastran and Marc writers; (3) a test that compares headers and rows, with reasons for the exempt; (4) two measurements that wait: `interpolate` at tier XL, where two records disagree, and the serial compression of Zarr chunks.
+- **Done when.** That test passes, and a new operation without a row fails it. ([Details →](./roadmap_details/05_performance.md#perf-missing-rows))
+
 ---
 
 ## 7. SonarCloud findings {#sonarcloud-findings}
 
 Full context, code anchors, and probes: [07_sonarcloud.md](./roadmap_details/07_sonarcloud.md).
 
-- **7.1 Confirm the 45 fixes on the next `master` SonarCloud scan.** Query `https://sonarcloud.io/api/issues/search?componentKeys=loumalouomega_meshioplusplus&resolved=false&ps=500` and `api/qualitygates/project_status?projectKey=loumalouomega_meshioplusplus` after the next `master` scan and verify that `new_reliability_rating` and `new_security_rating` read A and 0 unrecorded issues remain (unblocking 7.4). **S**
-- **7.3 Nothing catches a stale built viewer page.** The `viewer-web` job of `ci.yml` runs `build:embed` and compares only the size of the result with the committed `src/python/meshioplusplus/_viewer_assets/viewer.html` (at most 10% drift), so a small change to `src/viewer` can leave the embedded page behind: add a check of its content, or commit the page from a scheduled job. **S**
-- **7.4 Make the gates required.** *Verify first* in the repository settings (not readable from the tree): the quality gate of `sonarcloud.yml` and the `tools/dup_report.py` ratchet are advisory until named as required status checks on `master`; 3.5 and 3.10 already say "required" for their own gates. List the gates that are required today in [static analysis](./static_analysis.md) and make the Sonar gate and the duplication ratchet required once 7.1 confirms the two failing ratings are green (the other conditions already pass). **S**
-
----
-
-## 12. Provenance, remote data and dataset interop {#provenance-remote}
-
-Full context, code anchors, and probes: [12_provenance_remote.md](./roadmap_details/12_provenance_remote.md).
-
-### 12.4 A resource-limit audit of every reader **M** {#resource-limits}
-
-  - **12.4.1 Shared guard primitives (`detail/parse_guard.hpp` & `_common.py`).** Add `guard_single_alloc_bytes(bytes, limit = 2 GiB)` (overridable via environment `MESHIOPLUSPLUS_MAX_READ_ALLOC_MB` for HPC runs without changing `ReadOptions` ABI layout)…
-  - **12.4.2 XML and HDF5 external-reference lockdown.** Audit every `pugi::xml_document::load_*` call to confirm `pugi::parse_minimal` / `parse_default` never expands external DTD entities or deep recursive entity chains, and…
-  - **12.4.3 Per-reader matrix and regression corpus.** Publish a complete 84-row audit table in [fuzzing](./fuzzing.md) (…
-
-Full context and probes: [Details →](./roadmap_details/12_provenance_remote.md#resource-limits).
-
-### 12.5 A checksummed read cache for remote URLs **S–M** {#remote-read-cache}
-
-  - **12.5.1 A cache layer.** `read(url, cache=dir)` stores the download under `<dir>/<sha256 of the bytes>` with a sidecar of the URL, `ETag`, `Last-Modified` and size, and revalidates with a conditional…
-  - **12.5.2 Verify against a manifest.** When the URL belongs to a dataset manifest entry, compare the SHA-256 and raise a named error on a mismatch instead of reading.
-  - **12.5.3 Tests.** A local HTTP server fixture (`http.server` in a thread): a changed body is refetched, a truncated body is rejected, an unchanged one is served from the cache with no body…
-
-Full context and probes: [Details →](./roadmap_details/12_provenance_remote.md#remote-read-cache).
-
----
-
-## 13. Educational animation with manim {#manim}
-
-Full context, code anchors, and probes: [13_manim.md](./roadmap_details/13_manim.md).
-
-### 13.1 Decisions to take first **S, design pass first** {#manim-decisions}
-
-- **State today.** Nothing of the manim work exists: there is no `example/manim/`, no `doc/manim.md`, no `manim` extra in `pyproject.toml` and no `to_manim` in `_interop.py`.
-- **Steps.**
-  - **13.1.1 Which manim.** ManimCommunity, because it is what `pip install manim` installs, it is documented, and its Cairo renderer works headless.
-  - **13.1.2 Where each piece lives.** The payload and `to_manim` in meshio++ (`_interop.py`, Python-only, lazy, in the pattern of 4.3), because they are mesh code and the payload tests with no manim installed; `to_manim` returns a plain `manim.VGroup` of `Polygon`s, so the library defines no manim subclass and pins no private manim API.
-  - **13.1.3 Installation.** `pip install "meshioplusplus[manim]"`, a new extra left out of `all` as the other interop-sized extras are (the rule is in the comments of `pyproject.toml` lines 67 to 140), and the hint of `_require` (`_interop.py` line 1035) names it.
-  - **13.1.4 Where videos live.** Never in git, and not in LFS (a re-render replaces every byte).
-  - **13.1.5 Sound and language.** Recommended for v1: no voice, on-screen captions in English drawn by the scene and a WebVTT file generated from the same strings, so a translation is a string table and not a re-render of the picture.
-  - **13.1.6 What a video may claim.** Every number shown on screen (a cell count, a quality value, a timing) is computed by the scene from the mesh at render time, never typed, the rule 14.5.3…
-- **Done when.** The six decisions are on the page with their dates, and 13.2 to 13.6 are edited to match any that went the other way. ([Details →](./roadmap_details/13_manim.md#manim-decisions))
-
-### 13.2 The payload layer **S–M** {#manim-payload}
-
-- **State today.** `_to_triangles_payload(mesh, zero_copy_only=False)` (`_interop.py` line 698) returns a `TrianglesPayload` (line 645: `vertices` `(V, 3)` float64, `faces` `(F, 3)` int64, `vertex_data`, `face_data`, region masks, `ops`, `notes`), composing `extract_surface`, `convert_cells("linearize")` and `convert_cells("simplexify")` in `_triangulate` (line 665), never a reimplementation.
-- **Steps.**
-  - **13.2.1 The dataclass.** `ManimPayload` beside the three payloads there, frozen: `vertices` `(V, 3)` float64 (ManimCommunity takes double-precision arrays, so there is no float32…
-  - **13.2.2 The builder.** `_to_manim_payload(mesh, *, color_by=None, cmap="viridis", vmin=None, vmax=None, symmetric=False, steps=0, component=None, color="#808080", opacity=1.0, edges="cell", feature_angle=30.0, fit_height=6.0, fit=None, max_faces=None, shrink=None, triangulate=False)`.
-  - **13.2.3 Edges.** `edges="cell"`: the outline of each face, which is the outline of the *input* cell's face and not of the triangles a quad was split into, and which a Cairo polygon draws with its stroke, so no separate edge list exists for a skin of polygons (a hexahedral mesh shows quads without any work).
-  - **13.2.4 High order and volume interiors.** A higher-order skin is tessellated rather than linearized when `curved=True` (default for meshes that hold such cells), so a `triangle6` shows its curvature.
-  - **13.2.5 Size.** The cost is per face, not per byte: each face becomes a `Polygon`, a Python object and a Cairo path, and the faces of a 3D scene are depth-sorted on the CPU every frame†.
-  - **13.2.6 Precision.** Subtract the centre and scale in float64, the arrays staying float64, so a mesh in UTM coordinates does not lose its shape.
-- **Done when.** `python -c "from meshioplusplus._interop import _to_manim_payload"` builds a payload for `example/data/hook.mdpa` whose `face_cell` has one entry per face, with no manim importable. ([Details →](./roadmap_details/13_manim.md#manim-payload))
-
-### 13.3 The bridge and the helpers **M** {#manim-mobjects}
-
-- **State today.** As the section's first paragraph. Mobject calls this section relies on and that are to be probed against the pinned release†: `Polygon(*points)` for a planar face, `VGroup`, `set_fill(color, opacity)` and `set_stroke(color, width, opacity)`, `set_shade_in_3d(True)` (which darkens a face by its normal and the camera's light source†), `Line3D`, `Dot3D`, and in a `ThreeDScene` `set_camera_orientation(phi, theta)`, `begin_ambient_camera_rotation`, `add_fixed_in_frame_mobjects` and `ValueTracker`.
-- **Steps.**
-  - **13.3.1 `to_manim` in meshio++.** `to_manim(mesh, **payload_options)` in `_interop.py`: `_require("manim", …)` with the extra's hint of 13.1.3, then a `VGroup` with one `Polygon` per face of `_to_manim_payload` (`set_fill` from `face_rgba`, `set_stroke` from the edge style, `set_shade_in_3d(True)`), the submobject order equal to the face order so an index is a face, the payload attached as `group.meshio_payload` so a scene reaches `fit`, `scalar_range` and the maps.
-  - **13.3.2 Helpers on that group.** In `meshio_scenes/mesh.py`, functions of a group and its payload, addressing faces through `face_cell`: `highlight_cells(group, cell_ids, color)` and…
-  - **13.3.3 Edges that no face outlines, and points.** Line cells and feature edges as one `Line3D` each, or as the subpaths of a single `VMobject` (`set_points_as_corners` per edge, or the subpath constructor the class has†): measure both at 10², 10³ and 10⁴ edges and keep the one that renders faster at equal quality.
-  - **13.3.4 Shading.** Flat, one colour and one lighting factor per face, and no smooth shading in the Cairo path: a sphere looks faceted.
-  - **13.3.5 Large meshes: a raster path.** For a mesh above `max_faces` (the bunny, a CAD skin), draw it with meshio++'s own [`render`](./tui.md) and bring the frames in as pictures: a turntable as an image sequence, or a field playback as one frame per step, shown with `ImageMobject` and updated by an updater.
-  - **13.3.6 Beyond Cairo.** *Verify first, S–M.* Whether ManimCommunity's OpenGL renderer† (`--renderer=opengl`, with `OpenGLSurface` and custom shaders) can draw an indexed triangle list with a colour per vertex and a normal for smooth shading, and whether it is maintained enough to depend on; and whether a ManimGL (`manimgl`) target, a second set of helpers over the same payload, is worth the maintenance.
-- **Done when.** `meshioplusplus.to_manim(meshioplusplus.read("example/data/hook.mdpa"))` returns a `VGroup` that a three-line `ThreeDScene` renders with `manim -ql -s`. ([Details →](./roadmap_details/13_manim.md#manim-mobjects))
-
-### 13.4 Animations **M** {#manim-animations}
-
-- **State today.** No animation classes exist (see 13.1). The data they read is shipped: `TimeSeries` (`_sequence.py` line 712), `geodesic_distance`, `adjacency` and `colorize`.
-- **Steps.**
-  - **13.4.1 A field over time.** `FieldPlayback(group, series, field, run_time, *, cmap, vmin, vmax)`: an `Animation` whose `interpolate_mobject(alpha)` picks the step from a [`TimeSeries`](./sequences.md) (`_sequence.py` line 712: indexable, holds the plan and never a mesh) and recolours the faces through `set_field`.
-  - **13.4.2 Warping.** `WarpByVector(group, displacement, factor)`: vertices moved by a point vector field times an animatable factor (a `ValueTracker`), for mode shapes ([eigenmodes](./eigenmodes.md)) and deformations; with 13.4.1 for a transient.
-  - **13.4.3 Before and after an operation.** Topology changes, so `Transform` between the two meshes is wrong by construction (it would align faces by index).
-  - **13.4.4 Building and taking apart.** `GrowCells(group, order)`: faces revealed in a given cell order (by index, by distance from a seed through [`geodesic_distance`](./geodesic.md), by an…
-  - **13.4.5 Annotations.** `ColorBar(scalar_range, cmap, label, steps)` fixed in frame (`add_fixed_in_frame_mobjects` in a `ThreeDScene`†), its ticks computed, with the same colour…
-  - **13.4.6 Camera helpers.** `frame_mesh(scene, group, margin)` and an orbit through `begin_ambient_camera_rotation`, with a fixed default view (the 70°/110° of `diaglib/project.py`…
-- **Done when.** A scene of under 40 lines shows `hook.mdpa` coloured by a field over a series with a colour bar, then wipes to its refined version. ([Details →](./roadmap_details/13_manim.md#manim-animations))
-
-### 13.5 The scene library and the series **L** {#manim-series}
-
-- **State today.** No `example/manim/` directory exists; the episodes below are the plan, and the documentation pages they point to exist.
-- **Steps.**
-  - **13.5.13 Pilot first.** Write and render episode 13.5.1 end to end (storyboard, scenes, `-ql` render in CI) before scripting any other episode, so the pipeline's problems surface…
-  - **13.5.14 Then in table order.** One pull request per episode, each adding its storyboard, its scene file and its row in the shot-list test.
-- **Done when.** `example/manim/render_all.sh --quality l` renders all twelve from a clean checkout with `pip install "meshioplusplus[manim]"`, each storyboard's shot list matches the scene classes of its… ([Details →](./roadmap_details/13_manim.md#manim-series))
-
-### 13.6 Tests, CI and documentation **S–M** {#manim-ci}
-
-- **State today.** No `manim` CI job, `example/manim/tests/` or `bench_frames.py` exists. The pattern for the job is the `interop` job of `.github/workflows/ci.yml` (line 2702).
-- **Steps.**
-  - **13.6.1 Gated tests in meshio++.** The manim block of 13.3's tests, skipped by `has_manim()`, plus the payload tests of 13.2 that run everywhere.
-  - **13.6.2 A `manim` CI job.** In `.github/workflows/ci.yml`, in the pattern of `interop` (line 2702: `needs: [lint]`, Python 3.12, the submodule action): `apt-get install ffmpeg libcairo2-dev libpango1.0-dev pkg-config`, `pip install ".[interop,manim]"`, then the frame tests of 13.4 and one episode at `-ql`, uploading the video as an artifact.
-  - **13.6.3 A ManimGL leg** , allowed to fail, recording whether the helpers of 13.3 and 13.4 port to `manimgl`; its result is an input to 13.3.6.
-  - **13.6.4 Measurements.** `example/manim/bench_frames.py`: time per frame against face count (10², 10³, 5·10³, 10⁴) for an opaque mesh, a transparent one, a field update per frame…
-  - **13.6.5 Documentation.** `doc/manim.md` (the decisions; installation with the named hint; the payload and what forces a copy, on the layout of [interop](./interop.md); the…
-- **Done when.** The `manim` job is green on a pull request that touches `_interop.py`, and `doc/manim.md` embeds the pilot episode. ([Details →](./roadmap_details/13_manim.md#manim-ci))
+- **7.1 Confirm the quality gate on a `master` scan.** The scan of 1 January 2027 (`master` at `da609f6`, before this branch) listed 44 open findings, with reliability E and security D on new code; every other condition passed. All 44 are fixed, or closed with a reason, in the tree. Query `https://sonarcloud.io/api/issues/search?componentKeys=loumalouomega_meshioplusplus&resolved=false&ps=500` and `api/qualitygates/project_status?projectKey=loumalouomega_meshioplusplus` after the next `master` scan: both ratings read A and no unrecorded issue remains. **S**
+- **7.4 Make the gates required.** *(Repo admin)* One visit to the branch protection settings of `master`, whose list is in [static analysis](./static_analysis.md#required-checks). First remove `test (macos-latest, 3.10)` and `test (windows-latest, 3.10)`: the branch that drops Python 3.10 has no such jobs, and a pull request waits for ever on a required check that never reports, auto-merge included. Then add `tidy-diff` (3.5.3), CodeQL once its alerts are read (3.10.3) and the link check (3.16.1); and `SonarCloud Code Analysis` once 7.1 shows both ratings green. ([Details →](./roadmap_details/07_sonarcloud.md)) **S**
 
 ---
 
@@ -704,7 +414,7 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
 
 ### 14.1 Decisions to take first **S, calendar-bound** {#paper-decisions}
 
-- **State today.** No `paper/` directory exists. `CITATION.cff` carries the software citation and the upstream meshio acknowledgements that 14.1.4 and 14.1.6 refer to.
+- **State today.** `paper/DECISIONS.md` has an entry for each with what is known, a recommendation and a proposed text for the disclosure; no decision or consent is recorded. Its notes on third parties come from search results of 1 January 2027, since the pages could not be opened. `paper/` is out of the sdist and of the code scans.
 - **Steps.**
   - **14.1.1 What kind of paper.** Recommended: one full software paper (12 to 20 pages) describing design, verification and performance, posted to arXiv and submitted to one journal; and, separately and later, a short JOSS-style note if the authors want a reviewed software citation.
   - **14.1.2 Venue after arXiv.** Candidates and what to check for each†: *Journal of Open Source Software* (a `paper.md` of about 250 to 1,000 words plus the repository itself under review; its scope and substantial-effort criteria; its policy on AI-assisted contributions, which has changed recently: *verify first*, since it may decide eligibility); *SoftwareX* (an original software publication of a few pages on its template, with a code metadata table); *ACM Transactions on Mathematical Software* (a full paper, optionally with a Collected Algorithms submission of the code); *Engineering with Computers*, *Advances in Engineering Software*, *Computer Physics Communications* (its program library); *SIAM Journal on Scientific Computing*'s software section.
@@ -712,70 +422,142 @@ Full context, code anchors, and probes: [14_paper.md](./roadmap_details/14_paper
   - **14.1.4 Authors.** The list and order; written consent of every person named, including those in `CITATION.cff` who would be authors by virtue of upstream meshio's code (its author is listed there) and anyone whose contribution arrived through the `meshlane` fork; whether upstream authors are authors of *this* paper or are cited and acknowledged, which is theirs to say; affiliations, ORCID identifiers, a corresponding author, funding and competing-interest statements.
   - **14.1.5 Disclosure of AI assistance.** A large part of this repository was written with coding agents, and the commit history says so.
   - **14.1.6 Licence and place.** The manuscript under CC BY 4.0 (arXiv offers it†, and it is what most open-access journals require), its figures included, which is compatible with the diagrams being generated from MIT code.
-  - **14.1.7 The version described.** A paper describes one release. Choose it (the release current when 14.4 is run), and from then on the text says "version X.Y.Z" where it states a count or…
+  - **14.1.7 The version described.** A paper describes one release. Choose it (the release current when 14.4.5 is run), and from then on the text says "version X.Y.Z" where it states a count or…
 - **Done when.** `paper/DECISIONS.md` holds each decision with its date and who took it, and the consents are recorded there by name and date. ([Details →](./roadmap_details/14_paper.md#paper-decisions))
 
-### 14.2 Claims and outline **M** {#paper-outline}
+### 14.3 Related work and bibliography **S** {#paper-related}
 
-- **State today.** No `paper/CLAIMS.md` exists. The evidence a claim would cite is in the repository: `doc/conformance.md`, `doc/benchmarks.md`, `benchmark/*.csv`, `tests/python/` and the registry.
+- **State today.** The comparison is `paper/tools.csv` (a source for each cell), the bibliography `paper/references.bib` with 18 entries, nine with a DOI. `tools/check_bib.py` compares them with doi.org and runs in the `paper` workflow; it has not run with network access yet, and the DOIs, titles and years were confirmed from search results only.
 - **Steps.**
-  - **14.2.1 The claims table.** `paper/CLAIMS.md`: one row per claim the paper will make, with the evidence (a `doc/` page, a test, a CSV), how a reader reproduces it (a command), and its limitation.
-  - **14.2.2 What is inherited.** A paragraph and a table stating what comes from upstream meshio (the Python `Mesh` model, the readers and writers that began as its code, its test meshes) and from `meshlane`, and what is new here, measured and not estimated: by file, from `git log --follow` and the licence headers, with the method stated.
-  - **14.2.3 The outline** , with a page budget (for a 16-page target) and the page each section is written from: 1 Introduction and statement of need: who converts meshes and why a library, 1.5 pages.
-  - **14.2.4 Title, abstract, keywords.** Three candidate titles; an abstract within arXiv's limit (1,920 characters†) that states what the software is, what is new, one measured result and where…
-- **Done when.** Every section of the outline lists the claims it carries, every claim appears in exactly one section, and no claim lacks an evidence cell. ([Details →](./roadmap_details/14_paper.md#paper-outline))
-
-### 14.3 Related work and bibliography **S–M** {#paper-related}
-
-- **State today.** No bibliography or comparison table exists. The only citations in the repository are those of `doc/*.md` pages and the specification index below.
-- **Steps.**
-  - **14.3.1 The comparison.** A table of meshio++ against the tools a reader would otherwise use, on axes that can be checked: formats read and written (counted from each tool's own documentation at a stated version), languages, mesh operations beyond I/O, parallel execution, licence.
-  - **14.3.2 `paper/references.bib`.** BibLaTeX or BibTeX as the template decides.
+  - **14.3.2 The bibliography.** Run `tools/check_bib.py` where doi.org can be reached (the `paper` workflow does, for `paper/references.bib` and for [References](./references.md)), correct what it finds, and look for the identifiers of the entries that have none.
   - **14.3.3 Format specifications** are cited as specifications (title, organisation, version, URL, date read), from the [specification index](#specification-index) once its entries have…
-- **Done when.** `tools/check_bib.py` passes, and the comparison table has no unsourced cell. ([Details →](./roadmap_details/14_paper.md#paper-related))
+- **Done when.** `tools/check_bib.py` passes with every DOI resolved. ([Details →](./roadmap_details/14_paper.md#paper-related))
 
-### 14.4 Experiments **M–L** {#paper-experiments}
+### 14.4 Experiments **S** {#paper-experiments}
 
-- **State today.** `benchmark/bench.py` (the curated comparison with upstream meshio that `benchmark/01_benchmark.ipynb` plots into `benchmark/plots/`, and a sweep over every format with `--sizes S,M,L --formats … --memory`), `benchmark/inputs.py` (the `example.msh` bracket and a generated tetrahedral cube), `tools/bench_ops.sh` over `src/cpp/benchmark/bench_ops.cpp` (the operation rows by tier and backend, with `--hash` digests), `tools/bench_instructions.py` (instruction counts, `benchmark/instructions_S.csv`), `benchmark/bench_backends.sh`.
+- **State today.** The protocol (`paper/experiments/README.md`), the comparison (`benchmark/compare.py`: reading and writing of eight formats, five operations, scaling over threads with digests) and `paper/experiments/run_all.sh` exist, and the results of tiers S and M for release 23.1.1 on a virtual machine with four cores are committed. The manuscript's numbers and tables are made from them.
 - **Steps.**
-  - **14.4.1 The protocol** , in `paper/experiments/README.md` before any run: the machine (CPU model, cores, memory, storage, operating system, compiler and flags, the wheel or the…
-  - **14.4.2 Reading and writing against other libraries.** For the formats two tools share: meshio++ (core, and its Python twin with `MESHIOPLUSPLUS_STRICT_CORE` unset, as two rows), upstream meshio, PyVista/VTK, trimesh for the surface formats; three sizes (about 10⁴, 10⁶ and 10⁷ cells: tier names of the harness); time and peak memory (`--memory`).
-  - **14.4.3 Operations.** A selection of rows from `bench_ops.cpp` that have a counterpart elsewhere (surface extraction, normals, decimation, smoothing, partitioning, a distance query against VTK's or trimesh's), with the same care; where there is no counterpart, strong scaling over threads on the three parallel backends, from `tools/bench_ops.sh`.
-  - **14.4.4 Correctness as an experiment.** Counts, not anecdotes, each produced by a command: formats by conformance class from `tools/gen_conformance_table.py`; fuzzing hours and the regression inputs under `tests/fuzz/regressions/`; the determinism matrix (backends times thread counts with equal digests); the upstream-meshio compatibility run from `tools/run_upstream_meshio_tests.py`.
-  - **14.4.5 Reproduction.** `paper/experiments/run_all.sh`: from a tagged release and a lock file of the compared tools' versions to every CSV under `paper/experiments/results/`, with the machine description written beside them; a container recipe (4.1.8's image as the base, once it exists) so a reviewer can run tier S in minutes.
-- **Done when.** `run_all.sh --tier S` regenerates every tier S number of the manuscript on a clean machine, and each figure and table of section 8 names the CSV it was drawn from. ([Details →](./roadmap_details/14_paper.md#paper-experiments))
-
-### 14.5 Figures and generated numbers **M** {#paper-figures}
-
-- **State today.** `doc/diagrams/gen_diagrams.py` writes SVG and PNG figures from `figures/REGISTRY`; no PDF output, no `paper/figures/` and no `tools/gen_paper_numbers.py` exist.
-- **Steps.**
-  - **14.5.1 Diagrams.** The architecture, layering and flow figures come from `doc/diagrams/gen_diagrams.py` (`figures/REGISTRY`), which writes SVG: add a `--pdf` output (through `rsvg-convert -f pdf`, the tool the PNG twins already use, so the text stays vector) into `paper/figures/`, and a paper-specific figure only by adding a function there, so the paper and the documentation never show two versions of one diagram.
-  - **14.5.2 Plots.** One script per plot under `paper/figures/` reading only the CSVs of 14.4.5 and writing PDF: no number typed into a script.
-  - **14.5.3 Generated numbers.** `tools/gen_paper_numbers.py` writes `paper/numbers.tex`, one `\newcommand` per count the text states, each computed: formats read and written from the registry (the table `tools/gen_format_table.py` generates), conformance classes, operations (the operations table of [architecture](./architecture.md#the-operations-layer)), pipeline steps (`tools/pipeline_steps.json`), C API functions (parsed from `bindings/c/include/meshioplusplus/meshioplusplus.h`), MCP tools (`TOOL_REGISTRY`), bindings, tests collected (`pytest --collect-only -q`, `ctest -N`), lines of code by language (a pinned counter, generated files and vendored code excluded and the exclusions listed).
-  - **14.5.4 A gallery.** One composed figure of what the library handles (a volume mesh cut open, a high-order surface, a CAD model meshed, a result field), rendered off-screen by `screenshot` or the software rasteriser from meshes built by a script, at 300 dpi; or stills from the episodes of 13.5 if they exist by then.
-- **Done when.** `make -C paper figures numbers` regenerates every figure and `numbers.tex` from a clean checkout plus the results directory, and `git status` is clean afterwards. ([Details →](./roadmap_details/14_paper.md#paper-figures))
-
-### 14.6 Build and checks **S** {#paper-build}
-
-- **State today.** No `paper/main.tex`, `Makefile` or `paper` CI job exists.
-- **Steps.**
-  - **14.6.1 The source.** `paper/main.tex` on the plain `article` class (arXiv needs no template; the chosen journal's class is applied on a branch when 14.1.2 is decided), one file per section under `paper/sections/`, `numbers.tex`, `references.bib`, `figures/`.
-  - **14.6.2 Building.** `paper/Makefile` (`latexmk -pdf`), and a `paper` job in `.github/workflows/` triggered by changes under `paper/` and on demand, in a TeX Live container…
-  - **14.6.3 The arXiv tarball.** `make -C paper arxiv` writes `arxiv.tar.gz` holding only what arXiv needs: the `.tex` files, the generated `.bbl` (arXiv has not always run BibTeX or Biber: *verify first* what it does now and include the `.bbl` either way†), figures as PDF or PNG, no auxiliary files, no absolute paths, a `00README` only if the build needs directions†; and compiles it in an empty directory to prove it is self-contained.
-  - **14.6.4 Text checks** , advisory first: `chktex`; a spell check with a project word list; a check that every `\ref` and `\cite` resolves (warnings as errors); every figure and…
-  - **14.6.5 Accessibility and metadata.** PDF title, authors and keywords set through `hyperref`; alt text for figures where the class supports it; links coloured, not boxed.
-- **Done when.** The `paper` job builds the PDF and the arXiv tarball from a clean checkout and the tarball compiles alone. ([Details →](./roadmap_details/14_paper.md#paper-build))
+  - **14.4.5 The final runs.** At the version of 14.1.7, on a machine the authors can name: tiers S and M, and L, which has never run; then archive the results with the tag on Zenodo.
+- **Done when.** The committed results are those of the described version on the authors' machine. ([Details →](./roadmap_details/14_paper.md#paper-experiments))
 
 ### 14.7 Review and submission **S, calendar-bound** {#paper-submission}
 
-- **State today.** Depends on 14.1 to 14.6, none of which has started; no `paper/REVIEW.md` exists.
+- **State today.** Waits for 14.1 and 14.4.5. The checklist is `paper/REVIEW.md` and what to enter on arXiv `paper/arxiv_metadata.md`; neither has been used.
 - **Steps.**
-  - **14.7.1 Internal review.** A checklist in `paper/REVIEW.md`, signed off by each author: every claim of 14.2.1 is in the text as worded there and no stronger; every number regenerates (14.5.3, 14.4.5); 14.2.2's attribution has been read by someone who knows upstream meshio; limitations are in the paper and not only here; the disclosure of 14.1.5 is present; each comparison has been run at the compared tool's current release; no fixture or figure is used beyond its licence.
+  - **14.7.1 Internal review.** Each author signs the rows of `paper/REVIEW.md`; then one outside reader from the field, if the authors can find one.
   - **14.7.2 Posting to arXiv.** By an author, from their own account: this is not an agent's step.
   - **14.7.3 After the identifier exists.** In one change: `preferred-citation` (type `article`, the arXiv identifier and its DOI `10.48550/arXiv.<id>`†) in `CITATION.cff`, keeping the software…
-  - **14.7.4 The journal.** Submission on the journal's class from the branch of 14.6.1, with a cover letter, suggested reviewers where asked, and the code and data availability…
+  - **14.7.4 The journal.** Submission on the journal's class, on a branch of `paper/` with the class applied, with a cover letter, suggested reviewers where asked, and the code and data availability…
   - **14.7.5 The short note** , if 14.1.1 kept it: `paper/joss/paper.md` and `paper.bib` on JOSS's format†, written from the long paper's sections 1, 2 and 11, built by JOSS's own…
 - **Done when.** The arXiv identifier is in `CITATION.cff` and resolves, and the repository at the tag of 14.1.7 reproduces the tier S numbers of the posted PDF. ([Details →](./roadmap_details/14_paper.md#paper-submission))
+
+---
+
+## 24. Desktop GUI {#desktop-gui}
+
+Full context, code anchors, and probes: [24_desktop_gui.md](./roadmap_details/24_desktop_gui.md). In the recommended order; controls that fail today are 1.4.
+
+### 24.1 Every action through the logged worker **M** {#gui-logged-actions}
+
+- **State today.** About a dozen docks call `Session` directly, so their actions freeze the window and are missing from the log, the export and the replay. `ToolDock.run` (`ui/dock_kit.py` of the package) is the path the others use.
+- **Steps.** (1) A test that lists the calls outside it; (2) move them dock by dock; (3) run the long operations that cannot be cancelled in a child process; (4) split the largest classes on the way.
+- **Done when.** That list is empty, every dock action can be replayed from the log, and *Cancel* ends any operation within a second. ([Details →](./roadmap_details/24_desktop_gui.md#gui-logged-actions))
+
+### 24.2 Installers with what the wheel has **S–M** {#gui-installer-features}
+
+- **State today.** `cli.yml` builds the packaged program without HDF5, netCDF and OpenCASCADE and with the serial backend, so whoever downloads it has no CGNS, MED, VTKHDF, Exodus or CAD and uses one core. [Download](./download.md) does not say so.
+- **Steps.** (1) Say it; (2) package the released wheels instead of a reduced build (Windows waits for 4.7.1); (3) open one file of each optional format in `verify-gui`.
+- **Done when.** The package lists the same readable formats as a `pip` installation on Linux and macOS, and CI fails when it does not. ([Details →](./roadmap_details/24_desktop_gui.md#gui-installer-features))
+
+### 24.3 Import a pipeline, and re-run from an edited step **S–M** {#gui-pipeline-history}
+
+- **State today.** The window exports its operations as a [pipeline](./pipeline.md) and cannot read one. The history keeps each step's parameters and offers no way to change one.
+- **Steps.** (1) Open a pipeline as nodes of the Pipeline Graph; (2) *Edit and re-run from here*, as a new branch; (3) stop at the first step that no longer applies; (4) keep unchanged results through 25.1.
+- **Done when.** An exported pipeline opens again with the same digest, and changing step 2 of 5 runs steps 2 to 5 only. ([Details →](./roadmap_details/24_desktop_gui.md#gui-pipeline-history))
+
+### 24.4 Large meshes stay responsive **M** {#gui-large-meshes}
+
+- **State today.** The VTK grid is built on the interface thread, the stand-in shown while the camera moves is one cell in *n*, full of holes, and the level of detail never changes.
+- **Steps.** (1) Measure at 1, 5 and 20 million cells; (2) draw the skin, extracted away from the interface thread; (3) a decimated skin for the moving camera.
+- **Done when.** A mesh of 5 million cells appears with the window still answering and rotates at 20 frames a second. ([Details →](./roadmap_details/24_desktop_gui.md#gui-large-meshes))
+
+### 24.5 Recovery for every session **S** {#gui-recovery}
+
+- **State today.** Recovery copies are written only for projects saved as folders, so a mesh opened and edited without one is lost in a crash, which leaves no trace either.
+- **Steps.** (1) A recovery folder per window; (2) offer it at the next start; (3) `faulthandler` and an exception log to paste in an issue; (4) a size limit and a switch.
+- **Done when.** Killing the process after an edit, in a session never saved, offers the edit at the next start. ([Details →](./roadmap_details/24_desktop_gui.md#gui-recovery))
+
+### 24.6 Two-mesh operations and generators in the forms **S–M** {#gui-two-mesh-forms}
+
+- **State today.** The forms take the functions whose first parameter is `mesh`, which leaves out booleans, deviation, registration, interfaces, the modes of a series, and every primitive.
+- **Steps.** (1) A document picker for each mesh parameter; (2) generators under *New*; (3) series operations; (4) a test that every public name has a form or a reason.
+- **Done when.** That test passes, and a boolean of two open documents needs no Python. ([Details →](./roadmap_details/24_desktop_gui.md#gui-two-mesh-forms))
+
+### 24.7 Options in Open and Save, file associations, reload **S–M** {#gui-open-save}
+
+- **State today.** `Session.open` and `save` take reader and writer options and the dialogs offer none. No file manager knows the program, and a file that a solver rewrites has to be opened again.
+- **Steps.** (1) Filters and an *Options* button; (2) associations on the three systems; (3) reload a file that changed, asking when there are edits; (4) the options in the logged line.
+- **Done when.** A double click opens a `.vtu` on the three systems, and a binary Gmsh file is saved without the console. ([Details →](./roadmap_details/24_desktop_gui.md#gui-open-save))
+
+### 24.8 Show, hide and isolate regions **S–M** {#gui-region-visibility}
+
+- **State today.** Regions are listed, edited and coloured but cannot be hidden. `layers.visible_cell_indices` computes what would stay; the view never asks (1.4).
+- **Steps.** (1) Apply it in the view; (2) check boxes, *Isolate* and *Show all* in the model tree; (3) opacity per region; (4) keep the state in the project; (5) hidden cells cannot be picked.
+- **Done when.** In a file with ten regions two clicks leave one on screen, and the project keeps it so. ([Details →](./roadmap_details/24_desktop_gui.md#gui-region-visibility))
+
+### 24.9 Smooth playback of time series **S** {#gui-playback}
+
+- **State today.** Every step is read from the file on the interface thread when it is shown. Two frame caches were written for this and no window uses them.
+- **Steps.** (1) Keep one, limited in bytes; (2) read ahead in the worker, skipping frames when late; (3) one colour range for the series; (4) show what is cached.
+- **Done when.** The second pass over a series that fits reads nothing from the disk. ([Details →](./roadmap_details/24_desktop_gui.md#gui-playback))
+
+### 24.10 Undo by memory, and a history panel **S** {#gui-undo}
+
+- **State today.** Eight steps whatever the mesh: too few for a small one, too much memory for a large one. The history has branches that nothing shows.
+- **Steps.** (1) A budget in bytes, sharing what two revisions have in common; (2) the revisions as a tree to look at and return to; (3) compare any two; (4) the place for 24.3's re-run.
+- **Done when.** Thirty edits of a small mesh can be undone, and a mesh of 10 million cells stays under the budget. ([Details →](./roadmap_details/24_desktop_gui.md#gui-undo))
+
+### 24.11 GUI tests on Windows and macOS, with reference images **S–M** {#gui-test-matrix}
+
+- **State today.** The Qt tests run on Linux with one Python, and none compares a picture: a view that draws nothing passes.
+- **Steps.** (1) The same tests on Windows and macOS; (2) some ten reference pictures with a tolerance; (3) a wide limit on the time to open and draw; (4) a macro in the packaged program.
+- **Done when.** A change that stops drawing a field, or breaks the window on Windows only, fails its pull request. ([Details →](./roadmap_details/24_desktop_gui.md#gui-test-matrix))
+
+### 24.12 Connect or remove the modules nothing uses **S** {#gui-unused-modules}
+
+- **State today.** `remote_runner`, `import_review`, `result_catalogue`, `structured_mesh`, `construction`, `adaptation` and `workflow_cache` are imported by tests only, and [the GUI page](./gui.md) presents most of them as features.
+- **Steps.** Give each a place in the window or delete it with its paragraph; then a test that every module is reachable from the program.
+- **Done when.** That test passes and the page describes only what the window offers. ([Details →](./roadmap_details/24_desktop_gui.md#gui-unused-modules))
+
+### 24.13 Choose what follows **S** {#gui-next}
+
+- **State today.** Wanted and not started: a box clip, the view as glTF or vector graphics, volume rendering, runs through SSH and Slurm, a script editor, other languages, SpaceMouse and touch.
+- **Steps.** Find which have a user. The code favours the box clip and glTF first; translation gets dearer with every new dock.
+- **Done when.** Each is an item of its own or a [non-goal](#non-goals-and-decisions-taken). ([Details →](./roadmap_details/24_desktop_gui.md#gui-next))
+
+---
+
+## 25. Mesh workflows {#mesh-workflows}
+
+Full context, code anchors, and probes: [25_mesh_workflows.md](./roadmap_details/25_mesh_workflows.md).
+
+### 25.1 A pipeline that repeats only what changed **S–M** {#pipeline-step-cache}
+
+- **State today.** An operation's output is the same for every backend and thread count, so a result can be found again by what produced it; [pipelines](./pipeline.md) run every step each time.
+- **Steps.** (1) A key from the input's digest, the step, its options and the version; (2) a store with a size limit that both engines read and write; (3) `--cache DIR`, off by default, with the reason in the report for each step that ran; (4) a test of every step, and of a damaged entry. Time first that reading a result costs less than computing it.
+- **Done when.** Changing step 4 of 6 runs steps 4 to 6 only, with the output of a full run, from both engines on one cache. ([Details →](./roadmap_details/25_mesh_workflows.md#pipeline-step-cache))
+
+### 25.2 A language server for solver decks **S–M** {#deck-language-server}
+
+- **State today.** Abaqus, Nastran and LS-DYNA decks are edited in programs that know nothing about them: a misspelt set shows when the solver stops. The GUI's `deck_inspect.py` and `deck_audit.py` already parse keyword decks with line numbers, follow includes and find undefined references.
+- **Steps.** (1) Spike: Abaqus errors, definitions and hover over stdio, timed on a deck of 200 MB, with a decision; (2) if it goes ahead, the other two decks, completion and a VS Code extension; (3) the mesh beside the text.
+- **Done when.** The spike is in [spikes](./spikes.md); if it is *go*, a misspelt set name is underlined in VS Code. ([Details →](./roadmap_details/25_mesh_workflows.md#deck-language-server))
+
+### 25.3 Meshes in Git **S** {#meshes-in-git}
+
+- **State today.** Git shows `Binary files differ`, or thousands of lines after a renumbering. `meshioplusplus diff` and `check` already compare two meshes and enforce limits, with `--json` and exit codes.
+- **Steps.** (1) A driver for `git diff` and a stable text summary; (2) a pre-commit hook; (3) a GitHub Action that checks the meshes of a pull request and writes before and after in its summary.
+- **Done when.** `git diff` on a refined `.vtu` names the cells added and the change of the worst quality, and a pull request that inverts an element fails. ([Details →](./roadmap_details/25_mesh_workflows.md#meshes-in-git))
 
 ---
 
@@ -789,17 +571,17 @@ Decisions already taken (and their reopen conditions) live in [Non-goals and dec
 
 Open work only; what shipped is in `CHANGELOG.md`.
 
-1. **Correctness debts ([§1](#correctness-debts))** — the shared-face write option (1.2.4) waits on nothing. Decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
-2. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Unblocked depth work comes first: writing VTKHDF `StructuredGrid`/`RectilinearGrid` using the landed `detail/structured_grid.hpp` annotations (2.3.7.1), moving Elmer and MFEM parallel reads onto `detail/merge_by_global_id.hpp` (2.3.8.1), Exodus assemblies in the flat bindings (2.3.2.4), MOAB `tstt/sets` writing (2.3.10.2), and kernel-free STEP AP242 tessellated geometry with PMI tolerances (2.3.11). Of 2.4, upstream solver fixture checks (2.4.1, 2.4.2, 2.4.3, 2.4.5, 2.4.7, 2.4.8, 2.4.9) run alongside the three new interchange formats: VTK `.vtpd`/`.vtpc` composites (2.4.10), Eclipse/OPM `.grdecl`/`.egrid` corner-point grids (2.4.11), and AMReX block-structured AMR plotfiles (2.4.12).
-3. **The OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — calendar-bound, so start them early. Among the registries, conda-forge (4.1.1), Blender (4.1.4) and the container image (4.1.8) need no decision; CRAN (4.1.2) and Julia (4.1.3) need the build question settled first. The dataset manager's thumbnails (4.6) can run beside them. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits on its design pass.
-4. **Quality and tooling ([§3](#quality-of-implementation))** — the P1 item first, for the next release: the Python floor (3.15.5). Then the C99 `meshioplusplus.h` filter and Clang-Tidy baseline paydown (3.5), structural decomposition of the remaining monoliths (`_core.cpp` and `js_bindings.cpp` in 3.17.3; `nastran_h5.cpp` in 3.24), C++ notebook execution (3.11.4), SonarCloud hotspot coverage confirmation (3.11.5), musllinux static-dep validation (3.15.2), cross-ISA float parity (3.27), the metamorphic property suite (3.26), per-file SPDX headers in an ABI-reviewed release (3.14.1 to 3.14.3), CodeQL branch-protection promotion (3.10), release artifact smoke expansion (3.34), mesh-backend digest classification (3.28), and the `safec++ -fsyntax-only` compile-time memory-safety spike (3.30).
-5. **Performance ([§5](#performance))** — one measurement is left, `optimize_volume` and `adapt_volume` on eight cores (5.35.5): take it whenever such a machine is at hand.
-6. **Split Python packages on Windows ([4.7](#ecosystem-reach)) and the CLI plugins (4.8)** — weigh the C-ABI plugin contract (4.19) alongside the static-runtime measurement (4.8.1.2), since a C99 plugin boundary resolves both the static Linux CLI and the Windows `/MT` CLI (4.7.2) in one design; the MSVC library recipe (4.7.1) is independent.
-7. **Bindings, physics-ML, and front ends** — Zero-copy Arrow C Data Interface (4.20) first, because it serves Python, C, C++, R, Julia and Rust at once and feeds the native multi-scale physics-ML graph builder (4.21); then interop phase 2 (4.3), solver adapters (4.16), the Jupyter widget (4.12), IDE pipeline schema registration (4.25), and the PyVista round-trip matrix (4.24).
-8. **The chatbot (4.4) and the embeddable MCP server (4.9)** — the schema generator (4.4.2) first, since both need it; then 4.9's design pass before any native code, since it decides whether the Python server's sandbox and sanitizer move into the core.
-9. **SonarCloud findings ([§7](#sonarcloud-findings)) and reader limits ([§12](#provenance-remote))** — confirm the 45 fixes on a `master` scan (7.1), make the quality and duplication gates required (7.4), add the viewer's embedded-page content check (7.3), and complete the per-reader resource-limit table and decompression-ratio guards (12.4); the checksummed remote read cache (12.5) after them.
-10. **Educational animation ([§13](#manim))** — the frame-stability and version check of 13.6.2 first, since every later step is rendered in CI or not at all, and the decisions of 13.1 with it; then the payload (13.2), which needs no manim, and `to_manim` with the helpers (13.3.1, 13.3.2) on top. The animations (13.4) are written as the pilot episode (13.5.1) asks for them, not ahead of it; the remaining episodes follow in the table's order, each alone. Independent of every other section, so it runs beside any of the above.
-11. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the claims table and the attribution (14.2.1, 14.2.2) next, since they say what the experiments must show; the bibliography (14.3) and the build (14.6) can start the same day. The experiments (14.4) are run once, at the release 14.1.7 fixes, after which the generated numbers (14.5.3) are frozen at that tag. Posting (14.7.2) is an author's act.
+1. **What unblocks the rest** — the required checks of `master` (7.4), since nothing can merge while it waits for two Python 3.10 jobs that no longer exist; the two repairs of a few lines, the compiler cache (3.35.1) and the grain of the chunk loops (5.56); then the rest of a CI that finishes (3.35), because every other item waits for its verdict.
+2. **Correctness debts ([§1](#correctness-debts))** — the GUI controls that do nothing (1.4) need no one. Decoding the both-flags `.rst` records (1.1.2) needs a DPF Server and its example files, so it waits on 2.2.3's installation; the diagnostic dumper script and binary hypothesis test harness can be prepared in advance.
+3. **Quality and tooling ([§3](#quality-of-implementation))** — the local checks (3.36) and the skips (3.37) while the lessons are fresh, then the two engines against each other (3.38). What only needs a run to be read: the `codeblocks` job (3.11.4), SonarCloud hotspot coverage (3.11.5), digests on macOS and Windows (3.27), the hash-locked installs (3.14.8), the big-endian job (3.15.3) and the new GUI packages (3.34). The single header (3.39) needs a decision, and the `safec++ -fsyntax-only` spike (3.30) can wait.
+4. **Calendar-bound: the OSS-Fuzz submission (3.1) and registration ([4.1](#ecosystem-reach))** — start them early. Among the registries, conda-forge (4.1.1) and Blender (4.1.4) need no decision; CRAN (4.1.2) needs the first release with the C library archives, and Julia (4.1.3) a run of its recipe in BinaryBuilder. The hosted MCP server's first steps (4.18.1 the image, 4.18.2 Glama, 4.18.3 the official registry) need no decision and go with them; the public endpoint (4.18.7) waits for a platform and someone to pay for it.
+5. **Performance ([§5](#performance))** — after 5.56, the rows the benchmark lacks (5.65) so that the gates see what follows; then the small ones with a known cause (5.61, 5.63), the decks (5.57, 5.58, 5.59), and the three that need a profile first (5.60, 5.62, 5.64). The run of `optimize_volume` and `adapt_volume` on eight cores (5.35.5) goes in whenever such a machine is at hand.
+6. **Desktop GUI ([§24](#desktop-gui))** — in the order of its items, 24.1 and 24.2 first: one decides whether the window answers, the other whether the program someone downloads is the one the documentation describes.
+7. **Mesh workflows ([§25](#mesh-workflows))** — meshes in Git (25.3) is the smallest and the step cache (25.1) the one other items use (24.3); the language server (25.2) starts with its spike.
+8. **Format reach ([§2](#format-reach))** — the checks against the vendor tools, as licences or files the tools wrote appear ([recording a run](#awaiting-a-licensed-run)). Of 2.4, files of the solvers (2.4.3, 2.4.9) and the first release of a wheel (2.4.7) are what is left.
+9. **Split Python packages on Windows ([4.7](#ecosystem-reach))** — the MSVC library recipe (4.7.1) needs a Windows machine, and then completes the Windows installer (24.2). IDE pipeline schema registration (4.25) goes with any of these.
+10. **SonarCloud findings ([§7](#sonarcloud-findings))** — confirm the ratings on a `master` scan (7.1), then add the quality gate to the required checks (7.4).
+11. **The paper ([§14](#paper))** — the decisions (14.1) at once, because consent, endorsement and a venue's policy on AI assistance are calendar-bound and the last can change what kind of paper is possible; the draft, its checks and its build exist. The final runs (14.4.5) are made once, at the release 14.1.7 fixes, and then the review and submission (14.7).
 
 ### Dependency overview
 
@@ -807,16 +589,14 @@ An arrow means the item on the right needs the one on the left. Numbers are this
 
 ```
 2.2.3 Ansys DPF Server ──► 1.1.2 decode both-sparse .rst records
-2.3.8.1 Elmer/MFEM on merge_by_global_id ──► 2.3.8.2 Nemesis writer     2.3.7.1 VTKHDF structured write ──► 2.3.7.5 temporal composites
-7.1 clean reliability and security ratings ──► 7.4 required gates     3.17.3 compile-time trace ──► 3.24 monolith splits
-4.19 C-ABI plugin contract ──► 4.7.2 Windows static-CLI plugins, 4.8.1, 4.8.2
-4.20 Arrow C Data Interface ──► 4.21 native multiscale ML graph builder
-4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.1.8 container image ──► 4.18.1 ──► 4.18.7 public endpoint     4.9 native server in WASM ──► a Cloudflare Worker (4.18.7)
-4.3 DOLFINx ──► 4.16 solver adapters
-13.6.2 frame stability and versions ──► 13.4's frame tests, 13.5     13.2 payload ──► 13.3.1 to_manim ──► 13.3.2 helpers ──► 13.4 ──► 13.5.1 pilot ──► 13.5.2 to 13.5.12     13.6.4 measurements ──► 13.2.5 max_faces, 13.3.6
-14.1 decisions ──► everything in §14     14.2.1 claims ──► 14.4 experiments ──► 14.5 figures and numbers ──► 14.7
-4.1.8 container image ──► 14.4.5 (the reviewer's container)
-13.5 episodes ──► 14.5.4 gallery (optional)     4.1 registries ──► 14.2.3's availability section (optional)
+7.1 clean reliability and security ratings ──► 7.4 required gates
+4.18.1 MCP image ──► 4.18.2 Glama, 4.18.3 official registry ──► 4.18.4 directories     4.18.1 ──► 4.18.7 public endpoint     4.18.7 public endpoint ──► a Cloudflare Worker, with the embedded server in WASM
+14.1 decisions ──► 14.4.5 final runs ──► 14.7 review and submission
+4.1 registries ──► the paper's availability section (optional)
+3.35.3 workflows that always report ──► 7.4 tidy-diff, CodeQL and links required     3.35 CI that finishes ──► 3.37 skips compared over all jobs
+5.65 rows for the writers ──► 5.57 ASCII deck writers     1.4.3 display groups drawn ──► 24.8 show and hide regions
+1.4.1 pipeline graph steps, 25.1 step cache ──► 24.3 re-run from an edited step     1.4.4 one owner for old meshes ──► 24.10 undo by memory
+4.7.1 native libraries on Windows ──► 24.2 the Windows installer
 ```
 
 ### Milestones
@@ -825,12 +605,15 @@ By theme, not by version number: the project bumps its major version on an ABI c
 
 | Milestone | Content | Exit criterion |
 | --- | --- | --- |
-| Format depth and new domains | 1.1.2, 1.2, 2.3.1 to 2.3.11, 2.4.9 to 2.4.12 | `cgnscheck`, `exodiff`, `mbsize` and `checkMesh` clean on written files; `.vtpc`, `.grdecl`/`.egrid`, AMReX and STEP AP242 tessellated round-trip in both engines |
-| Quality and soundness gates | 3.5, 3.26, 3.27, 3.28, 3.34, 7.1, 7.4, 3.11.5 | SonarCloud quality gate green (A/A); metamorphic suite green across all operations; tier S digests equal across `MESHIO`, `NATIVE` and `KRATOS`; full release smoke matrix green |
+| A green `master` | 7.4, 3.35, 3.5, 3.10, 3.11.4, 3.14.8, 3.15.3, 3.16 | Five `ci.yml` runs in a row green on `master`, a pull request's verdict within three hours |
+| Quality and soundness gates | 3.27, 3.34, 3.36, 3.37, 3.38, 7.1, 3.11.5 | SonarCloud quality gate green (A/A); full release smoke matrix green; no test that no job runs |
+| A GUI equal to the library | 1.4, 24.1 to 24.12 | The installed program reads what the wheel reads, and every action is in its log |
+| Threads that pay | 5.56 to 5.65 | No row of the weekly benchmark loses its speed-up unnoticed; the ASCII decks twice as fast on four threads |
 | Performance on eight cores | 5.35 | `optimize_volume` and `adapt_volume` timed at 1, 4 and 8 threads on eight cores |
-| A portable binary surface | 4.19, 4.7, 4.8 | pure-C99 plugin loads into static Linux and Windows `/MT` CLIs; Windows core wheels carry native HDF5/netCDF |
-| Large data and physics-ML | 2.3.7.5, 4.20, 4.21, 12.4, 12.5 | Arrow C Data zero-copy verified; `multiscale_graph` feeds PyG/DLPack zero-copy; all readers pass decompression-bomb caps |
-| Reach and outreach | 4.1, 4.16, 4.24, 4.25, 13.1 to 13.6, 14.1 to 14.7 | a Poisson solve per landed solver adapter; SchemaStore pipeline validation; pilot episode embedded on the docs site; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
+| Files only their own tools can settle | 1.1.2, 2.2, 2.3.3, 2.4.3, 2.4.9 | Each row has its run recorded, or its file in the test suite |
+| A portable binary surface | 4.7, 2.4.7 | Windows core wheels carry native HDF5/netCDF; `meshioplusplus-openvdb` on PyPI |
+| Mesh workflows | 25.1 to 25.3 | A cached pipeline equal to a full run; `git diff` that describes a mesh; a recorded decision on the language server |
+| Reach and outreach | 3.1, 4.1, 4.18, 4.25, 14.1 to 14.7 | SchemaStore pipeline validation; arXiv identifier in `CITATION.cff` with tier S numbers reproducible from the tag |
 
 ### Specification index
 

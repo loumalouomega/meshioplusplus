@@ -61,11 +61,11 @@ def subdivide_surface_cmd(args):
                 "num_boundary_edges": int(report["num_boundary_edges"]),
             }
         )
-        return 0
-    for w in report.get("warnings", []):
-        print(f"warning: {w}")
-    print(
-        f"subdivided: {report['num_crease_edges']} crease edge(s), "
-        f"{report['num_boundary_edges']} boundary edge(s)"
-    )
+    else:
+        for w in report.get("warnings", []):
+            print(f"warning: {w}")
+        print(
+            f"subdivided: {report['num_crease_edges']} crease edge(s), "
+            f"{report['num_boundary_edges']} boundary edge(s)"
+        )
     return 0

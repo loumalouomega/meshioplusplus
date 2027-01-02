@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -37,8 +38,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The `field_data` key of a mesh's length unit (metres per unit, one float64).
 inline constexpr const char* kLengthUnitName = "meshio:length_unit";
@@ -85,5 +85,4 @@ inline void rescale_mesh_length_unit(Mesh& rMesh, double UnitScale) {
         set_mesh_length_unit(rMesh, unit / UnitScale);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

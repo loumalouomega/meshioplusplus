@@ -123,6 +123,7 @@ inline void set_field_strings(Mesh& rMesh, const std::string& rName,
     p_off[0] = 0;
     for (std::size_t i = 0; i < rValues.size(); ++i) {
         if (!rValues[i].empty())
+            // NOLINTNEXTLINE(bugprone-not-null-terminated-result): text with its length kept apart
             std::memcpy(p_bytes + pos, rValues[i].data(), rValues[i].size());
         pos += rValues[i].size();
         p_off[i + 1] = static_cast<std::int64_t>(pos);

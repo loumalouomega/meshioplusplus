@@ -46,8 +46,12 @@ const CliVerb kCliVerbs[] = {
      "                            --drop-ghosts removes a .pvtu/.pvd halo (vtkGhostType)\n"
      "                            --heal [--sew-tolerance T] heals a STEP/IGES shape\n"
      "                            (ShapeFix, then sewing) before it is read\n"
+     "                            --cad-geometry auto|brep|tessellated picks a STEP\n"
+     "                            file's B-rep or the triangles it stores (AP242)\n"
      "                            --appended writes a .vtu's arrays as raw binary in\n"
      "                            one <AppendedData> section (no base64)\n"
+     "                            --share-faces stores a polyhedron face shared by two\n"
+     "                            cells once (.vtu, .vtkhdf)\n"
      "                            --compression gzip gzips an OpenFOAM case's files\n"
      "                            'out_*.vtu' (quoted) or repeated --input fans a\n"
      "                            sequence IN; an out_{step}.vtu output fans one OUT\n"
@@ -709,7 +713,7 @@ const CliVerb kCliVerbs[] = {
     {"view", nullptr,
      "  view                    Open a mesh in an interactive viewer (--backend\n"
      "                            polyscope|terminal|auto; auto falls back to the\n"
-     "                            terminal viewer when built without Polyscope)\n",
+     "                            terminal viewer without Polyscope or a display)\n",
      &cmd_view},
     {"screenshot", nullptr, "  screenshot              Render a mesh to a PNG without a window\n",
      &cmd_screenshot},
@@ -736,6 +740,14 @@ const CliVerb kCliVerbs[] = {
      "                          or a {step} Output runs the chain per step over a\n"
      "                          whole transient dataset (see doc/sequences.md)\n",
      &cmd_pipeline},
+    {"mcp", nullptr,
+     "  mcp                     Serve these operations to an AI agent: a Model Context\n"
+     "                          Protocol server on standard input and output.\n"
+     "                          --root DIR confines every path to a directory,\n"
+     "                          --tools a,b offers only those, --cache-mb N bounds\n"
+     "                          the meshes kept between calls, --list-tools prints\n"
+     "                          the tools' names (see doc/mcp.md)\n",
+     &cmd_mcp},
 };
 
 void print_usage(std::ostream& os) {
@@ -751,14 +763,25 @@ void print_usage(std::ostream& os) {
           "  -h, --help              Show this message\n"
           "\n"
           "notes: convert -s/-d converts region-backed point/cell sets and integer data.\n"
-          "       view/screenshot need a build with -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON;\n"
-          "       they are listed in every build but otherwise report that.\n";
+          "       view's window is Polyscope's, from the release's plugins\n"
+          "       (MESHIOPLUSPLUS_PLUGIN_PATH) or -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON;\n"
+          "       without it there are --backend terminal and snapshot.\n";
 }
 
 int cli_run_verb(const std::string& cmd, const std::vector<std::string>& rest) {
     for (const CliVerb& r_verb : kCliVerbs)
-        if (cmd == r_verb.mName || (r_verb.mAlias && cmd == r_verb.mAlias))
+        if (cmd == r_verb.mName || (r_verb.mAlias && cmd == r_verb.mAlias)) {
+            if (std::any_of(rest.begin(), rest.end(), [](const std::string& rArg) {
+                    return rArg == "-h" || rArg == "--help";
+                })) {
+                if (r_verb.mRun == &cmd_data)
+                    return cmd_data({"--help"});
+                std::cout << "usage: meshioplusplus " << r_verb.mName << " ...\n\n"
+                          << r_verb.mUsage;
+                return 0;
+            }
             return r_verb.mRun(rest);
+        }
     return kUnknownVerb;
 }
 
@@ -814,8 +837,8 @@ std::vector<std::string> completion_options(const std::string& rCmd,
     meshioplusplus::cli::set_cli_describe(true);
     try {
         cli_run_verb(rCmd, rArgs);
-    } catch (const meshioplusplus::cli::cli_describe_request& r) {
-        for (const cli_opt_spec& spec : r.specs) {
+    } catch (const meshioplusplus::cli::CliDescribeRequest& r) {
+        for (const CliOptSpec& spec : r.specs) {
             out.push_back("--" + spec.canonical);
             for (const std::string& alias : spec.aliases)
                 out.push_back(alias);
@@ -991,6 +1014,11 @@ int main(int argc, char** argv) {
         for (const std::string& r_name : meshioplusplus::remesh_quads_backends())
             quads += (quads.empty() ? "" : ", ") + r_name;
         std::cout << "quad remeshers: " << (quads.empty() ? std::string("none") : quads) << "\n";
+        meshioplusplus::cli::find_viewer();  // registers the one this build links
+        std::string viewers;
+        for (const std::string& r_name : meshioplusplus::viewer_names())
+            viewers += (viewers.empty() ? "" : ", ") + r_name;
+        std::cout << "viewers: " << (viewers.empty() ? std::string("none") : viewers) << "\n";
         return 0;
     }
     if (cmd == "-h" || cmd == "--help") {

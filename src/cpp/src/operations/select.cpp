@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -58,7 +59,7 @@ namespace {
 
 using detail::Vec3;
 
-constexpr double kSelPi = 3.14159265358979323846;
+constexpr double kSelPi = std::numbers::pi;
 
 // The facets a Side selection (or a growth) runs over: CSR node lists, corners
 // first, with each facet's owner cell, local facet number and corner count.

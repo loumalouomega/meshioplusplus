@@ -191,13 +191,13 @@ inline void iga_elevate_line(int P, const std::vector<double>& rU, const double*
         return rV.data() + static_cast<std::size_t>(Index) * C;
     };
     const auto U = [&rU](I Index) { return rU[static_cast<std::size_t>(Index)]; };
-    const auto Uh = [&rUh](I Index) -> double& { return rUh[static_cast<std::size_t>(Index)]; };
+    const auto uh = [&rUh](I Index) -> double& { return rUh[static_cast<std::size_t>(Index)]; };
     I mh = ph, kind = ph + 1, r = -1, a = p, b = p + 1, cind = 1;
     double ua = U(0);
     for (std::size_t c = 0; c < C; ++c)
         brow(rQw, 0)[c] = pPw[c];
     for (I i = 0; i <= ph; ++i)
-        Uh(i) = ua;
+        uh(i) = ua;
     for (I i = 0; i <= p; ++i)
         for (std::size_t c = 0; c < C; ++c)
             brow(bpts, i)[c] = pPw[static_cast<std::size_t>(i) * C + c];
@@ -241,19 +241,19 @@ inline void iga_elevate_line(int P, const std::vector<double>& rU, const double*
         if (oldr > 1) {
             I first = kind - 2, last = kind;
             const double den = ub - ua;
-            const double bet = (ub - Uh(kind - 1)) / den;
+            const double bet = (ub - uh(kind - 1)) / den;
             for (I tr = 1; tr < oldr; ++tr) {
                 I ii = first, j = last, kj = j - kind + 1;
                 while (j - ii > tr) {
                     if (ii < cind) {
-                        const double alf = (ub - Uh(ii)) / (ua - Uh(ii));
+                        const double alf = (ub - uh(ii)) / (ua - uh(ii));
                         for (std::size_t c = 0; c < C; ++c)
                             brow(rQw, ii)[c] =
                                 alf * brow(rQw, ii)[c] + (1.0 - alf) * brow(rQw, ii - 1)[c];
                     }
                     if (j >= lbz) {
                         if (j - tr <= kind - ph + oldr) {
-                            const double gam = (ub - Uh(j - tr)) / den;
+                            const double gam = (ub - uh(j - tr)) / den;
                             for (std::size_t c = 0; c < C; ++c)
                                 brow(ebpts, kj)[c] =
                                     gam * brow(ebpts, kj)[c] + (1.0 - gam) * brow(ebpts, kj + 1)[c];
@@ -273,7 +273,7 @@ inline void iga_elevate_line(int P, const std::vector<double>& rU, const double*
         }
         if (a != p)
             for (I k = 0; k < ph - oldr; ++k) {
-                Uh(kind) = ua;
+                uh(kind) = ua;
                 ++kind;
             }
         for (I j = lbz; j <= rbz; ++j) {
@@ -293,7 +293,7 @@ inline void iga_elevate_line(int P, const std::vector<double>& rU, const double*
             ua = ub;
         } else {
             for (I k = 0; k <= ph; ++k)
-                Uh(kind + k) = ub;
+                uh(kind + k) = ub;
         }
     }
     const I nh = mh - ph - 1;
@@ -536,7 +536,9 @@ inline void iga_net_elevate(IgaNet& rNet, std::size_t Dir, int T) {
 template <std::size_t N>
 class IgaScratch {
 public:
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): see mFixed
     IgaScratch() = default;
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): see mFixed
     explicit IgaScratch(std::size_t Size, double Value = 0.0) { Assign(Size, Value); }
     IgaScratch(const IgaScratch&) = delete;
     IgaScratch& operator=(const IgaScratch&) = delete;
@@ -555,6 +557,8 @@ public:
     double operator[](std::size_t I) const { return mData[I]; }
 
 private:
+    /// Not initialised: `Assign` fills what is used, and zeroing all of it cost up to a
+    /// quarter of an evaluation.
     std::array<double, N> mFixed;
     std::vector<double> mHeap;
     double* mData = mFixed.data();
@@ -604,7 +608,7 @@ struct IgaEvalNet {
 /// `(dim, NV)`).
 inline void iga_eval_point(const IgaEvalNet& rNet, const std::size_t* pSpan, const double* pU,
                            int NDer, double* pOut, double* pDer) {
-    const std::size_t dim = rNet.mDim, NV = rNet.mColumns;
+    const std::size_t dim = rNet.mDim, nv = rNet.mColumns;
     std::array<IgaScratch<32>, 3> ders;
     for (std::size_t d = 0; d < dim; ++d) {
         ders[d].Assign(
@@ -612,8 +616,8 @@ inline void iga_eval_point(const IgaEvalNet& rNet, const std::size_t* pSpan, con
             0.0);
         iga_basis_ders(pSpan[d], pU[d], rNet.mDegrees[d], NDer, *rNet.mKnots[d], ders[d].data());
     }
-    IgaScratch<16> acc(NV);
-    IgaScratch<48> dacc(dim * NV);
+    IgaScratch<16> acc(nv);
+    IgaScratch<48> dacc(dim * nv);
     double wsum = 0.0;
     std::array<double, 3> dwsum{0.0, 0.0, 0.0};
     std::array<std::size_t, 3> np1{1, 1, 1}, base{0, 0, 0};
@@ -629,12 +633,12 @@ inline void iga_eval_point(const IgaEvalNet& rNet, const std::size_t* pSpan, con
                     (base[0] + j0) +
                     rNet.mCounts[0] * ((base[1] + j1) + rNet.mCounts[1] * (base[2] + j2));
                 const double w = rNet.mWeights ? rNet.mWeights[idx] : 1.0;
-                const double* v = rNet.mValues + idx * NV;
+                const double* v = rNet.mValues + idx * nv;
                 double b = 1.0;
                 for (std::size_t d = 0; d < dim; ++d)
                     b *= ders[d][j[d]];
                 const double cc = w * b;
-                for (std::size_t c = 0; c < NV; ++c)
+                for (std::size_t c = 0; c < nv; ++c)
                     acc[c] += cc * v[c];
                 wsum += cc;
                 if (NDer >= 1)
@@ -643,25 +647,25 @@ inline void iga_eval_point(const IgaEvalNet& rNet, const std::size_t* pSpan, con
                         for (std::size_t d = 0; d < dim; ++d)
                             bk *= d == k ? ders[d][np1[d] + j[d]] : ders[d][j[d]];
                         const double ck = w * bk;
-                        for (std::size_t c = 0; c < NV; ++c)
-                            dacc[k * NV + c] += ck * v[c];
+                        for (std::size_t c = 0; c < nv; ++c)
+                            dacc[k * nv + c] += ck * v[c];
                         dwsum[k] += ck;
                     }
             }
     if (rNet.mWeights) {
-        for (std::size_t c = 0; c < NV; ++c)
+        for (std::size_t c = 0; c < nv; ++c)
             pOut[c] = acc[c] / wsum;
         if (NDer >= 1)
             for (std::size_t k = 0; k < dim; ++k)
-                for (std::size_t c = 0; c < NV; ++c)
-                    pDer[k * NV + c] = (dacc[k * NV + c] - dwsum[k] * pOut[c]) / wsum;
+                for (std::size_t c = 0; c < nv; ++c)
+                    pDer[k * nv + c] = (dacc[k * nv + c] - dwsum[k] * pOut[c]) / wsum;
     } else {
-        for (std::size_t c = 0; c < NV; ++c)
+        for (std::size_t c = 0; c < nv; ++c)
             pOut[c] = acc[c];
         if (NDer >= 1)
             for (std::size_t k = 0; k < dim; ++k)
-                for (std::size_t c = 0; c < NV; ++c)
-                    pDer[k * NV + c] = dacc[k * NV + c];
+                for (std::size_t c = 0; c < nv; ++c)
+                    pDer[k * nv + c] = dacc[k * nv + c];
     }
 }
 
@@ -731,7 +735,7 @@ inline void iga_basis_ders2(std::size_t Span, double U, int P, const std::vector
 /// rule of A4.4 (Piegl and Tiller 1997).
 inline void iga_eval_surface_d2(const IgaEvalNet& rNet, const std::size_t* pSpan, const double* pU,
                                 double* pOut, double* pD1, double* pD2) {
-    const std::size_t NV = rNet.mColumns;
+    const std::size_t nv = rNet.mColumns;
     std::array<IgaScratch<48>, 2> ders;
     std::array<std::size_t, 2> np1{}, base{};
     for (std::size_t d = 0; d < 2; ++d) {
@@ -743,42 +747,42 @@ inline void iga_eval_surface_d2(const IgaEvalNet& rNet, const std::size_t* pSpan
     // Homogeneous sums: index 0 value, 1 u, 2 v, 3 uu, 4 uv, 5 vv.
     constexpr std::array<std::array<int, 2>, 6> kOrder{
         {{0, 0}, {1, 0}, {0, 1}, {2, 0}, {1, 1}, {0, 2}}};
-    IgaScratch<24> acc(6 * NV);
+    IgaScratch<24> acc(6 * nv);
     std::array<double, 6> wsum{};
     for (std::size_t j1 = 0; j1 < np1[1]; ++j1)
         for (std::size_t j0 = 0; j0 < np1[0]; ++j0) {
             const std::size_t idx = (base[0] + j0) + rNet.mCounts[0] * (base[1] + j1);
             const double wt = rNet.mWeights ? rNet.mWeights[idx] : 1.0;
-            const double* v = rNet.mValues + idx * NV;
+            const double* v = rNet.mValues + idx * nv;
             for (std::size_t q = 0; q < 6; ++q) {
                 const double b = ders[0][static_cast<std::size_t>(kOrder[q][0]) * np1[0] + j0] *
                                  ders[1][static_cast<std::size_t>(kOrder[q][1]) * np1[1] + j1];
                 const double cc = wt * b;
-                for (std::size_t c = 0; c < NV; ++c)
-                    acc[q * NV + c] += cc * v[c];
+                for (std::size_t c = 0; c < nv; ++c)
+                    acc[q * nv + c] += cc * v[c];
                 wsum[q] += cc;
             }
         }
     const double w0 = rNet.mWeights ? wsum[0] : 1.0;
-    for (std::size_t c = 0; c < NV; ++c) {
+    for (std::size_t c = 0; c < nv; ++c) {
         if (!rNet.mWeights) {
             pOut[c] = acc[c];
-            pD1[c] = acc[NV + c];
-            pD1[NV + c] = acc[2 * NV + c];
-            pD2[c] = acc[3 * NV + c];
-            pD2[NV + c] = acc[4 * NV + c];
-            pD2[2 * NV + c] = acc[5 * NV + c];
+            pD1[c] = acc[nv + c];
+            pD1[nv + c] = acc[2 * nv + c];
+            pD2[c] = acc[3 * nv + c];
+            pD2[nv + c] = acc[4 * nv + c];
+            pD2[2 * nv + c] = acc[5 * nv + c];
             continue;
         }
         const double x = acc[c] / w0;
-        const double xu = (acc[NV + c] - wsum[1] * x) / w0;
-        const double xv = (acc[2 * NV + c] - wsum[2] * x) / w0;
+        const double xu = (acc[nv + c] - wsum[1] * x) / w0;
+        const double xv = (acc[2 * nv + c] - wsum[2] * x) / w0;
         pOut[c] = x;
         pD1[c] = xu;
-        pD1[NV + c] = xv;
-        pD2[c] = (acc[3 * NV + c] - 2.0 * wsum[1] * xu - wsum[3] * x) / w0;
-        pD2[NV + c] = (acc[4 * NV + c] - wsum[1] * xv - wsum[2] * xu - wsum[4] * x) / w0;
-        pD2[2 * NV + c] = (acc[5 * NV + c] - 2.0 * wsum[2] * xv - wsum[5] * x) / w0;
+        pD1[nv + c] = xv;
+        pD2[c] = (acc[3 * nv + c] - 2.0 * wsum[1] * xu - wsum[3] * x) / w0;
+        pD2[nv + c] = (acc[4 * nv + c] - wsum[1] * xv - wsum[2] * xu - wsum[4] * x) / w0;
+        pD2[2 * nv + c] = (acc[5 * nv + c] - 2.0 * wsum[2] * xv - wsum[5] * x) / w0;
     }
 }
 
@@ -793,7 +797,7 @@ inline void iga_eval_surface_d2(const IgaEvalNet& rNet, const std::size_t* pSpan
 /// its sums as they are. The Python twin repeats this arithmetic order.
 inline void iga_eval_point_d2(const IgaEvalNet& rNet, const std::size_t* pSpan, const double* pU,
                               double* pOut, double* pD1, double* pD2) {
-    const std::size_t dim = rNet.mDim, NV = rNet.mColumns;
+    const std::size_t dim = rNet.mDim, nv = rNet.mColumns;
     std::array<IgaScratch<48>, 3> ders;
     std::array<std::size_t, 3> np1{1, 1, 1}, base{0, 0, 0};
     for (std::size_t d = 0; d < dim; ++d) {
@@ -821,7 +825,7 @@ inline void iga_eval_point_d2(const IgaEvalNet& rNet, const std::size_t* pSpan, 
             pair[npair++] = {k, l, nq};
             ++nq;
         }
-    IgaScratch<120> acc(nq * NV);
+    IgaScratch<120> acc(nq * nv);
     std::array<double, 10> wsum{};
     for (std::size_t j2 = 0; j2 < np1[2]; ++j2)
         for (std::size_t j1 = 0; j1 < np1[1]; ++j1)
@@ -831,46 +835,46 @@ inline void iga_eval_point_d2(const IgaEvalNet& rNet, const std::size_t* pSpan, 
                     (base[0] + j0) +
                     rNet.mCounts[0] * ((base[1] + j1) + rNet.mCounts[1] * (base[2] + j2));
                 const double w = rNet.mWeights ? rNet.mWeights[idx] : 1.0;
-                const double* v = rNet.mValues + idx * NV;
+                const double* v = rNet.mValues + idx * nv;
                 for (std::size_t q = 0; q < nq; ++q) {
                     double b = 1.0;
                     for (std::size_t d = 0; d < dim; ++d)
                         b *= ders[d][static_cast<std::size_t>(order[q][d]) * np1[d] + j[d]];
                     const double cc = w * b;
-                    for (std::size_t c = 0; c < NV; ++c)
-                        acc[q * NV + c] += cc * v[c];
+                    for (std::size_t c = 0; c < nv; ++c)
+                        acc[q * nv + c] += cc * v[c];
                     wsum[q] += cc;
                 }
             }
     if (!rNet.mWeights) {
-        for (std::size_t c = 0; c < NV; ++c)
+        for (std::size_t c = 0; c < nv; ++c)
             pOut[c] = acc[c];
         for (std::size_t k = 0; k < dim; ++k)
-            for (std::size_t c = 0; c < NV; ++c)
-                pD1[k * NV + c] = acc[(1 + k) * NV + c];
+            for (std::size_t c = 0; c < nv; ++c)
+                pD1[k * nv + c] = acc[(1 + k) * nv + c];
         for (std::size_t m = 0; m < npair; ++m)
-            for (std::size_t c = 0; c < NV; ++c) {
-                const double v = acc[pair[m][2] * NV + c];
-                pD2[(pair[m][0] * dim + pair[m][1]) * NV + c] = v;
-                pD2[(pair[m][1] * dim + pair[m][0]) * NV + c] = v;
+            for (std::size_t c = 0; c < nv; ++c) {
+                const double v = acc[pair[m][2] * nv + c];
+                pD2[(pair[m][0] * dim + pair[m][1]) * nv + c] = v;
+                pD2[(pair[m][1] * dim + pair[m][0]) * nv + c] = v;
             }
         return;
     }
     const double w0 = wsum[0];
-    for (std::size_t c = 0; c < NV; ++c)
+    for (std::size_t c = 0; c < nv; ++c)
         pOut[c] = acc[c] / w0;
     for (std::size_t k = 0; k < dim; ++k)
-        for (std::size_t c = 0; c < NV; ++c)
-            pD1[k * NV + c] = (acc[(1 + k) * NV + c] - wsum[1 + k] * pOut[c]) / w0;
+        for (std::size_t c = 0; c < nv; ++c)
+            pD1[k * nv + c] = (acc[(1 + k) * nv + c] - wsum[1 + k] * pOut[c]) / w0;
     for (std::size_t m = 0; m < npair; ++m) {
         const std::size_t k = pair[m][0], l = pair[m][1], q = pair[m][2];
-        for (std::size_t c = 0; c < NV; ++c) {
+        for (std::size_t c = 0; c < nv; ++c) {
             const double v =
-                (((acc[q * NV + c] - wsum[q] * pOut[c]) - wsum[1 + k] * pD1[l * NV + c]) -
-                 wsum[1 + l] * pD1[k * NV + c]) /
+                (((acc[q * nv + c] - wsum[q] * pOut[c]) - wsum[1 + k] * pD1[l * nv + c]) -
+                 wsum[1 + l] * pD1[k * nv + c]) /
                 w0;
-            pD2[(k * dim + l) * NV + c] = v;
-            pD2[(l * dim + k) * NV + c] = v;
+            pD2[(k * dim + l) * nv + c] = v;
+            pD2[(l * dim + k) * nv + c] = v;
         }
     }
 }

@@ -125,7 +125,7 @@ jobs:
           # asserts each platform's backend.
           # macOS 13.3+ is required for std::format (its floating-point
           # formatting symbols live in the OS libc++ dylib).
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           # manylinux2014's stock compiler (devtoolset-10, GCC 10) has no <format>
@@ -151,6 +151,9 @@ jobs:
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
+          # The build step fetches nothing: its requirements are locked.
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+          CIBW_BEFORE_BUILD: "pip install --require-hashes -r {project}/requirements/wheel-build.txt"
           # AUTO's OpenMP preference is replaced by THREADS here: gcc-toolset-13's libgomp
           # has no static-link option GCC recognizes ("-static-libgomp" isn't a real GCC
           # flag, unlike -static-libgcc/-static-libstdc++), so it would stay a dynamic
@@ -163,13 +166,13 @@ jobs:
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
             CMAKE_PREFIX_PATH="/project/build/deps"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
           # -v surfaces which specific symbol/library trips the manylinux policy check,
           # instead of auditwheel's generic "too-recent versioned symbols" message.
           CIBW_REPAIR_WHEEL_COMMAND_LINUX: "auditwheel -v repair -w {dest_dir} {wheel}"
           CIBW_ENVIRONMENT_MACOS: >-
             CMAKE_PREFIX_PATH="${{ env.DEPS_PREFIX }}"
-            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=${{ env.DEPS_PREFIX }} -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
             MACOSX_DEPLOYMENT_TARGET="13.3"
           # Windows keeps HDF5, netCDF and the codecs on the Python fallbacks (h5py,
           # netCDF4, the stdlib) until build-permissive-libs.sh has an MSVC recipe.
@@ -195,10 +198,79 @@ jobs:
             python -c "import meshioplusplus, numpy, tempfile, os; m = meshioplusplus.Mesh(numpy.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]]), [('triangle', numpy.array([[0, 1, 2]]))]); d = tempfile.mkdtemp(); p = os.path.join(d, 'wheel_smoke.post.msh'); meshioplusplus.gid.write(p, m); back = meshioplusplus.gid.read(p); assert back.points.shape == (3, 3); print('gid write/read smoke OK')"
             &&
             python {project}/tests/wheel_base_smoke.py
+            &&
+            python {project}/tests/wheel_threads_smoke.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wheels-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
+  # ---------------------------------------------------------------------------
+  # The base wheel for musl (Alpine), roadmap 3.15.2. Its own job, because
+  # nothing of the manylinux recipe carries over: the image's own GCC has
+  # <format>, there is no gcc-toolset, and auditwheel puts libstdc++ into the
+  # wheel, as musllinux wheels do (the tag promises only libc). The add-ons have
+  # no musllinux wheels. A failure here leaves a release without these wheels, it
+  # does not stop it.
+  # ---------------------------------------------------------------------------
+  build_musllinux:
+    name: Wheels for musllinux on ${{ matrix.os }}
+    if: inputs.platform != 'macos-only'
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+
+      - name: Cache the static libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/deps
+          key: deps-wheels-musl-${{ matrix.os }}-${{ hashFiles('build/build-permissive-libs.sh', 'build/deps-pins.sh') }}
+
+      - name: Build the static libraries
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project \
+            "quay.io/pypa/musllinux_1_2_$(uname -m)" bash -c \
+            "apk add --no-cache git cmake make curl zlib-dev &&
+             git config --global --add safe.directory '*' &&
+             sh build/build-permissive-libs.sh build/deps --jobs \$(nproc)"
+
+      - name: Build wheels
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+        env:
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+          CIBW_SKIP: "*-manylinux* *_i686"
+          CIBW_MUSLLINUX_X86_64_IMAGE: "quay.io/pypa/musllinux_1_2_x86_64"
+          CIBW_MUSLLINUX_AARCH64_IMAGE: "quay.io/pypa/musllinux_1_2_aarch64"
+          # The build step fetches nothing: its requirements are locked.
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+          CIBW_BEFORE_BUILD: "pip install --require-hashes -r {project}/requirements/wheel-build.txt"
+          CIBW_ENVIRONMENT_LINUX: >-
+            CMAKE_PREFIX_PATH="/project/build/deps"
+            CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_KAHIP=ON -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DKAHIP_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=/project/build/deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=THREADS -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+          CIBW_TEST_REQUIRES: "pytest"
+          # h5py only, and only where it has a musllinux wheel (netCDF4 has none):
+          # wheel_base_smoke.py skips the checks of whichever is absent.
+          CIBW_BEFORE_TEST: >-
+            pip install --only-binary :all: --require-hashes -r requirements/wheel-musl.txt
+            || echo "no h5py wheel for this Python"
+          CIBW_TEST_COMMAND: >-
+            python -c "import meshioplusplus; print(meshioplusplus.__version__, meshioplusplus._core.__parallel_backend__)"
+            &&
+            python {project}/tests/wheel_base_smoke.py
+            &&
+            python {project}/tests/wheel_threads_smoke.py
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheels-musllinux-${{ matrix.os }}
           path: ./wheelhouse/*.whl
 
   # ---------------------------------------------------------------------------
@@ -266,13 +338,21 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-occt
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -363,13 +443,21 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-netgen
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -464,13 +552,21 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-mmg
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -552,13 +648,21 @@ jobs:
         with:
           package-dir: packages/python/meshioplusplus-manifold
         env:
-          CIBW_BUILD: "cp310-* cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-*"
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
           CIBW_SKIP: "*-musllinux* *_i686 *-win32"
           CIBW_ARCHS_MACOS: "x86_64 arm64"
           CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
           CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
           CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
-          CIBW_BUILD_FRONTEND: "pip"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
           CIBW_ENVIRONMENT_LINUX: >-
             CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
             CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
@@ -584,14 +688,116 @@ jobs:
           name: manifold-wheels-${{ matrix.os }}
           path: ./wheelhouse/*.whl
 
+  # The OpenVDB add-on (roadmap 2.4.7). The base wheel's release does not wait
+  # for it, and `[addons]` does not name it, until it has been published once.
+  build_openvdb_addon:
+    name: meshioplusplus-openvdb on ${{ matrix.os }}
+    needs: [build_wheels]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-latest"]' || (vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","windows-latest"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]')) }}
+    continue-on-error: ${{ matrix.os == 'macos-latest' && inputs.platform != 'macos-only' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheels-${{ matrix.os }}
+          path: base-wheelhouse
+
+      - name: Cache OpenVDB
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/openvdb-prefix
+          key: openvdb-prefix-gcc13-${{ matrix.os }}-${{ hashFiles('build/build-openvdb.sh', 'build/deps-pins.sh') }}
+
+      - name: Build OpenVDB (static) (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD:/project" -w /project \
+            "quay.io/pypa/manylinux_2_34_$(uname -m)" bash -c \
+            "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++ cmake curl &&
+             export CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++ &&
+             sh build/build-openvdb.sh build/openvdb-prefix --jobs \$(nproc)"
+
+      - name: Build OpenVDB (static) (macOS)
+        if: runner.os == 'macOS'
+        run: sh build/build-openvdb.sh build/openvdb-prefix --jobs "$(sysctl -n hw.ncpu)"
+
+      - name: Build OpenVDB (static) (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: sh build/build-openvdb.sh build/openvdb-prefix
+
+      - name: Locate the prefixes
+        shell: bash
+        run: |
+          # Forward-slash paths, as for the base wheel: cibuildwheel evaluates
+          # CIBW_ENVIRONMENT like a shell.
+          here="$( (pwd -W 2>/dev/null || pwd) )"
+          echo "ADDON_PREFIX=$here/build/openvdb-prefix" >> "$GITHUB_ENV"
+          echo "BASE_WHEELHOUSE=$here/base-wheelhouse" >> "$GITHUB_ENV"
+
+      - name: Build the add-on wheels
+        uses: pypa/cibuildwheel@c00fd09edf27d24e38c7ca523f71e198115bee93 # v4.4.0
+        with:
+          package-dir: packages/python/meshioplusplus-openvdb
+        env:
+          # cp311 builds the abi3 wheel; the later Pythons only test it. The
+          # free-threaded ones, which have no such ABI, build their own.
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-* cp314t-* cp315-* cp315t-*"
+          CIBW_SKIP: "*-musllinux* *_i686 *-win32"
+          CIBW_ARCHS_MACOS: "x86_64 arm64"
+          CIBW_MANYLINUX_X86_64_IMAGE: "quay.io/pypa/manylinux_2_34_x86_64"
+          CIBW_MANYLINUX_AARCH64_IMAGE: "quay.io/pypa/manylinux_2_34_aarch64"
+          CIBW_BEFORE_ALL_LINUX: "yum install -y gcc-toolset-13-gcc gcc-toolset-13-gcc-c++"
+          CIBW_BUILD_FRONTEND: "pip; args: --no-build-isolation"
+          # The locked build requirements, then the base wheel of this run, which
+          # PIP_FIND_LINKS names.
+          CIBW_BEFORE_BUILD: >-
+            pip install --require-hashes -r {project}/requirements/wheel-build.txt
+            &&
+            pip install --no-index --no-deps meshioplusplus
+          CIBW_ENVIRONMENT_LINUX: >-
+            CC="/opt/rh/gcc-toolset-13/root/usr/bin/gcc"
+            CXX="/opt/rh/gcc-toolset-13/root/usr/bin/g++"
+            CMAKE_PREFIX_PATH="/project/build/openvdb-prefix"
+            OPENVDB_ROOT="/project/build/openvdb-prefix"
+            PIP_FIND_LINKS="/project/base-wheelhouse"
+          CIBW_ENVIRONMENT_MACOS: >-
+            OPENVDB_ROOT="${{ env.ADDON_PREFIX }}"
+            PIP_FIND_LINKS="${{ env.BASE_WHEELHOUSE }}"
+            MACOSX_DEPLOYMENT_TARGET="13.3"
+          CIBW_ENVIRONMENT_WINDOWS: >-
+            OPENVDB_ROOT="${{ env.ADDON_PREFIX }}"
+            PIP_FIND_LINKS="${{ env.BASE_WHEELHOUSE }}"
+          # The core stays in the base wheel; OpenVDB is linked statically.
+          CIBW_REPAIR_WHEEL_COMMAND_LINUX: "env LD_LIBRARY_PATH=/project/build/openvdb-prefix/lib:/project/build/openvdb-prefix/lib64 auditwheel -v repair --exclude 'libmeshioplusplus_core_meshio.so*' -w {dest_dir} {wheel}"
+          CIBW_REPAIR_WHEEL_COMMAND_MACOS: "env DYLD_LIBRARY_PATH=${{ env.ADDON_PREFIX }}/lib delocate-wheel --ignore-missing-dependencies --require-archs {delocate_archs} --exclude libmeshioplusplus_core_meshio -w {dest_dir} -v {wheel}"
+          CIBW_REPAIR_WHEEL_COMMAND_WINDOWS: "delvewheel repair --no-dll meshioplusplus_core_meshio.dll --add-path ${{ env.ADDON_PREFIX }}/bin -w {dest_dir} {wheel}"
+          CIBW_TEST_REQUIRES: "pytest"
+          CIBW_TEST_COMMAND: "python {project}/tests/wheel_openvdb_smoke.py"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: openvdb-wheels-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
   build_sdist:
     name: Source distribution
     runs-on: ubuntu-24.04
     if: inputs.platform != 'macos-only'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Build sdist
-        run: pipx run build --sdist
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m build --no-isolation --sdist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sdist
@@ -646,7 +852,6 @@ jobs:
       - name: Build the extension zip
         if: steps.check.outputs.present == 'true'
         run: |
-          python -m pip install --upgrade pip
           python src/blender/build_extension.py \
             --platform ${{ matrix.platform }} \
             --local-wheel 'wheelhouse/${{ matrix.wheel }}' \
@@ -675,7 +880,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["310", "311", "312", "313"]
+        python: ["311", "312", "313"]
         platform: ${{ fromJSON(inputs.platform == 'macos-only' && '["macos-x64","macos-arm64"]' || (vars.SKIP_MACOS == 'true' && '["linux-x64","windows-x64"]' || '["linux-x64","windows-x64","macos-x64","macos-arm64"]')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -711,14 +916,13 @@ jobs:
       - name: Build the bundle
         if: steps.check.outputs.present == 'true'
         run: |
-          python -m pip install --upgrade pip
           python src/paraview/build_bundle.py \
             --platform ${{ matrix.platform }} \
             --python-tag ${{ matrix.python }} \
             --local-wheel 'wheelhouse/meshioplusplus-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_occt-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_netgen-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
-            --addon-wheel 'wheelhouse/meshioplusplus_mmg-*-cp${{ matrix.python }}-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_occt-*-cp311-abi3-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_netgen-*-cp311-abi3-*${{ steps.check.outputs.tag }}.whl' \
+            --addon-wheel 'wheelhouse/meshioplusplus_mmg-*-cp311-abi3-*${{ steps.check.outputs.tag }}.whl' \
             --outdir dist
       - uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         if: steps.check.outputs.present == 'true'
@@ -733,7 +937,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -750,20 +954,22 @@ jobs:
         run: |
           tag="cp$(python -c 'import sys; print(f"{sys.version_info.major}{sys.version_info.minor}")')"
           whl="$(ls wheelhouse/meshioplusplus-*-${tag}-*manylinux*x86_64.whl | head -n 1)"
-          python -m pip install --upgrade pip
           if python -c 'import sys; raise SystemExit(0 if sys.version_info < (3, 15) else 1)'; then
-            python -m pip install "${whl}[all]"
-            python -m pip install vtk || true
+            python -m pip install --require-hashes -r requirements/all.txt
+            # Everything it asks for is there: this only checks that it does.
+            python -m pip install --no-index "${whl}[all]"
+            python -m pip install --require-hashes -r requirements/frd.txt || true  # vtk
           else
             # h5py and netCDF4 do not ship cp315 wheels yet; still verify the
             # wheel itself and inline-XML XDMF under STRICT_CORE.
-            python -m pip install "${whl}"
+            python -m pip install --require-hashes -r requirements/build.txt
+            python -m pip install --no-index "${whl}"
           fi
           python tests/wheel_ubuntu_smoke.py
 
   publish:
     name: Publish to PyPI
-    needs: [build_wheels, build_sdist, build_occt_addon, build_netgen_addon, build_mmg_addon, build_manifold_addon, verify_linux_ubuntu]
+    needs: [build_wheels, build_musllinux, build_sdist, build_occt_addon, build_netgen_addon, build_mmg_addon, build_manifold_addon, verify_linux_ubuntu]
     runs-on: ubuntu-24.04
     if: >-
       startsWith(github.ref, 'refs/tags/v') && !cancelled() &&
@@ -884,3 +1090,170 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           skip-existing: true
+
+  publish_openvdb:
+    name: Publish meshioplusplus-openvdb to PyPI
+    needs: [build_openvdb_addon, publish]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.build_openvdb_addon.result == 'success' && needs.publish.result == 'success'
+    environment:
+      name: pypi-openvdb
+      url: https://pypi.org/p/meshioplusplus-openvdb
+    permissions:
+      id-token: write # OIDC trusted publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: openvdb-wheels-*
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
+
+  # The two container images (Dockerfile): the MCP server and the command line,
+  # each for both architectures, built on a runner of that architecture from the
+  # wheels of this run, so PyPI's index need not have caught up.
+  container_images:
+    name: Container image (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: [publish, publish_occt, publish_netgen, publish_mmg, publish_manifold]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.publish.result == 'success' && inputs.platform != 'macos-only'
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        image: [mcp, tools]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          pattern: "{wheels-*,occt-wheels-*,netgen-wheels-*,mmg-wheels-*,manifold-wheels-*}"
+          merge-multiple: true
+      - name: Build
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          docker buildx build --load --target ${{ matrix.image }} --tag built \
+            --build-context wheels=dist --build-arg VERSION="$version" \
+            --label org.opencontainers.image.version="$version" \
+            --label org.opencontainers.image.revision="$GITHUB_SHA" .
+      - name: Test the MCP server over stdio
+        if: matrix.image == 'mcp'
+        run: python3 tests/mcp_stdio_probe.py -- docker run --rm -i built
+      - name: Test the command line
+        if: matrix.image == 'tools'
+        run: |
+          docker run --rm built --version | grep -F "${GITHUB_REF_NAME#v}"
+          docker run --rm --entrypoint python built -c "
+          import meshioplusplus_occt, meshioplusplus_netgen, meshioplusplus_mmg, meshioplusplus_manifold"
+      - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/loumalouomega/meshioplusplus${{ matrix.image == 'mcp' && '-mcp' || '' }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker tag built "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+          docker push "$IMAGE:${GITHUB_REF_NAME#v}-${{ matrix.arch }}"
+
+  container_manifest:
+    name: Container tag (${{ matrix.image }})
+    needs: [container_images]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.container_images.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+      id-token: write # provenance attestation
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [meshioplusplus-mcp, meshioplusplus]
+    env:
+      IMAGE: ghcr.io/loumalouomega/${{ matrix.image }}
+    steps:
+      - name: Join the two architectures under one tag
+        id: join
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create --tag "$IMAGE:$version" --tag "$IMAGE:latest" \
+            "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"
+          digest="$(docker buildx imagetools inspect "$IMAGE:$version" --format '{{json .Manifest}}' | jq -r .digest)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.join.outputs.digest }}
+          push-to-registry: true
+
+  # The desktop extension: a zip of packages/mcp/bundle, which installs the
+  # released wheel with uv on the user's machine.
+  mcp_bundle:
+    name: MCP desktop extension
+    needs: [publish]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.publish.result == 'success' && inputs.platform != 'macos-only'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Build the bundle
+        run: |
+          mkdir -p dist
+          cp doc/public/logo-icon.png packages/mcp/bundle/icon.png
+          npx -y @anthropic-ai/mcpb@2.1.2 validate packages/mcp/bundle/manifest.json
+          npx -y @anthropic-ai/mcpb@2.1.2 pack packages/mcp/bundle \
+            "dist/meshioplusplus-mcp-${GITHUB_REF_NAME#v}.mcpb"
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        with:
+          files: dist/*.mcpb
+          generate_release_notes: true
+
+  # registry.modelcontextprotocol.io: server.json names the PyPI package and the
+  # image, and the registry checks both are ours (README's mcp-name line, the
+  # image's label), so it comes after them. The image must be public.
+  mcp_registry:
+    name: MCP registry entry
+    needs: [container_manifest]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.container_manifest.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write # the registry's GitHub OIDC login
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Publish server.json
+        env:
+          PUBLISHER_VERSION: v1.8.28
+          PUBLISHER_SHA256: 8ba42ca239ce11eea875c006dd258e7992ee0bbac2ebc8adcb3a5aeeb9493943
+        run: |
+          curl -fsSL -o publisher.tar.gz \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  publisher.tar.gz" | sha256sum --check
+          tar -xzf publisher.tar.gz mcp-publisher
+          test "$(jq -r .version server.json)" = "${GITHUB_REF_NAME#v}"
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish server.json
+
+  # The registries' files for the tag; the called workflow says why from here.
+  registry_manifests:
+    name: Registry manifests
+    needs: [publish]
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled() && needs.publish.result == 'success'
+    permissions:
+      contents: write # to attach the zip to the release
+    uses: ./.github/workflows/registry-manifests.yml
+    with:
+      tag: ${{ github.ref_name }}

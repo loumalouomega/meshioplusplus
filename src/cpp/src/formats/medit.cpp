@@ -17,6 +17,7 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -968,8 +969,8 @@ const MeditBinIdList kMeditBinIdLists[] = {
 
 /// Little- or big-endian reads at a byte offset, bounds-checked.
 struct MeditBinCursor {
-    const char* mData;
-    std::size_t mSize;
+    const char* mData{};
+    std::size_t mSize{};
     std::size_t mAt = 0;
     bool mSwap = false;
 
@@ -980,15 +981,15 @@ struct MeditBinCursor {
     std::int64_t Int(std::size_t Width) {
         if (Left() < Width)
             Fail("the file is truncated");
-        std::int64_t v;
+        std::int64_t v = 0;
         if (Width == 4) {
-            std::uint32_t u;
+            std::uint32_t u = 0;
             std::memcpy(&u, mData + mAt, 4);
             if (mSwap)
                 u = detail::bswap32(u);
             v = static_cast<std::int32_t>(u);
         } else {
-            std::uint64_t u;
+            std::uint64_t u = 0;
             std::memcpy(&u, mData + mAt, 8);
             if (mSwap)
                 u = detail::bswap64(u);
@@ -1001,15 +1002,15 @@ struct MeditBinCursor {
     double Real(std::size_t Width) {
         if (Left() < Width)
             Fail("the file is truncated");
-        double v;
+        double v = NAN;
         if (Width == 4) {
-            std::uint32_t u;
+            std::uint32_t u = 0;
             std::memcpy(&u, mData + mAt, 4);
             if (mSwap)
                 u = detail::bswap32(u);
             v = std::bit_cast<float>(u);
         } else {
-            std::uint64_t u;
+            std::uint64_t u = 0;
             std::memcpy(&u, mData + mAt, 8);
             if (mSwap)
                 u = detail::bswap64(u);
@@ -1281,7 +1282,7 @@ void write_medit_binary(const std::string& rPath, const Mesh& rMesh) {
     medit_put_int(out, 1, 4);
     medit_put_int(out, big ? 4 : 3, 4);
     medit_put_int(out, 3, 4);  // GmfDimension
-    std::int64_t pos = 4 * 4 + static_cast<std::int64_t>(psize);
+    std::int64_t pos = std::int64_t{16} + static_cast<std::int64_t>(psize);
     medit_put_int(out, pos, psize);
     medit_put_int(out, static_cast<std::int64_t>(d), 4);
 
@@ -1743,7 +1744,7 @@ void medit_sol_write_binary(const std::string& rPath, std::size_t Dim,
     medit_put_int(out, 1, 4);
     medit_put_int(out, big ? 4 : 3, 4);
     medit_put_int(out, 3, 4);  // GmfDimension
-    std::int64_t pos = 4 * 4 + static_cast<std::int64_t>(psize);
+    std::int64_t pos = std::int64_t{16} + static_cast<std::int64_t>(psize);
     medit_put_int(out, pos, psize);
     medit_put_int(out, static_cast<std::int64_t>(Dim), 4);
     for (const MeditSolSection& s : rSections) {

@@ -57,7 +57,7 @@ struct FsCursor {
     }
     std::int32_t I32() {
         Need(4);
-        std::uint32_t u;
+        std::uint32_t u = 0;
         std::memcpy(&u, mData.data() + mAt, 4);
         mAt += 4;
         if constexpr (std::endian::native == std::endian::little)
@@ -94,7 +94,7 @@ NDArray fs_bytes(std::string_view Text) {
 
 std::string fs_overlay_name(const std::string& rPath) {
     std::string base = std::filesystem::path(rPath).filename().string();
-    if (base.rfind("lh.", 0) == 0 || base.rfind("rh.", 0) == 0)
+    if (base.starts_with("lh.") || base.starts_with("rh."))
         base = base.substr(3);
     return base.empty() ? std::string("curv") : base;
 }

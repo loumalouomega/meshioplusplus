@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -267,7 +268,7 @@ SweepResult revolve(const Mesh& rMesh, const RevolveOptions& rOptions) {
                 throw std::invalid_argument(
                     "meshio++: revolve: the profile lies on both sides of the axis, so a turn "
                     "of more than 180 degrees would sweep it through itself");
-            res.mWarnings.push_back("the profile lies on both sides of the axis");
+            res.mWarnings.emplace_back("the profile lies on both sides of the axis");
         }
     }
     SweepPlan plan;
@@ -281,7 +282,7 @@ SweepResult revolve(const Mesh& rMesh, const RevolveOptions& rOptions) {
             for (int k = 0; k < L; ++k)
                 plan.mOffsets[p * static_cast<std::size_t>(L) + static_cast<std::size_t>(k)] =
                     k + 1;
-    const double rad = angle * 3.14159265358979323846 / 180.0;
+    const double rad = angle * std::numbers::pi / 180.0;
     std::vector<std::array<double, 16>> rot;
     for (int k = 1; k <= L; ++k)
         rot.push_back(transform_rotation(axis[0], axis[1], axis[2], rad * k / L).mMatrix);

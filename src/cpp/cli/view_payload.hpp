@@ -13,7 +13,7 @@
  *
  * Deliberately free of any Polyscope header: this half is pure mapping, so it
  * compiles and is tested in the **default** build with no OpenGL, no GLFW and
- * no window. `polyscope_view.cpp` is the half that registers the result and is
+ * no window. `polyscope_provider.cpp` is the half that registers the result and is
  * the only thing guarded by `MESHIOPLUSPLUS_HAS_POLYSCOPE`. The Python side
  * splits at exactly the same seam.
  *

@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -47,8 +48,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The framing of a Fortran sequential unformatted file.
 struct FortranRecordLayout {
@@ -132,5 +132,4 @@ MESHIOPLUSPLUS_API void fortran_put_float32(std::string& rBuf, float Value, bool
 /// Append @p Value as an IEEE double in the given byte order.
 MESHIOPLUSPLUS_API void fortran_put_float64(std::string& rBuf, double Value, bool BigEndian);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

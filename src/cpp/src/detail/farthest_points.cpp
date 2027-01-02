@@ -27,8 +27,7 @@
 
 #include "farthest_points.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -118,5 +117,4 @@ FarthestPoints farthest_point_order(const double* pXyz, std::size_t N, std::size
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

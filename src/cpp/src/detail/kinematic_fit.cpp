@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <string>
 
@@ -35,7 +36,7 @@ namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kKfPi = 3.14159265358979323846;
+constexpr double kKfPi = std::numbers::pi;
 
 using KfXy = std::array<double, 2>;
 

@@ -328,16 +328,17 @@ Mesh triangle_read_poly(const std::string& rPath, const std::string& rStem) {
 }
 
 void triangle_write_node_ele(const std::string& rStem, const Mesh& rMesh) {
-    std::vector<std::string> attr_keys, ref_keys;
-    detail::node_table_split_keys(rMesh, attr_keys, ref_keys);
+    std::vector<detail::NodeTableArray> attrs, refs;
+    detail::node_table_split_arrays(rMesh, attrs, refs);
 
     {
         auto fh = detail::make_classic_ofstream(rStem + ".node", std::ios::binary);
         if (!fh)
             throw WriteError("Could not open file for writing: " + rStem + ".node");
         fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-        fh << rMesh.NumPoints() << " 2 " << attr_keys.size() << " " << ref_keys.size() << "\n";
-        detail::node_table_write_rows<2>(fh, rMesh, attr_keys, ref_keys);
+        fh << rMesh.NumPoints() << " 2 " << detail::node_table_num_columns(attrs) << " "
+           << refs.size() << "\n";
+        detail::node_table_write_rows<2>(fh, rMesh, attrs, refs);
     }
 
     // Collect the triangle blocks (must all share one type).
@@ -352,104 +353,39 @@ void triangle_write_node_ele(const std::string& rStem, const Mesh& rMesh) {
         ne += cb.NumCells();
     }
 
-    std::vector<std::string> cell_attr_keys = rMesh.CellDataNames();
-    if (!cell_attr_keys.empty()) {
-        std::string ref;
-        for (const auto& k : cell_attr_keys)
-            if (k.find(":ref") != std::string::npos) {
-                ref = k;
-                break;
-            }
-        if (!ref.empty()) {
-            cell_attr_keys.erase(std::remove(cell_attr_keys.begin(), cell_attr_keys.end(), ref),
-                                 cell_attr_keys.end());
-            cell_attr_keys.insert(cell_attr_keys.begin(), ref);
-        }
-    }
-
     auto fh = detail::make_classic_ofstream(rStem + ".ele", std::ios::binary);
     if (!fh)
         throw WriteError("Could not open file for writing: " + rStem + ".ele");
     fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
     const std::size_t npc = tri_type == "triangle6" ? 6 : 3;
-    fh << ne << " " << npc << " " << cell_attr_keys.size() << "\n";
-    std::int64_t id = 0;
-    for (std::size_t ci = 0; ci < rMesh.NumCellBlocks(); ++ci) {
-        const auto cb = rMesh.Cells(ci);
-        if (cb.Type() != tri_type)
-            continue;
-        const detail::Int64View conn(cb.Conn());
-        const std::int64_t n = static_cast<std::int64_t>(cb.NumCells());
-        // A key without data for this block writes 0, so its view stays empty.
-        std::vector<std::optional<detail::DoubleView>> attrs(cell_attr_keys.size());
-        for (std::size_t a = 0; a < cell_attr_keys.size(); ++a)
-            if (ci < rMesh.CellDataNumBlocks(cell_attr_keys[a]))
-                attrs[a].emplace(rMesh.CellData(cell_attr_keys[a], ci));
-        for (std::int64_t i = 0; i < n; ++i) {
-            fh << id++;
-            for (std::size_t c = 0; c < npc; ++c)
-                fh << " " << conn[static_cast<std::size_t>(i * static_cast<std::int64_t>(npc)) + c];
-            for (const auto& attr : attrs) {
-                fh << " ";
-                if (attr)
-                    detail::node_table_write_marker(fh, (*attr)[static_cast<std::size_t>(i)]);
-                else
-                    fh << "0";
-            }
-            fh << "\n";
-        }
-    }
+    const std::vector<detail::NodeTableArray> arrays =
+        detail::node_table_cell_arrays(rMesh, tri_type);
+    fh << ne << " " << npc << " " << detail::node_table_num_columns(arrays) << "\n";
+    detail::node_table_write_cells(fh, rMesh, tri_type, npc, arrays);
 }
 
 void triangle_write_poly(const std::string& rPath, const Mesh& rMesh) {
-    std::vector<std::string> attr_keys, ref_keys;
-    detail::node_table_split_keys(rMesh, attr_keys, ref_keys);
+    std::vector<detail::NodeTableArray> attrs, refs;
+    detail::node_table_split_arrays(rMesh, attrs, refs);
 
-    // Segment markers: the first ":ref" cell_data key, when present.
-    std::string seg_ref;
-    for (const auto& k : rMesh.CellDataNames())
-        if (k.find(":ref") != std::string::npos) {
-            seg_ref = k;
-            break;
-        }
+    // Segment markers: the first scalar ":ref" cell data, when present.
+    std::vector<detail::NodeTableArray> markers = detail::node_table_cell_arrays(rMesh, "line");
+    markers.resize(detail::node_table_find_ref(markers) == 0 && !markers.empty() ? 1 : 0);
 
     auto fh = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!fh)
         throw WriteError("Could not open file for writing: " + rPath);
     fh << detail::provenance_render_lines(detail::SlotTier::Block, "# ");
-    fh << rMesh.NumPoints() << " 2 " << attr_keys.size() << " " << ref_keys.size() << "\n";
-    detail::node_table_write_rows<2>(fh, rMesh, attr_keys, ref_keys);
+    fh << rMesh.NumPoints() << " 2 " << detail::node_table_num_columns(attrs) << " " << refs.size()
+       << "\n";
+    detail::node_table_write_rows<2>(fh, rMesh, attrs, refs);
 
     std::size_t ns = 0;
     for (const auto cb : rMesh.CellRange())
         if (cb.Type() == "line")
             ns += cb.NumCells();
-    fh << ns << " " << (seg_ref.empty() ? 0 : 1) << "\n";
-    std::int64_t id = 0;
-    for (std::size_t ci = 0; ci < rMesh.NumCellBlocks(); ++ci) {
-        const auto cb = rMesh.Cells(ci);
-        if (cb.Type() != "line")
-            continue;
-        const detail::Int64View conn(cb.Conn());
-        const std::int64_t n = static_cast<std::int64_t>(cb.NumCells());
-        std::optional<detail::DoubleView> seg_values;
-        if (!seg_ref.empty() && ci < rMesh.CellDataNumBlocks(seg_ref))
-            seg_values.emplace(rMesh.CellData(seg_ref, ci));
-        for (std::int64_t i = 0; i < n; ++i) {
-            fh << id++ << " " << conn[static_cast<std::size_t>(i * 2)] << " "
-               << conn[static_cast<std::size_t>(i * 2 + 1)];
-            if (!seg_ref.empty()) {
-                fh << " ";
-                if (seg_values)
-                    // guarded by the enclosing if
-                    // NOLINTNEXTLINE(bugprone-unchecked-optional-access)
-                    detail::node_table_write_marker(fh, (*seg_values)[static_cast<std::size_t>(i)]);
-                else
-                    fh << "0";
-            }
-            fh << "\n";
-        }
-    }
+    fh << ns << " " << markers.size() << "\n";
+    detail::node_table_write_cells(fh, rMesh, "line", 2, markers);
     fh << "0\n";  // holes
 }
 

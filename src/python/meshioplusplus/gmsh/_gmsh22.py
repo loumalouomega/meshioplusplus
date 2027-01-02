@@ -7,7 +7,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from .._common import cell_data_from_raw, num_nodes_per_cell, raw_from_cell_data, warn
+from .. import _read_limits as read_limits
+from .._common import num_nodes_per_cell, raw_from_cell_data, warn
 from .._exceptions import ReadError
 from .._mesh import CellBlock, Mesh
 from .common import (
@@ -31,6 +32,8 @@ from .common import (
     _write_element_node_data,
     _write_kept_sections,
     _write_physical_names,
+    checked_cell_data,
+    point_data_from_raw,
 )
 
 c_int = np.dtype("i")
@@ -48,7 +51,8 @@ def read_buffer(f, is_ascii, data_size):
     cell_data_raw = {}
     element_node = {}
     cell_tags = {}
-    point_data = {}
+    point_data_raw = {}
+    element_tags = []
     periodic = None
     point_tags = None
     has_additional_tag_data = False
@@ -68,7 +72,7 @@ def read_buffer(f, is_ascii, data_size):
         elif environ == "Nodes":
             points, point_tags = _read_nodes(f, is_ascii)
         elif environ == "Elements":
-            has_additional_tag_data, cell_tags = _read_cells(
+            has_additional_tag_data, cell_tags, element_tags = _read_cells(
                 f, cells, point_tags, is_ascii
             )
         elif environ == "Periodic":
@@ -76,7 +80,7 @@ def read_buffer(f, is_ascii, data_size):
                 raise ReadError("Gmsh: duplicate $Periodic section")
             periodic = _read_periodic(f)
         elif environ == "NodeData":
-            _read_data(f, "NodeData", point_data, data_size, is_ascii)
+            _read_data(f, "NodeData", point_data_raw, data_size, is_ascii)
         elif environ == "ElementData":
             _read_data(f, "ElementData", cell_data_raw, data_size, is_ascii)
         elif environ == "ElementNodeData":
@@ -89,8 +93,11 @@ def read_buffer(f, is_ascii, data_size):
     if has_additional_tag_data:
         warn("The file contains tag data that couldn't be processed.")
 
-    cell_data = cell_data_from_raw(cells, cell_data_raw)
-    en_cell_data, en_field_data = _element_node_cell_data(cells, element_node)
+    point_data = point_data_from_raw(point_data_raw, point_tags)
+    cell_data = checked_cell_data([c for _, c in cells], cell_data_raw, element_tags)
+    en_cell_data, en_field_data = _element_node_cell_data(
+        cells, element_node, element_tags
+    )
     cell_data.update(en_cell_data)
     field_data.update(en_field_data)
 
@@ -124,14 +131,16 @@ def _read_nodes(f, is_ascii):
     line = f.readline().decode()
     num_nodes = int(line)
     if is_ascii:
-        points = np.fromfile(f, count=num_nodes * 4, sep=" ").reshape((num_nodes, 4))
+        points = read_limits.fromfile(f, count=num_nodes * 4, sep=" ").reshape(
+            (num_nodes, 4)
+        )
         # The first number is the index
         point_tags = points[:, 0]
         points = points[:, 1:]
     else:
         # binary
         dtype = [("index", c_int), ("x", c_double, (3,))]
-        data = np.fromfile(f, count=num_nodes, dtype=dtype)
+        data = read_limits.fromfile(f, count=num_nodes, dtype=dtype)
         points = np.ascontiguousarray(data["x"])
         point_tags = data["index"]
 
@@ -146,19 +155,18 @@ def _read_cells(f, cells, point_tags, is_ascii):
     has_additional_tag_data = False
     cell_tags = {}
     if is_ascii:
-        _read_cells_ascii(f, cells, cell_tags, total_num_cells)
+        element_tags = _read_cells_ascii(f, cells, cell_tags, total_num_cells)
     else:
-        _read_cells_binary(f, cells, cell_tags, total_num_cells)
+        element_tags = _read_cells_binary(f, cells, cell_tags, total_num_cells)
 
     # override cells in-place
     cells[:] = [(key, _gmsh_to_meshio_order(key, values)) for key, values in cells]
 
     point_tags = np.asarray(point_tags, dtype=np.int32) - 1
-    remap = -np.ones((np.max(point_tags) + 1,), dtype=np.int32)
-    remap[point_tags] = np.arange(point_tags.shape[0])
+    remap = read_limits.Numbering(point_tags)
 
     for ic, (ct, cd) in enumerate(cells):
-        cells[ic] = (ct, remap[cd])
+        cells[ic] = (ct, remap(cd).astype(np.int32))
 
     _fast_forward_to_end_block(f, "Elements")
 
@@ -212,10 +220,12 @@ def _read_cells(f, cells, point_tags, is_ascii):
     if any_ghost:
         output_cell_tags["partition:ghost"] = ghosts_by_type
 
-    return has_additional_tag_data, output_cell_tags
+    return has_additional_tag_data, output_cell_tags, element_tags
 
 
-def _read_cells_ascii(f, cells, cell_tags, total_num_cells: int) -> None:
+def _read_cells_ascii(f, cells, cell_tags, total_num_cells: int):
+    """Fills ``cells`` and ``cell_tags``; returns the element tags per block."""
+    element_tags = []
     for _ in range(total_num_cells):
         line = f.readline().decode()
         data = [int(k) for k in filter(None, line.split())]
@@ -224,7 +234,9 @@ def _read_cells_ascii(f, cells, cell_tags, total_num_cells: int) -> None:
 
         if len(cells) == 0 or t != cells[-1][0]:
             cells.append((t, []))
+            element_tags.append([])
         cells[-1][1].append(data[-num_nodes_per_elem:])
+        element_tags[-1].append(data[0])
 
         # data[2] gives the number of tags. The gmsh manual
         # <http://gmsh.info/doc/texinfo/gmsh.html#MSH-ASCII-file-format>
@@ -249,24 +261,29 @@ def _read_cells_ascii(f, cells, cell_tags, total_num_cells: int) -> None:
         cells[k] = (c[0], np.array(c[1], dtype=c_int) - 1)
     # Cannot convert cell_tags[key] to numpy array: There may be a different number of
     # tags for each cell.
+    return [np.array(tags, dtype=np.int64) for tags in element_tags]
 
 
 def _read_cells_binary(f, cells, cell_tags, total_num_cells):
+    """Fills ``cells`` and ``cell_tags``; returns the element tags per block."""
+    element_tags = []
     num_elems = 0
     while num_elems < total_num_cells:
         # read element header
-        elem_type, num_elems0, num_tags = np.fromfile(f, count=3, dtype=c_int)
+        elem_type, num_elems0, num_tags = read_limits.fromfile(f, count=3, dtype=c_int)
         t = _gmsh_to_meshio_type[elem_type]
         num_nodes_per_elem = num_nodes_per_cell[t]
 
         # read element data
         shape = (num_elems0, 1 + num_tags + num_nodes_per_elem)
         count = shape[0] * shape[1]
-        data = np.fromfile(f, count=count, dtype=c_int).reshape(shape)
+        data = read_limits.fromfile(f, count=count, dtype=c_int).reshape(shape)
 
         if len(cells) == 0 or t != cells[-1][0]:
             cells.append((t, []))
+            element_tags.append([])
         cells[-1][1].append(data[:, -num_nodes_per_elem:])
+        element_tags[-1].append(data[:, 0].astype(np.int64))
 
         if t not in cell_tags:
             cell_tags[t] = []
@@ -285,6 +302,7 @@ def _read_cells_binary(f, cells, cell_tags, total_num_cells):
             cell_tags[key] = np.vstack(chunks)
         else:
             cell_tags[key] = [row for chunk in chunks for row in chunk]
+    return [np.concatenate(tags) for tags in element_tags]
 
 
 def _read_periodic(f):

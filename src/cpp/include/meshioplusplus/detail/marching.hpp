@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -83,8 +84,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Everything the cutter needs that does not depend on the cut scalar.
@@ -170,5 +170,4 @@ MESHIOPLUSPLUS_API MarchingInput marching_prepare(const Mesh& rMesh);
 MESHIOPLUSPLUS_API Mesh marching_cut(const MarchingInput& rInput, const std::vector<double>& rNodeValues,
                   const MarchingOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

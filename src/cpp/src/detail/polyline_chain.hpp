@@ -38,8 +38,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// One chain: its points in walking order (a loop's last point is its first),
 /// its segments in that order and whether each was walked against its own
@@ -58,5 +57,4 @@ struct PolylineChain {
 std::vector<PolylineChain> polyline_chains(
     const std::vector<std::array<std::int64_t, 2>>& rSegments, std::size_t NumPoints);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

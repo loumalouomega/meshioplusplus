@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -33,8 +34,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief The von Mises equivalent of a symmetric tensor.
@@ -63,5 +63,4 @@ MESHIOPLUSPLUS_API void sym3_principal(const double* pT, double* pOut);
  */
 MESHIOPLUSPLUS_API void sym3_eigen(const double* pT, double* pValues, double* pVectors);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

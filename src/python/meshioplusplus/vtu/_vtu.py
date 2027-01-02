@@ -14,9 +14,10 @@ import zlib
 import numpy as np
 
 from .. import _ghosts, _provenance
-from .._common import raw_from_cell_data, warn
+from .._common import flat_rows, raw_from_cell_data, shallow_copy, warn
 from .._exceptions import CorruptionError, ReadError, WriteError
 from .._mesh import CellBlock, Mesh
+from .._read_limits import check_expansion, inflate, unxz, unzstd
 from .._region_field_data import (
     FILE_INDEX_KEY,
     file_to_global_from,
@@ -26,6 +27,7 @@ from .._region_field_data import (
 )
 from .._vtk_common import (
     HEX_ORDER_TYPES,
+    FaceTable,
     hex_swap_stream,
     meshio_to_vtk_order,
     meshio_to_vtk_type,
@@ -100,10 +102,9 @@ class _ZstdCodec(_OptionalCodec):
 
     def decompress(self, data, uncompressed_size=None, **kwargs):
         try:
-            import zstandard
+            return unzstd(data, "a VTK compressed block")
         except ImportError:
             raise self._missing() from None
-        return zstandard.ZstdDecompressor().decompress(data)
 
 
 _lz4 = _Lz4Codec()
@@ -126,14 +127,15 @@ class _SizeTolerantCodec:
     that difference out of the reader loop.
     """
 
-    def __init__(self, module):
+    def __init__(self, module, decompress):
         self._module = module
+        self._decompress = decompress
 
     def compress(self, data, *args, **kwargs):
         return self._module.compress(data, *args, **kwargs)
 
     def decompress(self, data, uncompressed_size=None, **kwargs):
-        return self._module.decompress(data, **kwargs)
+        return self._decompress(data)
 
 
 def _compressor_for(name: str):
@@ -147,7 +149,9 @@ def _compressor_for(name: str):
     no ZSTD compressor.
     """
     if name == "vtkZLibDataCompressor":
-        return _SizeTolerantCodec(zlib)
+        return _SizeTolerantCodec(
+            zlib, lambda d: inflate(d, what="a VTK compressed block")[0]
+        )
     if name == "vtkLZ4DataCompressor":
         return _lz4
     if name == "vtkZSTDDataCompressor":
@@ -155,7 +159,7 @@ def _compressor_for(name: str):
     if name == "vtkLZMADataCompressor":
         import lzma
 
-        return _SizeTolerantCodec(lzma)
+        return _SizeTolerantCodec(lzma, unxz)
     raise ReadError(f"Unknown VTK XML compressor '{name}'")
 
 
@@ -488,6 +492,22 @@ class _Base64Source:
 
 
 def _load_root(filename):
+    """The XML of a file, without the point and cell arrays of text and bits,
+    which have no meshio++ dtype, and its raw appended data."""
+    root, raw = _parse_root(filename)
+    for tag in ("PointData", "CellData"):
+        for section in root.findall(f"*/Piece/{tag}"):
+            for array in section.findall("DataArray"):
+                if array.get("type") in ("String", "Bit"):
+                    warn(
+                        f"VTK XML: skipping <{tag}> array '{array.get('Name')}' of "
+                        f"type '{array.get('type')}' (only numeric arrays are read)"
+                    )
+                    section.remove(array)
+    return root, raw
+
+
+def _parse_root(filename):
     """Parse the XML; raw appended data is cut out first and returned as bytes
     (it is not XML text, and may hold any byte)."""
     from xml.etree import ElementTree as ET
@@ -761,15 +781,18 @@ class VtuReader:
                 p_offs = np.asarray(
                     piece_cells.get("polyhedron_offsets", []), dtype=np.int64
                 ).ravel()
+                # VTK's XML files give where each span ends and skip the first 0; a
+                # leading 0 is accepted too (no face ends there).
                 if f_offs.size == 0 or int(f_offs[0]) != 0:
-                    raise ReadError("VTU: 'face_offsets' must start with 0")
+                    f_offs = np.concatenate([[0], f_offs]).astype(np.int64)
+                if p_offs.size == types_arr.size:
+                    p_offs = np.concatenate([[0], p_offs]).astype(np.int64)
                 n_faces = int(f_offs.size - 1)
-                if np.any(f_offs[1:] < f_offs[:-1]) or int(f_offs[-1]) > f_conn.size:
+                if np.any(np.diff(f_offs) < 0) or int(f_offs[-1]) > f_conn.size:
                     raise ReadError("VTU: 'face_offsets' entry out of range")
                 if p_offs.size != types_arr.size + 1 or int(p_offs[0]) != 0:
                     raise ReadError(
-                        "VTU: 'polyhedron_offsets' must have NumberOfCells + 1 entries "
-                        "starting at 0"
+                        "VTU: 'polyhedron_offsets' must have NumberOfCells entries"
                     )
                 if np.any(p_offs[1:] < p_offs[:-1]) or int(p_offs[-1]) > to_faces.size:
                     raise ReadError("VTU: 'polyhedron_offsets' entry out of range")
@@ -848,8 +871,15 @@ class VtuReader:
             return np.frombuffer(src.take(int(header(1)[0])), dtype=dtype)
         num_blocks = int(header(1)[0])
         max_size, last_size = (int(v) for v in header(2))
+        # VTK writes 0 when the data fill the last block.
+        last_size = last_size or max_size
         sizes = header(num_blocks) if num_blocks else []
         c = _compressor_for(self.compression)
+        check_expansion(
+            (num_blocks - 1) * max_size + last_size if num_blocks else 0,
+            int(sum(int(size) for size in sizes)),
+            "a VTK compressed array",
+        )
         parts = [
             c.decompress(
                 src.take(int(size)),
@@ -926,7 +956,8 @@ class VtuReader:
             if nc <= 0:
                 raise ReadError("VTK XML: NumberOfComponents must be positive")
             try:
-                data = data.reshape(-1, nc)
+                # One component is a scalar, as the core reads it.
+                data = data.reshape(-1, nc) if nc > 1 else data
             except ValueError:
                 name = c.get("Name", "unnamed")
                 raise CorruptionError(
@@ -985,7 +1016,13 @@ def _chunk_it(array, n):
 
 
 def write(
-    filename, mesh, binary=True, compression="zlib", header_type=None, appended=False
+    filename,
+    mesh,
+    binary=True,
+    compression="zlib",
+    header_type=None,
+    appended=False,
+    share_faces=False,
 ):
     # Writing XML with an etree required first transforming the (potentially large)
     # arrays into string, which are much larger in memory still. This makes this writer
@@ -1028,7 +1065,12 @@ def write(
     vtk_file = ET.Element(
         "VTKFile",
         type="UnstructuredGrid",
-        version="2.2" if hex_order else "0.1",
+        # 2.5 is the first with -(n + 1) ids for a shared polyhedron face.
+        version=(
+            "2.5"
+            if share_faces and is_polyhedron_grid
+            else ("2.2" if hex_order else "0.1")
+        ),
         # Use the native endianness. Not strictly necessary, but this simplifies things
         # a bit.
         byte_order=("LittleEndian" if sys.byteorder == "little" else "BigEndian"),
@@ -1054,6 +1096,7 @@ def write(
     # swap the data to match the system byteorder
     # Don't use byteswap to make sure that the dtype is changed; see
     # <https://github.com/numpy/numpy/issues/10372>.
+    mesh = shallow_copy(mesh)
     points = points.astype(points.dtype.newbyteorder("="), copy=False)
     for k, cell_block in enumerate(mesh.cells):
         cell_type = cell_block.type
@@ -1102,9 +1145,7 @@ def write(
         if 0 in arr.shape[1:]:
             warn(f"VTU: field_data '{key}' has zero components; not written")
             continue
-        if arr.ndim > 2:
-            arr = arr.reshape(arr.shape[0], -1)
-        field_data[key] = arr
+        field_data[key] = flat_rows(arr)
     # Named regions, after the field data (the core's order); a VTU's file cell
     # order is block-major, so no translation.
     field_data.update(regions_to_field_arrays(mesh))
@@ -1112,6 +1153,7 @@ def write(
     appended_bytes = []  # the raw <AppendedData> payload, in array order
 
     def numpy_to_xml_array(parent, name, data, field=False):
+        data = flat_rows(data)
         if name == _ghosts.VTK_GHOST_TYPE and data.dtype != np.uint8:
             # VTK's reserved ghost-flag name: a reader only recognises it as the
             # ghost array when it is an unsigned char array (ParaView ignores an
@@ -1356,7 +1398,26 @@ def write(
         numpy_to_xml_array(cls, "offsets", offsets)
         numpy_to_xml_array(cls, "types", types)
 
-        if is_polyhedron_grid:
+        if is_polyhedron_grid and share_faces:
+            table = FaceTable(share=True)
+            faces_per_cell = []
+            for block in mesh.cells:
+                if not block.type.startswith("polyhedron"):
+                    faces_per_cell += [0] * len(block)
+                    continue
+                for cell in block.data:
+                    faces_per_cell.append(len(cell))
+                    for face in cell:
+                        table.add(face)
+            face_conn, face_offsets, to_faces = table.arrays()
+            numpy_to_xml_array(cls, "face_connectivity", face_conn)
+            # Where each span ends: VTK's XML files skip the first 0.
+            numpy_to_xml_array(cls, "face_offsets", face_offsets[1:])
+            numpy_to_xml_array(cls, "polyhedron_to_faces", to_faces)
+            numpy_to_xml_array(
+                cls, "polyhedron_offsets", np.cumsum(faces_per_cell, dtype=np.int64)
+            )
+        elif is_polyhedron_grid:
             # Also store face-node relation
             numpy_to_xml_array(cls, "faces", np.array(faces, dtype=int))
             numpy_to_xml_array(cls, "faceoffsets", np.array(faceoffsets, dtype=int))

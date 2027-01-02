@@ -36,8 +36,7 @@
 // Project includes (private, not installed)
 #include "surface_rings.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& rSelected,
                            const std::string& rErrorPrefix, VolumeBlocks Volumes) {
@@ -48,7 +47,7 @@ SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& r
     std::vector<std::int64_t> ids;
     for (const auto cb : rMesh.CellRange()) {
         const std::size_t base = static_cast<std::size_t>(bases[bi++]);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const CellType ct = cell_type_from_name(type);
         const bool volume = cb.IsPolyhedron() || cell_type_dimension(ct) == 3;
         if (volume && Volumes == VolumeBlocks::Skip)
@@ -57,7 +56,7 @@ SurfaceRings surface_rings(const Mesh& rMesh, const std::vector<std::uint8_t>& r
             throw std::invalid_argument(rErrorPrefix + "block '" + type +
                                         "' is a volume block; segment a surface (take the "
                                         "skin first with extract_skin)");
-        const bool polygon = type.rfind("polygon", 0) == 0;
+        const bool polygon = type.starts_with("polygon");
         std::vector<std::size_t> corners;
         if (!polygon) {
             if (cell_type_dimension(ct) != 2 || cb.IsRagged())
@@ -109,5 +108,4 @@ std::vector<double> surface_xyz(const Mesh& rMesh) {
     return xyz;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

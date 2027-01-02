@@ -54,8 +54,7 @@
 #include <utility>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Which neighbours the 2:1 rule covers.
 enum class OctreeAdjacency {
@@ -295,5 +294,4 @@ std::vector<std::array<int, 3>> linear_octree_directions(OctreeAdjacency Kind);
 bool linear_octree_check(const LinearOctree& rTree, const OctreeAdjacency* pKind,
                          std::string* pWhy = nullptr);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -6,9 +6,11 @@
 #include <gtest/gtest.h>
 
 // System includes
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 // Project includes
@@ -53,6 +55,13 @@ std::filesystem::path nemesis_family() {
     return dir;
 }
 
+meshioplusplus::NDArray index_rows(const std::vector<std::int64_t>& rValues,
+                                   std::vector<std::size_t> Shape) {
+    meshioplusplus::NDArray out(meshioplusplus::DType::Int64, std::move(Shape));
+    std::copy(rValues.begin(), rValues.end(), out.As<std::int64_t>());
+    return out;
+}
+
 }  // namespace
 
 TEST(Nemesis, AMemberReadsTheFamilyMergedByGlobalId) {
@@ -72,6 +81,58 @@ TEST(Nemesis, AMemberReadsTheFamilyMergedByGlobalId) {
     EXPECT_EQ(meshioplusplus::read_exodus(member, one).NumPoints(), 4U);
     std::filesystem::remove(dir / "mesh.e.2.0");
     EXPECT_THROW(meshioplusplus::read_exodus(member), meshioplusplus::ReadError);
+}
+
+TEST(Nemesis, AMeshWithPartsIsWrittenAsTheFamily) {
+    // Four quads in a row in two pieces, with a node set on the shared nodes and a side
+    // set on the first piece alone.
+    const std::filesystem::path dir = std::filesystem::path(mt::temp_path("_family"));
+    std::filesystem::create_directories(dir);
+    std::vector<std::vector<double>> pts;
+    std::vector<std::vector<std::int64_t>> quads;
+    for (int j = 0; j < 2; ++j)
+        for (int i = 0; i < 5; ++i)
+            pts.push_back({double(i), double(j), 0.0});
+    for (std::int64_t i = 0; i < 4; ++i)
+        quads.push_back({i, i + 1, i + 6, i + 5});
+    Mesh m = mt::make_mesh(pts, "quad", quads);
+    meshioplusplus::NDArray parts(meshioplusplus::DType::Int64, {4});
+    for (std::size_t i = 0; i < 4; ++i)
+        parts.As<std::int64_t>()[i] = i < 2 ? 1 : 0;
+    m.AddCellData("partition:part", std::vector<meshioplusplus::NDArray>{std::move(parts)});
+    m.AddRegion(meshioplusplus::Region("middle", meshioplusplus::RegionKind::Point, -1, -1,
+                                       index_rows({2, 7}, {2})));
+    m.AddRegion(meshioplusplus::Region("left", meshioplusplus::RegionKind::Side, -1, -1,
+                                       index_rows({0, 3}, {1, 2})));
+    const std::string member = (dir / "mesh.e.2.1").string();
+    meshioplusplus::write_exodus(member, m);
+    EXPECT_TRUE(std::filesystem::exists(dir / "mesh.e.2.0"));
+
+    const Mesh back = meshioplusplus::read_exodus(member);
+    ASSERT_EQ(back.NumPoints(), 10U);
+    ASSERT_EQ(back.Cells(0).NumCells(), 4U);
+    for (std::size_t i = 0; i < 4; ++i)
+        EXPECT_EQ(back.CellData("partition:part", 0).As<std::int64_t>()[i], i < 2 ? 1 : 0);
+    std::size_t found = 0;
+    for (std::size_t r = 0; r < back.NumRegions(); ++r)
+        if (back.Region(r).mName == "middle" || back.Region(r).mName == "left") {
+            ++found;
+            EXPECT_EQ(back.Region(r).NumEntries(), back.Region(r).mName == "middle" ? 2U : 1U);
+        }
+    EXPECT_EQ(found, 2U);
+    meshioplusplus::ReadOptions one;
+    one.mPiece = 0;
+    one.mPieceSet = true;
+    const Mesh piece = meshioplusplus::read_exodus(member, one);
+    EXPECT_EQ(piece.NumPoints(), 6U);
+    EXPECT_EQ(piece.PointData("global:node_id").As<std::int64_t>()[0], 3);
+
+    // Another count than the parts say.
+    EXPECT_THROW(meshioplusplus::write_exodus((dir / "mesh.e.3.0").string(), m),
+                 meshioplusplus::WriteError);
+    EXPECT_THROW(meshioplusplus::write_exodus((dir / "mesh.e.1.0").string(), m),
+                 meshioplusplus::WriteError);
+    std::filesystem::remove_all(dir);
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_NETCDF

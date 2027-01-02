@@ -33,8 +33,7 @@
 #include "dense_chol.hpp"
 #include "thb_spline.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -568,5 +567,4 @@ BsplineFitResult thb_fit_patch(const std::vector<PatchVec>& rPts,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -45,6 +45,9 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kAdcBoundaryPrefix = "adcirc:boundary:";
+constexpr const char* kAdcBarrierPrefix = "adcirc:barrier:";
+constexpr const char* kAdcPairedPrefix = "adcirc:paired:";
+constexpr const char* kAdcPairedRegion = "paired_boundary_";
 
 /// A file's lines, read one at a time.
 struct AdcLines {
@@ -132,11 +135,25 @@ double adc_real(const std::string& rTok) {
     return v;
 }
 
-/// Land boundary types whose node records carry barrier columns (heights,
-/// coefficients, connected nodes): read past them, never written.
-bool adc_is_barrier(long long Type) {
-    const long long t = Type % 10;
-    return t == 3 || t == 4 || t == 5;
+/// What a node's record of a land boundary type holds after the node itself.
+struct AdcRecord {
+    bool mPaired = false;      ///< the node across the barrier comes first
+    std::size_t mColumns = 0;  ///< heights and coefficients
+};
+
+AdcRecord adc_record(std::int64_t Type) {
+    if (Type == 94)  // a periodic pair
+        return {true, 0};
+    switch (Type % 10) {
+        case 3:  // external barrier: height, supercritical coefficient
+            return {false, 2};
+        case 4:  // internal barrier: height, sub- and supercritical coefficients
+            return {true, 3};
+        case 5:  // and with cross pipes: their height, coefficient and diameter
+            return {true, 6};
+        default:
+            return {};
+    }
 }
 
 /// The result variable a `fort.NN` file holds.
@@ -294,10 +311,41 @@ Mesh adc_read_grid(const std::string& rPath, std::unordered_map<long long, std::
             const auto h = adc_need(in, "boundary header", 1);
             const std::size_t n = detail::checked_count(adc_int(h[0]), limit, "adcirc", "node");
             const long long type = h.size() > 1 ? adc_int(h[1]) : 0;
+            const AdcRecord record = Open ? AdcRecord{} : adc_record(type);
             NDArray ids(DType::Int64, {n});
-            for (std::size_t r = 0; r < n; ++r)
-                ids.As<std::int64_t>()[r] = node(adc_need(in, "boundary node", 1)[0]);
+            std::vector<std::int64_t> back;
+            std::vector<std::vector<double>> rows;
+            for (std::size_t r = 0; r < n; ++r) {
+                const auto t = adc_need(in, "boundary node", 1);
+                ids.As<std::int64_t>()[r] = node(t[0]);
+                if (record.mPaired && t.size() > 1)
+                    back.push_back(node(t[1]));
+                if (record.mColumns > 0) {
+                    const std::size_t first = record.mPaired ? 2 : 1;
+                    rows.emplace_back();
+                    for (std::size_t c = first; c < std::min(t.size(), first + record.mColumns);
+                         ++c)
+                        rows.back().push_back(adc_real(t[c]));
+                }
+            }
             const std::string name = std::string(pKind) + "_" + std::to_string(k);
+            if (n > 0 && back.size() == n) {
+                NDArray other(DType::Int64, {n});
+                std::copy(back.begin(), back.end(), other.As<std::int64_t>());
+                mesh.AddFieldData(kAdcPairedPrefix + name, other);
+                mesh.AddRegion(Region(kAdcPairedRegion + std::to_string(k), RegionKind::Point, -1,
+                                      type, std::move(other)));
+            }
+            // The columns that every record has.
+            std::size_t width = rows.empty() ? 0 : rows[0].size();
+            for (const auto& r_row : rows)
+                width = std::min(width, r_row.size());
+            if (width > 0) {
+                NDArray values(DType::Float64, {n, width});
+                for (std::size_t r = 0; r < n; ++r)
+                    std::copy_n(rows[r].begin(), width, values.As<double>() + r * width);
+                mesh.AddFieldData(kAdcBarrierPrefix + name, std::move(values));
+            }
             // A region's entries are a sorted set; the string's order rides beside it.
             mesh.AddFieldData(std::string(kAdcBoundaryPrefix) + name, ids);
             mesh.AddRegion(Region(name, RegionKind::Point, -1, type, std::move(ids)));
@@ -308,6 +356,32 @@ Mesh adc_read_grid(const std::string& rPath, std::unordered_map<long long, std::
     if (!in.Eof())
         read_strings("land_boundary", false);
     return mesh;
+}
+
+/// The nodes of a string in their own order, kept beside the region @p rEntries; null when
+/// there is none or an operation has renumbered the region since.
+const NDArray* adc_kept_order(const Mesh& rMesh, const std::string& rKey, const NDArray& rEntries) {
+    if (!rMesh.HasFieldData(rKey) || rMesh.FieldData(rKey).Size() != rEntries.Size())
+        return nullptr;
+    const NDArray& r_order = rMesh.FieldData(rKey);
+    std::vector<std::int64_t> a, b;
+    for (std::size_t i = 0; i < rEntries.Size(); ++i) {
+        a.push_back(detail::read_int(r_order, i));
+        b.push_back(detail::read_int(rEntries, i));
+    }
+    std::sort(a.begin(), a.end());
+    return a == b ? &r_order : nullptr;
+}
+
+/// The nodes across the barrier @p rName (`land_boundary_<k>`), in the order of its own.
+const NDArray* adc_paired_nodes(const Mesh& rMesh, const std::string& rName) {
+    const std::string region = kAdcPairedRegion + rName.substr(rName.rfind('_') + 1);
+    for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
+        const Region& r = rMesh.Region(i);
+        if (r.mKind == RegionKind::Point && r.mName == region)
+            return adc_kept_order(rMesh, kAdcPairedPrefix + rName, r.mEntries);
+    }
+    return nullptr;
 }
 
 }  // namespace
@@ -386,15 +460,10 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
         const Region& r = rMesh.Region(i);
         if (r.mKind != RegionKind::Point)
             continue;
-        if (r.mName.rfind("open_boundary", 0) == 0)
+        if (r.mName.starts_with("open_boundary"))
             open.push_back(&r);
-        else if (r.mName.rfind("land_boundary", 0) == 0) {
-            if (adc_is_barrier(r.mTag))
-                throw WriteError("meshio++: adcirc: land boundary '" + r.mName + "' has type " +
-                                 std::to_string(r.mTag) +
-                                 ", whose records need barrier columns meshio++ does not keep");
+        else if (r.mName.starts_with("land_boundary"))
             land.push_back(&r);
-        }
     }
     std::string title = "meshio++";
     if (rMesh.HasFieldData("adcirc:title")) {
@@ -429,8 +498,8 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
     }
     const auto strings = [&](const std::vector<const Region*>& rList, bool Open) {
         std::size_t total = 0;
-        for (const Region* r : rList)
-            total += r->mEntries.Size();
+        for (const Region* r : rList)  // both sides of a barrier count
+            total += r->mEntries.Size() * (!Open && adc_record(r->mTag).mPaired ? 2 : 1);
         out += std::to_string(rList.size()) +
                (Open ? " = Number of open boundaries\n" : " = Number of land boundaries\n");
         out += std::to_string(total) + (Open ? " = Total number of open boundary nodes\n"
@@ -443,21 +512,35 @@ void write_adcirc(const std::string& rPath, const Mesh& rMesh) {
             out += " = Number of nodes for " + std::string(Open ? "open" : "land") + " boundary " +
                    std::to_string(k + 1) + "\n";
             // The string's own order when the mesh kept it and it is the same set.
-            const NDArray* order = nullptr;
-            const std::string key = std::string(kAdcBoundaryPrefix) + r.mName;
-            if (rMesh.HasFieldData(key) && rMesh.FieldData(key).Size() == r.mEntries.Size()) {
-                std::vector<std::int64_t> a, b;
-                for (std::size_t i = 0; i < r.mEntries.Size(); ++i) {
-                    a.push_back(detail::read_int(rMesh.FieldData(key), i));
-                    b.push_back(detail::read_int(r.mEntries, i));
-                }
-                std::sort(a.begin(), a.end());
-                if (a == b)
-                    order = &rMesh.FieldData(key);
-            }
+            const NDArray* order = adc_kept_order(rMesh, kAdcBoundaryPrefix + r.mName, r.mEntries);
             const NDArray& ids = order ? *order : r.mEntries;
-            for (std::size_t i = 0; i < ids.Size(); ++i)
-                out += std::to_string(detail::read_int(ids, i) + 1) + "\n";
+            const AdcRecord record = Open ? AdcRecord{} : adc_record(r.mTag);
+            const NDArray* back = nullptr;
+            const NDArray* values = nullptr;
+            if (record.mPaired)
+                back = adc_paired_nodes(rMesh, r.mName);
+            const std::string barrier = kAdcBarrierPrefix + r.mName;
+            if (record.mColumns > 0 && rMesh.HasFieldData(barrier) &&
+                rMesh.FieldData(barrier).Shape() ==
+                    std::vector<std::size_t>{ids.Size(), record.mColumns})
+                values = &rMesh.FieldData(barrier);
+            if (((record.mPaired || record.mColumns > 0) && !order) ||
+                (record.mPaired && (!back || back->Size() != ids.Size())) ||
+                (record.mColumns > 0 && !values))
+                throw WriteError("meshio++: adcirc: land boundary '" + r.mName + "' has type " +
+                                 std::to_string(r.mTag) +
+                                 ", and the mesh does not hold the barrier columns of its nodes");
+            for (std::size_t i = 0; i < ids.Size(); ++i) {
+                out += std::to_string(detail::read_int(ids, i) + 1);
+                if (back)
+                    out += " " + std::to_string(detail::read_int(*back, i) + 1);
+                for (std::size_t c = 0; c < record.mColumns; ++c) {
+                    detail::snprintf_c(buf, sizeof buf, " %.17g",
+                                       detail::read_double(*values, i * record.mColumns + c));
+                    out += buf;
+                }
+                out += "\n";
+            }
         }
     };
     // Boundaries in their number's order (`open_boundary_10` after `_2`).

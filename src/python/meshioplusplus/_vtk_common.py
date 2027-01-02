@@ -6,7 +6,7 @@ from ._mesh import CellBlock
 
 # https://vtk.org/doc/nightly/html/vtkCellType_8h_source.html
 vtk_to_meshio_type = {
-    0: "empty",
+    0: "empty",  # 0, 2, 4 and 6: see split_cells
     1: "vertex",
     # 2: 'poly_vertex',
     3: "line",
@@ -14,10 +14,10 @@ vtk_to_meshio_type = {
     5: "triangle",
     # 6: 'triangle_strip',
     7: "polygon",
-    8: "pixel",
+    8: "quad",  # VTK_PIXEL: see vtk_to_meshio_order
     9: "quad",
     10: "tetra",
-    # 11: 'voxel',
+    11: "hexahedron",  # VTK_VOXEL: see vtk_to_meshio_order
     12: "hexahedron",
     13: "wedge",
     14: "pyramid",
@@ -65,7 +65,20 @@ vtk_to_meshio_type = {
     80: "VTK_BEZIER_WEDGE",
     81: "VTK_BEZIER_PYRAMID",
 }
-meshio_to_vtk_type = {v: k for k, v in vtk_to_meshio_type.items()}
+
+
+class _VtkTypes(dict):
+    """``{meshio++ type: VTK id}``; ``polygon5`` and the like, polygons of one size,
+    are ``VTK_POLYGON`` without an entry of their own."""
+
+    def __missing__(self, key):
+        if key.startswith("polygon") and key[7:].isdigit():
+            return self["polygon"]
+        raise KeyError(key)
+
+
+# The later of two ids wins: a quad is written as VTK_QUAD, not as VTK_PIXEL.
+meshio_to_vtk_type = _VtkTypes({v: k for k, v in vtk_to_meshio_type.items()})
 
 #: The fixed-order types VTK has no id of its own for (``triangle10``,
 #: ``quad16``, ``tetra20``, ``wedge40``, ``hexahedron64``, ... ) -> ``(VTK
@@ -105,15 +118,22 @@ meshio_to_vtk_type.update({k: v[0] for k, v in FIXED_LAGRANGE.items()})
 def vtk_to_meshio_order(vtk_type, dtype=int):
     """Node permutation from VTK's order into meshio++'s, or ``None`` (identity).
 
-    No type supported here differs. The linear wedge used to be permuted with
+    Only the axis-aligned cells differ: ``VTK_PIXEL`` (8) and ``VTK_VOXEL`` (11),
+    which image data becomes when it is cast to an unstructured grid, list
+    their corners x fastest, and are read as a ``quad`` and a ``hexahedron``.
+
+    The linear wedge used to be permuted with
     ``[0, 2, 1, 3, 5, 4]``, after the ``vtkWedge`` documentation's statement
     that its (0, 1, 2) face's normal points outward; VTK's own reference
     element ``(0,0,0), (1,0,0), (0,1,0)`` / ``(0,0,1), (1,0,1), (0,1,1)``, its
     face table (base face ``[0, 2, 1]``), its interpolation Jacobian and the
     verdict volume ParaView's Mesh Quality reports all agree with Gmsh's prism
-    instead, so the permutation turned every wedge inside out. The functions
-    stay as the one place a future difference would go.
+    instead, so the permutation turned every wedge inside out.
     """
+    if vtk_type == 8:
+        return np.array([0, 1, 3, 2], dtype=dtype)
+    if vtk_type == 11:
+        return np.array([0, 1, 3, 2, 4, 5, 7, 6], dtype=dtype)
     return None
 
 
@@ -133,6 +153,71 @@ def meshio_to_vtk_order(meshio_type, dtype=int):
     return perm.astype(dtype)
 
 
+#: The VTK types :func:`split_cells` takes apart: empty cells, poly-vertices,
+#: poly-lines and triangle strips.
+SPLIT_TYPES = (0, 2, 4, 6)
+
+
+def poly_cell_types(kind, sizes):
+    """The VTK types of a PolyData section's cells, from their node counts.
+
+    ``kind`` is VTK's order of the sections: 0 vertices, 1 lines, 2 polygons,
+    3 strips."""
+    sizes = np.asarray(sizes)
+    if kind == 0:
+        types = np.where(sizes == 1, 1, 2)
+    elif kind == 1:
+        types = np.where(sizes == 2, 3, 4)
+    elif kind == 2:
+        types = np.where(sizes == 3, 5, np.where(sizes == 4, 9, 7))
+    else:
+        types = np.full(sizes.shape, 6)
+    return types.astype(np.int64)
+
+
+def split_cells(connectivity, offsets, types):
+    """Take apart the cells meshio++ has no type for (the twin of the core's
+    ``detail/vtk_split.hpp``): a poly-vertex becomes its ``vertex`` cells, a
+    poly-line its ``line`` cells and a triangle strip its ``triangle`` cells;
+    an empty cell becomes nothing.
+
+    Returns ``(connectivity, offsets, types, parent)``, ``parent[i]`` being the
+    file cell that cell ``i`` is a part of, or ``None`` if there is none to take
+    apart. ``offsets`` are end offsets.
+    """
+    types = np.asarray(types)
+    if not np.isin(types, SPLIT_TYPES).any():
+        return None
+    connectivity = np.asarray(connectivity)
+    conn, sizes, out_types, parent = [], [], [], []
+    start = 0
+    for c, (vtk_type, end) in enumerate(zip(types.tolist(), np.asarray(offsets))):
+        nodes = connectivity[start : int(end)]
+        start = int(end)
+        if vtk_type not in SPLIT_TYPES:
+            rows = nodes.reshape(1, -1)
+        elif vtk_type == 2:
+            rows = nodes.reshape(-1, 1)
+        elif vtk_type == 4:
+            rows = np.column_stack([nodes[:-1], nodes[1:]])
+        elif vtk_type == 6:
+            rows = np.column_stack([nodes[:-2], nodes[1:-1], nodes[2:]])
+            # Every other triangle of a strip runs the other way round.
+            rows[1::2, :2] = rows[1::2, 1::-1]
+        else:
+            continue
+        conn.append(rows.reshape(-1))
+        sizes += [rows.shape[1]] * len(rows)
+        out_types += [vtk_type - (vtk_type in SPLIT_TYPES)] * len(rows)
+        parent += [c] * len(rows)
+    return (
+        np.concatenate(conn) if conn else connectivity[:0],
+        np.cumsum(sizes, dtype=np.int64),
+        np.asarray(out_types, dtype=types.dtype),
+        np.asarray(parent, dtype=np.int64),
+    )
+
+
 def vtk_cells_from_data(connectivity, offsets, types, cell_data_raw):
     # Translate it into the cells array.
     # `connectivity` is a one-dimensional vector with
@@ -140,6 +225,11 @@ def vtk_cells_from_data(connectivity, offsets, types, cell_data_raw):
     # `offsets` is a pointer array that points to the first position of p0, p1, etc.
     if len(offsets) != len(types):
         raise ReadError(f"len(offsets) != len(types) ({len(offsets)} != {len(types)})")
+
+    split = split_cells(connectivity, offsets, types)
+    if split is not None:
+        connectivity, offsets, types, parent = split
+        cell_data_raw = {k: np.asarray(v)[parent] for k, v in cell_data_raw.items()}
 
     # A grid with no cells (an empty piece of a partitioned file) has no blocks.
     if len(types) == 0:
@@ -222,7 +312,11 @@ def vtk_cells_from_data(connectivity, offsets, types, cell_data_raw):
                     cell_data[name].append(d[start + items])
         else:
             # Non-polygonal cell. Same number of nodes per cell makes everything easier.
-            n = num_nodes_per_cell[meshio_type]
+            n = num_nodes_per_cell.get(meshio_type)
+            if n is None:
+                raise ReadError(f"VTK: '{meshio_type}' cells need their faces")
+            if np.any(np.diff(offsets[start:end], prepend=offsets[start] - n) != n):
+                raise ReadError(f"VTK: a '{meshio_type}' cell does not have {n} nodes")
 
             new_order = vtk_to_meshio_order(types[start], dtype=offsets.dtype)
             if new_order is None:
@@ -248,6 +342,7 @@ class Info:
         self.cell_data_raw = {}
         self.point_data = {}
         self.dataset = {}
+        self.poly = {}
         self.connectivity = None
         self.offsets = None
         self.types = None
@@ -313,3 +408,49 @@ def hex_swap_stream(conn, offsets, types, degrees, what):
                     "order is left as written"
                 )
                 warned = True
+
+
+class FaceTable:
+    """The four-array face table of a polyhedral write (the twin of the core's
+    ``VtkFaceTable``): faces in file order, and the cells' face ids.
+
+    With ``share`` a face already in the table is referenced instead of stored
+    again: as ``n`` when its nodes run the same way round, as ``-(n + 1)`` when
+    they run the other way. Two faces are the same only when one is a rotation of
+    the other or of its reverse.
+    """
+
+    def __init__(self, share):
+        self._share = share
+        self._seen = {}
+        self._rows = []
+        self._to_faces = []
+
+    def add(self, face):
+        """Add the next face of the current cell."""
+        if self._share:
+            ring = [int(n) for n in face]
+            forward, backward = (self._from_smallest(r) for r in (ring, ring[::-1]))
+            if forward in self._seen:
+                self._to_faces.append(self._seen[forward])
+                return
+            if backward in self._seen:
+                self._to_faces.append(-(self._seen[backward] + 1))
+                return
+            self._seen[forward] = len(self._rows)
+        self._to_faces.append(len(self._rows))
+        self._rows.append(np.asarray(face, dtype=np.int64))
+
+    def arrays(self):
+        """``(connectivity, offsets, to_faces)``; the offsets start at 0."""
+        rows = self._rows
+        return (
+            np.concatenate(rows) if rows else np.zeros(0, dtype=np.int64),
+            np.cumsum([0] + [len(r) for r in rows], dtype=np.int64),
+            np.asarray(self._to_faces, dtype=np.int64),
+        )
+
+    @staticmethod
+    def _from_smallest(ring):
+        at = ring.index(min(ring)) if ring else 0
+        return tuple(ring[at:] + ring[:at])

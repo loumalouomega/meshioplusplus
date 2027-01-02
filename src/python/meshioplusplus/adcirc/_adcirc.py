@@ -13,6 +13,9 @@ from .._mesh import Mesh
 from .._regions import Region
 
 BOUNDARY_PREFIX = "adcirc:boundary:"
+BARRIER_PREFIX = "adcirc:barrier:"
+PAIRED_PREFIX = "adcirc:paired:"
+PAIRED_REGION = "paired_boundary_"
 _NAMES = {
     "fort.63": "zeta",
     "fort.64": "velocity",
@@ -85,8 +88,13 @@ def _boundary_key(region):
     return (int(tail) if tail.isdigit() else 1 << 62, region.name)
 
 
-def _is_barrier(kind):
-    return kind % 10 in (3, 4, 5)
+def _record(kind):
+    """What a node's record of a land boundary type holds after the node: whether the
+    node across the barrier, and how many heights and coefficients."""
+    if kind == 94:  # a periodic pair
+        return True, 0
+    # External barriers, internal ones, and those with cross pipes.
+    return {3: (False, 2), 4: (True, 3), 5: (True, 6)}.get(kind % 10, (False, 0))
 
 
 def _read_grid(path):
@@ -148,11 +156,23 @@ def _read_grid(path):
             if n < 0 or n > limit:
                 raise ReadError(f"meshio++: adcirc: node count {n} is out of range")
             kind_tag = _int(h[1]) if len(h) > 1 else 0
-            ids = np.asarray(
-                [node(_need(lines, "boundary node", 1)[0]) for _ in range(n)],
-                dtype=np.int64,
-            )
+            records = [_need(lines, "boundary node", 1) for _ in range(n)]
+            ids = np.asarray([node(t[0]) for t in records], dtype=np.int64)
             name = f"{kind}_{k}"
+            paired, columns = (False, 0) if is_open else _record(kind_tag)
+            if paired and n and all(len(t) > 1 for t in records):
+                back = np.asarray([node(t[1]) for t in records], dtype=np.int64)
+                field_data[PAIRED_PREFIX + name] = back
+                regions.append(
+                    Region(f"{PAIRED_REGION}{k}", "point", back, tag=kind_tag)
+                )
+            # The columns that every record has.
+            first = 2 if paired else 1
+            width = min(min((len(t) for t in records), default=0) - first, columns)
+            if width > 0:
+                field_data[BARRIER_PREFIX + name] = np.asarray(
+                    [[_real(x) for x in t[first : first + width]] for t in records]
+                )
             field_data[BOUNDARY_PREFIX + name] = ids
             regions.append(Region(name, "point", ids, tag=kind_tag))
 
@@ -301,11 +321,6 @@ def write(filename, mesh):
         if r.name.startswith("open_boundary"):
             opened.append(r)
         elif r.name.startswith("land_boundary"):
-            if _is_barrier(r.tag):
-                raise WriteError(
-                    f"meshio++: adcirc: land boundary '{r.name}' has type {r.tag}, whose "
-                    "records need barrier columns meshio++ does not keep"
-                )
             land.append(r)
     title = "meshio++"
     if "adcirc:title" in mesh.field_data:
@@ -326,8 +341,51 @@ def write(filename, mesh):
     for e, t in enumerate(tris):
         out.append(f"{e + 1} 3 {t[0] + 1} {t[1] + 1} {t[2] + 1}\n")
 
+    def kept_order(key, region):
+        """The nodes of a string in their own order, kept beside its region; None when
+        there is none or an operation has renumbered the region since."""
+        ids = np.asarray(region.entries, dtype=np.int64)
+        order = mesh.field_data.get(key)
+        if order is None:
+            return None
+        order = np.asarray(order, dtype=np.int64).reshape(-1)
+        same = len(order) == len(ids) and np.array_equal(np.sort(order), ids)
+        return order if same else None
+
+    def records(r, is_open):
+        order = kept_order(BOUNDARY_PREFIX + r.name, r)
+        ids = np.asarray(r.entries, dtype=np.int64) if order is None else order
+        rows = [[f"{int(i) + 1}"] for i in ids]
+        paired, columns = (False, 0) if is_open else _record(r.tag)
+        if not paired and not columns:
+            return rows
+        back, values = None, mesh.field_data.get(BARRIER_PREFIX + r.name)
+        region = PAIRED_REGION + r.name.rsplit("_", 1)[-1]
+        for other in mesh.regions:
+            if other.kind == "point" and other.name == region:
+                back = kept_order(PAIRED_PREFIX + r.name, other)
+        if (
+            order is None
+            or (paired and (back is None or len(back) != len(ids)))
+            or (columns and np.shape(values) != (len(ids), columns))
+        ):
+            raise WriteError(
+                f"meshio++: adcirc: land boundary '{r.name}' has type {r.tag}, and the "
+                "mesh does not hold the barrier columns of its nodes"
+            )
+        for i, row in enumerate(rows):
+            if paired:
+                row.append(f"{int(back[i]) + 1}")
+            if columns:
+                row.extend("%.17g" % x for x in values[i])
+        return rows
+
     def strings(regions, is_open):
-        total = sum(len(r.entries) for r in regions)
+        # Both sides of a barrier count.
+        total = sum(
+            len(r.entries) * (1 if is_open or not _record(r.tag)[0] else 2)
+            for r in regions
+        )
         kind = "open" if is_open else "land"
         out.append(f"{len(regions)} = Number of {kind} boundaries\n")
         out.append(f"{total} = Total number of {kind} boundary nodes\n")
@@ -336,13 +394,7 @@ def write(filename, mesh):
             if not is_open or r.tag >= 0:
                 head += f" {max(int(r.tag), 0)}"
             out.append(f"{head} = Number of nodes for {kind} boundary {k + 1}\n")
-            ids = np.asarray(r.entries, dtype=np.int64)
-            order = mesh.field_data.get(BOUNDARY_PREFIX + r.name)
-            if order is not None:
-                order = np.asarray(order, dtype=np.int64).reshape(-1)
-                if len(order) == len(ids) and np.array_equal(np.sort(order), ids):
-                    ids = order
-            out.extend(f"{int(i) + 1}\n" for i in ids)
+            out.extend(" ".join(row) + "\n" for row in records(r, is_open))
 
     strings(sorted(opened, key=_boundary_key), True)
     strings(sorted(land, key=_boundary_key), False)

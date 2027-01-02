@@ -19,7 +19,7 @@ import pathlib
 
 import numpy as np
 
-from .. import _provenance
+from .. import _node_table, _provenance
 from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
@@ -177,36 +177,15 @@ def read(filename):
     raise ReadError("Triangle: expected a .node, .ele, or .poly file")
 
 
-def _fmt_value(v):
-    return str(int(v)) if float(v) == int(v) else f"{v:.16e}"
-
-
-def _split_point_keys(mesh):
-    # Attribute columns plus at most one marker column (the first ":ref"
-    # key, or else the first key), mirroring tetgen.
-    attr_keys = sorted(mesh.point_data.keys())
-    ref_keys = [k for k in attr_keys if ":ref" in k][:1]
-    if attr_keys and not ref_keys:
-        ref_keys = attr_keys[:1]
-    attr_keys = [k for k in attr_keys if k not in ref_keys]
-    return attr_keys, ref_keys
-
-
-def _write_node_rows(fh, mesh, attr_keys, ref_keys):
-    for i, pt in enumerate(mesh.points):
-        row = [str(i), f"{pt[0]:.16e}", f"{pt[1]:.16e}"]
-        row += [f"{mesh.point_data[k][i]:.16e}" for k in attr_keys]
-        row += [_fmt_value(mesh.point_data[k][i]) for k in ref_keys]
-        fh.write(" ".join(row) + "\n")
-
-
 def _write_node_ele(stem, mesh):
-    attr_keys, ref_keys = _split_point_keys(mesh)
+    attributes, markers = _node_table.split_arrays(mesh)
 
     with open(stem.with_suffix(".node"), "w") as fh:
         fh.write(_provenance.render_lines(_provenance.SlotTier.BLOCK, "# "))
-        fh.write(f"{len(mesh.points)} 2 {len(attr_keys)} {len(ref_keys)}\n")
-        _write_node_rows(fh, mesh, attr_keys, ref_keys)
+        fh.write(
+            f"{len(mesh.points)} 2 {_node_table.num_columns(attributes)} {len(markers)}\n"
+        )
+        _node_table.write_rows(fh, mesh, 2, attributes, markers)
 
     tri_blocks = [c for c in mesh.cells if c.type in ("triangle", "triangle6")]
     tri_types = {c.type for c in tri_blocks}
@@ -218,51 +197,35 @@ def _write_node_ele(stem, mesh):
             f"Triangle only supports triangles; skipping {', '.join(sorted(skipped))}."
         )
 
-    cell_attr_keys = sorted(mesh.cell_data.keys())
-    ref = next((k for k in cell_attr_keys if ":ref" in k), None)
-    if ref is not None:
-        cell_attr_keys.remove(ref)
-        cell_attr_keys.insert(0, ref)
-
-    npc = 6 if "triangle6" in tri_types else 3
+    kind = "triangle6" if "triangle6" in tri_types else "triangle"
+    arrays = _node_table.cell_arrays(mesh, kind)
     with open(stem.with_suffix(".ele"), "w") as fh:
         fh.write(_provenance.render_lines(_provenance.SlotTier.BLOCK, "# "))
-        fh.write(f"{sum(len(c) for c in tri_blocks)} {npc} {len(cell_attr_keys)}\n")
-        eid = 0
-        for ci, cell_block in enumerate(mesh.cells):
-            if cell_block.type not in tri_types:
-                continue
-            for i, tri in enumerate(cell_block.data):
-                row = [str(eid)] + [str(v) for v in tri]
-                for k in cell_attr_keys:
-                    blocks = mesh.cell_data[k]
-                    row.append(_fmt_value(blocks[ci][i]) if ci < len(blocks) else "0")
-                fh.write(" ".join(row) + "\n")
-                eid += 1
+        fh.write(
+            f"{sum(len(c) for c in tri_blocks)} {6 if kind == 'triangle6' else 3} "
+            f"{_node_table.num_columns(arrays)}\n"
+        )
+        _node_table.write_cells(fh, mesh, kind, arrays)
 
 
 def _write_poly(filename, mesh):
-    attr_keys, ref_keys = _split_point_keys(mesh)
-    seg_ref = next((k for k in sorted(mesh.cell_data.keys()) if ":ref" in k), None)
+    attributes, markers = _node_table.split_arrays(mesh)
+    segment_markers = [
+        (name, width)
+        for name, width in _node_table.cell_arrays(mesh, "line")[:1]
+        if width == 1 and ":ref" in name
+    ]
 
     with open(filename, "w") as fh:
         fh.write(_provenance.render_lines(_provenance.SlotTier.BLOCK, "# "))
-        fh.write(f"{len(mesh.points)} 2 {len(attr_keys)} {len(ref_keys)}\n")
-        _write_node_rows(fh, mesh, attr_keys, ref_keys)
-
-        line_blocks = [(ci, c) for ci, c in enumerate(mesh.cells) if c.type == "line"]
         fh.write(
-            f"{sum(len(c) for _, c in line_blocks)} {0 if seg_ref is None else 1}\n"
+            f"{len(mesh.points)} 2 {_node_table.num_columns(attributes)} {len(markers)}\n"
         )
-        sid = 0
-        for ci, cell_block in line_blocks:
-            for i, seg in enumerate(cell_block.data):
-                row = [str(sid), str(seg[0]), str(seg[1])]
-                if seg_ref is not None:
-                    blocks = mesh.cell_data[seg_ref]
-                    row.append(_fmt_value(blocks[ci][i]) if ci < len(blocks) else "0")
-                fh.write(" ".join(row) + "\n")
-                sid += 1
+        _node_table.write_rows(fh, mesh, 2, attributes, markers)
+
+        nlines = sum(len(c) for c in mesh.cells if c.type == "line")
+        fh.write(f"{nlines} {len(segment_markers)}\n")
+        _node_table.write_cells(fh, mesh, "line", segment_markers)
         fh.write("0\n")  # holes
 
 

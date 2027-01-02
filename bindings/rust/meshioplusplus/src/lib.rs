@@ -9,9 +9,13 @@
 //! Rust's borrow checker enforces the C API's "borrows expire on mutation"
 //! rule at compile time.
 
+#[cfg(feature = "arrow")]
+mod arrow;
 pub mod block_writer;
 pub mod error;
+pub mod graph;
 pub mod io;
+pub mod mcp;
 pub mod mesh;
 pub mod ops;
 pub mod provenance;
@@ -22,10 +26,14 @@ pub use meshioplusplus_sys as sys;
 
 pub use block_writer::{BlockWriter, BlockWriterBuilder};
 pub use error::{last_error, Error, Result};
+pub use graph::{multiscale_graph, GraphArray, MultiscaleGraph, MultiscaleGraphOptions};
 pub use io::{
-    convert, format_readable, format_writable, read, read_ex, read_with_info, sniff_format, write,
-    write_ex, write_with_info, FormatInfo, ReadMetadata, ReadOptions, WriteOptions,
+    convert, format_readable, format_writable, read, read_cad, read_ex, read_with_info,
+    sniff_format, write, write_ex, write_gltf, write_with_info, CadGeometry, CadReadOptions,
+    ExodusAssembly, ExodusInfo, FormatInfo, GltfContainer, GltfOptions, GltfUpAxis, ReadMetadata,
+    ReadOptions, WriteOptions,
 };
+pub use mcp::{McpOptions, McpServer};
 pub use mesh::{ArrayRef, CellBlockInfo, Mesh, Region};
 pub use provenance::ProvenanceScope;
 pub use series::{

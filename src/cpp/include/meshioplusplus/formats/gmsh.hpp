@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -18,16 +19,12 @@
 
 /**
  * @file gmsh.hpp
- * @brief Gmsh mesh format (.msh) C++ reader (2.2/4.0/4.1) and writer (2.2/4.1).
+ * @brief Gmsh mesh format (.msh) C++ reader (2.2/4.0/4.1/4.2) and writer (2.2/4.1/4.2).
  *
  * `$MeshFormat` (`version filetype datasize`; `filetype` 0=ascii, 1=binary,
  * with a 4-byte endianness-detection integer `1` for binary) is read first
- * and picks the reader: `"2"`/`"2.2"` -> the 2.2 path, `"4"`/`"4.1"` -> the
- * 4.1 path. The C++ reader (@ref read_gmsh) handles **versions 2.2 and 4.1
- * only** — version 4.0 (whose `$Entities` layout differs: 6 bounding-box
- * doubles even for points, and no bounding-entity lists) and `$Periodic`
- * records always throw and defer to the Python reader (see
- * doc/formats/gmsh.md#quirks-limitations).
+ * and picks the reader: `"2"`/`"2.2"` -> the 2.2 path, `"4.0"`, `"4.1"` and
+ * `"4.2"` -> the 4.x path; a bare `"4"` is 4.0 or 4.1 by the file's layout.
  *
  * **Version 2.2**: `$PhysicalNames`; `$Nodes` (ascii `id x y z` rows, or
  * binary `(int32 id, 3xdouble)`); `$Elements` (ascii `id type ntags
@@ -47,7 +44,12 @@
  * element rows the way 2.2 does. `point_data["gmsh:dim_tags"]` (an `(N,2)`
  * `(entity_dim, entity_tag)` array) and the bounding entities (@ref GmshInfo,
  * surfacing in Python as `cell_sets["gmsh:bounding_entities"]`) are
- * v4.1-only concepts.
+ * v4.1 (and 4.2) concepts.
+ *
+ * **Version 4.2** (Gmsh 5) adds the embedded entities of each entity (skipped),
+ * a `$Polytopes` section for polygons and polyhedra, and data and ghost sections
+ * gathered in blocks. @ref write_gmsh41 writes it when the mesh holds polygons
+ * or polyhedra, which 4.1 has no place for.
  *
  * Five element types need a node-order permutation between Gmsh and
  * meshio++ (`tetra10`, `hexahedron20`, `hexahedron27`, `wedge15`,
@@ -140,7 +142,8 @@ MESHIOPLUSPLUS_API void write_gmsh22(const std::string& rPath, const Mesh& rMesh
                                      const GmshInfo& rInfo);
 
 /**
- * @brief Write `mesh` to `path` as a Gmsh 4.1 .msh file (ascii or binary).
+ * @brief Write `mesh` to `path` as a Gmsh 4.1 .msh file (ascii or binary), or as a 4.2 one
+ *        when it holds polygons or polyhedra.
  *
  * When the mesh carries `point_data["gmsh:dim_tags"]`, a full `$Entities`
  * section is emitted (one entity per unique `(dim, tag)` node pair, its
@@ -181,12 +184,13 @@ MESHIOPLUSPLUS_API void write_gmsh41(const std::string& rPath, const Mesh& rMesh
                                      const GmshInfo& rInfo);
 
 /**
- * @brief Read a Gmsh .msh file (versions 2.2, 4.0 and 4.1).
+ * @brief Read a Gmsh .msh file (versions 2.2, 4.0, 4.1 and 4.2).
  *
  * Dispatches on the `$MeshFormat` version string; parses `$PhysicalNames`,
  * `$Nodes`, `$Elements` (applying the gmsh <-> meshio++ node-order
- * permutation where needed), and, for 4.0/4.1, `$Entities`/per-entity node and
- * element blocks with node-tag->index remapping.
+ * permutation where needed), and, for 4.x, `$Entities`/per-entity node and
+ * element blocks with node-tag->index remapping. The rows of the data sections
+ * go to the node or element whose tag they name, and one without a row is NaN.
  *
  * @param rPath filesystem path to read
  * @return the read Mesh, with `cell_data["gmsh:physical"]`/
@@ -197,9 +201,9 @@ MESHIOPLUSPLUS_API void write_gmsh41(const std::string& rPath, const Mesh& rMesh
  *         `field_data` from `$PhysicalNames`, and one `Cell` region per named
  *         physical group
  * @throws ReadError for anything not handled by the C++ path — version not
- *         2.2/4.0/4.1, `$Periodic` records,
- *         a Gmsh element type outside the curated type-code subset, or
- *         parametric nodes — so the Python reader can take over
+ *         2.2/4.0/4.1/4.2, `$Periodic` records,
+ *         or a Gmsh element type outside the curated type-code subset — so the
+ *         Python reader can take over
  * @note `$Periodic` requires the GmshInfo overload rather than being discarded.
  *       Python's native binding uses it to populate `mesh.gmsh_periodic`.
  * @note 4.0 binary unsigned-long counts may be 4 or 8 bytes; their width
@@ -215,7 +219,7 @@ MESHIOPLUSPLUS_API Mesh read_gmsh(const std::string& rPath, const ReadOptions& r
  *
  * Identical to @ref read_gmsh(const std::string&, const ReadOptions&) except
  * that `rInfo` receives the format 4.1 `$Entities` bounding-entity tags and
- * `$Periodic` links in all three versions, with sparse node tags resolved to
+ * `$Periodic` links in every version, with sparse node tags resolved to
  * 0-based point rows. A section may precede `$Nodes`. Invalid counts/tags,
  * non-finite or non-16-length affine transforms, missing node references and
  * missing section terminators throw ReadError.
@@ -231,7 +235,7 @@ MESHIOPLUSPLUS_API Mesh read_gmsh(const std::string& rPath, GmshInfo& rInfo,
 /**
  * @brief Summarize a `.msh` without reading its node coordinates or connectivity.
  *
- * **Format 4.1 only.** 4.1 groups elements into typed blocks whose headers carry
+ * **Formats 4.1 and 4.2 only.** They group elements into typed blocks whose headers carry
  * the type and count, so the summary walks block headers and skips each
  * payload -- by exact byte arithmetic for binary, line counts for ascii.
  * Format 2.2 stores a type per element, so there is no cheap path to have;

@@ -1,9 +1,7 @@
 import os
-import pathlib
 
 from .._common import error
-from .._helpers import _filetypes_from_path, read
-from ._common import add_io_args
+from ._common import add_io_args, read_in_place
 
 
 def add_args(parser):
@@ -14,16 +12,10 @@ def decompress(args):
     # Imported when the verb runs, so building the parser loads no format.
     from .. import cgns, h5m, pcd, vtu, xdmf
 
-    if args.input_format:
-        fmts = [args.input_format]
-    else:
-        fmts = _filetypes_from_path(pathlib.Path(args.infile))
-    # pick the first
-    fmt = fmts[0]
+    fmt, mesh = read_in_place(args)
 
     size = os.stat(args.infile).st_size
     print(f"File size before: {size / 1024 ** 2:.2f} MB")
-    mesh = read(args.infile, file_format=args.input_format)
 
     # # Some converters (like VTK) require `points` to be contiguous.
     # mesh.points = np.ascontiguousarray(mesh.points)

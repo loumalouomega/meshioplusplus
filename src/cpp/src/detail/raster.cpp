@@ -34,8 +34,7 @@
 #include "always_inline.hpp"
 #include "raster.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 using RstColor = std::array<std::uint8_t, 4>;
@@ -99,7 +98,7 @@ struct RstTri {
 };
 
 struct RstSeg {
-    double mAx, mAy, mAz, mBx, mBy, mBz;
+    double mAx{}, mAy{}, mAz{}, mBx{}, mBy{}, mBz{};
     std::int64_t mSteps = 1;
     std::int32_t mPx0 = 0, mPx1 = -1, mPy0 = 0, mPy1 = -1;
 };
@@ -507,7 +506,7 @@ MIO_ALWAYS_INLINE void rst_box_pixel(const std::uint8_t* pRgba, const std::int64
     if (sum_a > 0)
         for (int c = 0; c < 3; ++c)
             pOut[c] = static_cast<std::uint8_t>((sum_c[c] + sum_a / 2) / sum_a);
-    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);
+    pOut[3] = static_cast<std::uint8_t>((sum_a + n / 2) / n);  // NOSONAR(cpp:S3518): F >= 1
     rId = pIds[(F / 2) * InW + F / 2];
 }
 
@@ -628,5 +627,4 @@ void raster_downsample(const RasterTarget& rTarget, int Factor, std::vector<std:
         1);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

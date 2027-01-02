@@ -168,7 +168,7 @@ void ra_collect_facets(const Mesh& rMesh, const std::vector<std::int64_t>& rMemb
     std::int64_t base = 0;
     std::vector<std::int64_t> row_nodes;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type_name(cb.Type());
+        const std::string& type_name(cb.Type());
         const std::size_t num_cells = cb.NumCells();
         const bool ragged_polygon = cb.IsRagged() && !cb.IsPolyhedron();
         const CellType type = ragged_polygon ? CellType::Polygon : cell_type_from_name(type_name);
@@ -304,7 +304,7 @@ std::vector<char> ra_region_mask(const Mesh& rMesh, const RegionSelector& rSelec
     std::vector<char> mask(
         static_cast<std::size_t>(detail::total_cells(detail::block_bases(rMesh))), 0);
     const std::string block_prefix = "block:";
-    if (rSelector.mName.rfind(block_prefix, 0) == 0) {
+    if (rSelector.mName.starts_with(block_prefix)) {
         if (rSelector.mKind >= 0 && rSelector.mKind != static_cast<std::int32_t>(Kind))
             throw std::invalid_argument(std::string("meshio++: ") + pOperation +
                                         ": block selectors must select Cell regions");
@@ -551,14 +551,14 @@ public:
         std::vector<detail::FlatBox> box(n);
         double scale = 0.0;
         for (std::size_t t = 0; t < n; ++t) {
-            detail::FlatBox& rBox = box[t];
-            rBox = detail::BoundingBoxUtils::EmptyFlat();
+            detail::FlatBox& r_box = box[t];
+            r_box = detail::BoundingBoxUtils::EmptyFlat();
             for (std::int64_t node : rFacets[t].mNodes) {
                 const auto p = ra_point(rMesh.Points(), rMesh.PointDim(), node);
                 for (int d = 0; d < 3; ++d) {
                     if (!std::isfinite(p[static_cast<std::size_t>(d)]))
                         return;
-                    detail::BoundingBoxUtils::ExpandAxis(rBox, static_cast<std::size_t>(d),
+                    detail::BoundingBoxUtils::ExpandAxis(r_box, static_cast<std::size_t>(d),
                                                          p[static_cast<std::size_t>(d)]);
                     scale = std::max(scale, std::fabs(p[static_cast<std::size_t>(d)]));
                 }
@@ -569,15 +569,15 @@ public:
         const double grow = Tolerance + (Tolerance + scale) * 1e-9;
         double extent_sum = 0.0;
         detail::FlatBox all = box[0];
-        for (detail::FlatBox& rBox : box) {
+        for (detail::FlatBox& r_box : box) {
             double extent = 0.0;
             for (int d = 0; d < 3; ++d) {
-                rBox[static_cast<std::size_t>(d)] -= grow;
-                rBox[static_cast<std::size_t>(3 + d)] += grow;
-                extent = std::max(extent, rBox[static_cast<std::size_t>(3 + d)] -
-                                              rBox[static_cast<std::size_t>(d)]);
+                r_box[static_cast<std::size_t>(d)] -= grow;
+                r_box[static_cast<std::size_t>(3 + d)] += grow;
+                extent = std::max(extent, r_box[static_cast<std::size_t>(3 + d)] -
+                                              r_box[static_cast<std::size_t>(d)]);
             }
-            detail::BoundingBoxUtils::MergeFlat(all, rBox);
+            detail::BoundingBoxUtils::MergeFlat(all, r_box);
             extent_sum += extent;
         }
         double diag = 0.0;
@@ -674,8 +674,8 @@ Mesh if_make_facet_mesh(const Mesh& rMaster, const std::vector<IfOutputFacet>& r
         partner_facets;
     std::vector<std::vector<double>> gaps, measures;
     // At most one block per facet type.
-    for (auto* pList : {&parent_cells, &parent_facets, &partner_cells, &partner_facets})
-        pList->reserve(blocks.size());
+    for (auto* p_list : {&parent_cells, &parent_facets, &partner_cells, &partner_facets})
+        p_list->reserve(blocks.size());
     gaps.reserve(blocks.size());
     measures.reserve(blocks.size());
     for (const std::string& type : order) {
@@ -686,8 +686,8 @@ Mesh if_make_facet_mesh(const Mesh& rMaster, const std::vector<IfOutputFacet>& r
         std::vector<std::int64_t> conn, pc, pf, qc, qf;
         std::vector<double> gap, measure;
         const std::size_t width = cells.front().mNodes.size();
-        for (auto* pList : {&pc, &pf, &qc, &qf})
-            pList->reserve(cells.size());
+        for (auto* p_list : {&pc, &pf, &qc, &qf})
+            p_list->reserve(cells.size());
         gap.reserve(cells.size());
         measure.reserve(cells.size());
         if (type != "polygon")
@@ -825,8 +825,8 @@ Mesh region_adjacency(const Mesh& rMesh, const std::vector<RegionSelector>& rReg
         });
         if (!block_groups) {
             region_names.reserve(region_indices.size());
-            for (std::size_t i = 0; i < region_indices.size(); ++i)
-                region_names.push_back(rMesh.Region(region_indices[i]).mName);
+            for (const std::size_t region : region_indices)
+                region_names.push_back(rMesh.Region(region).mName);
         }
     }
 
@@ -877,26 +877,26 @@ Mesh region_adjacency(const Mesh& rMesh, const std::vector<RegionSelector>& rReg
                         const std::size_t region_b = forward ? b : a;
                         const std::size_t facet_a = forward ? oi : oj;
                         const std::size_t facet_b = forward ? oj : oi;
-                        RaPair* pPair = nullptr;
-                        for (RaPair& rP : local)
-                            if (rP.mRegionA == region_a && rP.mRegionB == region_b)
-                                pPair = &rP;
-                        if (pPair == nullptr) {
+                        RaPair* p_pair = nullptr;
+                        for (RaPair& r_p : local)
+                            if (r_p.mRegionA == region_a && r_p.mRegionB == region_b)
+                                p_pair = &r_p;
+                        if (p_pair == nullptr) {
                             local.push_back(
                                 RaPair{region_a, region_b, r, facet_a, facet_b, {}, {}});
-                            pPair = &local.back();
+                            p_pair = &local.back();
                         }
-                        if (rec_less(facet_a, pPair->mA))
-                            pPair->mA = facet_a;
-                        if (rec_less(facet_b, pPair->mB))
-                            pPair->mB = facet_b;
-                        pPair->mCellsA.push_back(facets.mCell[facet_a]);
-                        pPair->mCellsB.push_back(facets.mCell[facet_b]);
+                        if (rec_less(facet_a, p_pair->mA))
+                            p_pair->mA = facet_a;
+                        if (rec_less(facet_b, p_pair->mB))
+                            p_pair->mB = facet_b;
+                        p_pair->mCellsA.push_back(facets.mCell[facet_a]);
+                        p_pair->mCellsB.push_back(facets.mCell[facet_b]);
                     }
             }
         }
-        for (RaPair& rP : local)
-            pairs.push_back(std::move(rP));
+        for (RaPair& r_p : local)
+            pairs.push_back(std::move(r_p));
     }
     // The order the (region a, region b, key) map iterated in.
     std::sort(pairs.begin(), pairs.end(), [&](const RaPair& rX, const RaPair& rY) {
@@ -913,8 +913,8 @@ Mesh region_adjacency(const Mesh& rMesh, const std::vector<RegionSelector>& rReg
     };
 
     std::map<std::string, RaOutputBlock> output_blocks;
-    for (RaPair& rPair : pairs) {
-        RaFacet facet_a = facets.Facet(rPair.mA);
+    for (RaPair& r_pair : pairs) {
+        RaFacet facet_a = facets.Facet(r_pair.mA);
         const std::size_t node_count = facet_a.mNodes.size();
         const std::string type = node_count == 2   ? "line"
                                  : node_count == 3 ? "triangle"
@@ -923,11 +923,11 @@ Mesh region_adjacency(const Mesh& rMesh, const std::vector<RegionSelector>& rReg
         RaOutputBlock& block = output_blocks[type];
         block.mType = type;
         const double measure = ra_measure(rMesh.Points(), rMesh.PointDim(), facet_a.mNodes);
-        block.mFacets.push_back(
-            RaOutputFacet{std::move(facet_a.mNodes), static_cast<std::int64_t>(rPair.mRegionA),
-                          static_cast<std::int64_t>(rPair.mRegionB), facets.mCell[rPair.mA],
-                          facets.mFacet[rPair.mA], facets.mCell[rPair.mB], facets.mFacet[rPair.mB],
-                          distinct(rPair.mCellsA) + distinct(rPair.mCellsB), measure});
+        block.mFacets.push_back(RaOutputFacet{
+            std::move(facet_a.mNodes), static_cast<std::int64_t>(r_pair.mRegionA),
+            static_cast<std::int64_t>(r_pair.mRegionB), facets.mCell[r_pair.mA],
+            facets.mFacet[r_pair.mA], facets.mCell[r_pair.mB], facets.mFacet[r_pair.mB],
+            distinct(r_pair.mCellsA) + distinct(r_pair.mCellsB), measure});
     }
 
     Mesh out;
@@ -1133,11 +1133,11 @@ FindInterfaceResult find_interface(const Mesh& rMeshA, const RegionSelector& rRe
         // tolerance is reported: an A-driven search would only return the B facets A happens to
         // pick, which is an incomplete (and duplicated) interface when B is the finer mesh.
         const bool swapped = rOptions.mMaster == InterfaceMaster::B;
-        const Mesh& rSearchMesh = swapped ? rMeshB : rMeshA;
-        const Mesh& rTargetMesh = swapped ? rMeshA : rMeshB;
+        const Mesh& r_search_mesh = swapped ? rMeshB : rMeshA;
+        const Mesh& r_target_mesh = swapped ? rMeshA : rMeshB;
         const std::vector<RaFacet>& search_facets = swapped ? facets_b : facets_a;
         const std::vector<RaFacet>& target_facets = swapped ? facets_a : facets_b;
-        const IfTargetGrid targets(rTargetMesh, target_facets, tolerance);
+        const IfTargetGrid targets(r_target_mesh, target_facets, tolerance);
         // Each search facet on its own (roadmap 5.4.2: every target was
         // projected for the centroid and again for each corner, O(S x T)).
         // A target is a candidate for a point only if the point is in its box
@@ -1154,15 +1154,15 @@ FindInterfaceResult find_interface(const Mesh& rMeshA, const RegionSelector& rRe
         std::vector<Found> found(search_facets.size());
         parallel_for(search_facets.size(), [&](std::size_t si) {
             const RaFacet& s = search_facets[si];
-            const detail::Vec3 centre = if_facet_centroid(rSearchMesh, s);
-            const detail::Vec3 normal_s = ra_facet_normal(rSearchMesh, s.mNodes);
+            const detail::Vec3 centre = if_facet_centroid(r_search_mesh, s);
+            const detail::Vec3 normal_s = ra_facet_normal(r_search_mesh, s.mNodes);
             if (!(detail::vec3_norm_sq(normal_s) > 0.0))
                 return;
             IfProjection best;
             std::size_t best_target = 0;
             for (const std::int64_t ti : targets.Candidates(centre)) {
                 const RaFacet& t = target_facets[static_cast<std::size_t>(ti)];
-                IfProjection projection = if_project_facet(rTargetMesh, centre, t);
+                IfProjection projection = if_project_facet(r_target_mesh, centre, t);
                 if (!projection.mFound || projection.mDistanceSq > max_distance_sq ||
                     !(detail::vec3_norm_sq(projection.mNormal) > 0.0))
                     continue;
@@ -1182,10 +1182,10 @@ FindInterfaceResult find_interface(const Mesh& rMeshA, const RegionSelector& rRe
             // (any facet, no normal test): of some candidate, then.
             for (std::int64_t node : s.mNodes) {
                 const detail::Vec3 point =
-                    ra_point(rSearchMesh.Points(), rSearchMesh.PointDim(), node);
+                    ra_point(r_search_mesh.Points(), r_search_mesh.PointDim(), node);
                 bool near = false;
                 for (const std::int64_t ti : targets.Candidates(point))
-                    if (if_project_facet(rTargetMesh, point,
+                    if (if_project_facet(r_target_mesh, point,
                                          target_facets[static_cast<std::size_t>(ti)])
                             .mDistanceSq <= max_distance_sq) {
                         near = true;
@@ -1195,12 +1195,12 @@ FindInterfaceResult find_interface(const Mesh& rMeshA, const RegionSelector& rRe
                     return;
             }
             const detail::Vec3 delta = detail::vec3_sub(centre, best.mPoint);
-            Found& rOut = found[si];
-            rOut.mGapS = detail::vec3_dot(delta, normal_s);
-            rOut.mGapT = detail::vec3_dot(delta, best.mNormal);
-            rOut.mBest = std::move(best);
-            rOut.mTarget = best_target;
-            rOut.mMatched = true;
+            Found& r_out = found[si];
+            r_out.mGapS = detail::vec3_dot(delta, normal_s);
+            r_out.mGapT = detail::vec3_dot(delta, best.mNormal);
+            r_out.mBest = std::move(best);
+            r_out.mTarget = best_target;
+            r_out.mMatched = true;
         });
         for (std::size_t si = 0; si < search_facets.size(); ++si) {
             if (!found[si].mMatched)
@@ -1231,8 +1231,8 @@ FindInterfaceResult find_interface(const Mesh& rMeshA, const RegionSelector& rRe
     report.mUnmatchedB =
         static_cast<std::int64_t>(std::count(matched_b.begin(), matched_b.end(), char{0}));
     for (const IfMatch& match : matches) {
-        side_a.push_back({match.mA.mCell, match.mA.mFacet});
-        side_b.push_back({match.mB.mCell, match.mB.mFacet});
+        side_a.emplace_back(match.mA.mCell, match.mA.mFacet);
+        side_b.emplace_back(match.mB.mCell, match.mB.mFacet);
         const RaFacet& master = rOptions.mMaster == InterfaceMaster::A ? match.mA : match.mB;
         const RaFacet& partner = rOptions.mMaster == InterfaceMaster::A ? match.mB : match.mA;
         const Mesh& master_mesh = rOptions.mMaster == InterfaceMaster::A ? rMeshA : rMeshB;
@@ -1259,7 +1259,7 @@ namespace {
 
 std::vector<std::int64_t> if_self_cell_corners(const Mesh::CellView& rBlock, std::size_t Row) {
     std::vector<std::int64_t> nodes;
-    const std::string type_name(rBlock.Type());
+    const std::string& type_name(rBlock.Type());
     if (rBlock.IsRagged()) {
         if (rBlock.IsPolyhedron())
             return nodes;
@@ -1287,7 +1287,7 @@ std::vector<RaFacet> if_contact_facets(const Mesh& rMesh, const std::vector<char
     std::vector<RaFacet> facets;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type_name(cb.Type());
+        const std::string& type_name(cb.Type());
         const CellType type =
             cb.IsPolyhedron() ? CellType::Polyhedron : cell_type_from_name(type_name);
         if (cell_type_dimension(type) != 2 || rMesh.PointDim() < 3)
@@ -1546,7 +1546,7 @@ SplitFacetTable if_split_facets(const Mesh& rMesh) {
     std::vector<std::int64_t> full_nodes;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type_name(cb.Type());
+        const std::string& type_name(cb.Type());
         const CellType cell_type =
             cb.IsRagged() ? CellType::Polygon : cell_type_from_name(type_name);
         if (cell_type_dimension(cell_type) != 2 && cell_type_dimension(cell_type) != 3)
@@ -1724,7 +1724,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
         if (group == facets.NumGroups())
             throw std::invalid_argument(
                 "meshio++: split_interface: selected facet has no mesh incidence");
-        selected_entries.push_back({cell, facet});
+        selected_entries.emplace_back(cell, facet);
         cut_group[group] = 1;
         is_seed[static_cast<std::size_t>(cell)] = 1;
     }
@@ -1855,7 +1855,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
             for (std::size_t ci = 0; ci < ncomp; ++ci)
                 if (ci != keeper) {
                     new_id[ci] = static_cast<std::int64_t>(num_points + duplicate_sources.size());
-                    duplicate_sources.push_back({static_cast<std::int64_t>(point), ci});
+                    duplicate_sources.emplace_back(static_cast<std::int64_t>(point), ci);
                     has_duplicate[point] = 1;
                 }
             for (std::size_t pos = begin; pos < end; ++pos)
@@ -1959,7 +1959,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
     out.AssignPoints(detail::subset_gather_rows(rMesh.Points(), point_sources));
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const std::int64_t base = bases[b];
         if (cb.IsRagged()) {
             std::vector<std::vector<std::int64_t>> rows;
@@ -1972,6 +1972,7 @@ SplitInterfaceResult split_interface(const Mesh& rMesh, const RegionSelector& rS
                     node = remap_node(node, cell);
                 rows.push_back(std::move(nodes));
             }
+            // NOLINTNEXTLINE(performance-move-const-arg): the other mesh backends take it by value
             out.AddPolygonBlock(type, std::move(rows));
         } else {
             const std::size_t ncell = cb.NumCells(), width = cb.NodesPerCell();

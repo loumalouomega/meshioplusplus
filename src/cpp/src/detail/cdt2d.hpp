@@ -141,8 +141,7 @@
 #include <utility>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 enum class Cdt2dStatus : int {
     Ok = 0,
@@ -528,5 +527,4 @@ Cdt2dPolygon cdt2d_triangulate_polygon(const std::vector<std::vector<Cdt2d::Vec2
                                        double TargetSize, double MergeTolerance,
                                        const Cdt2dPolygonQuality& rQuality);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

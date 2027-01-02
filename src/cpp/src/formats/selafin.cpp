@@ -22,6 +22,7 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,6 +35,7 @@
 #include "meshioplusplus/detail/parse_guard.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
+#include "meshioplusplus/log.hpp"
 #include "meshioplusplus/operations/units.hpp"
 #include "../detail/open_source.hpp"
 #include "../detail/typed_view.hpp"
@@ -58,7 +60,7 @@ struct SlfRecords {
 };
 
 std::int32_t slf_i32(std::string_view Rec, std::size_t K) {
-    std::uint32_t u;
+    std::uint32_t u = 0;
     std::memcpy(&u, Rec.data() + K * 4, 4);
     if constexpr (std::endian::native == std::endian::little)
         u = detail::bswap32(u);
@@ -67,13 +69,13 @@ std::int32_t slf_i32(std::string_view Rec, std::size_t K) {
 
 double slf_real(std::string_view Rec, std::size_t K, std::size_t W) {
     if (W == 4) {
-        std::uint32_t u;
+        std::uint32_t u = 0;
         std::memcpy(&u, Rec.data() + K * 4, 4);
         if constexpr (std::endian::native == std::endian::little)
             u = detail::bswap32(u);
         return static_cast<double>(std::bit_cast<float>(u));
     }
-    std::uint64_t u;
+    std::uint64_t u = 0;
     std::memcpy(&u, Rec.data() + K * 8, 8);
     if constexpr (std::endian::native == std::endian::little)
         u = detail::bswap64(u);
@@ -143,6 +145,8 @@ SlfHeader slf_header(SlfRecords& rS) {
     const std::string_view iparam = rS.Next("IPARAM");
     if (iparam.size() != 40)
         throw ReadError("meshio++: selafin: IPARAM is not ten integers");
+    // The origin of the mesh, whole metres the X and Y records leave out.
+    const double origin_x = slf_i32(iparam, 2), origin_y = slf_i32(iparam, 3);
     h.mNplan = slf_i32(iparam, 6);
     if (slf_i32(iparam, 9) == 1)
         rS.Next("date");
@@ -180,8 +184,8 @@ SlfHeader slf_header(SlfRecords& rS) {
     h.mX.resize(h.mNpoin);
     h.mY.resize(h.mNpoin);
     for (std::size_t k = 0; k < h.mNpoin; ++k) {
-        h.mX[k] = slf_real(x, k, h.mW);
-        h.mY[k] = slf_real(y, k, h.mW);
+        h.mX[k] = slf_real(x, k, h.mW) + origin_x;
+        h.mY[k] = slf_real(y, k, h.mW) + origin_y;
     }
     h.mFirstStep = rS.mAt;
     // Every complete step: a time record and one record per variable.
@@ -234,14 +238,20 @@ Mesh read_selafin(const std::string& rPath, const ReadOptions& rOptions) {
             values.push_back(std::move(a));
         }
         // TELEMAC-3D keeps the plane elevations as its first variable.
-        if (h.mNplan > 1)
-            for (std::size_t v = 0; v < h.mNames.size(); ++v)
-                if (h.mNames[v].rfind("ELEVATION Z", 0) == 0 ||
-                    h.mNames[v].rfind("COTE Z", 0) == 0) {
-                    for (std::size_t k = 0; k < h.mNpoin; ++k)
-                        pts.As<double>()[k * 3 + 2] = values[v].As<double>()[k];
-                    break;
-                }
+        if (h.mNplan > 1) {
+            const auto z = std::find_if(h.mNames.begin(), h.mNames.end(), [](const auto& r_name) {
+                return r_name.starts_with("ELEVATION Z") || r_name.starts_with("COTE Z");
+            });
+            if (z == h.mNames.end())
+                log::warn(
+                    "selafin: the 3-D file holds no 'ELEVATION Z' variable; the points of its {} "
+                    "planes all have z = 0.",
+                    h.mNplan);
+            else
+                for (std::size_t k = 0; k < h.mNpoin; ++k)
+                    pts.As<double>()[k * 3 + 2] =
+                        values[static_cast<std::size_t>(z - h.mNames.begin())].As<double>()[k];
+        }
     }
     Mesh mesh;
     mesh.AssignPoints(std::move(pts));
@@ -417,8 +427,12 @@ SelafinSeriesWriter::SelafinSeriesWriter(const std::string& rPath)
 }
 
 SelafinSeriesWriter::~SelafinSeriesWriter() {
-    if (mImpl && !mImpl->mClosed)
+    try {
         Close();
+    } catch (const std::exception& e) {
+        // A destructor must not throw; an explicit Close() is how a caller learns of it.
+        log::error("{}", e.what());
+    }
 }
 
 SelafinSeriesWriter::SelafinSeriesWriter(SelafinSeriesWriter&&) noexcept = default;
@@ -444,11 +458,12 @@ void SelafinSeriesWriter::Write(double Time, const Mesh& rMesh) {
 void SelafinSeriesWriter::Close() {
     if (!mImpl || mImpl->mClosed)
         return;
-    if (mImpl->mStream.is_open()) {
-        mImpl->mStream.flush();
-        mImpl->mStream.close();
-    }
     mImpl->mClosed = true;
+    if (mImpl->mStream.is_open()) {
+        mImpl->mStream.close();
+        if (!mImpl->mStream)
+            throw WriteError("meshio++: selafin: failed writing " + mImpl->mPath);
+    }
 }
 
 std::size_t SelafinSeriesWriter::NumSteps() const {

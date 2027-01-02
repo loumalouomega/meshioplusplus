@@ -1,9 +1,12 @@
+import inspect
 import pathlib
 
 import numpy as np
 
 from .._colormap import NAMES as CMAP_NAMES
-from .._helpers import _filetypes_from_path, read, write
+from .._common import warn
+from .._exceptions import ReadError
+from .._helpers import _filetypes_from_path, _get_writer, read, write
 from ._common import add_io_args
 from ._json import emit_json
 
@@ -30,14 +33,21 @@ def add_args(parser):
         help="write a .vtu's arrays as raw binary in one <AppendedData> section "
         "(no base64)",
     )
+    parser.add_argument(
+        "--share-faces",
+        action="store_true",
+        help="store a polyhedron face shared by two cells once (.vtu and .vtkhdf); "
+        "smaller, but older VTK readers do not know the layout",
+    )
     parser.add_argument("outfile", type=str, help="mesh file to be written to")
     parser.add_argument(
         "--compression",
-        choices=["gzip"],
+        choices=["gzip", "meshopt"],
         default=None,
         help=(
-            "gzip every file of an OpenFOAM case (points.gz, faces.gz, ...), as "
-            "writeCompression on does; refused for any other output format"
+            "gzip: every file of an OpenFOAM case (points.gz, faces.gz, ...), as "
+            "writeCompression on does; meshopt: the vertex and index data of a "
+            "glTF file; refused for any other output format"
         ),
     )
     parser.add_argument(
@@ -101,7 +111,7 @@ def add_args(parser):
         default=None,
         metavar="N",
         help=(
-            "keep only this piece of a partitioned file (VTKHDF partitions or "
+            "keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or "
             "composite blocks): 0 is the first, negative counts from the end "
             "(-1 = last). By default every piece is merged into one mesh with "
             "one cell region per piece. Out of range is an error naming the "
@@ -137,6 +147,16 @@ def add_args(parser):
             "STEP and IGES: the sewing tolerance, as a length; 0 (default) is "
             "1e-5 of the bounding-box diagonal when healing, and a positive "
             "value sews even without --heal"
+        ),
+    )
+    parser.add_argument(
+        "--cad-geometry",
+        choices=["auto", "brep", "tessellated"],
+        default="auto",
+        help=(
+            "STEP: read the B-rep, which needs OpenCASCADE, or the triangles an "
+            "AP242 file stores; auto (default) takes the B-rep when the file "
+            "holds one and OpenCASCADE is there"
         ),
     )
     seq = parser.add_argument_group(
@@ -352,6 +372,17 @@ def _encoding_kwargs(args, outfile=None):
             if outfile is not None
             else None
         )
+        if compression == "meshopt":
+            if _SUFFIX_FORMAT.get(fmt, fmt) != "gltf":
+                raise ValueError(
+                    f"--compression: format '{fmt}' has no meshopt variant "
+                    "(only gltf does)"
+                )
+            if args.ascii or args.appended:
+                raise ValueError(
+                    "--compression and --ascii/--appended are mutually exclusive"
+                )
+            return {"compression": compression}
         if fmt != "openfoam":
             raise ValueError(
                 f"--compression: format '{fmt}' has no gzipped variant here "
@@ -378,6 +409,21 @@ def _encoding_kwargs(args, outfile=None):
                 "(only vtu does)"
             )
     return {"binary": True, "appended": True}
+
+
+def _check_share_faces(args):
+    """Refuse ``--share-faces`` where it means nothing, before the read."""
+    if args.compression is not None:
+        raise ValueError("--share-faces and --compression are mutually exclusive")
+    fmt = (
+        args.output_format
+        or (_filetypes_from_path(pathlib.Path(args.outfile)) or [None])[0]
+    )
+    if fmt not in ("vtu", "vtkhdf"):
+        raise ValueError(
+            f"--share-faces: format '{fmt}' cannot share polyhedron faces "
+            "(vtu and vtkhdf can)"
+        )
 
 
 def _wants_sequence(args):
@@ -470,6 +516,25 @@ def _convert_sequence(args, arrays, write_kwargs):
     return 0
 
 
+def _float_kwargs(args):
+    """``--float-format`` as a writer's keyword, or a note where it has none."""
+    if args.float_format is None:
+        return {}
+    try:
+        fmt = args.output_format or _filetypes_from_path(pathlib.Path(args.outfile))[0]
+    except ReadError:
+        return {}  # the write reports the extension
+    writer = _get_writer(fmt)
+    if writer is not None:
+        names = inspect.signature(writer).parameters
+        if "float_fmt" not in names and not any(
+            p.kind is inspect.Parameter.VAR_KEYWORD for p in names.values()
+        ):
+            warn(f"--float-format does not apply to '{fmt}' and is ignored.")
+            return {}
+    return {"float_fmt": args.float_format}
+
+
 def convert(args):
     if args.points_only and args.arrays is not None:
         raise ValueError("--points-only and --arrays are mutually exclusive")
@@ -492,11 +557,17 @@ def convert(args):
             )
         if args.compression is not None:
             raise ValueError("--compression is not available for a sequence")
+        if args.share_faces:
+            raise ValueError("--share-faces is not available for a sequence")
         write_kwargs = dict(color_kwargs)
         if args.float_format is not None:
             write_kwargs["float_fmt"] = args.float_format
         write_kwargs.update(_encoding_kwargs(args))
         return _convert_sequence(args, arrays, write_kwargs)
+
+    if args.share_faces:
+        _check_share_faces(args)
+    float_kwargs = _float_kwargs(args)
 
     # read mesh data
     if getattr(args, "cloud", None) is not None:
@@ -521,11 +592,19 @@ def convert(args):
                 "--mesh-name cannot be combined with selective arrays or pieces"
             )
         mesh = med.read(args.infile, time_step=args.time_step, mesh_name=args.mesh_name)
-    elif getattr(args, "heal", False) or getattr(args, "sew_tolerance", 0.0) > 0.0:
+    elif (
+        getattr(args, "heal", False)
+        or getattr(args, "sew_tolerance", 0.0) > 0.0
+        or getattr(args, "cad_geometry", "auto") != "auto"
+    ):
         from ..step import _read_healed
 
         mesh = _read_healed(
-            args.infile, args.input_format, args.heal, args.sew_tolerance
+            args.infile,
+            args.input_format,
+            args.heal,
+            args.sew_tolerance,
+            args.cad_geometry,
         )
     else:
         mesh = read(
@@ -562,10 +641,10 @@ def convert(args):
             mesh.cell_data_to_sets(key)
 
     # write it out
-    kwargs = {"file_format": args.output_format}
-    if args.float_format is not None:
-        kwargs["float_fmt"] = args.float_format
+    kwargs = {"file_format": args.output_format, **float_kwargs}
     kwargs.update(_encoding_kwargs(args, args.outfile))
+    if args.share_faces:
+        kwargs["share_faces"] = True
     kwargs.update(color_kwargs)
 
     write(args.outfile, mesh, **kwargs)

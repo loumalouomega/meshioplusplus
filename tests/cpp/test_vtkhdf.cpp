@@ -473,7 +473,7 @@ TEST(Vtkhdf, ReadRejectsANonHdf5File) {
 }
 
 TEST(Vtkhdf, UnsupportedTypesAreNamed) {
-    for (const char* type : {"ImageData", "OverlappingAMR", "HyperTreeGrid", "Table"}) {
+    for (const char* type : {"ImageData", "OverlappingAMR", "HyperTreeGrid"}) {
         VtkhdfTempFile f;
         {
             h5::Hid file = h5::create_file(f.mPath);
@@ -654,34 +654,24 @@ void vtkhdf_write_raw_polydata(const std::string& rPath, bool Strips, bool PolyV
 }
 }  // namespace
 
-TEST(Vtkhdf, PolyDataConstructsWithoutAMeshioTypeAreRefusedOrSkipped) {
+TEST(Vtkhdf, PolyDataCellsOfSeveralPartsAreReadAsThem) {
     struct Case {
         bool mStrips, mPolyVertex, mPolyLine;
-        const char* mWhat;
-        std::size_t mKept;
+        std::vector<std::pair<std::string, std::size_t>> mBlocks;
     };
     for (const Case& c :
-         {Case{true, false, false, "triangle-strip", 3}, Case{false, true, false, "poly-vertex", 2},
-          Case{false, false, true, "poly-line", 2}}) {
-        SCOPED_TRACE(c.mWhat);
+         {Case{true, false, false, {{"vertex", 1}, {"line", 1}, {"triangle", 3}}},
+          Case{false, true, false, {{"vertex", 3}, {"line", 1}, {"triangle", 1}}},
+          Case{false, false, true, {{"vertex", 1}, {"line", 2}, {"triangle", 1}}}}) {
         VtkhdfTempFile f;
         vtkhdf_write_raw_polydata(f.mPath, c.mStrips, c.mPolyVertex, c.mPolyLine);
-        try {
-            meshioplusplus::read_vtkhdf(f.mPath);
-            FAIL() << "strict read must refuse " << c.mWhat;
-        } catch (const meshioplusplus::ReadError& e) {
-            EXPECT_NE(std::string(e.what()).find(c.mWhat), std::string::npos);
+        const mt::Mesh m = meshioplusplus::read_vtkhdf(f.mPath);
+        ASSERT_EQ(m.NumCellBlocks(), c.mBlocks.size());
+        for (std::size_t i = 0; i < m.NumCellBlocks(); ++i) {
+            EXPECT_EQ(m.Cells(i).Type(), c.mBlocks[i].first);
+            EXPECT_EQ(m.Cells(i).NumCells(), c.mBlocks[i].second);
+            EXPECT_EQ(m.CellData("c", i).Size(), c.mBlocks[i].second);
         }
-        meshioplusplus::ReadOptions lenient;
-        lenient.mLenient = true;
-        mt::Mesh m = meshioplusplus::read_vtkhdf(f.mPath, lenient);
-        std::size_t n = 0, rows = 0;
-        for (std::size_t i = 0; i < m.NumCellBlocks(); ++i)
-            n += m.Cells(i).NumCells();
-        for (std::size_t i = 0; i < m.CellDataNumBlocks("c"); ++i)
-            rows += m.CellData("c", i).Size();
-        EXPECT_EQ(n, c.mKept);     // the unrepresentable cell is dropped...
-        EXPECT_EQ(rows, c.mKept);  // ...with its cell-data row
     }
 }
 
@@ -1046,6 +1036,41 @@ meshioplusplus::NDArray vtkhdf_test_ints(std::vector<std::int32_t> Values,
 
 }  // namespace
 
+TEST(Vtkhdf, TransientOverlappingAmrReadsOneStepsBoxes) {
+    VtkhdfTempFile f;
+    {
+        h5::Hid file = h5::create_file(f.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        h5::write_attr_int_array(g, "Version", {2, 2});
+        h5::write_attr_string_fixed(g, "Type", "OverlappingAMR");
+        vtkhdf_test_put_doubles(g, "Origin", {0, 0, 0});
+        h5::Hid steps = h5::create_group(g, "Steps");
+        h5::write_attr_int(steps, "NSteps", 2);
+        // The finer level has a box at the second step only.
+        for (int lv = 0; lv < 2; ++lv) {
+            h5::Hid level = h5::create_group(g, "Level" + std::to_string(lv));
+            const double h = lv == 0 ? 1.0 : 0.5;
+            vtkhdf_test_put_doubles(level, "Spacing", {h, h, h});
+            h5::Hid at = h5::create_group(steps, "Level" + std::to_string(lv));
+            h5::write_dataset(level, "AMRBox",
+                              lv == 0
+                                  ? vtkhdf_test_ints({0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0}, {2, 6})
+                                  : vtkhdf_test_ints({0, 1, 0, 1, 0, 1}, {1, 6}));
+            h5::write_dataset(at, "AMRBoxOffset", vtkhdf_test_ints({0, lv == 0 ? 1 : 0}, {2}));
+            h5::write_dataset(at, "NumberOfAMRBox", vtkhdf_test_ints({lv == 0 ? 1 : 0, 1}, {2}));
+        }
+    }
+    meshioplusplus::ReadOptions opts;
+    EXPECT_EQ(meshioplusplus::read_vtkhdf(f.mPath, opts).NumCellBlocks(), 1U);
+    opts.mTimeStep = 1;
+    const mt::Mesh mesh = meshioplusplus::read_vtkhdf(f.mPath, opts);
+    ASSERT_EQ(mesh.NumCellBlocks(), 2U);
+    EXPECT_EQ(mesh.Cells(0).NumCells(), 2U);
+    EXPECT_EQ(mesh.Cells(1).NumCells(), 8U);
+    opts.mTimeStep = 2;
+    EXPECT_THROW(meshioplusplus::read_vtkhdf(f.mPath, opts), meshioplusplus::ReadError);
+}
+
 TEST(Vtkhdf, OverlappingAmrLevelsAndBlanking) {
     VtkhdfTempFile f;
     {
@@ -1072,6 +1097,183 @@ TEST(Vtkhdf, OverlappingAmrLevelsAndBlanking) {
     EXPECT_EQ(meshioplusplus::detail::read_double(blanked, 0), 0.0);
     EXPECT_EQ(meshioplusplus::detail::read_double(blanked, 1), 1.0);
     EXPECT_EQ(mesh.CellData("vtkhdf:amr:level", 1).As<std::int64_t>()[0], 1);
+
+    // written back, the boxes are recovered from the points
+    VtkhdfTempFile g;
+    meshioplusplus::write_vtkhdf(g.mPath, mesh, 0, meshioplusplus::VtkhdfType::OverlappingAMR);
+    const mt::Mesh back = meshioplusplus::read_vtkhdf(g.mPath);
+    ASSERT_EQ(back.NumCellBlocks(), 2U);
+    ASSERT_EQ(back.NumPoints(), 45U);
+    for (std::size_t i = 0; i < 45 * 3; ++i)
+        EXPECT_NEAR(back.Points().As<double>()[i], mesh.Points().As<double>()[i], 1e-12);
+    EXPECT_EQ(meshioplusplus::detail::read_double(back.CellData("vtkhdf:amr:blanked", 0), 1), 1.0);
+}
+
+TEST(Vtkhdf, OverlappingAmrRefusesATetrahedralMesh) {
+    VtkhdfTempFile f;
+    EXPECT_THROW(meshioplusplus::write_vtkhdf(f.mPath, mt::tet_mesh(), 0,
+                                              meshioplusplus::VtkhdfType::OverlappingAMR),
+                 meshioplusplus::WriteError);
+}
+
+// ---------------------------------------------------------------------------
+// tables, structured grids, block names, pixels and voxels
+// ---------------------------------------------------------------------------
+TEST(VtkhdfTable, ColumnsOfAStepAreFieldData) {
+    VtkhdfTempFile f;
+    {
+        h5::Hid file = h5::create_file(f.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        vtkhdf_raw_type(g, "Table", 2, 8);
+        h5::write_dataset(g, "NumberOfRows", vtkhdf_test_i64({2, 3}));
+        h5::Hid rows = h5::create_group(g, "RowData");
+        h5::write_dataset(rows, "x", mt::data_array({0, 1, 10, 11, 12}));
+        h5::write_dataset(rows, "fixed", mt::data_array({7, 8, 9}));
+        h5::Hid s = h5::create_group(g, "Steps");
+        h5::write_attr_int(s, "NSteps", 2);
+        h5::write_dataset(s, "Values", mt::data_array({0.5, 1.5}));
+        h5::Hid o = h5::create_group(s, "RowDataOffsets");
+        h5::write_dataset(o, "x", vtkhdf_test_i64({0, 2}));
+    }
+    const mt::Mesh first = meshioplusplus::read_vtkhdf(f.mPath);
+    EXPECT_EQ(first.NumPoints(), 0u);
+    EXPECT_EQ(first.NumCellBlocks(), 0u);
+    EXPECT_EQ(vtkhdf_test_doubles(first.FieldData("x")), (std::vector<double>{0, 1}));
+    meshioplusplus::ReadOptions last;
+    last.mTimeStep = -1;
+    const mt::Mesh second = meshioplusplus::read_vtkhdf(f.mPath, last);
+    EXPECT_EQ(vtkhdf_test_doubles(second.FieldData("x")), (std::vector<double>{10, 11, 12}));
+    EXPECT_EQ(vtkhdf_test_doubles(second.FieldData("fixed")), (std::vector<double>{7, 8, 9}));
+    EXPECT_EQ(vtkhdf_test_doubles(second.FieldData("meshio:time")), std::vector<double>{1.5});
+    EXPECT_EQ(meshioplusplus::read_vtkhdf_metadata(f.mPath, {}).mTimeValues,
+              (std::vector<double>{0.5, 1.5}));
+    {
+        // More rows than a column holds.
+        h5::Hid file(H5Fopen(f.mPath.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose);
+        h5::Hid g = h5::open_group(file, "VTKHDF");
+        H5Ldelete(g, "NumberOfRows", H5P_DEFAULT);
+        h5::write_dataset(g, "NumberOfRows", vtkhdf_test_i64({2, 99}));
+    }
+    EXPECT_THROW(meshioplusplus::read_vtkhdf(f.mPath, last), meshioplusplus::ReadError);
+}
+
+TEST(VtkhdfStructured, WritesDenseGridsAsVtkDoes) {
+    meshioplusplus::detail::LatticeSpec spec;
+    spec.mOrigin = {0.0, 0.0, 0.0};
+    spec.mSpacing = {1.0, 1.0, 1.0};
+    spec.mDims = {3, 2, 1};
+    mt::Mesh mesh = meshioplusplus::detail::lattice_build_mesh(spec);
+    std::vector<double> u(mesh.NumPoints());
+    std::iota(u.begin(), u.end(), 0.0);
+    mesh.AddPointData("u", mt::data_array(u));
+    for (const auto type : {meshioplusplus::VtkhdfType::RectilinearGrid,
+                            meshioplusplus::VtkhdfType::StructuredGrid}) {
+        const bool rectilinear = type == meshioplusplus::VtkhdfType::RectilinearGrid;
+        VtkhdfTempFile f;
+        meshioplusplus::write_vtkhdf(f.mPath, mesh, 4, type);
+        {
+            h5::Hid file = h5::open_file_read(f.mPath);
+            h5::Hid g = h5::open_group(file, "VTKHDF");
+            EXPECT_EQ(h5::read_attr_string(g, "Type"),
+                      rectilinear ? "RectilinearGrid" : "StructuredGrid");
+            EXPECT_EQ(h5::read_attr_int_array(g, "Version"), (I64Vec{2, 7}));
+            EXPECT_EQ(h5::read_attr_int_array(g, "Dimensions"), (I64Vec{4, 3, 2}));
+            if (rectilinear)
+                EXPECT_EQ(h5::dataset_shape(g, "YCoordinates"), (std::vector<std::size_t>{3}));
+            else
+                EXPECT_EQ(h5::dataset_shape(g, "Points"), (std::vector<std::size_t>{2, 3, 4, 3}));
+        }
+        const mt::Mesh back = meshioplusplus::read_vtkhdf(f.mPath);
+        EXPECT_EQ(vtkhdf_test_doubles(back.Points()), vtkhdf_test_doubles(mesh.Points()));
+        EXPECT_EQ(vtkhdf_test_doubles(back.PointData("u")), u);
+        EXPECT_THROW(meshioplusplus::write_vtkhdf(f.mPath, mt::tet_mesh(), 4, type),
+                     meshioplusplus::WriteError);
+        EXPECT_THROW(meshioplusplus::write_vtkhdf(f.mPath, mesh, 4, type, {2, 6}),
+                     meshioplusplus::WriteError);
+    }
+}
+
+TEST(VtkhdfStructured, StepOffsetsMoveTheGeometry) {
+    VtkhdfTempFile f, p;
+    {
+        h5::Hid file = h5::create_file(f.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        vtkhdf_raw_type(g, "RectilinearGrid", 2, 7);
+        h5::write_attr_int_array(g, "Dimensions", {2, 2, 2});
+        h5::write_dataset(g, "XCoordinates", mt::data_array({0, 1, 0, 5}));
+        h5::write_dataset(g, "YCoordinates", mt::data_array({0, 1}));
+        h5::write_dataset(g, "ZCoordinates", mt::data_array({0, 1}));
+        h5::Hid s = h5::create_group(g, "Steps");
+        h5::write_attr_int(s, "NSteps", 2);
+        h5::write_dataset(s, "XCoordinatesOffsets", vtkhdf_test_i64({0, 2}));
+    }
+    meshioplusplus::ReadOptions last;
+    last.mTimeStep = 1;
+    EXPECT_EQ(vtkhdf_test_doubles(meshioplusplus::read_vtkhdf(f.mPath).Points())[3], 1.0);
+    EXPECT_EQ(vtkhdf_test_doubles(meshioplusplus::read_vtkhdf(f.mPath, last).Points())[3], 5.0);
+    {
+        h5::Hid file = h5::create_file(p.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        vtkhdf_raw_type(g, "StructuredGrid", 2, 7);
+        h5::write_attr_int_array(g, "Dimensions", {2, 1, 1});
+        mt::NDArray points = mt::data_array({0, 0, 0, 1, 0, 0, 0, 0, 0, 3, 0, 0});
+        points.Reshape({2, 1, 1, 2, 3});
+        h5::write_dataset(g, "Points", points);
+        h5::Hid s = h5::create_group(g, "Steps");
+        h5::write_attr_int(s, "NSteps", 3);
+        h5::write_dataset(s, "PointOffsets", vtkhdf_test_i64({0, 1, 2}));
+    }
+    EXPECT_EQ(vtkhdf_test_doubles(meshioplusplus::read_vtkhdf(p.mPath).Points())[3], 1.0);
+    EXPECT_EQ(vtkhdf_test_doubles(meshioplusplus::read_vtkhdf(p.mPath, last).Points())[3], 3.0);
+    last.mTimeStep = 2;  // an offset past the dataset
+    EXPECT_THROW(meshioplusplus::read_vtkhdf(p.mPath, last), meshioplusplus::ReadError);
+}
+
+TEST(Vtkhdf, NameAttributesOverrideGroupNames) {
+    for (const auto type : {meshioplusplus::VtkhdfType::PartitionedDataSetCollection,
+                            meshioplusplus::VtkhdfType::MultiBlockDataSet}) {
+        VtkhdfTempFile f;
+        meshioplusplus::write_vtkhdf(f.mPath, vtkhdf_test_region_mesh(), 4, type);
+        {
+            h5::Hid file(H5Fopen(f.mPath.c_str(), H5F_ACC_RDWR, H5P_DEFAULT), H5Fclose);
+            h5::Hid g = h5::open_group(file, "VTKHDF");
+            h5::Hid zeta = h5::open_group(g, "zeta");
+            h5::write_attr_string(zeta, "Name", "Left wing (upper)");
+        }
+        const mt::Mesh back = meshioplusplus::read_vtkhdf(f.mPath);
+        ASSERT_EQ(back.NumRegions(), 2u);
+        EXPECT_EQ(back.Region(0).mName, "Left wing (upper)");
+        EXPECT_EQ(back.Region(1).mName, "alpha");
+    }
+}
+
+TEST(Vtkhdf, PixelsAndVoxelsAreQuadsAndHexahedra) {
+    VtkhdfTempFile f;
+    {
+        h5::Hid file = h5::create_file(f.mPath);
+        h5::Hid g = h5::create_group(file, "VTKHDF");
+        vtkhdf_raw_type(g, "UnstructuredGrid", 2, 0);
+        h5::write_dataset(g, "NumberOfPoints", vtkhdf_test_i64({8}));
+        h5::write_dataset(g, "NumberOfCells", vtkhdf_test_i64({2}));
+        h5::write_dataset(g, "NumberOfConnectivityIds", vtkhdf_test_i64({12}));
+        std::vector<double> pts;
+        for (int k = 0; k < 8; ++k)
+            for (const int bit : {k & 1, (k >> 1) & 1, k >> 2})
+                pts.push_back(bit);
+        h5::write_dataset(g, "Points", mt::data_array(pts, 3));
+        h5::write_dataset(g, "Connectivity", vtkhdf_test_i64({0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3}));
+        h5::write_dataset(g, "Offsets", vtkhdf_test_i64({0, 8, 12}));
+        mt::NDArray types = mt::NDArray::Uninit(meshioplusplus::DType::UInt8, {2});
+        types.As<std::uint8_t>()[0] = 11;
+        types.As<std::uint8_t>()[1] = 8;
+        h5::write_dataset(g, "Types", types);
+    }
+    const mt::Mesh m = meshioplusplus::read_vtkhdf(f.mPath);
+    ASSERT_EQ(m.NumCellBlocks(), 2u);
+    EXPECT_EQ(m.Cells(0).Type(), "hexahedron");
+    EXPECT_EQ(m.Cells(1).Type(), "quad");
+    EXPECT_EQ(vtkhdf_test_ints(m.Cells(0).Conn()), (I64Vec{0, 1, 3, 2, 4, 5, 7, 6}));
+    EXPECT_EQ(vtkhdf_test_ints(m.Cells(1).Conn()), (I64Vec{0, 1, 3, 2}));
 }
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

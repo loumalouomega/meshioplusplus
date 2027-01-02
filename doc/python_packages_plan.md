@@ -4,13 +4,13 @@ The design pass for roadmap 4.7 (3.7 since the operations section closed): one M
 
 ## The problem
 
-The PyPI wheel is one extension, `meshioplusplus._core`, with OpenCASCADE 7.6.3 linked into it statically (`wheels.yml`, `-DMESHIOPLUSPLUS_REQUIRE_OCCT=ON`). Every wheel is therefore `MIT AND (LGPL-2.1-only WITH OCCT-exception-1.0)`, including for a user who never reads a STEP file, and every redistributor inherits the LGPL's relinking obligation, which the project meets only by documenting a rebuild from source ([third-party notices](https://github.com/loumalouomega/meshioplusplus/blob/main/THIRD_PARTY_NOTICES.md)). Netgen and MMG are never in a wheel at all, so `tetrahedralize` keeps no surface and `adapt`, `discretize_levelset`, `mesh_domain` and `move` raise for every pip user. Meanwhile libraries with no licence conflict (HDF5, netCDF, CGNS, zstd, lz4, bzip2, KaHIP) are left out too, and the formats they serve run on Python fallbacks.
+The PyPI wheel is one extension, `meshioplusplus._core`, with OpenCASCADE 7.6.3 linked into it statically (`wheels.yml`, `-DMESHIOPLUSPLUS_REQUIRE_OCCT=ON`). Every wheel is therefore `MIT AND (LGPL-2.1-only WITH OCCT-exception-1.0)`, including for a user who never reads a STEP file, and every redistributor inherits the LGPL's relinking obligation, which the project meets only by documenting a rebuild from source ([third-party notices](https://github.com/loumalouomega/meshioplusplus/blob/master/THIRD_PARTY_NOTICES.md)). Netgen and MMG are never in a wheel at all, so `tetrahedralize` keeps no surface and `adapt`, `discretize_levelset`, `mesh_domain` and `move` raise for every pip user. Meanwhile libraries with no licence conflict (HDF5, netCDF, CGNS, zstd, lz4, bzip2, KaHIP) are left out too, and the formats they serve run on Python fallbacks.
 
 ## The target
 
 | Wheel | Carries | Licence | Depends on |
 | --- | --- | --- | --- |
-| `meshioplusplus` | `_core`, the shared core `libmeshioplusplus_core`, its headers and CMake package; zlib, pugixml, nlohmann/json, gidpost, then HDF5, netCDF, CGNS, zstd, lz4, bzip2, KaHIP and Eigen (phase 5) | MIT (MIT AND MPL-2.0 once Eigen is in) | numpy, rich |
+| `meshioplusplus` | `_core`, the shared core `libmeshioplusplus_core`, its headers and CMake package; zlib, pugixml, gidpost, then HDF5, netCDF, CGNS, zstd, lz4, bzip2, KaHIP and Eigen (phase 5) | MIT (MIT AND MPL-2.0 once Eigen is in) | numpy, rich |
 | `meshioplusplus-occt` | `meshioplusplus_occt._occt`: STEP and IGES reading, `fit_cad`'s OpenCASCADE backend, OpenCASCADE as shared libraries | MIT AND (LGPL-2.1-only WITH OCCT-exception-1.0) | `meshioplusplus==X.Y.Z` |
 | `meshioplusplus-netgen` | `meshioplusplus_netgen._netgen`: `tetrahedralize`'s Netgen backend, nglib and ngcore as shared libraries | MIT AND LGPL-2.1-only | `meshioplusplus==X.Y.Z` |
 | `meshioplusplus-mmg` | `meshioplusplus_mmg._mmg`: `adapt`, `discretize_levelset`, `mesh_domain`, `move` (without ELAS), libmmg as a shared library | MIT AND LGPL-3.0-or-later | `meshioplusplus==X.Y.Z` |
@@ -63,15 +63,15 @@ Two consequences need care:
 
 ### The add-on wheels
 
-Each add-on is its own project under `packages/python/meshioplusplus-<name>/`, with a `pyproject.toml` whose scikit-build-core build points `cmake.source-dir` at the repository root with `-DMESHIOPLUSPLUS_ADDON=<name>`. Its build requirements are `meshioplusplus==X.Y.Z`, pybind11 and the library itself (OpenCASCADE from `build/build-occt.sh --shared`, Netgen and MMG from new `build/build-netgen.sh` and the existing `build/build-mmg.sh`). The extension module is about a hundred lines:
+Each add-on is its own project under `packages/python/meshioplusplus-<name>/`, with a `pyproject.toml` whose scikit-build-core build points `cmake.source-dir` at the repository root with `-DMESHIOPLUSPLUS_ADDON=<name>`. Its build requirements are `meshioplusplus==X.Y.Z` and the library itself (OpenCASCADE from `build/build-occt.sh --shared`, Netgen and MMG from new `build/build-netgen.sh` and the existing `build/build-mmg.sh`). The extension module is one macro of `src/cpp/providers/addon_module.hpp`, which calls the registration and names the versions:
 
 ```cpp
-PYBIND11_MODULE(_occt, m) {
-    meshioplusplus::providers::register_occt();     // the CAD kernel and the step/iges readers
-    m.attr("__version__") = MESHIOPLUSPLUS_VERSION_STRING;
-    m.attr("__occt_version__") = OCC_VERSION_COMPLETE;
-}
+MESHIOPLUSPLUS_ADDON_MODULE(_occt, "OpenCASCADE CAD kernel for meshio++",
+                            meshioplusplus::providers::register_occt, "__occt_version__",
+                            OCC_VERSION_COMPLETE)
 ```
+
+It uses only Python's limited API, without pybind11, so one `cp311-abi3` wheel per platform serves every Python with a GIL from 3.11 on (`wheel.py-api` in the add-on's `pyproject.toml`). A free-threaded Python has no such ABI before 3.15 and gets its own wheel, `cp314t` and `cp315t`. cibuildwheel builds the `abi3` wheel on 3.11, audits it with `abi3audit` and runs the smoke test with that file on every later Python.
 
 Meshes never cross a Python boundary: the base `_core` converts the arguments, calls `fit_cad`, and the core reaches the provider in-process. The add-on's Python package is just its `__init__.py`, which imports `_occt`, and an entry point:
 
@@ -118,7 +118,7 @@ Each phase lands on its own, with the monolithic builds green and unchanged in b
    - The extras, and the version-bump table in `AGENTS.md` gaining the add-on `pyproject.toml` files.
    - `LICENSE-BINARIES.md` and `THIRD_PARTY_NOTICES.md` per wheel; [installation](./installation.md) rewritten around the split, with a migration note.
    - The PyPI trusted publishers for the three new projects.
-7. **Native consumers, optional (M).** The release CLI binaries and the C API could load the same providers as shared plugins (`MESHIOPLUSPLUS_PLUGIN_PATH`, an exported `extern "C" meshioplusplus_register_plugin()`), so the CLI archives could split too. Until then they keep OpenCASCADE linked statically, and their licence is unchanged.
+7. **Native consumers, optional (M).** The release CLI binaries and the C API could load the same providers as shared plugins (`MESHIOPLUSPLUS_PLUGIN_PATH`, an exported `extern "C" meshioplusplus_register_plugin()`), so the CLI archives could split too. Until then they keep OpenCASCADE linked statically, and their licence is unchanged. (Done since, through a [C contract](./c_abi_plugins_plan.md): the CLI archives stay whole and a second archive carries the plugins.)
 
 Altogether **L to XL**: about a month for phases 0 to 3, which deliver the MIT base wheel and OpenCASCADE as an add-on, and as much again for the rest.
 

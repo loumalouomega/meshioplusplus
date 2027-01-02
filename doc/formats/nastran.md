@@ -58,7 +58,7 @@ Real fields accept Nastran's compressed exponent (`1.5+1`, `.7E1`, `-2.45-16`); 
 | `CQUAD8` | `quad8` | `CELAS1` (first grid) | `vertex` |
 | `CQUAD9` | `quad9` | | |
 
-The writer emits `CBAR`, `CTRIA3`, `CTRIA6`, `CQUAD4`, `CQUAD8`, `CQUAD9`, `CTETRA`, `CPYRA`, `CPENTA`, `CHEXA` and `CELAS1`, the solids with 10/13/15/20 grids for their quadratic forms. Before v16.1.0 both writers emitted the internal names `CTETRA_`, `CPYRA_`, `CPENTA_` and `CHEXA_` for those, which no solver accepts.
+The writer emits `CBAR`, `CTRIA3`, `CTRIA6`, `CQUAD4`, `CQUAD8`, `CQUAD9`, `CTETRA`, `CPYRAM`, `CPENTA`, `CHEXA` and `CELAS1`, the solids with 10/13/15/20 grids for their quadratic forms. `CPYRAM` is Nastran's name; releases before v24.0.0 wrote OptiStruct's `CPYRA`, which Nastran tools skip (both are read). Before v16.1.0 both writers emitted the internal names `CTETRA_`, `CPYRA_`, `CPENTA_` and `CHEXA_` for those, which no solver accepts.
 
 Node-order permutations, meshio++ slot `j` ← Nastran slot `P[j]`:
 
@@ -98,7 +98,7 @@ These are comments, so no solver sees them, and both engines write the same byte
 ## Data mapping
 
 - `point_data["nastran:ref"]` — the `GRID` card's CP field, when any card fills it; a blank field reads as 0 (the basic system).
-- `cell_data["nastran:ref"]` — the element card's PID field, when any card fills it; a blank field reads as 0. The writer writes 0 as a blank field.
+- `cell_data["nastran:ref"]` — the element card's PID field, when any card fills it; a blank field reads as 0. The writer writes 0 as a blank field, and property 1 for every cell of a mesh without this array: only bars and linear shells have a default property, so a solid with a blank field is an error in Nastran. No property cards (`PSOLID`, `PSHELL`, …) are written.
 - `mesh.regions` — HyperMesh components and OptiStruct sets (above).
 - `mesh.points_id` / `mesh.cells_id` — attributes (not data-dict entries) holding the original `GRID`/element ids; set by both engines.
 
@@ -106,9 +106,9 @@ These are comments, so no solver sees them, and both engines write the same byte
 
 - The **16-character float encoding** of `GRID*` coordinates differs between the engines: the Python writer uses `np.format_float_scientific(precision=11)` with `E`; the C++ writer takes the shortest string (precision 0 to 11) that round-trips through `strtod`. Both fit the field; the text is not identical.
 - The C++ writer's first line is the comment `$ meshioplusplus-cpp-nastran`, then the provenance tag; the Python writer writes only the tag. The sentinel is vestigial: the C++ reader of releases before 16.1 accepted only files carrying it.
-- `CBAR`/`CBEAM`/`CBUSH`/`CBUSH1D`/`CGAP` lose their orientation vector or third grid on read, and the writer writes 2-noded `CBAR`s without one.
+- `CBAR`/`CBEAM`/`CBUSH`/`CBUSH1D`/`CGAP` lose their orientation vector or third grid on read, and the writer gives every `CBAR` one of its own, which the card requires: the coordinate axis the bar is furthest from. Replace it where the section's orientation matters.
 - Coordinates are read raw: a `GRID`'s CP system is kept in `nastran:ref`, not applied.
-- A deck without `BEGIN BULK` (a bare include file) is refused.
+- A deck without `BEGIN BULK` (an include or punch file, and what Gmsh writes) is read as bulk data from its first line when it holds a `GRID` card, and refused otherwise.
 - Points are promoted to 3D on write if given 2D, with a warning (Python writer).
 
 ## Notes

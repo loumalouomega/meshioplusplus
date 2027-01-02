@@ -22,6 +22,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numbers>
 
 // Project includes
 #include "meshioplusplus/log.hpp"
@@ -34,12 +35,11 @@
 #include "sparse_solve.hpp"
 #include "surface_validate.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kPnPi = 3.14159265358979323846;
+constexpr double kPnPi = std::numbers::pi;
 
 // A piece of a patch side: chain parameters `[mTb, mTe]` (in the side's
 // direction) on side parameters `[mS0, mS1]`.
@@ -310,6 +310,7 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
     for (std::size_t c = 0; c < nc; ++c) {
         const QuadChain& ch = rLayout.mChains[c];
         std::vector<PatchVec> poly;
+        poly.reserve(ch.mVerts.size());
         for (std::size_t v : ch.mVerts)
             poly.push_back(rPts[v]);
         std::sort(held[c].begin(), held[c].end());
@@ -1092,6 +1093,7 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
     const auto rebuild_sides = [&](PnPatch& rP, const std::vector<BsplineCurve>& rChains) {
         for (PnSide& side : rP.mSides) {
             std::vector<BsplineCurve> parts;
+            parts.reserve(side.mSegments.size());
             for (const PnSegment& seg : side.mSegments)
                 parts.push_back(bspline_curve_segment(rChains[seg.mChain], seg.mTb, seg.mTe));
             side.mCurve = bspline_curve_join(parts, side.mLengths);
@@ -1149,8 +1151,8 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
                 m.assign(nu * nv, PnPoleMap{});
                 for (std::size_t j = 1; j + 1 < nv; ++j)
                     for (std::size_t q = 1; q + 1 < nu; ++q)
-                        m[q + nu * j].mTerms.push_back(
-                            {patch_base[i] + (q - 1) + (nu - 2) * (j - 1), 1.0});
+                        m[q + nu * j].mTerms.emplace_back(
+                            patch_base[i] + (q - 1) + (nu - 2) * (j - 1), 1.0);
                 // The boundary rows with every free pole at 0: the constants.
                 std::vector<std::size_t> used;
                 for (const PnSide& side : p.mSides)
@@ -1205,8 +1207,8 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
                         for (std::size_t pole = 0; pole < nu * nv; ++pole) {
                             const double w = bk.mPoles[3 * pole];
                             if (on_boundary(pole) && std::fabs(w) > 1e-14)
-                                m[pole].mTerms.push_back(
-                                    {static_cast<std::size_t>(chain_col[c][k]), w});
+                                m[pole].mTerms.emplace_back(
+                                    static_cast<std::size_t>(chain_col[c][k]), w);
                         }
                     }
                 }
@@ -1285,7 +1287,7 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
                     for (std::size_t a2 = 0; a2 <= p3; ++a2) {
                         const std::size_t pole = sp - p3 + a2;
                         if (chain_col[c][pole] >= 0)
-                            cols.push_back({static_cast<std::size_t>(chain_col[c][pole]), bt[a2]});
+                            cols.emplace_back(static_cast<std::size_t>(chain_col[c][pole]), bt[a2]);
                         else
                             for (std::size_t d = 0; d < 3; ++d)
                                 r[d] -= bt[a2] * cv.mPoles[pole][d];
@@ -1325,7 +1327,7 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
             for (std::size_t i = 0; i < np; ++i)
                 keep_ref[i] = out.mPatches[i].mRefinements;
             const SparseSolveReport rep =
-                csr_ic0_pcg(a, rhs.data(), x.data(), 1e-9, 20 * 3 * ncol + 200);
+                csr_ic0_pcg(a, rhs.data(), x.data(), 1e-9, std::size_t{60} * ncol + 200);
             // Write the solution back: the chains, each patch's sides and
             // poles (its boundary rows through its map), its parameters.
             for (std::size_t c = 0; c < nc; ++c)
@@ -1483,5 +1485,4 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

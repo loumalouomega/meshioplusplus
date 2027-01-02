@@ -16,6 +16,7 @@
 //
 //
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -104,7 +105,7 @@ public:
             const std::uint32_t v =
                 (std::uint32_t(p[4 * k]) << 24) | (std::uint32_t(p[4 * k + 1]) << 16) |
                 (std::uint32_t(p[4 * k + 2]) << 8) | std::uint32_t(p[4 * k + 3]);
-            float f;
+            float f = NAN;
             std::memcpy(&f, &v, 4);
             out[k] = static_cast<double>(f);
         }
@@ -255,7 +256,7 @@ Mesh read_radioss_anim(const std::string& rPath) {
     // exceed the file; this also keeps the products below inside int64.
     for (const std::int64_t n : counts)
         detail::checked_count(n, data.size(), "Radioss animation", "header");
-    c.Take(static_cast<std::size_t>(2 * 6 * std::max<std::int64_t>(nskew, 0)));
+    c.Take(static_cast<std::size_t>(std::int64_t{12} * std::max<std::int64_t>(nskew, 0)));
     const std::vector<double> coords = c.Floats(3 * nn);
 
     std::vector<AnimFamily> families;
@@ -268,7 +269,7 @@ Mesh read_radioss_anim(const std::string& rPath) {
         two.mPartEnds = c.Ints(np2);
         two.mPartTexts = c.Texts(np2, 50);
     }
-    c.Take(static_cast<std::size_t>(2 * 3 * nn));  // nodal normals
+    c.Take(static_cast<std::size_t>(std::int64_t{6} * nn));  // nodal normals
     std::vector<std::pair<std::string, std::vector<double>>> point_scalars;
     if (nfun + nefun) {
         const std::vector<std::string> names = c.Texts(nfun + nefun, 81);
@@ -689,11 +690,12 @@ Mesh read_radioss_anim(const std::string& rPath) {
     }
     for (const auto& [name, by_family] : scalars)
         mesh.AddCellData(
-            name, per_block(0, nan, DType::Float64, [&](std::size_t f, std::size_t e, double* p) {
-                const auto it = by_family.find(f);
-                if (it != by_family.end())
-                    *p = (*it->second)[e];
-            }));
+            name, per_block(0, nan, DType::Float64,
+                            [&r_families = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = r_families.find(f);
+                                if (it != r_families.end())
+                                    *p = (*it->second)[e];
+                            }));
     for (const auto& [name, by_family] : tensors) {
         bool nine = false, other = false;
         for (const auto& [f, wv] : by_family)
@@ -702,21 +704,22 @@ Mesh read_radioss_anim(const std::string& rPath) {
             throw ReadError("Radioss animation: '" + rPath +
                             "' names both a 1-D force set and a tensor '" + name + "'");
         const std::size_t width = nine ? 9 : 6;
-        mesh.AddCellData(name, per_block(width, nan, DType::Float64,
-                                         [&](std::size_t f, std::size_t e, double* p) {
-                                             const auto it = by_family.find(f);
-                                             if (it == by_family.end())
-                                                 return;
-                                             const std::size_t w = it->second.first;
-                                             const double* v = it->second.second->data() + e * w;
-                                             if (w == 3) {  // xx yy xy
-                                                 p[0] = v[0];
-                                                 p[1] = v[1];
-                                                 p[3] = v[2];
-                                             } else {
-                                                 std::copy(v, v + w, p);
-                                             }
-                                         }));
+        mesh.AddCellData(
+            name, per_block(width, nan, DType::Float64,
+                            [&r_families = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = r_families.find(f);
+                                if (it == r_families.end())
+                                    return;
+                                const std::size_t w = it->second.first;
+                                const double* v = it->second.second->data() + e * w;
+                                if (w == 3) {  // xx yy xy
+                                    p[0] = v[0];
+                                    p[1] = v[1];
+                                    p[3] = v[2];
+                                } else {
+                                    std::copy(v, v + w, p);
+                                }
+                            }));
     }
 
     // Parts -> cell regions (a part id can name a 1-D and a 2-D part).
@@ -785,7 +788,7 @@ public:
     }
     void Float(double Value) {
         const float f = static_cast<float>(Value);
-        std::uint32_t u;
+        std::uint32_t u = 0;
         std::memcpy(&u, &f, 4);
         Be32(u);
     }
@@ -971,7 +974,7 @@ std::string aw_state_bytes(const Mesh& rMesh, double Time) {
         for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
             const auto& reg = rMesh.Region(i);
             if (reg.mKind != RegionKind::Cell ||
-                reg.mName.rfind(kAnimThPrefix, 0) == 0)  // time-history items are not parts
+                reg.mName.starts_with(kAnimThPrefix))  // time-history items are not parts
                 continue;
             have_regions = true;
             const std::int64_t pid = reg.mTag >= 0 ? reg.mTag : static_cast<std::int64_t>(k + 1);
@@ -1022,7 +1025,7 @@ std::string aw_state_bytes(const Mesh& rMesh, double Time) {
         const std::string prefix(kAnimThPrefix);
         for (std::size_t i = 0; i < rMesh.NumRegions(); ++i) {
             const auto& reg = rMesh.Region(i);
-            if (reg.mName.rfind(prefix, 0) != 0)
+            if (!reg.mName.starts_with(prefix))
                 continue;
             const std::string label = reg.mName.substr(prefix.size());
             const detail::Int64View entries(reg.mEntries);
@@ -1129,12 +1132,14 @@ std::string aw_state_bytes(const Mesh& rMesh, double Time) {
     };
     auto masses_of = [&](const AwFamily& f) {
         std::vector<double> m;
+        m.reserve(f.mIndex.size());
         for (const std::size_t c : f.mIndex)
             m.push_back(have_emass ? emass[c] : 0.0);
         return m;
     };
     auto ids_of = [&](const AwFamily& f) {
         std::vector<std::int64_t> v;
+        v.reserve(f.mIndex.size());
         for (const std::size_t c : f.mIndex)
             v.push_back(have_eids ? eids[c] : static_cast<std::int64_t>(c + 1));
         return v;
@@ -1176,7 +1181,7 @@ std::string aw_state_bytes(const Mesh& rMesh, double Time) {
     out.Ints(pt2.mEnds);
     for (const std::string& t : pt2.mTexts)
         out.Text(t, 50);
-    out.Zeros(2 * 3 * nn);  // nodal normals
+    out.Zeros(std::size_t{6} * nn);  // nodal normals
     if (!scalars.empty() || !escalars.empty()) {
         for (const AwColumn& c : scalars)
             out.Text(c.mName, 81);

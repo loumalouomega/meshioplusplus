@@ -6,6 +6,7 @@ The engine is the core when it was built with ADIOS2, else the ``adios2``
 package: one process never holds both, since the package brings its own
 ADIOS2 libraries."""
 
+import os
 import pathlib
 import shutil
 import sys
@@ -28,6 +29,7 @@ if not HAS_CORE:
         pytest.skip("adios2 wheel crashes on Windows", allow_module_level=True)
 
 VTX = pathlib.Path(__file__).parent / "meshes" / "vtx"
+PVPYTHON = os.environ.get("MESHIOPLUSPLUS_PVPYTHON")
 NAMES = ["heat", "elastic", "quads", "heat_np2", "complex"]
 
 # VTK_LAGRANGE_* (type, nodes) -> meshio++ type, as the reader lowers them.
@@ -530,3 +532,73 @@ def test_the_twin_writes_the_blocks_and_the_reuse_policy_the_core_reads(tmp_path
         """
     )
     subprocess.run([sys.executable, "-c", check, str(tmp_path)], check=True)
+
+
+def test_parts_of_one_cell_type_share_one_types_value(tmp_path):
+    """An array of types, even of equal ones, leaves ParaView without cells."""
+    adios2 = pytest.importorskip("adios2")
+    if HAS_CORE:
+        pytest.skip("reads the raw file with the adios2 package")
+    mesh = _part_mesh()
+    meshioplusplus.write(tmp_path / "parts.bp", mesh, file_format="vtx")
+    meshioplusplus.write(tmp_path / "mixed.bp", _mixed_mesh(), file_format="vtx")
+    for name, single in (("parts", "true"), ("mixed", "false")):
+        with adios2.FileReader(str(tmp_path / f"{name}.bp")) as reader:
+            assert reader.available_variables()["types"]["SingleValue"] == single
+
+
+def test_several_cell_types_warn_that_paraview_cannot_show_them(tmp_path, capfd):
+    meshioplusplus.write(tmp_path / "mixed.bp", _mixed_mesh(), file_format="vtx")
+    told = capfd.readouterr()
+    assert "fides" in told.out + told.err
+    meshioplusplus.write(tmp_path / "parts.bp", _part_mesh(), file_format="vtx")
+    told = capfd.readouterr()
+    assert "fides" not in told.out + told.err
+
+
+def _part_mesh():
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [2, 0, 0]], dtype=float)
+    mesh = meshioplusplus.Mesh(
+        pts, [("triangle", np.array([[0, 1, 2], [0, 2, 3], [1, 4, 2]]))]
+    )
+    mesh.cell_data["partition:part"] = [np.array([0, 1, 0])]
+    mesh.cell_data["rho"] = [np.array([10.0, 20.0, 30.0])]
+    mesh.point_data["u"] = np.arange(5.0)
+    return mesh
+
+
+@pytest.mark.skipif(not PVPYTHON, reason="MESHIOPLUSPLUS_PVPYTHON is not set")
+@pytest.mark.parametrize("name", ["triangle6", "parts", "update", "reuse"])
+def test_paraview_reads_what_meshio_writes(name, tmp_path):
+    """Checked with ParaView 6.2.1; a file of several cell types is not for it."""
+    path = tmp_path / f"{name}.bp"
+    if name in ("update", "reuse"):
+        steps = []
+        for k in range(3):
+            mesh = _part_mesh()
+            mesh.point_data["u"] = np.arange(5.0) + k
+            steps.append((0.5 * k, mesh))
+        meshioplusplus.write_sequence(
+            path, iter(steps), file_format="vtx", mesh_policy=name
+        )
+    else:
+        mesh = _tri6_mesh() if name == "triangle6" else _part_mesh()
+        meshioplusplus.write(path, mesh, file_format="vtx")
+    tool = pathlib.Path(__file__).parents[2] / "tools" / "gen_vtx_reference.py"
+    subprocess.run(
+        [PVPYTHON, str(tool), "--walk", str(path), str(tmp_path / "seen.npz")],
+        check=True,
+        timeout=600,
+    )
+    seen = np.load(tmp_path / "seen.npz")
+    assert len(seen["times"]) == (3 if name in ("update", "reuse") else 1)
+    for k in range(len(seen["times"])):
+        back = meshioplusplus.read(path, time_step=k)
+        theirs, ours = seen[f"k{k}/connectivity"], _connectivity(back)
+        # corner by corner: ParaView keeps every block's copy of a shared point
+        np.testing.assert_allclose(seen[f"k{k}/points"][theirs], back.points[ours])
+        np.testing.assert_allclose(
+            seen[f"k{k}/point/u"][theirs], back.point_data["u"][ours]
+        )
+        rho = np.concatenate([np.asarray(a) for a in back.cell_data["rho"]])
+        np.testing.assert_allclose(seen[f"k{k}/cell/rho"], rho)

@@ -35,8 +35,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 std::vector<MeshPart> carve_by_region(const Mesh& rMesh, const std::string& rCaller,
                                       bool StrictNames, bool RejectSlash) {
@@ -52,8 +51,8 @@ std::vector<MeshPart> carve_by_region(const Mesh& rMesh, const std::string& rCal
             regions.push_back(&rMesh.Region(i));
     // Parts are written in (tag, name) order -- the mesh's own region storage order.
     std::stable_sort(regions.begin(), regions.end(),
-                     [](const meshioplusplus::Region* a, const meshioplusplus::Region* b) {
-                         return std::tie(a->mTag, a->mName) < std::tie(b->mTag, b->mName);
+                     [](const meshioplusplus::Region* pA, const meshioplusplus::Region* pB) {
+                         return std::tie(pA->mTag, pA->mName) < std::tie(pB->mTag, pB->mName);
                      });
     if (!regions.empty()) {
         std::vector<char> hit(total, 0);
@@ -120,5 +119,4 @@ std::vector<MeshPart> carve_by_region(const Mesh& rMesh, const std::string& rCal
     return parts;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

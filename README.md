@@ -32,7 +32,7 @@ Serial VTK XML readers (`.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`) accept multiple 
 
 > [Abaqus](https://help.3ds.com/2024/english/dssimulia_established/SIMACAEMODRefMap/simamod-c-inputsyntax.htm) (`.inp`),
 > [Abaqus results file](https://ceae-server.colorado.edu/v2016/books/usb/pt02ch05s01afi01.html) (`.fil`, ASCII and binary; every increment is a step, nodal and element results by output location; written too, the model and an increment per step),
-> [ANSYS Fluent](https://www.ansys.com/products/fluids/ansys-fluent) mesh (`.msh`; cells rebuilt from faces, written face-based as Fluent reads it, zones as named regions),
+> [ANSYS Fluent](https://www.ansys.com/products/fluids/ansys-fluent) mesh (`.msh`; cells rebuilt from faces, written face-based as Fluent reads it, zones as named regions) and its cases with their data (`.cas`/`.dat`, HDF5 `.cas.h5`/`.dat.h5`),
 > [Ansys MAPDL](https://www.ansys.com) coded database (`.cdb`, `.inp`; degenerate shapes resolved, components as named regions) and results (`.rst`, `.rth`; nodal solution, reactions and element nodal stresses, strains and forces, every result set is a step; distributed solves merged, the full rotor of a static cyclic model),
 > [AVS-UCD](https://lanl.github.io/LaGriT/pages/docs/read_avs.html) (`.avs`),
 > [CAE sample layout](https://docs.nvidia.com/physicsnemo/) (`.npz`, what PhysicsNeMo's DoMINO/Transolver datapipes read),
@@ -43,15 +43,17 @@ Serial VTK XML readers (`.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`) accept multiple 
 > [Exodus](https://nschloe.github.io/meshio/exodus.pdf) (`.e`, `.exo`),
 > [DXF](https://loumalouomega.github.io/meshioplusplus/formats/dxf) (`.dxf`; ASCII R2000: a line mesh as `LINE`s and a `fit_curves` sketch as `LINE`, `ARC` and `CIRCLE` entities, read back from `LINE`, `ARC`, `CIRCLE`, `LWPOLYLINE` and `SPLINE`),
 > [LAS](https://loumalouomega.github.io/meshioplusplus/formats/las) (`.las`; ASPRS point clouds, versions 1.2 to 1.4, point formats 0 to 10, checked against laspy),
-> [3MF](https://loumalouomega.github.io/meshioplusplus/formats/3mf) (`.3mf`; the core specification's objects, components and build transforms, units and base-material colours, checked against lib3mf),
+> [3MF](https://loumalouomega.github.io/meshioplusplus/formats/3mf) (`.3mf`; the core specification's objects, components and build transforms, units and base-material or colour-group colours, checked against lib3mf and PrusaSlicer),
 > [GIFTI](https://loumalouomega.github.io/meshioplusplus/formats/gifti) (`.gii`; neuroimaging surfaces with per-vertex arrays and label tables, checked against nibabel),
 > [FreeSurfer](https://loumalouomega.github.io/meshioplusplus/formats/freesurfer) surfaces (`lh.pial`, `rh.white`, ...; with `curv` overlays and `annot` parcellations),
 > [ADCIRC](https://loumalouomega.github.io/meshioplusplus/formats/adcirc) (`fort.14` grids with their boundaries, `fort.63`/`fort.64` results as steps),
 > [TELEMAC Selafin](https://loumalouomega.github.io/meshioplusplus/formats/selafin) (`.slf`; single or double precision, 2-D and 3-D, steps),
 > [UGRID NetCDF](https://loumalouomega.github.io/meshioplusplus/formats/ugrid_nc) (`.nc`; the UGRID conventions Delft3D-FM, SCHISM and xugrid write: mixed polygons, edges, data by location, time steps),
 > [PLOT3D](https://loumalouomega.github.io/meshioplusplus/formats/plot3d) (`.p3d`, `.x`, `.g`; multi-block structured grids with `.q` solutions and `.f` function files, the ASCII, Fortran-unformatted or raw variant inferred from the file's size),
+> [AMReX](https://amrex-codes.github.io/amrex/) plotfiles (a directory, `plt00000`; every AMR level with its covered cells flagged, nodal fields; recognised by content),
+> [Eclipse](https://loumalouomega.github.io/meshioplusplus/formats/grdecl) corner-point grids (`.grdecl` decks and binary `.egrid` files with their `.init` and `.unrst` results: faults, pinched layers, inactive cells, each report step a step),
 > [Elmer](https://www.elmerfem.org) mesh directory (`mesh.header`/`.nodes`/`.elements`/`.boundary`/`.names`, text or ElmerGrid's binary; bodies and boundaries as named regions, ElmerGrid partitions merged, `partition:part` written as `partitioning.N`, recognised by content),
-> [EnSight Gold](https://vis.lbl.gov/archive/NERSC/Software/ensight/doc/OnlineHelp/UM-C11.pdf) (geometry, `.case`/`.geo`; C and Fortran binary),
+> [EnSight Gold](https://vis.lbl.gov/archive/NERSC/Software/ensight/doc/OnlineHelp/UM-C11.pdf) (`.case`/`.encas`/`.geo`; C and Fortran binary; EnSight 6 read),
 > [FEBio](https://febio.org) input (`.feb`, spec 2.5/3.0/4.0 read, 4.0 written; sets and surfaces as named regions, MeshData read and written) and plot files (`.xplt`; every state is a step, remeshed runs included, surface variables on facet blocks),
 > [Femap](https://www.sw.siemens.com/en-US/simcenter/femap/) neutral file (`.neu`, 4.41 to 2020.1 read, 8.2 mesh written; properties and groups as named regions, every output set is a step, a series written as one output set per step),
 > [FLAC3D](https://www.itascacg.com/software/flac3d) (`.f3grid`, named cell groups),
@@ -81,7 +83,7 @@ Serial VTK XML readers (`.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`) accept multiple 
 > [Nastran OP2](https://loumalouomega.github.io/meshioplusplus/formats/nastran_op2) results (`.op2`, MSC and NX, 32- and 64-bit; every subcase, mode, time or frequency is a step; coordinate systems applied; corner, ply, station and grid point force values),
 > [Netgen](https://github.com/ngsolve/netgen) (`.vol`, `.vol.gz`),
 > [Neuroglancer precomputed format](https://github.com/google/neuroglancer/tree/master/src/datasource/precomputed#mesh-representation-of-segmented-object-surfaces),
-> [Gmsh](https://gmsh.info/doc/texinfo/gmsh.html#File-formats) (format versions 2.2, 4.0, and 4.1, `.msh`; native periodic reads across language bindings via format metadata, periodic writes in 2.2/4.1),
+> [Gmsh](https://gmsh.info/doc/texinfo/gmsh.html#File-formats) (format versions 2.2, 4.0, 4.1, and 4.2 (Gmsh 5, with polygons and polyhedra), `.msh`; native periodic reads across language bindings via format metadata, periodic writes in 2.2/4.1),
 > [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) (read as a general glTF 2.0 reader; written as the surface with per-vertex normals, fields as `_NAME` attributes, `color_by` into `COLOR_0`) (`.glb`, `.gltf`),
 > [OBJ](https://en.wikipedia.org/wiki/Wavefront_.obj_file) (`.obj`),
 > [OFF](https://segeval.cs.princeton.edu/public/off_format.html) (`.off`),
@@ -97,7 +99,7 @@ Serial VTK XML readers (`.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`) accept multiple 
 > [PVD](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.pvd`; a time-indexed collection of serial or parallel VTK XML files, read by ParaView),
 > [PVTP](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.pvtp`; a parallel index over per-piece `.vtp` files) and
 > [PVTU](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.pvtu`; a parallel index over per-piece `.vtu` files, ghost cells and `partition` output included),
-> [STEP](https://en.wikipedia.org/wiki/ISO_10303-21) (a closed surface written as an AP214 solid that CAD tools open, one face per plane, cylinder, cone, sphere or torus; read through OpenCASCADE as a triangulation plus its NURBS B-rep, healed and sewn on request with `heal=True`) (`.step`, `.stp`),
+> [STEP](https://en.wikipedia.org/wiki/ISO_10303-21) (a closed surface written as an AP214 solid that CAD tools open, one face per plane, cylinder, cone, sphere or torus, or as AP242 triangles with `faces="tessellated"`; read through OpenCASCADE as a triangulation plus its NURBS B-rep, healed and sewn on request with `heal=True`, or, without it, as the triangles an AP242 file stores; its datums, tolerances and dimensions come along for `measure` to check a scan against) (`.step`, `.stp`),
 > [STL](<https://en.wikipedia.org/wiki/STL_(file_format)>) (`.stl`),
 > [Tecplot](http://paulbourke.net/dataformats/tp/) (`.dat`, `.tec`, and binary `.plt`; FE, ordered, polygonal and polyhedral zones; `.szplt` through a TecIO you supply),
 > [TetGen .node/.ele](https://wias-berlin.de/software/tetgen/fformats.html),
@@ -110,6 +112,7 @@ Serial VTK XML readers (`.vtu`, `.vtp`, `.vts`, `.vtr`, `.vti`) accept multiple 
 > [VTK](https://vtk.org/wp-content/uploads/2015/04/file-formats.pdf) (`.vtk`),
 > [VTKHDF](https://docs.vtk.org/en/latest/vtk_file_formats/vtkhdf_file_format/index.html) (`.vtkhdf`; Kitware's HDF5-based VTK format: time, partitions and fields in one file, read by ParaView),
 > [VTM](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.vtm`; a VTK XML multiblock index, one piece per cell block),
+> [VTPD and VTPC](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.vtpd`, `.vtpc`; partitioned datasets and collections of them, with regions as their data assembly),
 > [VTP](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.vtp`),
 > [VTR](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.vtr`, VTK XML RectilinearGrid),
 > [VTS](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html) (`.vts`, VTK XML StructuredGrid),
@@ -130,9 +133,9 @@ Files only their vendor's software can read — Abaqus `.odb`, MSC Marc `.t16`, 
   <a href="https://loumalouomega.github.io/meshioplusplus/architecture"><img alt="meshio++ architecture: one C++ core holding the format registry, the operations layer and one of three mesh backends; the Python, C, Fortran, Julia, R, WebAssembly and C++ surfaces over it; and the CLIs, viewers, MCP server, Blender add-on, ParaView plugin and PhysicsNeMo adapter built on those" src="https://raw.githubusercontent.com/loumalouomega/meshioplusplus/master/doc/public/diagrams/architecture.svg" width="100%"></a>
 </p>
 
-One C++ core, six language surfaces, and the tools built on them; the [architecture page](https://loumalouomega.github.io/meshioplusplus/architecture) is the map, with every box linked to the page that owns it.
+One C++ core, the language surfaces over it, and the tools built on them; the [architecture page](https://loumalouomega.github.io/meshioplusplus/architecture) is the map, with every box linked to the page that owns it.
 
-Release v16.32.0 closes the performance roadmap: the browser viewer renders from typed arrays instead of a VTP file, more readers and operations read through shared cursors and reuse scratch, `import meshioplusplus` loads formats lazily, and `transform` works on ragged meshes. C++ ABI 23 is a bump (`DistanceQuery` layout); see the [changelog](CHANGELOG.md) for details.
+Release v16.32.0 was about performance: the browser viewer renders from typed arrays instead of a VTP file, more readers and operations read through shared cursors and reuse scratch, `import meshioplusplus` loads formats lazily, and `transform` works on ragged meshes. C++ ABI 23 is a bump (`DistanceQuery` layout); see the [changelog](CHANGELOG.md) for details.
 
 meshio++ ships a **C++20 core** (minimum tested compilers: **GCC 11+**, **Clang 16+**, **Apple Clang 15+**, **MSVC 2022+**, built with pybind11 + scikit-build-core) that reads and writes most formats with zero-copy numpy at the I/O boundary, plus optional HDF5/netCDF acceleration and a **selectable parallel backend** (`AUTO` by default — prefers OpenMP, then STL+TBB, then sequential; override with `-DMESHIOPLUSPLUS_PARALLEL_BACKEND=...`, including a bring-your-own [Kokkos](https://kokkos.org) host backend). Every format has a pure-Python fallback, so behaviour and file compatibility are identical whether or not the native libraries are present. For a standalone C++ build use `build/configure.sh` (Linux/macOS) or `build/configure.bat` (Windows). Full docs (install, data model, per-format options, CLI) live at [the documentation site](https://loumalouomega.github.io/meshioplusplus/) (sources under [`doc/`](https://github.com/loumalouomega/meshioplusplus/tree/master/doc)).
 
@@ -260,7 +263,7 @@ meshioplusplus pipeline   settings.json                      # run a whole decla
 
 with any of the supported formats.
 
-The same verbs are available as a **standalone C++ binary** that needs no Python: grab a ready-to-run, statically-linked build for Linux/macOS/Windows from the [GitHub Releases](https://github.com/loumalouomega/meshioplusplus/releases) page, or build it yourself with `build/configure.sh --cli --build` (or `-DMESHIOPLUSPLUS_BUILD_CLI=ON`). It links only the C++ core. Named [regions](https://loumalouomega.github.io/meshioplusplus/regions) — and so point/cell *sets* — are carried there since v8.1.0, so `info` lists them and `diff` compares them; `convert -s/-d` is still Python-only.
+The same verbs are available as a **standalone C++ binary** that needs no Python: grab a ready-to-run, statically-linked build for Linux/macOS/Windows from the [GitHub Releases](https://github.com/loumalouomega/meshioplusplus/releases) page, or build it yourself with `build/configure.sh --cli --build` (or `-DMESHIOPLUSPLUS_BUILD_CLI=ON`). It links only the C++ core. Named [regions](https://loumalouomega.github.io/meshioplusplus/regions) — and so point/cell *sets* — are carried there since v8.1.0, so `info` lists them, `diff` compares them and `convert -s/-d` turns them into integer data and back.
 
 A whole *chain* of operations can be described declaratively in one `settings.json` (`Input` → `Operations` → `Output`) and run with `meshioplusplus pipeline settings.json` — or `meshioplusplus.run_pipeline(...)` from Python, and the same engine from C/Fortran/Julia/R/WASM. `meshioplusplus.apply_operations(mesh, operations)` applies the same steps to a mesh in memory and returns `(mesh, report)`. See [the settings pipeline](https://loumalouomega.github.io/meshioplusplus/pipeline).
 
@@ -367,7 +370,7 @@ Colouring is available from Python, from C++ directly, and from both CLIs; the f
 
 #### glTF export
 
-`meshioplusplus.write("model.glb", mesh)` writes the surface of a mesh as [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html), which three.js, Blender and every web dashboard load directly: the skin of volume cells, 2-D cells, lines and point clouds, one named node per cell region, with normals split at creases and every point field exported raw as an `_NAME` attribute. `color_by` also bakes a field through a colormap into `COLOR_0` with an unlit material. The output is Y-up and `float32`; the axis change, unit scale and recentring offset live on the root node rather than in the coordinates. See [glTF](https://loumalouomega.github.io/meshioplusplus/formats/gltf.html).
+`meshioplusplus.write("model.glb", mesh)` writes the surface of a mesh as [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html), which three.js, Blender and every web dashboard load directly: the skin of volume cells, 2-D cells, lines and point clouds, one named node per cell region, with normals split at creases and every point field exported raw as an `_NAME` attribute. `color_by` also bakes a field through a colormap into `COLOR_0` with an unlit material. The output is Y-up and `float32`; the axis change, unit scale and recentring offset live on the root node rather than in the coordinates. `compression="meshopt"` writes a smaller file with the same values. See [glTF](https://loumalouomega.github.io/meshioplusplus/formats/gltf.html).
 
 <!--pytest-codeblocks:skip-->
 
@@ -1278,7 +1281,7 @@ with meshioplusplus.BlockWriter("big.vtkhdf", n_points, [("tetra", n_tets)],
 
 *The browser viewer — reading, rendering and converting entirely client-side.*
 
-One call, two backends:
+One call, several backends:
 
 ```python
 import meshioplusplus
@@ -1287,6 +1290,7 @@ mesh = meshioplusplus.read("part.msh")
 meshioplusplus.view(mesh)                      # pick a backend automatically
 meshioplusplus.view(mesh, backend="polyscope") # a native desktop window
 meshioplusplus.view(mesh, backend="browser")   # vtk.js, in a browser or notebook
+meshioplusplus.view(mesh, backend="widget")    # a Jupyter widget: picks come back to Python
 ```
 
 For a native PySide6 ribbon, a VTK viewport with layer visibility and camera bookmarks, searchable operations, an IPython console and replayable macros, see the [desktop GUI](doc/gui.md) section below.
@@ -1433,9 +1437,14 @@ mesh = meshioplusplus.read("bracket.msh")
 
 grid = meshioplusplus.to_pyvista(mesh)      # a pyvista.UnstructuredGrid
 tm = meshioplusplus.to_trimesh(mesh)        # a trimesh.Trimesh (triangles only)
+surface = meshioplusplus.to_open3d(mesh)    # an open3d.t.geometry.TriangleMesh
+group = meshioplusplus.to_manim(mesh)       # a manim.VGroup, one polygon per face
+fem = meshioplusplus.to_dolfinx(mesh)       # a dolfinx mesh, its tags and functions
+dm = meshioplusplus.to_petsc_dmplex(mesh)   # a PETSc DMPlex, its labels and vectors
+fes = meshioplusplus.to_mfem(mesh)          # an MFEM mesh, its attributes and functions
 ```
 
-Both directions exist (`from_pyvista`, `from_trimesh`). Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
+Both directions exist (`from_pyvista`, `from_trimesh`, `from_open3d`, `from_dolfinx`, `from_petsc_dmplex`, `from_mfem`). `to_kratos_model_part` fills a Kratos model part and `to_precice_mesh` registers a region as a preCICE coupling mesh ([solvers](https://loumalouomega.github.io/meshioplusplus/interop#solvers)). [Which cell types survive the PyVista round trip](https://loumalouomega.github.io/meshioplusplus/interop#cell-types) is a generated, tested table. Mixed-type meshes are the normal case, and named regions ride along as `region:<name>` mask arrays plus a metadata sidecar, so even a gmsh physical group's integer tag survives a PyVista round-trip. `zero_copy_only=True` turns any step that would copy into a named error instead of a silent one.
 
 Data arrays also export to Apache Arrow and Parquet for the analytics stack, or straight to a pandas / polars frame with no Parquet detour:
 
@@ -1457,7 +1466,7 @@ pandas.read_parquet("cells.parquet").head()
 meshioplusplus data export bracket.msh cells.parquet --location cell
 ```
 
-Multi-component arrays keep their shape wherever the target can hold it — Arrow `fixed_size_list` columns, polars `pl.Array` columns — while `to_pandas` (whose columns are one-dimensional) flattens them into suffixed columns `v_0`/`v_1`/`v_2` with the grouping recorded in `df.attrs`. The mesh's counts, cell types and region names travel in the Arrow schema metadata / `df.attrs`. This is a **data** export, not a mesh format — it does not round-trip geometry and is deliberately not in the format registry.
+Multi-component arrays keep their shape wherever the target can hold it — Arrow `fixed_size_list` columns, polars `pl.Array` columns — while `to_pandas` (whose columns are one-dimensional) flattens them into suffixed columns `v_0`/`v_1`/`v_2` with the grouping recorded in `df.attrs`. The mesh's counts, cell types and region names travel in the Arrow schema metadata / `df.attrs`. `arrow_view(mesh)` hands the same tables, and points and connectivity, to anything that speaks the [Arrow C Data Interface](https://loumalouomega.github.io/meshioplusplus/interop#arrow-c-data) (pyarrow, polars, DuckDB, and from C, Rust and R too) without copying a value or importing pyarrow. This is a **data** export, not a mesh format — it does not round-trip geometry and is deliberately not in the format registry.
 
 PyVista, trimesh, pyarrow, pandas and polars are Python-only optional extras (`pip install meshioplusplus[interop]`, or one at a time with `[pyvista]` / `[trimesh]` / `[arrow]` / `[pandas]` / `[polars]`). They are kept out of `[all]`, which means "the optional dependencies the *formats* need". None of them reaches the C++/WebAssembly/C/Fortran core, which stays dependency-free.
 
@@ -1488,7 +1497,7 @@ t = meshioplusplus.to_torch(mesh)                     # torch tensors, adopted z
 
 A *collection* of solution outputs is catalogued by a hand-editable [dataset manifest](https://loumalouomega.github.io/meshioplusplus/datasets.html) (`DatasetManifest` — sources, train/valid/test splits, tags, groups, notes; curated in Python, by the `meshioplusplus dataset` CLI group, over MCP, or with a text editor, all against the same JSON; `dataset add --stats --resume` records each file's counts, bounds and digest from its header and resumes an interrupted run), a written file's provenance exports as W3C PROV-JSON or an RO-Crate (`provenance_to_prov`, `write_ro_crate`), and the [PhysicsNeMo adapter](https://loumalouomega.github.io/meshioplusplus/physicsnemo.html) (`meshioplusplus.physicsnemo`) trains straight off it: `graph_sample` builds the MeshGraphNet tensor set per mesh, `field_stats`/`edge_stats` stream normalization stats in PhysicsNeMo's own convention, `make_dataset` yields a PyTorch Geometric dataset and `make_reader` a Gen-2 `Reader`, and `run_training`/`predict` (also `python -m meshioplusplus.physicsnemo.train --spec`, and the dashboard's *Start training*) run the loop and write predictions back onto the mesh — for five model families (MeshGraphNet on the mesh graph; SRResNet, FNO and AFNO on [regular grids](https://loumalouomega.github.io/meshioplusplus/grids.html), the operators 2-D through a thin-axis squeeze; and DeepONet for parameters-in/field-out over each entry's `Metadata`) — with worked, GPU-executed end-to-end examples in [`example/physicsnemo/`](example/physicsnemo/).
 
-See [the interoperability docs](https://loumalouomega.github.io/meshioplusplus/interop.html) for the full mapping tables, the zero-copy contract, and the Open3D/DOLFINx design sketch, and [the GPU docs](https://loumalouomega.github.io/meshioplusplus/gpu.html) for the device handoff.
+See [the interoperability docs](https://loumalouomega.github.io/meshioplusplus/interop.html) for the full mapping tables, the zero-copy contract, and the Open3D and DOLFINx bridges, and [the GPU docs](https://loumalouomega.github.io/meshioplusplus/gpu.html) for the device handoff.
 
 For a **grid-shaped** model — a 3-D CNN, or a superresolution network taking a coarse grid to a fine one — the shape a mesh has to become is a dense array, and `sample_grid` is that step:
 
@@ -1525,7 +1534,7 @@ A trained model answers any mesh it is given, and the answer for a part unlike a
 
 Once a model is trained, applying it to one mesh needs no manifest at all — `meshioplusplus predict model.mdlus part.vtu part_pred.vtu`, or `predict_file` from Python. Everything comes from the checkpoint's own model card, and a mesh carrying no truth predicts anyway rather than reporting an error against itself.
 
-The same call adds *world* edges beside a mesh's own — contact between surfaces that are near but not connected — and `bistride_hierarchy` coarsens a graph so a signal crosses the mesh in logarithmically many message-passing steps. See [proximity graphs](https://loumalouomega.github.io/meshioplusplus/proximity_graphs.html).
+The same call adds *world* edges beside a mesh's own — contact between surfaces that are near but not connected — and `bistride_hierarchy` coarsens a graph so a signal crosses the mesh in logarithmically many message-passing steps. **`multiscale_graph(mesh)`** builds the whole hierarchy in the C++ core, by bistride pooling, surface decimation or cell agglomeration, with edge features and the interpolation between levels, and `to_multiscale_pyg` hands it to PyTorch Geometric without copying. See [proximity graphs](https://loumalouomega.github.io/meshioplusplus/proximity_graphs.html).
 
 If PhysicsNeMo itself is unfamiliar, [**PhysicsNeMo basics**](https://loumalouomega.github.io/meshioplusplus/physicsnemo/overview.html) is a fourteen-page map of the framework — what a `Module` and a `.mdlus` checkpoint are, which of the 25 architecture families fits the shape of your data, how simulation output becomes batched tensors, and where meshio++ ends and the framework begins. Each page closes by naming what meshio++ supplies, or by saying plainly that nothing does.
 
@@ -1539,11 +1548,30 @@ If PhysicsNeMo itself is unfamiliar, [**PhysicsNeMo basics**](https://loumalouom
 Every operation in this README is also exposed to AI agents as a tool over the [Model Context Protocol](https://modelcontextprotocol.io/) — reading/writing all the formats, conversion, and the full mesh- and data-operation suite:
 
 ```sh
-pip install "meshioplusplus[mcp]"     # the mcp SDK needs Python >= 3.10
+pip install "meshioplusplus[mcp]"
 claude mcp add meshioplusplus -- meshioplusplus-mcp
 ```
 
-Then ask the agent to convert, inspect, slice, partition, … and it drives the 273 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+Then ask the agent to convert, inspect, slice, partition, … and it drives the 273 tools itself. Tools are file-path based (optionally sandboxed with `--root DIR`), parsed inputs are cached between calls and re-read when a file changes, and every report is strict JSON. `meshioplusplus-mcp --http` (`pip install "meshioplusplus[dashboard]"`) serves the same tools over HTTP — MCP over streamable HTTP for agents, plus the JSON API the browser [dataset dashboard](https://loumalouomega.github.io/meshioplusplus/dashboard.html) uses as its local companion process. With `--hosted` it serves people who have no files there, each in a [workspace of their own](https://loumalouomega.github.io/meshioplusplus/mcp.html#serving-strangers-hosted). See [the MCP docs](https://loumalouomega.github.io/meshioplusplus/mcp.html) for the tool table and client setup.
+
+A program that links meshio++ can [embed the server](https://loumalouomega.github.io/meshioplusplus/mcp.html#embedding-the-server) instead, from C++, C, Fortran, Julia, R, Octave / MATLAB, Rust or JavaScript, with no Python and with tools of its own beside 179 of these; `meshioplusplus mcp` is the same server in the native command line.
+
+</details>
+
+<details>
+<summary><b>Chat</b> — ask about mesh files in words, from the terminal (click to expand)</summary>
+
+### Chat
+
+Without an MCP host, `meshioplusplus chat` lets a Claude model call the same tools and answer in the terminal:
+
+```sh
+pip install "meshioplusplus[chat]"
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+meshioplusplus chat --read-only "which of the .vtu files here has inverted cells?"
+```
+
+The meshes stay on your machine: the model sees your question and the tools' JSON reports. It reaches only the working directory (or `--root DIR`). See [the chat docs](https://loumalouomega.github.io/meshioplusplus/chat.html).
 
 </details>
 
@@ -1681,6 +1709,14 @@ meshio++ is also on [Spack](https://spack.io), upstream in [`spack/spack-package
 spack install py-meshioplusplus +hdf5 +netcdf +zlib
 ```
 
+With [Nix](https://nixos.org), the flake of this repository builds the command line with its libraries, and the Python package:
+
+```
+nix run github:loumalouomega/meshioplusplus -- info mesh.vtu
+```
+
+[Packaging](https://loumalouomega.github.io/meshioplusplus/packaging) lists every package manager and what each release provides for it.
+
 See [Installation → Spack](https://loumalouomega.github.io/meshioplusplus/installation#spack) for the standalone C API package and the full variant list.
 
 </details>
@@ -1701,6 +1737,8 @@ cmake --build build && cmake --install build --prefix /opt/meshioplusplus
 find_package(meshioplusplus 23.1.1 EXACT CONFIG REQUIRED COMPONENTS CXX)
 target_link_libraries(my_solver PRIVATE meshioplusplus::core)
 ```
+
+With `-DMESHIOPLUSPLUS_BUILD_MODULE=ON` the package also carries a C++20 module: [`import meshioplusplus;`](https://loumalouomega.github.io/meshioplusplus/cpp_api#import-meshioplusplus).
 
 `EXACT` is the conservative pin: the C++ API makes **no ABI promise** (`Mesh`,
 `ModelPart` and `GeometricalEntity` are header-defined types whose layout moves
@@ -1909,7 +1947,7 @@ If your project uses meshio++, you can [add a static or animated badge to your R
 
 Some code and test fixtures also come from [Simvia's `meshlane` fork](https://github.com/simvia-tech/meshlane) of meshio (MIT), credited per-change in [`CITATION.cff`](CITATION.cff) and [`CHANGELOG.md`](CHANGELOG.md).
 
-The C++ core has no mandatory dependency. Everything below is either optional, bundled, or confined to one binding or tool; the PyPI base wheel links zlib, gidpost, pugixml and nlohmann/json statically (OpenCASCADE is the `meshioplusplus-occt` add-on wheel) and the release CLI binaries link OpenCASCADE as well ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
+The C++ core has no mandatory dependency. Everything below is either optional, bundled, or confined to one binding or tool; the PyPI base wheel links zlib, gidpost and pugixml statically (OpenCASCADE is the `meshioplusplus-occt` add-on wheel) and the release CLI binaries link OpenCASCADE as well ([`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)).
 
 <details>
 <summary><b>Dependency and credit tables</b> (click to expand)</summary>
@@ -1926,14 +1964,23 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | Project | Extra | Used for | License |
 | --- | --- | --- | --- |
 | [Polyscope](https://polyscope.run/) | `[viewer]`, `[all]` | the desktop viewer and `screenshot()` | MIT |
+| [anywidget](https://anywidget.dev/) | `[widget]` | the Jupyter widget, `mesh_widget()` | MIT |
 | [PyVista](https://pyvista.org/) | `[pyvista]` / `[interop]` | `to_pyvista()` / `from_pyvista()` | BSD-3-Clause |
 | [trimesh](https://trimesh.org/) | `[trimesh]` / `[interop]` | `to_trimesh()` / `from_trimesh()` | MIT |
+| [Open3D](https://www.open3d.org/) | `[open3d]` | `to_open3d()` / `from_open3d()` | MIT |
+| [ManimCommunity](https://www.manim.community/) | `[manim]` | `to_manim()`, for [animations](doc/manim.md) | MIT |
+| [DOLFINx](https://github.com/FEniCS/dolfinx) | — (conda-forge `fenics-dolfinx`, or apt) | `to_dolfinx()` / `from_dolfinx()` | LGPL-3.0-or-later |
+| [PETSc](https://petsc.org/) | — (conda-forge `petsc4py`) | `to_petsc_dmplex()` / `from_petsc_dmplex()` | BSD-2-Clause |
+| [PyMFEM](https://github.com/mfem/PyMFEM) | — (`pip install mfem`) | `to_mfem()` / `from_mfem()` | BSD-3-Clause |
+| [Kratos Multiphysics](https://github.com/KratosMultiphysics/Kratos) | — (`pip install KratosMultiphysics`) | `to_kratos_model_part()` / `from_kratos_model_part()` | BSD-4-Clause |
+| [preCICE](https://precice.org/) | — (conda-forge `pyprecice`) | `to_precice_mesh()` | LGPL-3.0 |
 | [pyarrow](https://arrow.apache.org/) | `[arrow]` / `[interop]` | the Arrow/Parquet data export | Apache-2.0 |
 | [pandas](https://pandas.pydata.org/) | `[pandas]` / `[interop]` | `to_pandas()` | BSD-3-Clause |
 | [polars](https://pola.rs/) | `[polars]` / `[interop]` | `to_polars()` | MIT |
 | [zarr](https://zarr.dev/) | `[zarr]` | the `write_dataset(format="zarr")` chunked-dataset backend | MIT |
 | [CuPy](https://cupy.dev/) | — (wheels are CUDA-version-specific, e.g. `cupy-cuda13x` — see the GPU docs) | `to_cupy()` / `from_cupy()` | MIT |
 | [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) | `[mcp]` | the `meshioplusplus-mcp` server exposing every operation to AI agents | MIT |
+| [Anthropic Python SDK](https://github.com/anthropics/anthropic-sdk-python) | `[chat]` | `meshioplusplus chat` | MIT |
 | [h5py](https://www.h5py.org/) | `[all]` | the Python fallback for CGNS, H5M, MED, XDMF | BSD-3-Clause |
 | [netCDF4](https://unidata.github.io/netcdf4-python/) | `[all]` | the Python fallback for Exodus | MIT |
 | [KaHIP](https://kahip.github.io/) | `[kahip]` / CMake | the quality graph-partitioning backend | MIT |
@@ -1947,7 +1994,6 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 | --- | --- | --- |
 | [pugixml](https://pugixml.org/) (vendored, 1.14) | XML parsing in the C++ core (vendored in `src/cpp/third_party/`); statically linked into the wheels and CLI binaries | MIT |
 | [gidpost](https://www.gidsimulation.com/) (vendored, 2.14) | the GiD postprocess writer; statically linked into the wheels, the CLI binaries and both WASM pairs | BSD-2-Clause-Views |
-| [nlohmann/json](https://github.com/nlohmann/json) (git submodule, v3.12.0) | the JSON pipeline parser; header-only, statically linked into the wheels and CLI binaries | MIT |
 | [Eigen](https://eigen.tuxfamily.org/) | the MED Fortran↔C transpose (git submodule, optional); compiled only where HDF5 is built, so only into the lean WASM build | MPL-2.0 |
 | [pybind11](https://github.com/pybind/pybind11) | the Python bindings | BSD-3-Clause |
 | [scikit-build-core](https://github.com/scikit-build/scikit-build-core) | the CMake-driven build backend | Apache-2.0 |
@@ -1973,3 +2019,6 @@ The C++ core has no mandatory dependency. Everything below is either optional, b
 Thank you to all of them.
 
 </details>
+
+<!-- The MCP registry reads this from the PyPI description to check who owns the package. -->
+<!-- mcp-name: io.github.loumalouomega/meshioplusplus -->

@@ -1,6 +1,6 @@
 # Intrinsic Delaunay triangulation
 
-`intrinsic_delaunay` assembles the cotangent Laplacian and the lumped mass of a triangle surface over its **intrinsic Delaunay triangulation** (Bobenko and Springborn, "A discrete Laplace–Beltrami operator for simplicial surfaces", 2007; Fisher, Springborn, Schröder and Bobenko, 2007). It is meant for surfaces whose triangles are needles or caps: CAD skins, boolean results, isosurfaces. [`mesh_operator`](/mesh_operator), [`geodesic_distance`](/geodesic), [`laplacian_eigenmodes`](/eigenmodes) and `spectral_descriptors` take the same thing as an option, `intrinsic_delaunay=True`, off by default.
+`intrinsic_delaunay` assembles the cotangent Laplacian and the lumped mass of a triangle surface over its **intrinsic Delaunay triangulation** (Bobenko and Springborn, "A discrete Laplace–Beltrami operator for simplicial surfaces", 2007; [Fisher, Springborn, Schröder and Bobenko, 2007](./references.md#fisher-et-al-2007)). It is meant for surfaces whose triangles are needles or caps: CAD skins, boolean results, isosurfaces. [`mesh_operator`](/mesh_operator), [`geodesic_distance`](/geodesic), [`laplacian_eigenmodes`](/eigenmodes) and `spectral_descriptors` take the same thing as an option, `intrinsic_delaunay=True`, off by default.
 
 ```python
 import meshioplusplus as mp
@@ -55,7 +55,7 @@ The plain runs on needles also stop at the heat solve's iteration cap (`converge
 
 ## Scope
 
-The surface is the mesh's `triangle` blocks, as for `mesh_operator`; other surface and volume cells are refused naming the operation that makes triangles. Signpost angles and the common subdivision of the two triangulations (Sharp, Soliman and Crane 2019) are not computed, so a field can not be carried onto the intrinsic edges themselves; values at the points need no transfer. There is no numpy twin (the `mesh_operator` precedent): the Python function raises `NotImplementedError` without the compiled core.
+The surface is the mesh's `triangle` blocks, as for `mesh_operator`; other surface and volume cells are refused naming the operation that makes triangles. Signpost angles and the common subdivision of the two triangulations ([Sharp, Soliman and Crane 2019](./references.md#sharp-et-al-2019)) are not computed, so a field can not be carried onto the intrinsic edges themselves; values at the points need no transfer. There is no numpy twin (the `mesh_operator` precedent): the Python function raises `NotImplementedError` without the compiled core.
 
 ## Everywhere else
 

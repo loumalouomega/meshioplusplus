@@ -1,12 +1,11 @@
 from .._common import cell_data_from_raw, raw_from_cell_data, warn
 from .._mesh import Mesh
+from .._read_limits import open_hdf5
 from ..xdmf.common import meshio_to_xdmf_type, xdmf_to_meshio_type
 
 
 def read(filename):
-    import h5py
-
-    with h5py.File(filename, "r") as f:
+    with open_hdf5(filename) as f:
         assert f.attrs["type"] == "hmf"
         assert f.attrs["version"] == "0.1-alpha"
 

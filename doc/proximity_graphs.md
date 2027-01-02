@@ -1,6 +1,6 @@
 ---
 title: Proximity graphs
-description: Radius and k-nearest-neighbour graphs over a mesh's points, with a periodic minimum-image mode, world edges alongside the mesh edges, and bistride multiscale coarsening.
+description: Radius and k-nearest-neighbour graphs over a mesh's points, with a periodic minimum-image mode, world edges alongside the mesh edges, bistride coarsening, and the whole multiscale graph of a mesh with its interpolation.
 ---
 
 # Proximity graphs
@@ -9,7 +9,7 @@ description: Radius and k-nearest-neighbour graphs over a mesh's points, with a 
 
 It also covers the two structures a *mesh* graph needs that connectivity cannot supply. **World edges** are a proximity graph laid alongside the mesh edges, so a model can see two surfaces that touch without being connected — contact, self-collision, a fluid meeting a wall. A **bistride hierarchy** is the multiscale pooling a deep graph network needs so information crosses the mesh in a few message-passing steps instead of one element per step.
 
-The graph assembly, periodic wrap and world-edge/bistride logic stay pure Python over a bucket grid, the same spatial hash [`interpolate`](interpolate.md) and [`merge`](merge.md) already use, vectorized here because a proximity graph queries every point rather than a few. There is no SciPy, no KD-tree and no cell-list library. Since v16.18.0 the pair search itself (above 2048 points) runs in the C++ core instead — see below — with the numpy path kept as the fallback when the core is absent; the WASM build and the flat bindings do not expose it as an operation of their own.
+The graph assembly, periodic wrap and world-edge logic of `proximity_graph` stay pure Python over a bucket grid, the same spatial hash [`interpolate`](interpolate.md) and [`merge`](merge.md) already use, vectorized here because a proximity graph queries every point rather than a few. There is no SciPy, no KD-tree and no cell-list library. Since v16.18.0 the pair search itself (above 2048 points) runs in the C++ core instead — see below — with the numpy path kept as the fallback when the core is absent; the WASM build and the flat bindings do not expose it as an operation of their own. The bistride coarsening is in the core too, and every binding has it as part of [`multiscale_graph`](#a-mesh-s-whole-hierarchy-multiscale-graph).
 
 ```python
 import meshioplusplus as mio
@@ -95,6 +95,49 @@ Each level two-colours every connected component by breadth-first depth from the
 Two details are load-bearing. The breadth-first search is seeded at the node nearest the component's **centroid**, so the two classes are the geometric checkerboard rather than an artefact of the node numbering. And the two-hop join is over the adjacency **plus self-loops**: without them a survivor loses the neighbours that were dropped instead of inheriting their reach, and the coarse graph falls apart rather than coarsening. A test pins that against the definition, on a fixture chosen so the two formulations disagree.
 
 `edges` has one more entry than `ids`, deliberately: every level has edges, every *transition* has a pooling map. A level that would collapse below two nodes raises by name — that is a request for too many levels, not a graph to hand a model.
+
+## A mesh's whole hierarchy: `multiscale_graph`
+
+`multiscale_graph` starts from the mesh rather than from an edge set, and gives everything a multiscale graph network reads in one call: for every level the positions, the edges in both directions and their displacement and length, and between two levels the interpolation.
+
+```python
+graph = mio.multiscale_graph(mesh, num_levels=3)                       # "bistride"
+graph = mio.multiscale_graph(skin, coarsening="decimate", ratio=0.25)  # a triangle surface
+graph = mio.multiscale_graph(volume, coarsening="agglomerate")         # the cell graph
+graph = mio.multiscale_graph(mesh, world_radius=0.02)                  # and contact edges
+
+fine = graph.levels[0]
+fine.points, fine.edge_index, fine.edge_features   # (n, d), (2, e), (e, d + 1)
+fine.ids                                           # the nodes level 1 keeps ("bistride")
+fine.prolongation                                  # (indptr, indices, weights)
+graph.prolongation_matrix(0) @ values_on_level_1   # SciPy: values on level 0
+graph.restriction_matrix(0) @ values_on_level_0    # and back
+graph.world_edge_index, graph.world_edge_features  # with a world_radius
+```
+
+| `coarsening` | A level is made of | For |
+| --- | --- | --- |
+| `"bistride"` | The nodes at every other breadth-first depth, as in `bistride_hierarchy` | Any mesh, by its nodes or (`kind="cell"`) its cells |
+| `"decimate"` | The nodes of the finer surface after [`decimate`](decimate.md) to `ratio` of its triangles | Triangle surfaces |
+| `"agglomerate"` | The groups [`agglomerate`](agglomerate.md) makes of the finer cells, `ratio` as many | The cell graph of a mesh |
+
+Every row of the interpolation sums to one, so a constant stays a constant. With `"bistride"` a survivor takes its own value and a dropped node the mean of its surviving neighbours; with `"decimate"` the weights are those of [`transfer_operator`](mortar_interface.md); with `"agglomerate"` a cell takes the value of its group. World edges join the finest level's points closer than `world_radius` that share no edge.
+
+Bistride levels of a *volume* mesh do not get sparser with their nodes. The survivors are joined to everything within two edges, so where a node of a hexahedral lattice has 6 neighbours, a survivor one level up has 18 and more further up: the number of edges stays about level while the nodes halve. Three or four levels are the useful range there; on a surface the growth is much milder. `"agglomerate"` keeps the degree about constant.
+
+`to_multiscale_pyg` returns the same as a PyTorch Geometric `Data`, whose tensors share the arrays' memory on the CPU. Level `i` adds `pos_i`, `edge_index_i`, `edge_attr_i` and the interpolation to the finer level as bipartite edges, `up_index_i` (coarse node, fine node) with `up_weight_i`. A PyTorch Geometric loader batches such samples correctly, each level by its own node count.
+
+```python
+data = mio.to_multiscale_pyg(mesh, num_levels=3)
+
+def spread(values, data, i):                     # from level i to level i - 1
+    coarse, fine = data[f"up_index_{i}"]
+    finer = data["pos" if i == 1 else f"pos_{i - 1}"]
+    out = values.new_zeros(len(finer), values.shape[1])
+    return out.index_add(0, fine, values[coarse] * data[f"up_weight_{i}"][:, None])
+```
+
+The operation is in the C++ core (`operations/multiscale_graph.hpp`) and in the C, Fortran, Julia, R, Octave / MATLAB, Rust and WebAssembly bindings. Its result does not depend on the parallel backend or the number of threads. Without the compiled core, `"bistride"` falls back to numpy; the other two raise. There is no CLI command or MCP tool, because the result is a set of arrays and no mesh file holds them.
 
 ## In a training sample
 

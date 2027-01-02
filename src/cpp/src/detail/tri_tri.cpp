@@ -335,7 +335,7 @@ TriTriSegment tri_tri_segment(const double* pA, const double* pB, const double* 
             out.mP[k] = out.mQ[k] = x[k];
         return out;
     }
-    int lo1, hi1, lo2, hi2;
+    int lo1 = 0, hi1 = 0, lo2 = 0, hi2 = 0;
     extent(p1, n1, lo1, hi1);
     extent(p2, n2, lo2, hi2);
     const double* lo = along(p1[lo1]) >= along(p2[lo2]) ? p1[lo1] : p2[lo2];

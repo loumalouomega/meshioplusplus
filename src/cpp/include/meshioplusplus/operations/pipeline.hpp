@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -31,13 +32,8 @@
  *    through it, so the browser viewer's pipeline and a `settings.json`
  *    cannot drift apart.
  *  - The **JSON front-end** (`parse_pipeline_json`/`parse_pipeline_file` and
- *    the `run_pipeline_json`/`run_pipeline_file` conveniences) parses the
- *    settings document with the vendored nlohmann/json (a git submodule at
- *    `src/cpp/third_party/json`, like Eigen). When the submodule is absent
- *    or `-DMESHIOPLUSPLUS_WITH_JSON=OFF`, these entry points still exist and
- *    throw naming the option -- never a link error, never a silent no-op
- *    (the `partition_kahip_parts` contract). `pipeline_has_json()` reports
- *    which build this is.
+ *    the `run_pipeline_json`/`run_pipeline_file` conveniences) reads the
+ *    settings document with the core's own parser, which every build has.
  *
  * **Vocabulary**: op names and parameter keys are PascalCase (`"Op":
  * "ConvertCells"`, `"RemoveOrphans": true`); enum *values* keep the exact
@@ -52,9 +48,6 @@
  * CLI verb to use instead; `Partition` as a step attaches the `partition:part`
  * labels rather than splitting into pieces (exactly what the browser viewer's
  * partition chip always did).
- *
- * No installed header names an nlohmann type -- the parser is confined to
- * `pipeline.cpp` (the pugixml rule).
  */
 
 // System includes
@@ -141,7 +134,7 @@ struct PipelineReport {
 };
 
 /** Serialize the shared {steps: [{op, ...counters}], warnings: [...]} report.
- * Non-finite counters become JSON null. Requires the optional JSON support. */
+ * Non-finite counters become JSON null. */
 MESHIOPLUSPLUS_API std::string pipeline_report_json(const PipelineReport& rReport);
 
 /**
@@ -210,8 +203,7 @@ MESHIOPLUSPLUS_API PipelineReport run_pipeline(const Pipeline& rPipeline);
 /**
  * @brief Parses a settings.json document (see the file comment for the
  * schema).
- * @throws std::runtime_error naming `-DMESHIOPLUSPLUS_WITH_JSON=ON` when the
- *         parser is compiled out; std::invalid_argument on any schema error.
+ * @throws std::invalid_argument on malformed JSON or any schema error.
  */
 MESHIOPLUSPLUS_API Pipeline parse_pipeline_json(const std::string& rText);
 
@@ -224,13 +216,13 @@ MESHIOPLUSPLUS_API PipelineReport run_pipeline_json(const std::string& rText);
 /** @brief `parse_pipeline_file` + `run_pipeline`. */
 MESHIOPLUSPLUS_API PipelineReport run_pipeline_file(const std::string& rPath);
 
-/** @brief Whether this build carries the JSON front-end. */
+/** @brief Whether this build carries the JSON front-end: always true since v24. */
 MESHIOPLUSPLUS_API bool pipeline_has_json() noexcept;
 
 // --------------------------------------------------------------------------
 // The Output/Input option spellings, owned here so every front-end (the JSON
 // parser, the WASM settings-object converter, the CLIs) accepts exactly the
-// same words. All always compiled (JSON-independent).
+// same words.
 // --------------------------------------------------------------------------
 
 /** @brief `""`/`"default"`/`"ascii"`/`"binary"`; anything else throws. */

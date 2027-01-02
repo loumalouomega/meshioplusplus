@@ -321,7 +321,7 @@ std::string med_default_component_names(std::size_t ncomponents) {
     out.reserve(16 * ncomponents);
     for (std::size_t i = 0; i < ncomponents; ++i) {
         char buf[24];
-        std::snprintf(buf, sizeof(buf), "%-16s", ("V" + std::to_string(i + 1)).c_str());
+        (void)std::snprintf(buf, sizeof(buf), "%-16s", ("V" + std::to_string(i + 1)).c_str());
         out += buf;
     }
     return out;
@@ -454,7 +454,7 @@ h5::Hid write_cha_field_header(hid_t cha, const std::string& rMeshName, const st
     write_attr_bytes(field, "NOM", med_default_component_names(ncomponents));
 
     char step_name[64];
-    std::snprintf(step_name, sizeof(step_name), "%020lld%020lld", 1LL, -1LL);
+    (void)std::snprintf(step_name, sizeof(step_name), "%020lld%020lld", 1LL, -1LL);
     h5::Hid ts = h5::create_group_crt(field, step_name);
     h5::write_attr_int(ts, "NDT", 1);
     h5::write_attr_int(ts, "NOR", -1);
@@ -1100,7 +1100,7 @@ bool med_point_regions_to_tags(const Mesh& rMesh, NDArray& rFamArray,
         if (groups[i].empty())
             continue;
         auto it = combo_to_fam.find(groups[i]);
-        std::int64_t fid;
+        std::int64_t fid = 0;
         if (it == combo_to_fam.end()) {
             fid = next_fam++;
             combo_to_fam.emplace(groups[i], fid);
@@ -1197,7 +1197,7 @@ bool med_cell_regions_to_tags(const Mesh& rMesh, std::vector<NDArray>& rFamBlock
         if (groups[g].empty())
             continue;
         auto it = combo_to_fam.find(groups[g]);
-        std::int64_t fid;
+        std::int64_t fid = 0;
         if (it == combo_to_fam.end()) {
             fid = next_fam--;
             combo_to_fam.emplace(groups[g], fid);
@@ -1486,8 +1486,8 @@ void read_cha_fields(hid_t file, hid_t cha, const std::string& rMeshName, Mesh& 
         };
         std::vector<LocRule> loc_rules;
         for (const std::string& supp : supports) {
-            const bool is_mai = (supp.rfind("MAI.", 0) == 0);
-            const bool is_noe_el = (supp.rfind("NOE.", 0) == 0);
+            const bool is_mai = (supp.starts_with("MAI."));
+            const bool is_noe_el = (supp.starts_with("NOE."));
             if (!is_mai && !is_noe_el) {
                 med_reject_or_skip(
                     "field '" + field_name + "' support '" + supp + "' (unsupported support kind)",
@@ -1709,7 +1709,7 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
     // Points
     h5::Hid noe = h5::open_group(data_grp, "NOE");
     {
-        h5::Hid coo_ds(H5Dopen2(noe, "COO", H5P_DEFAULT), H5Dclose);
+        h5::Hid coo_ds = h5::open_dataset(noe, "COO");
         if (!coo_ds.Valid())
             throw ReadError("MED: missing NOE/COO");
         std::int64_t n_points = h5::read_attr_int(coo_ds, "NBR");
@@ -1861,7 +1861,7 @@ Mesh med_read_impl(const std::string& rPath, MedInfo& rInfo, const ReadOptions& 
             mesh.AddPolygonBlock(it->second, std::move(flat), std::move(row_offsets));
             cell_types.push_back(it->second);
         } else {
-            h5::Hid nod_ds(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid nod_ds = h5::open_dataset(g, "NOD");
             if (!nod_ds.Valid())
                 throw ReadError(detail::format_compat("MED: missing NOD for {}", med_type));
             std::int64_t n_cells = h5::read_attr_int(nod_ds, "NBR");
@@ -2021,7 +2021,7 @@ MeshMetadata read_med_metadata(const std::string& rPath, const ReadOptions& /*rO
     // Points: only the declared count, never the coordinate dataset itself.
     {
         h5::Hid noe = h5::open_group(data_grp, "NOE");
-        h5::Hid coo_ds(H5Dopen2(noe, "COO", H5P_DEFAULT), H5Dclose);
+        h5::Hid coo_ds = h5::open_dataset(noe, "COO");
         if (!coo_ds.Valid())
             throw ReadError("MED: missing NOE/COO");
         meta.mNumPoints = static_cast<std::size_t>(h5::read_attr_int(coo_ds, "NBR"));
@@ -2051,7 +2051,7 @@ MeshMetadata read_med_metadata(const std::string& rPath, const ReadOptions& /*rO
                 block.mNumCells = inn.Size() > 0 ? inn.Size() - 1 : 0;
                 block.mRagged = true;
             } else {
-                h5::Hid nod_ds(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+                h5::Hid nod_ds = h5::open_dataset(g, "NOD");
                 if (!nod_ds.Valid())
                     throw ReadError(detail::format_compat("MED: missing NOD for {}", med_type));
                 block.mType = it->second;
@@ -2222,7 +2222,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         std::string nom;
         for (std::size_t c = 0; c < dim && c < 3; ++c) {
             char buf[20];
-            std::snprintf(buf, sizeof(buf), "%-16s", names[c]);
+            (void)std::snprintf(buf, sizeof(buf), "%-16s", names[c]);
             nom += buf;
         }
         write_attr_bytes(med_mesh, "NOM", nom);
@@ -2246,7 +2246,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
     {
         NDArray coo = flatten_f(rMesh.Points(), 0);
         h5::write_dataset(noe, "COO", coo);
-        h5::Hid d(H5Dopen2(noe, "COO", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(noe, "COO");
         h5::write_attr_int(d, "CGT", 1);
         h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(rMesh.NumPoints()));
     }
@@ -2254,13 +2254,13 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         const NDArray& point_fam =
             rMesh.HasPointData("point_tags") ? rMesh.PointData("point_tags") : synth_point_fam;
         h5::write_dataset(noe, "FAM", point_fam);
-        h5::Hid d(H5Dopen2(noe, "FAM", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(noe, "FAM");
         h5::write_attr_int(d, "CGT", 1);
         h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(rMesh.NumPoints()));
     }
     if (rMesh.HasPointData("med:num")) {
         h5::write_dataset(noe, "NUM", rMesh.PointData("med:num"));
-        h5::Hid d(H5Dopen2(noe, "NUM", H5P_DEFAULT), H5Dclose);
+        h5::Hid d = h5::open_dataset(noe, "NUM");
         h5::write_attr_int(d, "CGT", 1);
         h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(rMesh.NumPoints()));
     }
@@ -2289,7 +2289,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         // polyhedron5 and polyhedron8 -- an invalid file, and a group-creation
         // failure rather than a clean error. The node count is a meshio++
         // bucketing convention, not part of the MED type.
-        if (ctype.rfind("polyhedron", 0) == 0)
+        if (ctype.starts_with("polyhedron"))
             ctype = "polyhedron";
         if (meshio_to_med().find(ctype) == meshio_to_med().end())
             throw WriteError(detail::format_compat("MED: unsupported cell type {}", ctype));
@@ -2355,7 +2355,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             h5::write_dataset(g, "NOD", to_arr(nod));
             h5::write_dataset(g, "INN", to_arr(inn));
             h5::write_dataset(g, "IND", to_arr(ind));
-            h5::Hid d(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NOD");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else if (is_ragged_type) {
@@ -2381,7 +2381,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
                 inn_a.As<std::int64_t>()[i] = inn[i];
             h5::write_dataset(g, "NOD", nod_a);
             h5::write_dataset(g, "INN", inn_a);
-            h5::Hid d(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NOD");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else {
@@ -2397,7 +2397,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
             NDArray conn = med_concat_conn_rows(rMesh, idxs, npc);
             NDArray nod = flatten_f(conn, +1, perm);
             h5::write_dataset(g, "NOD", nod);
-            h5::Hid d(H5Dopen2(g, "NOD", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NOD");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         }
@@ -2415,7 +2415,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         if (native_covers_all) {
             NDArray fam = med_concat_cell_data_rows(rMesh, "cell_tags", idxs);
             h5::write_dataset(g, "FAM", fam);
-            h5::Hid d(H5Dopen2(g, "FAM", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "FAM");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else if (has_native_cell_tags) {
@@ -2429,7 +2429,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         } else if (synthesized_cell) {
             NDArray fam = med_concat_ndarray_rows(synth_cell_fam_blocks, idxs);
             h5::write_dataset(g, "FAM", fam);
-            h5::Hid d(H5Dopen2(g, "FAM", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "FAM");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         }
@@ -2444,7 +2444,7 @@ void med_write_mesh(hid_t f, const Mesh& rMesh, const MedInfo& rInfo,
         if (num_covers_all) {
             NDArray num = med_concat_cell_data_rows(rMesh, "med:num", idxs);
             h5::write_dataset(g, "NUM", num);
-            h5::Hid d(H5Dopen2(g, "NUM", H5P_DEFAULT), H5Dclose);
+            h5::Hid d = h5::open_dataset(g, "NUM");
             h5::write_attr_int(d, "CGT", 1);
             h5::write_attr_int(d, "NBR", static_cast<std::int64_t>(n_total));
         } else if (has_cell_num) {
@@ -2601,7 +2601,7 @@ std::vector<std::string> med_series_fields(hid_t file) {
 /// The step subgroup name MED gives a `(ndt, nor)` pair: both zero-padded to 20 digits.
 std::string med_step_name(long long Ndt, long long Nor) {
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%020lld%020lld", Ndt, Nor);
+    (void)std::snprintf(buf, sizeof(buf), "%020lld%020lld", Ndt, Nor);
     return buf;
 }
 
@@ -2671,7 +2671,7 @@ void MedSeriesWriter::Write(double Time, const Mesh& rMesh) {
             h5::Hid src = h5::open_file_read(scratch);
             h5::Hid dst = h5::open_file_rw(s.mPath);
             if (med_series_fields(src) != s.mFields) {
-                std::remove(scratch.c_str());
+                (void)std::remove(scratch.c_str());
                 throw WriteError("MED series: step " + std::to_string(s.mSteps) +
                                  "'s fields differ from the first step's");
             }
@@ -2682,14 +2682,14 @@ void MedSeriesWriter::Write(double Time, const Mesh& rMesh) {
                 const std::string new_name = med_step_name(ndt, -1);
                 if (H5Ocopy(src_field, med_step_name(1, -1).c_str(), dst_field, new_name.c_str(),
                             H5P_DEFAULT, H5P_DEFAULT) < 0) {
-                    std::remove(scratch.c_str());
+                    (void)std::remove(scratch.c_str());
                     throw WriteError("MED series: could not copy step " + std::to_string(s.mSteps));
                 }
                 h5::Hid copy = h5::open_group(dst_field, new_name);
                 med_set_step_attrs(copy, ndt, -1, Time);
             }
         }
-        std::remove(scratch.c_str());
+        (void)std::remove(scratch.c_str());
     }
     ++s.mSteps;
 }

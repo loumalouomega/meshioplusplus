@@ -163,8 +163,6 @@ def test_every_literal_default_read_matches_the_spec(engine):
         entry = spec[op][key]
         if "kind" not in entry:
             continue  # read with several defaults by design (Generate's shapes)
-        if engine == "cpp" and kind == "text" and default == entry.get("cpp_default"):
-            continue  # C++ passes "" and the name lookup picks the same default
         if kind != entry["kind"] or not _same(kind, entry["default"], default):
             wrong.append(
                 f"{op}.{key} (line {line}): {kind} {default!r}, "
@@ -202,3 +200,22 @@ def test_schema_steps_have_descriptions_and_examples():
         and not prop.get("description")
     ]
     assert not missing_keys, f"keys missing description: {missing_keys}"
+
+
+def test_every_key_read_as_a_path_is_marked():
+    """A key either engine puts in a ``*path*`` variable, or hands to a reader,
+    carries ``path`` in the spec: that list is what the MCP servers check."""
+    spec = json.loads(SPEC.read_text(encoding="utf-8"))
+    marked = {
+        k["name"]
+        for st in spec["steps"] + spec["v2_steps"]
+        for k in st["keys"]
+        if "path" in k
+    }
+    cpp = "\n".join(p.read_text(encoding="utf-8") for p in CPP_SRCS)
+    found = set(re.findall(r'\w*path\w* = pipe_text\(rStep, "(\w+)"', cpp))
+    found |= set(re.findall(r'pipe_read_extra\(pipe_[st]\w+\(rStep, "(\w+)"', cpp))
+    python = PY_SRC.read_text(encoding="utf-8")
+    found |= set(re.findall(r'\w*path\w* = _text\(step, "(\w+)"', python))
+    found |= set(re.findall(r'\bread\(_text\(step, "(\w+)"', python))
+    assert len(found) > 8 and found <= marked, sorted(found - marked)

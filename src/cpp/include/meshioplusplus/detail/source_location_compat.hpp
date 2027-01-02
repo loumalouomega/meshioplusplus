@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -39,8 +40,7 @@
 #include <source_location>
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 #ifdef MESHIOPLUSPLUS_HAS_STD_SOURCE_LOCATION
 
@@ -74,5 +74,4 @@ private:
 
 #endif
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

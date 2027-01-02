@@ -27,8 +27,7 @@
 
 #include "subset_gather.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 NDArray subset_gather_rows(const NDArray& rSrc, const std::vector<std::int64_t>& rIdx) {
     const std::vector<std::size_t>& shp = rSrc.Shape();
@@ -55,7 +54,7 @@ NDArray subset_gather_rows(const NDArray& rSrc, const std::vector<std::int64_t>&
 SubsetResult build_cell_subset(const Mesh& rMesh,
                                const std::vector<std::vector<std::int64_t>>& rKeptCellsPerBlock,
                                const std::string& rPointIdName, const std::string& rCellIdName,
-                               bool drop_empty_blocks, const std::string& rOpName) {
+                               bool drop_empty_blocks, const std::string& rOpName, bool is_piece) {
     SubsetResult res;
     const std::size_t n = rMesh.NumPoints();
 
@@ -250,6 +249,7 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
     rmap.mCellMapKind = CellMapKind::Direct;
     rmap.pCellMaps = &res.mCellMaps;
     rmap.mOpName = rOpName.empty() ? "subset" : rOpName;
+    rmap.mIsPiece = is_piece;
     if (drop_empty_blocks) {
         rmap.mBlockMap.reserve(rKeptCellsPerBlock.size());
         std::size_t out_block = 0;
@@ -261,5 +261,4 @@ SubsetResult build_cell_subset(const Mesh& rMesh,
     return res;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

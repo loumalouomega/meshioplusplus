@@ -35,8 +35,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 using PatchVec = Vec3;
 using PatchTri = std::array<std::size_t, 3>;
@@ -137,5 +136,4 @@ std::vector<std::int64_t> patch_bisect(const std::vector<PatchVec>& rPts,
                                        const std::vector<PatchTri>& rTris, std::size_t MinTriangles,
                                        std::size_t& rNumPieces);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

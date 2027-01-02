@@ -1,0 +1,22 @@
+MFEM mesh v1.0
+# Written by meshio++ v23.1.1
+
+dimension
+3
+
+elements
+2
+1 4 0 1 2 4
+1 4 0 2 3 4
+
+boundary
+0
+
+vertices
+900000000
+3
+0 0 0
+1 0 0
+1 1 0
+0 1 0
+0.5 0.5 0.5

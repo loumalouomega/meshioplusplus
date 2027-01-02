@@ -41,8 +41,7 @@
 
 #include "always_inline.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Stage a non-polyhedron block unchanged into @p rOut: a ragged (polygon)
 /// block as one row per cell in `mPolygonRows`, a rectangular one as its flat
@@ -86,5 +85,4 @@ MIO_ALWAYS_INLINE void emit_flat_or_polygon(Mesh& rOut, TBlock& rBlock) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

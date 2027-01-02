@@ -198,7 +198,9 @@ CliIgaModel cli_iga_read(const std::string& rPath, const std::string& rFormat,
         if (m.mFormat == "cad_json") {
             m.mMesh = meshioplusplus::read_cad_json(rPath, *m.mBrep);
         } else if (m.mFormat == "step") {
-            m.mMesh = meshioplusplus::read_step(rPath, *m.mBrep, rCad);
+            meshioplusplus::CadReadOptions cad = rCad;
+            cad.mGeometry = meshioplusplus::CadGeometry::Brep;
+            m.mMesh = meshioplusplus::read_step(rPath, *m.mBrep, cad);
         } else if (m.mFormat == "iges") {
             m.mMesh = meshioplusplus::read_iges(rPath, *m.mBrep, rCad);
         } else {
@@ -230,7 +232,7 @@ std::array<std::int32_t, 3> cli_iga_triple(const std::string& rText, const char*
             values[std::min<std::size_t>(2, values.size() - 1)]};
 }
 
-meshioplusplus::IgaSampleOptions cli_iga_sample_options(const cli_parsed& rP,
+meshioplusplus::IgaSampleOptions cli_iga_sample_options(const CliParsed& rP,
                                                         const char* pSubdivisionsOption) {
     meshioplusplus::IgaSampleOptions so;
     if (has_opt(rP, pSubdivisionsOption))
@@ -256,7 +258,7 @@ void cli_iga_write(const std::string& rPath, const std::string& rFormat, const M
         write_mesh_cli(rPath, rMesh, rFormat);
 }
 
-void cli_iga_summary(const cli_parsed& rP, const char* pName, const char* pModel, const Mesh& rMesh,
+void cli_iga_summary(const CliParsed& rP, const char* pName, const char* pModel, const Mesh& rMesh,
                      std::size_t Patches,
                      const meshioplusplus::IgaRemoveKnotsReport* pRemoved = nullptr) {
     std::size_t ncells = 0;

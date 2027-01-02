@@ -33,6 +33,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/formats/lsdyna_binout.hpp"
@@ -69,13 +70,13 @@ public:
         mBytes.push_back(static_cast<char>(rName.size()));
         mBytes += rName;
         for (const T& v : rValues)
-            mBytes.append(reinterpret_cast<const char*>(&v), sizeof(T));
+            meshioplusplus::detail::append_le(mBytes, v);
         mEntries.push_back({rDir, rName, Type, offset, rValues.size()});
     }
 
     std::string Finish() {
         const std::size_t table = mBytes.size();
-        std::memcpy(mBytes.data() + mOffsetAt, &table, 8);
+        meshioplusplus::detail::store_le(mBytes.data() + mOffsetAt, std::uint64_t{table});
         Command(9, 5);  // begin
         std::string cwd;
         for (const Entry& e : mEntries) {
@@ -101,7 +102,7 @@ private:
         int mType;
         std::size_t mOffset, mCount;
     };
-    void U64(std::uint64_t V) { mBytes.append(reinterpret_cast<const char*>(&V), 8); }
+    void U64(std::uint64_t V) { meshioplusplus::detail::append_le(mBytes, V); }
     void Command(std::uint64_t Length, int Cmd) {
         U64(Length);
         mBytes.push_back(static_cast<char>(Cmd));
@@ -191,7 +192,7 @@ namespace {
 
 // Overwrites the eight bytes at At with V (the file is little-endian).
 void patch_u64(std::string& rBytes, std::size_t At, std::uint64_t V) {
-    std::memcpy(&rBytes[At], &V, 8);
+    meshioplusplus::detail::store_le(&rBytes[At], V);
 }
 
 }  // namespace
@@ -200,8 +201,8 @@ void patch_u64(std::string& rBytes, std::size_t At, std::uint64_t V) {
 // reading the table again forever.
 TEST(LsdynaBinout, ATableThatNamesItselfAsTheNextIsRefused) {
     std::string bytes = binout();
-    std::uint64_t first = 0;
-    std::memcpy(&first, bytes.data() + 17, 8);  // the first table's offset
+    const auto first = meshioplusplus::detail::load_le<std::uint64_t>(
+        bytes.data() + 17);                     // the first table's offset
     patch_u64(bytes, bytes.size() - 8, first);  // the last table's next-table offset
     EXPECT_THROW(meshioplusplus::read_lsdyna_binout(write_file(bytes)), ReadError);
 }
@@ -222,8 +223,7 @@ TEST(LsdynaBinout, OffsetsAndLengthsNearTwoToTheSixtyFourAreRefused) {
     EXPECT_THROW(meshioplusplus::read_lsdyna_binout(write_file(past_end)), ReadError);
 
     std::string huge = binout();
-    std::uint64_t first = 0;
-    std::memcpy(&first, huge.data() + 17, 8);
+    const auto first = meshioplusplus::detail::load_le<std::uint64_t>(huge.data() + 17);
     patch_u64(huge, first + 9, 0xFFFFFFFFFFFFFFFFull);  // the first record's length
     EXPECT_THROW(meshioplusplus::read_lsdyna_binout(write_file(huge)), ReadError);
 }

@@ -1,0 +1,87 @@
+/*--------------------------------*- C++ -*----------------------------------*\
+| =========                 |                                                 |
+| \\      /  F ield         | OpenFOAM: The Open Source CFD Toolbox           |
+|  \\    /   O peration     | Version:  2412                                  |
+|   \\  /    A nd           | Website:  www.openfoam.com                      |
+|    \\/     M anipulation  |                                                 |
+\*---------------------------------------------------------------------------*/
+FoamFile
+{
+    version     2.0;
+    format      binary;
+    arch        "LSB;label=32;scalar=64";
+    class       decomposedBlockData;
+    location    "0.02";
+    object      U;
+    data.format ascii;
+    data.class  volVectorField;
+}
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+
+// processor0
+1236
+(FoamFile
+{
+    version     2.0;
+    format      ascii;
+    arch        "LSB;label=32;scalar=64";
+    class       volVectorField;
+    location    "0.02";
+    object      U;
+}
+dimensions      [0 1 -1 0 0 0 0];
+
+internalField   nonuniform List<vector> 10((0.5431315 0.0076959522 7.3801918e-12) (0.98201251 0.017971151 9.8436354e-13) (0.55429455 0.0077106042 2.3740133e-12) (1.0439092 0.017976876 3.5516612e-12) (0.5431315 0.0076959522 7.3806011e-12) (0.98201251 0.017971151 9.8395108e-13) (0.55429455 0.0077106042 2.3744722e-12) (1.0439092 0.017976876 3.551662e-12) (0.90527417 0.051050306 7.3868569e-13) (0.90527417 0.051050306 7.3824345e-13));
+
+boundaryField
+{
+    inlet
+    {
+        type            fixedValue;
+        value           uniform (1 0 0);
+    }
+    outlet
+    {
+        type            zeroGradient;
+    }
+    walls
+    {
+        type            noSlip;
+    }
+    procBoundary0to1
+    {
+        type            processor;
+        value           nonuniform List<vector> 6((0.96881849 0.051131047 -3.4141551e-12) (0.96881849 0.051131047 -3.4139391e-12) (0.85174116 0.051559867 -1.0564962e-11) (0.96881849 0.051131047 -3.4141551e-12) (0.85174116 0.051559867 -1.0564971e-11) (0.96881849 0.051131047 -3.4139391e-12));
+    }
+}
+)
+
+// processor1
+1068
+(dimensions      [0 1 -1 0 0 0 0];
+
+internalField   nonuniform List<vector> 10((0.85174116 0.051559867 -1.0564962e-11) (0.79581444 0.0277575 -2.2082842e-12) (0.96881849 0.051131047 -3.4141551e-12) (0.83617002 0.051622877 4.7110205e-12) (0.67859946 0.02776858 -1.7670851e-12) (0.85174116 0.051559867 -1.0564971e-11) (0.79581444 0.0277575 -2.2082011e-12) (0.96881849 0.051131047 -3.4139391e-12) (0.83617002 0.051622877 4.7112986e-12) (0.67859946 0.02776858 -1.7670393e-12));
+
+boundaryField
+{
+    inlet
+    {
+        type            fixedValue;
+        value           nonuniform List<vector> 0();
+    }
+    outlet
+    {
+        type            zeroGradient;
+    }
+    walls
+    {
+        type            noSlip;
+    }
+    procBoundary1to0
+    {
+        type            processor;
+        value           nonuniform List<vector> 6((1.0439092 0.017976876 3.5516612e-12) (1.0439092 0.017976876 3.551662e-12) (0.90527417 0.051050306 7.3868569e-13) (0.90527417 0.051050306 7.3868569e-13) (0.90527417 0.051050306 7.3824345e-13) (0.90527417 0.051050306 7.3824345e-13));
+    }
+}
+)

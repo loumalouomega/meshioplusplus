@@ -67,6 +67,8 @@ PREFIX=$(CDPATH= cd -- "$PREFIX" && pwd)
 mkdir -p "$WORK"
 [ -n "$JOBS" ] || JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")
 
+# The libraries and the CMake package go to PREFIX/lib, which callers name: Red Hat
+# derivatives (the manylinux images) would otherwise make it lib64.
 # A Visual Studio generator is multi-configuration: --config picks Release on
 # build and install (the single-configuration generators ignore it).
 MMG_PLATFORM_CMAKE="-DCMAKE_INSTALL_RPATH=$PREFIX/lib"
@@ -110,7 +112,7 @@ fi
 fetch https://github.com/MmgTools/mmg "$MMG_VERSION" "$WORK/mmg"
 # shellcheck disable=SC2086
 cmake -S "$WORK/mmg" -B "$WORK/mmg-build" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX="$PREFIX" $MMG_PLATFORM_CMAKE \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" -DCMAKE_INSTALL_LIBDIR=lib $MMG_PLATFORM_CMAKE \
     -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF \
     -DUSE_SCOTCH=OFF -DUSE_VTK=OFF -DMMG5_INT=int32_t $MMG_CMAKE_ELAS
 cmake --build "$WORK/mmg-build" --config Release -j "$JOBS"

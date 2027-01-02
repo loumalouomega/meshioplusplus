@@ -561,9 +561,9 @@ TxPalette tx_median_cut(const Frame& rFrame) {
     }
     std::sort(all.begin(), all.end());
     std::vector<std::uint64_t> counts;
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        if (pal.mColors.empty() || pal.mColors.back() != all[i]) {
-            pal.mColors.push_back(all[i]);
+    for (const unsigned i : all) {
+        if (pal.mColors.empty() || pal.mColors.back() != i) {
+            pal.mColors.push_back(i);
             counts.push_back(0);
         }
         ++counts.back();

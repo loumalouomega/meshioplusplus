@@ -51,11 +51,12 @@ const std::vector<DetectShared>& detect_shared_extensions() {
         {".inp", {"abaqus", "ansysInp"}}, {".msh", {"ansys", "gmsh", "freefem"}},
         {".dat", {"marc", "tecplot"}},    {".mesh", {"medit", "mfem"}},
         {".ele", {"tetgen", "triangle"}}, {".node", {"tetgen", "triangle"}},
+        {".g", {"exodus", "plot3d"}},
     };
     return table;
 }
 
-std::string detect_lower(std::string Text) {
+std::string detect_lower(const std::string& Text) {
     return meshioplusplus::detail::TextUtils::Lower(Text);
 }
 

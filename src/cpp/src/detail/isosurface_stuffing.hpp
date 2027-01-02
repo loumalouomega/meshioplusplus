@@ -69,8 +69,7 @@
 // Project includes
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A tetrahedral mesh with a material per tetrahedron.
 struct StuffMesh {
@@ -160,5 +159,4 @@ std::array<std::int64_t, 2> stuff_repair_bound(
     const std::vector<std::uint8_t>& rPinned, const std::vector<std::array<std::int64_t, 4>>& rTets,
     const StuffProject& rProject);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

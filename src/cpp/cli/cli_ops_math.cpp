@@ -29,7 +29,7 @@ namespace meshioplusplus::cli_verbs {
 namespace {
 
 /// The steps a sequence verb reads: a glob, one file, or a file and `--input`s.
-meshioplusplus::SequenceInput cli_math_sequence(const cli_parsed& rP) {
+meshioplusplus::SequenceInput cli_math_sequence(const CliParsed& rP) {
     meshioplusplus::SequenceInput in;
     const std::string& infile = rP.positionals[0];
     const std::vector<std::string>& extra = opt_values(rP, "input");
@@ -47,12 +47,12 @@ meshioplusplus::SequenceInput cli_math_sequence(const cli_parsed& rP) {
     return in;
 }
 
-std::vector<cli_opt_spec> cli_math_sequence_specs() {
+std::vector<CliOptSpec> cli_math_sequence_specs() {
     return {{"input", {}, true}, {"time-from", {}, true}, {"times", {}, true}};
 }
 
 /// Writes the mesh and, with `--json`, the report @p rFields prints.
-bool cli_math_write(const cli_parsed& rP, const Mesh& rMesh,
+bool cli_math_write(const CliParsed& rP, const Mesh& rMesh,
                     const std::function<void(meshioplusplus::cli::JsonOut&)>& rFields) {
     write_mesh_cli(rP.positionals[1], rMesh, opt_value(rP, "output-format"));
     if (!has_flag(rP, "json")) {

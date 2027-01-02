@@ -21,7 +21,7 @@ import type { ArrayEntry, PickInfo, ScalarRange, TilesState, Vector3 } from '../
 import type { Renderer, SurfaceColoring, TileScene } from '../render/renderer';
 import { configureScalarMapper, listComponents } from '../render/scalars';
 import { type Ranges, setUserMatrix, uploadWithRanges } from '../vtk-shims';
-import { type TileField, type TileSurface, parseTile } from './glb';
+import { type TileField, type TileSurface, decoderReady, parseTile } from './glb';
 import { multiply, transformPoint } from './matrix';
 import { type FieldStatistics, type Tile, type TileSource, type Tileset, volumeBounds } from './tileset';
 import { adaptError, makeView, selectEvictions, selectTiles } from './traversal';
@@ -296,9 +296,8 @@ export class TileLayer implements TileScene {
         const controller = new AbortController();
         this.requests.set(tile.id, controller);
         this.fetches++;
-        this.o.source
-            .read(tile.uri ?? '', controller.signal)
-            .then((bytes) => {
+        Promise.all([this.o.source.read(tile.uri ?? '', controller.signal), decoderReady])
+            .then(([bytes]) => {
                 if (controller.signal.aborted || this.disposed) return;
                 this.requests.delete(tile.id);
                 this.add(tile, parseTile(bytes));

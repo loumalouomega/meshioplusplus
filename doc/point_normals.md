@@ -17,7 +17,7 @@ mp.write("part_scan.pcd", out)                                     # x y z norma
 
 Each point and its `k` nearest neighbours (the exact search of [`proximity_graph`](./proximity_graphs.md), ties to the lower index) are fitted with a plane: the normal is the eigenvector of the neighbourhood's covariance for its least eigenvalue (Hoppe, DeRose, Duchamp, McDonald and Stuetzle, "Surface reconstruction from unorganized points", SIGGRAPH 1992). A larger `k` smooths noise and rounds sharp edges; 10 to 30 suits most scans.
 
-`record_variation=True` attaches `normals:variation`, the surface variation `λ₀ / (λ₀ + λ₁ + λ₂)` of the neighbourhood (Pauly, Gross and Kobbelt 2002): 0 on a plane, up to 1/3 for isotropic scatter. It rises at edges, at high curvature and with noise, so it serves as a curvature and noise indicator.
+`record_variation=True` attaches `normals:variation`, the surface variation `λ₀ / (λ₀ + λ₁ + λ₂)` of the neighbourhood ([Pauly, Gross and Kobbelt 2002](./references.md#pauly-et-al-2002)): 0 on a plane, up to 1/3 for isotropic scatter. It rises at edges, at high curvature and with noise, so it serves as a curvature and noise indicator.
 
 A point whose neighbourhood spans no plane (its neighbours on one line, or all coincident) gets a `NaN` normal and is counted in `num_degenerate`.
 

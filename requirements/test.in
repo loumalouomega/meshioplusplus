@@ -1,0 +1,7 @@
+# The test matrix, on every operating system and Python version it covers.
+-r build.in
+foamlib
+h5py
+hypothesis
+netCDF4
+pytest-codeblocks

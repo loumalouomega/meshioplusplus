@@ -2,13 +2,16 @@
 """Generate the pipeline step tables of both engines from one spec.
 
 ``tools/pipeline_steps.json`` lists every pipeline step, its keys in the order
-the docs and the errors give them, and for each key the kind (``number``,
-``flag``, ``text``) and default both engines read it with. This script writes
+the docs and the errors give them, for each key the kind (``number``,
+``flag``, ``text``) and default both engines read it with, and ``path``
+(``read``, ``write`` or ``measure_spec``, a JSON text or file that can name
+a further one) where the value names a file. This script writes
 
 * ``src/python/meshioplusplus/_pipeline_table.py`` (``OP_TABLE``,
-  ``V2_STEPS``, ``V2_EXTRA_KEYS``), which ``_pipeline.py`` reads, and
+  ``V2_STEPS``, ``V2_EXTRA_KEYS``, ``KEY_DEFAULTS``, ``PATH_KEYS``), which ``_pipeline.py`` reads, and
 * ``src/cpp/src/operations/pipeline_table.hpp`` (``pipe_op_table()``,
-  ``pipe_v2_steps()``, ``pipe_v2_extra_keys()``), which ``pipeline.cpp`` reads,
+  ``pipe_v2_steps()``, ``pipe_v2_extra_keys()``, ``pipe_path_keys()``), which
+  ``pipeline.cpp`` reads,
 
 so the two step tables are one list (roadmap §7).
 ``tests/python/test_pipeline_spec.py`` holds the steps' option parsing in
@@ -38,6 +41,16 @@ _BANNER = (
 
 def load_spec(path=SPEC):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def path_keys(spec):
+    """``(op, key, "read", "write" or "measure_spec")`` of every key that names a file."""
+    return [
+        (st["op"], k["name"], k["path"])
+        for st in spec["steps"] + spec["v2_steps"]
+        for k in st["keys"]
+        if "path" in k
+    ]
 
 
 def _py_keys(keys):
@@ -97,6 +110,13 @@ def python_table(spec):
             out += [f"        {row}," for row in rows]
             out.append("    ),")
     out.append("}")
+    out.append("")
+    out.append(
+        "# The keys that name files, a path or a list of them: a sandbox checks these."
+    )
+    out.append("PATH_KEYS = {")
+    out += [f'    ("{op}", "{key}"): "{mode}",' for op, key, mode in path_keys(spec)]
+    out.append("}")
     return "\n".join(out) + "\n"
 
 
@@ -134,8 +154,7 @@ def cpp_table(spec):
         "#include <utility>",
         "#include <vector>",
         "",
-        "namespace meshioplusplus {",
-        "namespace detail {",
+        "namespace meshioplusplus::detail {",
         "",
         "struct PipeOpSpec {",
         "    const char* mName;",
@@ -182,8 +201,32 @@ def cpp_table(spec):
         "    return table;",
         "}",
         "",
-        "}  // namespace detail",
-        "}  // namespace meshioplusplus",
+        "/// What the file a key names is: read, written, or a measurement's spec, which",
+        "/// is JSON text or the path of a JSON file and can name a model to read.",
+        "enum class PipePathKind { Read, Write, MeasureSpec };",
+        "",
+        "/// A key whose value names a file, a path or a list of them.",
+        "struct PipePathKey {",
+        "    const char* mOp;",
+        "    const char* mKey;",
+        "    PipePathKind mKind;",
+        "};",
+        "",
+        "/// Every such key: what a sandbox checks.",
+        "inline const std::vector<PipePathKey>& pipe_path_keys() {",
+        "    // clang-format off",
+        "    static const std::vector<PipePathKey> table = {",
+    ]
+    for op, key, mode in path_keys(spec):
+        kind = {"read": "Read", "write": "Write"}.get(mode, "MeasureSpec")
+        out.append(f'        {{"{op}", "{key}", PipePathKind::{kind}}},')
+    out += [
+        "    };",
+        "    // clang-format on",
+        "    return table;",
+        "}",
+        "",
+        "}  // namespace meshioplusplus::detail",
     ]
     return "\n".join(out) + "\n"
 

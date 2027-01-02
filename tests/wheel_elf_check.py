@@ -8,6 +8,7 @@ test call these helpers.
 """
 
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -50,10 +51,12 @@ def check_no_static_libstdcxx(elf_path: str) -> str:
             text=True,
             check=True,
         ).stdout
-        assert "libstdc++.so.6" in dynamic, (
-            f"{os.path.basename(elf_path)} must dynamically link "
-            "libstdc++.so.6 (#306)"
-        )
+        # A musllinux wheel brings its own copy (auditwheel names it
+        # libstdc++-<hash>.so.6...): the tag promises no libstdc++.
+        name = "libstdc++" if platform.libc_ver()[0] != "glibc" else "libstdc++.so.6"
+        assert (
+            f"[{name}" in dynamic
+        ), f"{os.path.basename(elf_path)} must dynamically link {name} (#306)"
     return exported
 
 

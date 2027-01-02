@@ -22,6 +22,7 @@ geometry vertex...``), ``boundary``, ``vertices`` and, in v1.3, named
 import math
 import os
 import pathlib
+from collections import Counter
 
 import numpy as np
 
@@ -32,6 +33,7 @@ from .._facets import facet_nodes
 from .._files import open_file
 from .._mesh import Mesh
 from .._regions import Region
+from .._vtk_common import FIXED_LAGRANGE
 from . import _nurbs
 
 __all__ = ["read", "write"]
@@ -126,6 +128,9 @@ _LAGRANGE_GEOMS = {
 
 
 def _geom_of_type(cell_type):
+    # `triangle10`, `tetra20`, ... are Lagrange cells in Gmsh's node order.
+    if cell_type in FIXED_LAGRANGE or cell_type == "line4":
+        return FIXED_LAGRANGE.get(cell_type, (68,))[0] - 67
     # VTK Lagrange cells of any order: written as order-p H1 nodes.
     if cell_type in _LAGRANGE_GEOMS:
         return _LAGRANGE_GEOMS[cell_type]
@@ -2731,6 +2736,8 @@ def _write_lagrange(filename, mesh, grid_functions=False):
             block.type in (_GEOMS[g][0], _GEOMS[g][1])
             or block.type in _WRITABLE_EXTRA
             or block.type in _LAGRANGE_GEOMS
+            or block.type in FIXED_LAGRANGE
+            or block.type == "line4"
         )
         block_geom.append(g if known else -1)
         if known and len(block.data):
@@ -2824,10 +2831,34 @@ def _write_lagrange(filename, mesh, grid_functions=False):
                 named[0].append([reg.name, el])
             if bd:
                 named[1].append([reg.name, bd])
+    # Cells outside every region: 1, or a number no region has.
+    rest = [int(has_attr)] * 2
     for g in range(ncells):
         if cell_dim[g] >= 0 and attr[g] <= 0:
-            attr[g] = 1
-            used[0 if cell_dim[g] == dim else 1].add(1)
+            which = 0 if cell_dim[g] == dim else 1
+            rest[which] = rest[which] or fresh(which)
+            attr[g] = rest[which]
+    # A set holds whole attributes: where a region cuts one, its part gets another.
+    for which in (0, 1):
+        want = dim if which == 0 else dim - 1
+        total = Counter(a for a, d in zip(attr, cell_dim) if d == want)
+        for name, cells in named[which]:
+            held = Counter(attr[c] for c in cells)
+            cut = {a: 0 for a, n in held.items() if n < total[a]}
+            if cut and has_attr:
+                warn(
+                    f"MFEM mesh writer: region '{name}' cuts the cells of an "
+                    "mfem:attribute; its attribute set holds them all"
+                )
+                continue
+            for c in cells:
+                a = attr[c]
+                if a in cut:
+                    cut[a] = cut[a] or fresh(which)
+                    attr[c] = cut[a]
+            for a, new in cut.items():
+                total[new] = held[a]
+                total[a] -= held[a]
 
     elements = []  # (geom, attribute, cell, nodes, type)
     boundary = []
@@ -2842,6 +2873,11 @@ def _write_lagrange(filename, mesh, grid_functions=False):
         quadratic = quadratic or k > _GEOMS[g][3]
         has_pyramid = has_pyramid or g == 7
         target = elements if _GEOMS[g][2] == dim else boundary
+        kind = block.type
+        if kind in FIXED_LAGRANGE or kind == "line4":
+            _, shape, p = FIXED_LAGRANGE.get(kind, (68, "line", 3))
+            data = data[:, _lagrange.gmsh_to_vtk_order(shape, p)]
+            kind = _LAGRANGE_TYPES[g]
         for r in range(len(data)):
             target.append(
                 (
@@ -2849,7 +2885,7 @@ def _write_lagrange(filename, mesh, grid_functions=False):
                     attr[starts[b] + r],
                     starts[b] + r,
                     [int(v) for v in data[r]],
-                    block.type,
+                    kind,
                 )
             )
     bad_facets = 0

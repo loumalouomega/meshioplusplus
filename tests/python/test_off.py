@@ -111,3 +111,121 @@ def test_python_twin_direct(tmp_path):
     bad.write_text("NOT_OFF\n0 0 0\n", encoding="utf-8")
     with pytest.raises(meshioplusplus.ReadError):
         _off.read(bad)
+
+
+V = "0 0 0\n1 0 0\n1 1 0\n0 1 0\n0 0 1\n"
+
+
+@pytest.fixture(params=["core", "python"])
+def engine(request, monkeypatch):
+    from meshioplusplus.off import _off
+
+    monkeypatch.setenv("MESHIOPLUSPLUS_STRICT_CORE", "1")
+    return meshioplusplus.off if request.param == "core" else _off
+
+
+def _read(engine, tmp_path, text):
+    path = tmp_path / "a.off"
+    path.write_text(text)
+    return engine.read(path)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "OFF\n5 1 0\n" + V + "3 0 1 2\n",
+        # ModelNet's files, and the counts on the header's line.
+        "OFF5 1 0\n" + V + "3 0 1 2\n",
+        "OFF 5 1 0\n" + V + "3 0 1 2\n",
+        # No number of edges, and no keyword, which the format allows.
+        "OFF\n5 1\n" + V + "3 0 1 2\n",
+        "5 1 0\n" + V + "3 0 1 2\n",
+        # Comments and blank lines anywhere.
+        "# a\n\nOFF # b\n# c\n5 1 0\n"
+        + V.replace("\n", " # v\n#\n\n")
+        + "3 0 1 2 # f\n",
+        # Values wherever the lines break.
+        "OFF\n5 1 0\n" + V.replace("\n", " ") + "3\n0 1\n2\n",
+        "OFF\n5 1 0\n" + V.replace(" ", "\n") + "3 0 1 2\n",
+    ],
+)
+def test_layouts(engine, tmp_path, text):
+    mesh = _read(engine, tmp_path, text)
+    assert mesh.points[:, 2].tolist() == [0, 0, 0, 0, 1]
+    assert [(c.type, c.data.tolist()) for c in mesh.cells] == [
+        ("triangle", [[0, 1, 2]])
+    ]
+    assert not mesh.point_data and not mesh.cell_data
+
+
+def test_colors_of_faces(engine, tmp_path):
+    mesh = _read(
+        engine,
+        tmp_path,
+        "OFF\n5 4 0\n" + V + "3 0 1 2 255 0 0\n3 0 1 4\n4 0 1 2 3 0 255 0 128\n2 0 4\n",
+    )
+    assert [c.type for c in mesh.cells] == ["triangle", "quad", "line"]
+    colors = mesh.cell_data["off:color"]
+    nan = np.nan
+    assert np.array_equal(
+        colors[0], [[255, 0, 0, nan], [nan, nan, nan, nan]], equal_nan=True
+    )
+    assert colors[1].tolist() == [[0, 255, 0, 128]]
+    assert np.isnan(colors[2]).all()
+    path = tmp_path / "b.off"
+    engine.write(path, mesh)
+    lines = path.read_text().splitlines()
+    assert lines[-4:] == [
+        "3 0 1 2 255 0 0",
+        "3 0 1 4",
+        "4 0 1 2 3 0 255 0 128",
+        "2 0 4",
+    ]
+    # One value is an index into a color map.
+    mesh = _read(engine, tmp_path, "OFF\n5 2 0\n" + V + "3 0 1 2 1\n3 0 1 4 0\n")
+    assert mesh.cell_data["off:color"][0].tolist() == [1, 0]
+
+
+def test_what_vertices_carry(engine, tmp_path):
+    text = (
+        "STCNOFF\n2 1 0\n0 0 0 0 0 1 1 0 0 1 0.5 0.25\n1 0 0 0 1 0 0 1 0 1 1 1\n1 1\n"
+    )
+    mesh = _read(engine, tmp_path, text)
+    assert mesh.points.tolist() == [[0, 0, 0], [1, 0, 0]]
+    assert mesh.point_data["off:normal"].tolist() == [[0, 0, 1], [0, 1, 0]]
+    assert mesh.point_data["off:color"].tolist() == [[1, 0, 0, 1], [0, 1, 0, 1]]
+    assert mesh.point_data["off:texture"].tolist() == [[0.5, 0.25], [1, 1]]
+    assert mesh.cells[0].type == "vertex"
+    path = tmp_path / "b.off"
+    engine.write(path, mesh)
+    written = path.read_text().splitlines()
+    assert written[0] == "STCNOFF"
+    # Reals from 0 to 1 keep their decimal point: "1" would be 1 of 255.
+    assert " 1.0 0.0 0.0 1.0 " in written[-3]
+    again = engine.read(path)
+    for name, data in mesh.point_data.items():
+        assert np.array_equal(again.point_data[name], data)
+    # Colors without the prefix, as some programs write them.
+    mesh = _read(engine, tmp_path, "OFF\n2 0 0\n0 0 0 255 0 0\n1 0 0 0 255 0\n")
+    assert mesh.points.tolist() == [[0, 0, 0], [1, 0, 0]]
+    assert mesh.point_data["off:color"].tolist() == [[255, 0, 0], [0, 255, 0]]
+
+
+@pytest.mark.parametrize(
+    "text, match",
+    [
+        ("OFF\n5 1 0\n" + V + "3 0 1 9\n", "index 9"),
+        ("OFF\n5 1 0\n" + V + "3 0 1 -1\n", "index -1"),
+        ("OFF\n5 1 0\n" + V + "0\n", "face of 0"),
+        ("OFF\n5 1 0\n" + V + "3 0 1\n", "not enough face vertex"),
+        ("OFF\n5 1 0\n0 0 0\n", "not enough vertex"),
+        ("OFF\n5 1 0\n" + V + "3 0 x 2\n", "x"),
+        ("OFF BINARY\n", "binary"),
+        ("4OFF\n1 0 0\n0 0 0 1\n", "three dimensions"),
+        ("PLY\n", "first line"),
+        ("", "first line"),
+    ],
+)
+def test_refusals(engine, tmp_path, text, match):
+    with pytest.raises(meshioplusplus.ReadError, match=match):
+        _read(engine, tmp_path, text)

@@ -36,8 +36,7 @@
 #include "meshioplusplus/detail/bucket_table.hpp"
 #include "meshioplusplus/detail/spatial_hash.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -421,7 +420,7 @@ PlanarRegion planar_region(const PlanarSoup& rAdd, const PlanarSoup& rSubtract,
             const std::int64_t x = tris[t][k], y = tris[t][(k + 1) % 3];
             const auto it = tri_of.find(pu_key(y, x));
             if (it == tri_of.end() || !covered(it->second))
-                boundary.push_back({PuSeg{x, y}, static_cast<std::int64_t>(t)});
+                boundary.emplace_back(PuSeg{x, y}, static_cast<std::int64_t>(t));
         }
     }
     std::sort(boundary.begin(), boundary.end());
@@ -489,5 +488,4 @@ PlanarRegion planar_region(const PlanarSoup& rAdd, const PlanarSoup& rSubtract,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

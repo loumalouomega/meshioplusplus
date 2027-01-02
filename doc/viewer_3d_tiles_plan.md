@@ -70,7 +70,7 @@ The mode is four small modules under `src/viewer/src/tiles/`. Three of them (rea
 ## Left out
 
 - **Building out of core.** The mesh to be tiled is in memory; only viewing streams. The peak is a few times the input.
-- **Compression.** `EXT_meshopt_compression` would shrink the tiles by a half or more, and the viewer would need the decoder. It belongs with [compression in the release builds](./roadmap.md#format-reach).
+- **Quantization.** `compression="meshopt"` (added after this plan) is lossless. Rounding the positions would shrink the tiles further, and would have to keep the borders of neighbouring tiles equal.
 - **A place on the globe.** The root transform scales and turns the surface; it does not put it at a longitude and latitude.
 - **A pipeline step.** A pipeline hands a mesh from step to step, and the result here is a directory.
 

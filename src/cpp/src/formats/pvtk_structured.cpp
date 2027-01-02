@@ -192,7 +192,7 @@ Mesh pvs_read(const PvsKind& rKind, const std::string& rPath, const ReadOptions&
     std::map<std::string, NDArray> point_data, cell_data;
 
     std::vector<std::int64_t> conn, offsets, types;
-    detail::vtk_structured_cells(n, conn, offsets, types, /*VolumeOnly=*/false);
+    detail::vtk_structured_cells(n, conn, offsets, types);
     const std::size_t num_cells = types.size();
     int axes = 0;
     for (const std::int64_t v : n)
@@ -366,7 +366,7 @@ Mesh pvs_extract_box(const Mesh& rMesh, const PvsExtent& rExt, const PvsExtent& 
         sub.AddPointData(name, pvs_gather(rMesh.PointData(name), gp));
 
     std::vector<std::int64_t> conn, offsets, types;
-    detail::vtk_structured_cells(n, conn, offsets, types, /*VolumeOnly=*/false);
+    detail::vtk_structured_cells(n, conn, offsets, types);
     if (!types.empty()) {
         NDArray cells(DType::Int64, {types.size(), width});
         std::memcpy(cells.Data(), conn.data(), conn.size() * sizeof(std::int64_t));

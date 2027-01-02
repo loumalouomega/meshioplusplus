@@ -1,0 +1,6 @@
+# extras: mcp dashboard
+# The server supports both SDK majors (FastMCP in 1.x, MCPServer in 2.x).
+-r build.in
+httpx
+mcp<2
+uv

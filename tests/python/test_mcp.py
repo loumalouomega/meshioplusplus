@@ -27,6 +27,7 @@ import pytest
 
 import meshioplusplus
 from meshioplusplus import _core
+from meshioplusplus._pipeline_table import PATH_KEYS
 from meshioplusplus._regions import Region
 from meshioplusplus.mcp import TOOL_REGISTRY, _tools
 
@@ -985,7 +986,7 @@ def test_convert_raw_appended_variant(mesh_file, tmp_path):
 def test_convert_variant_errors(mesh_file, tmp_path):
     with pytest.raises(ValueError, match="has no ascii variant"):
         _tools.tool_convert(mesh_file, str(tmp_path / "a.obj"), mode="ascii")
-    with pytest.raises(ValueError, match="only vti/vts/vtr/vtm/vtu/vtp"):
+    with pytest.raises(ValueError, match="only vti/vts/vtr/vtm/vtpd/vtpc/vtu/vtp"):
         _tools.tool_convert(mesh_file, str(tmp_path / "a.vtk"), compression="zstd")
     with pytest.raises(ValueError, match="unknown mode"):
         _tools.tool_convert(mesh_file, str(tmp_path / "a.vtu"), mode="fast")
@@ -1168,6 +1169,91 @@ def test_pipeline_v2_sandboxes_auxiliary_inputs(mesh_file, tmp_path, monkeypatch
     monkeypatch.setattr(_tools, "_ROOT", str(tmp_path))
     with pytest.raises(ValueError, match="outside the configured root"):
         _tools.tool_pipeline(str(settings))
+
+
+@pytest.mark.parametrize(
+    "op, key, mode", [(op, key, mode) for (op, key), mode in PATH_KEYS.items()]
+)
+def test_pipeline_tool_sandboxes_every_step_path(
+    op, key, mode, mesh_file, tmp_path, monkeypatch
+):
+    """Every key of every step that names a file is held to the root, whether
+    the step would read or write it."""
+    root = tmp_path / "root"
+    root.mkdir()
+    source = root / "in.vtu"
+    source.write_bytes(pathlib.Path(mesh_file).read_bytes())
+    outside = tmp_path / "outside.vtu"
+    if mode != "write":
+        outside.write_bytes(source.read_bytes())
+    value = [str(outside)] if key == "Inputs" else str(outside)
+    settings = root / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "Version": 2,
+                "Input": {"Path": str(source)},
+                "Output": {"Path": str(root / "out.vtu")},
+                "Operations": [{"Op": op, key: value}],
+            }
+        )
+    )
+    monkeypatch.setattr(_tools, "_ROOT", str(root))
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_pipeline(str(settings))
+    assert outside.exists() == (mode != "write")
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_measure_spec_model_is_sandboxed(nested, mesh_file, tmp_path, monkeypatch):
+    """The model a spec's ``pmi`` names is held to the root too, in the tool
+    and in a pipeline."""
+    root = tmp_path / "root"
+    root.mkdir()
+    source = root / "in.vtu"
+    source.write_bytes(pathlib.Path(mesh_file).read_bytes())
+    outside = tmp_path / "outside.vtu"
+    outside.write_bytes(source.read_bytes())
+    spec = {
+        "elements": {},
+        "pmi": {"reference": str(outside)} if nested else str(outside),
+    }
+    monkeypatch.setattr(_tools, "_ROOT", str(root))
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_measure(str(source), json.dumps(spec))
+    settings = root / "settings.json"
+    settings.write_text(
+        json.dumps(
+            {
+                "Input": {"Path": str(source)},
+                "Output": {"Path": str(root / "out.vtu")},
+                "Operations": [{"Op": "Measure", "Spec": json.dumps(spec)}],
+            }
+        )
+    )
+    with pytest.raises(ValueError, match="outside the configured root"):
+        _tools.tool_pipeline(str(settings))
+
+
+def test_pipeline_tool_sandboxes_resample_times(mesh_file, tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    root.mkdir()
+    source = root / "in.vtu"
+    source.write_bytes(pathlib.Path(mesh_file).read_bytes())
+    settings = root / "settings.json"
+    monkeypatch.setattr(_tools, "_ROOT", str(root))
+    for times_from in (str(tmp_path / "*.vtu"), mesh_file, [mesh_file]):
+        settings.write_text(
+            json.dumps(
+                {
+                    "Input": {"Path": str(source)},
+                    "Output": {"Path": str(root / "out.xdmf")},
+                    "Resample": {"TimesFrom": times_from},
+                }
+            )
+        )
+        with pytest.raises(ValueError, match="outside the configured root"):
+            _tools.tool_pipeline(str(settings))
 
 
 def test_pipeline_v2_sandboxes_expanded_output_symlinks(
@@ -2770,6 +2856,8 @@ def test_export_gltf(tmp_path):
 
     with pytest.raises(ValueError, match="split_angle"):
         _tools.tool_export_gltf(src, str(tmp_path / "bad.glb"), split_angle=400)
+    with pytest.raises(ValueError, match="compression"):
+        _tools.tool_export_gltf(src, str(tmp_path / "bad.glb"), compression="draco")
 
 
 def test_data_condition(mesh_file, tmp_path):
@@ -2841,6 +2929,7 @@ _NOT_TOOLS = {
     # file-level use (fan-in, fan-out, N->N).
     "read_sequence",
     "view",  # interactive; screenshot is the headless tool
+    "mesh_widget",  # interactive (a Jupyter widget); screenshot is the headless tool
     "tui",  # interactive (it takes over a terminal); render_mesh is the headless tool
     "has_viewer",
     "has_mmg",  # capability probes; the adapt tool reports mmg_available
@@ -2856,9 +2945,24 @@ _NOT_TOOLS = {
     # An in-memory handoff to a live Blender datablock: there is no
     # path-in/path-out form, and `convert` already covers the file case.
     "to_blender",
+    "to_open3d",
+    "from_open3d",
+    "to_dolfinx",
+    "from_dolfinx",
+    # A mobject is a picture in memory; render_mesh writes a picture to a file.
+    "to_manim",
+    # A solver's mesh in memory; `convert` writes the .mesh and .mdpa files.
+    "to_petsc_dmplex",
+    "from_petsc_dmplex",
+    "to_mfem",
+    "from_mfem",
+    "to_kratos_model_part",
+    "from_kratos_model_part",
+    "to_precice_mesh",
     "from_blender",
     "has_blender",
     "to_arrow",
+    "arrow_view",
     "from_arrow",
     "read_parquet",  # tabular import, no Mesh output to write
     "to_pandas",
@@ -2869,7 +2973,12 @@ _NOT_TOOLS = {
     "has_pandas",
     "has_polars",
     "has_open3d",
+    "has_manim",
     "has_dolfinx",
+    "has_petsc",
+    "has_mfem",
+    "has_kratos",
+    "has_precice",
     "to_skfem",
     "from_skfem",
     "has_skfem",
@@ -2910,6 +3019,10 @@ _NOT_TOOLS = {
     "edge_vectors",
     "bistride_hierarchy",
     "BistrideHierarchy",
+    "multiscale_graph",
+    "MultiscaleGraph",
+    "MultiscaleLevel",
+    "to_multiscale_pyg",
     "has_zarr",
     "to_dlpack",
     "to_cupy",
@@ -3257,6 +3370,19 @@ def test_remesh_quads_tool(tmp_path):
     assert report["num_triangles"] == 0 and report["min_scaled_jacobian"] >= 0.2
     assert "quadriflow" in report["backends_available"]
     assert {c.type for c in meshioplusplus.read(out).cells} == {"quad"}
+
+
+def test_convert_reads_the_triangles_a_step_file_stores(tmp_path):
+    """Roadmap 2.3.11: cad_geometry picks them, with no CAD kernel."""
+    meshes = pathlib.Path(__file__).parent / "meshes"
+    fixture = meshes / "step_ap242" / "plate_shell.step"
+    out = tmp_path / "plate.vtu"
+    _tools.tool_convert(str(fixture), str(out), cad_geometry="tessellated")
+    assert meshioplusplus.read(out).cells[0].type == "triangle"
+    with pytest.raises(ValueError, match="STEP"):
+        _tools.tool_convert(
+            str(out), str(tmp_path / "x.vtk"), cad_geometry="tessellated"
+        )
 
 
 def test_heal_on_cad_reads(tmp_path):
@@ -3896,6 +4022,30 @@ def test_server_lists_every_registered_tool():
         assert (t.description or "").strip(), f"tool '{t.name}' has no description"
         schema = getattr(t, "input_schema", None) or getattr(t, "inputSchema", None)
         assert schema, f"tool '{t.name}' has no input schema"
+
+
+def _without_titles(schema):
+    if isinstance(schema, dict):
+        # A property may itself be called "title": only a string is a title.
+        return {
+            k: _without_titles(v)
+            for k, v in schema.items()
+            if not (k == "title" and isinstance(v, str))
+        }
+    return [_without_titles(v) for v in schema] if isinstance(schema, list) else schema
+
+
+def test_schemas_read_from_the_source_are_the_sdks():
+    """``mcp/_schemas.py`` (what ``meshioplusplus chat`` offers) needs no SDK and
+    agrees with what the server lists."""
+    from meshioplusplus.mcp._schemas import tool_schemas
+
+    ours = {t["name"]: t for t in tool_schemas()}
+    assert list(ours) == list(TOOL_REGISTRY)
+    for tool in _run(_server().list_tools()):
+        schema = getattr(tool, "input_schema", None) or tool.inputSchema
+        assert ours[tool.name]["input_schema"] == _without_titles(schema), tool.name
+        assert ours[tool.name]["description"] == inspect.cleandoc(tool.description)
 
 
 def test_server_render_mesh_returns_an_image(mesh_file, tmp_path):

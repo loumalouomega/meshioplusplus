@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -98,8 +99,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief One cell's boundary as node-indexed face rings -- the uniform shape a
@@ -275,5 +275,4 @@ struct FacetKeyHash {
     std::size_t operator()(const FacetKey& rKey) const;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

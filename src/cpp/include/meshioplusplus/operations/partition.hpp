@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -141,7 +142,7 @@ struct PartitionOptions {
 /// One piece of a partition.
 struct PartitionPiece {
     /// The part id, in [0, nparts).
-    int mPartId;
+    int mPartId{};
     /// The piece submesh (same number of blocks as the input, in input order).
     Mesh mMesh;
     /// Int64 shape `(num_points_in,)`, input point index -> piece point index

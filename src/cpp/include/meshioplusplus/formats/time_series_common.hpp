@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -74,9 +75,11 @@ struct SeriesNamedArray {
  * the `noexcept` move constructor and move assignment, which leave the source
  * empty. Use it in the class's `public:` section; the `.cpp` defines them.
  */
+// NOLINTBEGIN(bugprone-macro-parentheses): a class name cannot take parentheses here
 #define MESHIOPLUSPLUS_SERIES_WRITER_SPECIAL_MEMBERS(Class) \
     ~Class();                                               \
     Class(const Class&) = delete;                           \
     Class& operator=(const Class&) = delete;                \
     Class(Class&&) noexcept;                                \
     Class& operator=(Class&&) noexcept
+// NOLINTEND(bugprone-macro-parentheses)

@@ -1,0 +1,60 @@
+\section{Performance}\label{sec:performance}
+
+\subsection{Method}
+
+All numbers come from \texttt{paper/experiments/run\_all.sh}, whose protocol is written beside it. It installs the published package of meshio++ \ResultsVersion{} and the current releases of the other libraries: meshio \ResultsMeshio{}, PyVista \ResultsPyvista{} and trimesh \ResultsTrimesh{}. Each measurement is a process of its own, which loads its input, runs the operation once unmeasured, and then \ResultsRuns{} times; we report medians. Every library reads the same file, written by meshio++, and is called through its documented entry point with its default options. The volume is a cube of \ResultsVolumeCells{} tetrahedra and the surface a closed one of \ResultsSurfaceCells{} triangles. The machine is a virtual one with \ResultsCores{} cores (\ResultsCpu{}) and \ResultsMemoryGB{}\,GB of memory, and files are in the operating system's cache.
+
+\subsection{Reading and writing}
+
+\begin{table}
+\centering\footnotesize\setlength{\tabcolsep}{5pt}
+\input{tables/io_read}
+\caption{Time to read a file, in milliseconds (median). The fastest of each row is in bold; a dash marks a format the library does not read by itself.}
+\label{tab:read}
+\end{table}
+
+\begin{table}
+\centering\footnotesize\setlength{\tabcolsep}{5pt}
+\input{tables/io_write}
+\caption{Time to write a file, in milliseconds (median). Each library writes with its own defaults, so files may differ in encoding and size.}
+\label{tab:write}
+\end{table}
+
+\begin{figure}
+\centering
+\includegraphics[width=\textwidth]{io_times}
+\caption{Time to read and to write, from \cref{tab:read,tab:write}, on a logarithmic scale.}
+\label{fig:io}
+\end{figure}
+
+% claim: C8
+\cref{tab:read,tab:write,fig:io} give the times. Compared with meshio, the core reads between \MeshioReadLeast{} and \MeshioReadMost{} times as fast, with a median of \MeshioReadMedian{}, and writes between \MeshioWriteLeast{} and \MeshioWriteMost{} times as fast, with a median of \MeshioWriteMedian{}. Text formats gain most, and so does STL, whose points have to be merged. Binary files gain less, since NumPy already reads an array at the speed of the disk cache; for PLY the core is the slower one. Against VTK the ratios lie between \VtkReadLeast{} and \VtkReadMost{} for reading, and between \VtkWriteLeast{} and \VtkWriteMost{} for writing. A ratio below one means that meshio++ is the slower of the two.
+
+The column of meshio++'s Python engine shows what the core adds: for most formats its times are close to those of meshio, from which it descends.
+
+\subsection{Operations}
+
+\begin{table}
+\centering\small
+\input{tables/operations}
+\caption{Time of five operations, in milliseconds (median), on objects already in memory. A dash marks an operation the library does not have or did not complete within the limits of the protocol.}
+\label{tab:operations}
+\end{table}
+
+\begin{table}
+\centering\small
+\input{tables/scaling}
+\caption{The same operations of meshio++ with more threads. Results are identical on every thread count. The last column is the speed-up with \ScalingThreads{} threads.}
+\label{tab:scaling}
+\end{table}
+
+\begin{figure}
+\centering
+\includegraphics[width=0.62\textwidth]{scaling}
+\caption{Speed-up with the number of threads, from \cref{tab:scaling}.}
+\label{fig:scaling}
+\end{figure}
+
+\cref{tab:operations} compares five operations that others have too. The libraries do not compute exactly the same thing: meshio++ weights normals by angle, its smoothing and its decimation keep their output independent of the number of threads, and each decimation has its own rules for where a collapse is allowed. The table shows what a user waits for, not the merit of an algorithm.
+
+With \ScalingThreads{} threads the operations run between \ScalingLeast{} and \ScalingMost{} times as fast as with one (\cref{tab:scaling,fig:scaling}). Decimation takes one decision after another and hardly gains; queries that are independent of each other gain most.

@@ -20,6 +20,12 @@ ZSTD_COMMIT="f8745da6ff1ad1e7bab384bd1f9d742439278e99"
 LZ4_VERSION="1.10.0"
 LZ4_SHA256="537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b"
 LZ4_COMMIT="ebb370ca83af193212df4dcbadcc5d87bc0de2f0"
+# meshoptimizer (MIT) and Draco (Apache-2.0): compressed glTF, in the wheels and
+# the full WebAssembly artifact.
+MESHOPT_VERSION="1.3"
+MESHOPT_SHA256="ca4f47d451201593904b9e3067fa54b65db94bc34ab5173864950862b748a145"
+DRACO_VERSION="1.5.9"
+DRACO_SHA256="5b84e0e212ccc7b03ace681760a65a66fe2481a5f54df65154cfc8f0cbb87148"
 KAHIP_VERSION="3.25"
 KAHIP_SHA256="3abad20158887b585b4d4792c35fa9023b7fd634b2bc4494334a3951b69f4842"
 KAHIP_COMMIT="2e86d3da2065bcf6ddbf6fb84d2b52f33db1061f"
@@ -49,3 +55,13 @@ CUTCELLS_COMMIT="3ccd9b03a1b2a607f137fc554057ccd002e4bc9b"
 # default and shared for the meshioplusplus-manifold add-on wheel.
 MANIFOLD_VERSION="3.5.5"
 MANIFOLD_COMMIT="32271a1a999ce721ffaf5ab10e9746ceeb696547"
+# OpenVDB (Apache-2.0 from 12.0) with what it needs, all static: Blosc, oneTBB
+# and zlib (build/build-openvdb.sh, the meshioplusplus-openvdb add-on wheel).
+OPENVDB_VERSION="12.0.1"
+OPENVDB_SHA256="a3c8724ecadabaf558b6e1bd6f1d695e93b82a7cfdf144b8551e5253340ddce0"
+BLOSC_VERSION="1.21.7"
+BLOSC_SHA256="3c81252accfeeabd236fa219a8bf564c4feed9feb7a3291c227b03a00adb976f"
+ONETBB_VERSION="2023.2.0"
+ONETBB_SHA256="80cb62e62defeee67ea1885a6f72d97ac81404f8fde9cded62fb51524808a30c"
+ZLIB_VERSION="1.3.1"
+ZLIB_SHA256="9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"

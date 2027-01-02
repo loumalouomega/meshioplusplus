@@ -1,0 +1,4 @@
+# Best effort: no wheel for every platform and Python. Windows is held at the
+# build the VTX tests last passed with.
+adios2>=2.13 ; sys_platform != "win32"
+adios2==2.12.1.1001 ; sys_platform == "win32"

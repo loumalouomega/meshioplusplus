@@ -236,11 +236,11 @@ Mesh read_ascii(std::string_view Text, std::string_view Full) {
             },
             1);
         std::size_t total = 0;
-        for (const auto& rPart : parts)
-            total += rPart.size();
+        for (const auto& r_part : parts)
+            total += r_part.size();
         data.reserve(total);
-        for (const auto& rPart : parts)
-            data.insert(data.end(), rPart.begin(), rPart.end());
+        for (const auto& r_part : parts)
+            data.insert(data.end(), r_part.begin(), r_part.end());
     } else {
         stl_ascii_rows(detail::split_lines(Text), data);
     }
@@ -279,6 +279,16 @@ Mesh read_binary(const char* pTriangles, std::uint32_t num_tri) {
     return build_mesh(verts, DType::Float32, nullptr, &attributes);
 }
 
+/// An ASCII file that gave no facet must at least be one: it starts with "solid".
+Mesh stl_checked_ascii(std::string_view Body, std::string_view Text) {
+    Mesh mesh = read_ascii(Body, Text);
+    const std::size_t first = Text.find_first_not_of(" \t\r\n");
+    if (mesh.NumCellBlocks() == 0 && first != std::string_view::npos &&
+        !Text.substr(first).starts_with("solid"))
+        throw ReadError("STL: neither a binary file of the size it declares nor an ASCII one");
+    return mesh;
+}
+
 }  // namespace
 
 Mesh read_stl(const std::string& rPath) {
@@ -287,7 +297,7 @@ Mesh read_stl(const std::string& rPath) {
     const std::string_view text = source.View();
 
     if (text.size() < 80)
-        return read_ascii(text, text);
+        return stl_checked_ascii(text, text);
 
     // A file of 80..83 bytes has no complete triangle count: it is ASCII.
     if (text.size() >= 84) {
@@ -299,8 +309,8 @@ Mesh read_stl(const std::string& rPath) {
 
     // Fall back to ascii: skip the first line.
     const std::size_t eol = text.find('\n');
-    return read_ascii(eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1),
-                      text);
+    return stl_checked_ascii(
+        eol == std::string_view::npos ? std::string_view() : text.substr(eol + 1), text);
 }
 
 namespace {
@@ -350,6 +360,7 @@ void gather_triangles(const Mesh& rMesh, std::vector<std::array<double, 9>>& rTr
             }
             rTris.push_back(tri);
             rGlobal.push_back(cell_base + static_cast<std::int64_t>(r));
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): attr says whether it is there
             rAttributes.push_back(attr ? static_cast<std::uint16_t>((*attr)[r]) : 0);
 
             std::array<double, 3> n{};
@@ -447,6 +458,7 @@ void write_stl(const std::string& rPath, const Mesh& rMesh, bool binary, bool sk
         char header[80];
         std::memset(header, '\0', 80);
         const std::string msg = detail::provenance_lines(detail::SlotTier::Bounded)[0];
+        // NOLINTNEXTLINE(bugprone-not-null-terminated-result): the 80 bytes of an STL header
         std::memcpy(header, msg.data(), std::min(msg.size(), sizeof(header)));
         os.write(header, 80);
         std::uint32_t n = static_cast<std::uint32_t>(tris.size());

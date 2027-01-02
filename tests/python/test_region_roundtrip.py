@@ -381,8 +381,11 @@ def test_geometry_is_unaffected_by_regions(
         plain_back = meshioplusplus.read(plain_path)
         assert np.allclose(back.points, plain_back.points)
         assert len(back.cells) == len(plain_back.cells)
+        # A surface region is a patch, which orders the faces a cell is rebuilt
+        # from: the same cells, started at another corner.
         for a, b in zip(back.cells, plain_back.cells):
-            assert_array_equal(np.asarray(a.data), np.asarray(b.data))
+            same = [sorted(sorted(row) for row in np.asarray(c.data)) for c in (a, b)]
+            assert_array_equal(*same)
         return
 
     if fmt == "mfem":

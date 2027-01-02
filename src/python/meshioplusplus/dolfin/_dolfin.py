@@ -15,6 +15,16 @@ from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
 
 
+def _elements(filename):
+    """The elements of a file as they start."""
+    try:
+        for event, elem in ET.iterparse(filename, events=("start", "end")):
+            if event == "start":
+                yield elem
+    except ET.ParseError as exc:
+        raise ReadError(f"DOLFIN XML: {exc}") from None
+
+
 def _read_mesh(filename):
     dolfin_to_meshio_type = {"triangle": ("triangle", 3), "tetrahedron": ("tetra", 4)}
 
@@ -28,9 +38,7 @@ def _read_mesh(filename):
     num_nodes_per_cell = None
     cells = None
     cell_tags = None
-    for event, elem in ET.iterparse(filename, events=("start", "end")):
-        if event == "end":
-            continue
+    for elem in _elements(filename):
 
         if elem.tag == "dolfin":
             # Don't be too strict with the assertion. Some mesh files don't have the
@@ -75,6 +83,8 @@ def _read_mesh(filename):
 
         elem.clear()
 
+    if points is None or cells is None:
+        raise ReadError("DOLFIN XML: no <mesh> with <vertices> and <cells>")
     return points, cells, cell_type
 
 

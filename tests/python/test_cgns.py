@@ -126,29 +126,52 @@ def _read_label(obj):
     return bytes(v).split(b"\0", 1)[0].decode()
 
 
-def test_mixed_dimension_cell_data_is_skipped(tmp_path):
-    """A zone-wide CellCenter array cannot be distributed back across blocks of
-    different topological dimension, so it is warn-and-skipped rather than
-    written wrongly. Geometry is unaffected."""
+@pytest.mark.parametrize("engine", ["python", "cpp"])
+def test_mixed_dimension_cell_data(engine, tmp_path):
+    """A CellCenter array holds the zone's own cells (SIDS): the tetrahedra's values are
+    written there, and the boundary triangle's in a FaceData subregion."""
     import h5py
 
+    if engine == "cpp" and not _HAS_HDF5:
+        pytest.skip("needs the C++ HDF5-enabled core")
     mesh = meshioplusplus.Mesh(
-        np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 1.0]]),
+        np.array(
+            [[0.0, 0, 0], [1.0, 0, 0], [1.0, 1.0, 0], [0.0, 1.0, 1.0], [2.0, 2.0, 2.0]]
+        ),
         [
             ("triangle", np.array([[0, 1, 2]])),
-            ("tetra", np.array([[0, 1, 2, 3]])),
+            ("tetra", np.array([[0, 1, 2, 3], [1, 2, 3, 4]])),
         ],
+        cell_data={
+            "a": [np.array([1.0]), np.array([2.0, 3.0])],
+            "facet_only": [np.array([5.0]), np.full(2, np.nan)],
+            "v": [np.full((1, 3), np.nan), np.arange(6.0).reshape(2, 3)],
+        },
     )
-    mesh.cell_data["a"] = [np.array([1.0]), np.array([2.0])]
 
     p = tmp_path / "mixed.cgns"
-    with pytest.warns(UserWarning, match="topological dimensions"):
+    if engine == "python":
         _cgns.write(p, mesh, compression=None)
+    else:
+        _core.cgns_write(str(p), mesh, -1)
     with h5py.File(p, "r") as f:
-        assert "FlowSolutionCells" not in f["Base"]["Zone1"]
-    back = _cgns.read(p)
-    assert not back.cell_data
-    assert len(back.cells) == 2
+        solution = f["Base/Zone1/FlowSolutionCells"]
+        assert solution["a/ data"][()].tolist() == [2.0, 3.0]
+        assert "facet_only" not in solution
+        faces = f["Base/Zone1/FaceData"]
+        assert faces["a/ data"][()].tolist() == [1.0]
+        assert faces["facet_only/ data"][()].tolist() == [5.0]
+    readers = [_cgns.read] + ([lambda q: _core.cgns_read(str(q))] if _HAS_HDF5 else [])
+    for read in readers:
+        back = read(p)
+        assert [c.type for c in back.cells] == ["triangle", "tetra"]
+        assert {"a", "facet_only", "v"} <= set(back.cell_data)
+        np.testing.assert_array_equal(back.cell_data["facet_only"][0], [5.0])
+        np.testing.assert_array_equal(back.cell_data["facet_only"][1], [np.nan] * 2)
+        np.testing.assert_array_equal(back.cell_data["a"][0], [1.0])
+        np.testing.assert_array_equal(back.cell_data["a"][1], [2.0, 3.0])
+        np.testing.assert_array_equal(back.cell_data["v"][0], mesh.cell_data["v"][0])
+        np.testing.assert_array_equal(back.cell_data["v"][1], mesh.cell_data["v"][1])
 
 
 def test_two_dimensional_points(tmp_path):
@@ -543,13 +566,154 @@ def test_cgnscheck_accepts_our_polyhedral_output(key, tmp_path):
     the absence of ERROR lines.
     """
     p = tmp_path / "poly.cgns"
-    _core.cgns_write(str(p), _poly_meshes()[key], -1)
+    mesh = _poly_meshes()[key]
+    mesh.cell_data["id"] = [np.arange(len(c.data), dtype=float) for c in mesh.cells]
+    _core.cgns_write(str(p), mesh, -1)
     r = subprocess.run(
         ["cgnscheck", "-w3", str(p)], capture_output=True, text=True, check=False
     )
     errors = [ln for ln in (r.stdout + r.stderr).splitlines() if "ERROR" in ln.upper()]
     assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
     assert not errors, errors
+
+
+def _signed_volumes(path):
+    """Each ``NFACE_n`` cell's volume by the divergence theorem over its signed faces,
+    and every use of a face as ``{face: [signs]}``."""
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(path) as f:
+        (base,) = [g for g in f.values() if g.attrs.get("label") == b"CGNSBase_t"]
+        (zone,) = [g for g in base.values() if g.attrs.get("label") == b"Zone_t"]
+        x = np.stack(
+            [zone[f"GridCoordinates/Coordinate{c}/ data"][()] for c in "XYZ"], axis=1
+        )
+        faces, cells = {}, []
+        for group in zone.values():
+            if group.attrs.get("label") != b"Elements_t":
+                continue
+            kind = int(group[" data"][0])
+            if kind not in (22, 23):  # NGON_n, NFACE_n
+                continue
+            first = int(group["ElementRange/ data"][0])
+            ids = group["ElementConnectivity/ data"][()]
+            at = group["ElementStartOffset/ data"][()]
+            assert at[0] == 0 and at[-1] == len(ids)
+            rows = [ids[a:b] for a, b in zip(at[:-1], at[1:])]
+            if kind == 22:
+                faces.update(enumerate(rows, first))
+            else:
+                cells.append((first, rows))
+    volumes, uses = [], {}
+    for cell in [c for _, rows in sorted(cells, key=lambda s: s[0]) for c in rows]:
+        volume = 0.0
+        for signed in cell:
+            p = x[faces[abs(signed)] - 1]
+            fan = np.cross(p[1:-1] - p[0], p[2:] - p[0]).sum(axis=0)
+            volume += np.sign(signed) * (p[0] @ fan) / 6
+            uses.setdefault(abs(int(signed)), []).append(int(np.sign(signed)))
+        volumes.append(volume)
+    return volumes, uses
+
+
+@pytest.mark.skipif(not _HAS_HDF5, reason="needs the C++ HDF5-enabled core")
+@pytest.mark.parametrize("key", ["one", "two", "mixed"])
+def test_written_face_numbers_carry_the_orientation(key, tmp_path):
+    """SIDS: positive where the face's normal leaves the cell; a shared face once."""
+    p = tmp_path / "poly.cgns"
+    _core.cgns_write(str(p), _poly_meshes()[key], -1)
+    volumes, uses = _signed_volumes(p)
+    np.testing.assert_allclose(volumes, 1.0)
+    shared = [signs for signs in uses.values() if len(signs) > 1]
+    assert shared == ([[1, -1]] if key == "two" else [])
+
+
+@pytest.mark.skipif(not _HAS_HDF5, reason="needs the C++ HDF5-enabled core")
+def test_polyhedra_written_by_paraview(tmp_path):
+    path = (
+        pathlib.Path(__file__).resolve().parent
+        / "meshes"
+        / "cgns"
+        / "polyhedra_paraview.cgns"
+    )
+    mesh = _core.cgns_read(str(path))
+    prism = 3 * np.sqrt(3)
+    volumes, _ = _signed_volumes(path)
+    np.testing.assert_allclose(volumes, [1, 1, prism])
+    assert [(c.type, len(c.data)) for c in mesh.cells] == [
+        ("polyhedron8", 2),
+        ("polyhedron12", 1),
+    ]
+    assert [v.tolist() for v in mesh.cell_data["Label"]] == [[10, 20], [30]]
+    np.testing.assert_array_equal(mesh.point_data["Height"], mesh.points[:, 2])
+    total = meshioplusplus.mass_properties(mesh)["total"]["measure"]
+    assert total == pytest.approx(2 + prism)
+    # rewritten: the face ParaView stores for each cube becomes one with two signs
+    _core.cgns_write(str(tmp_path / "again.cgns"), mesh, -1)
+    volumes, uses = _signed_volumes(tmp_path / "again.cgns")
+    np.testing.assert_allclose(volumes, [1, 1, prism])
+    assert sorted(len(signs) for signs in uses.values()) == [1] * 18 + [2]
+    again = _core.cgns_read(str(tmp_path / "again.cgns"))
+    assert [v.tolist() for v in again.cell_data["Label"]] == [[10, 20], [30]]
+
+
+@pytest.mark.skipif(not _HAS_HDF5, reason="needs the C++ HDF5-enabled core")
+def test_values_follow_polyhedra_split_by_node_count(tmp_path):
+    """One NFACE_n section holding cube, prism, cube: the reader makes a block per node
+    count, and each cell keeps its own value."""
+    h5py = pytest.importorskip("h5py")
+    path = tmp_path / "interleaved.cgns"
+    shutil.copy(
+        pathlib.Path(__file__).resolve().parent
+        / "meshes"
+        / "cgns"
+        / "polyhedra_paraview.cgns",
+        path,
+    )
+
+    def overwrite(group, name, values):
+        group[name][...] = np.asarray(values, dtype=group[name].dtype)
+
+    with h5py.File(path, "a") as f:
+        found = []
+        f.visititems(
+            lambda _, g: (
+                found.append(g)
+                if g.attrs.get("label") == b"Elements_t" and g[" data"][0] == 23
+                else None
+            )
+        )
+        (section,) = found
+        ids = section["ElementConnectivity/ data"][()]
+        at = section["ElementStartOffset/ data"][()]
+        cells = [ids[a:b] for a, b in zip(at[:-1], at[1:])]
+        cells = [cells[0], cells[2], cells[1]]
+        overwrite(section, "ElementConnectivity/ data", np.concatenate(cells))
+        ends = np.cumsum([0] + [len(c) for c in cells])
+        overwrite(section, "ElementStartOffset/ data", ends)
+        labels = []
+        f.visititems(lambda n, g: labels.append(g) if n.endswith("/Label") else None)
+        overwrite(labels[0], " data", [10, 30, 20])
+    mesh = _core.cgns_read(str(path))
+    assert [c.type for c in mesh.cells] == ["polyhedron8", "polyhedron12"]
+    assert [v.tolist() for v in mesh.cell_data["Label"]] == [[10, 20], [30]]
+
+
+@pytest.mark.skipif(not _HAS_HDF5, reason="needs the C++ HDF5-enabled core")
+def test_values_of_hexahedra_beside_polyhedra(tmp_path):
+    """The face-based sections are written first, so their values come first too."""
+    poly = _poly_meshes()["one"]
+    points = np.vstack([poly.points, poly.points + [5, 0, 0]])
+    hexahedra = np.arange(8, 16).reshape(1, 8)
+    mesh = meshioplusplus.Mesh(
+        points,
+        [("hexahedron", hexahedra), (poly.cells[0].type, poly.cells[0].data)],
+        cell_data={"id": [np.array([1.0]), np.array([2.0])]},
+    )
+    p = tmp_path / "beside.cgns"
+    _core.cgns_write(str(p), mesh, -1)
+    back = _core.cgns_read(str(p))
+    values = {c.type: v.tolist() for c, v in zip(back.cells, back.cell_data["id"])}
+    assert values == {"hexahedron": [1.0], "polyhedron8": [2.0]}
 
 
 def _regions_mesh():
@@ -789,9 +953,9 @@ def _structured_cgns(path, dims=(3, 2, 2), with_solution=True, extra_zone=False)
             link = _cgns._c1_node(conn, "to_block2", "GridConnectivity1to1_t", "Block2")
             rng = _cgns._create_group(link, "PointRange")
             _cgns._write_node_attrs(rng, "PointRange", "IndexRange_t", "I4")
-            # the i = ni face of the first zone: i fixed at 3, all j, all k
+            # the i = ni face of the first zone, corner to corner
             rng.create_dataset(
-                " data", data=np.array([[3, 3], [1, 2], [1, 2]], dtype="<i4")
+                " data", data=np.array([[3, 1, 1], [3, 2, 2]], dtype="<i4")
             )
 
 
@@ -1075,3 +1239,13 @@ def test_regions_of_the_earlier_layout_are_still_read(tmp_path):
     readers = [_cgns.read] + ([_core.cgns_read] if _HAS_HDF5 else [])
     for read in readers:
         assert _region_rows(read(str(p))) == _region_rows(_regions_mesh())
+
+
+def test_an_unknown_compression_is_refused(tmp_path):
+    """``compression="none"`` used to give a gzip file."""
+    path = tmp_path / "m.cgns"
+    with pytest.raises(meshioplusplus.WriteError, match="None or 'gzip', got 'none'"):
+        meshioplusplus.cgns.write(path, helpers.tri_mesh, compression="none")
+    with pytest.raises(meshioplusplus.WriteError, match="None or 'gzip', got 'none'"):
+        meshioplusplus.cgns.SeriesWriter(path, compression="none")
+    assert not path.exists()

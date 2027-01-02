@@ -44,7 +44,8 @@ def merge(reports: list[pathlib.Path], enabled: set[str]) -> dict[str, list[dict
                 continue
             key = (diag["file"], diag["line"], diag["column"], diag["check"])
             seen.setdefault(key, {f: diag[f] for f in FIELDS})
-    families: dict[str, list[dict]] = {}
+    # A clean family keeps its (empty) file: CI passes every file as a baseline.
+    families: dict[str, list[dict]] = {c.split("-", 1)[0]: [] for c in enabled}
     for key in sorted(seen):
         families.setdefault(key[3].split("-", 1)[0], []).append(seen[key])
     return families
@@ -61,9 +62,12 @@ def main(argv: list[str] | None = None) -> int:
         old.unlink()
     for name, diags in sorted(families.items()):
         # One record per line keeps baseline diffs reviewable.
-        rows = ",\n".join(json.dumps(d, separators=(",", ":")) for d in diags)
+        rows = "".join(
+            json.dumps(d, separators=(",", ":")) + ",\n" for d in diags
+        ).removesuffix(",\n")
+        rows = f"\n{rows}\n" if rows else ""
         (args.out / f"{name}.json").write_text(
-            f'{{"schema_version":1,"family":"{name}","diagnostics":[\n{rows}\n]}}\n',
+            f'{{"schema_version":1,"family":"{name}","diagnostics":[{rows}]}}\n',
             encoding="utf-8",
         )
         print(f"{name}: {len(diags)}")

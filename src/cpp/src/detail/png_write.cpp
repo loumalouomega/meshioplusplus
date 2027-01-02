@@ -34,8 +34,7 @@
 // Project includes (private, not installed)
 #include "png_write.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 std::array<std::uint32_t, 256> png_crc_table() {
@@ -163,5 +162,4 @@ std::string png_encode_rgba(const unsigned char* pRgba, std::size_t Width, std::
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

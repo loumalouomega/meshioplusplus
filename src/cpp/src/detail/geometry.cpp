@@ -20,8 +20,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 Vec3 read_point(const NDArray& rPoints, std::size_t pointDim, std::int64_t nodeId) {
     Vec3 p = {0.0, 0.0, 0.0};
@@ -67,6 +66,7 @@ int cell_corner_count(CellType type) {
         case CellType::Triangle55:
         case CellType::Triangle66:
             return 3;
+        // NOLINTNEXTLINE(bugprone-branch-clone): quadrilaterals and tetrahedra both have four
         case CellType::Quad:
         case CellType::Quad8:
         case CellType::Quad9:
@@ -123,5 +123,4 @@ int cell_corner_count(CellType type) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -82,7 +82,7 @@ This was checked outside the repository against ElmerGrid built from source: gms
 
 ElmerGrid's `-partition`/`-metis` options write `partitioning.N/part.n.{header,nodes,elements,boundary,shared}`, with shared nodes listed by every part that uses them and, with `-halo`, halo copies of elements written as `id/owner` (the writer can add them too; see [Partitioned write](#partitioned-write)).
 
-- **Reading merges the parts** into one mesh. Each shared node and each halo element is kept once, and each cell's 0-based part is in `cell_data["partition:part"]`, the key the [partition](../partition.md) operation uses.
+- **Reading merges the parts** into one mesh, its points and elements by ascending global id, as in the serial mesh. (ElmerGrid numbers each part's boundary elements from 1; those follow the parts' order.) Each shared node and each halo element is kept once, and each cell's 0-based part is in `cell_data["partition:part"]`, the key the [partition](../partition.md) operation uses.
 - The path may be the `partitioning.N` directory itself, or a mesh directory holding exactly one. A serial mesh next to exactly one `partitioning.N` is read serially and labelled from it. With several `partitioning.*` directories, the serial mesh is read without labels (with a warning) and `piece` is an error until you name one.
 - `piece` (C++ `ReadOptions::mPiece`) reads one part alone, halo copies included.
 - `part.n.shared` is not read.

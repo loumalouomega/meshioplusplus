@@ -175,18 +175,18 @@ std::int64_t netgen_integer(std::string_view rToken) {
 
 void read_cells(LineCursor& rC, const std::string& rSection, std::vector<NetgenRawBlock>& rBlocks,
                 bool TwoLines) {
-    int dim, pi0, i_index, fixed_nump = -1;
+    int dim = 0, pi0 = 0, i_index = 0, fixed_nump = -1;
     if (rSection == "pointelements") {
         dim = 0;
         pi0 = 0;
         i_index = 1;
         fixed_nump = 1;
-    } else if (rSection.rfind("edgesegments", 0) == 0) {
+    } else if (rSection.starts_with("edgesegments")) {
         dim = 1;
         pi0 = 2;
         i_index = 0;
         fixed_nump = 2;
-    } else if (rSection.rfind("surfaceelements", 0) == 0) {
+    } else if (rSection.starts_with("surfaceelements")) {
         dim = 2;
         pi0 = 5;
         i_index = 1;
@@ -307,9 +307,8 @@ Mesh read_netgen(const std::string& rPath) {
             }
         } else if (line == "pointelements" || line == "edgesegments" || line == "edgesegmentsgi" ||
                    line == "surfaceelements" || line == "surfaceelementsgi" ||
-                   line == "surfaceelementsuv" || line == "volumeelements") {
-            read_cells(c, line, blocks, two_lines);
-        } else if (line == "edgesegmentsgi2") {
+                   line == "surfaceelementsuv" || line == "volumeelements" ||
+                   line == "edgesegmentsgi2") {
             read_cells(c, line, blocks, two_lines);
         } else if (netgen_split_ws(line) ==
                    std::vector<std::string_view>{"surf1", "surf2", "p1", "p2"}) {

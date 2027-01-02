@@ -172,6 +172,172 @@
       }
     },
     {
+      "name": "cpp-module",
+      "displayName": "Installable C++ library with the C++20 module",
+      "inherits": "install-cpp",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_MODULE": "ON",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF"
+      }
+    },
+    {
+      "name": "provider-tests",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_TESTS": "ON",
+        "MESHIOPLUSPLUS_BUILD_C_API": "ON",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF"
+      }
+    },
+    {
+      "name": "kahip",
+      "displayName": "KaHIP partitioner, tests (CI: pass KAHIP_ROOT)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_WITH_KAHIP": "ON"
+      }
+    },
+    {
+      "name": "providers",
+      "displayName": "METIS, Scotch, PROJ, Manifold, Draco, meshoptimizer, tests (CI: pass MANIFOLD_ROOT)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_WITH_METIS": "ON",
+        "MESHIOPLUSPLUS_WITH_SCOTCH": "ON",
+        "MESHIOPLUSPLUS_WITH_PROJ": "ON",
+        "MESHIOPLUSPLUS_WITH_MANIFOLD": "ON",
+        "MESHIOPLUSPLUS_WITH_DRACO": "ON",
+        "MESHIOPLUSPLUS_WITH_MESHOPT": "ON"
+      }
+    },
+    {
+      "name": "cutcells",
+      "displayName": "CutCells, tests (CI: pass CUTCELLS_ROOT)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF",
+        "MESHIOPLUSPLUS_WITH_CUTCELLS": "ON"
+      }
+    },
+    {
+      "name": "netgen",
+      "displayName": "Netgen, tests",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF",
+        "MESHIOPLUSPLUS_WITH_NETGEN": "ON"
+      }
+    },
+    {
+      "name": "cgnslib",
+      "displayName": "CGNS mid-level library, tests (CI: pass CGNS_ROOT)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_WITH_HDF5": "ON",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF",
+        "MESHIOPLUSPLUS_WITH_CGNSLIB": "ON"
+      }
+    },
+    {
+      "name": "mmg",
+      "displayName": "MMG, tests and CLI (CI: pass mmg_DIR)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_CLI": "ON",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF",
+        "MESHIOPLUSPLUS_WITH_MMG": "ON"
+      }
+    },
+    {
+      "name": "plugins",
+      "displayName": "Every provider found as a plugin, static-runtime CLI, tests (CI: pass mmg_DIR)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_CLI": "ON",
+        "MESHIOPLUSPLUS_BUILD_PLUGINS": "ON",
+        "MESHIOPLUSPLUS_BUILD_C_API": "OFF",
+        "MESHIOPLUSPLUS_STATIC_RUNTIME": "ON",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF"
+      }
+    },
+    {
+      "name": "occt",
+      "displayName": "OpenCASCADE, tests and CLI",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_CLI": "ON",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "ON"
+      }
+    },
+    {
+      "name": "optional-readers",
+      "displayName": "ADIOS2, TecIO, lazperf, libE57Format, tests (CI: pass TECIO_ROOT)",
+      "inherits": "base",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_TESTS": "ON",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF",
+        "MESHIOPLUSPLUS_WITH_ADIOS2": "ON",
+        "MESHIOPLUSPLUS_WITH_TECIO": "ON",
+        "MESHIOPLUSPLUS_WITH_LAZ": "ON",
+        "MESHIOPLUSPLUS_WITH_E57": "ON"
+      }
+    },
+    {
+      "name": "kokkos",
+      "displayName": "Tests (Kokkos backend; CI: pass Kokkos_DIR)",
+      "inherits": "provider-tests",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_PARALLEL_BACKEND": "KOKKOS"
+      }
+    },
+    {
+      "name": "conduit",
+      "displayName": "Conduit adapter test (NATIVE meshes)",
+      "inherits": "base",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_TESTS": "ON",
+        "MESHIOPLUSPLUS_MESH_BACKEND": "NATIVE",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF"
+      }
+    },
+    {
+      "name": "cli-polyscope",
+      "displayName": "Native CLI with the Polyscope viewer, tests",
+      "inherits": "cli",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_TESTS": "ON",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF",
+        "MESHIOPLUSPLUS_WITH_POLYSCOPE": "ON"
+      }
+    },
+    {
+      "name": "tests-minimal",
+      "displayName": "Tests and C API with no optional library (SEQ)",
+      "inherits": "tests-seq",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_C_API": "ON",
+        "MESHIOPLUSPLUS_WITH_HDF5": "OFF",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF",
+        "MESHIOPLUSPLUS_WITH_OCCT": "OFF"
+      }
+    },
+    {
+      "name": "bindings-c-api",
+      "displayName": "The C API the Julia, R, Octave and Rust bindings load, without netCDF",
+      "inherits": "base",
+      "cacheVariables": {
+        "MESHIOPLUSPLUS_BUILD_C_API": "ON",
+        "MESHIOPLUSPLUS_WITH_NETCDF": "OFF"
+      }
+    },
+    {
       "name": "wasm",
       "displayName": "WebAssembly (Emscripten)",
       "inherits": "base",
@@ -198,7 +364,22 @@
     { "name": "bench", "configurePreset": "bench" },
     { "name": "cli", "configurePreset": "cli" },
     { "name": "c-api", "configurePreset": "c-api" },
-    { "name": "install-cpp", "configurePreset": "install-cpp" }
+    { "name": "install-cpp", "configurePreset": "install-cpp" },
+    { "name": "cpp-module", "configurePreset": "cpp-module" },
+    { "name": "kahip", "configurePreset": "kahip" },
+    { "name": "providers", "configurePreset": "providers" },
+    { "name": "cutcells", "configurePreset": "cutcells" },
+    { "name": "netgen", "configurePreset": "netgen" },
+    { "name": "cgnslib", "configurePreset": "cgnslib" },
+    { "name": "mmg", "configurePreset": "mmg" },
+    { "name": "plugins", "configurePreset": "plugins" },
+    { "name": "occt", "configurePreset": "occt" },
+    { "name": "optional-readers", "configurePreset": "optional-readers" },
+    { "name": "kokkos", "configurePreset": "kokkos" },
+    { "name": "conduit", "configurePreset": "conduit" },
+    { "name": "cli-polyscope", "configurePreset": "cli-polyscope" },
+    { "name": "tests-minimal", "configurePreset": "tests-minimal" },
+    { "name": "bindings-c-api", "configurePreset": "bindings-c-api" }
   ],
   "testPresets": [
     {

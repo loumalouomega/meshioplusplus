@@ -12,6 +12,7 @@ import numpy as np
 from .._common import warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
+from .._read_limits import inflate
 from .._regions import Region
 
 _TYPES = {
@@ -85,7 +86,7 @@ def _decode(array):
         raw = base64.b64decode("".join(text.split()) + "===", validate=False)
         if encoding == "GZipBase64Binary":
             try:
-                raw = zlib.decompress(raw)
+                raw, _ = inflate(raw, what="gifti data")
             except zlib.error as exc:
                 raise ReadError(f"meshio++: gifti: {exc}") from None
         if len(raw) != count * dtype.itemsize:

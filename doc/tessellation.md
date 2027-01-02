@@ -26,7 +26,7 @@ An earlier design considered simplexifying every cell (curved or not) into one u
 
 ## The lattice, and why it needs no external library
 
-`levels` is **divisions per axis**, not applications of a doubling operator — unlike [`refine`](/refine), whose own "levels" *is* `2**levels` divisions. This is deliberate: a curved cell's own tessellation resolution is naturally small (2-4), and an exponential blow-up per level would make the parameter surprising.
+For a quadrilateral or a hexahedron `levels` is the number of divisions per axis; for a triangle or a tetrahedron it is the number of splits, so `2**levels` divisions per edge, as in [`refine`](/refine). The resolution a curved cell needs is small (2 to 4): 6 already makes 4,096 triangles of one, and nothing below the limit of 20 checks that the result fits in memory.
 
 Two lattice families, chosen per base shape:
 

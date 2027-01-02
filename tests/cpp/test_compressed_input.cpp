@@ -246,6 +246,25 @@ TEST(CompressedInput, GzipAndDeflatedZipThroughTheRegistry) {
     EXPECT_EQ(cmp_temp_dirs(), before);
 }
 
+TEST(CompressedInput, AFluentCaseBringsItsData) {
+    CmpDir d;
+    const std::size_t before = cmp_temp_dirs();
+    cmp_spit(d.Path("run.cas.gz"), cmp_deflate("case", 31));
+    cmp_spit(d.Path("run.dat.gz"), cmp_deflate("data", 31));
+    {
+        const detail::DecompressedFile file(d.Path("run.cas.gz"), Compression::Gzip);
+        std::string data = file.Path();
+        data.replace(data.size() - 3, 3, "dat");
+        std::ifstream in(data, std::ios::binary);
+        std::string text;
+        in >> text;
+        EXPECT_EQ(text, "data");
+    }
+    cmp_spit(d.Path("run.dat.gz"), "damaged");
+    EXPECT_THROW(detail::DecompressedFile(d.Path("run.cas.gz"), Compression::Gzip), ReadError);
+    EXPECT_EQ(cmp_temp_dirs(), before);
+}
+
 TEST(CompressedInput, MultiFileFormatsAreRefusedByName) {
     CmpDir d;
     cmp_spit(d.Path("case.pvtu.gz"), cmp_deflate("<VTKFile/>", 31));

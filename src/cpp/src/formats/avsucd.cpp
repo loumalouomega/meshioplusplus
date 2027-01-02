@@ -147,7 +147,7 @@ Mesh read_avsucd(const std::string& rPath) {
     std::unordered_map<std::int64_t, std::int64_t> cell_ids;
     struct Blk {
         std::string mType;
-        int mN;
+        int mN{};
         std::vector<std::int64_t> mConn;
         std::vector<std::int64_t> mMat;
         std::size_t mCount = 0;
@@ -281,7 +281,7 @@ Mesh read_avsucd(const std::string& rPath) {
         // split each into per-block arrays
         for (std::size_t i = 0; i < names.size(); ++i) {
             const NDArray& a = arrays[i];
-            std::size_t nc = a.Shape().size() >= 2 ? a.Shape()[1] : 1;
+            std::size_t nc = detail::cols(a);
             std::size_t isz = dtype_size(a.Dtype());
             std::vector<NDArray> per_block;
             std::size_t offset = 0;
@@ -343,7 +343,7 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
     std::size_t nsum = 0;
     for (const auto& name : rMesh.PointDataNames()) {
         const NDArray& d = rMesh.PointData(name);
-        int sz = d.Shape().size() >= 2 ? static_cast<int>(d.Shape()[1]) : 1;
+        int sz = static_cast<int>(detail::cols(d));
         ndata.emplace_back(name, &d);
         nsize.push_back(sz);
         nsum += static_cast<std::size_t>(sz);
@@ -354,9 +354,9 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
     for (const auto& name : rMesh.CellDataNames()) {
         if (name == mat_key)
             continue;
-        int sz = (rMesh.CellDataNumBlocks(name) > 0 && rMesh.CellData(name, 0).Shape().size() >= 2)
-                     ? static_cast<int>(rMesh.CellData(name, 0).Shape()[1])
-                     : 1;
+        const int sz = rMesh.CellDataNumBlocks(name) > 0
+                           ? static_cast<int>(detail::cols(rMesh.CellData(name, 0)))
+                           : 1;
         cdata.push_back(name);
         csize.push_back(sz);
         csum += static_cast<std::size_t>(sz);
@@ -388,7 +388,7 @@ void write_avsucd(const std::string& rPath, const Mesh& rMesh) {
             throw WriteError("AVS-UCD writer: unsupported cell type " + cb.Type());
         const std::vector<int>& perm = meshio_to_avsucd_order(cb.Type());
         const NDArray& conn_array = cb.Conn();
-        std::size_t n = conn_array.Shape().size() >= 2 ? conn_array.Shape()[1] : 1;
+        std::size_t n = detail::cols(conn_array);
         const detail::Int64View conn(conn_array);
         std::optional<detail::Int64View> mat;
         if (!mat_key.empty())

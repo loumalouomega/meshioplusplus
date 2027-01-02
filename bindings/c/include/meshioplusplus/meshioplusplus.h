@@ -9,6 +9,7 @@
  *
  *
  *  License:         MIT License
+ *                   SPDX-License-Identifier: MIT
  *                   meshio++ default license: LICENSE
  *
  *  Main authors:    Vicente Mataix Ferrandiz
@@ -381,7 +382,7 @@ typedef struct mio_read_opts {
      *  historical behaviour. Takes one of the former `reserved` slots, keeping
      *  the struct's size and every preceding field's offset unchanged. */
     int64_t lenient;
-    /** Which piece of a partitioned file to keep (VTKHDF partitions or composite
+    /** Which piece of a partitioned file to keep (CGNS bases, VTKHDF partitions or composite
      *  blocks); meaningful only when `piece_set` is nonzero. 0 is the first,
      *  negative counts from the end (-1 = last); out of range fails the call
      *  naming the piece count. Takes one of the former `reserved` slots, keeping
@@ -585,7 +586,10 @@ typedef struct mio_write_opts {
      *  ".16e"). NULL or empty keeps the writer's own default. Copied during
      *  the call. Currently honoured by flac3d and xyz. */
     const char* float_format;
-    int64_t reserved[5]; /**< must be zero; room for additive growth */
+    /** Nonzero stores a polyhedron face shared by two cells once (vtu and
+     *  vtkhdf; since v24.0.0). Older VTK readers do not know the layout. */
+    int64_t share_faces;
+    int64_t reserved[4]; /**< must be zero; room for additive growth */
 } mio_write_opts;
 
 /** Initialize `opts` to the defaults (exactly mio_write's behaviour). */
@@ -622,7 +626,8 @@ typedef struct mio_gltf_opts {
     const char* color_by;
     const char* cmap;      /**< NULL keeps viridis */
     const char* nan_color; /**< NULL keeps #808080 */
-    int64_t reserved[8];
+    int64_t compression;   /**< 0 none, 1 meshopt (EXT_meshopt_compression, lossless) */
+    int64_t reserved[7];
 } mio_gltf_opts;
 
 MIO_API void mio_gltf_opts_init(mio_gltf_opts* opts);
@@ -649,13 +654,25 @@ typedef struct mio_format_info mio_format_info;
  * Read a mesh, keeping what it cannot hold in `*info`.
  *
  * Formats with a side channel (currently "mdpa", "gmsh", "mfem" and "cad_json", plus
- * "step" and "iges" in a build with OpenCASCADE) read through their
- * full reader and set `*info` to a new handle; every other format reads exactly as
+ * "exodus" in a build with netCDF, and "step" and "iges" in one with OpenCASCADE) read through
+ * their full reader and set `*info` to a new handle; every other format reads exactly as
  * mio_read_ex() and sets `*info` to NULL. `opts` may be NULL (the defaults).
  * @return the mesh, or NULL on failure (`*info` is then NULL too).
  */
 MIO_API mio_mesh* mio_read_with_info(const char* path, const char* format,
                                      const mio_read_opts* opts, mio_format_info** info);
+
+/** Which geometry of a STEP file is read (mio_cad_read_opts.geometry; unreleased,
+ *  after v23.1.1). */
+typedef enum mio_cad_geometry {
+    /** The B-rep through OpenCASCADE; the triangles an AP242 file stores when it
+     *  holds no B-rep, or the build has no OpenCASCADE. */
+    MIO_CAD_GEOMETRY_AUTO = 0,
+    /** The B-rep, which needs OpenCASCADE. */
+    MIO_CAD_GEOMETRY_BREP = 1,
+    /** The stored triangles, which need none. */
+    MIO_CAD_GEOMETRY_TESSELLATED = 2
+} mio_cad_geometry;
 
 /**
  * How a STEP or IGES file is read (`CadReadOptions`, brep.hpp; unreleased,
@@ -672,7 +689,8 @@ typedef struct mio_cad_read_opts {
      *  sewing at sew_tolerance. What it did is the "heal" member of the
      *  MIO_BREP_FILE string (compact JSON). */
     int32_t heal;
-    int32_t reserved32;
+    /** STEP only: a mio_cad_geometry (the former `reserved32`; size unchanged). */
+    int32_t geometry;
     /** The sewing tolerance, as a length (>= 0). 0 takes 1e-5 of the
      *  bounding-box diagonal (raised to the shape's own largest tolerance, at
      *  most 1e-3 of the diagonal) when healing; a positive value sews even
@@ -729,6 +747,33 @@ MIO_API int64_t mio_gmsh_info_count(const mio_format_info* info, int32_t section
 MIO_API mio_status mio_gmsh_info_array(const mio_format_info* info, int32_t section, int64_t index,
                                        int32_t field, const void** data, mio_dtype* dtype,
                                        int32_t* ndim, int64_t* shape);
+
+/** Exodus side-channel sections (an "exodus" handle, v24.0.0): what an Exodus II
+ * file says beside its mesh (`ExodusInfo`, exodus.hpp).
+ *  - INFO_RECORDS: one item per `info_records` line. string field 0 = its text.
+ *  - QA_RECORDS: one item per producing code. string field 0 = its name, 1 =
+ *    version, 2 = date, 3 = time.
+ *  - ASSEMBLIES: one item per assembly (Exodus 8). int field 0 = id, 1 = what
+ *    the members are (1 element blocks, 2 node sets, 3 side sets, 16
+ *    assemblies), 2 = number of members; string field 0 = name, 1 + k = the
+ *    name of member k (0-based).
+ * mio_write_with_info() writes all three back. Mesh operations do not remap the
+ * side channel: a member the written mesh lacks is dropped with a warning. */
+typedef enum mio_exodus_section {
+    MIO_EXODUS_INFO_RECORDS = 0,
+    MIO_EXODUS_QA_RECORDS = 1,
+    MIO_EXODUS_ASSEMBLIES = 2
+} mio_exodus_section;
+
+/** Number of items, or -1 on an invalid handle/section. */
+MIO_API int64_t mio_exodus_info_count(const mio_format_info* info, int32_t section);
+/** Integer field `field` of item `index` into `*value`. */
+MIO_API mio_status mio_exodus_info_int(const mio_format_info* info, int32_t section, int64_t index,
+                                       int32_t field, int64_t* value);
+/** Copy string field `field` of item `index` into `buf`.
+ *  @return the required length excluding the NUL, or -1 on error. */
+MIO_API int64_t mio_exodus_info_string(const mio_format_info* info, int32_t section, int64_t index,
+                                       int64_t field, char* buf, int64_t buflen);
 
 /** NURBS side-channel sections (an "mfem" handle, v16.40.0): the patches an
  * `MFEM NURBS mesh` was sampled from (`NurbsInfo`, nurbs.hpp). Every index is
@@ -1965,7 +2010,8 @@ typedef struct mio_tile_opts {
     int32_t overwrite;         /**< nonzero replaces an earlier tileset in the directory */
     const char* const* arrays; /**< the data arrays to export; NULL for all (borrowed) */
     int64_t num_arrays;
-    int64_t reserved[4]; /**< must be zero; room for additive growth */
+    int64_t compression; /**< 0 none, 1 meshopt (EXT_meshopt_compression, lossless) */
+    int64_t reserved[3]; /**< must be zero; room for additive growth */
 } mio_tile_opts;
 
 /** Initialize tiling options: 65536 triangles, depth 20, 30 degrees, scale 1, z
@@ -6565,6 +6611,94 @@ MIO_API int64_t mio_mesh_get_field_string(const mio_mesh* mesh, const char* name
                                           int64_t buflen);
 
 /* ---------------------------------------------------------------------
+ * Apache Arrow C Data Interface
+ *
+ * Points, connectivity and data arrays as Arrow arrays, for anything that
+ * imports them (pyarrow, polars, DuckDB, arrow-rs, nanoarrow). meshio++ does
+ * not link Arrow, and no value is copied: an exported array points at the
+ * mesh's own buffers and keeps them alive until it is released, also past
+ * mio_mesh_free(). Replacing the points or a point-data array of a mesh with
+ * live exports leaves these as they were (the handle goes on with a copy).
+ *
+ *   (n,)              the primitive type
+ *   (n, k)            fixed-size list "+w:k"
+ *   polygon block     large list "+L" of int64 node ids
+ *   polyhedron block  large list of faces, each a large list of node ids
+ *   all arrays        struct "+s", which consumers read as a record batch
+ *
+ * The caller allocates both structures (their previous contents are ignored)
+ * and must call their `release`, or pass them to a consumer that does. When a
+ * function fails there is nothing to release. See doc/interop.md.
+ * --------------------------------------------------------------------- */
+
+/* The structures as the Arrow specification gives them for copying. */
+#ifndef ARROW_C_DATA_INTERFACE
+#define ARROW_C_DATA_INTERFACE
+
+#define ARROW_FLAG_DICTIONARY_ORDERED 1
+#define ARROW_FLAG_NULLABLE 2
+#define ARROW_FLAG_MAP_KEYS_SORTED 4
+
+struct ArrowSchema {
+    const char* format;
+    const char* name;
+    const char* metadata;
+    int64_t flags;
+    int64_t n_children;
+    struct ArrowSchema** children;
+    struct ArrowSchema* dictionary;
+    void (*release)(struct ArrowSchema*);
+    void* private_data;
+};
+
+struct ArrowArray {
+    int64_t length;
+    int64_t null_count;
+    int64_t offset;
+    int64_t n_buffers;
+    int64_t n_children;
+    const void** buffers;
+    struct ArrowArray** children;
+    struct ArrowArray* dictionary;
+    void (*release)(struct ArrowArray*);
+    void* private_data;
+};
+
+#endif /* ARROW_C_DATA_INTERFACE */
+
+/** Export the `(num_points, point_dim)` coordinates. */
+MIO_API mio_status mio_mesh_export_points_arrow(const mio_mesh* mesh, struct ArrowSchema* schema,
+                                                struct ArrowArray* array);
+
+/** Export cell block `block`'s 0-based connectivity, ragged blocks included. */
+MIO_API mio_status mio_mesh_export_cells_arrow(const mio_mesh* mesh, int64_t block,
+                                               struct ArrowSchema* schema,
+                                               struct ArrowArray* array);
+
+/**
+ * Export the data array `name`, or with `name` NULL every array of `location`
+ * as one struct array. `location` is MIO_DATA_POINT (`block` is ignored) or
+ * MIO_DATA_CELL, whose arrays are per cell block: one export per block, as
+ * Arrow tables hold one batch per chunk. Field data have no rows and are
+ * refused with MIO_ERR_UNSUPPORTED.
+ */
+MIO_API mio_status mio_mesh_export_data_arrow(const mio_mesh* mesh, mio_data_location location,
+                                              const char* name, int64_t block,
+                                              struct ArrowSchema* schema, struct ArrowArray* array);
+
+/**
+ * Attach an Arrow array as the data array `name`, or with `name` NULL every
+ * field of a struct array under its own name: as mio_mesh_add_point_data() for
+ * MIO_DATA_POINT and mio_mesh_append_cell_data() for MIO_DATA_CELL. Numbers,
+ * booleans (as uint8) and fixed-size lists of them, without nulls. The values
+ * are copied, like every setter's, since Arrow data are immutable. Both
+ * structures are released on success and untouched on failure.
+ */
+MIO_API mio_status mio_mesh_import_data_arrow(mio_mesh* mesh, mio_data_location location,
+                                              const char* name, struct ArrowSchema* schema,
+                                              struct ArrowArray* array);
+
+/* ---------------------------------------------------------------------
  * Named regions
  *
  * A region is a named group of mesh entities: a gmsh physical group, an Exodus
@@ -6885,10 +7019,6 @@ MIO_API void mio_block_writer_free(mio_block_writer* writer);
  * Settings pipeline (v9.11.0). A settings.json document describes read ->
  * operation chain -> write (PascalCase ops/keys; see doc/pipeline.md), and
  * these run it whole -- the flat ABI carries JSON text only, no step struct.
- *
- * Both need a build with the JSON parser (-DMESHIOPLUSPLUS_WITH_JSON=ON, the
- * default when the src/cpp/third_party/json submodule is checked out);
- * otherwise they return MIO_ERR_INTERNAL and mio_last_error() names the flag.
  * -------------------------------------------------------------------------- */
 
 /**
@@ -6903,7 +7033,7 @@ MIO_API mio_status mio_pipeline_run_file(const char* settings_path);
  */
 MIO_API mio_status mio_pipeline_run_json(const char* json_text);
 
-/** @return 1 when this build carries the JSON pipeline parser, else 0. */
+/** @return 1: every build since v24 carries the JSON pipeline parser (0 meant none). */
 MIO_API int32_t mio_pipeline_has_json(void);
 
 /** Owned report of a successful pipeline run. NULL on error; use last_error.
@@ -10486,6 +10616,55 @@ MIO_API mio_status mio_write_graph(const mio_mesh* mesh, const char* kind, const
                                    const char* format, int64_t* num_vertices, int64_t* num_edges,
                                    int64_t* max_degree);
 
+/** Opaque multiscale graph. Destroy with mio_multiscale_graph_free(). */
+typedef struct mio_multiscale_graph mio_multiscale_graph;
+
+/**
+ * The graph of `mesh` and `num_levels` coarsenings of it
+ * (doc/proximity_graphs.md; unreleased, after v23.1.1).
+ * @param coarsening `"bistride"` (NULL means this): every other breadth-first
+ *        level of each component; `"decimate"`: the triangle mesh after
+ *        mio_decimate; `"agglomerate"`: the groups of cells of mio_agglomerate.
+ * @param kind `"node"` or `"cell"`; NULL for the one the coarsening needs.
+ * @param ratio the share of its triangles or cells a level keeps, in (0, 1);
+ *        `"bistride"` does not read it.
+ * @param edge_features nonzero to compute them.
+ * @param world_radius also join the finest level's nodes closer than this that
+ *        share no edge; 0 for none.
+ * @return the graph (free with mio_multiscale_graph_free), or NULL on failure.
+ */
+MIO_API mio_multiscale_graph* mio_multiscale_graph_create(const mio_mesh* mesh,
+                                                          const char* coarsening, const char* kind,
+                                                          int64_t num_levels, double ratio,
+                                                          int32_t edge_features,
+                                                          double world_radius);
+
+/** The number of levels, the finest included: `num_levels + 1`. */
+MIO_API int64_t mio_multiscale_graph_num_levels(const mio_multiscale_graph* graph);
+
+/**
+ * Borrow an Int64 array of level `level` (0 the finest), row-major and valid
+ * until mio_multiscale_graph_free(): `"edge_index"` (2, e), 0-based; `"ids"`, the
+ * nodes that are the next level's; `"indptr"` and `"indices"`, the rows of the
+ * interpolation from the next level; and on level 0 `"world_edge_index"`.
+ * `*rows` is -1 for an array that is absent, and -2 on failure: no such level
+ * or name (see mio_last_error()). NULL shape pointers are allowed.
+ * @return the data, or NULL when it is absent or empty, or on failure.
+ */
+MIO_API const int64_t* mio_multiscale_graph_ints(const mio_multiscale_graph* graph, int64_t level,
+                                                 const char* name, int64_t* rows, int64_t* cols);
+
+/**
+ * As mio_multiscale_graph_ints, for the Float64 arrays: `"points"` (n, d);
+ * `"edge_features"` (e, d + 1), source minus target and its length;
+ * `"weights"`, beside `"indices"`; and on level 0 `"world_edge_features"`.
+ */
+MIO_API const double* mio_multiscale_graph_reals(const mio_multiscale_graph* graph, int64_t level,
+                                                 const char* name, int64_t* rows, int64_t* cols);
+
+/** Destroy a multiscale graph. Safe to call with NULL. */
+MIO_API void mio_multiscale_graph_free(mio_multiscale_graph* graph);
+
 /* --------------------------------------------------------------------------
  * Software rendering (v16.33.0 core, v16.34.0 field rendering): a
  * deterministic software rasterizer and its terminal, HTML and PNG encodings.
@@ -12030,6 +12209,79 @@ MIO_API mio_mesh* mio_bake_texture(const mio_mesh* mesh, const mio_bake_texture_
 /** Warnings from the calling thread's last mio_bake_texture, joined by '\n'
  *  (string-getter rule 5); -1 on error. */
 MIO_API int64_t mio_bake_texture_warnings(char* buf, int64_t buflen);
+
+/* -----------------------------------------------------------------------------
+ * An embedded Model Context Protocol server: the mesh operations as tools an AI
+ * agent calls with JSON-RPC 2.0 messages. Every tool reads and writes files
+ * (doc/mcp.md, "Embedding the server").
+ * -------------------------------------------------------------------------- */
+
+/** An MCP server. One thread at a time may use it; distinct servers are
+ *  independent. Destroy with mio_mcp_server_free(). */
+typedef struct mio_mcp_server mio_mcp_server;
+
+/** Where a tool of the host's own puts its result (see mio_mcp_tool_fn). */
+typedef struct mio_mcp_reply mio_mcp_reply;
+
+/** What a server offers. Size: 88 bytes. */
+typedef struct mio_mcp_opts {
+    const char* root;         /**< directory no path may leave; NULL or "" -> no limit */
+    const char* const* tools; /**< the built-in tools to offer; NULL -> all of them */
+    int64_t num_tools;        /**< entries of `tools` */
+    int64_t cache_bytes;      /**< meshes kept between calls; 0 none, negative (default):
+                                   MESHIOPLUSPLUS_MCP_CACHE_MB or 512 MiB */
+    const char* name;         /**< server name given to clients; NULL -> "meshioplusplus" */
+    const char* version;      /**< its version; NULL -> this library's */
+    const char* instructions; /**< told to the model; NULL -> meshio++'s own */
+    int64_t reserved[4];      /**< zero; reserved for future options */
+} mio_mcp_opts;
+
+MIO_API void mio_mcp_opts_init(mio_mcp_opts* opts);
+
+/** Create a server; `opts` may be NULL.
+ *  @return the server, or NULL (the root is not a directory, an unknown tool). */
+MIO_API mio_mcp_server* mio_mcp_server_create(const mio_mcp_opts* opts);
+
+/** NULL is allowed. */
+MIO_API void mio_mcp_server_free(mio_mcp_server* server);
+
+/** Handle one JSON-RPC message, or a batch of them, whatever transport it came
+ *  by. A malformed message or a failing tool is answered, not an error here.
+ *  @param message UTF-8 text of `message_len` bytes; negative -> NUL-terminated.
+ *  @param reply the reply, NUL-terminated and without line breaks, borrowed from
+ *         `server` until its next call; "" for a message that gets none.
+ *  @param reply_len its length; may be NULL. */
+MIO_API mio_status mio_mcp_server_handle(mio_mcp_server* server, const char* message,
+                                         int64_t message_len, const char** reply,
+                                         int64_t* reply_len);
+
+/** A tool of the host's own. `arguments` is the call's argument object as JSON,
+ *  checked against the tool's schema, and valid during the call alone. Give the
+ *  result to mio_mcp_reply_json() or the failure to mio_mcp_reply_error(); a
+ *  function that gives neither fails. It runs on the thread that called
+ *  mio_mcp_server_handle(), may itself call the server, and must return: no
+ *  longjmp out of it. */
+typedef void (*mio_mcp_tool_fn)(const char* arguments, void* user_data, mio_mcp_reply* reply);
+
+/** Offer a tool of the host's own after the built-in ones.
+ *  @param schema the JSON Schema of its arguments, an object's; NULL or "" ->
+ *         it takes none.
+ *  @param user_data handed to `fn`; the caller keeps it alive as long as the server. */
+MIO_API mio_status mio_mcp_server_add_tool(mio_mcp_server* server, const char* name,
+                                           const char* description, const char* schema,
+                                           mio_mcp_tool_fn fn, void* user_data);
+
+/** Set a tool call's result, JSON text; an object also becomes the structured
+ *  content. A NULL `json` is ignored. */
+MIO_API void mio_mcp_reply_json(mio_mcp_reply* reply, const char* json);
+
+/** Make the tool call fail with a message for the model. */
+MIO_API void mio_mcp_reply_error(mio_mcp_reply* reply, const char* message);
+
+/** Serve MCP's stdio transport on standard input and output until input ends.
+ *  Meanwhile whatever else the process writes to standard output goes to
+ *  standard error. */
+MIO_API mio_status mio_mcp_server_serve_stdio(mio_mcp_server* server);
 
 #ifdef __cplusplus
 }

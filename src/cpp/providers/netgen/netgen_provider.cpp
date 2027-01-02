@@ -160,10 +160,6 @@ TetMesherProvider make_netgen_provider() {
     return provider;
 }
 
-void register_netgen() {
-    register_tet_mesher(make_netgen_provider());
-}
-
 }  // namespace providers
 
 }  // namespace meshioplusplus

@@ -21,6 +21,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 
 // Project includes
 #include "meshioplusplus/detail/surface_distance.hpp"
@@ -38,7 +39,7 @@ namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kBdPi = 3.14159265358979323846;
+constexpr double kBdPi = std::numbers::pi;
 
 // A face prepared for evaluation: its surface as an evaluation net, its knot
 // domain and its trims as parameter-space polygons.
@@ -436,22 +437,22 @@ BrepDeviation brep_deviation(const BrepInfo& rBrep, const std::vector<double>& r
         }
         // A face of more knot spans than `N` (a thread's many turns) gets a
         // node per span, so no node is a turn away from its neighbours.
-        const std::size_t Gu =
+        const std::size_t gu =
             std::min<std::size_t>(1024, std::max(N, f.mNu > static_cast<std::size_t>(f.mP)
                                                         ? f.mNu - static_cast<std::size_t>(f.mP)
                                                         : std::size_t{0}));
-        const std::size_t Gv =
+        const std::size_t gv =
             std::min<std::size_t>(1024, std::max(N, f.mNv > static_cast<std::size_t>(f.mQ)
                                                         ? f.mNv - static_cast<std::size_t>(f.mQ)
                                                         : std::size_t{0}));
-        std::vector<Vec3> node((Gu + 1) * (Gv + 1));
-        std::vector<char> inside((Gu + 1) * (Gv + 1), 0);
-        std::vector<double> nu((Gu + 1) * (Gv + 1)), nv((Gu + 1) * (Gv + 1));
-        for (std::size_t j = 0; j <= Gv; ++j)
-            for (std::size_t i = 0; i <= Gu; ++i) {
-                const std::size_t k = j * (Gu + 1) + i;
-                nu[k] = lo_u + (hi_u - lo_u) * static_cast<double>(i) / static_cast<double>(Gu);
-                nv[k] = lo_v + (hi_v - lo_v) * static_cast<double>(j) / static_cast<double>(Gv);
+        std::vector<Vec3> node((gu + 1) * (gv + 1));
+        std::vector<char> inside((gu + 1) * (gv + 1), 0);
+        std::vector<double> nu((gu + 1) * (gv + 1)), nv((gu + 1) * (gv + 1));
+        for (std::size_t j = 0; j <= gv; ++j)
+            for (std::size_t i = 0; i <= gu; ++i) {
+                const std::size_t k = j * (gu + 1) + i;
+                nu[k] = lo_u + (hi_u - lo_u) * static_cast<double>(i) / static_cast<double>(gu);
+                nv[k] = lo_v + (hi_v - lo_v) * static_cast<double>(j) / static_cast<double>(gv);
                 Vec3 su, sv;
                 bd_eval(f, nu[k], nv[k], node[k], su, sv);
                 inside[k] = bd_inside(f, nu[k], nv[k]) ? 1 : 0;
@@ -469,22 +470,22 @@ BrepDeviation brep_deviation(const BrepInfo& rBrep, const std::vector<double>& r
         // cells a node of which is inside or a trim runs through.
         if (bd_triangulate(f, fi, nu, nv, inside, cad, cad_uv, cad_face))
             continue;
-        std::vector<char> crossed(Gu * Gv, 0);
-        for (std::size_t l = 0; l < f.mBoundaryUv.size(); ++l)
-            for (const auto& uv : f.mBoundaryUv[l]) {
-                const double fu = (uv[0] - lo_u) / (hi_u - lo_u) * static_cast<double>(Gu);
-                const double fv = (uv[1] - lo_v) / (hi_v - lo_v) * static_cast<double>(Gv);
-                if (!(fu >= 0.0) || !(fv >= 0.0) || fu > static_cast<double>(Gu) ||
-                    fv > static_cast<double>(Gv))
+        std::vector<char> crossed(gu * gv, 0);
+        for (const auto& line : f.mBoundaryUv)
+            for (const auto& uv : line) {
+                const double fu = (uv[0] - lo_u) / (hi_u - lo_u) * static_cast<double>(gu);
+                const double fv = (uv[1] - lo_v) / (hi_v - lo_v) * static_cast<double>(gv);
+                if (!(fu >= 0.0) || !(fv >= 0.0) || fu > static_cast<double>(gu) ||
+                    fv > static_cast<double>(gv))
                     continue;
-                const std::size_t ci = std::min(Gu - 1, static_cast<std::size_t>(fu));
-                const std::size_t cj = std::min(Gv - 1, static_cast<std::size_t>(fv));
-                crossed[cj * Gu + ci] = 1;
+                const std::size_t ci = std::min(gu - 1, static_cast<std::size_t>(fu));
+                const std::size_t cj = std::min(gv - 1, static_cast<std::size_t>(fv));
+                crossed[cj * gu + ci] = 1;
             }
-        for (std::size_t j = 0; j < Gv; ++j)
-            for (std::size_t i = 0; i < Gu; ++i) {
-                const std::size_t a = j * (Gu + 1) + i, b = a + 1, c = a + Gu + 1, d = c + 1;
-                if (!(inside[a] || inside[b] || inside[c] || inside[d] || crossed[j * Gu + i]))
+        for (std::size_t j = 0; j < gv; ++j)
+            for (std::size_t i = 0; i < gu; ++i) {
+                const std::size_t a = j * (gu + 1) + i, b = a + 1, c = a + gu + 1, d = c + 1;
+                if (!(inside[a] || inside[b] || inside[c] || inside[d] || crossed[j * gu + i]))
                     continue;
                 for (const std::array<std::size_t, 3>& tri :
                      {std::array<std::size_t, 3>{a, b, d}, std::array<std::size_t, 3>{a, d, c}}) {
@@ -690,6 +691,7 @@ BrepDeviation brep_deviation(const BrepInfo& rBrep, const std::vector<double>& r
     }
     for (int pass = 1; pass < kBdTries && !pending.empty(); ++pass) {
         std::vector<Vec3> pts;
+        pts.reserve(pending.size());
         for (std::size_t q : pending)
             pts.push_back(queries[q]);
         const std::vector<SurfaceProjection> proj = query_surface_projections_filtered(

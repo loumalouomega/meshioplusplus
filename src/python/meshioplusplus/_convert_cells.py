@@ -28,7 +28,7 @@ from __future__ import annotations
 import numpy as np
 
 from ._fallback import core_op_declined
-from ._mesh import Mesh
+from ._mesh import Mesh, topological_dimension
 from ._set_remap import remap_sets
 from ._side_carry import carry_side_regions, first_child_children
 
@@ -36,28 +36,31 @@ from ._side_carry import carry_side_regions, first_child_children
 # tables (Python twins of the ones in src/cpp/src/operations/convert_cells.cpp)    #
 # --------------------------------------------------------------------------- #
 
-#: Higher-order cell type -> its linear base. Corner nodes always come first in
-#: the meshio/VTK orderings, so linearizing is "keep the leading N columns".
-_LINEAR_BASE = {
-    "line3": "line",
-    "line4": "line",
-    "triangle6": "triangle",
-    "triangle7": "triangle",
-    "triangle10": "triangle",
-    "quad8": "quad",
-    "quad9": "quad",
-    "quad16": "quad",
-    "tetra10": "tetra",
-    "tetra20": "tetra",
-    "hexahedron20": "hexahedron",
-    "hexahedron24": "hexahedron",
-    "hexahedron27": "hexahedron",
-    "hexahedron64": "hexahedron",
-    "wedge15": "wedge",
-    "wedge18": "wedge",
-    "pyramid13": "pyramid",
-    "pyramid14": "pyramid",
+#: VTK's name of each shape in its arbitrary-order types.
+_VTK_SHAPES = {
+    "CURVE": "line",
+    "TRIANGLE": "triangle",
+    "QUADRILATERAL": "quad",
+    "TETRAHEDRON": "tetra",
+    "HEXAHEDRON": "hexahedron",
+    "WEDGE": "wedge",
+    "PYRAMID": "pyramid",
 }
+
+
+def _linear_base(cell_type):
+    """``quad`` for ``quad25`` and ``VTK_LAGRANGE_QUADRILATERAL``; None for a type that
+    is linear or has no linear counterpart."""
+    base = cell_type.rstrip("0123456789")
+    for prefix in ("VTK_LAGRANGE_", "VTK_BEZIER_"):
+        if cell_type.startswith(prefix):
+            return _VTK_SHAPES[cell_type[len(prefix) :]]
+    return base if base != cell_type and base in _VTK_SHAPES.values() else None
+
+
+#: Higher-order cell type -> its linear base. Corner nodes always come first in
+#: meshio, VTK and gmsh orderings, so linearizing is "keep the leading N columns".
+_LINEAR_BASE = {t: b for t in topological_dimension if (b := _linear_base(t))}
 
 #: Corner counts of the linear bases (the number of leading columns to keep).
 _NUM_CORNERS = {
@@ -163,7 +166,8 @@ def _linearize_py(mesh, record_parent_ids):
     for cb in mesh.cells:
         data = _block_data(cb)
         base = _LINEAR_BASE.get(cb.type, cb.type)
-        if base == cb.type:
+        if base == cb.type or data.shape[1] < _NUM_CORNERS[base]:
+            base = cb.type
             conn = data.astype(np.int64)
         else:
             conn = data[:, : _NUM_CORNERS[base]].astype(np.int64)
@@ -207,7 +211,7 @@ def _linearize_py(mesh, record_parent_ids):
 def _simplexify_py(mesh, record_parent_ids):
     # Higher-order input is linearized first (which also prunes the mid nodes
     # the decomposition would otherwise orphan).
-    if any(_LINEAR_BASE.get(cb.type, cb.type) != cb.type for cb in mesh.cells):
+    if any(cb.type in _LINEAR_BASE for cb in mesh.cells):
         prepared, point_map, _ = _linearize_py(mesh, False)
     else:
         prepared, point_map = mesh, np.arange(len(mesh.points), dtype=np.int64)
@@ -357,7 +361,14 @@ def _elevate_py(mesh, record_parent_ids):
     return out, np.arange(n, dtype=np.int64), cell_maps
 
 
-def _convert_cells_py(mesh, mode, record_parent_ids):
+def _convert_cells_py(mesh, mode, record_parent_ids, order=2, full=False):
+    if mode == "reduce" or (mode == "elevate" and (order != 2 or full)):
+        # Never a plain order-2 elevation in place of what was asked.
+        raise NotImplementedError(
+            f"meshio++: convert_cells: {mode!r} with order={order}, full={full} needs "
+            "the compiled core; numpy alone elevates to order 2 without face and "
+            "body nodes"
+        )
     if mode == "linearize":
         return _linearize_py(mesh, record_parent_ids)
     if mode == "simplexify":
@@ -430,7 +441,9 @@ def convert_cells(
         out = None
     used_cpp = out is not None
     if out is None:
-        out, point_map, cell_maps = _convert_cells_py(mesh, mode, record_parent_ids)
+        out, point_map, cell_maps = _convert_cells_py(
+            mesh, mode, record_parent_ids, int(order), bool(full)
+        )
 
     # The C++ core carries named regions across itself (and therefore
     # `point_sets`/`cell_sets`, which are views over them), so remapping again

@@ -46,8 +46,7 @@
 // Project includes
 #include "slot_runs.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 enum class ExactWeldMode { Bits, Values };
 
@@ -132,5 +131,4 @@ ExactWeld exact_weld(const T* pRows, std::size_t NumRows, std::size_t Width, Exa
     return exact_weld_keys(keys);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

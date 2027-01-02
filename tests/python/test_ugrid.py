@@ -253,3 +253,17 @@ def test_area(filename, area_tria_ref, area_quad_ref, accuracy):
         a = _quad_area(cell)
         total_quad_area += a
     assert np.isclose(total_quad_area, area_quad_ref, accuracy)
+
+
+@pytest.mark.parametrize("ext", [".r8.ugrid", ".r4.ugrid", ".lr8.ugrid", ".lr4.ugrid"])
+def test_the_python_writer_gives_the_records_of_the_core(ext, tmp_path):
+    """The record lengths counted the arrays in memory, 8-byte numbers, where the
+    file holds 4-byte ones, and the tags were one list for every block."""
+    from meshioplusplus.ugrid import _ugrid
+
+    mesh = helpers.quad_tri_mesh.copy()
+    mesh.cell_data = {"tag": [np.arange(len(b.data)) + 5 for b in mesh.cells]}
+    core, twin = tmp_path / f"core{ext}", tmp_path / f"twin{ext}"
+    meshioplusplus.ugrid.write(core, mesh)
+    _ugrid.write(twin, mesh)
+    assert core.read_bytes() == twin.read_bytes()

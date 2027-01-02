@@ -88,6 +88,10 @@ export interface ManifestCard {
     health: ManifestHealth | null;
     /** A data URL captured from a preview render, session-only. */
     thumbnail: string | null;
+    /** The first `Thumbnail` its entries name, as the manifest writes it. */
+    storedThumbnail: string | null;
+    /** Where the page found it; shown before the captured one. */
+    storedUrl: string | null;
     /** SHA-256 of the file text (null when `crypto.subtle` is unavailable). */
     sha256: string | null;
     /** Unsaved edits are pending in the drill-down for this manifest. */

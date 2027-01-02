@@ -22,7 +22,7 @@ else
     cflags=$(pkg-config --cflags meshioplusplus)
     libs=$(pkg-config --libs meshioplusplus)
 fi
-tables="mesh ops_core ops_combine ops_data format_info sequence xdmf_series exodus_series render"
+tables="mesh ops_core ops_combine ops_data format_info sequence xdmf_series exodus_series render mcp"
 if [ $# -eq 0 ]; then
     srcs="$here/src/*.c"
 else

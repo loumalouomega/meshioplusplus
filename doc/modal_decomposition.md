@@ -25,8 +25,8 @@ Both work in `⟨a, b⟩ = Σ mᵢ aᵢ·bᵢ` with `m` the lumped mass: each ce
 
 `u(x, tⱼ) = mean(x) + Σₖ aₖ(tⱼ) φₖ(x)`, the modes `φₖ` in descending order of energy. Two routes lead to the same modes:
 
-- **`snapshots`** (Sirovich 1987) diagonalises the matrix of the inner products between steps. It reads the run in tiles of `max_snapshots` steps, so a run longer than that is read about `steps / max_snapshots` times over.
-- **`randomized`** (Halko, Martinsson and Tropp 2011) sketches the space the steps span with `num_modes + oversampling` seeded random combinations and refines it `power_iterations` times. It reads each step `2 + power_iterations` times however long the run is, and is accurate when the energies fall off past the modes asked for.
+- **`snapshots`** ([Sirovich 1987](./references.md#sirovich-1987)) diagonalises the matrix of the inner products between steps. It reads the run in tiles of `max_snapshots` steps, so a run longer than that is read about `steps / max_snapshots` times over.
+- **`randomized`** ([Halko, Martinsson and Tropp 2011](./references.md#halko-et-al-2011)) sketches the space the steps span with `num_modes + oversampling` seeded random combinations and refines it `power_iterations` times. It reads each step `2 + power_iterations` times however long the run is, and is accurate when the energies fall off past the modes asked for.
 
 `auto` takes the snapshots up to `4 × max_snapshots` steps and the sketch beyond. A run of at most `max_snapshots` steps is read once and kept.
 
@@ -64,7 +64,7 @@ The result is the first step's geometry with:
 
 ## DMD
 
-The best linear map from each step to the next, `x_(j+1) = A xⱼ`, found from its action on the POD subspace (the exact DMD of Tu et al. 2014): `u(x, t) = Σₖ bₖ φₖ(x) μₖ^((t − t₀)/Δt)`. The steps must be evenly spaced.
+The best linear map from each step to the next, `x_(j+1) = A xⱼ`, found from its action on the POD subspace (the exact DMD of [Tu et al. 2014](./references.md#tu-et-al-2014)): `u(x, t) = Σₖ bₖ φₖ(x) μₖ^((t − t₀)/Δt)`. The steps must be evenly spaced.
 
 **`delays` matters.** A linear map can carry only as many oscillations as the steps have independent directions. A travelling wave has two patterns, a sine and a cosine, and comes out right with the default. A standing wave `cos(ωt) f(x)` has one pattern and needs two, so with `delays=1` its frequency is wrong and `residual` is large. `delays=2` stacks two consecutive steps into one state, which supplies the missing direction. Raise it when `residual` is not small.
 
@@ -76,7 +76,7 @@ The best linear map from each step to the next, `x_(j+1) = A xⱼ`, found from i
 | `field_data["dmd:frequencies"]` | `arg(μₖ) / (2πΔt)`, in cycles per unit time |
 | `field_data["dmd:amplitudes"]` | `bₖ` |
 
-The modes have unit mass norm and are rotated so that every amplitude is real and not negative. A complex mode comes with its conjugate next to it, the positive frequency first. The amplitudes are the least-squares fit to every step, and `sparsity` keeps only the modes that matter (Jovanović, Schmid and Nichols 2014). `subtract_mean` fits the fluctuation about the mean, returned as `dmd:mean`; by default the mean flow is itself a mode, with `μ = 1`.
+The modes have unit mass norm and are rotated so that every amplitude is real and not negative. A complex mode comes with its conjugate next to it, the positive frequency first. The amplitudes are the least-squares fit to every step, and `sparsity` keeps only the modes that matter ([Jovanović, Schmid and Nichols 2014](./references.md#jovanovic-et-al-2014)). `subtract_mean` fits the fluctuation about the mean, returned as `dmd:mean`; by default the mean flow is itself a mode, with `μ = 1`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ A synthetic wake of 200 steps, a mean flow and two modes that decay at different
 
 ![Two POD modes of a transient and their coefficients](/images/math_pod.png)
 
-The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

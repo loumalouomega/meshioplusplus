@@ -404,6 +404,12 @@ def _use_python_kahip(method):
     return _pip_kahip_available()
 
 
+def _is_provider(method):
+    """Whether ``method`` names a registered partitioner, for which there is no twin:
+    what it refuses is an error, not a reason to partition in another way."""
+    return method not in ("auto", "kahip", "sfc")
+
+
 def _labels_py(mesh, nparts, method, imbalance, mode, seed, weights):
     total = sum(len(cb.data) for cb in mesh.cells)
     w = _weights_vector(mesh, weights, total)
@@ -490,7 +496,7 @@ def partition_labels(
                 )
             ]
         except Exception as exc:
-            if not core_op_declined(exc, "partition_labels"):
+            if _is_provider(method) or not core_op_declined(exc, "partition_labels"):
                 raise
     flat = _labels_py(mesh, int(nparts), method, imbalance, mode, seed, weights)
     return _split_flat_labels(mesh, flat)
@@ -577,7 +583,7 @@ def partition(
                 for p in raw
             ]
         except Exception as exc:
-            if not core_op_declined(exc, "partition"):
+            if _is_provider(method) or not core_op_declined(exc, "partition"):
                 raise
             pieces = None
     used_cpp = pieces is not None

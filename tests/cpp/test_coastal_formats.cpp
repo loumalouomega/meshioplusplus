@@ -18,6 +18,7 @@
 // ADCIRC fort.14 and TELEMAC Selafin (roadmap 2.4.3.3, 2.4.3.4): written and read back.
 
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <string>
 
@@ -50,6 +51,30 @@ TEST(Adcirc, AGridWithBoundariesRoundTrips) {
     std::remove(q.c_str());
 }
 
+// A weir: the nodes across it and its three columns are kept and written back.
+TEST(Adcirc, AWeirRoundTripsAndNeedsItsColumns) {
+    const std::string p = mt::temp_path("_weir.14");
+    {
+        std::ofstream(p) << "grid\n2 6\n1 0 0 1\n2 1 0 1\n3 1 1 1\n4 2 0 1\n5 3 0 1\n6 2 1 1\n"
+                            "1 3 1 2 3\n2 3 4 5 6\n0\n0\n1\n4\n2 24\n3 6 2.5 1 1\n2 4 2.25 0.5 1\n";
+    }
+    auto mesh = meshioplusplus::read_adcirc(p);
+    EXPECT_EQ(mesh.NumRegions(), 2u);
+    const std::string q = mt::temp_path("_weir_out.14");
+    meshioplusplus::write_adcirc(q, mesh);
+    const auto back = meshioplusplus::read_adcirc(q);
+    const auto& paired = back.FieldData("adcirc:paired:land_boundary_0");
+    EXPECT_EQ(meshioplusplus::detail::read_int(paired, 0), 5);
+    EXPECT_EQ(meshioplusplus::detail::read_int(paired, 1), 3);
+    const auto& barrier = back.FieldData("adcirc:barrier:land_boundary_0");
+    ASSERT_EQ(barrier.Shape(), (std::vector<std::size_t>{2, 3}));
+    EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(barrier, 3), 2.25);
+    mesh.AddFieldData("adcirc:barrier:land_boundary_0", mt::data_array({2.5, 2.25}));
+    EXPECT_THROW(meshioplusplus::write_adcirc(q, mesh), meshioplusplus::WriteError);
+    std::remove(p.c_str());
+    std::remove(q.c_str());
+}
+
 TEST(Selafin, AWrittenFileReadsBack) {
     auto mesh = mt::tri_mesh();
     std::vector<double> h(mesh.NumPoints());
@@ -64,4 +89,19 @@ TEST(Selafin, AWrittenFileReadsBack) {
     EXPECT_EQ(meshioplusplus::read_selafin_metadata(p, {}).mTimeValues.size(), 1u);
     EXPECT_THROW(meshioplusplus::write_selafin(p, mt::tet_mesh()), meshioplusplus::WriteError);
     std::remove(p.c_str());
+}
+
+// A disk that fills up is reported by Close, and only logged by the destructor.
+TEST(Selafin, AFailedCloseIsReportedAndTheDestructorDoesNotThrow) {
+    if (!std::filesystem::exists("/dev/full"))
+        GTEST_SKIP() << "no /dev/full here";
+    const auto mesh = mt::tri_mesh();
+    {
+        meshioplusplus::SelafinSeriesWriter writer("/dev/full");
+        writer.Write(0.0, mesh);
+        EXPECT_THROW(writer.Close(), meshioplusplus::WriteError);
+        EXPECT_NO_THROW(writer.Close());
+    }
+    meshioplusplus::SelafinSeriesWriter writer("/dev/full");
+    writer.Write(0.0, mesh);
 }

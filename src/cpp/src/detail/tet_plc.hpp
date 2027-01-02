@@ -218,8 +218,8 @@ private:
         std::array<std::int32_t, 4> mKey{};
         std::int32_t mSign = 0;
     };
-    mutable std::vector<Known> mKnown;
-    bool mShared = false;  // several threads ask: none may write there
+    mutable std::vector<Known> mKnown;  // NOSONAR(cpp:S8379): not written while `mShared`
+    bool mShared = false;               // several threads ask: none may write there
     std::vector<std::int64_t> mInputOf;
     std::vector<std::int64_t> mRank;  // of an input point; -1 for another
     std::vector<Vertex> mVertexOf;
@@ -273,9 +273,10 @@ private:
     std::vector<std::uint32_t> mStamp;
     std::uint32_t mRound = 0;
     std::int64_t mNumReplaced = 0;
-    mutable std::vector<std::uint32_t> mStarStamp;
-    mutable std::uint32_t mStarRound = 0;
-    mutable std::array<std::vector<Cell>, 2> mStarGrown;
+    // Scratch of the walk round a point, which one thread at a time does.
+    mutable std::vector<std::uint32_t> mStarStamp;        // NOSONAR(cpp:S8379): see above
+    mutable std::uint32_t mStarRound = 0;                 // NOSONAR(cpp:S8379): see above
+    mutable std::array<std::vector<Cell>, 2> mStarGrown;  // NOSONAR(cpp:S8379): see above
     Cell mLast = 0;
 
     static std::size_t Slot(Cell C, int K) {

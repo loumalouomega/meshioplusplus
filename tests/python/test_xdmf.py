@@ -423,7 +423,8 @@ def test_native_high_order_hexahedra(n, mixed, tmp_path):
 
 @pytest.mark.parametrize("engine", ["core", "python"])
 def test_field_data_round_trips_as_an_information_element(engine, tmp_path):
-    """Roadmap 3.3.7: (tag, dim) pairs are written, other field arrays skipped."""
+    """Roadmap 3.3.7: (tag, dim) pairs are an Information element, other
+    field arrays attributes of the grid."""
     from meshioplusplus import _core
     from meshioplusplus.xdmf import main as xdmf_main
 
@@ -438,5 +439,6 @@ def test_field_data_round_trips_as_an_information_element(engine, tmp_path):
     else:
         xdmf_main.write(path, mesh, data_format="XML")
     for back in (meshioplusplus.read(path), xdmf_main.read(path)):
-        assert sorted(back.field_data) == ["wall"]
+        assert sorted(back.field_data) == ["gravity", "wall"]
         np.testing.assert_array_equal(back.field_data["wall"], [7, 2])
+        np.testing.assert_array_equal(back.field_data["gravity"], [9.81])

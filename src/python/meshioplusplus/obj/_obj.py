@@ -8,7 +8,7 @@ import os
 import numpy as np
 
 from .. import _provenance
-from .._exceptions import WriteError
+from .._exceptions import ReadError, WriteError
 from .._files import open_file
 from .._mesh import CellBlock, Mesh
 from .._regions import Region
@@ -60,6 +60,13 @@ def _read_materials(mesh, directory, libraries):
                 have_texture = True
 
 
+#: The keywords of an OBJ file, most of them not read.
+_KEYWORDS = frozenset(
+    "v vn vt vp f l p g o s mg usemtl mtllib deg cstype curv curv2 surf parm trim hole "
+    "scrv sp end usemap maplib bevel lod con call csh".split()
+)
+
+
 def read_buffer(f, directory=None):
     points = []
     vertex_normals = []
@@ -70,8 +77,11 @@ def read_buffer(f, directory=None):
     face_group_ids = []
     face_group_id = -1
     face_mats = []
+    # The `l` segments and `p` points, their groups and materials.
+    elements = {"line": ([], [], []), "vertex": ([], [], [])}
     material = -1
     materials, mtllibs = [], []
+    known = unknown = False
     while True:
         line = f.readline()
 
@@ -84,7 +94,12 @@ def read_buffer(f, directory=None):
         if len(strip) == 0 or strip[0] == "#":
             continue
 
+        while strip.endswith("\\"):  # the line goes on in the next one
+            strip = strip[:-1] + " " + f.readline().strip()
+
         split = strip.split()
+        known = known or split[0] in _KEYWORDS
+        unknown = unknown or split[0] not in _KEYWORDS
 
         if split[0] == "v":
             points.append([float(item) for item in split[1:]])
@@ -97,8 +112,10 @@ def read_buffer(f, directory=None):
             pass
         elif split[0] == "f":
             dat = [int(item.split("/")[0]) for item in split[1:]]
-            vts = [_corner_index(item, 1) for item in split[1:]]
-            vns = [_corner_index(item, 2) for item in split[1:]]
+            # A negative index counts back from the last row read so far.
+            dat = [k if k >= 0 else max(len(points) + k + 1, 0) for k in dat]
+            vts = [_corner_index(item, 1, len(texture_coords)) for item in split[1:]]
+            vns = [_corner_index(item, 2, len(vertex_normals)) for item in split[1:]]
             if len(face_groups) == 0 or (
                 len(face_groups[-1]) > 0 and len(face_groups[-1][-1]) != len(dat)
             ):
@@ -113,6 +130,17 @@ def read_buffer(f, directory=None):
             face_vts[-1].append(vts)
             face_vns[-1].append(vns)
             face_group_ids[-1].append(face_group_id)
+        elif split[0] in ("l", "p"):
+            dat = [int(item.split("/")[0]) for item in split[1:]]
+            dat = [k if k >= 0 else max(len(points) + k + 1, 0) for k in dat]
+            # A line of n nodes is n - 1 segments.
+            rows = (
+                list(zip(dat[:-1], dat[1:])) if split[0] == "l" else [[k] for k in dat]
+            )
+            nodes, gids, mats = elements["line" if split[0] == "l" else "vertex"]
+            nodes.extend(rows)
+            gids.extend([face_group_id] * len(rows))
+            mats.extend([material] * len(rows))
         elif split[0] in ("usemtl", "mtllib"):
             name = strip[len(split[0]) :].strip()
             if split[0] == "mtllib":
@@ -132,6 +160,9 @@ def read_buffer(f, directory=None):
         else:
             # who knows
             pass
+
+    if unknown and not known:
+        raise ReadError("OBJ: no line of the file is one of an OBJ file")
 
     # There may be empty groups, too. <https://github.com/nschloe/meshio/issues/770>
     # Remove them.
@@ -186,6 +217,11 @@ def read_buffer(f, directory=None):
         else:
             cells.append(CellBlock("polygon", conn))
         cell_data["obj:group_ids"].append(gid)
+    for cell_type, (nodes, gids, mats) in elements.items():
+        if nodes:  # a split point's first copy kept its index
+            cells.append(CellBlock(cell_type, np.array(nodes) - 1))
+            cell_data["obj:group_ids"].append(gids)
+            face_mats.append(mats)
 
     flat = (
         np.concatenate([np.asarray(m, dtype=np.int64) for m in face_mats])
@@ -204,14 +240,16 @@ def read_buffer(f, directory=None):
     return mesh
 
 
-def _corner_index(token, slot):
+def _corner_index(token, slot, rows):
     """The 0-based ``vt`` (slot 1) or ``vn`` (slot 2) index of a face corner
-    (``v/vt``, ``v/vt/vn``, ``v//vn``), or -1 when it names none."""
+    (``v/vt``, ``v/vt/vn``, ``v//vn``) after ``rows`` of them, or -1 when it
+    names none."""
     parts = token.split("/")
     if len(parts) <= slot or not parts[slot]:
         return -1
     try:
-        return int(parts[slot]) - 1
+        index = int(parts[slot])
+        return index - 1 if index >= 0 else max(rows + index, -1)
     except ValueError:
         return -1
 
@@ -290,9 +328,10 @@ def _corner_uv(points, texture_coords, vertex_normals, face_groups, face_vts, fa
 
 def write(filename, mesh):
     for c in mesh.cells:
-        if c.type not in ["triangle", "quad", "polygon"]:
+        if c.type not in ["triangle", "quad", "polygon", "line", "vertex"]:
             raise WriteError(
-                "Wavefront .obj files can only contain triangle or quad cells."
+                "Wavefront .obj files can only contain triangle, quad, polygon, line "
+                "or vertex cells."
             )
 
     face_material, names = _materials(mesh)
@@ -337,7 +376,8 @@ def write(filename, mesh):
         face = 0
         current = -1
         for cell_block in mesh.cells:
-            fmt = "f " + " ".join(["{}"] * np.shape(cell_block.data)[1]) + "\n"
+            tag = {"line": "l", "vertex": "p"}.get(cell_block.type, "f")
+            fmt = f"{tag} " + " ".join(["{}"] * np.shape(cell_block.data)[1]) + "\n"
             for c in cell_block.data:
                 if (
                     names
@@ -347,7 +387,7 @@ def write(filename, mesh):
                     current = face_material[face]
                     f.write(f"usemtl {names[current]}\n")
                 face += 1
-                if with_uv:
+                if with_uv and tag == "f":
                     f.write("f " + " ".join(f"{i}/{i}" for i in c + 1) + "\n")
                 else:
                     f.write(fmt.format(*(c + 1)))

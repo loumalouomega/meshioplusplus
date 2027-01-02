@@ -24,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <string>
@@ -62,7 +63,7 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kTetPrefix = "meshio++: tetrahedralize: ";
-constexpr double kTetPi = 3.14159265358979323846;
+constexpr double kTetPi = std::numbers::pi;
 // The deepest nest octree_mesh cleaves (its cap on the levels of the winding
 // number).
 constexpr std::int64_t kTetMaxNestDepth = 16;
@@ -650,8 +651,8 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
     bool has_face = false;
     for (std::size_t b = 0; b < rSurface.NumCellBlocks(); ++b) {
         const auto cells = rSurface.Cells(b);
-        const std::string type(cells.Type());
-        if (type.rfind("line", 0) == 0 || type == "vertex")
+        const std::string& type(cells.Type());
+        if (type.starts_with("line") || type == "vertex")
             continue;
         if (type == "quad" || type == "polygon")
             tet_fail("a '" + type +
@@ -827,7 +828,7 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
 
     double maxh = o.mMaxSize > 0.0 ? o.mMaxSize : 0.0;
     if (o.mMaxVolume > 0.0) {
-        const double h = std::cbrt(6.0 * std::sqrt(2.0) * o.mMaxVolume);
+        const double h = std::cbrt(6.0 * std::numbers::sqrt2 * o.mMaxVolume);
         maxh = maxh > 0.0 ? std::min(maxh, h) : h;
     }
     // The region of shell s: its triangles outward, its children's inward.
@@ -895,9 +896,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
                 region = p_mesher->mMeshRegion(request);
             } catch (const CancelledError&) {
                 throw;
-            } catch (const std::runtime_error& rErr) {
+            } catch (const std::runtime_error& r_err) {
                 throw std::runtime_error(std::string(kTetPrefix) + "region " + std::to_string(s) +
-                                         ": " + rErr.what());
+                                         ": " + r_err.what());
             }
             if (static_cast<std::int64_t>(tets.size() + region.mTets.size()) > o.mMaxCells)
                 throw std::length_error(std::string(kTetPrefix) + "the mesh would have more than " +
@@ -996,9 +997,9 @@ TetrahedralizeResult tetrahedralize(const Mesh& rSurface, const TetrahedralizeOp
             OctreeMeshResult om;
             try {
                 om = octree_mesh(skin.mMesh, oo);
-            } catch (const std::invalid_argument& rE) {
+            } catch (const std::invalid_argument& r_e) {
                 // The lattice's own budget, which max_cells sets.
-                if (std::string(rE.what()).find("max_tets") == std::string::npos)
+                if (std::string(r_e.what()).find("max_tets") == std::string::npos)
                     throw;
                 throw std::length_error(std::string(kTetPrefix) + "the mesh would have more than " +
                                         std::to_string(o.mMaxCells) + " tetrahedra (max_cells)");

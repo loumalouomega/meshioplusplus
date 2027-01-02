@@ -88,7 +88,7 @@ A sampled gradient field on a triangulated square is exact but for 3e-8 of its e
 
 ![The harmonic part of a field on a torus](/images/math_hodge_harmonic.png)
 
-The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/106_math_on_meshes.ipynb) draws it.
+The notebook [`106_math_on_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/106_math_on_meshes.ipynb) draws it.
 
 ## Everywhere else
 

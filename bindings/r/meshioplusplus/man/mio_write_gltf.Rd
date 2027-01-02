@@ -7,7 +7,8 @@
 mio_write_gltf(mesh, path, color_by = NULL, cmap = "viridis", component = NULL,
   vmin = NULL, vmax = NULL, split_angle = 30, up_axis = "auto", scale = 1,
   container = "auto", normal_weight = "angle", normals = TRUE, fields = TRUE,
-  recenter = TRUE, by_region = TRUE, unlit = TRUE, nan_color = "#808080")
+  recenter = TRUE, by_region = TRUE, unlit = TRUE, nan_color = "#808080",
+  compression = c("none", "meshopt"))
 }
 \arguments{
 \item{mesh}{A \code{mio_mesh} object.}
@@ -24,6 +25,8 @@ mio_write_gltf(mesh, path, color_by = NULL, cmap = "viridis", component = NULL,
 \item{normal_weight}{\code{angle} or \code{area}.}
 \item{normals, fields, recenter, by_region, unlit}{Native export flags.}
 \item{nan_color}{Colour for non-finite field values, as \code{#rrggbb}.}
+\item{compression}{\code{none}, or \code{meshopt} for the lossless
+\code{EXT_meshopt_compression} in a build with meshoptimizer.}
 }
 \value{\code{NULL}, invisibly.}
 \description{Export a coloured glTF surface}

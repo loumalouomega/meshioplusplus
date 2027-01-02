@@ -54,7 +54,7 @@ The skin's points keep their numbers when the target matched; a copied target's 
 
 A C-shaped channel with a round hole in each flange, its axis bent, turned by 40 degrees, tapered to 0.7 and its far cap tilted and domed, is filled in 12 layers of hexahedra and wedges with no cell inverted as placed, a least scaled Jacobian above 0.4, conforming cells and the skin's points untouched, whether the target is matched, copied or open (`tests/cpp/test_sweep_hex.cpp`).
 
-The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/107_curved_swept_meshes.ipynb) draws it.
+The notebook [`107_curved_swept_meshes.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/107_curved_swept_meshes.ipynb) draws it.
 
 ## Bindings
 

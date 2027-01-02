@@ -167,3 +167,7 @@ int main(int argc, char** argv) {
     return 0;
 }
 ```
+
+## `polyhedra_paraview.cgns`
+
+Written by ParaView 6.2.1's CGNS writer (conda-forge) with `pvpython tools/gen_cgns_polyhedra_fixture.py polyhedra_paraview.cgns`, for roadmap 2.3.1.3: two unit cubes side by side and a hexagonal prism (circumradius 1, height 2) as `NGON_n` and `NFACE_n` sections, the `NFACE_n` elements numbered before the faces, the point field `Height` (z) and the cell field `Label` (10, 20, 30). ParaView stores the face between the cubes twice, once for each, and so has no negative face number. `cgnscheck` reports no error on it. Not in LFS (25 KB).

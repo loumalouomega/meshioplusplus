@@ -58,9 +58,9 @@ jobs:
           sudo apt-get install -y zlib1g-dev libtbb-dev pkg-config libnglib-dev
       - name: Install meshioplusplus with Netgen
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --require-hashes -r requirements/build.txt
           CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_NETGEN=ON -DMESHIOPLUSPLUS_WITH_OCCT=OFF" \
-            python -m pip install .
+            python -m pip install --no-build-isolation --no-deps .
           python -c "from meshioplusplus import _core; assert _core.__has_netgen__"
       - name: Fetch the sample
         run: python tools/tet_corpus.py fetch --dest tet-corpus --record tet-corpus-hashes.json

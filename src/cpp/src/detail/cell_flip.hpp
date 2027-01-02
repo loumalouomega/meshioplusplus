@@ -83,7 +83,7 @@ struct BlockFlip {
 template <class CellViewT>
 BlockFlip block_flip(const CellViewT& rCells, const char* pOp) {
     BlockFlip f;
-    const std::string type(rCells.Type());
+    const std::string& type(rCells.Type());
     const CellType ct = cell_type_from_name(type);
     if (rCells.IsPolyhedron()) {
         f.mPolyhedron = true;

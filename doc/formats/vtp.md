@@ -26,7 +26,7 @@ meshioplusplus.vtp.write("out.vtp", mesh, binary=True, compression="zlib")
 
 | PolyData section | meshio++ types |
 |---|---|
-| `Verts` | `vertex` (single-node rows only; poly-vertices are rejected) |
+| `Verts` | `vertex` (a poly-vertex is read as one per node) |
 | `Lines` | `line` (two-node rows only; polylines are rejected) |
 | `Polys` | `triangle` (3 nodes), `quad` (4), `polygon` (≥5) |
 | `Strips` | not supported (rejected) |
@@ -45,5 +45,5 @@ Anything else — volume cells, quadratic cells, polyhedra — cannot be held by
 - **PolyData has no cell-type array**, so the triangle/quad vs 3-/4-noded-polygon distinction cannot survive a round-trip: a `polygon` cell with 3 or 4 nodes reads back as `triangle`/`quad`. (Genuine ≥5-noded polygons are unaffected.)
 - Both readers accept inline ASCII/base64 binary and appended raw/base64 arrays, with UInt32/UInt64 headers and either byte order. The native reader supports optional zlib/LZ4/ZSTD codecs; missing build codecs fail explicitly. Python needs the corresponding optional module for LZ4/ZSTD. Appended offsets address bytes for raw encoding and encoded characters for base64 encoding. Writers remain inline; no appended-output option is added.
 - Both readers concatenate multiple `<Piece>`s in document order, shifting each piece's connectivity without welding boundary points. Cell data follows piece-major Verts/Lines/Polys order before reconstruction into blocks. Compatible arrays present in every piece survive; missing or incompatible arrays are dropped with a warning. Dataset-level field arrays describe the assembled mesh; piece-local region indices are shifted and same-named regions unioned (piece-local regions take precedence over dataset-level ones of the same name). Ordinary piece field arrays override dataset fields in document order. Metadata and selective reads support the same piece framing.
-- Triangle strips and poly-vertex/poly-line rows are not handled by the C++ reader, nor is lzma in a build without `MESHIOPLUSPLUS_WITH_LZMA`.
+- Poly-vertices, poly-lines and triangle strips are read as the cells they are made of ([VTU](./vtu.md#cells-read-as-several)), and written back as those. lzma needs a build with `MESHIOPLUSPLUS_WITH_LZMA`, or the Python engine.
 - The C++ writer's output layout mirrors the VTU writer (same `<DataArray>` encoding, `%.11e` ASCII floats, 32 KiB zlib blocks).

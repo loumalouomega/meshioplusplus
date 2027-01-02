@@ -43,7 +43,7 @@ std::vector<std::array<double, 3>> cli_rail_points(const std::string& rText) {
 
 /// Writes the mesh, then the report: as JSON, or @p rSummary and the warnings.
 template <class F>
-void cli_curved_finish(const cli_parsed& rP, const Mesh& rMesh, const std::string& rSummary,
+void cli_curved_finish(const CliParsed& rP, const Mesh& rMesh, const std::string& rSummary,
                        const std::vector<std::string>& rWarnings, F&& rFields) {
     write_mesh_cli(rP.positionals.back(), rMesh, opt_value(rP, "output-format"));
     if (has_flag(rP, "json")) {

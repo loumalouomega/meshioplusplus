@@ -38,8 +38,7 @@
 #include "nurbs_eval.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -62,7 +61,7 @@ double edgs_segment_distance(const EdgeVec3& rP, const EdgeVec3& rA, const EdgeV
 
 }  // namespace
 
-BrepSurfaceEval::BrepSurfaceEval(const NurbsPatch& rPatch, bool Rational) : pPatch(&rPatch) {
+BrepSurfaceEval::BrepSurfaceEval(const NurbsPatch& rPatch, bool Rational) : mpPatch(&rPatch) {
     if (rPatch.mDegrees.size() != 2 || rPatch.mKnots.size() != 2)
         edgs_bad("a face's surface is not a two-parameter patch");
     std::size_t total = 1;
@@ -105,7 +104,7 @@ void BrepSurfaceEval::Eval(double U, double V, double* pX, double* pSu, double* 
     const double u[2] = {std::clamp(U, mBox[0], mBox[1]), std::clamp(V, mBox[2], mBox[3])};
     std::size_t span[2];
     for (std::size_t d = 0; d < 2; ++d)
-        span[d] = nurbs_find_span(pPatch->mDegrees[d], pPatch->mKnots[d], mCounts[d], u[d]);
+        span[d] = nurbs_find_span(mpPatch->mDegrees[d], mpPatch->mKnots[d], mCounts[d], u[d]);
     double der[6];
     const bool want = pSu != nullptr || pSv != nullptr;
     iga_eval_point(mNet, span, u, want ? 1 : 0, pX, want ? der : nullptr);
@@ -122,7 +121,7 @@ void BrepSurfaceEval::Eval2(double U, double V, double* pX, double* pSu, double*
     const double u[2] = {std::clamp(U, mBox[0], mBox[1]), std::clamp(V, mBox[2], mBox[3])};
     std::size_t span[2];
     for (std::size_t d = 0; d < 2; ++d)
-        span[d] = nurbs_find_span(pPatch->mDegrees[d], pPatch->mKnots[d], mCounts[d], u[d]);
+        span[d] = nurbs_find_span(mpPatch->mDegrees[d], mpPatch->mKnots[d], mCounts[d], u[d]);
     double d1[6], d2[9];
     iga_eval_surface_d2(mNet, span, u, pX, d1, d2);
     for (int k = 0; k < 3; ++k) {
@@ -221,7 +220,7 @@ void BrepCurveEval::Eval(double T, double* pX, double* pD) const {
 }
 
 TrimTrace::TrimTrace(const BrepSurfaceEval* pSurf, BrepCurveEval Curve, bool Forward)
-    : pSurface(pSurf), mCurve(std::move(Curve)), mForward(Forward) {
+    : mpSurface(pSurf), mCurve(std::move(Curve)), mForward(Forward) {
     std::vector<double> breaks{mCurve.T0()};
     breaks.insert(breaks.end(), mCurve.Breaks().begin(), mCurve.Breaks().end());
     breaks.push_back(mCurve.T1());
@@ -243,7 +242,7 @@ TrimTrace::TrimTrace(const BrepSurfaceEval* pSurf, BrepCurveEval Curve, bool For
                                                                 (double(j + 1) / kStart);
             estimate += Gauss(sa, sb);
         }
-    mNegligible = 1e-15 * pSurface->Scale();
+    mNegligible = 1e-15 * mpSurface->Scale();
     mAbsTolerance = 1e-14 * estimate;
     mT.reserve(kStart * (breaks.size() - 1) + 1);
     mCum.reserve(kStart * (breaks.size() - 1) + 1);
@@ -269,7 +268,7 @@ EdgeVec2 TrimTrace::Uv(double T) const {
 EdgeVec3 TrimTrace::Point(double T) const {
     const EdgeVec2 uv = Uv(T);
     EdgeVec3 p{};
-    pSurface->Eval(uv[0], uv[1], p.data(), nullptr, nullptr);
+    mpSurface->Eval(uv[0], uv[1], p.data(), nullptr, nullptr);
     return p;
 }
 
@@ -280,7 +279,7 @@ EdgeVec3 TrimTrace::Velocity(double T) const {
     double x[3];
     double su[3];
     double sv[3];
-    pSurface->Eval(c[0], c[1], x, su, sv);
+    mpSurface->Eval(c[0], c[1], x, su, sv);
     return {su[0] * dc[0] + sv[0] * dc[1], su[1] * dc[0] + sv[1] * dc[1],
             su[2] * dc[0] + sv[2] * dc[1]};
 }
@@ -366,7 +365,7 @@ double TrimTrace::LengthAt(double T) const {
     if (up ? T >= mT.back() : T <= mT.back())
         return Length();
     const auto it = up ? std::upper_bound(mT.begin(), mT.end(), T)
-                       : std::upper_bound(mT.begin(), mT.end(), T, std::greater<double>());
+                       : std::upper_bound(mT.begin(), mT.end(), T, std::greater<>());
     const auto j = static_cast<std::size_t>(std::max<std::ptrdiff_t>(1, it - mT.begin())) - 1;
     return mCum[j] + Gauss(mT[j], T);
 }
@@ -725,5 +724,4 @@ EdgeProjection edge_project(const TrimTrace& rOther, const EdgeSamples& rMaster,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

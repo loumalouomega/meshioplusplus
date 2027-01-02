@@ -19,6 +19,7 @@
 // operations/clip.hpp.
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -225,7 +226,8 @@ ClipResult clip(const Mesh& rMesh, const ClipOptions& rOptions) {
                         map[i] = it->second;
                 }
                 if (!ok) {
-                    result.mWarnings.push_back("the cap's triangulation added points; not capped");
+                    result.mWarnings.emplace_back(
+                        "the cap's triangulation added points; not capped");
                 } else {
                     for (const auto& r_t : poly.mTriangles) {
                         const std::int64_t a = map[static_cast<std::size_t>(r_t[0])];
@@ -263,7 +265,7 @@ ClipResult clip(const Mesh& rMesh, const ClipOptions& rOptions) {
         NDArray dst = NDArray::Uninit(DType::Float64, shape);
         for (std::size_t i = 0; i < xyz.size(); ++i)
             for (std::size_t k = 0; k < comps; ++k) {
-                double v;
+                double v = NAN;
                 if (source[i] >= 0) {
                     v = detail::read_double(src, static_cast<std::size_t>(source[i]) * comps + k);
                 } else {

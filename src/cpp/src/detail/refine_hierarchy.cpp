@@ -29,8 +29,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/operations/refine.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 RefineHierarchyState refine_read_hierarchy(const Mesh& rMesh,
                                            const std::vector<std::int64_t>& rBases,
@@ -104,5 +103,4 @@ RefineHierarchyState refine_read_hierarchy(const Mesh& rMesh,
     return RefineHierarchyState::Valid;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

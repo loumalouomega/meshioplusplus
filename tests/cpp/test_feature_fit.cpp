@@ -436,7 +436,8 @@ TEST(FeatureFit, HelicalFitFindsATaperAndAGrowingPitch) {
     std::vector<PatchVec> pts;
     std::vector<PatchTri> tris;
     const PatchVec o{0.0, 0.0, 0.0}, a{0.0, 0.0, 1.0};
-    for (const auto& [taper, rate] : {std::pair<double, double>{0.0625, 0.0}, {0.0, 0.05}}) {
+    for (const auto& pair : {std::pair<double, double>{0.0625, 0.0}, {0.0, 0.05}}) {
+        const double taper = pair.first, rate = pair.second;
         grid(
             12, 128, [&](double U, double V) { return tapered_crest(U, V, taper, rate); }, pts,
             tris);

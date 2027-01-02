@@ -2,7 +2,7 @@
 
 ![The browser viewer showing a surface mesh coloured by point data](/viewer/browser-viewer.png)
 
-meshio++ can show you a mesh, through one entry point with three backends.
+meshio++ can show you a mesh, through one entry point with three backends, and a fourth for notebooks that talks back to Python: the [Jupyter widget](#jupyter-widget).
 
 ```python
 import meshioplusplus
@@ -12,6 +12,7 @@ meshioplusplus.view(mesh)                      # pick a backend automatically
 meshioplusplus.view(mesh, backend="polyscope") # a native desktop window
 meshioplusplus.view(mesh, backend="browser")   # vtk.js, in a browser or notebook
 meshioplusplus.view(mesh, backend="terminal")  # orbit and zoom inside this terminal
+meshioplusplus.view(mesh, backend="widget")    # a Jupyter widget: picks come back to Python
 ```
 
 | | desktop (`polyscope`) | browser (`vtk.js`) | terminal ([`tui`](./tui.md#the-interactive-viewer-tui)) |
@@ -180,7 +181,7 @@ A coarse tile is replaced by finer ones as you approach, where its error would s
 
 Colouring by any field or by region, colour range, clipping, edges, opacity, the views, inspecting and measuring work on the tiles, without fetching them again. Tools that need the whole surface (operations, selection, groups, statistics, the table, fitting, conversion) are off until you open a mesh file. A pick reports the tile and its error, because a coarse tile's triangles are not the file's cells.
 
-Tilesets from other tools open too if their content is binary glTF with explicit tiles. Implicit tiling, region volumes, Draco and meshopt compression and the older `.b3dm` content are refused by name.
+Tilesets from other tools open too if their content is binary glTF with explicit tiles. Meshopt compression is decoded. Implicit tiling, region volumes, Draco compression and the older `.b3dm` content are refused by name.
 
 ### Viewing tools
 
@@ -240,9 +241,57 @@ The offline page has the interface, selection, saved groups, viewing tools, tabl
 
 `quality=True` bakes in per-cell metrics (off by default — it can double the page size), and geometric statistics of the *volume* mesh are always embedded, since the page renders only the boundary and could not derive them itself.
 
+## Jupyter widget
+
+`view(backend="browser")` in a notebook shows a page in a frame: what you do there stays there. `mesh_widget` shows the same renderer as a widget, whose attributes are shared with the kernel:
+
+```python
+import meshioplusplus
+
+mesh = meshioplusplus.read("part.vtu")
+widget = meshioplusplus.mesh_widget(mesh, color_by="temperature", edges=True)
+widget                      # the last value of a cell is displayed
+
+# after clicking a cell, in another notebook cell:
+widget.picked               # {'cell': 51, 'cell_type': 'quad', 'point': 103, 'position': [...], 'cell_data': {...}, 'point_data': {...}}
+widget.selection            # [50, 51]: Shift+click adds a cell and takes it out again
+```
+
+![The widget in JupyterLab: a block coloured by layer, with one cell picked and another selected](/viewer/jupyter-widget.png)
+
+It needs [anywidget](https://anywidget.dev) (`pip install meshioplusplus[widget]`), and works wherever anywidget does: JupyterLab, Notebook 7, VS Code, Colab, marimo. Nothing is fetched from a network; the front end is in the wheel. `view(mesh, backend="widget")` returns the same object. `backend="auto"` never picks it.
+
+| attribute | meaning |
+| --- | --- |
+| `picked` | what the last click hit, or `None` after a click beside the mesh: `cell` and `point` in the *mesh's* numbering (cells counted block after block, so for a solid it is the element behind the face), `cell_type` of the drawn face, `position`, and the values there. Set by the view. |
+| `selection` | cell numbers drawn highlighted. Shift+click edits it; assigning a list changes the view. |
+| `camera` | position, focal point, up vector and projection, updated as the view is turned. Assign a saved one to go back to it, `None` to fit the mesh. |
+| `color_by` | name of a point or cell array, or `None`. A vector is coloured by its magnitude. |
+| `clip` | `None`, or `(axis, position)` to hide what lies below `position` along `"x"`, `"y"` or `"z"`; `(axis, position, "below")` keeps that side instead. |
+| `time_step` | which mesh is shown when a list of meshes was given. The view stays where it is. |
+| `mesh` | the mesh on show. Assign another (or a list) to replace it. |
+| `colormap`, `edges`, `height` | a colour map of the viewer by name, edges on or off, the height in pixels. |
+
+Each can be watched, so a click can drive a plot or another widget:
+
+```python
+widget.observe(lambda change: print(change["new"]["cell"]), names="picked")
+```
+
+A selection is a list of cell numbers, the numbering operations take: `meshioplusplus.refine(mesh, cells=widget.selection)` refines what was selected.
+
+A volume mesh is drawn by its boundary, as in the browser viewer. The surface crosses to the browser as binary VTP, and only when the mesh or the time step changes; colouring, clipping and selecting send a few bytes. The widget has no menus or operations: Python has those. A surface of more than two million cells is drawn but cannot be picked.
+
 ## From the native CLI
 
-The Python-free [`meshioplusplus` binary](/cli) can open the same Polyscope window, but only in a build configured for it:
+The Python-free [`meshioplusplus` binary](/cli) opens the same Polyscope window. The release executables stay free of OpenGL, GLFW and X11, and load it from `meshioplusplus-cli-plugins-<version>-<platform>` of the same [release](./download.md#netgen-mmg-and-polyscope):
+
+```sh
+export MESHIOPLUSPLUS_PLUGIN_PATH=/opt/meshioplusplus-cli-plugins-24.0.0-linux-x86_64
+meshioplusplus view part.msh
+```
+
+A build from source can link it instead:
 
 ```sh
 git submodule update --init --recursive
@@ -250,7 +299,7 @@ build/configure.sh --cli --with-polyscope --build
 ./meshioplusplus view part.msh
 ```
 
-The **prebuilt release binaries deliberately do not include it**. Their whole point is being dependency-free single files, and Polyscope needs OpenGL, GLFW and X11 — so the verbs are listed there but report the build flag instead of opening a window.
+`meshioplusplus --version` lists the viewers it has. Any other [plugin](./c_plugins.md) that registers a viewer is used in the same way, by name: `view --backend <name>`.
 
 ## Limitations
 

@@ -8,7 +8,7 @@ The plugin runs inside ParaView's own Python, so meshio++ must be importable by 
 
 ### The self-contained bundle
 
-Every release attaches one zip per platform and ParaView Python to its GitHub release: `meshioplusplus-paraview-<version>-<platform>-cp<XY>.zip`, for Linux x64, Windows x64 and macOS (x64 and arm64), and Python 3.10 to 3.13. It holds the plugin beside a `site-packages` folder with meshio++, the OpenCASCADE, Netgen and MMG add-ons the platform has, and `rich`, already unpacked (numpy is left out: ParaView ships it). Nothing is installed: the plugin puts that folder on `sys.path` when it finds it beside itself, so it works with Kitware's binaries, which have their own Python and no pip.
+Every release attaches one zip per platform and ParaView Python to its GitHub release: `meshioplusplus-paraview-<version>-<platform>-cp<XY>.zip`, for Linux x64, Windows x64 and macOS (x64 and arm64), and Python 3.11 to 3.13. ParaView 5.13 runs Python 3.10, which meshio++ no longer supports since v24.0.0: use the bundle of v23.1.1 with it. The zip holds the plugin beside a `site-packages` folder with meshio++, the OpenCASCADE, Netgen and MMG add-ons the platform has, and `rich`, already unpacked (numpy is left out: ParaView ships it). Nothing is installed: the plugin puts that folder on `sys.path` when it finds it beside itself, so it works with Kitware's binaries, which have their own Python and no pip.
 
 1. Find the Python of your ParaView: `pvpython -c "import sys; print(sys.version)"` (3.12 is `cp312`).
 2. Download the matching zip and unzip it anywhere; keep the folder whole.
@@ -138,7 +138,7 @@ Not wrapped, because ParaView has them natively (check per release): slice, cont
 
 The reader hands ParaView the mesh's points (padded to three columns when the mesh is 1-D or 2-D), its cells, and its point, cell and field data, in one vectorised pass with no per-cell Python loop:
 
-- Every cell keeps meshio++'s node order, which is VTK's: a linear `wedge` (Gmsh's prism) is VTK's wedge as it stands, so every wedge ParaView shows has a positive volume and a wedge made or edited in ParaView is written the right way out (meshio++'s VTK writers used to permute it, which turned it inside out; see the [changelog](https://github.com/loumalouomega/meshioplusplus/blob/main/CHANGELOG.md)).
+- Every cell keeps meshio++'s node order, which is VTK's: a linear `wedge` (Gmsh's prism) is VTK's wedge as it stands, so every wedge ParaView shows has a positive volume and a wedge made or edited in ParaView is written the right way out (meshio++'s VTK writers used to permute it, which turned it inside out; see the [changelog](https://github.com/loumalouomega/meshioplusplus/blob/master/CHANGELOG.md)).
 - A block of uniform n-gons (`polygon3`, `polygon5`, ..., the boundary blocks the OpenFOAM, Fluent and CGNS readers produce) is a `VTK_POLYGON` block.
 - The writer keeps the grid's cell order: each run of consecutive cells of one type (and, for polygons, one size) becomes a cell block, so a mixed grid can come back as several blocks of one type rather than one block per type.
 - Polyhedra cross in both directions. A `polyhedron<n>` block becomes `VTK_POLYHEDRON` cells, whose points are the distinct nodes of their faces, with the faces set through `SetPolyhedralCells` on VTK 9.4 and later or the face stream `SetCells` took before (the same `set_cells` serves `to_pyvista`); the writer reads either back, one `polyhedron<n>` block per run of equal point count.

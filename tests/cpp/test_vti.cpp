@@ -179,6 +179,27 @@ TEST(Vti, ReadsAForeignFileWithANonZeroOriginAndAShiftedExtent) {
     EXPECT_EQ(d::read_int(m.PointData("i"), 11), 11);
 }
 
+TEST(Vti, AFlatExtentHasQuadsWithTheirData) {
+    const auto path = vti_write_temp(
+        "<VTKFile type=\"ImageData\" version=\"0.1\" byte_order=\"LittleEndian\">"
+        "<ImageData WholeExtent=\"0 2 0 0 0 1\" Origin=\"0 0 0\" Spacing=\"1 1 1\">"
+        "<Piece Extent=\"0 2 0 0 0 1\"><CellData><DataArray type=\"Float64\" Name=\"c\" "
+        "format=\"ascii\">5 6</DataArray></CellData></Piece></ImageData></VTKFile>");
+    const Mesh mesh = read_vti(path);
+    EXPECT_EQ(mesh.NumPoints(), 6u);
+    ASSERT_EQ(mesh.NumCellBlocks(), 1u);
+    const auto cells = mesh.Cells(0);
+    EXPECT_EQ(cells.Type(), "quad");
+    ASSERT_EQ(cells.NumCells(), 2u);
+    const std::array<std::int64_t, 4> expected{{1, 2, 5, 4}};
+    for (std::size_t j = 0; j < 4; ++j)
+        EXPECT_EQ(d::read_int(cells.Conn(), 4 + j), expected[j]);
+    const auto info = read_vti_metadata(path);
+    ASSERT_EQ(info.mCellBlocks.size(), 1u);
+    EXPECT_EQ(info.mCellBlocks[0].mType, "quad");
+    EXPECT_EQ(info.mCellBlocks[0].mNumCells, 2u);
+}
+
 TEST(Vti, MetadataAgreesWithTheRealRead) {
     const std::string path = mt::temp_path(".vti");
     Mesh m = vti_lattice(3, -0.5, 0.25);

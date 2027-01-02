@@ -48,6 +48,8 @@ def write(filename, mesh):
     return _py_write(filename, mesh)
 
 
-register_format("exodus", [".e", ".exo", ".ex2"], read, {"exodus": write})
+register_format(
+    "exodus", [".e", ".exo", ".ex2", ".exii", ".g", ".gen"], read, {"exodus": write}
+)
 
 __all__ = ["read", "write", "TimeSeriesWriter"]

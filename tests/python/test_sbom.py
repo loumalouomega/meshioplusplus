@@ -6,6 +6,9 @@ import importlib.util
 import json
 import pathlib
 import re
+import subprocess
+
+import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 _SPEC = importlib.util.spec_from_file_location(
@@ -55,7 +58,6 @@ def test_third_party_notices_matches_pinned_versions():
         "mmg": "MMG",
         "pugixml": "pugixml",
         "gidpost": "gidpost",
-        "nlohmann-json": "nlohmann/json",
     }
     for key, label in expected_rows.items():
         matches = [ver for row_name, ver in notices.items() if label in row_name]
@@ -88,6 +90,12 @@ def test_sbom_structure_and_artifact_filtering(tmp_path):
     cli_names = {c["name"] for c in cli_bom["components"]}
     assert "Open CASCADE Technology" in cli_names
     assert "HDF5" not in cli_names
+    # The C library of a release is linked out of the CLI's tree.
+    library = sbom.build_sbom(artifact="c", repo=REPO)
+    assert {c["name"] for c in library["components"]} == cli_names
+
+    plugins = sbom.build_sbom(artifact="cli-plugins", repo=REPO)
+    assert {c["name"] for c in plugins["components"]} == {"MMG", "Netgen", "Polyscope"}
 
     # CMakeCache filtering drops disabled components.
     cache = tmp_path / "CMakeCache.txt"
@@ -104,3 +112,32 @@ def test_sbom_structure_and_artifact_filtering(tmp_path):
     assert sbom.main(["--artifact", "wheel", "--out", str(out)]) == 0
     parsed = json.loads(out.read_text(encoding="utf-8"))
     assert parsed["bomFormat"] == "CycloneDX"
+
+
+@pytest.mark.parametrize(
+    "artifact", ["wheel", "cli", "c", "cli-plugins", "wasm-full", "all"]
+)
+def test_sbom_follows_the_cyclonedx_schema(tmp_path, artifact):
+    pytest.importorskip("cyclonedx")
+    pytest.importorskip("jsonschema")
+    path = tmp_path / "bom.json"
+    assert sbom.main(["--artifact", artifact, "--out", str(path)]) == 0
+    assert sbom.main(["--validate", str(path)]) == 0
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["components"][0]["licences"] = []  # not a field of the schema
+    path.write_text(json.dumps(document), encoding="utf-8")
+    assert sbom.main(["--validate", str(path)]) == 1
+
+
+def test_the_polyscope_commit_is_the_submodules():
+    try:
+        tree = subprocess.run(
+            ["git", "ls-tree", "HEAD", "src/cpp/third_party/polyscope"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError):
+        pytest.skip("not a git checkout")
+    assert sbom.POLYSCOPE_COMMIT in tree

@@ -22,6 +22,7 @@ meshioplusplus.vtu.write("out.vtu", mesh,
     compression="zlib",  # "zlib", "lzma", "lz4", "zstd", or None
     header_type=None,    # "UInt32" or "UInt64"
     appended=False,      # True: raw binary in one <AppendedData> section
+    share_faces=False,   # True: a face of two polyhedra stored once
 )
 ```
 
@@ -29,6 +30,7 @@ meshioplusplus.vtu.write("out.vtu", mesh,
 - **`compression`** — block compression filter for binary data (`vtkZLibDataCompressor`/`vtkLZMADataCompressor`, or none).
 - **`header_type`** — integer type used for the binary block header/sizes (default `UInt32`).
 - **`appended`** (since v16.21.0) — write every array as `format="appended"` into one `<AppendedData encoding="raw">` section at the end of the file: the same header and (compressed) blocks as `binary`, as raw bytes rather than base64, so the file is about a quarter smaller and is read without a base64 decode. VTK's own writers default to this layout. It needs `binary=True`, and either engine writes it (the C++ core for `None`/`zlib`/`lz4`/`zstd`, the Python reference for `lzma` too). The same encoding is `WriteEncoding::RawAppended` in C++ (`write_vtu_appended`), `MIO_ENCODING_RAW_APPENDED` in C, `"raw_appended"` for the [pipeline](../pipeline.md), WASM and the MCP `convert` tool's `mode`, and `--appended` in both CLIs; every other format refuses it by name.
+- **`share_faces`** (since v24.0.0) — store a face of two polyhedra once, in the four-array layout of VTK XML 2.5 ([polyhedra](#polyhedra)). A mesh without polyhedra is written as usual. The same option is `WriteOptions::mShareFaces` in C++, `share_faces` of `mio_write_opts` in C and of the Fortran, Julia, R, Octave/MATLAB and Rust writers, `shareFaces` in WASM, `share_faces` of the MCP `convert` tool and `--share-faces` in both CLIs; it applies to `vtu` and [`vtkhdf`](./vtkhdf.md), and every other format refuses it by name.
 
 ## File structure
 
@@ -68,6 +70,14 @@ The full VTK cell set, including VTK Lagrange high-order cells (`VTK_LAGRANGE_*`
 
 The fixed-order types VTK has no id of its own for (`triangle10` … `triangle66`, `quad16` … `quad121`, `tetra20` … `tetra286`, `line5` … `line11`, and `wedge40` … `wedge550` and `hexahedron64` … `hexahedron1000` to order 9) are written as VTK Lagrange cells, their [Gmsh node order](../cell_types.md#higher-order-fixed-types) permuted into VTK's, and read back as the `VTK_LAGRANGE_*` type; both engines, and the legacy VTK, VTKHDF and VTX writers too. The writers raised on them before. `hexahedron1331` (order 10) has no Gmsh type to check its order against and is still refused, as is `pyramid14`, which VTK has no cell for.
 
+### Polyhedra
+
+By default a polyhedral grid is written as the `faces`/`faceoffsets` stream, one copy of a face per cell, which every VTK reader understands. With `share_faces=True` the file declares version 2.5 and holds `face_connectivity`/`face_offsets` (each face once) and `polyhedron_to_faces`/`polyhedron_offsets` (each cell's faces, an empty span for a cell of another type), the offsets saying where each face and each cell ends, as VTK writes them; the second cell of a common face names it as `-(n + 1)`, which means face `n` with its nodes reversed. Two faces are the same only when one is a rotation of the other or of its reverse, so the oriented faces, and the volumes, read back unchanged; a shared face may start at another of its nodes. Both layouts are read by both engines. No VTK release up to 9.7 knows the ids of shared faces (VTK's documentation has them since format version 2.5): VTK 9.7 opens such a file without a warning and misreads or crashes on the polyhedra that share faces, so use the option only for readers that know version 2.5. A block of 8000 cubes is a fifth smaller uncompressed and 5% smaller with zlib (29% and 20% in VTKHDF); a mesh whose cells share few faces gains nothing, since the file holds one array more.
+
+### Cells read as several
+
+Four VTK types have no meshio++ type of their own. Every reader of VTK cells (`.vtu`, `.vtp`, `.vtk`, `.vtkhdf`, VTX, Fides, and the PyVista and ParaView conversions) takes them apart: a **poly-vertex** (2) becomes one `vertex` per node, a **poly-line** (4) one `line` per segment, a **triangle strip** (6) its `triangle` cells, every other one turned round so that all face the same way, and an **empty cell** (0) nothing. Each part has its parent's row of every `cell_data` array, and a cell region that named the parent names its first part. The split is one-way: writing the mesh gives the parts.
+
 ## Data mapping
 
 `<PointData>`/`<CellData>` map generically to `point_data`/`cell_data`; [named regions](../regions.md#the-vtk-xml-convention) round-trip as `region:<kind>:<name>` `<FieldData>` arrays (v16.27.0; VTU has no native set concept, so this is a meshio++ convention, documented there). `point_sets`/`cell_sets` are views over regions and travel the same way; before v16.27.0 they were converted into data arrays.
@@ -90,7 +100,7 @@ A Bézier cell (since v16.40.0) is read as a ragged `VTK_BEZIER_*` block, its co
 - **A malformed number in an ascii `DataArray` is a `ReadError`** in both engines (roadmap 5.7.2): the C++ reader names the token and its byte offset in the element's text, where it used to cut the array short; the Python reader raises on what NumPy cannot parse. The same holds for VTP, VTS, VTR, VTI and PVTU pieces, which share the reader.
 - A `header_type` other than the default (`None`, meaning `UInt32`) always forces the Python path.
 - 2D points are auto-padded to 3D on write (warning in Python; silent in C++).
-- Byte order: the Python writer records the system's native byte order in the `byte_order` attribute; the C++ writer always declares `LittleEndian`.
+- Byte order: both writers write the machine's own and record it in the `byte_order` attribute; both readers take either.
 
 ## Notes
 

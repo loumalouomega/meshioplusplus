@@ -554,7 +554,7 @@ def test_cell_data_round_trips_as_element_variables(reader, writer, tmp_path):
 @pytest.mark.parametrize("writer", _writers())
 @pytest.mark.parametrize("reader", _readers())
 def test_multi_component_cell_data_round_trips(reader, writer, tmp_path):
-    """A vector cell field: trailing dims become extra netCDF dimensions."""
+    """A vector cell field is one element variable per component."""
     mesh = _two_block_mesh()
     mesh.cell_data["stress"] = [
         np.array([[0.0, 1.0, 2.0]]),
@@ -569,6 +569,84 @@ def test_multi_component_cell_data_round_trips(reader, writer, tmp_path):
     assert values[1].shape == (2, 3)
     assert values[0].tolist() == [[0.0, 1.0, 2.0]]
     assert values[1].tolist() == [[3.0, 4.0, 5.0], [6.0, 7.0, 8.0]]
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_arrays_are_the_scalars_the_exodus_library_knows(reader, writer, tmp_path):
+    """Exodus has scalar variables only, found by the names of the file's storage
+    model (`file_size`). SEACAS's tools read nothing of a file that mixes the two."""
+    mesh = _two_block_mesh()
+    n = len(mesh.points)
+    long = "a name of more than thirty-three characters"
+    mesh.point_data = {
+        "T": np.arange(n, dtype=float),
+        "U": np.arange(3 * n, dtype=np.float32).reshape(n, 3),
+        "one": np.arange(n, dtype=np.int32).reshape(n, 1),
+        "tensor": np.arange(4 * n, dtype=float).reshape(n, 2, 2),
+        long: np.arange(2 * n, dtype=np.int64).reshape(n, 2),
+    }
+    mesh.cell_data = {
+        "F": [np.arange(4.0).reshape(1, 2, 2), np.arange(8.0).reshape(2, 2, 2)]
+    }
+    out = tmp_path / "scalars.exo"
+    writer(out, mesh)
+    with netCDF4.Dataset(out) as nc:
+        assert nc.file_size == 1
+        nc.set_auto_mask(False)
+        assert "coord" not in nc.variables
+        np.testing.assert_array_equal(nc["coordy"][:], mesh.points[:, 1])
+
+        def names(key):
+            return [b"".join(row).decode().rstrip("\0") for row in nc[key][:]]
+
+        assert names("name_nod_var") == ["T", "UX", "UY", "UZ"] + [
+            f"{long}_1",
+            f"{long}_2",
+            "one",
+            "tensor_1",
+            "tensor_2",
+            "tensor_3",
+            "tensor_4",
+        ]
+        assert names("name_elem_var") == ["F_1", "F_2", "F_3", "F_4"]
+        assert nc["elem_var_tab"].shape == (2, 4)
+        for k in range(11):
+            var = nc[f"vals_nod_var{k + 1}"]
+            assert var.dimensions == ("time_step", "num_nodes")
+        np.testing.assert_array_equal(
+            nc["vals_nod_var3"][0], mesh.point_data["U"][:, 1]
+        )
+        np.testing.assert_array_equal(nc["vals_elem_var2eb2"][0], [1.0, 5.0])
+
+    back = reader(out)
+    assert set(back.point_data) == set(mesh.point_data)
+    for name, values in mesh.point_data.items():
+        assert back.point_data[name].dtype == values.dtype, name
+        np.testing.assert_array_equal(back.point_data[name], values)
+    for got, want in zip(back.cell_data["F"], mesh.cell_data["F"]):
+        np.testing.assert_array_equal(got, want)
+
+
+@pytest.mark.parametrize("reader", _readers())
+def test_components_a_tool_renamed_stay_scalars(reader, tmp_path):
+    """The shapes are only used while the names are those the writer gave."""
+    mesh = _two_block_mesh()
+    n = len(mesh.points)
+    mesh.point_data = {"a": np.arange(2.0 * n).reshape(n, 2)}
+    out = tmp_path / "renamed.exo"
+    py_exodus.write(out, mesh)
+    with netCDF4.Dataset(out, "r+") as nc:
+        nc["name_nod_var"][1, 0] = b"b"
+    back = reader(out)
+    assert sorted(back.point_data) == ["a_1", "b_2"]
+    np.testing.assert_array_equal(back.point_data["b_2"], mesh.point_data["a"][:, 1])
+    # An attribute that describes more than there is.
+    for bad in ([0, 1, 9], [0, 5, 2], [-1, 1, 2], [0], [0, 1, 0]):
+        with netCDF4.Dataset(out, "r+") as nc:
+            nc["name_nod_var"][1, 0] = b"a"
+            nc["name_nod_var"].setncattr("meshio_shapes", np.array(bad, dtype="i8"))
+        assert sorted(reader(out).point_data) == ["a_1", "a_2"]
 
 
 @pytest.mark.parametrize("writer", _writers())
@@ -646,11 +724,20 @@ def _quadratic_cells():
     w = c[[0, 1, 3, 4, 5, 7]]
     w_edges = [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3), (0, 3), (1, 4), (2, 5)]
     w15 = np.vstack([w] + [(w[a] + w[b])[None] / 2 for a, b in w_edges])
-    return {"hexahedron20": h20, "hexahedron27": h27, "wedge15": w15}
+    quads = [(0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)]
+    w18 = np.vstack([w15] + [w[list(q)].mean(0)[None] for q in quads])
+    return {
+        "hexahedron20": h20,
+        "hexahedron27": h27,
+        "wedge15": w15,
+        "wedge18": w18,
+    }
 
 
 @pytest.mark.parametrize("engine", ["cpp", "python"])
-@pytest.mark.parametrize("cell_type", ["hexahedron20", "hexahedron27", "wedge15"])
+@pytest.mark.parametrize(
+    "cell_type", ["hexahedron20", "hexahedron27", "wedge15", "wedge18"]
+)
 def test_quadratic_solids_are_written_in_seacas_order(tmp_path, engine, cell_type):
     # SEACAS lists the vertical mid-edges before the top ring (Hex27: body
     # centre first, then the face centres). VTK's own Exodus reader applies the
@@ -997,6 +1084,100 @@ def test_a_mixed_assembly_is_an_empty_tree_node(tmp_path, reader, writer):
     assert regions[("sets/bcs", "point")] == [0, 1]
     assert ("everything", "cell") not in regions
     assert list(back.field_data["meshio:tree"]) == ["everything"]
+
+
+_FROM_REGIONS = {
+    # what the regions hold, by block -> the assemblies written
+    "nested": (
+        {
+            "b0": [0],
+            "b1": [1],
+            "b2": [2],
+            "top": [0, 1, 2],
+            "top/core": [0, 1],
+            "top/rest": [2],
+        },
+        [
+            ("top", 16, ["core", "rest"]),
+            ("core", 1, ["b0", "b1"]),
+            ("rest", 1, ["b2"]),
+        ],
+    ),
+    "flat": ({"b0": [0], "pair": [0, 1]}, [("pair", 1, ["b0", "Block 1"])]),
+    "a parent that holds more": (
+        {"top": [0, 1, 2], "top/core": [0, 1]},
+        [
+            ("top", 1, ["Block 0", "Block 1", "Block 2"]),
+            ("top/core", 1, ["Block 0", "Block 1"]),
+        ],
+    ),
+    "one leaf name twice": (
+        {"a": [0, 1], "a/x": [0, 1], "b": [1, 2], "b/x": [1, 2]},
+        [
+            ("a", 1, ["Block 0", "Block 1"]),
+            ("a/x", 1, ["Block 0", "Block 1"]),
+            ("b", 1, ["Block 1", "Block 2"]),
+            ("b/x", 1, ["Block 1", "Block 2"]),
+        ],
+    ),
+    "a parent of the block names": (
+        {"m": [0, 1], "m/p": [0], "m/q": [1]},
+        [("m", 1, ["m/p", "m/q"])],
+    ),
+    "three levels": (
+        {"a": [0, 1], "a/b": [0, 1], "a/b/c": [0, 1]},
+        [("a", 16, ["b"]), ("b", 16, ["c"]), ("c", 1, ["Block 0", "Block 1"])],
+    ),
+    "nothing to say": ({"b0": [0], "b1": [1]}, []),
+}
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+@pytest.mark.parametrize("case", _FROM_REGIONS)
+def test_regions_of_whole_blocks_are_assemblies(tmp_path, reader, writer, case):
+    # A mesh of another format has its hierarchy in its regions alone.
+    held, assemblies = _FROM_REGIONS[case]
+    hexes = meshioplusplus.box((6, 1, 1))
+    data = np.asarray(hexes.cells[0].data)
+    mesh = meshioplusplus.Mesh(
+        hexes.points, [("hexahedron", data[k : k + 2]) for k in (0, 2, 4)]
+    )
+    mesh.regions = [
+        meshioplusplus.Region(
+            name, "cell", [c for b in blocks for c in (2 * b, 2 * b + 1)]
+        )
+        for name, blocks in held.items()
+    ] + [meshioplusplus.Region("odd/part", "cell", [1, 2])]
+    writer(tmp_path / "a.e", mesh)
+    back = reader(tmp_path / "a.e")
+    got = [(a["name"], a["type"], a["members"]) for a in back.exodus_assemblies]
+    assert got == assemblies
+    regions = {r.name: list(r.entries) for r in back.regions}
+    for r in mesh.regions[:-1]:
+        assert regions[r.name] == list(r.entries)
+    assert "odd/part" not in regions  # part of a block: Exodus has no such group
+    writer(tmp_path / "b.e", back)
+    assert reader(tmp_path / "b.e").exodus_assemblies == back.exodus_assemblies
+
+
+@pytest.mark.parametrize("writer", _writers())
+@pytest.mark.parametrize("reader", _readers())
+def test_a_nested_hierarchy_survives_vtpc(tmp_path, reader, writer):
+    # roadmap 2.4.10.2
+    from meshioplusplus.vtpc import _vtpc
+
+    vtpc = _vtpc if reader is py_exodus.read else meshioplusplus.vtpc
+    writer(tmp_path / "a.e", _assembly_mesh())
+    first = reader(tmp_path / "a.e")
+    vtpc.write(tmp_path / "a.vtpc", first)
+    writer(tmp_path / "b.e", vtpc.read(tmp_path / "a.vtpc"))
+    second = reader(tmp_path / "b.e")
+
+    def cells(mesh):
+        return {r.name: list(r.entries) for r in mesh.regions if r.kind == "cell"}
+
+    assert cells(second) == cells(first)
 
 
 def test_assembly_cycles_end():

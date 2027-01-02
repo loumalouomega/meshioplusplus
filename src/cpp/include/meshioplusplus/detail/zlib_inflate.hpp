@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -36,8 +37,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Whether this build can inflate (`MESHIOPLUSPLUS_WITH_ZLIB`).
@@ -58,5 +58,4 @@ MESHIOPLUSPLUS_API bool zlib_available();
 MESHIOPLUSPLUS_API std::string zlib_inflate(std::string_view In, int WindowBits,
                                             std::size_t* pConsumed, const char* pWhat);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

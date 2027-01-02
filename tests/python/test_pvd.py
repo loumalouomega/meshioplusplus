@@ -396,7 +396,8 @@ def test_legacy_vtk_and_foreign_entries_are_refused_by_name(engine, tmp_path):
     (tmp_path / "old.vtk").write_text("# vtk DataFile Version 3.0\n")
     _write_pvd(tmp_path / "l.pvd", [{"timestep": 0, "file": "old.vtk"}])
     with pytest.raises(
-        ReadError, match=r"unsupported piece.*old\.vtk.*\.vtu/\.vtp/\.vtm/\.pvtu/\.pvtp"
+        ReadError,
+        match=r"unsupported piece.*old\.vtk.*\.vtu/\.vtp/.*\.vtm/.*\.pvtu/\.pvtp",
     ):
         engine.read(tmp_path / "l.pvd")
 

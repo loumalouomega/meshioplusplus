@@ -253,9 +253,9 @@ Narrow what a read materializes (see `doc/selective_read.md`).
 * `mmap` — `:auto`, `:on` or `:off` (see `doc/mmap.md`).
 * `lenient` — downgrade "this reader cannot represent construct X" errors to a
   warning plus a skip (currently mdpa's `Table`/`Geometries`/`Mesh`/
-  `Constraints` blocks; VTKHDF's poly-vertex/poly-line/strip cells). Not "ignore
+  `Constraints` blocks; VTKHDF's cells of an unknown VTK type). Not "ignore
   all errors": a malformed file still fails.
-* `piece` — keep only this piece of a partitioned file (VTKHDF partitions or
+* `piece` — keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
   composite blocks): `0` is the first, negative counts from the end. `nothing`
   (the default) merges every piece into one mesh with one cell region per piece.
   Out of range fails the read, naming the piece count.
@@ -384,19 +384,22 @@ struct _WriteOpts
     encoding::Cint
     codec::Cint
     float_format::Cstring
-    reserved::NTuple{5,Int64}
+    share_faces::Int64
+    reserved::NTuple{4,Int64}
 end
 
 """
-    write(mesh, path; format="", encoding="default", codec="default", float_format="")
+    write(mesh, path; format="", encoding="default", codec="default", float_format="",
+          share_faces=false)
 
-Write a mesh. `format` empty infers from the extension.
+Write a mesh. `format` empty infers from the extension. `share_faces` stores a
+polyhedron face shared by two cells once (vtu and vtkhdf).
 
 Not exported (it would shadow `Base.write`): call it qualified.
 """
 function write(m::Mesh, path::AbstractString; format::AbstractString="",
                encoding::AbstractString="default", codec::AbstractString="default",
-               float_format::AbstractString="")
+               float_format::AbstractString="", share_faces::Bool=false)
     encodings = ("default", "ascii", "binary", "raw_appended")
     codecs = ("default", "none", "zlib", "lz4", "zstd", "lzf")
     e = findfirst(==(encoding), encodings)
@@ -406,7 +409,8 @@ function write(m::Mesh, path::AbstractString; format::AbstractString="",
     ff = String(float_format)
     GC.@preserve ff begin
         opts = _WriteOpts(Cint(e - 1), Cint(c - 1),
-                          isempty(ff) ? Ptr{Cchar}(C_NULL) : pointer(ff), ntuple(_ -> Int64(0), 5))
+                          isempty(ff) ? Ptr{Cchar}(C_NULL) : pointer(ff), Int64(share_faces),
+                          ntuple(_ -> Int64(0), 4))
         _check(ccall(_sym(:mio_write_ex), Cint,
                      (Cstring, Ptr{Cvoid}, Cstring, Ref{_WriteOpts}),
                      path, _handle(m), format, opts))
@@ -434,7 +438,14 @@ struct _GltfOpts
     color_by::Cstring
     cmap::Cstring
     nan_color::Cstring
-    reserved::NTuple{8,Int64}
+    compression::Int64
+    reserved::NTuple{7,Int64}
+end
+
+function _gltf_compression(name)
+    i = findfirst(==(String(name)), ("none", "meshopt"))
+    isnothing(i) && throw(ArgumentError("invalid glTF compression: $name"))
+    Int64(i - 1)
 end
 
 """
@@ -443,6 +454,7 @@ end
 
 Export a coloured surface as GLB or glTF. Component indices are 1-based;
 `nothing` selects vector magnitude. All options mirror the native glTF writer.
+`compression="meshopt"` is the lossless `EXT_meshopt_compression`.
 """
 function write_gltf(m::Mesh, path::AbstractString; color_by::AbstractString="",
                     cmap::AbstractString="viridis", nan_color::AbstractString="#808080",
@@ -450,11 +462,12 @@ function write_gltf(m::Mesh, path::AbstractString; color_by::AbstractString="",
                     split_angle::Real=30, scale::Real=1, container::AbstractString="auto",
                     up_axis::AbstractString="auto", normal_weight::AbstractString="angle",
                     normals::Bool=true, fields::Bool=true, recenter::Bool=true,
-                    by_region::Bool=true, unlit::Bool=true)
+                    by_region::Bool=true, unlit::Bool=true, compression::AbstractString="none")
     sizeof(_GltfOpts) == 168 || error("glTF options ABI layout mismatch")
     co = findfirst(==(container), ("auto", "glb", "gltf"))
     ax = findfirst(==(up_axis), ("auto", "z", "y", "x"))
     nw = findfirst(==(normal_weight), ("angle", "area"))
+    cp = _gltf_compression(compression)
     isnothing(co) && throw(ArgumentError("invalid glTF container: $container"))
     isnothing(ax) && throw(ArgumentError("invalid glTF up_axis: $up_axis"))
     isnothing(nw) && throw(ArgumentError("invalid glTF normal_weight: $normal_weight"))
@@ -466,7 +479,8 @@ function write_gltf(m::Mesh, path::AbstractString; color_by::AbstractString="",
                          Cint(!isnothing(component)), Cint(!isnothing(vmin)), Cint(!isnothing(vmax)),
                          Cdouble(split_angle), Cdouble(scale),
                          isnothing(vmin) ? 0.0 : Cdouble(vmin), isnothing(vmax) ? 0.0 : Cdouble(vmax),
-                         pointer(color), pointer(cm), pointer(nan), ntuple(_ -> Int64(0), 8))
+                         pointer(color), pointer(cm), pointer(nan), cp,
+                         ntuple(_ -> Int64(0), 7))
         _check(ccall(_sym(:mio_write_gltf), Cint, (Cstring, Ptr{Cvoid}, Ref{_GltfOpts}),
                      path, _handle(m), opts))
     end

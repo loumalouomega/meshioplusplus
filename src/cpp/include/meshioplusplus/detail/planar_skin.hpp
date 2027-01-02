@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -37,8 +38,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Which coordinate plane a planar skin lies in.
 enum class PlanarPlane {
@@ -114,5 +114,4 @@ MESHIOPLUSPLUS_API Vec3 polyline_closest_point_2d(const PlanarSkin& rSkin, const
 MESHIOPLUSPLUS_API double polyline_signed_distance_2d(const PlanarSkin& rSkin, const Vec3& rP,
                                                       bool EvenOdd);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

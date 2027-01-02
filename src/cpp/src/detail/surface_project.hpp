@@ -61,7 +61,7 @@ public:
     double Polish(const EdgeVec3& rP, std::array<double, 2>& rUv) const;
 
 private:
-    const BrepSurfaceEval* pSurface = nullptr;
+    const BrepSurfaceEval* mpSurface = nullptr;
     std::vector<std::array<double, 2>> mSeedUv;
     std::vector<EdgeVec3> mSeedX;
 };

@@ -25,23 +25,24 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <queue>
 #include <utility>
 
 // Project includes
 #include "dense_chol.hpp"
 #include "feature_fit.hpp"
+
 #include "edge_use_table.hpp"
 #include "lsq_fit.hpp"
 #include "math_utils.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kFfPi = 3.14159265358979323846;
+constexpr double kFfPi = std::numbers::pi;
 
 PatchVec ff_axpy(const PatchVec& rA, double S, const PatchVec& rB) {
     return {rA[0] + S * rB[0], rA[1] + S * rB[1], rA[2] + S * rB[2]};
@@ -1041,22 +1042,22 @@ ScrewEstimate screw_estimate(const std::vector<PatchVec>& rPts,
     const double ctr = C[0] + C[4] + C[8];
     if (!(std::fabs(det) > 1e-12 * ctr * ctr * ctr))
         return est;
-    const double Ci[9] = {(C[4] * C[8] - C[5] * C[7]) / det, (C[2] * C[7] - C[1] * C[8]) / det,
+    const double ci[9] = {(C[4] * C[8] - C[5] * C[7]) / det, (C[2] * C[7] - C[1] * C[8]) / det,
                           (C[1] * C[5] - C[2] * C[4]) / det, (C[5] * C[6] - C[3] * C[8]) / det,
                           (C[0] * C[8] - C[2] * C[6]) / det, (C[2] * C[3] - C[0] * C[5]) / det,
                           (C[3] * C[7] - C[4] * C[6]) / det, (C[1] * C[6] - C[0] * C[7]) / det,
                           (C[0] * C[4] - C[1] * C[3]) / det};
     // S = A - B C^-1 B^T.
-    double BCi[9] = {0}, S[9] = {0};
+    double b_ci[9] = {0}, S[9] = {0};
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j)
             for (int l = 0; l < 3; ++l)
-                BCi[i * 3 + j] += B[i * 3 + l] * Ci[l * 3 + j];
+                b_ci[i * 3 + j] += B[i * 3 + l] * ci[l * 3 + j];
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j < 3; ++j) {
             double s = A[i * 3 + j];
             for (int l = 0; l < 3; ++l)
-                s -= BCi[i * 3 + l] * B[j * 3 + l];
+                s -= b_ci[i * 3 + l] * B[j * 3 + l];
             S[i * 3 + j] = s;
         }
     for (int i = 0; i < 3; ++i)
@@ -1075,8 +1076,7 @@ ScrewEstimate screw_estimate(const std::vector<PatchVec>& rPts,
     for (int i = 0; i < 3; ++i) {
         double s = 0.0;
         for (int l = 0; l < 3; ++l)  // (C^-1 B^T c)_i = sum_l Ci_il (B^T c)_l
-            s += Ci[i * 3 + l] *
-                 (B[0 * 3 + l] * c[0] + B[1 * 3 + l] * c[1] + B[2 * 3 + l] * c[2]);
+            s += ci[i * 3 + l] * (B[0 * 3 + l] * c[0] + B[1 * 3 + l] * c[1] + B[2 * 3 + l] * c[2]);
         cbar[static_cast<std::size_t>(i)] = -s;
     }
     est.mAxis = c;
@@ -1191,8 +1191,8 @@ HelicalFit helical_fit(const std::vector<PatchVec>& rPts, const std::vector<Patc
             return out;
     }
     struct Screw {
-        PatchVec mO, mA, mE1, mE2;
-        double mK;
+        PatchVec mO{}, mA{}, mE1{}, mE2{};
+        double mK{};
         double mTaper = 0.0, mQ = 0.0;
     };
     auto screw_of = [&](const std::vector<double>& rP) {
@@ -1222,7 +1222,7 @@ HelicalFit helical_fit(const std::vector<PatchVec>& rPts, const std::vector<Patc
             const double rr = vec3_norm(radial);
             const double ph = std::atan2(vec3_dot(radial, rS.mE2), vec3_dot(radial, rS.mE1));
             const double th = theta0[v] + ff_wrap(ph - theta0[v]);
-            double zeta, rho_u = rr;
+            double zeta = NAN, rho_u = rr;
             if (General) {
                 // Unscrewed: the advance and the taper's outward move undone.
                 const double g = rS.mK * th + rS.mQ * (th - theta_ref) * (th - theta_ref);
@@ -1934,5 +1934,4 @@ JunctionPoint junction_closest(const std::vector<ClosestPoint>& rSurfaces,
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

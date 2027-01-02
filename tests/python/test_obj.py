@@ -123,3 +123,71 @@ def test_materials_and_a_texture_round_trip(tmp_path, engine, monkeypatch):
         assert regions == {"red": [0], "material0": [1]}
         assert bytes(back.field_data["texture:png"]) == _png.encode(image)
         assert np.allclose(back.field_data["obj:material:red:Kd"], [1, 0, 0])
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_continued_lines_and_relative_indices(tmp_path, engine):
+    path = tmp_path / "a.obj"
+    path.write_text(
+        "# a comment is not continued \\\n"
+        "v 0 0 0\nv 1 0 0\nv 1 1 \\\n  0\nvt 0 0\nvt 1 0\nvt 1 1\n"
+        "f -3/-3 \\  \n -2/-2 \\\n-1/-1\n"
+        "v 0 1 0\nvt 0 1\nf 1/1 -2/-2 -1/-1\n"
+    )
+    if engine == "core":
+        mesh = meshioplusplus._core.obj_read(str(path))
+    else:
+        mesh = meshioplusplus.obj._obj.read(path)
+    assert mesh.points.tolist() == [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]]
+    assert [c.data.tolist() for c in mesh.cells] == [[[0, 1, 2], [0, 2, 3]]]
+    assert mesh.point_data["uv"].tolist() == [[0, 0], [1, 0], [1, 1], [0, 1]]
+
+
+def test_relative_indices_of_a_file_read_in_chunks(tmp_path):
+    # Above the size the core splits between its threads.
+    n = 60000
+    path = tmp_path / "a.obj"
+    with open(path, "w") as f:
+        for i in range(n):
+            f.write(f"v {i} 0 0\nv {i} 1 0\nv {i} 0 1\nf -3 -2 -1\n")
+    mesh = meshioplusplus._core.obj_read(str(path))
+    assert np.array_equal(
+        np.concatenate([c.data for c in mesh.cells]), np.arange(3 * n).reshape(-1, 3)
+    )
+
+
+@pytest.mark.parametrize("engine", ["core", "python"])
+def test_lines_and_points(tmp_path, engine):
+    from meshioplusplus import _core
+    from meshioplusplus.obj import _obj
+
+    read = (lambda p: _core.obj_read(str(p))) if engine == "core" else _obj.read
+    path = tmp_path / "a.obj"
+    path.write_text(
+        "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt .5 .5\n"
+        "l 1/1 2/2 3\np 4\ng edges\nusemtl red\nf 1/1 2/2 3/3\nf 1/5 3/3 4/4\n"
+        "l -1 1\np -1 -2\nl 2\n"
+    )
+    mesh = read(path)
+    assert [(c.type, c.data.tolist()) for c in mesh.cells] == [
+        ("triangle", [[0, 1, 2], [4, 2, 3]]),  # point 0 is split at the seam
+        ("line", [[0, 1], [1, 2], [3, 0]]),
+        ("vertex", [[3], [3], [2]]),
+    ]
+    groups = [np.asarray(g).tolist() for g in mesh.cell_data["obj:group_ids"]]
+    assert groups == [[0, 0], [-1, -1, 0], [-1, 0, 0]]
+    red = {r.name: np.asarray(r.entries).tolist() for r in mesh.regions}
+    assert red == {"red": [0, 1, 4, 6, 7]}
+
+    a, b = tmp_path / "core.obj", tmp_path / "python.obj"
+    _core.obj_write(str(a), mesh)
+    _obj.write(b, mesh)
+    for path in (a, b):
+        lines = [
+            x for x in path.read_text().splitlines() if x[:2] in ("l ", "p ", "f ")
+        ]
+        assert lines[1:4] == ["f 5/5 3/3 4/4", "l 1 2", "l 2 3"]
+        assert lines[-1] == "p 3"
+        back = read(path)
+        for c, d in zip(back.cells, mesh.cells):
+            assert c.type == d.type and np.array_equal(c.data, d.data)

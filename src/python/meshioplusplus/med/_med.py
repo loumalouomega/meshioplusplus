@@ -9,11 +9,12 @@ from collections import defaultdict
 
 import numpy as np
 
-from .._common import num_nodes_per_cell, warn
+from .._common import flat_rows, num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._ip_rules import fit_reference_affine, reference_corners, set_ip_rule
 from .._mesh import Mesh
 from .._node_order import from_meshio, node_order, node_order_keys, to_meshio
+from .._read_limits import open_hdf5
 from .._units import (
     FIELD_UNIT_PREFIX,
     field_unit,
@@ -232,7 +233,8 @@ def _ip_block(mesh, name, cell_type, data):
             return "ELNO", data, None
         if coords is not None and len(coords) == data.shape[1]:
             return "ELGA", data, (np.asarray(coords), np.asarray(weights))
-        return None, data, None
+        # Neither nodes nor points: a tensor per cell.
+        return "ELEM", flat_rows(data), None
     layout = _ip_layout(mesh, name)
     if data.ndim != 2 or layout is None or layout[0] <= 1:
         return "ELEM", data, None
@@ -454,9 +456,7 @@ def _read_cell_block(med_cell_type, med_cell_type_group):
 
 
 def read(filename):
-    import h5py
-
-    with h5py.File(filename, "r") as f:
+    with open_hdf5(filename) as f:
         _check_med_version(f, filename)
 
         # Mesh ensemble
@@ -1216,7 +1216,7 @@ def write(filename, mesh, med_version="4.1.0", **kwargs):
         if name in ("point_tags", "med:num"):
             continue
         base, idx, pdt = _parse_med_field_name(name)
-        nodal_groups[base].append((idx, pdt, data))
+        nodal_groups[base].append((idx, pdt, flat_rows(data)))
 
     for base_name, entries in nodal_groups.items():
         entries.sort(key=lambda x: x[0] if x[0] is not None else 0)
@@ -1298,6 +1298,9 @@ def write(filename, mesh, med_version="4.1.0", **kwargs):
         name_idx += 1
 
         first_data = entries[0][3]
+        if first_data.ndim > 2:
+            supp, grouped, _ = _ip_block(mesh, base_name, entries[0][2], first_data)
+            first_data = grouped if supp == "ELEM" else first_data
         n_components = 1 if first_data.ndim == 1 else first_data.shape[-1]
         layout = _ip_layout(mesh, base_name)
         if first_data.ndim == 2 and layout is not None and layout[0] > 1:

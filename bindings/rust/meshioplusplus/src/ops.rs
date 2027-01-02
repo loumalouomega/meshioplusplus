@@ -954,6 +954,16 @@ pub enum TileUpAxis {
     X = 2,
 }
 
+/// How [`tile`] stores the vertex and index data.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GltfCompression {
+    /// As it is.
+    #[default]
+    None = 0,
+    /// The lossless `EXT_meshopt_compression`, in a library built with meshoptimizer.
+    Meshopt = 1,
+}
+
 /// Options of [`tile`].
 #[derive(Clone, Debug)]
 pub struct TileOptions<'a> {
@@ -975,6 +985,8 @@ pub struct TileOptions<'a> {
     pub arrays: &'a [&'a str],
     /// Replace an earlier tileset in the directory, and nothing else.
     pub overwrite: bool,
+    /// How the vertex and index data is stored.
+    pub compression: GltfCompression,
 }
 
 impl Default for TileOptions<'_> {
@@ -989,6 +1001,7 @@ impl Default for TileOptions<'_> {
             normals: true,
             arrays: &[],
             overwrite: false,
+            compression: GltfCompression::None,
         }
     }
 }
@@ -1019,6 +1032,7 @@ pub fn tile(
     opts.fields = options.fields as i32;
     opts.normals = options.normals as i32;
     opts.overwrite = options.overwrite as i32;
+    opts.compression = options.compression as i64;
     if !pointers.is_empty() {
         opts.arrays = pointers.as_ptr();
         opts.num_arrays = pointers.len() as i64;

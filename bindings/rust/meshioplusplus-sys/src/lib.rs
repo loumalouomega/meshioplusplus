@@ -16,7 +16,5 @@ include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 pub const fn version_at_least(major: u32, minor: u32, patch: u32) -> bool {
     (MIO_VERSION_MAJOR > major)
         || (MIO_VERSION_MAJOR == major && MIO_VERSION_MINOR > minor)
-        || (MIO_VERSION_MAJOR == major
-            && MIO_VERSION_MINOR == minor
-            && MIO_VERSION_PATCH >= patch)
+        || (MIO_VERSION_MAJOR == major && MIO_VERSION_MINOR == minor && MIO_VERSION_PATCH >= patch)
 }

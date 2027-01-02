@@ -428,7 +428,7 @@ ErrorResult estimate_error(const Mesh& rMesh, const ErrorOptions& rOptions) {
                 // int64(ratio * F + 0.5) truncation -- decimate's own
                 // target-count rounding convention, never llround.
                 take = static_cast<std::size_t>(
-                    rOptions.mMarkingValue * static_cast<double>(entries.size()) + 0.5);
+                    std::floor(rOptions.mMarkingValue * static_cast<double>(entries.size()) + 0.5));
                 take = std::min(take, entries.size());
             } else {
                 // Dorfler: smallest prefix whose cumulative eta_K^2 (added

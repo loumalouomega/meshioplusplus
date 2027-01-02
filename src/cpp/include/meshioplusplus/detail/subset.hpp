@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -38,8 +39,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The result of `build_cell_subset`: the pruned submesh plus the index maps.
 struct SubsetResult {
@@ -69,15 +69,15 @@ MESHIOPLUSPLUS_API NDArray subset_gather_rows(const NDArray& rSrc, const std::ve
  *        handled for the named regions below.
  * @param rOpName the calling operation's name, used only in the warning
  *        `detail::remap_regions` emits when a region cannot be carried.
+ * @param is_piece the cells left out are in other pieces of the same whole
+ *        (`partition`, a decomposed file), so the facets a side region has there
+ *        are not reported as lost.
  * @return the pruned submesh — with its `point_data`, `cell_data`, `field_data`
  *         **and named regions** already carried over — plus the index maps.
  */
-MESHIOPLUSPLUS_API SubsetResult build_cell_subset(const Mesh& rMesh,
-                               const std::vector<std::vector<std::int64_t>>& rKeptCellsPerBlock,
-                               const std::string& rPointIdName = "",
-                               const std::string& rCellIdName = "",
-                               bool drop_empty_blocks = false,
-                               const std::string& rOpName = "");
+MESHIOPLUSPLUS_API SubsetResult build_cell_subset(
+    const Mesh& rMesh, const std::vector<std::vector<std::int64_t>>& rKeptCellsPerBlock,
+    const std::string& rPointIdName = "", const std::string& rCellIdName = "",
+    bool drop_empty_blocks = false, const std::string& rOpName = "", bool is_piece = false);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

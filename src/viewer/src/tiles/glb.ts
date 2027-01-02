@@ -1,14 +1,15 @@
 /**
  * A tile's content: a binary glTF 2.0 file, read onto typed arrays.
  *
- * Pure (no vtk.js, no WebAssembly) and small on purpose: a tile must be ready a
- * few milliseconds after its bytes arrive. It reads what a triangle surface
- * needs (positions, normals, indices, the node transforms) plus the fields
- * `EXT_mesh_features` and `EXT_structural_metadata` carry. Compressed content
+ * Free of vtk.js and small on purpose: a tile must be ready a few milliseconds
+ * after its bytes arrive. It reads what a triangle surface needs (positions,
+ * normals, indices, the node transforms) plus the fields `EXT_mesh_features` and
+ * `EXT_structural_metadata` carry. Meshopt-compressed views are decoded; Draco
  * needs a decoder this page does not ship, so it is refused by name.
  *
  * Everything in the file is untrusted: each index is checked before it is used.
  */
+import { MeshoptDecoder } from 'meshoptimizer/decoder';
 import { type Matrix4, compose, identity, multiply, snap } from './matrix';
 
 /** Values of one field: `values.length / components` tuples. */
@@ -60,6 +61,11 @@ const COLUMN: Record<string, number> = {
 };
 /** Required extensions whose content this parser reads (or may ignore without drawing it wrong). */
 const SUPPORTED = new Set(['KHR_mesh_quantization', 'EXT_mesh_features', 'EXT_structural_metadata', 'KHR_materials_unlit']);
+/** The ratified extension and the vendor one it grew from; their members are the same. */
+const MESHOPT = ['KHR_meshopt_compression', 'EXT_meshopt_compression'];
+
+/** Resolves once {@link parseTile} can decode compressed tiles. */
+export const decoderReady: Promise<void> = MeshoptDecoder.supported ? MeshoptDecoder.ready : Promise.resolve();
 
 /** glTF is Y-up; 3D Tiles puts its content into a Z-up frame. */
 const Y_UP_TO_Z_UP = Float64Array.of(1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1);
@@ -113,6 +119,7 @@ export function readGlb(bytes: ArrayBuffer): { json: Json; binOffset: number; bi
 class Reader {
     private readonly accessors: Json[];
     private readonly views: Json[];
+    private readonly decoded = new Map<Json, ArrayBuffer>();
 
     constructor(
         private readonly bytes: ArrayBuffer,
@@ -127,14 +134,49 @@ class Reader {
         }
     }
 
-    /** The byte range of a buffer view, checked against the binary chunk. */
-    private view(index: unknown): { start: number; length: number; stride: number } {
+    /** The bytes of a buffer view, checked against the binary chunk. */
+    private view(index: unknown): { bytes: ArrayBuffer; start: number; length: number; stride: number } {
         const v = entry(this.views, index, 'bufferView');
+        const extensions = isObject(v.extensions) ? v.extensions : {};
+        const packed = MESHOPT.map((name) => extensions[name]).find(isObject);
+        if (packed) {
+            const bytes = this.decoded.get(v) ?? this.decode(packed);
+            this.decoded.set(v, bytes);
+            return { bytes, start: 0, length: bytes.byteLength, stride: count(v.byteStride ?? 0, 'bufferView.byteStride') };
+        }
         if (count(v.buffer ?? 0, 'bufferView.buffer') !== 0) throw new Error('glTF: only the embedded buffer is supported');
         const offset = count(v.byteOffset ?? 0, 'bufferView.byteOffset');
         const length = count(v.byteLength, 'bufferView.byteLength');
         if (offset + length > this.binLength) throw new Error('glTF: a bufferView leaves the buffer');
-        return { start: this.binOffset + offset, length, stride: count(v.byteStride ?? 0, 'bufferView.byteStride') };
+        return { bytes: this.bytes, start: this.binOffset + offset, length, stride: count(v.byteStride ?? 0, 'bufferView.byteStride') };
+    }
+
+    /** The bytes of a meshopt-compressed view. */
+    private decode(ext: Json): ArrayBuffer {
+        if (count(ext.buffer ?? 0, 'meshopt buffer') !== 0) throw new Error('glTF: only the embedded buffer is supported');
+        const offset = count(ext.byteOffset ?? 0, 'meshopt byteOffset');
+        const length = count(ext.byteLength, 'meshopt byteLength');
+        const stride = count(ext.byteStride, 'meshopt byteStride');
+        const n = count(ext.count, 'meshopt count');
+        const mode = String(ext.mode);
+        const filter = String(ext.filter ?? 'NONE');
+        if (offset + length > this.binLength) throw new Error('glTF: a meshopt view leaves the buffer');
+        const attributes = mode === 'ATTRIBUTES';
+        const strideFits = attributes ? stride > 0 && stride <= 256 && stride % 4 === 0 : stride === 2 || stride === 4;
+        // The densest stream is a run of equal vertices, two bits for 256 bytes.
+        if (!strideFits || n * stride > (length + 1) * 1024) throw new Error('glTF: a meshopt view has a count or stride out of range');
+        if (!attributes && mode !== 'TRIANGLES' && mode !== 'INDICES') throw new Error(`glTF: unknown meshopt mode ${mode}`);
+        if (mode === 'TRIANGLES' && n % 3 !== 0) throw new Error('glTF: a meshopt triangle count is not a multiple of 3');
+        const small = stride === 4 || stride === 8;
+        const filterFits =
+            filter === 'NONE' ||
+            (attributes &&
+                (filter === 'EXPONENTIAL' || (filter === 'QUATERNION' && stride === 8) || ((filter === 'OCTAHEDRAL' || filter === 'COLOR') && small)));
+        if (!filterFits) throw new Error(`glTF: meshopt filter ${filter} does not fit its view`);
+        if (!MeshoptDecoder.supported) throw new Error('glTF: meshopt compression needs WebAssembly');
+        const out = new Uint8Array(n * stride);
+        MeshoptDecoder.decodeGltfBuffer(out, n, stride, new Uint8Array(this.bytes, this.binOffset + offset, length), mode, filter);
+        return out.buffer;
     }
 
     /**
@@ -161,7 +203,7 @@ class Reader {
                 throw new Error('glTF: an accessor leaves its bufferView');
             }
             const packed = new Uint8Array(n * type.bytes);
-            const source = new Uint8Array(this.bytes, v.start + offset, tuples > 0 ? (tuples - 1) * stride + element : 0);
+            const source = new Uint8Array(v.bytes, v.start + offset, tuples > 0 ? (tuples - 1) * stride + element : 0);
             if (stride === element) packed.set(source);
             else for (let t = 0; t < tuples; t++) packed.set(source.subarray(t * stride, t * stride + element), t * element);
             values = type.make(packed.buffer, 0, n);
@@ -177,7 +219,7 @@ class Reader {
         const v = this.view(viewIndex);
         const bytes = componentType === 'FLOAT64' ? 8 : COMPONENTS[Math.abs(code)].bytes;
         if (n * bytes > v.length) throw new Error('glTF: a property table column is too short');
-        const copy = this.bytes.slice(v.start, v.start + n * bytes);
+        const copy = v.bytes.slice(v.start, v.start + n * bytes);
         if (componentType === 'FLOAT64') return new Float64Array(copy);
         if (componentType === 'INT32') return new Int32Array(copy);
         return COMPONENTS[code].make(copy, 0, n);
@@ -192,11 +234,11 @@ export function enumLabels(schema: Json | null, name: unknown): Map<number, stri
     return new Map(list(def.values).map((v) => [Number(v.value), String(v.name)]));
 }
 
-/** Read the triangles and fields of a `.glb` tile. */
+/** Read the triangles and fields of a `.glb` tile. Await {@link decoderReady} first. */
 export function parseTile(bytes: ArrayBuffer): TileSurface[] {
     const { json, binOffset, binLength } = readGlb(bytes);
     const required = Array.isArray(json.extensionsRequired) ? json.extensionsRequired.map(String) : [];
-    const unsupported = required.filter((e) => !SUPPORTED.has(e));
+    const unsupported = required.filter((e) => !SUPPORTED.has(e) && !MESHOPT.includes(e));
     if (unsupported.length) throw new Error(`glTF: ${unsupported.join(', ')} is not supported`);
 
     const reader = new Reader(bytes, binOffset, binLength, json);

@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <iterator>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -46,16 +47,16 @@
 #include "text_utils.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/zlib_inflate.hpp"
+#include "read_limits.hpp"
 #include "subprocess.hpp"
 #include "zip_archive.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-std::string cmpin_lower(std::string Text) {
+std::string cmpin_lower(const std::string& Text) {
     return meshioplusplus::detail::TextUtils::Lower(Text);
 }
 
@@ -66,10 +67,12 @@ std::string cmpin_lower(std::string Text) {
 
 std::string cmpin_gunzip(std::string_view In) {
     // Every member, one after the other, as `gzip -d` reads them.
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     while (!In.empty()) {
         std::size_t used = 0;
         out += zlib_inflate(In, 31, &used, "gzip");
+        check_expansion_limit(out.size(), limit, "gzip data");
         if (used == 0)
             throw ReadError("meshio++: gzip: no progress decompressing the stream");
         In.remove_prefix(used);
@@ -82,6 +85,7 @@ std::string cmpin_gunzip(std::string_view In) {
 
 std::string cmpin_bunzip2(std::string_view In) {
 #ifdef MESHIOPLUSPLUS_HAS_BZIP2
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     std::size_t pos = 0;
     std::vector<char> buf(1 << 16);
@@ -92,7 +96,7 @@ std::string cmpin_bunzip2(std::string_view In) {
         z.next_in = const_cast<char*>(In.data() + pos);
         z.avail_in = static_cast<unsigned int>(In.size() - pos);
         int rc = BZ_OK;
-        while (rc == BZ_OK) {
+        while (rc == BZ_OK && out.size() <= limit) {
             z.next_out = buf.data();
             z.avail_out = static_cast<unsigned int>(buf.size());
             rc = BZ2_bzDecompress(&z);
@@ -102,6 +106,7 @@ std::string cmpin_bunzip2(std::string_view In) {
         }
         pos = In.size() - z.avail_in;
         BZ2_bzDecompressEnd(&z);
+        check_expansion_limit(out.size(), limit, "bzip2 data");
         if (rc != BZ_STREAM_END)
             throw ReadError("meshio++: bzip2: corrupt or truncated stream");
     }
@@ -119,16 +124,18 @@ std::string cmpin_unxz(std::string_view In) {
         throw ReadError("meshio++: xz: initialisation failed");
     z.next_in = reinterpret_cast<const std::uint8_t*>(In.data());
     z.avail_in = In.size();
+    const std::uint64_t limit = expansion_limit(In.size());
     std::string out;
     std::vector<std::uint8_t> buf(1 << 16);
     lzma_ret rc = LZMA_OK;
-    while (rc == LZMA_OK) {
+    while (rc == LZMA_OK && out.size() <= limit) {
         z.next_out = buf.data();
         z.avail_out = buf.size();
         rc = lzma_code(&z, z.avail_in == 0 ? LZMA_FINISH : LZMA_RUN);
         out.append(reinterpret_cast<const char*>(buf.data()), buf.size() - z.avail_out);
     }
     lzma_end(&z);
+    check_expansion_limit(out.size(), limit, "xz data");
     if (rc != LZMA_STREAM_END)
         throw ReadError("meshio++: xz: corrupt or truncated stream");
     return out;
@@ -140,10 +147,13 @@ std::string cmpin_unxz(std::string_view In) {
 
 std::string cmpin_unzstd(std::string_view In) {
 #ifdef MESHIOPLUSPLUS_HAS_ZSTD
-    ZSTD_DStream* z = ZSTD_createDStream();
+    const std::unique_ptr<ZSTD_DStream, decltype(&ZSTD_freeDStream)> stream(ZSTD_createDStream(),
+                                                                            &ZSTD_freeDStream);
+    ZSTD_DStream* const z = stream.get();
     if (!z)
         throw ReadError("meshio++: zstd: initialisation failed");
     ZSTD_initDStream(z);
+    const std::uint64_t limit = expansion_limit(In.size());
     ZSTD_inBuffer in{In.data(), In.size(), 0};
     std::string out;
     std::vector<char> buf(ZSTD_DStreamOutSize());
@@ -151,23 +161,20 @@ std::string cmpin_unzstd(std::string_view In) {
     while (in.pos < in.size) {
         ZSTD_outBuffer o{buf.data(), buf.size(), 0};
         rc = ZSTD_decompressStream(z, &o, &in);
-        if (ZSTD_isError(rc)) {
-            ZSTD_freeDStream(z);
+        if (ZSTD_isError(rc))
             throw ReadError(std::string("meshio++: zstd: ") + ZSTD_getErrorName(rc));
-        }
         out.append(buf.data(), o.pos);
+        check_expansion_limit(out.size(), limit, "zstd data");
     }
     // Flush what the last frame still holds.
     while (rc != 0) {
         ZSTD_outBuffer o{buf.data(), buf.size(), 0};
         rc = ZSTD_decompressStream(z, &o, &in);
-        if (ZSTD_isError(rc) || o.pos == 0) {
-            ZSTD_freeDStream(z);
+        if (ZSTD_isError(rc) || o.pos == 0)
             throw ReadError("meshio++: zstd: corrupt or truncated frame");
-        }
         out.append(buf.data(), o.pos);
+        check_expansion_limit(out.size(), limit, "zstd data");
     }
-    ZSTD_freeDStream(z);
     return out;
 #else
     (void)In;
@@ -239,6 +246,7 @@ bool compression_available(Compression Kind) {
         case Compression::Gzip:
         case Compression::Zip:
             return zlib_available();
+        // NOLINTNEXTLINE(bugprone-branch-clone): one build option each
         case Compression::Bzip2:
 #ifdef MESHIOPLUSPLUS_HAS_BZIP2
             return true;
@@ -321,6 +329,25 @@ std::string decompressed_name(const std::string& rPath, Compression Kind) {
     return stripped;
 }
 
+namespace {
+
+/// The file a reader looks for beside @p rName by itself, or an empty string.
+std::string cmpin_companion(const std::string& rName) {
+    const std::size_t n = rName.size();
+    return n > 4 && rName.compare(n - 4, 4, ".cas") == 0 ? rName.substr(0, n - 4) + ".dat" : "";
+}
+
+void cmpin_write_copy(const std::string& rCopy, const std::string& rBytes,
+                      const std::string& rSource) {
+    auto out = make_classic_ofstream(std::filesystem::path(rCopy), std::ios::binary);
+    out.write(rBytes.data(), static_cast<std::streamsize>(rBytes.size()));
+    out.close();
+    if (!out)
+        throw ReadError("meshio++: could not write the decompressed copy of '" + rSource + "'");
+}
+
+}  // namespace
+
 DecompressedFile::DecompressedFile(const std::string& rPath, Compression Kind) {
     if (Kind == Compression::None)
         throw ReadError("meshio++: '" + rPath + "' is not compressed");
@@ -338,14 +365,22 @@ DecompressedFile::DecompressedFile(const std::string& rPath, Compression Kind) {
         throw ReadError("meshio++: could not create a temporary directory to decompress '" + rPath +
                         "' into");
     }
-    std::error_code ec;
     mPath = (std::filesystem::path(mDir) / name).string();
-    auto out = make_classic_ofstream(std::filesystem::path(mPath), std::ios::binary);
-    out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (!out) {
-        out.close();
+    try {
+        cmpin_write_copy(mPath, bytes, rPath);
+        // Fluent compresses a case and its data file one by one: `run.cas.gz` is read
+        // with the `run.dat.gz` beside it, as `run.cas` is with `run.dat`.
+        const std::string suffix = compression_suffix(Kind);
+        const std::string data = cmpin_companion(rPath.substr(0, rPath.size() - suffix.size()));
+        std::error_code ec;
+        if (!data.empty() && !cmpin_companion(mPath).empty() &&
+            std::filesystem::is_regular_file(data + suffix, ec))
+            cmpin_write_copy(cmpin_companion(mPath),
+                             decompress_bytes(Kind, cmpin_slurp(data + suffix)), data + suffix);
+    } catch (...) {
+        std::error_code ec;
         std::filesystem::remove_all(mDir, ec);
-        throw ReadError("meshio++: could not write the decompressed copy of '" + rPath + "'");
+        throw;
     }
 }
 
@@ -355,5 +390,4 @@ DecompressedFile::~DecompressedFile() {
         std::filesystem::remove_all(mDir, ec);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

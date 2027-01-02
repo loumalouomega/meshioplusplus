@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -27,8 +28,8 @@
  * representable: `vertex` (Verts), `line` (Lines), and
  * `triangle`/`quad`/`polygon` (Polys). Cell data follows VTK's canonical
  * PolyData cell order — Verts, then Lines, then Polys, then Strips — in
- * both directions. Triangle strips, poly-vertex/poly-line rows, multiple
- * pieces, and lzma compression raise (Python additionally handles lzma).
+ * both directions. Poly-vertices, poly-lines and triangle strips are read as the
+ * vertices, lines and triangles they are made of.
  * Appended raw/base64 arrays share VTU's framing decoder, with UInt32/UInt64
  * headers and either byte order; writing remains inline.
  */
@@ -96,9 +97,8 @@ MESHIOPLUSPLUS_API void write_vtp_codec(const std::string& rPath, const Mesh& rM
  *        everything. Unwanted `<PointData>`/`<CellData>` arrays are skipped
  *        before their payload is decoded.
  * @return the read Mesh
- * @throws ReadError on malformed XML, a non-PolyData file, triangle strips,
- *         poly-vertex/poly-line rows or lzma compression
- *         (the Python reader additionally handles lzma)
+ * @throws ReadError on malformed XML, a non-PolyData file, or lzma compression
+ *         in a build without it
  */
 MESHIOPLUSPLUS_API Mesh read_vtp(const std::string& rPath, const ReadOptions& rOpts = {});
 

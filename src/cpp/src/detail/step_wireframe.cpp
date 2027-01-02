@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <string>
 #include <vector>
 
@@ -36,13 +37,12 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
 constexpr const char* kSwPrefix = "meshio++: step: ";
-constexpr double kSwPi = 3.14159265358979323846;
+constexpr double kSwPi = std::numbers::pi;
 
 std::array<double, 3> sw_cross(const std::array<double, 3>& rA, const std::array<double, 3>& rB) {
     return vec3_cross(rA, rB);
@@ -59,8 +59,8 @@ bool step_is_wireframe(const Mesh& rMesh) {
     for (const auto cb : rMesh.CellRange()) {
         if (cb.IsPolyhedron())
             return false;
-        const std::string type(cb.Type());
-        if (type.rfind("polygon", 0) == 0)
+        const std::string& type(cb.Type());
+        if (type.starts_with("polygon"))
             return false;
         const int dim = cell_type_dimension(cell_type_from_name(type));
         if (dim >= 2)
@@ -166,5 +166,4 @@ void step_write_wireframe(const std::string& rPath, const Mesh& rMesh) {
     st.FinishMixed({}, {}, {set});
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

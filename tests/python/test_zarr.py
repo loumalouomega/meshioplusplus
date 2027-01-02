@@ -1,7 +1,7 @@
 """Zarr mesh I/O in PhysicsNeMo's ``io_zarr`` layout.
 
 Three tiers. The install-error tests need nothing at all and run in the
-default matrix; the round-trip and layout tests need only ``zarr`` (the
+default matrix; the round-trip and layout tests compare with ``zarr`` (the
 ``interop`` CI job and the coverage job install it); the parity tests --
 our store against physicsnemo's own ``to_zarr``/``from_zarr`` -- gate on
 physicsnemo and are **not run by public CI**.
@@ -46,7 +46,6 @@ def test_writing_needs_zarr_3(monkeypatch):
     [helpers.tri_mesh, helpers.tet_mesh, helpers.line_mesh, helpers.tri_mesh_2d],
 )
 def test_round_trip(tmp_path, mesh):
-    pytest.importorskip("zarr")
     helpers.write_read(
         tmp_path, _write, zarr_format.read, mesh, 1.0e-12, extension=".zarr"
     )
@@ -88,7 +87,6 @@ def test_compression_is_zstd_and_can_be_turned_off(tmp_path):
 
 
 def test_provenance_rides_the_root_attributes(tmp_path):
-    pytest.importorskip("zarr")
     from meshioplusplus._provenance import TAG, read_provenance_lines
 
     path = tmp_path / "a.zarr"
@@ -136,7 +134,6 @@ def test_a_bare_store_with_points_is_accepted(tmp_path):
 
 
 def test_an_empty_cells_array_reads_as_a_point_cloud(tmp_path):
-    pytest.importorskip("zarr")
     path = tmp_path / "cloud.zarr"
     cloud = meshioplusplus.Mesh(helpers.tri_mesh.points.copy(), [])
     _write(path, cloud)
@@ -145,7 +142,6 @@ def test_an_empty_cells_array_reads_as_a_point_cloud(tmp_path):
 
 
 def test_an_unrelated_directory_is_not_removed(tmp_path):
-    pytest.importorskip("zarr")
     path = tmp_path / "a.zarr"
     path.mkdir()
     (path / "precious.txt").write_text("keep me")
@@ -155,7 +151,6 @@ def test_an_unrelated_directory_is_not_removed(tmp_path):
 
 
 def test_the_reduction_is_warned(tmp_path, capsys):
-    pytest.importorskip("zarr")
     _write(tmp_path / "a.zarr", helpers.tri_quad_mesh)
     assert "tessellated" in capsys.readouterr().err
 

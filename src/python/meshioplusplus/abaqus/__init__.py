@@ -27,13 +27,15 @@ def read(filename):
     return _py_read(filename)
 
 
-def write(filename, mesh, float_fmt=".16e", translate_cell_names=True):
+def write(filename, mesh, float_fmt=None, translate_cell_names=True):
     """Write an Abaqus .inp file.
 
-    Named regions are written as ``*NSET`` / ``*ELSET`` / ``*SURFACE``, so a mesh
+    Coordinates take at most 20 characters, the most Abaqus and CalculiX read: the shortest
+    text that reads back as the number, or the most digits that fit. ``float_fmt`` is a format
+    specification to use instead, such as ``".16e"``. Named regions are written as ``*NSET`` / ``*ELSET`` / ``*SURFACE``, so a mesh
     carrying sets no longer needs the Python writer.
     """
-    if float_fmt == ".16e" and translate_cell_names and not is_buffer(filename, "w"):
+    if float_fmt is None and translate_cell_names and not is_buffer(filename, "w"):
         try:
             _core.abaqus_write(str(filename), mesh)
             return

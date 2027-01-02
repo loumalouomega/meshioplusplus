@@ -110,6 +110,25 @@ struct TextUtils {
         return true;
     }
 
+    /// `Text` as the content of an XML element or of a double-quoted attribute.
+    static std::string XmlEscape(std::string_view Text) {
+        std::string out;
+        out.reserve(Text.size());
+        for (const char c : Text) {
+            if (c == '&')
+                out += "&amp;";
+            else if (c == '<')
+                out += "&lt;";
+            else if (c == '>')
+                out += "&gt;";
+            else if (c == '"')
+                out += "&quot;";
+            else
+                out += c;
+        }
+        return out;
+    }
+
     /// `TrimView` as an owned string.
     static MIO_ALWAYS_INLINE std::string Trim(std::string_view Text,
                                               std::string_view Set = kBlanks) {

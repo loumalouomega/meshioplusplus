@@ -56,8 +56,7 @@
 // Project includes (private, not installed)
 #include "patch_flatten.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `patch_topology` measured.
 struct PatchTopology {
@@ -103,5 +102,4 @@ std::vector<std::int64_t> patch_split_to_discs(const std::vector<PatchVec>& rPts
                                                const std::vector<PatchTri>& rTris,
                                                std::size_t MinTriangles, std::size_t& rNumPieces);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -76,7 +76,6 @@ jobs:
   s390x-big-endian:
     name: Big-endian C++ tests (s390x QEMU)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -107,10 +106,93 @@ jobs:
             -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
             -DMESHIOPLUSPLUS_WITH_OCCT=OFF
           cmake --build build-s390x --target meshioplusplus_tests -j 4
-      - name: Run s390x tests under QEMU (excluding slow CAD/octree suites)
+      # QEMU emulates floating-point arithmetic in software: the suites left out are
+      # the long geometry ones, which read and write no files and take two hours here.
+      - name: Run s390x tests under QEMU, in four processes
         run: |
-          qemu-s390x -L /usr/s390x-linux-gnu ./build-s390x/meshioplusplus_tests \
-            --gtest_filter="-FitCad*:OctreeMesh*:MeshCad*:PatchNetwork*:HexDualSchemes*"
+          slow="*FitCad*:*OctreeMesh*:MeshCad*:*PatchNetwork*:HexDualSchemes*"
+          slow="$slow:Wrap*:TetUnflatten*:BsplineFit*:AdaptVolume*:AdaptSurface*"
+          slow="$slow:Tetrahedralize*:RepairLadder*:PillowHex*:TetPlc*:BernsteinJacobian*"
+          slow="$slow:UntangleCurved*:Dt3d*:RemeshVolume*:Decimate*:IsosurfaceDual*"
+          slow="$slow:ThbSpline*:RegistrationAuto*:Parameterize*:ReconstructSurface*"
+          pids=()
+          for shard in 0 1 2 3; do
+            GTEST_TOTAL_SHARDS=4 GTEST_SHARD_INDEX=$shard \
+              qemu-s390x -L /usr/s390x-linux-gnu ./build-s390x/meshioplusplus_tests \
+              --gtest_brief=1 --gtest_filter="-$slow" > "shard$shard.log" 2>&1 &
+            pids+=($!)
+          done
+          status=0
+          for shard in 0 1 2 3; do
+            wait "${pids[$shard]}" || status=1
+            grep -E "FAILED|Failure|PASSED|ran\.|signal" "shard$shard.log" || true
+          done
+          exit $status
+
+  # --------------------------------------------------------------------------
+  # OpenFOAM's own checkMesh, foamToVTK and reconstructPar on cases meshio++
+  # wrote, in OpenCFD's container and the Foundation's. Weekly because the
+  # images are 2 and 4 GB. The tests skip without MESHIOPLUSPLUS_OPENFOAM_IMAGE.
+  # --------------------------------------------------------------------------
+  openfoam-checkmesh:
+    name: OpenFOAM checkMesh (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: OpenCFD v2412
+            image: opencfd/openfoam-default:2412@sha256:1ba02114b1c025c370f2e269a07677c16c9bea8d990fcd75ac8378aff9d41b50
+          - name: Foundation 11
+            image: openfoam/openfoam11-paraview510:11@sha256:fd10956e0b1eb70f9808baf2857e4baf846a0f6f272f73b6d00546eae96be181
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Pull OpenFOAM
+        run: docker pull "${{ matrix.image }}"
+      - name: Install meshio++
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          pip install --no-build-isolation --no-deps .
+      - name: checkMesh, foamToVTK and reconstructPar on written cases
+        env:
+          MESHIOPLUSPLUS_OPENFOAM_IMAGE: ${{ matrix.image }}
+        run: python -m pytest tests/python/test_openfoam_checkmesh.py -v
+
+  # --------------------------------------------------------------------------
+  # PrusaSlicer opens the 3MF plates meshio++ writes, and both engines the plate
+  # it exports (doc/formats/3mf.md).
+  # --------------------------------------------------------------------------
+  threemf-prusa-slicer:
+    name: 3MF in PrusaSlicer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install PrusaSlicer and zlib
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends prusa-slicer zlib1g-dev
+      - name: Install meshio++
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ZLIB=ON" pip install --no-build-isolation --no-deps .
+      - name: Write a plate, open it, read back what PrusaSlicer exports
+        run: python -m pytest tests/python/test_threemf_corpus.py -v
 
   # --------------------------------------------------------------------------
   # Check pinned C/C++ libraries in build/deps-pins.sh against upstream latest
@@ -156,19 +238,17 @@ jobs:
           sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
           sudo apt-get update
           sudo apt-get install -y zlib1g-dev libbz2-dev pkg-config ninja-build
-          python -m pip install --upgrade pip
-          pip install pytest h5py netCDF4
-          pip install .
+          python -m pip install --require-hashes -r requirements/test.txt
+          pip install --no-build-isolation --no-deps .
       - name: Run upstream meshio test suite against meshio++
         run: python3 tools/run_upstream_meshio_tests.py
 
   # --------------------------------------------------------------------------
-  # Mesh-backend digest parity (roadmap 3.28.3)
+  # Mesh-backend digest parity (doc/cpp_backends.md)
   # --------------------------------------------------------------------------
   mesh-backends:
     name: Mesh-backend digest parity (MESHIO, NATIVE, KRATOS)
     runs-on: ubuntu-24.04
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,3 +264,201 @@ jobs:
           MESH_BACKENDS: "MESHIO NATIVE KRATOS"
           CMAKE_BUILD_PARALLEL_LEVEL: "2"
         run: tools/bench_ops.sh /tmp/mesh_backends_S.csv "SEQ" "1" -- --hash --tier S --runs 1
+
+  # --------------------------------------------------------------------------
+  # A Windows wheel with the native HDF5, netCDF and codecs the other wheels have
+  # (roadmap 4.7.1): build-permissive-libs.sh's MSVC branch, then the wheel and
+  # the same smoke test. Advisory until it is green, which is when wheels.yml's
+  # CIBW_ENVIRONMENT_WINDOWS takes these options.
+  # --------------------------------------------------------------------------
+  windows-native-libs:
+    name: Windows wheel with native HDF5 and netCDF
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Cache the static libraries
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/deps
+          key: permissive-windows-${{ hashFiles('build/build-permissive-libs.sh', 'build/build-cutcells.sh', 'build/deps-pins.sh', 'build/patches/cutcells-*.patch') }}
+      # netCDF's sources are generated with m4, which Git Bash lacks and the
+      # runner's MSYS2 has a package of; its directory goes last on PATH.
+      - name: Build the static libraries
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman -Sy --noconfirm m4
+          PATH="$PATH:/c/msys64/usr/bin" sh build/build-permissive-libs.sh build/deps
+          rm -rf build/deps/_work
+      - name: Build the wheel
+        shell: bash
+        run: |
+          deps="$(cygpath -m "$PWD/build/deps")"
+          export CMAKE_PREFIX_PATH="$deps"
+          export CMAKE_ARGS="-DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=ON -DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_MESHOPT=ON -DMESHIOPLUSPLUS_WITH_DRACO=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=$deps -DMESHIOPLUSPLUS_WITH_ZLIB=ON -DMESHIOPLUSPLUS_ZLIB_STATIC=ON -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_PYTHON_SHARED_CORE=ON -DMESHIOPLUSPLUS_HARDENING=ON"
+          python -m pip install --require-hashes -r requirements/all.txt
+          python -m pip install --require-hashes -r requirements/test.txt
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m pip wheel --no-build-isolation --no-deps -w dist .
+          ls -l dist
+          python -m pip install --no-deps dist/*.whl
+      - name: The wheel's smoke test, native libraries included
+        shell: bash
+        env:
+          MIO_WHEEL_NATIVE_LIBS: "1"
+        run: cd tests && python wheel_base_smoke.py
+      # Strict: a format that falls back to h5py or netCDF4 fails its test.
+      - name: The HDF5 and netCDF formats, through the core
+        shell: bash
+        env:
+          MESHIOPLUSPLUS_STRICT_CORE: "1"
+        run: python -m pytest tests/python/test_cgns.py tests/python/test_exodus.py tests/python/test_hmf.py tests/python/test_ugrid_nc.py tests/python/test_xdmf.py
+      # These two also read files the core leaves to the Python reader.
+      - name: MED and VTKHDF
+        run: python -m pytest tests/python/test_med.py tests/python/test_vtkhdf.py
+
+  # --------------------------------------------------------------------------
+  # Tier S digests on x86-64 and aarch64 (roadmap 3.27; doc/benchmarks.md,
+  # "Across architectures"): every row must be bit-identical but those of
+  # benchmark/arch_rows.txt, which reach hypot, cbrt or a complex division.
+  # --------------------------------------------------------------------------
+  architecture-digests:
+    name: Tier S digests on ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zlib1g-dev
+      - name: Build the operation benchmark
+        run: |
+          cmake --preset bench -B build/bench-arch -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
+          cmake --build build/bench-arch --target meshioplusplus_bench_ops --parallel 4
+      - name: Hash every tier S row
+        run: |
+          mkdir -p "digests/${ARCH}"
+          build/bench-arch/meshioplusplus_bench_ops --tier S --runs 1 \
+            --hash --canonical --dump "digests/${ARCH}" > "digests/${ARCH}.csv"
+        env:
+          ARCH: ${{ matrix.arch }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-${{ matrix.arch }}
+          path: digests/
+          retention-days: 7
+
+  # The same rows with Apple Clang and MSVC (roadmap 3.27.2), advisory: every row that
+  # calls the maths library may differ. What to look for in the summary of
+  # platform-differences is a row that does not call it.
+  platform-digests:
+    name: Tier S digests on ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: aarch64-macos
+            os: macos-15
+          - platform: x86_64-windows
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      # Not the `bench` preset: its Ninja generator would need a Visual Studio prompt.
+      # The Linux legs have zlib too; HDF5 and netCDF are in no tier S row.
+      - name: Build the operation benchmark
+        shell: bash
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.3"
+        run: |
+          cmake -S . -B build/bench-arch -DCMAKE_BUILD_TYPE=Release \
+            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF -DMESHIOPLUSPLUS_BUILD_BENCHMARKS=ON \
+            -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ -DMESHIOPLUSPLUS_ZLIB_STATIC=ON \
+            -DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
+            -DMESHIOPLUSPLUS_WITH_OCCT=OFF
+          cmake --build build/bench-arch --config Release --target meshioplusplus_bench_ops --parallel 4
+      - name: Hash every tier S row
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          mkdir -p "digests/${PLATFORM}"
+          bench="$(find build/bench-arch -name 'meshioplusplus_bench_ops' -type f -o -name 'meshioplusplus_bench_ops.exe' | head -n 1)"
+          "$bench" --tier S --runs 1 --hash --canonical --dump "digests/${PLATFORM}" > "digests/${PLATFORM}.csv"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-digests-${{ matrix.platform }}
+          path: digests/
+          retention-days: 7
+
+  platform-differences:
+    name: Digests of Apple Clang and MSVC against Linux
+    needs: [architecture-digests, platform-digests]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "*digests-*"
+          path: digests
+          merge-multiple: true
+      - name: Compare each with the Linux run of its architecture
+        run: |
+          for pair in "aarch64 aarch64-macos" "x86_64 x86_64-windows"; do
+            read -r linux other <<< "$pair"
+            {
+              echo "### $linux Linux and $other"
+              echo '```'
+              python3 tools/compare_digests.py "digests/$linux.csv" "digests/$other.csv" \
+                --dumps "digests/$linux" "digests/$other" || true
+              echo '```'
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+  architecture-parity:
+    name: Digest parity (x86_64, aarch64)
+    needs: [architecture-digests]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digests-*
+          path: digests
+          merge-multiple: true
+      - name: Compare
+        run: >-
+          python3 tools/compare_digests.py digests/x86_64.csv digests/aarch64.csv
+          --dumps digests/x86_64 digests/aarch64 --allow benchmark/arch_rows.txt

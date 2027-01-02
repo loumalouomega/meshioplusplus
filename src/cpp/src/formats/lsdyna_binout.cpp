@@ -16,6 +16,7 @@
 //
 //
 // System includes
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -203,14 +204,14 @@ public:
                     out[i] = static_cast<double>(static_cast<std::int64_t>(u));
                     break;
                 case 9: {
-                    float x;
+                    float x = NAN;
                     const auto w = static_cast<std::uint32_t>(u);
                     std::memcpy(&x, &w, 4);
                     out[i] = static_cast<double>(x);
                     break;
                 }
                 case 10: {
-                    double x;
+                    double x = NAN;
                     std::memcpy(&x, &u, 8);
                     out[i] = x;
                     break;
@@ -375,7 +376,7 @@ void lb_walk(const LbDir& rDir, std::vector<std::string>& rPath,
 }
 
 std::optional<double> lb_time(const LbArchive& rA, std::vector<std::string> Path) {
-    Path.push_back("time");
+    Path.emplace_back("time");
     const LbVar* v = rA.Var(Path);
     if (v == nullptr)
         return std::nullopt;
@@ -397,7 +398,7 @@ struct LbBinout {
                           std::pair<std::vector<double>, std::vector<std::string>>>>
         mOthers;
 
-    explicit LbBinout(const std::string& rPath) : mArchive((lb_exists(rPath), rPath)) {
+    explicit LbBinout(const std::string& rPath) : mArchive((LbExists(rPath), rPath)) {
         std::vector<std::string> path;
         lb_walk(mArchive.mRoot, path, mDatabases);
         if (mDatabases.empty())
@@ -433,7 +434,7 @@ struct LbBinout {
         }
     }
 
-    static bool lb_exists(const std::string& rPath) {
+    static bool LbExists(const std::string& rPath) {
         std::error_code ec;
         if (!fs::is_regular_file(rPath, ec))
             lb_fail("'" + rPath + "' does not exist");
@@ -478,7 +479,7 @@ std::size_t lb_latest(const std::vector<double>& rTimes, double Time) {
 void lb_metadata_text(Mesh& rMesh, const LbArchive& rA, const std::vector<std::string>& rDb,
                       const std::string& rPrefix, const ReadOptions& rOpts) {
     std::vector<std::string> meta = rDb;
-    meta.push_back("metadata");
+    meta.emplace_back("metadata");
     const LbDir* d = rA.Dir(meta);
     if (d == nullptr)
         return;
@@ -522,8 +523,8 @@ void lb_field_data(Mesh& rMesh, const LbArchive& rA, const std::vector<std::stri
         rMesh.AddFieldData(prefix + "time", std::move(a));
     }
     std::vector<std::string> meta = rDb;
-    meta.push_back("metadata");
-    meta.push_back("ids");
+    meta.emplace_back("metadata");
+    meta.emplace_back("ids");
     if (const LbVar* ids = rA.Var(meta)) {
         bool integer = false, numeric = false;
         const auto v = rA.Values(*ids, integer, numeric);
@@ -818,8 +819,8 @@ public:
     void Var(const std::string& rDir, const LbwArray& rArray) {
         const std::string what = "'" + rDir + "/" + rArray.mName + "'";
         std::string raw;
-        std::size_t count;
-        std::uint8_t code;
+        std::size_t count = 0;
+        std::uint8_t code = 0;
         if (!rArray.mLink.empty()) {
             code = kLbwLink;
             count = rArray.mLink.size();
@@ -834,7 +835,7 @@ public:
             count = rArray.mReals.size();
             for (const double v : rArray.mReals) {
                 const float f = lbw_float(v);
-                std::uint32_t bits;
+                std::uint32_t bits = 0;
                 std::memcpy(&bits, &f, 4);
                 Put(raw, bits, 4);
             }
@@ -928,6 +929,7 @@ struct LbwOutput {
 
     std::vector<std::pair<std::string, bool>> Layout() const {
         std::vector<std::pair<std::string, bool>> out;
+        out.reserve(mVars.size());
         for (const LbwArray& a : mVars)
             out.emplace_back(a.mName, a.mFloat);
         return out;
@@ -1005,7 +1007,7 @@ private:
     bool Text(LbwOutput& rOut, const std::string& rVariable,
               const std::pair<std::string, const NDArray*>& rItem) {
         const std::string name = rVariable.substr(1);
-        if (name.rfind("link=", 0) == 0) {  // `@link=<variable>`: the path the variable links to
+        if (name.starts_with("link=")) {  // `@link=<variable>`: the path the variable links to
             lbw_check_name(name.substr(5), "linked variable");
             if (detail::is_float_dtype(rItem.second->Dtype())) {
                 mDropped.insert(rItem.first);
@@ -1196,6 +1198,7 @@ public:
                 lbw_fail("a link points to '" + target + "', which is not a variable of the file");
         }
         std::vector<std::string> files;
+        files.reserve(mFiles.size());
         for (const LbwLsda& f : mFiles)
             files.push_back(f.Finish());
         return files;
@@ -1204,6 +1207,7 @@ public:
 private:
     void Nodout(const LbwOutput& rOut, std::size_t Index) {
         if (mSteps == 0) {
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): an output of nodes has them
             mIds = *rOut.mIds;
             LbwArray ids;
             ids.mName = "ids";
@@ -1211,6 +1215,7 @@ private:
             mFiles.back().Var("/nodout/metadata", ids);
             for (const LbwArray& t : rOut.mText)
                 mFiles.back().Var("/nodout/metadata", t);
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): an output of nodes has them
         } else if (rOut.Layout() != mNodoutLayout || *rOut.mIds != mIds) {
             lbw_fail("series: step " + std::to_string(Index) +
                      "'s nodes or variables differ from the first step's; a binout holds one "

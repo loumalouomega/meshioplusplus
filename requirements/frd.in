@@ -1,0 +1,3 @@
+-r build.in
+ccx2paraview==3.2.0
+vtk

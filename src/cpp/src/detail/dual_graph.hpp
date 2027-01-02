@@ -49,8 +49,7 @@
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A cell-to-cell graph in compressed-sparse-row form.
 struct DualGraphCsr {
@@ -67,5 +66,4 @@ struct DualGraphCsr {
 DualGraphCsr build_facet_dual_graph(const Mesh& rMesh, std::size_t NumCells,
                                     bool PolygonRings = false);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

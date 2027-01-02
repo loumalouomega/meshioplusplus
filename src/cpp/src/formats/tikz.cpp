@@ -118,17 +118,17 @@ void tikz_append_colorbar(std::vector<std::string>& rLines, const detail::FaceCo
 void tikz_write_surface(const std::string& rPath, const TikzWriteOptions& rOptions,
                         const detail::ProjectedSurface& rSurface, const detail::FaceColors& rColors,
                         bool Projected) {
-    const std::string& rFloatFmt = rOptions.mFloatFmt;
-    const std::optional<std::string>& rLineWidth = rOptions.mLineWidth;
-    const std::string& rDraw = rOptions.mDraw;
+    const std::string& r_float_fmt = rOptions.mFloatFmt;
+    const std::optional<std::string>& r_line_width = rOptions.mLineWidth;
+    const std::string& r_draw = rOptions.mDraw;
     const std::vector<double>& x = rSurface.mX;
     const std::vector<double>& y = rSurface.mY;
 
     // Per-path style option lists.
-    const std::string fill_style = tikz_fill_style(rOptions.mFill, rDraw, rLineWidth);
-    std::string line_style = "draw=" + rDraw;
-    if (rLineWidth.has_value())
-        line_style += ", line width=" + *rLineWidth;
+    const std::string fill_style = tikz_fill_style(rOptions.mFill, r_draw, r_line_width);
+    std::string line_style = "draw=" + r_draw;
+    if (r_line_width.has_value())
+        line_style += ", line width=" + *r_line_width;
 
     std::vector<std::string> lines;
     for (std::size_t f = 0; f < rSurface.mFaces.size(); ++f) {
@@ -138,8 +138,8 @@ void tikz_write_surface(const std::string& rPath, const TikzWriteOptions& rOptio
             if (k)
                 path += " -- ";
             const std::size_t p = static_cast<std::size_t>(face.mNodes[k]);
-            path += "(" + detail::drawing_fmt_num(x[p], rFloatFmt) + "," +
-                    detail::drawing_fmt_num(y[p], rFloatFmt) + ")";
+            path += "(" + detail::drawing_fmt_num(x[p], r_float_fmt) + "," +
+                    detail::drawing_fmt_num(y[p], r_float_fmt) + ")";
         }
         if (face.mIsLine) {
             lines.push_back("  \\draw[" + line_style + "] " + path + ";");
@@ -147,7 +147,7 @@ void tikz_write_surface(const std::string& rPath, const TikzWriteOptions& rOptio
             const std::optional<detail::Rgb> c = rColors.Color(f);
             const std::string fill_color =
                 c.has_value() ? tikz_color_rgb(*c) : rOptions.mColoring.mNanColor;
-            lines.push_back("  \\draw[" + tikz_fill_style(fill_color, rDraw, rLineWidth) + "] " +
+            lines.push_back("  \\draw[" + tikz_fill_style(fill_color, r_draw, r_line_width) + "] " +
                             path + " -- cycle;");
         } else {
             lines.push_back("  \\draw[" + fill_style + "] " + path + " -- cycle;");
@@ -162,7 +162,7 @@ void tikz_write_surface(const std::string& rPath, const TikzWriteOptions& rOptio
             min_y = std::min(min_y, y[i]);
             max_y = std::max(max_y, y[i]);
         }
-        tikz_append_colorbar(lines, rColors, min_x, max_x, min_y, max_y, rFloatFmt);
+        tikz_append_colorbar(lines, rColors, min_x, max_x, min_y, max_y, r_float_fmt);
     }
 
     // tikzpicture options (scale / line width) -- emitted only when set.
@@ -172,10 +172,10 @@ void tikz_write_surface(const std::string& rPath, const TikzWriteOptions& rOptio
         detail::snprintf_c(buf, sizeof(buf), "scale=%g", *rOptions.mScale);
         pic_opts = buf;
     }
-    if (rLineWidth.has_value()) {
+    if (r_line_width.has_value()) {
         if (!pic_opts.empty())
             pic_opts += ", ";
-        pic_opts += "line width=" + *rLineWidth;
+        pic_opts += "line width=" + *r_line_width;
     }
     const std::string pic_opt_str = pic_opts.empty() ? "" : ("[" + pic_opts + "]");
 
@@ -184,23 +184,23 @@ void tikz_write_surface(const std::string& rPath, const TikzWriteOptions& rOptio
                                       rOptions.mView.mRoll)
                   : tikz_marker_lines(false, 0.0, 0.0, 0.0);
     if (rOptions.mStandalone) {
-        out.push_back("\\documentclass{standalone}");
-        out.push_back("\\usepackage{tikz}");
-        out.push_back("\\begin{document}");
+        out.emplace_back("\\documentclass{standalone}");
+        out.emplace_back("\\usepackage{tikz}");
+        out.emplace_back("\\begin{document}");
     }
     out.push_back("\\begin{tikzpicture}" + pic_opt_str);
     for (const auto& l : lines)
         out.push_back(l);
-    out.push_back("\\end{tikzpicture}");
+    out.emplace_back("\\end{tikzpicture}");
     if (rOptions.mStandalone)
-        out.push_back("\\end{document}");
+        out.emplace_back("\\end{document}");
 
     auto os = detail::make_classic_ofstream(rPath, std::ios::binary);
     if (!os)
         throw WriteError("Could not open file for writing: " + rPath);
 
-    for (std::size_t i = 0; i < out.size(); ++i)
-        os << out[i] << '\n';
+    for (const auto& line : out)
+        os << line << '\n';
 }
 
 // ---------------------------------------------------------------------------

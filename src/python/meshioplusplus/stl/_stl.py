@@ -11,6 +11,7 @@ from typing import Union
 import numpy as np
 
 from .. import _provenance
+from .. import _read_limits as read_limits
 from .._common import warn
 from .._exceptions import ReadError
 from .._files import open_file
@@ -35,7 +36,7 @@ def read(filename):
             return _read_ascii(f)
 
         f.read(80)
-        num_triangles = np.fromfile(f, count=1, dtype="<u4")[0]
+        num_triangles = read_limits.fromfile(f, count=1, dtype="<u4")[0]
         # for each triangle, one has 3 float32 (facet normal), 9 float32 (facet),
         # and 1 int16 (attribute count), 50 bytes in total
         if 84 + num_triangles * 50 == filesize_bytes:
@@ -70,6 +71,8 @@ def iter_loadtxt(
 
         for line in infile:
             line = line.decode().strip()
+            if not line:
+                continue
             if line.startswith(comments):
                 if solids is not None and line.startswith("solid"):
                     solids.append((line[5:].strip(), nrows // 4))
@@ -79,7 +82,10 @@ def iter_loadtxt(
             items = line.split()[-3:]
             usecols_ = range(len(items)) if usecols is None else usecols
             for idx in usecols_:
-                yield dtype(items[idx])
+                try:
+                    yield dtype(items[idx])
+                except ValueError:
+                    raise ReadError(f"STL: '{line[:60]}' is no facet line") from None
 
         if items is None:
             iter_loadtxt.rowlength = 3
@@ -134,7 +140,11 @@ def _read_ascii(f, header=None):
     )
 
     if data.shape[0] % 4 != 0:
-        raise ReadError()
+        raise ReadError("STL: a facet is not a normal and three vertices")
+    if data.shape[0] == 0 and not solids:
+        raise ReadError(
+            "STL: neither a binary file of the size it declares nor an ASCII one"
+        )
 
     # split off the facet normals
     facet_rows = np.zeros(len(data), dtype=bool)
@@ -194,7 +204,7 @@ def data_from_facets(facets):
 def _read_binary(f, num_triangles: int):
     # for each triangle, one has 3 float32 (facet normal), 9 float32 (facet), and 1
     # int16 (attribute count)
-    out = np.fromfile(
+    out = read_limits.fromfile(
         f,
         count=num_triangles,
         dtype=np.dtype(

@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -32,12 +33,15 @@
  *    literal `"point"`. A constructed element records its construction, so a
  *    run re-evaluates the whole spec in order and a refit propagates;
  *  - **dimensions**: `"distance"` and `"angle"` between two elements, with an
- *    optional `"nominal"` and `"tolerance"` (PASS when within);
+ *    optional `"nominal"` and `"tolerance"` (PASS when within; a number, or
+ *    `[lower, upper]`), and `"diameter"` and `"radius"` of one;
  *  - **tolerances**: form (`"flatness"`, `"cylindricity"`, `"sphericity"`,
  *    `"circularity"`), orientation (`"parallelism"`, `"perpendicularity"`,
  *    `"angularity"` at a `"basic_angle"`) and location (`"coaxiality"`,
- *    `"concentricity"`) of a `"feature"` against a `"datum"`, with an optional
- *    `"limit"` (PASS when within);
+ *    `"concentricity"`) of a `"feature"` against a `"datum"`, and
+ *    `"position"` and `"surface_profile"` against a `"nominal"` element, with
+ *    an optional `"limit"` (PASS when within);
+ *  - `"pmi"`: the callouts a STEP file carries, as elements and checks;
  *  - `"criterion"`: the reference the form tolerances are measured against
  *    (`fit_primitives`' criterion; least squares by default).
  *
@@ -103,8 +107,9 @@ struct MeasureCheck {
     double mValue = 0.0;
     bool mHasNominal = false;
     double mNominal = 0.0;
-    bool mHasTolerance = false;  ///< dimensions: +- tolerance; tolerances: the limit
-    double mTolerance = 0.0;
+    bool mHasTolerance = false;  ///< dimensions: within the limits; tolerances: the limit
+    double mTolerance = 0.0;     ///< dimensions: the upper limit of the deviation
+    double mLower = 0.0;         ///< dimensions: its lower limit, `-mTolerance` as a rule
     double mDeviation = 0.0;  ///< dimensions: value - nominal
     bool mPass = true;        ///< true without a nominal or limit
 };
@@ -118,6 +123,8 @@ struct MeasureResult {
     std::string mTableJson;   ///< the element table
     std::string mReportJson;  ///< elements, dimensions, tolerances, num_fail
     std::vector<std::string> mWarnings;
+    /// The `"pmi"` callouts that were not measured: name and reason.
+    std::vector<std::pair<std::string, std::string>> mSkipped;
 };
 
 /**

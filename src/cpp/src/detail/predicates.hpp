@@ -83,8 +83,7 @@
  * no state, so safe from any thread.
  */
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 double orient2d(const double* pA, const double* pB, const double* pC);
 double incircle(const double* pA, const double* pB, const double* pC, const double* pD);
@@ -113,5 +112,4 @@ int insphere_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC
 /// exactly, `x` the rounded product.
 void predicates_two_product(double A, double B, double& rX, double& rY);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

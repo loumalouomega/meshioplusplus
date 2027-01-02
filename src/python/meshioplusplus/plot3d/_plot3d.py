@@ -233,42 +233,105 @@ def _check_same(header_rows, dims, extra=False):
     return True
 
 
-def _add_solution(mesh, shape, path):
+def _overflow_shape(stream, shape):
+    """``(head, real width, nq, nqc)`` when the records are exactly OVERFLOW's: ``nq``
+    and ``nqc`` after the dimensions, ``13 + max(2, nqc)`` references with the integer
+    ``igam`` after the seventh."""
+    multi, dim, _, _, _, dims, _ = shape
+    if not stream.fortran or dim != 3:
+        return None
+    header = _header(stream, multi, 3, stream.big, 0)
+    if header is None or not _check_same(header[0], dims):
+        return None
+    head = header[1]
+    nq = stream.int_at(head, stream.big)
+    nqc = stream.int_at(head + 4, stream.big)
+    if nq is None or nqc is None or nq < 5 or nqc < 0 or (nqc > 0 and nq < 6 + nqc):
+        return None
+    for w in (4, 8):
+        records = ([4] if multi else []) + [12 * len(dims) + 8]
+        for d in dims:
+            records += [(13 + max(2, nqc)) * w + 4, d[0] * d[1] * d[2] * nq * w]
+        if records == stream.records:
+            return head + 8, w, nq, nqc
+    return None
+
+
+def _solution_shape(stream, shape):
+    """``(head, real width, big, variables, species, overflow)`` of a ``.q`` file:
+    OVERFLOW's layout, whose record sizes say so (its bytes can add up to the
+    other's); or PLOT3D's own, exactly or (a raw file) with only zero bytes after its
+    values, as NASA's blunt fin has."""
+    found = _overflow_shape(stream, shape)
+    if found is not None:
+        head, w, nq, nqc = found
+        return head, w, stream.big, nq, nqc, True
     multi, dim, _, _, big0, dims, _ = shape
-    stream = _Stream(path)
     nvar = dim + 2
-    for big in _bigs(stream, big0):
-        header = _header(stream, multi, dim, big, 0)
-        if header is None or not _check_same(header[0], dims):
-            continue
-        rows, head = header
-        for w in (8,) if stream.ascii else (4, 8):
-            ru = stream.real_unit(w)
-            total = head + sum((4 + d[0] * d[1] * d[2] * nvar) * ru for d in dims)
-            if total != stream.size():
+    raw = not stream.ascii and not stream.fortran
+    for padded in (False, True) if raw else (False,):
+        for big in _bigs(stream, big0):
+            header = _header(stream, multi, dim, big, 0)
+            if header is None or not _check_same(header[0], dims):
                 continue
-            rho, mom, energy, ref = [], [], [], []
-            at = head
-            for d in dims:
-                np_ = d[0] * d[1] * d[2]
-                ref.append(stream.reals(at, 4, w, big))
-                at += 4 * ru
-                values = stream.reals(at, np_ * nvar, w, big).reshape(nvar, np_)
-                at += np_ * nvar * ru
-                rho.append(values[0])
-                m = np.zeros((np_, 3))
-                m[:, : nvar - 2] = values[1 : nvar - 1].T
-                mom.append(m)
-                energy.append(values[nvar - 1])
-            mesh.point_data["density"] = np.concatenate(rho)
-            mesh.point_data["momentum"] = np.concatenate(mom)
-            mesh.point_data["energy"] = np.concatenate(energy)
-            mesh.field_data["plot3d:q_reference"] = np.asarray(ref, dtype=np.float64)
-            return
-    raise ReadError(
-        f"meshio++: plot3d: '{path}' is not a PLOT3D solution for this grid (block "
-        "count, dimensions or size disagree)"
-    )
+            head = header[1]
+            for w in (8,) if stream.ascii else (4, 8):
+                ru = stream.real_unit(w)
+                total = head + sum((4 + d[0] * d[1] * d[2] * nvar) * ru for d in dims)
+                if padded:
+                    fits = total < stream.size() and not any(stream.bytes[total:])
+                else:
+                    fits = total == stream.size()
+                if fits:
+                    return head, w, big, nvar, 0, False
+    return None
+
+
+def _add_solution(mesh, shape, path):
+    _, dim, _, _, _, dims, _ = shape
+    stream = _Stream(path)
+    found = _solution_shape(stream, shape)
+    if found is None:
+        raise ReadError(
+            f"meshio++: plot3d: '{path}' is not a PLOT3D or OVERFLOW solution for this "
+            "grid (block count, dimensions or size disagree)"
+        )
+    at, w, big, nvar, nqc, overflow = found
+    ru = stream.real_unit(w)
+    refs, more, blocks = [], [], []
+    for d in dims:
+        np_ = d[0] * d[1] * d[2]
+        if overflow:
+            first = stream.reals(at, 7, w, big)
+            igam = stream.ints(at + 7 * ru, 1, big)
+            rest = stream.reals(at + 7 * ru + 4, 6 + max(2, nqc), w, big)
+            at += (13 + max(2, nqc)) * ru + 4
+            refs.append(first[:4])
+            more.append(np.concatenate([first[4:], igam, rest]))
+        else:
+            refs.append(stream.reals(at, 4, w, big))
+            at += 4 * ru
+        blocks.append(stream.reals(at, np_ * nvar, w, big).reshape(nvar, np_))
+        at += np_ * nvar * ru
+    values = np.concatenate(blocks, axis=1)
+    momentum = np.zeros((values.shape[1], 3))
+    momentum[:, :dim] = values[1 : dim + 1].T
+    mesh.point_data["density"] = values[0].copy()
+    mesh.point_data["momentum"] = momentum
+    mesh.point_data["energy"] = values[dim + 1].copy()
+    mesh.field_data["plot3d:q_reference"] = np.asarray(refs, dtype=np.float64)
+    if nvar > dim + 2:
+        mesh.point_data["gamma"] = values[dim + 2].copy()
+    species = values[dim + 3 : dim + 3 + nqc]
+    turbulence = values[dim + 3 + nqc :]
+    for name, columns in (("species", species), ("turbulence", turbulence)):
+        if len(columns):
+            data = columns[0].copy() if len(columns) == 1 else columns.T.copy()
+            mesh.point_data[f"plot3d:{name}"] = data
+    if overflow:
+        mesh.field_data["plot3d:overflow_reference"] = np.asarray(
+            more, dtype=np.float64
+        )
 
 
 def _add_function(mesh, shape, path):
@@ -322,7 +385,8 @@ def read(
     """Read a PLOT3D grid; see the module docstring.
 
     :param solution: a ``.q`` file read as ``density``, ``momentum`` and ``energy``
-        point data (its reference values to ``field_data["plot3d:q_reference"]``).
+        point data (its reference values to ``field_data["plot3d:q_reference"]``), and
+        what an OVERFLOW one adds.
     :param function: a ``.f`` function file read as ``plot3d:f`` point data.
     :param precision: ``"single"`` or ``"double"`` (4 or 8), when the size cannot tell.
     :param multiblock: ``True`` or ``False``, likewise.

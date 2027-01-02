@@ -27,6 +27,7 @@
 
 #include <cstddef>
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <set>
 #include <string>
@@ -266,6 +267,56 @@ TEST(Exodus, ElementAttributesRoundTripAsCellData) {
     EXPECT_DOUBLE_EQ(again.As<double>()[2], 0.125);
 }
 
+// One zero of the truth table: `vals_elem_var1eb2` is not in the file. The values of the
+// blocks around it used to slide onto its cells, and the last block read past the end.
+TEST(Exodus, AVariableAbsentFromABlockIsNanThere) {
+    const std::string path = mt::temp_path(".e");
+    int nc = 0;
+    ASSERT_EQ(nc_create(path.c_str(), NC_CLOBBER, &nc), NC_NOERR);
+    int one = 0, two = 0, step = 0, nodes = 0, four = 0, len = 0;
+    nc_def_dim(nc, "one", 1, &one);
+    nc_def_dim(nc, "two", 2, &two);
+    nc_def_dim(nc, "time_step", 1, &step);
+    nc_def_dim(nc, "num_nodes", 5, &nodes);
+    nc_def_dim(nc, "four", 4, &four);
+    nc_def_dim(nc, "len_string", 2, &len);
+    int axes[3], connect[3], values[2], name = 0;
+    const char* axis_names[3] = {"coordx", "coordy", "coordz"};
+    for (int k = 0; k < 3; ++k)
+        nc_def_var(nc, axis_names[k], NC_DOUBLE, 1, &nodes, &axes[k]);
+    const int first[2] = {two, four}, other[2] = {one, four};
+    nc_def_var(nc, "connect1", NC_INT, 2, first, &connect[0]);
+    nc_def_var(nc, "connect2", NC_INT, 2, other, &connect[1]);
+    nc_def_var(nc, "connect3", NC_INT, 2, other, &connect[2]);
+    for (const int id : connect)
+        nc_put_att_text(nc, id, "elem_type", 5, "TETRA");
+    const int in_first[2] = {step, two}, in_third[2] = {step, one}, name_dims[2] = {one, len};
+    nc_def_var(nc, "vals_elem_var1eb1", NC_DOUBLE, 2, in_first, &values[0]);
+    nc_def_var(nc, "vals_elem_var1eb3", NC_DOUBLE, 2, in_third, &values[1]);
+    nc_def_var(nc, "name_elem_var", NC_CHAR, 2, name_dims, &name);
+    ASSERT_EQ(nc_enddef(nc), NC_NOERR);
+    const double coords[3][5] = {{0, 1, 0, 0, 1}, {0, 0, 1, 0, 1}, {0, 0, 0, 1, 1}};
+    for (int k = 0; k < 3; ++k)
+        nc_put_var_double(nc, axes[k], coords[k]);
+    const int cells[8] = {1, 2, 3, 4, 2, 3, 4, 5};
+    nc_put_var_int(nc, connect[0], cells);
+    nc_put_var_int(nc, connect[1], cells);
+    nc_put_var_int(nc, connect[2], cells + 4);
+    const double in_one[2] = {1.0, 2.0}, in_three = 3.0;
+    nc_put_var_double(nc, values[0], in_one);
+    nc_put_var_double(nc, values[1], &in_three);
+    nc_put_var_text(nc, name, "p\0");
+    ASSERT_EQ(nc_close(nc), NC_NOERR);
+
+    const meshioplusplus::Mesh mesh = meshioplusplus::read_exodus(path);
+    std::filesystem::remove(path);
+    ASSERT_EQ(mesh.CellDataNumBlocks("p"), 3u);
+    EXPECT_EQ(mesh.CellData("p", 0).As<double>()[1], 2.0);
+    ASSERT_EQ(mesh.CellData("p", 1).Size(), 1u);
+    EXPECT_TRUE(std::isnan(mesh.CellData("p", 1).As<double>()[0]));
+    EXPECT_EQ(mesh.CellData("p", 2).As<double>()[0], 3.0);
+}
+
 TEST(Exodus, CellDataRoundTripsAsElementVariables) {
     // v9.9.0: this writer emitted no `vals_elem_var` at all, so every ordinary
     // cell_data array was silently dropped while point_data round-tripped.
@@ -323,6 +374,36 @@ TEST(Exodus, MultiComponentCellDataRoundTrips) {
     EXPECT_EQ(got.Shape()[1], 3u);
     for (std::size_t i = 0; i < 6; ++i)
         EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(got, i), static_cast<double>(i));
+}
+
+TEST(Exodus, ArraysOfAnyShapeComeBackAsTheyWere) {
+    // Exodus has scalar variables only: one per component, joined again on reading.
+    const std::string p = mt::temp_path(".e");
+    meshioplusplus::Mesh m;
+    m.AssignPoints(mt::points_from({{0, 0, 0}, {1, 0, 0}, {1, 1, 0}, {0, 1, 0}}));
+    m.AddCellBlock("triangle", mt::conn_from({{0, 1, 2}, {0, 2, 3}}));
+    meshioplusplus::NDArray velocity(meshioplusplus::DType::Int32, {4, 3});
+    for (std::size_t i = 0; i < 12; ++i)
+        velocity.As<std::int32_t>()[i] = static_cast<std::int32_t>(i);
+    m.AddPointData("U", std::move(velocity));
+    meshioplusplus::NDArray tensor(meshioplusplus::DType::Float32, {2, 2, 2});
+    for (std::size_t i = 0; i < 8; ++i)
+        tensor.As<float>()[i] = static_cast<float>(i);
+    m.AddCellData("F", {std::move(tensor)});
+    meshioplusplus::write_exodus(p, m);
+    const meshioplusplus::Mesh back = meshioplusplus::read_exodus(p);
+    std::filesystem::remove(p);
+
+    const meshioplusplus::NDArray& u = back.PointData("U");
+    ASSERT_EQ(u.Dtype(), meshioplusplus::DType::Int32);
+    ASSERT_EQ(u.Shape(), (std::vector<std::size_t>{4, 3}));
+    for (std::size_t i = 0; i < 12; ++i)
+        EXPECT_EQ(u.As<std::int32_t>()[i], static_cast<std::int32_t>(i));
+    const meshioplusplus::NDArray& f = back.CellData("F", 0);
+    ASSERT_EQ(f.Dtype(), meshioplusplus::DType::Float32);
+    ASSERT_EQ(f.Shape(), (std::vector<std::size_t>{2, 2, 2}));
+    for (std::size_t i = 0; i < 8; ++i)
+        EXPECT_EQ(f.As<float>()[i], static_cast<float>(i));
 }
 
 TEST(Exodus, BlockNamesRoundTripThroughCellRegions) {

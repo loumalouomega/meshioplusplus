@@ -46,10 +46,12 @@ def test_vtm_nested_hierarchy_roundtrip(tmp_path):
     assert 'name="Skin"' in xml
     assert 'name="EmptySubassembly"' in xml
 
-    back = mp.read(out)
-    names = sorted(r.name for r in back.regions if r.kind == "cell")
-    assert names == ["Vehicle/Fuselage/Core", "Vehicle/Wing/Skin"]
-    assert back.field_data["meshio:tree"] == ["Vehicle/EmptySubassembly"]
+    from meshioplusplus.vtm import _vtm
+
+    for back in (mp.read(out), _vtm.read(out)):
+        names = sorted(r.name for r in back.regions if r.kind == "cell")
+        assert names == ["Vehicle/Fuselage/Core", "Vehicle/Wing/Skin"]
+        assert back.field_data["meshio:tree"] == ["Vehicle/EmptySubassembly"]
 
 
 def test_vtkhdf_nested_assembly_roundtrip(tmp_path):

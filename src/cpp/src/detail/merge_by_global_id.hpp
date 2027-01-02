@@ -14,7 +14,7 @@
  * - one point per distinct global node id, in ascending id order, its
  *   coordinates and point data taken from the first piece that has it;
  * - its cells grouped by (cell type, the first cell region holding the block's
- *   first cell), groups in order of first appearance over the pieces, each
+ *   first cell), groups in order of their smallest global cell id, each
  *   group's cells in ascending global cell id, a cell two pieces share kept
  *   once (the first piece's);
  * - `global:node_id` and `global:cell_id` when they are not the identity

@@ -17,19 +17,15 @@
 //
 
 // System includes
+#include <algorithm>
 #include <cstdint>
 #include <fstream>
-#include <iterator>
-#include <optional>
+#include <initializer_list>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
-
-// External includes
-#ifdef MESHIOPLUSPLUS_HAS_JSON
-#include <nlohmann/json.hpp>  // IWYU pragma: keep
-#endif
 
 // Project includes
 #include "meshioplusplus/detail/classic_stream.hpp"
@@ -37,83 +33,41 @@
 #include "meshioplusplus/operations/pipeline.hpp"
 #include "meshioplusplus/operations/sequence.hpp"
 #include "pipeline_internal.hpp"
+#include "../detail/json_value.hpp"
 
 namespace meshioplusplus {
 
-// --------------------------------------------------------------------------
-// JSON front-end. Everything below is a thin, strict mapping from a
-// settings.json document onto the typed model above; the vendored
-// nlohmann/json never appears outside this section (or this file).
-// --------------------------------------------------------------------------
-
-bool pipeline_has_json() noexcept {
-#ifdef MESHIOPLUSPLUS_HAS_JSON
-    return true;
-#else
-    return false;
-#endif
-}
-
-#ifndef MESHIOPLUSPLUS_HAS_JSON
-
 namespace {
-[[noreturn]] void pipe_no_json() {
-    throw std::runtime_error(
-        "meshio++: pipeline: this build has no JSON parser; rebuild with "
-        "-DMESHIOPLUSPLUS_WITH_JSON=ON (after `git submodule update --init "
-        "src/cpp/third_party/json`)");
-}
+using pipe_json = detail::JsonValue;
 }  // namespace
 
-Pipeline parse_pipeline_json(const std::string&) {
-    pipe_no_json();
-}
-Pipeline parse_pipeline_file(const std::string&) {
-    pipe_no_json();
-}
-PipelineReport run_pipeline_json(const std::string&) {
-    pipe_no_json();
-}
-PipelineReport run_pipeline_file(const std::string&) {
-    pipe_no_json();
-}
+// --------------------------------------------------------------------------
+// JSON front-end. Everything below is a thin, strict mapping from a
+// settings.json document onto the typed model above, over the core's own
+// parser (detail/json_value.hpp).
+// --------------------------------------------------------------------------
 
-std::string pipeline_report_json(const PipelineReport&) {
-    pipe_no_json();
+// Every build has the parser; the query stays for the callers that ask.
+bool pipeline_has_json() noexcept {
+    return true;
 }
-
-// The sequence document shares this parser, and therefore this guard: the
-// typed sequence driver in operations/sequence.cpp compiles either way, but a
-// settings document cannot be read without a JSON parser.
-SequencePipeline parse_sequence_json(const std::string&) {
-    pipe_no_json();
-}
-SequencePipeline parse_sequence_file(const std::string&) {
-    pipe_no_json();
-}
-PipelineReport run_sequence_json(const std::string&) {
-    pipe_no_json();
-}
-PipelineReport run_sequence_file(const std::string&) {
-    pipe_no_json();
-}
-
-#else  // MESHIOPLUSPLUS_HAS_JSON
 
 std::string pipeline_report_json(const PipelineReport& rReport) {
-    auto steps = nlohmann::json::array();
+    pipe_json document = pipe_json::Object();
+    pipe_json& r_steps = document.Add("steps", pipe_json::Array());
     for (const auto& entry : rReport.mSteps) {
-        nlohmann::json step = {{"op", entry.mOp}};
+        pipe_json& r_step = r_steps.Push(pipe_json::Object());
+        r_step.Add("op", pipe_json::String(entry.mOp));
         for (const auto& [name, value] : entry.mCounters)
-            step[name] = std::isfinite(value) ? nlohmann::json(value) : nlohmann::json(nullptr);
-        steps.push_back(std::move(step));
+            r_step.Add(name, pipe_json::Number(value));  // a non-finite one is written as null
     }
-    return nlohmann::json{{"steps", std::move(steps)}, {"warnings", rReport.mWarnings}}.dump();
+    pipe_json& r_warnings = document.Add("warnings", pipe_json::Array());
+    for (const std::string& r_warning : rReport.mWarnings)
+        r_warnings.Push(pipe_json::String(r_warning));
+    return detail::write_json(document, 0);
 }
 
 namespace {
-
-using pipe_json = nlohmann::json;
 
 [[noreturn]] void pipe_schema_error(const std::string& rWhat) {
     throw std::invalid_argument("meshio++: pipeline: " + rWhat);
@@ -122,9 +76,9 @@ using pipe_json = nlohmann::json;
 /// Strict object-key check: every present key must be in `rAllowed`.
 void pipe_check_keys(const pipe_json& rObject, const char* pWhere,
                      std::initializer_list<const char*> rAllowed) {
-    for (const auto& item : rObject.items()) {
+    for (const detail::JsonMember& r_item : rObject.mMembers) {
         const bool known = std::any_of(rAllowed.begin(), rAllowed.end(),
-                                       [&](const char* pKey) { return item.key() == pKey; });
+                                       [&](const char* pKey) { return r_item.mKey == pKey; });
         if (!known) {
             std::string keys;
             for (const char* k : rAllowed) {
@@ -132,15 +86,18 @@ void pipe_check_keys(const pipe_json& rObject, const char* pWhere,
                     keys += ", ";
                 keys += k;
             }
-            pipe_schema_error("unknown key '" + item.key() + "' in " + pWhere + " (known: " + keys +
-                              ")");
+            pipe_schema_error("unknown key '" + r_item.mKey + "' in " + pWhere +
+                              " (known: " + keys + ")");
         }
     }
 }
 
+/// The member named @p pKey, the last one of a repeated key (as Python's json), or null.
 const pipe_json* pipe_get(const pipe_json& rObject, const char* pKey) {
-    auto it = rObject.find(pKey);
-    return it == rObject.end() ? nullptr : &*it;
+    const auto it =
+        std::find_if(rObject.mMembers.rbegin(), rObject.mMembers.rend(),
+                     [&](const detail::JsonMember& rItem) { return rItem.mKey == pKey; });
+    return it == rObject.mMembers.rend() ? nullptr : &it->mValue;
 }
 
 std::string pipe_get_string(const pipe_json& rObject, const char* pKey, const char* pWhere,
@@ -151,53 +108,73 @@ std::string pipe_get_string(const pipe_json& rObject, const char* pKey, const ch
             pipe_schema_error(std::string(pWhere) + "." + pKey + " is required");
         return "";
     }
-    if (!v->is_string())
+    if (!v->IsString())
         pipe_schema_error(std::string(pWhere) + "." + pKey + " must be a string");
-    return v->get<std::string>();
+    return v->mString;
 }
 
 bool pipe_get_bool(const pipe_json& rObject, const char* pKey, const char* pWhere, bool fallback) {
     const pipe_json* v = pipe_get(rObject, pKey);
     if (!v)
         return fallback;
-    if (!v->is_boolean())
+    if (!v->IsBool())
         pipe_schema_error(std::string(pWhere) + "." + pKey + " must be a boolean");
-    return v->get<bool>();
+    return v->mBool;
 }
+
+}  // namespace
 
 /// One step-parameter value. Arrays must be homogeneous; nested objects have
 /// no place in the flat step vocabulary.
-PipelineValue pipe_value_from_json(const pipe_json& rValue, const std::string& rContext) {
-    if (rValue.is_boolean())
-        return rValue.get<bool>();
-    if (rValue.is_number_integer() || rValue.is_number_unsigned())
-        return rValue.get<std::int64_t>();
-    if (rValue.is_number_float())
-        return rValue.get<double>();
-    if (rValue.is_string())
-        return rValue.get<std::string>();
-    if (rValue.is_array()) {
-        bool all_int = true, all_num = true, all_str = true;
-        for (const auto& e : rValue) {
-            all_int = all_int && (e.is_number_integer() || e.is_number_unsigned());
-            all_num = all_num && e.is_number();
-            all_str = all_str && e.is_string();
-        }
-        // An empty array carries no element type; the typed getters accept any
-        // empty vector alternative as "empty of my type".
-        if (rValue.empty())
-            return std::vector<std::string>{};
-        if (all_int)
-            return rValue.get<std::vector<std::int64_t> >();
-        if (all_num)
-            return rValue.get<std::vector<double> >();
-        if (all_str)
-            return rValue.get<std::vector<std::string> >();
-        pipe_schema_error(rContext + " must be a homogeneous array of numbers or strings");
+PipelineValue detail::pipe_value_from_json(const JsonValue& rValue, const std::string& rContext) {
+    if (rValue.IsBool())
+        return rValue.mBool;
+    if (rValue.IsNumber())
+        return rValue.mIsInteger ? PipelineValue(rValue.mInteger) : PipelineValue(rValue.mNumber);
+    if (rValue.IsString())
+        return rValue.mString;
+    if (!rValue.IsArray())
+        pipe_schema_error(rContext +
+                          " has an unsupported value type (objects and null are "
+                          "not step parameters)");
+    // An empty array carries no element type; the typed getters accept any
+    // empty vector alternative as "empty of my type".
+    const auto all = [&](bool (*pTest)(const pipe_json&)) {
+        return std::all_of(rValue.mItems.begin(), rValue.mItems.end(), pTest);
+    };
+    if (all([](const pipe_json& rItem) { return rItem.IsString(); })) {
+        std::vector<std::string> out;
+        out.reserve(rValue.mItems.size());
+        for (const pipe_json& r_item : rValue.mItems)
+            out.push_back(r_item.mString);
+        return out;
     }
-    pipe_schema_error(rContext +
-                      " has an unsupported value type (objects and null are "
-                      "not step parameters)");
+    if (all([](const pipe_json& rItem) { return rItem.IsNumber() && rItem.mIsInteger; })) {
+        std::vector<std::int64_t> out;
+        out.reserve(rValue.mItems.size());
+        for (const pipe_json& r_item : rValue.mItems)
+            out.push_back(r_item.mInteger);
+        return out;
+    }
+    if (all([](const pipe_json& rItem) { return rItem.IsNumber(); })) {
+        std::vector<double> out;
+        out.reserve(rValue.mItems.size());
+        for (const pipe_json& r_item : rValue.mItems)
+            out.push_back(r_item.mNumber);
+        return out;
+    }
+    pipe_schema_error(rContext + " must be a homogeneous array of numbers or strings");
+}
+
+namespace {
+
+/// An integer that fits an `int`, or @p rWhat as a schema error.
+int pipe_int(const pipe_json& rValue, const std::string& rWhat) {
+    if (!rValue.IsNumber() || !rValue.mIsInteger ||
+        rValue.mInteger < std::numeric_limits<int>::min() ||
+        rValue.mInteger > std::numeric_limits<int>::max())
+        pipe_schema_error(rWhat);
+    return static_cast<int>(rValue.mInteger);
 }
 
 /// A parsed document, plus whether it used any of the sequence-only keys.
@@ -215,7 +192,7 @@ struct PipeDocument {
 };
 
 SequenceInput pipe_sequence_input_from_json(const pipe_json& rInput, bool& rSequenceKeys) {
-    if (!rInput.is_object())
+    if (!rInput.IsObject())
         pipe_schema_error("Input must be an object");
     pipe_check_keys(rInput, "Input",
                     {"Path", "Format", "Options", "Pattern", "Paths", "Times", "TimeFrom"});
@@ -239,12 +216,12 @@ SequenceInput pipe_sequence_input_from_json(const pipe_json& rInput, bool& rSequ
             pipe_schema_error("Input.Pattern must not be empty");
     } else {
         rSequenceKeys = true;
-        if (!paths->is_array() || paths->empty())
+        if (!paths->IsArray() || paths->mItems.empty())
             pipe_schema_error("Input.Paths must be a non-empty array of strings");
-        for (const auto& e : *paths) {
-            if (!e.is_string())
+        for (const pipe_json& e : paths->mItems) {
+            if (!e.IsString())
                 pipe_schema_error("Input.Paths must be a non-empty array of strings");
-            input.mPaths.push_back(e.get<std::string>());
+            input.mPaths.push_back(e.mString);
         }
         // An explicit list is a stated order, so it is not re-sorted; the
         // caller asked for these files in this order.
@@ -253,12 +230,12 @@ SequenceInput pipe_sequence_input_from_json(const pipe_json& rInput, bool& rSequ
 
     if (const pipe_json* times = pipe_get(rInput, "Times")) {
         rSequenceKeys = true;
-        if (!times->is_array())
+        if (!times->IsArray())
             pipe_schema_error("Input.Times must be an array of numbers");
-        for (const auto& e : *times) {
-            if (!e.is_number())
+        for (const pipe_json& e : times->mItems) {
+            if (!e.IsNumber())
                 pipe_schema_error("Input.Times must be an array of numbers");
-            input.mTimes.push_back(e.get<double>());
+            input.mTimes.push_back(e.mNumber);
         }
     }
     if (pipe_get(rInput, "TimeFrom")) {
@@ -268,25 +245,23 @@ SequenceInput pipe_sequence_input_from_json(const pipe_json& rInput, bool& rSequ
 
     input.mFormat = pipe_get_string(rInput, "Format", "Input");
     if (const pipe_json* opts = pipe_get(rInput, "Options")) {
-        if (!opts->is_object())
+        if (!opts->IsObject())
             pipe_schema_error("Input.Options must be an object");
         pipe_check_keys(*opts, "Input.Options",
                         {"PointsOnly", "DataArrays", "TimeStep", "Lenient", "Mmap"});
         input.mOptions.mPointsOnly = pipe_get_bool(*opts, "PointsOnly", "Input.Options", false);
         input.mOptions.mLenient = pipe_get_bool(*opts, "Lenient", "Input.Options", false);
         if (const pipe_json* v = pipe_get(*opts, "TimeStep")) {
-            if (!v->is_number_integer() && !v->is_number_unsigned())
-                pipe_schema_error("Input.Options.TimeStep must be an integer");
-            input.mOptions.mTimeStep = v->get<int>();
+            input.mOptions.mTimeStep = pipe_int(*v, "Input.Options.TimeStep must be an integer");
         }
         if (const pipe_json* v = pipe_get(*opts, "DataArrays")) {
-            if (!v->is_array())
+            if (!v->IsArray())
                 pipe_schema_error("Input.Options.DataArrays must be an array of strings");
             std::vector<std::string> names;
-            for (const auto& e : *v) {
-                if (!e.is_string())
+            for (const pipe_json& e : v->mItems) {
+                if (!e.IsString())
                     pipe_schema_error("Input.Options.DataArrays must be an array of strings");
-                names.push_back(e.get<std::string>());
+                names.push_back(e.mString);
             }
             input.mOptions.mDataArrays = std::move(names);
         }
@@ -297,7 +272,7 @@ SequenceInput pipe_sequence_input_from_json(const pipe_json& rInput, bool& rSequ
 }
 
 SequenceOutput pipe_sequence_output_from_json(const pipe_json& rOutput, int Version) {
-    if (!rOutput.is_object())
+    if (!rOutput.IsObject())
         pipe_schema_error("Output must be an object");
     if (Version == 2)
         pipe_check_keys(rOutput, "Output",
@@ -328,11 +303,12 @@ SequenceOutput pipe_sequence_output_from_json(const pipe_json& rOutput, int Vers
 PipeDocument pipe_document_from_json(const std::string& rText) {
     pipe_json doc;
     try {
-        doc = pipe_json::parse(rText);
-    } catch (const pipe_json::parse_error& e) {
+        // Strict JSON, comments refused, as Python's engine reads it.
+        doc = detail::parse_json(rText, "pipeline", /*Comments=*/false);
+    } catch (const ReadError& e) {
         throw std::invalid_argument(std::string("meshio++: pipeline: invalid JSON: ") + e.what());
     }
-    if (!doc.is_object())
+    if (!doc.IsObject())
         pipe_schema_error("the settings document must be a JSON object");
     pipe_check_keys(doc, "the settings document",
                     {"Version", "Input", "Operations", "Output", "Mode", "Parallel", "Prefetch",
@@ -341,9 +317,7 @@ PipeDocument pipe_document_from_json(const std::string& rText) {
     PipeDocument parsed;
     SequencePipeline& pipeline = parsed.mSeq;
     if (const pipe_json* v = pipe_get(doc, "Version")) {
-        if (!v->is_number_integer() && !v->is_number_unsigned())
-            pipe_schema_error("Version must be an integer");
-        pipeline.mVersion = v->get<int>();
+        pipeline.mVersion = pipe_int(*v, "Version must be an integer");
         if (pipeline.mVersion != 1 && pipeline.mVersion != 2)
             pipe_schema_error("unsupported Version " + std::to_string(pipeline.mVersion) +
                               " (this build knows 1 and 2)");
@@ -361,45 +335,42 @@ PipeDocument pipe_document_from_json(const std::string& rText) {
     if (const pipe_json* v = pipe_get(doc, "Prefetch")) {
         parsed.mSequenceKeys = true;
         // True or false, or the integers 1 and 0 (`"Prefetch": 1`).
-        if (v->is_boolean())
-            pipeline.mPrefetch = v->get<bool>();
-        else if ((v->is_number_integer() || v->is_number_unsigned()) &&
-                 (v->get<std::int64_t>() == 0 || v->get<std::int64_t>() == 1))
-            pipeline.mPrefetch = v->get<std::int64_t>() == 1;
+        if (v->IsBool())
+            pipeline.mPrefetch = v->mBool;
+        else if (v->IsNumber() && v->mIsInteger && (v->mInteger == 0 || v->mInteger == 1))
+            pipeline.mPrefetch = v->mInteger == 1;
         else
             pipe_schema_error("the settings document.Prefetch must be true, false, 1 or 0");
     }
     if (const pipe_json* v = pipe_get(doc, "Workers")) {
         parsed.mSequenceKeys = true;
-        if (!v->is_number_integer() && !v->is_number_unsigned())
-            pipe_schema_error("Workers must be an integer");
-        pipeline.mWorkers = v->get<int>();
+        pipeline.mWorkers = pipe_int(*v, "Workers must be an integer");
         if (pipeline.mWorkers < 0)
             pipe_schema_error("Workers must not be negative (0 means one per core)");
     }
 
     if (const pipe_json* r = pipe_get(doc, "Resample")) {
         parsed.mSequenceKeys = true;
-        if (!r->is_object())
+        if (!r->IsObject())
             pipe_schema_error("Resample must be an object");
         pipe_check_keys(*r, "Resample",
                         {"Times", "TimesFrom", "Method", "Extrapolate", "BlendPoints"});
         SequenceResample rs;
         if (const pipe_json* t = pipe_get(*r, "Times")) {
-            if (t->is_array()) {
-                for (const pipe_json& v : *t) {
-                    if (!v.is_number())
+            if (t->IsArray()) {
+                for (const pipe_json& v : t->mItems) {
+                    if (!v.IsNumber())
                         pipe_schema_error("Resample.Times must be numbers");
-                    rs.mTimes.push_back(v.get<double>());
+                    rs.mTimes.push_back(v.mNumber);
                 }
-            } else if (t->is_object()) {
+            } else if (t->IsObject()) {
                 pipe_check_keys(*t, "Resample.Times", {"Start", "Stop", "Step"});
                 auto num = [&](const char* pKey) {
                     const pipe_json* v = pipe_get(*t, pKey);
-                    if (!v || !v->is_number())
+                    if (!v || !v->IsNumber())
                         pipe_schema_error(std::string("Resample.Times.") + pKey +
                                           " must be a number");
-                    return v->get<double>();
+                    return v->mNumber;
                 };
                 rs.mTimes = resample_times_range(num("Start"), num("Stop"), num("Step"));
             } else {
@@ -428,10 +399,10 @@ PipeDocument pipe_document_from_json(const std::string& rText) {
         // A document whose first step is Generate builds its mesh from
         // parameters and needs no Input.
         const pipe_json* first_ops = pipe_get(doc, "Operations");
-        const bool generated = first_ops && first_ops->is_array() && !first_ops->empty() &&
-                               (*first_ops)[0].is_object() && (*first_ops)[0].contains("Op") &&
-                               (*first_ops)[0]["Op"].is_string() &&
-                               (*first_ops)[0]["Op"].get<std::string>() == "Generate";
+        const pipe_json* p_op = first_ops && first_ops->IsArray() && !first_ops->mItems.empty()
+                                    ? pipe_get(first_ops->mItems.front(), "Op")
+                                    : nullptr;
+        const bool generated = p_op && p_op->IsString() && p_op->mString == "Generate";
         if (!generated)
             pipe_schema_error("Input is required");
     }
@@ -442,21 +413,20 @@ PipeDocument pipe_document_from_json(const std::string& rText) {
     pipeline.mOutput = pipe_sequence_output_from_json(*output, pipeline.mVersion);
 
     if (const pipe_json* ops = pipe_get(doc, "Operations")) {
-        if (!ops->is_array())
+        if (!ops->IsArray())
             pipe_schema_error("Operations must be an array of steps");
-        for (std::size_t i = 0; i < ops->size(); ++i) {
-            const pipe_json& spec = (*ops)[i];
+        for (std::size_t i = 0; i < ops->mItems.size(); ++i) {
+            const pipe_json& spec = ops->mItems[i];
             const std::string where = "Operations[" + std::to_string(i) + "]";
-            if (!spec.is_object())
+            if (!spec.IsObject())
                 pipe_schema_error(where + " must be an object");
             PipelineStep step;
             step.mOp = pipe_get_string(spec, "Op", where.c_str(), /*required=*/true);
-            for (const auto& item : spec.items()) {
-                if (item.key() == "Op")
-                    continue;
-                step.mParams.emplace(item.key(),
-                                     pipe_value_from_json(item.value(), where + "." + item.key()));
-            }
+            for (const detail::JsonMember& r_item : spec.mMembers)
+                if (r_item.mKey != "Op")
+                    step.mParams.insert_or_assign(
+                        r_item.mKey,
+                        detail::pipe_value_from_json(r_item.mValue, where + "." + r_item.mKey));
             if (pipeline.mVersion == 2)
                 detail::pipe_validate_v2(step);
             else
@@ -545,7 +515,5 @@ PipelineReport run_sequence_json(const std::string& rText) {
 PipelineReport run_sequence_file(const std::string& rPath) {
     return run_sequence_json(pipe_read_file(rPath));
 }
-
-#endif  // MESHIOPLUSPLUS_HAS_JSON
 
 }  // namespace meshioplusplus

@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -87,6 +88,7 @@ AggOutBlock agg_stage_passthrough(const Mesh::CellView& rBlock) {
 
 void agg_emit_block(Mesh& rOut, AggOutBlock& rBlock) {
     if (rBlock.mIsPolyhedron) {
+        // NOLINTNEXTLINE(performance-move-const-arg): the other mesh backends take it by value
         rOut.AddPolyhedronBlock(rBlock.mType, std::move(rBlock.mPolyhedronCells));
     } else {
         detail::emit_flat_or_polygon(rOut, rBlock);
@@ -138,7 +140,7 @@ void agg_face_geometry(const detail::GlobalFaces& rFaces, std::size_t f, const N
 double agg_sphericity(double Volume, double Area) {
     if (!(Area > 0.0) || !(Volume > 0.0))
         return 0.0;
-    return std::cbrt(3.14159265358979323846) * std::pow(6.0 * Volume, 2.0 / 3.0) / Area;
+    return std::cbrt(std::numbers::pi) * std::pow(6.0 * Volume, 2.0 / 3.0) / Area;
 }
 
 /// Whether a polyhedron's faces close up: every undirected edge used by
@@ -527,7 +529,7 @@ AgglomerateResult agglomerate(const Mesh& rMesh, const AgglomerateOptions& rOpti
     // --- coplanar patches (optional) -----------------------------------------
     AggPatches patches;
     std::vector<std::uint8_t> rejected_face(rOptions.mMergeCoplanarFaces ? gf.NumFaces() : 0, 0);
-    const double cos_tol = std::cos(rOptions.mCoplanarAngleDeg * 3.14159265358979323846 / 180.0);
+    const double cos_tol = std::cos(rOptions.mCoplanarAngleDeg * std::numbers::pi / 180.0);
     std::int64_t num_faces_merged = 0;
 
     // --- emit: one polyhedron cell per group, external faces only (flat CSR) -

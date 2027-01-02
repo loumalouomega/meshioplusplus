@@ -25,7 +25,9 @@ extern SEXP R_mio_mesh_create(void);
 extern SEXP R_mio_mesh_release(SEXP);
 extern SEXP R_mio_mesh_is_open(SEXP);
 extern SEXP R_mio_read(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
-extern SEXP R_mio_write(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_to_nanoarrow(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_from_nanoarrow(SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_write(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_gltf(SEXP, SEXP, SEXP);
 extern SEXP R_mio_convert(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_med_mesh_names(SEXP);
@@ -63,6 +65,7 @@ extern SEXP R_mio_edit_regions(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_remove_region(SEXP, SEXP);
 extern SEXP R_mio_match_periodic_nodes(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_adjacency(SEXP, SEXP);
+extern SEXP R_mio_multiscale_graph(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
 extern SEXP R_mio_geodesic_distance(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R_mio_* table naming
@@ -145,7 +148,7 @@ extern SEXP R_mio_fit_curves(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_silhouette(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_step_elements(SEXP, SEXP, SEXP, SEXP);
 // NOLINTNEXTLINE(readability-identifier-naming): R entry point prefix
-extern SEXP R_mio_tile(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_tile(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_measure(SEXP, SEXP);
 extern SEXP R_mio_remove_islands(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_flip_normals(SEXP, SEXP);
@@ -347,11 +350,18 @@ extern SEXP R_mio_sequence_resample(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_timeseries_to_sequence(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_sequence_pipeline_run_file(SEXP);
 extern SEXP R_mio_sequence_pipeline_run_json(SEXP);
+
+/* mcp.c */
+extern SEXP R_mio_mcp_server_create(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_mcp_server_free(SEXP);
+extern SEXP R_mio_mcp_server_handle(SEXP, SEXP);
+extern SEXP R_mio_mcp_server_add_tool(SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_mcp_server_serve_stdio(SEXP);
 extern SEXP R_mio_pipeline_run_json(SEXP);
 extern SEXP R_mio_pipeline_has_json(void);
 
 /* format_info.c */
-extern SEXP R_mio_read_with_info(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+extern SEXP R_mio_read_with_info(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_write_with_info(SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_format_info_release(SEXP);
 extern SEXP R_mio_format_info_is_open(SEXP);
@@ -369,6 +379,7 @@ extern SEXP R_mio_mesh_cad_surface(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEX
                                    SEXP, SEXP, SEXP);
 extern SEXP R_mio_iga_evaluate(SEXP, SEXP, SEXP, SEXP, SEXP);
 extern SEXP R_mio_brep_info(SEXP);
+extern SEXP R_mio_exodus_info(SEXP);
 extern SEXP R_mio_mdpa_info(SEXP);
 
 /* xdmf_series.c */
@@ -413,7 +424,9 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_mesh_release, 1),
                                               CALLDEF(R_mio_mesh_is_open, 1),
                                               CALLDEF(R_mio_read, 10),
-                                              CALLDEF(R_mio_write, 6),
+                                              CALLDEF(R_mio_to_nanoarrow, 6),
+                                              CALLDEF(R_mio_from_nanoarrow, 5),
+                                              CALLDEF(R_mio_write, 7),
                                               CALLDEF(R_mio_write_gltf, 3),
                                               CALLDEF(R_mio_convert, 4),
                                               CALLDEF(R_mio_med_mesh_names, 1),
@@ -451,6 +464,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_remove_region, 2),
                                               CALLDEF(R_mio_match_periodic_nodes, 6),
                                               CALLDEF(R_mio_adjacency, 2),
+                                              CALLDEF(R_mio_multiscale_graph, 7),
                                               CALLDEF(R_mio_geodesic_distance, 7),
                                               CALLDEF(R_mio_parameterize, 7),
                                               CALLDEF(R_mio_deform_arap, 9),
@@ -509,7 +523,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_fit_curves, 6),
                                               CALLDEF(R_mio_silhouette, 8),
                                               CALLDEF(R_mio_write_step_elements, 4),
-                                              CALLDEF(R_mio_tile, 11),
+                                              CALLDEF(R_mio_tile, 12),
                                               CALLDEF(R_mio_measure, 2),
                                               CALLDEF(R_mio_remove_islands, 7),
                                               CALLDEF(R_mio_flip_normals, 2),
@@ -678,9 +692,14 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_timeseries_to_sequence, 4),
                                               CALLDEF(R_mio_sequence_pipeline_run_file, 1),
                                               CALLDEF(R_mio_sequence_pipeline_run_json, 1),
+                                              CALLDEF(R_mio_mcp_server_create, 6),
+                                              CALLDEF(R_mio_mcp_server_free, 1),
+                                              CALLDEF(R_mio_mcp_server_handle, 2),
+                                              CALLDEF(R_mio_mcp_server_add_tool, 5),
+                                              CALLDEF(R_mio_mcp_server_serve_stdio, 1),
                                               CALLDEF(R_mio_pipeline_run_json, 1),
                                               CALLDEF(R_mio_pipeline_has_json, 0),
-                                              CALLDEF(R_mio_read_with_info, 7),
+                                              CALLDEF(R_mio_read_with_info, 8),
                                               CALLDEF(R_mio_write_with_info, 4),
                                               CALLDEF(R_mio_format_info_release, 1),
                                               CALLDEF(R_mio_format_info_is_open, 1),
@@ -695,6 +714,7 @@ static const R_CallMethodDef CallEntries[] = {CALLDEF(R_mio_version, 0),
                                               CALLDEF(R_mio_mesh_cad_surface, 36),
                                               CALLDEF(R_mio_iga_evaluate, 5),
                                               CALLDEF(R_mio_brep_info, 1),
+                                              CALLDEF(R_mio_exodus_info, 1),
                                               CALLDEF(R_mio_mdpa_info, 1),
                                               CALLDEF(R_mio_exodus_series_create, 1),
                                               CALLDEF(R_mio_exodus_series_write_points_cells, 2),
@@ -728,6 +748,7 @@ void attribute_visible R_init_meshioplusplus(DllInfo *dll) {
     mio_r_mesh_tag = Rf_install("mio_mesh_handle");
     mio_r_series_tag = Rf_install("mio_xdmf_series_handle");
     mio_r_sequence_tag = Rf_install("mio_sequence_handle");
+    mio_r_mcp_tag = Rf_install("mio_mcp_server_handle");
     mio_r_surface_query_tag = Rf_install("mio_surface_query_handle");
     mio_r_info_tag = Rf_install("mio_format_info_handle");
     R_registerRoutines(dll, NULL, CallEntries, NULL, NULL);

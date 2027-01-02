@@ -118,6 +118,15 @@ end
         @test isfile(joinpath(dir, "colored.bin"))
         @test_throws Exception write_gltf(m, path; scale=-1)
         @test_throws Exception write_gltf(m, path; color_by="temperature", component=0)
+        @test_throws ArgumentError write_gltf(m, path; compression="draco")
+        packed = joinpath(dir, "packed.glb")
+        try
+            write_gltf(m, packed; compression="meshopt")
+            @test isfile(packed)
+        catch e
+            # a build without meshoptimizer names the option
+            @test e isa MeshioError && occursin("MESHOPT", sprint(showerror, e))
+        end
         close(m)
     end
 end
@@ -1897,6 +1906,58 @@ end
     end
 end
 
+@testset "STEP stored triangles" begin
+    mktempdir() do dir
+        path = joinpath(dir, "face.step")
+        write(path, join([
+            "ISO-10303-21;",
+            "HEADER;",
+            "ENDSEC;",
+            "DATA;",
+            "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));",
+            "#2=TRIANGULATED_FACE('',#1,3,(),\$,(),((1,2,3)));",
+            "#3=TESSELLATED_SHAPE_REPRESENTATION('',(#2),\$);",
+            "ENDSEC;",
+            "END-ISO-10303-21;",
+        ], "\n"))
+        for geometry in ("auto", "tessellated")
+            mesh, info = read_with_info(path; geometry=geometry)
+            @test num_points(mesh) == 3
+            close(mesh)
+            info === nothing || close(info)
+        end
+        @test_throws Exception read_with_info(path; geometry="mesh")
+    end
+end
+
+# MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES: tests/python/meshes/exodus_vtk/Assembly-Example.g.
+@testset "Exodus side channel" begin
+    format_writable("exodus") && mktempdir() do dir
+        path = joinpath(dir, "info.exo")
+        m = fixture()
+        mio.write(m, path)
+        mesh, info = read_with_info(path)
+        @test format_name(info) == "exodus"
+        @test isempty(exodus_info(info).assemblies)
+        write_with_info(mesh, info, path)
+        @test_throws MeshioError gmsh_info(info)
+        close(mesh); close(info); close(m)
+        source = get(ENV, "MESHIOPLUSPLUS_TEST_EXODUS_ASSEMBLIES", "")
+        if !isempty(source)
+            mesh, info = read_with_info(source)
+            e = exodus_info(info)
+            @test !isempty(e.qa_records)
+            top = only(filter(a -> a.name == "Top", e.assemblies))
+            @test (top.id, top.type, length(top.members)) == (400, 16, 3)
+            write_with_info(mesh, info, path)
+            close(mesh); close(info)
+            mesh, info = read_with_info(path)
+            @test exodus_info(info) == e
+            close(mesh); close(info)
+        end
+    end
+end
+
 @testset "transient Exodus series" begin
     mktempdir() do dir
         path = joinpath(dir, "series.e")
@@ -1930,9 +1991,7 @@ end
 end
 
 @testset "settings pipeline" begin
-    # Behaviour follows the build: with the JSON parser a bad document fails
-    # naming the offending op; without it every entry point fails naming
-    # -DMESHIOPLUSPLUS_WITH_JSON=ON. Never a missing symbol either way.
+    # A bad document fails naming the offending op.
     bad = """{"Input": {"Path": "a"}, "Output": {"Path": "b"},
               "Operations": [{"Op": "Nope"}]}"""
     err = try
@@ -1942,33 +2001,29 @@ end
         e
     end
     @test err isa MeshioError
-    if pipeline_has_json()
-        @test occursin("Nope", err.msg)
-        # ... and a good document runs end to end.
-        mktempdir() do dir
-            inp = joinpath(dir, "in.vtu")
-            out = joinpath(dir, "out.vtu")
-            m = fixture()
-            MeshioPlusPlus.write(m, inp)
-            close(m)
-            settings = joinpath(dir, "settings.json")
-            open(settings, "w") do io
-                print(io, """{"Input": {"Path": "$(inp)"},
-                              "Operations": [{"Op": "Quality"}],
-                              "Output": {"Path": "$(out)"}}""")
-            end
-            run_pipeline_file(settings)
-            report = run_pipeline_file_report(settings)
-            @test occursin("\"op\":\"Quality\"", report)
-            @test occursin("\"warnings\":[]", report)
-            @test_throws MeshioError run_pipeline_json_report(bad)
-            back = MeshioPlusPlus.read(out)
-            @test "quality:scaled_jacobian" in cell_data_names(back)
-            close(back)
+    @test pipeline_has_json()
+    @test occursin("Nope", err.msg)
+    # ... and a good document runs end to end.
+    mktempdir() do dir
+        inp = joinpath(dir, "in.vtu")
+        out = joinpath(dir, "out.vtu")
+        m = fixture()
+        MeshioPlusPlus.write(m, inp)
+        close(m)
+        settings = joinpath(dir, "settings.json")
+        open(settings, "w") do io
+            print(io, """{"Input": {"Path": "$(inp)"},
+                          "Operations": [{"Op": "Quality"}],
+                          "Output": {"Path": "$(out)"}}""")
         end
-    else
-        @test occursin("MESHIOPLUSPLUS_WITH_JSON", err.msg)
+        run_pipeline_file(settings)
+        report = run_pipeline_file_report(settings)
+        @test occursin("\"op\":\"Quality\"", report)
+        @test occursin("\"warnings\":[]", report)
         @test_throws MeshioError run_pipeline_json_report(bad)
+        back = MeshioPlusPlus.read(out)
+        @test "quality:scaled_jacobian" in cell_data_names(back)
+        close(back)
     end
 end
 
@@ -2272,6 +2327,7 @@ end
     @test tile(cube, tiles_dir; overwrite=true).num_tiles == 1
     @test_throws MeshioError tile(cube, tiles_dir; overwrite=true, arrays=["nope"])
     @test_throws ArgumentError tile(cube, tiles_dir; up_axis="up")
+    @test_throws ArgumentError tile(cube, tiles_dir; compression="draco")
     cl = clip(cube, (0.0, 0.0, 0.5), (0.0, 0.0, 1.0))
     @test cl.num_loops == 1 && cl.num_cap_triangles > 0
     close(cl.mesh)
@@ -2656,6 +2712,15 @@ end
     @test extrema(g.indices) == (1, 8)
     @test length(adjacency(cube; kind="cell").indptr) == 12 + 1
     @test_throws MeshioError adjacency(cube; kind="edge")
+    mg = multiscale_graph(cube; num_levels=1)
+    @test length(mg.levels) == 2
+    fine = mg.levels[1]
+    @test size(fine.points) == (3, 8) && size(fine.edge_index) == (2 * 18, 2)
+    @test extrema(fine.edge_index) == (1, 8) && size(fine.edge_features) == (4, 2 * 18)
+    @test fine.points[:, fine.ids] == mg.levels[2].points
+    @test fine.indptr[end] == length(fine.indices) + 1 == length(fine.weights) + 1
+    @test mg.levels[2].ids === nothing && mg.world_edge_index === nothing
+    @test_throws MeshioError multiscale_graph(cube; coarsening="random")
     gpath = joinpath(mktempdir(), "cube.graph")
     gs = write_graph(gpath, cube)
     @test (gs.num_vertices, gs.num_edges) == (8, 18)
@@ -3032,4 +3097,34 @@ end
     @test e.num_moved > 0
     c = colorize(deviation(scan, ref).mesh, "deviation:distance"; steps=4)
     @test c.location == "point"
+end
+
+@testset "embedded MCP server" begin
+    @test sizeof(MeshioPlusPlus._McpOpts) == 88
+    mktempdir() do dir
+        server = McpServer(; root=dir, tools=["icosa_sphere", "info"], name="solver")
+        add_tool!(server, "double", "Twice n.") do arguments
+            string(2 * parse(Int, match(r"\d+", arguments).match))
+        end
+        add_tool!(_ -> error("no licence"), server, "bad", "")
+        @test_throws MeshioError add_tool!(_ -> "1", server, "info", "")
+        call(name, arguments) = handle_message(server, """{"jsonrpc":"2.0","id":1,"method":"tools/call",""" *
+            """"params":{"name":"$name","arguments":$arguments}}""")
+        @test occursin("\"name\":\"solver\"",
+                       handle_message(server, """{"jsonrpc":"2.0","id":1,"method":"initialize"}"""))
+        @test handle_message(server, """{"jsonrpc":"2.0","method":"notifications/initialized"}""") === nothing
+        @test occursin("unknown argument", call("double", """{"n":21}"""))
+        add_tool!(server, "double2", ""; schema="""{"type":"object","properties":{"n":{}}}""") do a
+            string(2 * parse(Int, match(r"\d+", a).match))
+        end
+        @test occursin("\"text\":\"42\"", call("double2", """{"n":21}"""))
+        @test occursin("no licence", call("bad", "{}"))
+        @test occursin("num_points", call("icosa_sphere", """{"output_path":"s.vtu"}"""))
+        @test isfile(joinpath(dir, "s.vtu"))
+        @test occursin("outside", call("info", """{"input_path":"../s.vtu"}"""))
+        close(server)
+        close(server)
+        @test_throws MeshioError handle_message(server, "{}")
+    end
+    @test_throws MeshioError McpServer(; root="/no/such/directory")
 end

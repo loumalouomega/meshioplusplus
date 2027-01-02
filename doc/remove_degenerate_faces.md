@@ -70,4 +70,4 @@ There is no numpy twin: the decisions are exact predicates that a second impleme
 
 ## Reference
 
-M. Botsch and L. Kobbelt, *A robust procedure to eliminate degenerate faces from triangle meshes*, Vision, Modeling and Visualization 2001, 283–290, for the two classes and their remedies. Implemented from the published description only; no upstream code was read or vendored.
+[Botsch and Kobbelt 2001](./references.md#botsch-and-kobbelt-2001), for the two classes and their remedies. Implemented from the published description only; no upstream code was read or vendored.

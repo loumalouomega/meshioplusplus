@@ -73,8 +73,7 @@
 #include "iga_kernels.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 using EdgeVec3 = Vec3;
 using EdgeVec2 = std::array<double, 2>;
@@ -101,7 +100,7 @@ public:
     double Scale() const { return mScale; }
 
 private:
-    const NurbsPatch* pPatch = nullptr;
+    const NurbsPatch* mpPatch = nullptr;
     IgaEvalNet mNet;
     std::array<std::size_t, 2> mCounts{0, 0};
     std::array<double, 4> mBox{0, 0, 0, 0};
@@ -156,10 +155,10 @@ public:
     double LengthAt(double T) const;
     /// The arc lengths of the curve's corners from the start, ascending.
     std::vector<double> CornerLengths() const;
-    const BrepSurfaceEval& Surface() const { return *pSurface; }
+    const BrepSurfaceEval& Surface() const { return *mpSurface; }
 
 private:
-    const BrepSurfaceEval* pSurface = nullptr;
+    const BrepSurfaceEval* mpSurface = nullptr;
     BrepCurveEval mCurve;
     bool mForward = true;
     std::vector<double> mT;    ///< table parameters, in trace order
@@ -240,5 +239,4 @@ struct EdgeProjection {
 EdgeProjection edge_project(const TrimTrace& rOther, const EdgeSamples& rMaster, bool SameDirection,
                             double StartLength = -1.0);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

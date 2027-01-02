@@ -8,3 +8,17 @@
 # cannot free them. Only stacks that pass through `NC_open` are matched: a leak in
 # meshio++'s own code is a bug to fix, never a line in this file.
 leak:NC_open
+
+# HDF5 leaks the name it had duplicated when decoding a corrupt dataset's datatype fails,
+# inside `H5Dopen2` (the "leaks on failed dataset opens" limitation). The same input leaks in
+# a C program that only opens the datasets, so there is nothing for a reader to free; it is
+# tools/fuzz/library_findings/hdf5-dtype-name-leak.pyfrm. Only stacks through the decoder
+# are matched.
+leak:H5O__dtype_decode_helper
+
+# HDF5 1.10.10 (Ubuntu's) leaks the 424 bytes it had allocated for an object header
+# whose load fails on a corrupt file, in `H5Fopen` or `H5Lvisit`. A C program with no
+# meshio++ code leaks the same on tests/fuzz/regressions/fluent_h5 and
+# tests/fuzz/regressions/ugrid_nc/coordinate-longer-than-node-dim, so there is
+# nothing for a reader to free. `H5O_protect` calls no code of ours.
+leak:H5O_protect

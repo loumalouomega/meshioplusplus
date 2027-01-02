@@ -1,0 +1,69 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.loumalouomega/meshioplusplus",
+  "title": "meshio++",
+  "description": "Read, convert, check, repair and process scientific meshes (FEM, CFD, CAD, scans)",
+  "websiteUrl": "https://loumalouomega.github.io/meshioplusplus/mcp",
+  "repository": {
+    "url": "https://github.com/loumalouomega/meshioplusplus",
+    "source": "github"
+  },
+  "version": "23.1.1",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "meshioplusplus",
+      "version": "23.1.1",
+      "runtimeHint": "uvx",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--with",
+          "value": "mcp>=1.2,<3",
+          "description": "The MCP SDK, which the meshio++ package leaves optional"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "mcp"
+        },
+        {
+          "type": "named",
+          "name": "--root",
+          "description": "The folder whose meshes the tools may read and write",
+          "format": "filepath",
+          "isRequired": true
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/loumalouomega/meshioplusplus-mcp:23.1.1",
+      "runtimeHint": "docker",
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--volume",
+          "description": "The folder whose meshes the tools may read and write",
+          "value": "{folder}:/data",
+          "isRequired": true,
+          "variables": {
+            "folder": {
+              "description": "The absolute path of the folder",
+              "format": "filepath",
+              "isRequired": true
+            }
+          }
+        }
+      ],
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

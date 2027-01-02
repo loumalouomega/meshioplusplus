@@ -6,6 +6,7 @@ from .._series_writer import CoreSeriesWriter
 from .._shims import dispatch_write, series_read_shim, time_values_shim
 from ._d3plot import read as _py_read  # noqa: F401
 from ._d3plot import time_values as _py_time_values  # noqa: F401
+from ._write import _DEFAULT_FILE_BYTES
 from ._write import SeriesWriter as _PySeriesWriter
 from ._write import write as _py_write  # noqa: F401
 
@@ -52,7 +53,7 @@ def write(filename, mesh, double=False):
         "lsdyna_d3plot",
         filename,
         mesh,
-        (bool(double),),
+        (_DEFAULT_FILE_BYTES, bool(double)),
         dict(double=double),
     )
 

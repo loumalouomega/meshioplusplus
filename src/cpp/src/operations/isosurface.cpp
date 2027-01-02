@@ -373,7 +373,7 @@ std::vector<std::pair<std::int64_t, double>> iso_dual_weights(const IsoDualInput
         for (std::size_t i = 0; i < n; ++i)
             add(v[i], best[1] / static_cast<double>(n));
         add(v[edge], best[2]);
-        add(v[(edge + 1) % n], best[3]);
+        add(v[(edge + 1) % n], best[3]);  // NOSONAR(cpp:S3518): the face found has an edge
     }
     return out;
 }

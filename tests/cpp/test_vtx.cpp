@@ -560,6 +560,38 @@ TEST(VtxWriter, PartsAreOneBlockEach) {
     EXPECT_EQ(back.CellData("partition:part", 1).As<std::int32_t>()[0], 1);
 }
 
+TEST(VtxWriter, PartsOfOneCellTypeShareOneTypesValue) {
+    // ParaView's reader shows no cells where `types` is an array, even of equal values.
+    VtxTempDir dir;
+    Mesh mesh;
+    meshioplusplus::NDArray points(meshioplusplus::DType::Float64, {4, 3});
+    const double xyz[12] = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};
+    std::copy(xyz, xyz + 12, points.As<double>());
+    mesh.AssignPoints(std::move(points));
+    meshioplusplus::NDArray conn(meshioplusplus::DType::Int64, {2, 3});
+    const std::int64_t nodes[6] = {0, 1, 2, 0, 2, 3};
+    std::copy(nodes, nodes + 6, conn.As<std::int64_t>());
+    mesh.AddCellBlock("triangle", std::move(conn));
+    std::vector<meshioplusplus::NDArray> part;
+    part.emplace_back(meshioplusplus::DType::Int64, std::vector<std::size_t>{2});
+    part[0].As<std::int64_t>()[0] = 0;
+    part[0].As<std::int64_t>()[1] = 1;
+    mesh.AddCellData("partition:part", std::move(part));
+    meshioplusplus::write_vtx(dir / "parts.bp", mesh);
+    meshioplusplus::write_vtx(dir / "mixed.bp", mixed_mesh());
+    for (const bool parts : {true, false}) {
+        adios2::ADIOS adios;
+        adios2::IO io = adios.DeclareIO("read");
+        adios2::Engine engine = io.Open(dir / (parts ? "parts.bp" : "mixed.bp"),
+                                        adios2::Mode::ReadRandomAccess);
+        EXPECT_EQ(io.AvailableVariables().at("types").at("SingleValue"), parts ? "true" : "false");
+        engine.Close();
+    }
+    const Mesh back = meshioplusplus::read_vtx(dir / "parts.bp");
+    EXPECT_EQ(back.NumPoints(), 4u);
+    EXPECT_EQ(back.Cells(0).NumCells(), 2u);
+}
+
 TEST(VtxWriter, TheReusePolicyWritesTheMeshOnce) {
     VtxTempDir dir;
     const std::string path = dir / "reuse.bp";

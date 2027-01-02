@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -218,6 +219,12 @@ struct Mesh {
             return static_cast<std::size_t>(mpBlock->mFaceOffsets[cell + 1] -
                                             mpBlock->mFaceOffsets[cell]);
         }
+        /** @brief All node ids of a ragged block, row after row (empty if rectangular). */
+        const std::vector<std::int64_t>& Flat() const { return mpBlock->mFlat; }
+        /** @brief Where each row (polygon, or face of a polyhedron) starts in `Flat()`. */
+        const std::vector<std::int64_t>& RowOffsets() const { return mpBlock->mRowOffsets; }
+        /** @brief Where each polyhedron's faces start in `RowOffsets()`' rows. */
+        const std::vector<std::int64_t>& FaceOffsets() const { return mpBlock->mFaceOffsets; }
         /** @brief `{node ids, count}` of face @p face of polyhedron cell @p cell. */
         std::pair<const std::int64_t*, std::size_t> Face(std::size_t cell, std::size_t face) const {
             const std::size_t row = static_cast<std::size_t>(mpBlock->mFaceOffsets[cell]) + face;
@@ -239,7 +246,7 @@ struct Mesh {
         mCells.emplace_back(std::move(type), std::move(conn));
     }
     /** @brief Appends a 1-level ragged (polygon) cell block, stored CSR-style. */
-    void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows) {
+    void AddPolygonBlock(std::string type, const std::vector<std::vector<std::int64_t>>& rows) {
         CellBlock cb;
         cb.mType = std::move(type);
         detail::csr_from_rows(rows, cb.mFlat, cb.mRowOffsets);
@@ -263,7 +270,7 @@ struct Mesh {
     }
     /** @brief Appends a 2-level ragged (polyhedron) cell block, stored CSR-style. */
     void AddPolyhedronBlock(std::string type,
-                            std::vector<std::vector<std::vector<std::int64_t>>> cells) {
+                            const std::vector<std::vector<std::vector<std::int64_t>>>& cells) {
         CellBlock cb;
         cb.mType = std::move(type);
         detail::csr_from_cells(cells, cb.mFlat, cb.mRowOffsets, cb.mFaceOffsets);

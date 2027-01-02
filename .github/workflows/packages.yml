@@ -27,6 +27,12 @@ on:
       - "conanfile.py"
       - "packages/conan/**"
       - "packages/vcpkg/**"
+      - "packages/conda/**"
+      - "packages/homebrew/**"
+      - "packages/julia/**"
+      - "packages/nix/**"
+      - "flake.*"
+      - "tools/gen_registry_manifests.py"
       - ".github/workflows/packages.yml"
       - "CMakeLists.txt"
       - "src/cpp/**"
@@ -73,8 +79,7 @@ jobs:
           python-version: "3.12"
       - name: Install Conan
         run: |
-          python -m pip install --upgrade pip
-          pip install "conan>=2.0,<3"
+          python -m pip install --require-hashes -r requirements/conan.txt
           conan profile detect --force
       - name: Use the platform's own cmake on arm64 (ConanCenter's binary is 403ing)
         # ConanCenter's `cmake/binary` recipe fetches prebuilt tarballs straight
@@ -180,6 +185,82 @@ jobs:
         with:
           name: conan-${{ matrix.name }}-${{ matrix.arch }}
           path: meshioplusplus-conan-${{ matrix.name }}-linux-${{ matrix.arch }}.tgz
+
+  # ---------------------------------------------------------------------------
+  # What tools/gen_registry_manifests.py writes for ConanCenter and conda-forge,
+  # built from a source distribution of this commit. Neither recipe is used
+  # anywhere else here, so a manual run or a change to one of them builds it.
+  # ---------------------------------------------------------------------------
+  registry-recipes:
+    name: Registry recipe (${{ matrix.recipe }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [conan-center, conda-forge]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: recipes
+          condarc: |
+            channels: [conda-forge]
+          create-args: >-
+            python=3.12 python-build conan rattler-build scikit-build-core pybind11 cxx-compiler
+      - name: Write the recipes from this commit's source distribution
+        shell: bash -el {0}
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -1)"
+          python -m build --sdist --no-isolation --outdir assets .
+          python tools/gen_registry_manifests.py --out registry --assets assets
+          # The distribution is on PyPI only after the release: read this one.
+          published="https://files.pythonhosted.org/packages/source/m/meshioplusplus"
+          sed -i "s|$published|file://$PWD/assets|" \
+            registry/conan-center-index/recipes/meshioplusplus/all/conandata.yml \
+            registry/conda-forge/recipes/meshioplusplus/recipe.yaml
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: conan create
+        if: matrix.recipe == 'conan-center'
+        shell: bash -el {0}
+        run: |
+          conan profile detect
+          conan create registry/conan-center-index/recipes/meshioplusplus/all \
+            --version "$VERSION" --build missing \
+            -o "&:with_hdf5=False" -o "&:with_netcdf=False"
+      - name: rattler-build
+        if: matrix.recipe == 'conda-forge'
+        shell: bash -el {0}
+        run: |
+          # What conda-forge's global pins would say.
+          cat > variants.yaml <<'EOF'
+          c_stdlib: [sysroot]
+          c_stdlib_version: ["2.28"]
+          python: [3.12.* *_cpython]
+          EOF
+          rattler-build build --recipe registry/conda-forge/recipes/meshioplusplus/recipe.yaml \
+            --variant-config variants.yaml \
+            --channel conda-forge --output-dir conda-out
+
+  # ---------------------------------------------------------------------------
+  # Nix: both packages of flake.nix, with their own checks.
+  # ---------------------------------------------------------------------------
+  nix:
+    name: Nix flake
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Install Nix
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nix-bin nix-setup-systemd
+      - name: nix flake check
+        run: sudo nix --extra-experimental-features 'nix-command flakes' flake check -L
 
   # ---------------------------------------------------------------------------
   # vcpkg: lint the manifest on every run; on a release tag, pin the tarball

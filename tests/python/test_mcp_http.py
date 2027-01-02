@@ -87,6 +87,45 @@ def test_health_requires_the_token_and_describes_the_server(tmp_path):
         assert body["tools"] == list(_tools.TOOL_REGISTRY)
 
 
+def _served(monkeypatch, *args, **env):
+    """What ``--http`` would serve with, and with which message, from this
+    command line and environment."""
+    from meshioplusplus.mcp import _http, main  # noqa: F401
+
+    for name in ("HOST", "PORT", "TOKEN"):
+        monkeypatch.delenv(f"MESHIOPLUSPLUS_MCP_{name}", raising=False)
+    monkeypatch.delenv("PORT", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    calls = []
+    monkeypatch.setattr("uvicorn.run", lambda app, **kw: calls.append((app, kw)))
+    code = main(["--http", *args])
+    if not calls:
+        return code, None, None, None
+    ((app, kw),) = calls
+    return code, kw["host"], kw["port"], app.state.meshioplusplus["token"]
+
+
+def test_serving_from_the_environment(monkeypatch, capsys):
+    code, host, port, token = _served(monkeypatch)
+    assert (code, host, port) == (0, "127.0.0.1", 8765)
+    assert token in capsys.readouterr().out
+    env = {"MESHIOPLUSPLUS_MCP_HOST": "0.0.0.0", "PORT": "7860"}
+    env["MESHIOPLUSPLUS_MCP_TOKEN"] = "from-the-environment"
+    assert _served(monkeypatch, **env) == (0, "0.0.0.0", 7860, "from-the-environment")
+    assert "from-the-environment" not in capsys.readouterr().out
+    got = _served(monkeypatch, "--host", "::1", "--port", "1", "--token", "x", **env)
+    assert got == (0, "::1", 1, "x")
+    got = _served(monkeypatch, **env, MESHIOPLUSPLUS_MCP_PORT="9000", HOST="elsewhere")
+    assert got[1:3] == ("0.0.0.0", 9000)
+
+
+def test_no_token_needs_the_loopback_interface(monkeypatch, capsys):
+    assert _served(monkeypatch, "--no-token") == (0, "127.0.0.1", 8765, None)
+    assert _served(monkeypatch, "--no-token", "--host", "0.0.0.0")[:2] == (2, None)
+    assert "--no-token is refused" in capsys.readouterr().err
+
+
 def test_no_token_mode(tmp_path):
     with _client(tmp_path, token=None) as client:
         body = client.get("/api/health").json()

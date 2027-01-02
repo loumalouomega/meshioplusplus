@@ -1,5 +1,5 @@
 [build-system]
-requires = ["scikit-build-core>=0.11", "pybind11>=2.11", "meshioplusplus==23.1.1"]
+requires = ["scikit-build-core>=0.11", "meshioplusplus==23.1.1"]
 build-backend = "scikit_build_core.build"
 
 [project]
@@ -7,7 +7,7 @@ name = "meshioplusplus-manifold"
 version = "23.1.1"
 description = "Manifold surface booleans for meshio++: mesh_boolean's union, difference and intersection"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT AND Apache-2.0"
 license-files = ["LICENSE", "LICENSE-MANIFOLD"]
 dependencies = ["meshioplusplus==23.1.1"]
@@ -20,6 +20,8 @@ minimum-version = "0.11"
 build-dir = "build/{wheel_tag}"
 wheel.packages = ["src/meshioplusplus_manifold"]
 cmake.source-dir = "../../.."
+cmake.version = ">=3.26"  # Development.SABIModule
+wheel.py-api = "cp311"  # one abi3 wheel per platform
 cmake.build-type = "Release"
 
 [tool.scikit-build.cmake.define]

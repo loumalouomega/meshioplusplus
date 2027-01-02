@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -37,8 +38,7 @@
 #include <utility>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Check that @p rOffsets describes a buffer of @p NumValues values:
@@ -134,5 +134,4 @@ void append_ragged_copy(const CellViewT& rCells, MeshT& rOut) {
     rOut.AddPolygonBlock(std::string(rCells.Type()), std::move(flat), std::move(rows));
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

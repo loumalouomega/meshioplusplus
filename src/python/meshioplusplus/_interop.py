@@ -19,6 +19,8 @@ readers already return, and every third-party import is lazy and named:
   ``point_data`` / ``cell_data`` into pandas / polars / DuckDB and deliberately
   does not round-trip geometry. It is not registered in the format registry, so
   ``meshioplusplus convert mesh.vtu out.parquet`` does not and will not work.
+  ``arrow_view`` hands the same tables, and points and connectivity, to any
+  library that speaks Arrow's PyCapsule protocol, with no pyarrow in between.
 * **pandas** — ``to_pandas`` (``pip install meshioplusplus[pandas]``). The same
   tabular export, straight to a ``pandas.DataFrame`` with no pyarrow or Parquet
   detour. pandas columns are one-dimensional, so a multi-component array is
@@ -695,7 +697,9 @@ def _triangulate(mesh, notes, ops):
     return mesh
 
 
-def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayload:
+def _to_triangles_payload(
+    mesh, zero_copy_only: bool = False, op: str = "to_trimesh", target: str = "trimesh"
+) -> TrianglesPayload:
     """Map a mesh onto vertices + triangle faces.
 
     Pure: imports no third-party library and does not modify ``mesh``. It does
@@ -725,8 +729,8 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
         notes.append(f"non-triangle cell blocks were dropped: {', '.join(other)}")
     if not kept:
         raise ValueError(
-            "meshio++: to_trimesh: the mesh has no triangles after "
-            f"{' -> '.join(ops) if ops else 'no conversion'}; trimesh holds triangles only"
+            f"meshio++: {op}: the mesh has no triangles after "
+            f"{' -> '.join(ops) if ops else 'no conversion'}; {target} holds triangles only"
         )
 
     face_parts, global_parts = [], []
@@ -745,7 +749,7 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
         faces = face_parts[0]
         shared["faces"] = True
     elif len(face_parts) == 1:
-        _copy_note("to_trimesh", "faces", face_reason, notes, shared, zero_copy_only)
+        _copy_note(op, "faces", face_reason, notes, shared, zero_copy_only)
         faces = face_parts[0]
     else:
         _derived_note(
@@ -764,11 +768,11 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
         shared["vertices"] = True
     else:
         reason = (
-            f"points are {dim}D and trimesh needs 3 columns"
+            f"points are {dim}D and {target} needs 3 columns"
             if dim != 3
             else f"dtype {pts.dtype} is not float64"
         )
-        _copy_note("to_trimesh", "vertices", reason, notes, shared, zero_copy_only)
+        _copy_note(op, "vertices", reason, notes, shared, zero_copy_only)
         vertices = np.zeros((n, 3), dtype=np.float64)
         keep = min(dim, 3)
         vertices[:, :keep] = pts[:, :keep]
@@ -776,7 +780,7 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
     vertex_data = {}
     for name in sorted(tri.point_data):
         got = _prepare_data_array(
-            "to_trimesh",
+            op,
             f"point_data:{name}",
             tri.point_data[name],
             notes,
@@ -798,9 +802,7 @@ def _to_triangles_payload(mesh, zero_copy_only: bool = False) -> TrianglesPayloa
             shared[label] = False
             face_data[name] = np.ascontiguousarray(flat)
             continue
-        got = _prepare_data_array(
-            "to_trimesh", label, flat, notes, shared, zero_copy_only
-        )
+        got = _prepare_data_array(op, label, flat, notes, shared, zero_copy_only)
         if got is not None:
             face_data[name] = got
 
@@ -1020,16 +1022,6 @@ def has_pandas() -> bool:
 def has_polars() -> bool:
     """Whether polars is installed (``pip install meshioplusplus[polars]``)."""
     return _importable("polars")
-
-
-def has_open3d() -> bool:
-    """Always ``False``: the Open3D bridge is Phase 2. See ``doc/interop.md``."""
-    return False
-
-
-def has_dolfinx() -> bool:
-    """Always ``False``: the DOLFINx bridge is Phase 2. See ``doc/interop.md``."""
-    return False
 
 
 def _require(module: str, extra: str, op: str):
@@ -1373,6 +1365,130 @@ def _arrow_shares(pa, array, values) -> bool:
         return False
 
 
+_ARROW_LOCATIONS = ("point", "cell", "points", "cells")
+
+
+class ArrowView:
+    """Arrays of a mesh behind Arrow's PyCapsule protocol; see :func:`arrow_view`.
+
+    Anything that takes Arrow data takes one: ``pyarrow.table(view)``,
+    ``pyarrow.array(view)``, ``polars.DataFrame(view)``, or DuckDB, which finds
+    it by its variable's name.
+    """
+
+    def __init__(self, export, refs):
+        self._export = export
+        self._meshioplusplus_refs = refs
+
+    def __arrow_c_schema__(self):
+        return self._export(False)[0]
+
+    def __arrow_c_array__(self, requested_schema=None):
+        # A producer may leave ``requested_schema`` aside; the consumer casts.
+        return self._export(False)
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        return self._export(True)
+
+
+def _arrow_column(column, notes):
+    """A :class:`Column` as the core's ``(name, values, offsets)``, or ``None``."""
+    values = column.values
+    if values.dtype == object:
+        # The one derived text column, ``cell_type``: a run of equal names per
+        # cell block.
+        starts = np.flatnonzero(np.r_[True, values[1:] != values[:-1]][: len(values)])
+        counts = np.diff(np.r_[starts, len(values)])
+        names = [str(values[i]).encode() for i in starts]
+        text = b"".join(name * int(n) for name, n in zip(names, counts))
+        offsets = np.zeros(len(values) + 1, dtype=np.int64)
+        np.cumsum(np.repeat([len(n) for n in names], counts), out=offsets[1:])
+        if offsets[-1] <= np.iinfo(np.int32).max:
+            offsets = offsets.astype(np.int32)
+        return column.name, np.frombuffer(text, dtype=np.uint8), offsets
+    if values.dtype.kind not in "iuf" or values.dtype.itemsize not in (1, 2, 4, 8):
+        notes.append(f"column '{column.name}' has dtype {values.dtype} and was dropped")
+        return None
+    if values.dtype == np.float16:
+        notes.append(f"column '{column.name}' was converted from float16 to float32")
+        values = values.astype(np.float32)
+    return column.name, values, None
+
+
+def arrow_view(mesh, location: str = "point", block=None) -> ArrowView:
+    """Arrays of a mesh for any library that speaks Arrow, without pyarrow.
+
+    The returned object implements Arrow's PyCapsule protocol
+    (``__arrow_c_array__``, ``__arrow_c_stream__``, ``__arrow_c_schema__``)
+    through the core, so pyarrow, polars, DuckDB, nanoarrow and the like read
+    the mesh's own buffers, and meshio++ imports none of them. As with
+    :func:`to_arrow`, writing into the mesh's arrays afterwards shows through.
+
+    Parameters
+    ----------
+    mesh :
+        the mesh to export (unmodified).
+    location :
+        ``"point"`` (default) and ``"cell"`` give the table :func:`to_arrow`
+        builds: the same columns and schema metadata. ``"points"`` gives the
+        coordinates and ``"cells"`` the connectivity of ``block``, each as one
+        array: fixed-size lists, or variable-size ones for polygons (lists of
+        nodes) and polyhedra (lists of faces, each a list of nodes).
+    block :
+        the index of the cell block, for ``"cells"``; a mesh with one block
+        needs none.
+
+    Raises
+    ------
+    ValueError
+        on an unknown ``location``, or a ``block`` that is missing, out of range
+        or given where there is none.
+    """
+    from . import _core
+
+    if location not in _ARROW_LOCATIONS:
+        raise ValueError(
+            f"meshio++: arrow_view: unknown location '{location}' "
+            f"(expected {', '.join(_ARROW_LOCATIONS[:-1])} or {_ARROW_LOCATIONS[-1]})"
+        )
+    if location != "cells" and block is not None:
+        raise ValueError(f"meshio++: arrow_view: '{location}' takes no block")
+
+    if location in ("point", "cell"):
+        payload = _to_table_payload(mesh, location, op="arrow_view")
+        columns = [_arrow_column(c, payload.notes) for c in payload.columns]
+        columns = [c for c in columns if c is not None]
+        metadata = list(payload.metadata.items())
+        _emit("arrow_view", payload.notes)
+        return ArrowView(
+            lambda stream: _core.arrow_columns(columns, metadata, stream), columns
+        )
+
+    if location == "points":
+        values = np.asarray(mesh.points)
+        return ArrowView(lambda stream: _core.arrow_array(values, stream), [values])
+
+    if block is None:
+        if len(mesh.cells) != 1:
+            raise ValueError(
+                f"meshio++: arrow_view: the mesh has {len(mesh.cells)} cell blocks; "
+                "say which with block="
+            )
+        block = 0
+    if not 0 <= block < len(mesh.cells):
+        raise ValueError(
+            f"meshio++: arrow_view: no cell block {block} (the mesh has "
+            f"{len(mesh.cells)})"
+        )
+    cells = mesh.cells[block]
+    if isinstance(cells.data, list):
+        return ArrowView(
+            lambda stream: _core.arrow_ragged(cells.type, cells.data, stream), [cells]
+        )
+    values = np.asarray(cells.data)
+    return ArrowView(lambda stream: _core.arrow_array(values, stream), [values])
+
+
 def from_arrow(table) -> dict:
     """Read a :class:`pyarrow.Table` back into a dict of numpy arrays.
 
@@ -1650,35 +1766,6 @@ def to_polars(mesh, location: str = "point"):
 
 
 # --------------------------------------------------------------------------- #
-# Phase 2                                                                     #
-# --------------------------------------------------------------------------- #
-def _phase_two(name: str, reason: str):
-    raise NotImplementedError(
-        f"meshio++: {name} is Phase 2 and not implemented yet: {reason}. "
-        "See doc/interop.md."
-    )
-
-
-def to_open3d(mesh, zero_copy_only: bool = False):
-    """Phase 2. See ``doc/interop.md`` for the design and its constraints."""
-    _phase_two(
-        "to_open3d",
-        "Open3D's Vector3dVector typically copies, so the zero-copy contract "
-        "differs per structure, and the wheel is ~400 MB",
-    )
-
-
-def to_dolfinx(mesh, **kwargs):
-    """Phase 2. See ``doc/interop.md`` for the design and its constraints."""
-    _phase_two(
-        "to_dolfinx",
-        "DOLFINx needs a single-cell-type mesh, a ufl/basix domain, an MPI "
-        "communicator and a VTK->basix node-ordering permutation, and is "
-        "conda/apt-only so it can never be a pip extra",
-    )
-
-
-# --------------------------------------------------------------------------- #
 # Upstream meshio bridge (roadmap 4.24.2)                                     #
 # --------------------------------------------------------------------------- #
 def has_meshio() -> bool:
@@ -1886,11 +1973,10 @@ def has_xarray() -> bool:
 
 
 def _xarray_dims_for(base_dim: str, arr) -> tuple[str, ...]:
-    if arr.ndim == 1:
-        return (base_dim,)
+    rest = [f"component_{i}" for i in range(arr.ndim - 1)]
     if arr.ndim == 2:
-        return (base_dim, "component")
-    return (base_dim, *(f"component_{i}" for i in range(arr.ndim - 1)))
+        rest = ["component"]
+    return (base_dim, *rest)
 
 
 def _to_xarray_payload(mesh, location: str = "point") -> dict:

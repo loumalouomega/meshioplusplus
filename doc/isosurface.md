@@ -92,7 +92,7 @@ shell = meshioplusplus.isosurface(vol, "f", 0.0, method="dual")
 shell = meshioplusplus.isosurface(vol, "f", 0.0, method="dual", gradient="grad_f")
 ```
 
-- **The vertex** is the least-squares meeting point of the planes at the cell's crossings, so three of them meeting at a corner put it there. Directions the planes leave undecided keep the crossings' mean (a truncated eigenvalue solve), and the vertex stays in its cell. With `gradient`, a vertex on a crease goes along the crease to the part its cell holds, or just outside where the crease only cuts through an edge of the cell. A cell the surface passes twice gets a vertex per piece (Nielson 2004), which keeps the result manifold.
+- **The vertex** is the least-squares meeting point of the planes at the cell's crossings, so three of them meeting at a corner put it there. Directions the planes leave undecided keep the crossings' mean (a truncated eigenvalue solve), and the vertex stays in its cell. With `gradient`, a vertex on a crease goes along the crease to the part its cell holds, or just outside where the crease only cuts through an edge of the cell. A cell the surface passes twice gets a vertex per piece ([Nielson 2004](./references.md#nielson-2004)), which keeps the result manifold.
 - **The faces** are `quad`s where four cells meet around the edge and `triangle`s elsewhere.
 - **The planes' normals** are the field's gradient: a 3-component `point_data` array named by `gradient`, or one fitted to the field when it is not given. The fit rounds a crease by about a cell.
 - **It ends inside the mesh's boundary**, in the middle of the boundary cells: an edge on the boundary has no ring of cells round it. Pad the grid if the surface must reach further.

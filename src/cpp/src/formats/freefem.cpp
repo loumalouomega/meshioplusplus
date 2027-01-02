@@ -99,7 +99,7 @@ Mesh read_freefem(const std::string& rPath) {
     const int lnv2 = dim == 2 ? 2 : 3;
 
     std::vector<NDArray> cell_refs;
-    auto read_block = [&](std::int64_t n, const char* type, int lnv) {
+    auto read_block = [&](std::int64_t n, const char* pType, int lnv) {
         if (n <= 0)
             return;
         NDArray data(DType::Int64, {static_cast<std::size_t>(n), static_cast<std::size_t>(lnv)});
@@ -113,7 +113,7 @@ Mesh read_freefem(const std::string& rPath) {
                     detail::zero_based(detail::strtoll_token(tok[static_cast<std::size_t>(j)]));
             ref.As<std::int64_t>()[k] = detail::strtoll_token(tok[static_cast<std::size_t>(lnv)]);
         }
-        mesh.AddCellBlock(type, std::move(data));
+        mesh.AddCellBlock(pType, std::move(data));
         cell_refs.push_back(std::move(ref));
     };
     read_block(n1, t1, lnv1);
@@ -184,6 +184,7 @@ void write_freefem(const std::string& rPath, const Mesh& rMesh) {
                 point_values[i * static_cast<std::size_t>(dim) + static_cast<std::size_t>(c)]);
             f << buf << " ";
         }
+        // NOLINTNEXTLINE(bugprone-unchecked-optional-access): point_refs says whether it is there
         f << (point_refs ? (*point_refs)[i] : 0) << "\n";
     }
     auto write_block = [&](const std::vector<Row>& b, int lnv) {

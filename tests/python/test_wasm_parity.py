@@ -2,7 +2,7 @@
 
 @meshioplusplus/wasm has no build step in the default CI matrix (it needs
 Emscripten), so nothing catches its own internal drift: the raw embind
-registration (``bindings/wasm/js_bindings.cpp``), the ergonomic wrapper
+registration (``bindings/wasm/js_bindings*.cpp``), the ergonomic wrapper
 (``src/wasm/src/index.mjs``), its ambient types (``src/wasm/index.d.ts``) and
 the C API (``bindings/c/include/meshioplusplus/meshioplusplus.h``) are four
 independent, hand-maintained texts that are supposed to describe the same
@@ -17,7 +17,7 @@ import pathlib
 import re
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
-JS_BINDINGS = REPO / "bindings" / "wasm" / "js_bindings.cpp"
+JS_BINDINGS = sorted((REPO / "bindings" / "wasm").glob("js_bindings*.cpp"))
 INDEX_MJS = REPO / "src" / "wasm" / "src" / "index.mjs"
 INDEX_DTS = REPO / "src" / "wasm" / "index.d.ts"
 C_HEADER = REPO / "bindings" / "c" / "include" / "meshioplusplus" / "meshioplusplus.h"
@@ -58,6 +58,12 @@ _RAW_ONLY = {
     "surfaceQueryCastRays",
     "surfaceQueryClosestPoints",
     "surfaceQueryFree",
+    # The embedded MCP server handle, folded into `createMcpServer`'s returned
+    # object.
+    "mcpServerCreate",
+    "mcpServerHandle",
+    "mcpServerAddTool",
+    "mcpServerFree",
 }
 
 # Wrapper keys with no `mio_*` counterpart, and why.
@@ -70,6 +76,8 @@ _JS_ONLY = {
     "hasLz4": "build-capability introspection helper; the C API has no codec probe",
     "hasBzip2": "build-capability introspection helper; the C API has no codec probe",
     "hasKahip": "build-capability introspection helper; the C API has no KaHIP probe",
+    "hasMeshopt": "build-capability introspection helper; a write without it is refused",
+    "hasDraco": "build-capability introspection helper; a read without it is refused",
     "buildFlavour": "the artifact's lean or full flavour; the native library has no such split",
     "numNodesPerCell": "bulk map; C exposes mio_cell_type_num_nodes per cell type",
     "parallelBackend": "build-capability introspection helper",
@@ -89,10 +97,12 @@ _JS_ONLY = {
 # which the check adds itself) when it is not the mechanical snake_case of
 # the wrapper key.
 _JS_TO_C = {
+    "multiscaleGraph": "multiscale_graph_create",
     "readMesh": "read",
     "readMeshSelective": "read",
     "readMetadata": "read_metadata_create",
     "createSurfaceQuery": "surface_query_create",
+    "createMcpServer": "mcp_server_create",
     "dataInfo": "data_info_create",
     "dataIntegrate": "data_integrate_create",
     "writeMesh": "write",
@@ -163,7 +173,9 @@ def _read(path):
 
 
 def _embind_names():
-    return re.findall(r'emscripten::function\("(\w+)"', _read(JS_BINDINGS))
+    return re.findall(
+        r'emscripten::function\("(\w+)"', "".join(map(_read, JS_BINDINGS))
+    )
 
 
 def _wrapper_keys():

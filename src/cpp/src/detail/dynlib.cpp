@@ -59,7 +59,18 @@ void* dynlib_open(const std::string& rPath, std::string& rError) {
     std::wstring wide(static_cast<std::size_t>(n > 0 ? n : 1), L'\0');
     if (n > 0)
         MultiByteToWideChar(CP_UTF8, 0, rPath.c_str(), -1, wide.data(), n);
-    HMODULE h = LoadLibraryW(wide.c_str());
+    // With this flag the libraries a plugin brings are looked for beside it, not beside
+    // the program; it needs a full path, so a bare name is left to the plain search.
+    HMODULE h = nullptr;
+    if (rPath.find_first_of("/\\") == std::string::npos) {
+        h = LoadLibraryW(wide.c_str());
+    } else {
+        std::wstring full(
+            static_cast<std::size_t>(GetFullPathNameW(wide.c_str(), 0, nullptr, nullptr)) + 1,
+            L'\0');
+        GetFullPathNameW(wide.c_str(), static_cast<DWORD>(full.size()), full.data(), nullptr);
+        h = LoadLibraryExW(full.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    }
     if (!h)
         rError = "LoadLibrary failed with error " + std::to_string(GetLastError());
     return reinterpret_cast<void*>(h);

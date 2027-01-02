@@ -16,6 +16,7 @@
 //
 //
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,6 +36,7 @@
 
 // Project includes
 #include "meshioplusplus/formats/frd.hpp"
+#include "../detail/little_endian.hpp"
 #include "../detail/text_utils.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/node_order.hpp"
@@ -151,10 +153,13 @@ double frd_real(std::string_view Text, const char* pWhere) {
     return value;
 }
 
-/// Trailing format flag of a `2C`/`3C` header line (0 short, 1 long).
+/// Trailing format flag of a `2C`/`3C` header line (0 short, 1 long). `cgx` leaves the
+/// count out of the lines it writes: a lone number is the flag when it stands past the
+/// count's columns.
 int frd_flag(std::string_view Line, int Default) {
     std::string_view last;
     std::size_t tokens = 0;
+    std::size_t last_at = 0;
     std::size_t i = 0;
     while (i < Line.size()) {
         while (i < Line.size() && (Line[i] == ' ' || Line[i] == '\t' || Line[i] == '\r'))
@@ -164,10 +169,11 @@ int frd_flag(std::string_view Line, int Default) {
             ++i;
         if (i > start) {
             last = Line.substr(start, i - start);
+            last_at = start;
             ++tokens;
         }
     }
-    if (tokens >= 3) {
+    if (tokens >= 3 || (tokens == 2 && last_at >= 36)) {
         bool digits = !last.empty();
         for (char c : last)
             digits = digits && c >= '0' && c <= '9';
@@ -376,20 +382,12 @@ private:
     }
 
     static std::int32_t BinaryReadInt32(const char* pAt) {
-        std::int32_t v;
-        std::memcpy(&v, pAt, sizeof(v));
-        return v;
+        return detail::load_le<std::int32_t>(pAt);
     }
 
     static double BinaryReadReal(const char* pAt, std::size_t RealBytes) {
-        if (RealBytes == 8) {
-            double v;
-            std::memcpy(&v, pAt, sizeof(v));
-            return v;
-        }
-        float v;
-        std::memcpy(&v, pAt, sizeof(v));
-        return v;
+        return RealBytes == 8 ? detail::load_le<double>(pAt)
+                              : static_cast<double>(detail::load_le<float>(pAt));
     }
 
     void ParseBinary() {
@@ -910,7 +908,7 @@ void frd_put_i32(std::string& rOut, std::int64_t Value, const char* pWhat) {
 
 /// Appends @p Value as eight little-endian bytes (the binary layout's coordinates).
 void frd_put_f64(std::string& rOut, double Value) {
-    std::uint64_t word;
+    std::uint64_t word = 0;
     std::memcpy(&word, &Value, sizeof(word));
     for (int k = 0; k < 8; ++k)
         rOut += static_cast<char>((word >> (8 * k)) & 0xFFu);
@@ -923,7 +921,7 @@ void frd_put_f32(std::string& rOut, double Value) {
         throw WriteError("CalculiX FRD: " + std::to_string(Value) +
                          " does not fit a single-precision binary field");
     const float single = static_cast<float>(Value);
-    std::uint32_t word;
+    std::uint32_t word = 0;
     std::memcpy(&word, &single, sizeof(word));
     for (int k = 0; k < 4; ++k)
         rOut += static_cast<char>((word >> (8 * k)) & 0xFFu);
@@ -1009,9 +1007,9 @@ using detail::frd_writer::FrdWritePlan;
 
 FrdWritePlan frd_plan(const Mesh& rMesh, const FrdWriteOptions& rOpts) {
     // The binary layout holds int32 ids, as many as the long ASCII form.
-    const bool LongIds = rOpts.mLongIds || rOpts.mBinary;
+    const bool long_ids = rOpts.mLongIds || rOpts.mBinary;
     FrdWritePlan plan;
-    plan.mLong = LongIds;
+    plan.mLong = long_ids;
     plan.mBinary = rOpts.mBinary;
     plan.mNpts = rMesh.NumPoints();
     const std::size_t dim = rMesh.PointDim();
@@ -1084,10 +1082,10 @@ FrdWritePlan frd_plan(const Mesh& rMesh, const FrdWriteOptions& rOpts) {
         plan.mNumCells += n;
         plan.mBlocks.push_back(std::move(block));
     }
-    const std::int64_t limit = LongIds ? 2147483647 : frd_max_small;
+    const std::int64_t limit = long_ids ? 2147483647 : frd_max_small;
     if (static_cast<std::int64_t>(std::max(plan.mNpts, plan.mNumCells)) > limit)
         throw WriteError(std::string("CalculiX FRD: too many nodes or elements for the ") +
-                         (LongIds ? "long" : "short") + " format");
+                         (long_ids ? "long" : "short") + " format");
     for (const std::string& t : dropped) {
         log::warn("CalculiX FRD has no '{}' element; those cells are dropped", t);
         detail::provenance_note("cells-dropped", "CalculiX FRD has no '" + t + "' element");
@@ -1196,15 +1194,19 @@ std::vector<FrdResultBlock> frd_result_blocks(const Mesh& rMesh, const FrdWriteP
     const std::size_t npts = rPlan.mNpts;
     std::vector<FrdResultBlock> blocks;
     char buf[160];
-    for (const std::string& name : rMesh.PointDataNames()) {
+    // `ccx` writes the error estimate after the stresses it comes from, and `cgx` (2.21)
+    // crashes on a second step where it does not.
+    std::vector<std::string> names = rMesh.PointDataNames();
+    std::stable_partition(names.begin(), names.end(),
+                          [](const std::string& rName) { return rName != "ERROR"; });
+    for (const std::string& name : names) {
         const NDArray& a = rMesh.PointData(name);
         const auto& shape = a.Shape();
-        if (!frd_valid_name(name) || shape.empty() || shape.size() > 2 || shape[0] != npts ||
-            (shape.size() == 2 && shape[1] == 0)) {
+        if (!frd_valid_name(name) || shape.empty() || shape[0] != npts || detail::cols(a) == 0) {
             rUnwritable.push_back(name);
             continue;
         }
-        const std::size_t nc = shape.size() == 2 ? shape[1] : 1;
+        const std::size_t nc = detail::cols(a);
         const detail::DoubleView values(a);
         const std::vector<const char*>* known = frd_component_names(name);
         const bool has_all = nc == 3 && (name == "DISP" || name == "FORC");
@@ -1473,6 +1475,7 @@ void FrdSeriesWriter::Finalize() {
     if (mpImpl->mSteps == 0)
         throw WriteError("CalculiX FRD series: no step was written to " + mpImpl->mPath);
     mpImpl->mClosed = true;
+    // NOLINTNEXTLINE(bugprone-unchecked-optional-access): the first step made it
     mpImpl->mOut << frd_terminator(*mpImpl->mPlan);
     mpImpl->mOut.close();
     if (!mpImpl->mOut)

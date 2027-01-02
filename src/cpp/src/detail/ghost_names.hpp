@@ -27,8 +27,7 @@
  * installed header may name it.
  */
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// cell_data, Int64: 0 = owned by its piece, L >= 1 = ghost at BFS layer depth L.
 inline constexpr const char* kPartitionGhost = "partition:ghost";
@@ -64,5 +63,4 @@ inline constexpr const char* kGmshGhost = "gmsh:ghost";
 inline constexpr unsigned char kVtkDuplicateCell = 1;
 inline constexpr unsigned char kVtkDuplicatePoint = 1;
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

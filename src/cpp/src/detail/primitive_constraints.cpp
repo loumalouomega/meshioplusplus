@@ -42,8 +42,7 @@
 #include "surface_rings.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 namespace {
 
 constexpr const char* kPcPrefix = "fit_cad: ";
@@ -307,8 +306,8 @@ void pc_fit_group(const std::vector<PcPatch>& rPatches, const std::vector<std::s
     rOut.assign(rRows.size(), std::vector<double>());
     if (!seed || !(w > 0.0) || !pc_normalize(d0))
         return;
-    for (int k = 0; k < 3; ++k)
-        p0[k] /= w;
+    for (double& x : p0)
+        x /= w;
     double e1[3], e2[3];
     lsq_frame(d0, e1, e2);
 
@@ -467,8 +466,8 @@ PrimitiveConstraintReport constrain_primitives(Mesh& rMesh, double FaceTolerance
             p.mType = 0;
             continue;
         }
-        for (std::size_t k = 0; k < 3; ++k)
-            p.mCentroid[k] /= static_cast<double>(v.size());
+        for (double& x : p.mCentroid)
+            x /= static_cast<double>(v.size());
         const double ext[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
         p.mExtent = std::sqrt(detail::MathUtils::Dot(ext, ext));
     }
@@ -578,6 +577,7 @@ PrimitiveConstraintReport constrain_primitives(Mesh& rMesh, double FaceTolerance
             if (passing.empty() || passing.front() != 0)
                 break;
             std::vector<std::size_t> next;
+            next.reserve(passing.size());
             for (std::size_t i : passing)
                 next.push_back(rows[i]);
             rows = std::move(next);
@@ -644,8 +644,8 @@ PrimitiveConstraintReport constrain_primitives(Mesh& rMesh, double FaceTolerance
                 }
                 have = pc_normalize(target);
                 if (have && detail::MathUtils::Dot(target, n) < 0.0)
-                    for (int k = 0; k < 3; ++k)
-                        target[k] = -target[k];
+                    for (double& x : target)
+                        x = -x;
             }
         }
         bool snapped = false;
@@ -820,5 +820,4 @@ PrimitiveConstraintReport constrain_primitives(Mesh& rMesh, double FaceTolerance
     return report;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

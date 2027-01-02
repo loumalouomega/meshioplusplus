@@ -251,6 +251,7 @@ bool MusicPlayer::Launch() {
     if (!placed)
         argv_store.push_back(mWavPath);
     std::vector<char*> argv;
+    argv.reserve(argv_store.size());
     for (std::string& s : argv_store)
         argv.push_back(s.data());
     argv.push_back(nullptr);

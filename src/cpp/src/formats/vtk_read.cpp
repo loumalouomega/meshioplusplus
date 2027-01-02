@@ -17,9 +17,11 @@
 //
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -50,6 +52,7 @@
 #include "../detail/vtk_xml_pieces.hpp"
 #include "../detail/text_cursor.hpp"
 #include "../detail/vtk_hex_order.hpp"
+#include "../detail/vtk_split.hpp"
 #include "../detail/text_utils.hpp"
 
 namespace meshioplusplus {
@@ -69,7 +72,8 @@ DType dtype_from_vtk_token(std::string t) {
         return DType::Int8;
     if (t == "vtktypeint16" || t == "short")
         return DType::Int16;
-    if (t == "vtktypeint32" || t == "int")
+    // vtkIdType is written as an int, whatever the writer's own width.
+    if (t == "vtktypeint32" || t == "int" || t == "vtkidtype")
         return DType::Int32;
     if (t == "vtktypeuint8" || t == "unsigned_char")
         return DType::UInt8;
@@ -179,7 +183,16 @@ std::vector<std::string> split(const std::string& rS) {
     return out;
 }
 
-std::string vtk_upper(std::string s) {
+/// Where the first @p Count tokens of @p rLine end.
+std::size_t vtk_token_end(const std::string& rLine, std::size_t Count) {
+    const char* const p_blank = " \t\r\v\f";
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < Count && at != std::string::npos; ++k)
+        at = rLine.find_first_of(p_blank, rLine.find_first_not_of(p_blank, at));
+    return std::min(at, rLine.size());
+}
+
+std::string vtk_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 
@@ -193,11 +206,95 @@ std::vector<std::int64_t> vtk_to_int64(const NDArray& rA) {
             for (std::size_t i = 0; i < rA.Size(); ++i)
                 dst[i] = detail::checked_integer<std::int64_t>(src[i], "VTK");
         } else {
-            parallel_for_bw(rA.Size(),
-                            [&](std::size_t i) { dst[i] = static_cast<std::int64_t>(src[i]); });
+            parallel_for_bw(
+                rA.Size(),
+                // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): T is a number, not text
+                [&](std::size_t i) { dst[i] = static_cast<std::int64_t>(src[i]); });
         }
     });
     return v;
+}
+
+/// One list of cells of a legacy file (`CELLS`, or a section of a PolyData): end offsets
+/// in @p rOffsets and the connectivity in @p rConn -- or returned, with @p rConn empty,
+/// where the file holds it as int64 and a copy would be a waste.
+NDArray read_cell_list(VtkCursor& rCur, const std::vector<std::string>& rTok, bool IsV5,
+                       bool IsAscii, std::vector<std::int64_t>& rConn,
+                       std::vector<std::int64_t>& rOffsets) {
+    if (IsV5) {
+        const std::size_t num_off = std::stoull(rTok[1]);
+        const std::size_t num_idx = std::stoull(rTok[2]);
+        std::string l = rCur.ReadLine();
+        if (!vtk_upper(l).starts_with("OFFSETS"))
+            throw ReadError("Expected OFFSETS (VTK 5.1 layout)");
+        const std::vector<std::string> otok = split(l);
+        detail::need_tokens(otok, 2, "VTK");
+        const std::vector<std::int64_t> off_all =
+            vtk_to_int64(rCur.ReadValues(dtype_from_vtk_token(otok[1]), num_off, IsAscii));
+        l = rCur.ReadLine();
+        if (!vtk_upper(l).starts_with("CONNECTIVITY"))
+            throw ReadError("Expected CONNECTIVITY");
+        const std::vector<std::string> ctok = split(l);
+        detail::need_tokens(ctok, 2, "VTK");
+        NDArray conn = rCur.ReadValues(dtype_from_vtk_token(ctok[1]), num_idx, IsAscii);
+        // off_all has a leading 0; end-offsets are the remainder.
+        if (!off_all.empty())
+            rOffsets.assign(off_all.begin() + 1, off_all.end());
+        if (conn.Dtype() == DType::Int64)
+            return conn;
+        rConn = vtk_to_int64(conn);
+        return NDArray();
+    }
+    // Before 5.1: interleaved [count, nodes...]; int32 values.
+    const std::size_t num_cells = std::stoull(rTok[1]);
+    const std::size_t total = std::stoull(rTok[2]);
+    const std::vector<std::int64_t> raw =
+        vtk_to_int64(rCur.ReadValues(IsAscii ? DType::Int64 : DType::Int32, total, IsAscii));
+    if (num_cells > total)
+        throw ReadError("VTK: more cells than list entries");
+    rConn.reserve(total - num_cells);
+    rOffsets.reserve(num_cells);
+    std::size_t p = 0;
+    std::int64_t running = 0;
+    for (std::size_t i = 0; i < num_cells; ++i) {
+        if (p >= raw.size())
+            throw ReadError("VTK: a cell list ends early");
+        const std::int64_t n = raw[p++];
+        if (n < 0 || static_cast<std::uint64_t>(n) > raw.size() - p)
+            throw ReadError("VTK: a cell's node count overruns its list");
+        for (std::int64_t j = 0; j < n; ++j)
+            rConn.push_back(raw[p++]);
+        running += n;
+        rOffsets.push_back(running);
+    }
+    return NDArray();
+}
+
+/// One of the four cell sections of a PolyData.
+struct PolySection {
+    std::vector<std::int64_t> mConn, mOffsets;
+};
+
+/// Join the sections in VTK's order, which is the one of the cell data: vertices, lines,
+/// polygons, strips.
+void join_poly_sections(const std::array<PolySection, 4>& rPoly, std::vector<std::int64_t>& rConn,
+                        std::vector<std::int64_t>& rOffsets, std::vector<std::int64_t>& rTypes) {
+    for (std::size_t kind = 0; kind < rPoly.size(); ++kind) {
+        const PolySection& r_part = rPoly[kind];
+        const auto base = static_cast<std::int64_t>(rConn.size());
+        std::int64_t prev = 0;
+        for (const std::int64_t end : r_part.mOffsets) {
+            if (end < prev || static_cast<std::uint64_t>(end) > r_part.mConn.size())
+                throw ReadError("VTK: cell offsets decrease or run past the connectivity");
+            if (kind == 2 && end - prev < 3)
+                throw ReadError("VTK: polygon has fewer than three points");
+            rTypes.push_back(
+                detail::vtk_poly_cell_type(kind, static_cast<std::size_t>(end - prev)));
+            rOffsets.push_back(base + end);
+            prev = end;
+        }
+        rConn.insert(rConn.end(), r_part.mConn.begin(), r_part.mConn.begin() + prev);
+    }
 }
 
 }  // namespace
@@ -210,12 +307,14 @@ Mesh read_vtk(const std::string& rPath) try {
     VtkCursor cur(source.View());
 
     std::string header = cur.ReadLine();
-    if (header.rfind("# vtk DataFile Version", 0) != 0)
+    if (!header.starts_with("# vtk DataFile Version"))
         throw ReadError("Illegal VTK header");
     const bool is_v5 = header.find("Version 5") != std::string::npos;
     cur.ReadLine();  // title
     std::string dtype_line = vtk_upper(cur.ReadLine());
-    bool is_ascii;
+    while (split(dtype_line).empty() && !cur.Eof())
+        dtype_line = vtk_upper(cur.ReadLine());
+    bool is_ascii = false;
     if (dtype_line.find("ASCII") != std::string::npos)
         is_ascii = true;
     else if (dtype_line.find("BINARY") != std::string::npos)
@@ -233,6 +332,7 @@ Mesh read_vtk(const std::string& rPath) try {
     std::unordered_map<std::string, NDArray> cell_data_raw;
     std::string active;  // POINT_DATA or CELL_DATA
     std::string dataset;
+    std::array<PolySection, 4> poly;
     std::array<std::int64_t, 3> dims{};
     std::array<double, 3> origin{}, spacing{};
     std::array<NDArray, 3> axes;
@@ -260,6 +360,7 @@ Mesh read_vtk(const std::string& rPath) try {
     };
 
     while (!cur.Eof()) {
+        const std::size_t line_at = cur.Pos();
         std::string line = cur.ReadLine();
         if (line.empty())
             continue;
@@ -267,12 +368,18 @@ Mesh read_vtk(const std::string& rPath) try {
         if (tok.empty())
             continue;
         std::string section = vtk_upper(tok[0]);
+        // VTK reads tokens, and some files start the values beside the keyword.
+        if (is_ascii && tok.size() > 3 &&
+            (section == "POINTS" || section == "CELLS" || section == "VERTICES" ||
+             section == "LINES" || section == "POLYGONS" || section == "TRIANGLE_STRIPS"))
+            cur.Seek(line_at + vtk_token_end(line, 3));
 
         if (section == "DATASET") {
             detail::need_tokens(tok, 2, "VTK");
             dataset = vtk_upper(tok[1]);
             if (dataset != "UNSTRUCTURED_GRID" && dataset != "STRUCTURED_POINTS" &&
-                dataset != "STRUCTURED_GRID" && dataset != "RECTILINEAR_GRID")
+                dataset != "STRUCTURED_GRID" && dataset != "RECTILINEAR_GRID" &&
+                dataset != "POLYDATA")
                 throw ReadError("VTK: unsupported DATASET '" + dataset + "'");
         } else if (section == "DIMENSIONS") {
             parse_attribute(tok, dims);
@@ -303,60 +410,20 @@ Mesh read_vtk(const std::string& rPath) try {
             mesh.AssignPoints(std::move(pts));
         } else if (section == "CELLS") {
             detail::need_tokens(tok, 3, "VTK");
-            if (is_v5) {
-                std::size_t num_off = std::stoull(tok[1]);
-                std::size_t num_idx = std::stoull(tok[2]);
-                std::string l = cur.ReadLine();
-                if (vtk_upper(l).rfind("OFFSETS", 0) != 0)
-                    throw ReadError("Expected OFFSETS (VTK 5.1 layout)");
-                const std::vector<std::string> otok = split(l);
-                detail::need_tokens(otok, 2, "VTK");
-                DType odt = dtype_from_vtk_token(otok[1]);
-                std::vector<std::int64_t> off_all =
-                    vtk_to_int64(cur.ReadValues(odt, num_off, is_ascii));
-                l = cur.ReadLine();
-                if (vtk_upper(l).rfind("CONNECTIVITY", 0) != 0)
-                    throw ReadError("Expected CONNECTIVITY");
-                const std::vector<std::string> ctok = split(l);
-                detail::need_tokens(ctok, 2, "VTK");
-                DType cdt = dtype_from_vtk_token(ctok[1]);
-                conn_nd = cur.ReadValues(cdt, num_idx, is_ascii);
-                if (conn_nd.Dtype() == DType::Int64) {
-                    // Already int64 (vtktypeint64) -> read the buffer directly.
-                    conn_ptr = conn_nd.As<std::int64_t>();
-                    conn_owned = true;
-                } else {
-                    conn = vtk_to_int64(conn_nd);
-                    conn_ptr = conn.data();
-                }
-                // off_all has a leading 0; end-offsets are the remainder.
-                if (!off_all.empty())
-                    offsets.assign(off_all.begin() + 1, off_all.end());
-            } else {
-                // Version 4.2: interleaved [count, nodes...]; int32 values.
-                std::size_t num_cells = std::stoull(tok[1]);
-                std::size_t total = std::stoull(tok[2]);
-                DType dt = is_ascii ? DType::Int64 : DType::Int32;
-                std::vector<std::int64_t> raw = vtk_to_int64(cur.ReadValues(dt, total, is_ascii));
-                if (num_cells > total)
-                    throw ReadError("VTK: more cells than CELLS entries");
-                conn.reserve(total - num_cells);
-                offsets.reserve(num_cells);
-                std::size_t p = 0;
-                std::int64_t running = 0;
-                for (std::size_t i = 0; i < num_cells; ++i) {
-                    if (p >= raw.size())
-                        throw ReadError("VTK: CELLS list ends early");
-                    std::int64_t n = raw[p++];
-                    if (n < 0 || static_cast<std::uint64_t>(n) > raw.size() - p)
-                        throw ReadError("VTK: a cell's node count overruns the CELLS list");
-                    for (std::int64_t j = 0; j < n; ++j)
-                        conn.push_back(raw[p++]);
-                    running += n;
-                    offsets.push_back(running);
-                }
-                conn_ptr = conn.data();
-            }
+            conn_nd = read_cell_list(cur, tok, is_v5, is_ascii, conn, offsets);
+            conn_owned = conn_nd.Size() != 0;
+            conn_ptr = conn_owned ? conn_nd.As<std::int64_t>() : conn.data();
+        } else if (section == "VERTICES" || section == "LINES" || section == "POLYGONS" ||
+                   section == "TRIANGLE_STRIPS") {
+            detail::need_tokens(tok, 3, "VTK");
+            PolySection& r_part = poly[section == "VERTICES"   ? 0
+                                       : section == "LINES"    ? 1
+                                       : section == "POLYGONS" ? 2
+                                                               : 3];
+            const NDArray nd =
+                read_cell_list(cur, tok, is_v5, is_ascii, r_part.mConn, r_part.mOffsets);
+            if (nd.Size() != 0)
+                r_part.mConn = vtk_to_int64(nd);
         } else if (section == "CELL_TYPES") {
             detail::need_tokens(tok, 2, "VTK");
             std::size_t n = std::stoull(tok[1]);
@@ -375,12 +442,17 @@ Mesh read_vtk(const std::string& rPath) try {
             have_cell_data = true;
             active = "CELL_DATA";
         } else if (section == "SCALARS" || section == "VECTORS" || section == "TENSORS" ||
-                   section == "NORMALS" || section == "TEXTURE_COORDINATES") {
+                   section == "NORMALS" || section == "TEXTURE_COORDINATES" ||
+                   section == "GLOBAL_IDS" || section == "PEDIGREE_IDS" ||
+                   section == "EDGE_FLAGS") {
             detail::need_tokens(tok, section == "TEXTURE_COORDINATES" ? 4 : 3, "VTK");
+            const bool ids =
+                section == "GLOBAL_IDS" || section == "PEDIGREE_IDS" || section == "EDGE_FLAGS";
             std::size_t components = section == "TENSORS" ? 9
                                      : section == "SCALARS"
                                          ? (tok.size() > 3 ? std::stoull(tok[3]) : 1)
-                                         : 3;
+                                     : ids ? 1
+                                           : 3;
             const DType dt = dtype_from_vtk_token(tok[section == "TEXTURE_COORDINATES" ? 3 : 2]);
             if (section == "TEXTURE_COORDINATES")
                 components = std::stoull(tok[2]);
@@ -410,7 +482,9 @@ Mesh read_vtk(const std::string& rPath) try {
             detail::need_tokens(tok, 3, "VTK");
             std::size_t k = std::stoull(tok[2]);
             for (std::size_t fi = 0; fi < k; ++fi) {
-                std::vector<std::string> ft = split(cur.ReadLine());
+                std::vector<std::string> ft;
+                while (ft.empty() && !cur.Eof())
+                    ft = split(cur.ReadLine());
                 if (!ft.empty() && vtk_upper(ft[0]) == "METADATA") {
                     while (true) {
                         std::string ml = cur.ReadLine();
@@ -452,7 +526,12 @@ Mesh read_vtk(const std::string& rPath) try {
 
     if (dataset.empty())
         throw ReadError("VTK: missing DATASET");
-    if (dataset != "UNSTRUCTURED_GRID") {
+    if (dataset == "POLYDATA") {
+        if (!conn.empty() || !offsets.empty() || !types.empty() || conn_owned)
+            throw ReadError("VTK: a POLYDATA must not declare CELLS/CELL_TYPES");
+        join_poly_sections(poly, conn, offsets, types);
+        conn_ptr = conn.data();
+    } else if (dataset != "UNSTRUCTURED_GRID") {
         if (!have_dims)
             throw ReadError("VTK: missing DIMENSIONS");
         if (!conn.empty() || !offsets.empty() || !types.empty() || conn_owned)
@@ -486,7 +565,7 @@ Mesh read_vtk(const std::string& rPath) try {
                          row / static_cast<std::size_t>(dims[static_cast<std::size_t>(0)]) /
                          static_cast<std::size_t>(dims[static_cast<std::size_t>(1)]))}};
                 for (std::size_t axis = 0; axis < 3; ++axis) {
-                    double value;
+                    double value = NAN;
                     if (dataset == "STRUCTURED_POINTS") {
                         // Match the Python reference's linspace endpoints.
                         const double last =
@@ -572,10 +651,9 @@ Mesh read_vtk(const std::string& rPath) try {
         }
     }
     if (!moved) {
-        // NOLINTNEXTLINE(bugprone-use-after-move): conn_nd is read here only when it was never
-        // moved (!moved)
-        detail::check_vtk_cell_arrays(conn_owned ? conn_nd.Size() : conn.size(), offsets, types,
-                                      cell_data_raw);
+        // NOLINTNEXTLINE(bugprone-use-after-move): not moved from, by `!moved`
+        const std::size_t conn_size = conn_owned ? conn_nd.Size() : conn.size();
+        detail::check_vtk_cell_arrays(conn_size, offsets, types, cell_data_raw);
         // A file older than 5.1 lists the edges 10 and 11 of higher-order
         // hexahedra the other way round (detail/vtk_hex_order.hpp).
         if (!is_v5 && !conn_owned) {
@@ -589,8 +667,8 @@ Mesh read_vtk(const std::string& rPath) try {
     return mesh;
 } catch (const ReadError&) {
     throw;
-} catch (const std::exception& rError) {
-    throw ReadError(std::string("VTK: ") + rError.what());
+} catch (const std::exception& r_error) {
+    throw ReadError(std::string("VTK: ") + r_error.what());
 }
 
 }  // namespace meshioplusplus

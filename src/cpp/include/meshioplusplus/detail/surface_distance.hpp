@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -78,8 +79,7 @@
 #include "meshioplusplus/detail/point_triangle.hpp"
 #include "meshioplusplus/operations/sdf.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief A surface reduced to triangles, with each triangle remembering which
@@ -351,5 +351,4 @@ MESHIOPLUSPLUS_API std::vector<SurfaceProjection> query_surface_projections_filt
     const DistanceQuery& rQuery, const std::vector<Vec3>& rPoints, const TriangleFilter& rAccept,
     double MaxDistance);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

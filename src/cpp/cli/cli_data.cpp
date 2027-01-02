@@ -125,7 +125,7 @@ std::pair<std::string, std::string> data_split_assignment(const std::string& rVa
 }
 
 /// The IO options every data verb shares.
-std::vector<cli_opt_spec> data_io_specs(bool with_output) {
+std::vector<CliOptSpec> data_io_specs(bool with_output) {
     return with_output ? io_flag_specs() : input_flag_specs();
 }
 
@@ -795,9 +795,6 @@ int cmd_pipeline(const std::vector<std::string>& rArgs) {
         rArgs, cli_specs({{{"input", {}, true}, {"output", {}, true}}, report_flag_specs()}));
     if (p.positionals.size() != 1)
         throw std::runtime_error("pipeline requires exactly SETTINGS.json");
-    // Needs a build with the JSON parser (-DMESHIOPLUSPLUS_WITH_JSON=ON, the
-    // default when the submodule is checked out); otherwise this throws naming
-    // the flag -- the view/screenshot contract, the verb always exists.
     // One parse for both document shapes: a sequence document (a glob/list
     // Input, a {step} Output, Mode/Parallel/Workers) runs through the sequence
     // driver, and a plain single-file one takes the physically unchanged
@@ -862,6 +859,39 @@ int cmd_pipeline(const std::vector<std::string>& rArgs) {
             std::cout << "warning: " << warning << "\n";
         std::cout << "wrote " << pipeline.mOutput.mPath << "\n";
     }
+    return 0;
+}
+
+int cmd_mcp(const std::vector<std::string>& rArgs) {
+    const auto p = cli_parse(rArgs, {{"root", {}, true},
+                                     {"tools", {}, true},
+                                     {"cache-mb", {}, true},
+                                     {"list-tools", {}, false}});
+    if (!p.positionals.empty())
+        throw std::runtime_error("mcp takes no positional arguments");
+    meshioplusplus::McpOptions options;
+    if (const char* p_root = std::getenv("MESHIOPLUSPLUS_MCP_ROOT"))
+        options.mRoot = p_root;
+    if (has_opt(p, "root")) {
+        options.mRoot = opt_value(p, "root");
+        // An unset variable in the client's settings must not lift the limit.
+        if (options.mRoot.empty())
+            throw std::runtime_error("mcp: --root needs a directory");
+    }
+    if (has_opt(p, "tools"))
+        options.mTools = data_split_names(opt_value(p, "tools"));
+    if (has_opt(p, "cache-mb")) {
+        std::int64_t mib = 0;
+        cli_opt_int64(p, "cache-mb", mib);
+        options.mCacheBytes = std::max<std::int64_t>(mib, 0) * (std::int64_t{1} << 20);
+    }
+    meshioplusplus::McpServer server(std::move(options));
+    if (has_flag(p, "list-tools")) {
+        for (const std::string& r_name : server.ToolNames())
+            std::cout << r_name << "\n";
+        return 0;
+    }
+    server.ServeStdio();
     return 0;
 }
 

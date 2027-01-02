@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -215,7 +216,7 @@ inline void kokkos_ensure_initialized() {
 #endif
         if (can_init) {
             Kokkos::initialize();
-            std::atexit([] {
+            (void)std::atexit([] {
                 if (Kokkos::is_initialized())
                     Kokkos::finalize();
             });
@@ -569,6 +570,7 @@ void parallel_merge_sort(It first, It last, Comp comp, std::size_t max_runs) {
  * @tparam Comp Strict weak ordering, `bool(const T&, const T&)`.
  */
 template <class It, class Comp>
+// NOLINTNEXTLINE(readability-identifier-naming): a pointer only for some callers
 void parallel_sort(It first, It last, Comp comp) {
     const std::size_t n = static_cast<std::size_t>(last - first);
     if (n < detail::parallel_sort_serial_below) {

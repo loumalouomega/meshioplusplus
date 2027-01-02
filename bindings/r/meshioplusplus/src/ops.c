@@ -972,10 +972,11 @@ SEXP R_mio_write_step_elements(SEXP path, SEXP mesh, SEXP patches, SEXP segments
 }
 
 /* tile(mesh, directory, max_triangles, max_depth, feature_angle, scale,
- * up_axis, fields, normals, arrays, overwrite) (roadmap 4.22). */
+ * up_axis, fields, normals, arrays, overwrite, compression) (roadmap 4.22). */
 // NOLINTNEXTLINE(readability-identifier-naming): R entry point prefix
 SEXP R_mio_tile(SEXP mesh, SEXP directory, SEXP max_triangles, SEXP max_depth, SEXP feature_angle,
-                SEXP scale, SEXP up_axis, SEXP fields, SEXP normals, SEXP arrays, SEXP overwrite) {
+                SEXP scale, SEXP up_axis, SEXP fields, SEXP normals, SEXP arrays, SEXP overwrite,
+                SEXP compression) {
     mio_tile_opts opts;
     mio_tile_opts_init(&opts);
     opts.max_triangles = (int64_t)mio_r_double(max_triangles, "max_triangles");
@@ -986,6 +987,7 @@ SEXP R_mio_tile(SEXP mesh, SEXP directory, SEXP max_triangles, SEXP max_depth, S
     opts.fields = mio_r_bool(fields, "fields");
     opts.normals = mio_r_bool(normals, "normals");
     opts.overwrite = mio_r_bool(overwrite, "overwrite");
+    opts.compression = (int64_t)mio_r_double(compression, "compression");
     R_xlen_t n = 0;
     opts.arrays = mio_r_cstrings(arrays, &n);
     opts.num_arrays = (int64_t)n;

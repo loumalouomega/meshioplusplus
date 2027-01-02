@@ -64,8 +64,7 @@
 #include "edge_sampler.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A face's coarse mesh, in its parameters (or, merged, several faces').
 struct McadCoarseMesh {
@@ -165,5 +164,4 @@ double mcad_disc_condition(const McadDisc& rDisc);
 std::string mcad_build_disc(const McadCoarseMesh& rCoarse,
                             const std::vector<const BrepSurfaceEval*>& rSurfaces, McadDisc& rDisc);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

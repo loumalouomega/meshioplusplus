@@ -1,0 +1,4 @@
+#!/bin/sh
+# What ./configure makes.
+rm -rf src/Makevars inst/meshioplusplus-c
+rmdir inst 2>/dev/null || true

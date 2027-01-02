@@ -32,6 +32,8 @@ MATLAB is not exercised in CI, because hosted runners do not provide it. A MATLA
 
 The binding uses the **installed** C library and compiles only its own C shim:
 
+A [release archive](./download.md#c-library-for-the-language-bindings) has the C library ready for four platforms, without HDF5, netCDF and threads (`MESHIOPLUSPLUS_HOME` names its folder). To build it:
+
 ```sh
 ./build/configure.sh --c-api --build
 cmake --install build/cpp-release --prefix /opt/meshioplusplus
@@ -149,6 +151,8 @@ These follow the R binding exactly, apart from the layout rules above:
 - `mio.regions(m)` returns an `n x 1` struct array with the fields `name`, `kind`, `dim`, `tag` and `entries`.
 - `mio.add_region`, `mio.edit_regions`, `mio.remove_region` and `mio.match_periodic_nodes` edit and pair regions. See [regions](./regions.md).
 - `mio.read(path, 'arrays', {...}, 'points_only', true, 'time_step', k, 'piece', p)` and `mio.read_metadata(path)` do [selective reads](./selective_read.md).
+- `mio.read_with_info(path, 'geometry', 'tessellated')` reads [the triangles an AP242 STEP file stores](formats/step.md#ap242-triangles), which needs no OpenCASCADE; `'brep'` and `'auto'`, the default, are the other values.
+- `mio.exodus_info(info)` copies the records and assemblies of an Exodus file read with `mio.read_with_info`, as struct arrays (`qa_records` with `name`, `version`, `date` and `time`; `assemblies` with `name`, `id`, `type` and `members`).
 - `mio.xdmf_series`, `mio.exodus_series` and `mio.sequence` return handle objects whose `_write_*`, `_flush`, `_finalize`, `_step` and similar functions mirror R's. See [XDMF time series](./xdmf_time_series.md), [Exodus](./formats/exodus.md#stateful-series-writing) and [sequences](./sequences.md).
 - Pipeline reports (`mio.pipeline_run_json_report`, ...) return the JSON text as a char row vector, which `jsondecode` parses.
 
@@ -224,6 +228,10 @@ A new R entry point gets its Octave counterpart in the same change:
 
 `mio.intrinsic_delaunay(mesh)` returns the cotangent Laplacian and lumped mass of a triangle surface over its [intrinsic Delaunay triangulation](./intrinsic_delaunay.md), with the flip report; `'max_flips'` caps the flips. `mio.mesh_operator`, `mio.geodesic_distance` and `mio.laplacian_eigenmodes` take `'intrinsic_delaunay', true`.
 
+## Multiscale graphs
+
+`mio.multiscale_graph(mesh, ...)` returns the mesh's graph and its coarsenings, [as a multiscale graph network reads them](./proximity_graphs.md#a-mesh-s-whole-hierarchy-multiscale-graph): a struct of `levels` (a struct array, the finest first), `world_edge_index` and `world_edge_features`. A level has `points` (`n` by `d`), `edge_index` (`e` by 2, 1-based), `edge_features` (`e` by `d + 1`), `ids`, `indptr`, `indices` and `weights`, `[]` where absent. The options are `'num_levels'`, `'coarsening'`, `'kind'`, `'ratio'`, `'edge_features'` and `'world_radius'`.
+
 ## Math on meshes
 
 The operations of [metric from an error](/error_metric), [vortex criteria](/vortex_criteria), [vector field topology](/vector_field_topology), [exterior calculus](/dec_operators), [mortar interfaces](/mortar_interface) and [modal decomposition](/modal_decomposition); each page has the options, the report and the arrays written. `estimate_error` takes the method `spr` ([patch recovery](/error#patch-recovery-spr)).
@@ -259,7 +267,7 @@ A rail is a mesh of lines or a matrix with one row per point, `sections` a cell 
 
 `tile` writes a surface, or a volume's skin, as an [OGC 3D Tiles](/tile) directory: a level-of-detail pyramid that viewers stream. It returns a report, not a mesh.
 
-- `mio.tile(mesh, directory, 'max_triangles', 65536, 'up_axis', 'z', 'arrays', {}, 'overwrite', false)` — a struct of the report and `warnings`; the other options are `'max_depth'`, `'feature_angle'`, `'scale'`, `'fields'` and `'normals'`.
+- `mio.tile(mesh, directory, 'max_triangles', 65536, 'up_axis', 'z', 'arrays', {}, 'overwrite', false)` — a struct of the report and `warnings`; the other options are `'max_depth'`, `'feature_angle'`, `'scale'`, `'fields'`, `'normals'` and `'compression'` (`'meshopt'`).
 
 ## Reconstruction, deformation and UV methods
 
@@ -269,3 +277,17 @@ A rail is a mesh of lines or a matrix with one row per point, `sections` a cell 
 - `mio.deform_cage(mesh, cage, cage_deformed)` — carry a mesh along from a cage to its deformed twin; `'coordinates'` is `'mean_value'` or `'green'`.
 - `mio.reconstruct_surface(mesh, 'method', 'screened_poisson')` — a closed surface; `'ball_pivoting'` joins the samples themselves.
 - `mio.parameterize(mesh, 'method', 'slim', 'pack_method', 'skyline')` — less stretch, fewer charts, a fuller square.
+
+## Embedded MCP server
+
+```matlab
+server = mio.mcp_server('root', 'work', 'name', 'my-solver');
+mio.mcp_server_add_tool(server, 'residual', 'The residual of the last step.', ...
+    @(arguments) '{"residual": 1e-6}');              % JSON in, JSON out
+reply = mio.mcp_server_handle(server, message);      % [] for a notification
+mio.mcp_server_free(server);
+```
+
+`mio.mcp_server_serve_stdio(server)` runs the loop over standard input and output instead. An error a tool raises becomes the tool's error. The function handles stay in `mio.internal.mcp_tool` until `clear functions`.
+
+See [embedding the server](mcp.md#embedding-the-server) for the tools it offers, the sandbox and the rules for a tool of your own.

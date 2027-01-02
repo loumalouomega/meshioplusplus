@@ -34,8 +34,7 @@
 #include <string>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A STEP REAL: `%.17g`, with the decimal point the grammar requires and an
 /// upper-case exponent ("3" -> "3.", "1e-05" -> "1.E-05").
@@ -43,6 +42,10 @@ std::string step_real(double V);
 
 /// A STEP string body: printable ASCII, apostrophes doubled.
 std::string step_string(const std::string& rText);
+
+/// The application protocol a file states: AP214 for a B-rep, AP242 (edition 1)
+/// for tessellated geometry, which AP214 has none of.
+enum class StepSchema : std::uint8_t { Ap214, Ap242 };
 
 /// The entities of one STEP file, written to memory and then to disk.
 class StepStream {
@@ -57,8 +60,10 @@ public:
      *        (1, 0.01, 0.001, 1e-6, 1000), else a `CONVERSION_BASED_UNIT` on
      *        the millimetre ('INCH', 'FOOT', or 'LENGTH UNIT'); at most 0 is
      *        millimetres, as before units were connected.
+     * @param Schema the application protocol the header and the context name.
      */
-    StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit = -1.0);
+    StepStream(const std::string& rPath, const std::string& rDescription, double LengthUnit = -1.0,
+               StepSchema Schema = StepSchema::Ap214);
 
     /// Add an entity; returns its id.
     std::int64_t Ent(const std::string& rBody);
@@ -80,6 +85,9 @@ public:
     void FinishMixed(const std::vector<std::int64_t>& rSolids,
                      const std::vector<std::int64_t>& rSurfaces,
                      const std::vector<std::int64_t>& rCurveSets);
+    /// Close over tessellated solids and shells: a `TESSELLATED_SHAPE_REPRESENTATION`
+    /// tied to the product's plain `SHAPE_REPRESENTATION`.
+    void FinishTessellated(const std::vector<std::int64_t>& rItems);
     /// The world `AXIS2_PLACEMENT_3D`.
     std::int64_t Origin() const { return mOrigin; }
 
@@ -94,5 +102,4 @@ private:
     std::int64_t mOrigin = 0;   // the world AXIS2_PLACEMENT_3D
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

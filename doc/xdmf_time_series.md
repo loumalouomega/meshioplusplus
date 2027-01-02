@@ -85,13 +85,13 @@ Point sets use `Node`, cell sets use `Cell`, and side sets use `Face`/`Edge` wit
 
 Binary payloads are read relative to the `.xdmf` directory, including native-written sibling files. The pure-Python writer's existing CWD-relative heavy-data output convention is unchanged: write from the output directory when using its Binary or HDF modes.
 
-Executed graphical examples: [`example/python/30_xdmf_series_regions.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/python/30_xdmf_series_regions.ipynb) highlights fixed point/side membership while the field evolves; [`example/cpp/06_xdmf_series_regions.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/cpp/06_xdmf_series_regions.ipynb) demonstrates native flush/append and SVG rendering.
+Executed graphical examples: [`example/python/30_xdmf_series_regions.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/python/30_xdmf_series_regions.ipynb) highlights fixed point/side membership while the field evolves; [`example/cpp/06_xdmf_series_regions.ipynb`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/cpp/06_xdmf_series_regions.ipynb) demonstrates native flush/append and SVG rendering.
 
 ---
 
 ## C++ (`XdmfTimeSeriesWriter`)
 
-The write side also exists natively, in [`meshioplusplus/formats/xdmf_time_series.hpp`](https://github.com/loumalouomega/meshioplusplus/blob/main/src/cpp/include/meshioplusplus/formats/xdmf_time_series.hpp). This is the one writer that is **not** in the shared format registry (`registry.cpp`): a series is a stateful multi-call object, so there is no `(path, mesh)` call for the registry to name.
+The write side also exists natively, in [`meshioplusplus/formats/xdmf_time_series.hpp`](https://github.com/loumalouomega/meshioplusplus/blob/master/src/cpp/include/meshioplusplus/formats/xdmf_time_series.hpp). This is the one writer that is **not** in the shared format registry (`registry.cpp`): a series is a stateful multi-call object, so there is no `(path, mesh)` call for the registry to name.
 
 ```cpp
 #include "meshioplusplus/formats/xdmf_time_series.hpp"

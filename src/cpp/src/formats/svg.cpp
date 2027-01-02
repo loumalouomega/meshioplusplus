@@ -48,8 +48,8 @@ namespace {
 // SVG's colour vocabulary. Lowercase hex, as Python's "%02x" also produces.
 std::string svg_color_hex(detail::Rgb c) {
     char buf[16];
-    std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", static_cast<int>(c.mR), static_cast<int>(c.mG),
-                  static_cast<int>(c.mB));
+    (void)std::snprintf(buf, sizeof(buf), "#%02x%02x%02x", static_cast<int>(c.mR),
+                        static_cast<int>(c.mG), static_cast<int>(c.mB));
     return buf;
 }
 
@@ -184,8 +184,8 @@ SvgFrame svg_fit_frame(std::vector<double>& x, std::vector<double>& y,
 void svg_write_surface(const std::string& rPath, const SvgWriteOptions& rOptions,
                        detail::ProjectedSurface& rSurface, const detail::FaceColors& rColors,
                        bool Projected) {
-    const std::string& rFloatFmt = rOptions.mFloatFmt;
-    const std::string& rNanColor = rOptions.mColoring.mNanColor;
+    const std::string& r_float_fmt = rOptions.mFloatFmt;
+    const std::string& r_nan_color = rOptions.mColoring.mNanColor;
     std::vector<double>& x = rSurface.mX;
     std::vector<double>& y = rSurface.mY;
     const SvgFrame frame = svg_fit_frame(x, y, rOptions.mImageWidth, rOptions.mStrokeWidth);
@@ -202,10 +202,10 @@ void svg_write_surface(const std::string& rPath, const SvgWriteOptions& rOptions
 
     // viewBox: "min_x min_y width height", each float_fmt-formatted.
     os << "<svg xmlns=\"http://www.w3.org/2000/svg\" version=\"1.1\" viewBox=\""
-       << detail::drawing_fmt_num(min_x, rFloatFmt) << ' '
-       << detail::drawing_fmt_num(min_y, rFloatFmt) << ' '
-       << detail::drawing_fmt_num(view_width, rFloatFmt) << ' '
-       << detail::drawing_fmt_num(height, rFloatFmt) << "\">";
+       << detail::drawing_fmt_num(min_x, r_float_fmt) << ' '
+       << detail::drawing_fmt_num(min_y, r_float_fmt) << ' '
+       << detail::drawing_fmt_num(view_width, r_float_fmt) << ' '
+       << detail::drawing_fmt_num(height, r_float_fmt) << "\">";
 
     if (Projected)
         os << svg_marker_comment(true, rOptions.mView.mAzimuth, rOptions.mView.mElevation,
@@ -226,9 +226,9 @@ void svg_write_surface(const std::string& rPath, const SvgWriteOptions& rOptions
             // separating space before the command letter (matches the Python
             // reference's concatenated format strings).
             d += (k == 0) ? "M " : "L ";
-            d += detail::drawing_fmt_num(x[static_cast<std::size_t>(p)], rFloatFmt);
+            d += detail::drawing_fmt_num(x[static_cast<std::size_t>(p)], r_float_fmt);
             d += ' ';
-            d += detail::drawing_fmt_num(y[static_cast<std::size_t>(p)], rFloatFmt);
+            d += detail::drawing_fmt_num(y[static_cast<std::size_t>(p)], r_float_fmt);
         }
         // triangle/quad are closed; line stays open.
         if (!face.mIsLine)
@@ -242,7 +242,7 @@ void svg_write_surface(const std::string& rPath, const SvgWriteOptions& rOptions
         // actually colours the face; fill stays for inspection/tests.
         if (rColors.mActive && !face.mIsLine) {
             const std::optional<detail::Rgb> c = rColors.Color(f);
-            const std::string hex_color = c.has_value() ? svg_color_hex(*c) : rNanColor;
+            const std::string hex_color = c.has_value() ? svg_color_hex(*c) : r_nan_color;
             os << "<path d=\"" << d << "\" fill=\"" << hex_color << "\" style=\"fill:" << hex_color
                << "\" />";
         } else {
@@ -251,7 +251,7 @@ void svg_write_surface(const std::string& rPath, const SvgWriteOptions& rOptions
     }
 
     if (colorbar)
-        svg_append_colorbar(os, rColors, min_x, min_y, width, height, rFloatFmt);
+        svg_append_colorbar(os, rColors, min_x, min_y, width, height, r_float_fmt);
 
     os << "</svg>";
 }
@@ -405,7 +405,7 @@ Mesh read_svg(const std::string& rPath, const ReadOptions& rOptions) {
         throw ReadError("SVG: the root element is not <svg>");
     svgr_check_element(root);
     for (const pugi::xml_attribute attr : root.attributes()) {
-        if (std::string_view(attr.name()).rfind("xmlns:", 0) == 0)
+        if (std::string_view(attr.name()).starts_with("xmlns:"))
             throw ReadError("SVG: namespace prefixes are not supported");
     }
 

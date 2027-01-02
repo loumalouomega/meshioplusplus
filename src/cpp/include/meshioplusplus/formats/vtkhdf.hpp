@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -23,9 +24,9 @@
  *        in a single file.
  *
  * Reads and writes `Type` `UnstructuredGrid`, `PolyData`,
- * `PartitionedDataSetCollection` and `MultiBlockDataSet`. `ImageData`,
- * `OverlappingAMR`, `HyperTreeGrid`, `Table`, `RectilinearGrid` and
- * `StructuredGrid` are refused by name. Everything below the API is specified by
+ * `PartitionedDataSetCollection`, `MultiBlockDataSet`, `ImageData`,
+ * `RectilinearGrid`, `StructuredGrid` and `OverlappingAMR`, and reads
+ * `Table`; `HyperTreeGrid` is refused by name. Everything below the API is specified by
  * `doc/formats/vtkhdf.md`; the layout facts it depends on were measured against
  * VTK 9.7's own `vtkHDFWriter`/`vtkHDFReader`, not taken from the prose spec.
  *
@@ -42,8 +43,8 @@
  *   piece `k` alone reproduces region `k` of the merged read.
  * - The reader dispatches on which groups exist, never on the declared minor
  *   version: files in the wild declare sloppy versions.
- * - A transient *composite* (a `Steps` group with more than one step on a
- *   `PartitionedDataSetCollection`/`MultiBlockDataSet`) is refused by name.
+ * - A transient *composite* (a `Steps` group in each block) is read one step at a
+ *   time here, and written by `VtkhdfTimeSeriesWriter`.
  *
  * ### Writing
  *
@@ -75,6 +76,16 @@ enum class VtkhdfType {
     /// own `vtkHDFWriter` writes one: only a mesh that is a lattice (one hexahedron
     /// block whose points tile an axis-aligned box, `lattice_from_mesh`) is accepted.
     ImageData,
+    /// A dense grid with one coordinate array per axis (since v24.0.0): one hexahedron
+    /// block whose points lie on strictly increasing axis-aligned planes. Declares 2.7.
+    RectilinearGrid,
+    /// A dense grid with its own points (since v24.0.0): one hexahedron block annotated
+    /// with `meshio:structured:0`, or uniform. Declares 2.7.
+    StructuredGrid,
+    /// Nested boxes of finer and finer cells (since v24.0.0): one hexahedron block per
+    /// level, the coarsest first, each made of boxes that keep their own nodes, as
+    /// `read_vtkhdf` returns one. Declares 2.2.
+    OverlappingAMR,
 };
 
 /** @brief A VTKHDF version to declare; `{0, 0}` (the default) means "automatic". */
@@ -97,12 +108,16 @@ struct VtkhdfVersion {
  *        root group)
  * @param Version the version to declare; automatic when `{0, 0}`. A version too
  *        old for the content is a `WriteError` naming the feature.
+ * @param ShareFaces store a face of two polyhedra once, the second cell naming it
+ *        as `-(n + 1)` when it runs the other way (since v24.0.0). Declares
+ *        version 2.9, which older VTK readers do not know; no effect on a mesh
+ *        without polyhedra.
  * @throws WriteError for an unwritable mesh (a cell type with no VTK id, a
  *         non-numeric array, a PolyData volume cell, an empty composite) or path.
  */
 MESHIOPLUSPLUS_API void write_vtkhdf(const std::string& rPath, const Mesh& rMesh, int GzipLevel = 4,
                                      VtkhdfType Type = VtkhdfType::UnstructuredGrid,
-                                     VtkhdfVersion Version = {});
+                                     VtkhdfVersion Version = {}, bool ShareFaces = false);
 
 /** @brief Read a VTKHDF file with default options: every piece merged, step 0. */
 MESHIOPLUSPLUS_API Mesh read_vtkhdf(const std::string& rPath);
@@ -111,8 +126,8 @@ MESHIOPLUSPLUS_API Mesh read_vtkhdf(const std::string& rPath);
  * @brief Read a VTKHDF file honouring `rOpts`.
  *
  * Honoured: `mPointsOnly`, `mDataArrays`, `mTimeStep`, `mPiece`/`mPieceSet` and
- * `mLenient` (skips cells with no meshio++ type -- poly-vertex, poly-line,
- * triangle strips -- with a warning instead of throwing).
+ * `mLenient` (skips cells of a VTK type meshio++ has none for, with a warning
+ * instead of throwing).
  * @throws ReadError if the file is not VTKHDF, is an unsupported type or version,
  *         or a step/piece is out of range.
  */

@@ -207,8 +207,8 @@ print.mio_mesh <- function(x, ...) {
 #'   and `Constraints` blocks. This is *not* "ignore all errors": a malformed
 #'   file, a truncated block or a bad node reference still fails, because
 #'   continuing past those would return a mesh that is quietly wrong. VTKHDF
-#'   also honours it, skipping poly-vertex, poly-line and triangle-strip cells.
-#' @param piece Keep only this piece of a partitioned file (VTKHDF partitions or
+#'   also honours it, skipping cells of a VTK type meshio++ has none for.
+#' @param piece Keep only this piece of a partitioned file (CGNS bases, VTKHDF partitions or
 #'   composite blocks): `0` is the first, negative counts from the end. `NULL`
 #'   (the default) merges every piece into one mesh with one cell region per
 #'   piece. Out of range is an error naming the piece count.
@@ -246,16 +246,18 @@ mio_read <- function(path, format = NULL, points_only = FALSE, metadata_only = F
 #' @param encoding One of `default`, `ascii`, `binary`, or `raw_appended`.
 #' @param codec One of `default`, `none`, `zlib`, `lz4`, `zstd`, or `lzf` (PCD only).
 #' @param float_format Optional printf-style format for supported ASCII writers.
+#' @param share_faces Whether to store a polyhedron face shared by two cells once
+#'   (vtu and vtkhdf only).
 #' @return `NULL`, invisibly.
 #' @export
 mio_write <- function(mesh, path, format = NULL, encoding = "default",
-                      codec = "default", float_format = NULL) {
+                      codec = "default", float_format = NULL, share_faces = FALSE) {
   encoding <- match.arg(encoding, c("default", "ascii", "binary", "raw_appended"))
   codec <- match.arg(codec, c("default", "none", "zlib", "lz4", "zstd", "lzf"))
   invisible(.Call(R_mio_write, mesh, as.character(path), format,
     as.integer(match(encoding, c("default", "ascii", "binary", "raw_appended")) - 1L),
     as.integer(match(codec, c("default", "none", "zlib", "lz4", "zstd", "lzf")) - 1L),
-    float_format))
+    float_format, isTRUE(share_faces)))
 }
 
 #' Export a coloured glTF surface
@@ -274,13 +276,17 @@ mio_write <- function(mesh, path, format = NULL, encoding = "default",
 #' @param normal_weight `angle` or `area`.
 #' @param normals,fields,recenter,by_region,unlit Native export flags.
 #' @param nan_color Colour for non-finite field values, as `#rrggbb`.
+#' @param compression `none`, or `meshopt` for the lossless
+#'   `EXT_meshopt_compression` in a build with meshoptimizer.
 #' @return `NULL`, invisibly.
 #' @export
 mio_write_gltf <- function(mesh, path, color_by = NULL, cmap = "viridis", component = NULL,
                            vmin = NULL, vmax = NULL, split_angle = 30, up_axis = "auto",
                            scale = 1, container = "auto", normal_weight = "angle",
                            normals = TRUE, fields = TRUE, recenter = TRUE,
-                           by_region = TRUE, unlit = TRUE, nan_color = "#808080") {
+                           by_region = TRUE, unlit = TRUE, nan_color = "#808080",
+                           compression = c("none", "meshopt")) {
+  compression <- match.arg(compression)
   container <- match.arg(container, c("auto", "glb", "gltf"))
   up_axis <- match.arg(up_axis, c("auto", "z", "y", "x"))
   normal_weight <- match.arg(normal_weight, c("angle", "area"))
@@ -292,7 +298,8 @@ mio_write_gltf <- function(mesh, path, color_by = NULL, cmap = "viridis", compon
     if (is.null(component)) 1L else as.integer(component), !is.null(component),
     !is.null(vmin), !is.null(vmax), as.double(split_angle), as.double(scale),
     if (is.null(vmin)) 0 else as.double(vmin), if (is.null(vmax)) 0 else as.double(vmax),
-    color_by, as.character(cmap), as.character(nan_color)
+    color_by, as.character(cmap), as.character(nan_color),
+    match(compression, c("none", "meshopt")) - 1
   )
   invisible(.Call(R_mio_write_gltf, mesh, as.character(path), options))
 }
@@ -354,11 +361,8 @@ mio_med_write_multi <- function(path, meshes, names, version = "4.1.0") {
 #'
 #' Runs a whole settings pipeline -- read `Input.Path`, apply `Operations` in
 #' order, write `Output.Path` -- described by a `settings.json` document
-#' (PascalCase ops and keys; see `doc/pipeline.md`). Needs a library built
-#' with the JSON parser (`-DMESHIOPLUSPLUS_WITH_JSON=ON`, the default when the
-#' `src/cpp/third_party/json` submodule is checked out); otherwise the raised
-#' error names the flag -- `mio_pipeline_has_json()` reports which build the
-#' loaded library is.
+#' (PascalCase ops and keys; see `doc/pipeline.md`). `mio_pipeline_has_json()` is `TRUE`
+#' in every library since v24.
 #'
 #' @param settings_path Path of the `settings.json` to run.
 #' @return `NULL`, invisibly.
@@ -643,6 +647,67 @@ mio_append_cell_data <- function(mesh, name, data) {
 #' @export
 mio_add_field_data <- function(mesh, name, data) {
   invisible(.Call(R_mio_add_field_data, mesh, as.character(name), data))
+}
+
+#' Exchange arrays with Apache Arrow
+#'
+#' `mio_to_nanoarrow()` gives arrays of a mesh as a nanoarrow array, which the
+#' arrow, polars and duckdb packages take, through the Arrow C Data Interface:
+#' the values are not copied, and stay valid after the mesh is released.
+#' `mio_from_nanoarrow()` attaches one to a mesh, copying its values. Both need
+#' the nanoarrow package.
+#'
+#' Node ids are 0-based in Arrow arrays, as they are everywhere outside R.
+#'
+#' @param mesh A mesh.
+#' @param location `"point"` or `"cell"` for data arrays, `"points"` for the
+#'   coordinates, `"cells"` for the connectivity of a cell block.
+#' @param name The data array, or `NULL` for all of them as one struct array
+#'   (a data frame).
+#' @param block The 1-based cell block, for `"cell"` and `"cells"`.
+#' @param array Anything `nanoarrow::as_nanoarrow_array()` takes: numbers or
+#'   fixed-size lists of them, without missing values. Cell data go to the next
+#'   cell block that has none, as with `mio_append_cell_data()`.
+#' @return `mio_to_nanoarrow()`: a `nanoarrow_array`. `mio_from_nanoarrow()`:
+#'   `NULL`, invisibly.
+#' @examples
+#' if (requireNamespace("nanoarrow", quietly = TRUE)) {
+#'   m <- mio_mesh()
+#'   mio_set_points(m, matrix(c(0, 0, 0, 1, 0, 0, 0, 1, 0), nrow = 3))
+#'   mio_from_nanoarrow(m, "point", "T", c(1, 2, 3))
+#'   as.data.frame(mio_to_nanoarrow(m))
+#'   mio_release(m)
+#' }
+#' @export
+mio_to_nanoarrow <- function(mesh, location = c("point", "cell", "points", "cells"),
+                             name = NULL, block = 1) {
+  location <- match.arg(location)
+  mio_need_nanoarrow()
+  schema <- nanoarrow::nanoarrow_allocate_schema()
+  array <- nanoarrow::nanoarrow_allocate_array()
+  .Call(R_mio_to_nanoarrow, mesh, location, name, block, schema, array)
+  nanoarrow::nanoarrow_array_set_schema(array, schema)
+  array
+}
+
+#' @rdname mio_to_nanoarrow
+#' @export
+mio_from_nanoarrow <- function(mesh, location = c("point", "cell"), name = NULL, array) {
+  location <- match.arg(location)
+  mio_need_nanoarrow()
+  array <- nanoarrow::as_nanoarrow_array(array)
+  # The import releases what it is given: hand it references of its own.
+  own_schema <- nanoarrow::nanoarrow_allocate_schema()
+  own_array <- nanoarrow::nanoarrow_allocate_array()
+  nanoarrow::nanoarrow_pointer_export(nanoarrow::infer_nanoarrow_schema(array), own_schema)
+  nanoarrow::nanoarrow_pointer_export(array, own_array)
+  invisible(.Call(R_mio_from_nanoarrow, mesh, location, name, own_schema, own_array))
+}
+
+mio_need_nanoarrow <- function() {
+  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
+    stop("this needs the nanoarrow package: install.packages(\"nanoarrow\")", call. = FALSE)
+  }
 }
 
 # --- named regions ------------------------------------------------------------
@@ -1789,6 +1854,36 @@ mio_adjacency <- function(mesh, kind = "node") {
   .Call(R_mio_adjacency, mesh, as.character(kind))
 }
 
+#' A mesh's graph and its coarsenings
+#'
+#' The graph of `mesh` and `num_levels` coarsenings of it, as a multiscale graph
+#' network reads them. See `doc/proximity_graphs.md`.
+#'
+#' @param mesh A `mio_mesh`.
+#' @param num_levels How many coarsenings.
+#' @param coarsening `"bistride"` (every other breadth-first level of each
+#'   component), `"decimate"` (triangle meshes) or `"agglomerate"` (groups of
+#'   cells).
+#' @param kind `"node"` or `"cell"`; `NULL` for the one the coarsening needs.
+#' @param ratio The share of its triangles or cells a level keeps;
+#'   `"bistride"` does not read it.
+#' @param edge_features Compute the edges' displacements and lengths.
+#' @param world_radius Also join the finest level's nodes closer than this that
+#'   share no edge; 0 for none.
+#' @return A list of `levels` (the finest first), `world_edge_index` and
+#'   `world_edge_features`. Each level is a list, `NULL` where an array is
+#'   absent: `points` (`d x n`), `edge_index` (`e x 2`, **1-based**, both
+#'   directions), `edge_features` (`(d + 1) x e`), `ids` (the nodes the next level
+#'   keeps), and `indptr`, `indices` and `weights`: the interpolation from the
+#'   next level, whose row `i` is `indptr[i]:(indptr[i + 1] - 1)`.
+#' @export
+mio_multiscale_graph <- function(mesh, num_levels = 3, coarsening = "bistride", kind = NULL,
+                                 ratio = 0.25, edge_features = TRUE, world_radius = 0) {
+  .Call(R_mio_multiscale_graph, mesh, as.numeric(num_levels), as.character(coarsening),
+        if (is.null(kind)) "" else as.character(kind), as.numeric(ratio),
+        isTRUE(edge_features), as.numeric(world_radius))
+}
+
 #' @rdname mio_adjacency
 #' @export
 mio_write_graph <- function(mesh, path, kind = "node", format = NULL) {
@@ -1811,7 +1906,7 @@ mio_write_graph <- function(mesh, path, kind = "node", format = NULL) {
 #'   source cell.
 #' @param record_ids Attach `crop:`/`partition:` original-id arrays.
 #' @param linearize Emit corner nodes only (triangle/quad output).
-#' @param matrix A 4x4 affine matrix; point `p` maps to `M %*% c(p, 1)`.
+#' @param matrix A 4x4 affine matrix; point `p` maps to `M \%*\% c(p, 1)`.
 #' @param rotate_vector_data Also rotate vector (trailing dim 3) and tensor
 #'   (trailing dim 9) point data by the transform's 3x3 linear block.
 #' @param weld Fuse coincident points within `atol`.
@@ -2559,19 +2654,23 @@ mio_write_step_elements <- function(path, mesh, patches = numeric(0), segments =
 #' @param normals Write vertex normals.
 #' @param arrays Names of the data arrays to export; empty exports all.
 #' @param overwrite Replace an earlier tileset in the directory, and nothing else.
+#' @param compression `"none"`, or `"meshopt"` for the lossless
+#'   `EXT_meshopt_compression` in a build with meshoptimizer.
 #' @return A list: `num_tiles`, `num_leaves`, `num_levels`, `num_triangles`,
 #'   `num_tile_triangles`, `num_root_triangles`, `num_oversized`, `num_bytes`,
 #'   `root_error` and `warnings`.
 #' @export
 mio_tile <- function(mesh, directory, max_triangles = 65536, max_depth = 20,
                      feature_angle = 30, scale = 1, up_axis = c("z", "y", "x"), fields = TRUE,
-                     normals = TRUE, arrays = character(0), overwrite = FALSE) {
+                     normals = TRUE, arrays = character(0), overwrite = FALSE,
+                     compression = c("none", "meshopt")) {
   up_axis <- match.arg(up_axis)
+  compression <- match.arg(compression)
   res <- .Call(
     R_mio_tile, mesh, as.character(directory), as.numeric(max_triangles),
     as.numeric(max_depth), as.numeric(feature_angle), as.numeric(scale),
     match(up_axis, c("z", "y", "x")) - 1, as.logical(fields), as.logical(normals),
-    as.character(arrays), as.logical(overwrite)
+    as.character(arrays), as.logical(overwrite), match(compression, c("none", "meshopt")) - 1
   )
   res$warnings <- mio_split_warnings_(res$warnings)
   res
@@ -4918,6 +5017,9 @@ mio_data_integrate <- function(mesh, names = NULL) {
 #'   `"heal"` member of the B-rep's file-level JSON (`mio_brep_info()`).
 #' @param sew_tolerance STEP and IGES: the sewing tolerance, as a length; at
 #'   most 0 is automatic when healing, and a positive value sews without `heal`.
+#' @param geometry STEP: `"brep"`, which needs OpenCASCADE, `"tessellated"`, the
+#'   triangles an AP242 file stores, or `"auto"`, the first when the file holds a
+#'   B-rep and the build has OpenCASCADE.
 #' @param mesh A `mio_mesh`.
 #' @param info A `mio_format_info`, or `NULL` (then `mio_write_with_info()` is
 #'   exactly [mio_write()]).
@@ -4935,10 +5037,12 @@ mio_data_integrate <- function(mesh, names = NULL) {
 #' }
 #' @export
 mio_read_with_info <- function(path, format = NULL, lenient = FALSE, deflection = 0,
-                               angular_deflection = 0.5, heal = FALSE, sew_tolerance = 0) {
+                               angular_deflection = 0.5, heal = FALSE, sew_tolerance = 0,
+                               geometry = c("auto", "brep", "tessellated")) {
+  geometry <- match.arg(geometry)
   .Call(R_mio_read_with_info, as.character(path), format, isTRUE(lenient),
         as.numeric(deflection), as.numeric(angular_deflection), isTRUE(heal),
-        as.numeric(sew_tolerance))
+        as.numeric(sew_tolerance), match(geometry, c("auto", "brep", "tessellated")) - 1L)
 }
 
 #' @rdname mio_read_with_info
@@ -5909,6 +6013,20 @@ mio_project_to_cad <- function(mesh, info, face_array = "cad:face", edge_array =
 #'   `extra`.
 #' @export
 mio_brep_info <- function(info) .Call(R_mio_brep_info, info)
+
+#' Copy an Exodus side channel
+#'
+#' What an Exodus file says beside its mesh, copied into plain R values:
+#' `info_records` (a character vector), `qa_records` (a list with one
+#' `c(name, version, date, time)` per producing code) and `assemblies` (a list
+#' of `name`, `id`, `type` and `members`). `type` says what the members are, as
+#' Exodus codes it: 1 element blocks, 2 node sets, 3 side sets, 16 assemblies;
+#' `members` holds their names. `mio_write_with_info()` writes all three back
+#' from the handle itself.
+#' @param info A format-info handle from `mio_read_with_info()` of an Exodus file.
+#' @return A list with `info_records`, `qa_records` and `assemblies`.
+#' @export
+mio_exodus_info <- function(info) .Call(R_mio_exodus_info, info)
 
 #' @rdname mio_read_with_info
 #' @export
@@ -7213,3 +7331,66 @@ mio_surface_query_closest_points <- function(query, points) {
 mio_surface_query_free <- function(query) {
   invisible(.Call(R_mio_surface_query_free, query))
 }
+
+# ---------------------------------------------------------------------------
+# Embedded MCP server
+# ---------------------------------------------------------------------------
+
+#' An embedded Model Context Protocol server
+#'
+#' Offers the mesh operations as tools an AI agent calls with JSON-RPC messages:
+#' answer them with \code{mio_mcp_server_handle()}, whatever carries them, or
+#' serve standard input and output with \code{mio_mcp_server_serve_stdio()}.
+#' @param root the directory no path may leave, or NULL for no limit.
+#' @param tools names of the built-in tools to offer, or NULL for all of them.
+#' @param cache_bytes bytes of meshes kept between calls: 0 keeps none, a
+#'   negative value is the default of 512 MiB.
+#' @param name,version,instructions what clients are told in place of
+#'   meshio++'s own, or NULL.
+#' @return an external pointer of class \code{mio_mcp_server}.
+#' @export
+mio_mcp_server <- function(root = NULL, tools = NULL, cache_bytes = -1, name = NULL,
+                           version = NULL, instructions = NULL) {
+  if (identical(root, "")) stop("root is empty; pass NULL for no limit")
+  .Call(R_mio_mcp_server_create, root, tools, as.numeric(cache_bytes), name, version,
+        instructions)
+}
+
+#' Answer one JSON-RPC message, or a batch of them
+#' @param server a \code{mio_mcp_server}.
+#' @param message the message, JSON text.
+#' @return the reply as JSON text, or NULL for a message that gets none, a
+#'   notification.
+#' @export
+mio_mcp_server_handle <- function(server, message) {
+  .Call(R_mio_mcp_server_handle, server, enc2utf8(as.character(message)))
+}
+
+#' Offer a tool of your own on an MCP server
+#' @param server a \code{mio_mcp_server}.
+#' @param name,description what the model is told.
+#' @param fn a function of the call's arguments, JSON text, that returns its
+#'   result as JSON text. An error becomes the tool's error, which the model
+#'   reads.
+#' @param schema the JSON Schema of the arguments, an object's; "" for none.
+#' @return NULL, invisibly.
+#' @export
+mio_mcp_server_add_tool <- function(server, name, description, fn, schema = "") {
+  invisible(.Call(R_mio_mcp_server_add_tool, server, as.character(name),
+                  enc2utf8(as.character(description)), enc2utf8(as.character(schema)),
+                  match.fun(fn)))
+}
+
+#' Serve MCP on standard input and output until input ends
+#' @param server a \code{mio_mcp_server}.
+#' @return NULL, invisibly.
+#' @export
+mio_mcp_server_serve_stdio <- function(server) {
+  invisible(.Call(R_mio_mcp_server_serve_stdio, server))
+}
+
+#' Release an MCP server
+#' @param server a \code{mio_mcp_server}.
+#' @return NULL, invisibly.
+#' @export
+mio_mcp_server_free <- function(server) invisible(.Call(R_mio_mcp_server_free, server))

@@ -244,8 +244,8 @@ export class MeshioPlusPlusLoadError extends Error {
  *   readMeshSelective: (path: string, options?: {format?: string, pointsOnly?: boolean, arrays?: string[], timeStep?: number, lenient?: boolean, piece?: number, dropGhosts?: boolean, info?: boolean, cadRead?: {deflection?: number, angularDeflection?: number, heal?: boolean, sewTolerance?: number}}) => Mesh,
  *   readMetadata: (path: string, format?: string) => object,
  *   readerSupportsOptions: (format: string) => boolean,
- *   writeMesh: (path: string, mesh: Mesh, format?: string, options?: {encoding?: string, codec?: string, floatFormat?: string, info?: object}) => string[],
- *   convert: (inPath: string, outPath: string, options?: {inFormat?: string, outFormat?: string, encoding?: string, codec?: string, floatFormat?: string}) => string[],
+ *   writeMesh: (path: string, mesh: Mesh, format?: string, options?: {encoding?: string, codec?: string, floatFormat?: string, shareFaces?: boolean, info?: object}) => string[],
+ *   convert: (inPath: string, outPath: string, options?: {inFormat?: string, outFormat?: string, encoding?: string, codec?: string, floatFormat?: string, shareFaces?: boolean}) => string[],
  *   convertSurface: (inPath: string, outPath: string, options?: {inFormat?: string, outFormat?: string}) => void,
  *   convertSurfaceOps: (inPath: string, outPath: string, ops?: object[], options?: {inFormat?: string, outFormat?: string, keepProvenance?: boolean, compressVtp?: boolean}) => {steps: object[], warnings: string[]},
  *   surfaceBuffersOps: (inPath: string, ops?: object[], options?: {inFormat?: string, keepProvenance?: boolean}) => {surface: object, steps: object[], warnings: string[]},
@@ -272,6 +272,8 @@ export class MeshioPlusPlusLoadError extends Error {
  *   hasKahip: () => boolean,
  *   hasZstd: () => boolean,
  *   hasLz4: () => boolean,
+ *   hasMeshopt: () => boolean,
+ *   hasDraco: () => boolean,
  *   hasBzip2: () => boolean,
  *   buildFlavour: () => 'lean' | 'full',
  *   availableFormats: () => {readers: string[], writers: string[]},
@@ -324,7 +326,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   alignDatums: (mesh: Mesh, primary: string, secondary: string, origin?: string) => {mesh: Mesh, matrix: Float64Array},
  *   measureElementPrimitive: (mesh: Mesh, name: string) => {type: number, params: Float64Array},
  *   writeStepElements: (path: string, mesh: Mesh, options?: {patches?: number[], segments?: number}) => {numPlanes: number, numSpheres: number, numCylinders: number, numCones: number, numTori: number, numSkipped: number, warnings: string[]},
- *   tile: (mesh: Mesh, options?: {maxTriangles?: number, maxDepth?: number, featureAngle?: number, scale?: number, upAxis?: 'z' | 'y' | 'x', fields?: boolean, normals?: boolean, arrays?: string[]}) => {files: {path: string, bytes: Uint8Array}[], numTiles: number, numLeaves: number, numLevels: number, numTriangles: number, numTileTriangles: number, numRootTriangles: number, numOversized: number, numBytes: number, rootError: number, warnings: string[]},
+ *   tile: (mesh: Mesh, options?: {maxTriangles?: number, maxDepth?: number, featureAngle?: number, scale?: number, upAxis?: 'z' | 'y' | 'x', fields?: boolean, normals?: boolean, arrays?: string[], compression?: 'none' | 'meshopt'}) => {files: {path: string, bytes: Uint8Array}[], numTiles: number, numLeaves: number, numLevels: number, numTriangles: number, numTileTriangles: number, numRootTriangles: number, numOversized: number, numBytes: number, rootError: number, warnings: string[]},
  *   silhouette: (mesh: Mesh, options?: {normal?: number[], clearance?: number, roundAngle?: number, arcSegments?: number, extrude?: boolean, region?: string, mergeTolerance?: number}) => {mesh: Mesh, numLoops: number, numOuter: number, numHoles: number, numTriangles: number, area: number, perimeter: number, minHeight: number, maxHeight: number, warnings: string[]},
  *   fitCurves: (sections: Mesh, options?: {tolerance?: number, snapAngle?: number, normal?: number[], minArcPoints?: number, minArcSweep?: number}) => {mesh: Mesh, pieces: Array<{type: string, start: number[], end: number[], centre: number[], radius: number, sweep: number, residual: number, numPoints: number, chain: number, frame: number}>, frames: Float64Array[], numLines: number, numArcs: number, numCircles: number, maxResidual: number, tolerance: number, warnings: string[]},
  *   sections: (mesh: Mesh, direction: number[], offsets: ArrayLike<number>, options?: {minLength?: number, recordParentIds?: boolean}) => Mesh,
@@ -431,6 +433,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   contactPairs: (slaveMesh: Mesh, slavePoints: string | object, masterCells: string | object, options?: {masterMesh?: Mesh, tolerance?: number, requireComplete?: boolean}) => object,
  *   splitInterface: (mesh: Mesh, side: string | object, options?: {addCohesive?: boolean}) => {mesh: Mesh, report: object},
  *   adjacency: (mesh: Mesh, kind?: 'node'|'clique'|'cell') => {indptr: Int32Array, indices: Int32Array},
+ *   multiscaleGraph: (mesh: Mesh, options?: object) => {levels: object[], worldEdgeIndex: Int32Array|null, worldEdgeFeatures: Float64Array|null},
  *   writeGraph: (mesh: Mesh, path: string, kind?: 'node'|'clique'|'cell', format?: 'metis'|'scotch') => {format: string, numVertices: number, numEdges: number, maxDegree: number},
  *   matchPeriodicNodes: (mesh: Mesh, slave: string | {name: string, kind?: string, dim?: number, tag?: number}, master: string | {name: string, kind?: string, dim?: number, tag?: number}, matrix: ArrayLike<number>, atol?: number, requireComplete?: boolean) => {slave: Int32Array, master: Int32Array, unmatched: Int32Array, numFixed: number, maxResidual: number},
  *   repair: (mesh: Mesh, fixOrientation?: boolean, orientOutward?: boolean, fillHoles?: boolean, splitNonManifold?: boolean, maxHoleEdges?: number, weldTolerance?: number, recordProvenance?: boolean, fillStyle?: string, orient?: string, maxHoleSize?: number, refine?: boolean) => {mesh: Mesh, qualityBefore: object, qualityAfter: object, numFlipped: number, numComponents: number, largestComponent: number, numOrientedOutward: number, numUnorientable: number, numVerticesSplit: number, numHolesDetected: number, numHolesFilled: number, numHolesSkipped: number, numFacesAdded: number, numPointsAdded: number, pointsWelded: number},
@@ -531,6 +534,7 @@ export class MeshioPlusPlusLoadError extends Error {
  *   writeGltf: (path: string, mesh: Mesh, options?: object) => string[],
  *   openSequence: (source: string|string[], options?: object) => SequenceReader,
  *   createSurfaceQuery: (mesh: Mesh, region?: string) => SurfaceQueryHandle,
+ *   createMcpServer: (options?: {root?: string, tools?: string[], cacheBytes?: number, name?: string, version?: string, instructions?: string}) => McpServerHandle,
  * }>}
  * @throws {MeshioPlusPlusLoadError} if the WASM module fails to instantiate.
  */
@@ -716,7 +720,7 @@ export async function loadMeshioPlusPlus(
         // object's `fellBackToFullRead` says whether that was actually cheap.
         readMetadata: (path, format = '') => Module.readMetadata(path, format),
         readerSupportsOptions: (format) => Module.readerSupportsOptions(format),
-        // `options`: `{encoding, codec, floatFormat, info}`, all optional --
+        // `options`: `{encoding, codec, floatFormat, shareFaces, info}`, all optional --
         // unset/empty reproduces the exact pre-v11.2.0 write. `encoding` is
         // 'ascii'/'binary' (format-default otherwise); `codec` is a VTK-XML
         // (vtu/vtp) block-compression codec, 'none'/'zlib'/'lz4'/'zstd'; an
@@ -733,14 +737,20 @@ export async function loadMeshioPlusPlus(
         writeMesh: (path, mesh, format = '', options = undefined) =>
             Module.writeMesh(path, mesh, format, options),
         writeGltf: (path, mesh, options = undefined) => Module.writeGltf(path, mesh, options),
-        // `options` adds `encoding`/`codec`/`floatFormat` to `inFormat`/
+        // `options` adds `encoding`/`codec`/`floatFormat`/`shareFaces` to `inFormat`/
         // `outFormat` (see `writeMesh`). Returns the written paths, as
         // `writeMesh` does.
         convert: (
             inPath,
             outPath,
-            { inFormat = '', outFormat = '', encoding, codec, floatFormat } = {},
-        ) => Module.convert(inPath, inFormat, outPath, outFormat, { encoding, codec, floatFormat }),
+            { inFormat = '', outFormat = '', encoding, codec, floatFormat, shareFaces } = {},
+        ) =>
+            Module.convert(inPath, inFormat, outPath, outFormat, {
+                encoding,
+                codec,
+                floatFormat,
+                shareFaces,
+            }),
         // Like `convert`, but writes a renderable *surface*: a volume mesh
         // becomes its boundary, everything else passes through, and the result
         // is linearized. Prefer this over readMesh -> extractSkin -> writeMesh
@@ -830,6 +840,8 @@ export async function loadMeshioPlusPlus(
         hasKahip: () => Module.hasKahip(),
         hasZstd: () => Module.hasZstd(),
         hasLz4: () => Module.hasLz4(),
+        hasMeshopt: () => Module.hasMeshopt(),
+        hasDraco: () => Module.hasDraco(),
         hasBzip2: () => Module.hasBzip2(),
         buildFlavour: () => Module.buildFlavour(),
         // What this build can actually read/write, both sorted. Prefer this
@@ -1480,6 +1492,7 @@ export async function loadMeshioPlusPlus(
             Module.contactPairs(slaveMesh, slavePoints, masterCells, options),
         splitInterface: (mesh, side, options = {}) => Module.splitInterface(mesh, side, options),
         adjacency: (mesh, kind = 'node') => Module.adjacency(mesh, kind),
+        multiscaleGraph: (mesh, options) => Module.multiscaleGraph(mesh, options),
         writeGraph: (mesh, path, kind = 'node', format = '') =>
             Module.writeGraph(mesh, path, kind, format ?? ''),
         matchPeriodicNodes: (mesh, slave, master, matrix, atol = 1e-8, requireComplete = true) =>
@@ -1908,6 +1921,46 @@ export async function loadMeshioPlusPlus(
                     if (!open) return;
                     open = false;
                     Module.surfaceQueryFree(handle);
+                },
+            };
+        },
+        // An embedded MCP server over MEMFS paths (doc/mcp.md, "Embedding the
+        // server"): `handle` answers one JSON-RPC message, whatever carries it.
+        createMcpServer: ({
+            root = null,
+            tools = null,
+            cacheBytes = -1,
+            name = '',
+            version = '',
+            instructions = '',
+        } = {}) => {
+            if (root === '') throw new Error('createMcpServer: root is empty; leave it out for no limit');
+            if (tools && tools.length === 0) throw new Error('createMcpServer: tools is empty');
+            const handle = Module.mcpServerCreate(
+                root ?? '', tools ?? [], cacheBytes, name, version, instructions);
+            let open = true;
+            return {
+                handle: (message) => {
+                    const text = typeof message === 'string' ? message : JSON.stringify(message);
+                    return Module.mcpServerHandle(handle, text) || null;
+                },
+                addTool: (toolName, description, schema, run) =>
+                    Module.mcpServerAddTool(
+                        handle, toolName, description, schema ? JSON.stringify(schema) : '',
+                        (text) => {
+                            try {
+                                const result = run(JSON.parse(text));
+                                if (typeof result?.then === 'function')
+                                    throw new Error('a tool cannot return a promise');
+                                return { ok: true, text: JSON.stringify(result ?? null) };
+                            } catch (error) {
+                                return { ok: false, text: String(error?.message ?? error) };
+                            }
+                        }),
+                free: () => {
+                    if (!open) return;
+                    open = false;
+                    Module.mcpServerFree(handle);
                 },
             };
         },

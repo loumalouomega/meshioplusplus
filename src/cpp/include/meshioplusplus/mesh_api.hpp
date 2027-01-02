@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -52,9 +53,10 @@
  *  - `void AssignPoints(NDArray points)` — float dtype, shape `(n, dim)`.
  *  - `void AddCellBlock(std::string type, NDArray conn)` — integer dtype,
  *    shape `(n, nodes_per_cell)`.
- *  - `void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows)`
- *  - `void AddPolyhedronBlock(std::string type, std::vector<std::vector<std::vector<std::int64_t>>>
- * cells)`
+ *  - `void AddPolygonBlock(std::string type,
+ *    const std::vector<std::vector<std::int64_t>>& rRows)`
+ *  - `void AddPolyhedronBlock(std::string type,
+ *    const std::vector<std::vector<std::vector<std::int64_t>>>& rCells)`
  *  - the CSR forms, with no per-cell allocation (v16.16.0; see
  *    `detail/ragged_csr.hpp`): `void AddPolygonBlock(std::string type,
  *    std::vector<std::int64_t> flat, std::vector<std::int64_t> rowOffsets)` and
@@ -80,7 +82,8 @@
  *    `IsRagged()`, `IsPolyhedron()`, `Conn()` (`const NDArray&`,
  *    rectangular blocks only), and ragged access `RowSize(cell)` /
  *    `Row(cell)` (polygon) and `NumFaces(cell)` / `Face(cell, face)`
- *    (polyhedron, returning `{ptr, size}`).
+ *    (polyhedron, returning `{ptr, size}`), or whole as CSR vectors:
+ *    `Flat()`, `RowOffsets()`, `FaceOffsets()`.
  *  - `detail::CellBlockRange<Mesh> CellRange() const` — iteration sugar:
  *    `for (const auto cb : rMesh.CellRange())`.
  *  - Data maps: `PointDataNames()` / `CellDataNames()` / `FieldDataNames()`

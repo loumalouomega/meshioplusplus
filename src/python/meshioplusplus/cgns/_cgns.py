@@ -22,9 +22,10 @@ import numpy as np
 from .. import _node_order, _provenance
 from .._common import num_nodes_per_cell
 from .._exceptions import ReadError, WriteError
-from .._facets import attach_side_of
+from .._facets import attach_side_of, facet_nodes
 from .._grid import lattice_cells
 from .._mesh import Mesh, topological_dimension
+from .._read_limits import open_hdf5
 from .._regions import Region, canonical_regions
 from .._units import (
     CGNS_LENGTH_UNITS,
@@ -257,21 +258,31 @@ def _strip_rind(arr, rind):
 # ---- Facet data: FaceCenter/EdgeCenter solutions and BCDataSet_t (roadmap 8.4) ----
 
 
-def _zone_cell(sections, element):
-    """The zone-local cell of element number ``element``, or -1 (``cgns_zone_cell``)."""
-    for first, last, start in sections:
-        if first <= element <= last:
-            return start + (element - first)
-    return -1
+def _zone_cells(sections, elements):
+    """The zone-local cell of each element number, or -1 (``cgns_zone_cell``). A section
+    is ``(first, last, start, cells)``: its cells from ``start`` in order, or, for one
+    split by cell type, ``cells`` (one per element)."""
+    elements = np.asarray(elements, dtype=np.int64).reshape(-1)
+    out = np.full(len(elements), -1, dtype=np.int64)
+    for first, last, start, cells in reversed(sections):
+        here = (elements >= first) & (elements <= last)
+        at = elements[here] - first
+        out[here] = start + at if cells is None else cells[at]
+    return out
 
 
-def _point_set(node):
-    """The ids of ``node``'s own ``PointList``/``PointRange``, or ``None``."""
+def _point_set(node, limit):
+    """The ids of ``node``'s own ``PointList``/``PointRange``, in order, or ``None``. A
+    range of more than ``limit`` numbers is refused."""
     if "PointList" in node and " data" in node["PointList"]:
-        return [int(v) for v in np.asarray(node["PointList"][" data"][()]).ravel()]
+        return np.asarray(node["PointList"][" data"][()], dtype=np.int64).reshape(-1)
     if "PointRange" in node and " data" in node["PointRange"]:
-        ids = _expand_range(np.asarray(node["PointRange"][" data"][()]), None)
-        return list(ids) if ids is not None else []
+        ends = np.asarray(node["PointRange"][" data"][()], dtype=np.int64).reshape(-1)
+        if ends.size != 2:
+            raise ReadError("CGNS: a PointRange of an unstructured zone is not a pair")
+        if ends[0] < 1 or ends[1] > limit:
+            raise ReadError("CGNS: a PointRange names entities the zone does not have")
+        return np.arange(ends[0], ends[1] + 1, dtype=np.int64)
     return None
 
 
@@ -318,16 +329,20 @@ def _scatter_points(values, points, n_points, array):
     return array
 
 
-def _cells_of_dim(cell_types, block_cells, dim):
-    cells, start = [], 0
-    for t, nb in zip(cell_types, block_cells):
-        if topological_dimension.get(t) == dim:
-            cells.extend(range(start, start + nb))
-        start += nb
-    return cells
+def _cells_of_dim(cell_types, block_cells, sections, dim):
+    """The zone-local cells of dimension ``dim``, in element number order."""
+    wanted = np.repeat(
+        [topological_dimension.get(t) == dim for t in cell_types], block_cells
+    ).astype(bool)
+    order = [
+        np.arange(start, start + last - first + 1) if cells is None else cells
+        for first, last, start, cells in sections
+    ]
+    order = np.concatenate(order) if order else np.arange(len(wanted))
+    return order[wanted[order]]
 
 
-def _read_bc_data(zone, sections, block_cells, n_points, zone_pd, zone_cd):
+def _read_bc_data(zone, index, block_cells, zone_pd, zone_cd):
     """A zone's ``BC_t/BCDataSet_t/BCData_t`` arrays into ``zone_pd``/``zone_cd``,
     returning the zone-local blocks they land on. Twin of ``cgns_read_bc_data``:
     a data set's own ``PointList``/``PointRange`` and ``GridLocation``, else its
@@ -335,42 +350,44 @@ def _read_bc_data(zone, sections, block_cells, n_points, zone_pd, zone_cd):
     a name a FlowSolution already uses gets ``@bc``."""
     cells, points, touched = {}, {}, set()
     dropped = 0
-    for child in zone:
+    for child in sorted(zone):
         if child.startswith(" ") or _read_attr_str(zone[child], "label") != "ZoneBC_t":
             continue
         zone_bc = zone[child]
-        for bc_name in zone_bc:
+        for bc_name in sorted(zone_bc):
             bc = zone_bc[bc_name]
             if bc_name.startswith(" ") or _read_attr_str(bc, "label") != "BC_t":
                 continue
-            bc_ids = _point_set(bc)
             bc_location = _grid_location(bc, "Vertex")
-            for ds_name in bc:
+            for ds_name in sorted(bc):
                 ds = bc[ds_name]
                 if (
                     ds_name.startswith(" ")
                     or _read_attr_str(ds, "label") != "BCDataSet_t"
                 ):
                     continue
-                ids = _point_set(ds)
-                if ids is None:
-                    if bc_ids is None:
-                        continue
-                    ids = bc_ids
                 at_points = _grid_location(ds, bc_location) == "Vertex"
-                zone_cells = [] if at_points else [_zone_cell(sections, e) for e in ids]
-                dropped += sum(1 for c in zone_cells if c < 0)
-                for data_name in ds:
+                ids = _point_set(ds, index.last_number(at_points))
+                if ids is None:
+                    ids = _point_set(bc, index.last_number(bc_location == "Vertex"))
+                if ids is None:
+                    continue
+                zone_cells = [] if at_points else _zone_cells(index.sections, ids)
+                dropped += int(np.sum(np.asarray(zone_cells) < 0))
+                for data_name in sorted(ds):
                     data = ds[data_name]
                     if (
                         data_name.startswith(" ")
                         or _read_attr_str(data, "label") != "BCData_t"
                     ):
                         continue
-                    for name, arr in _read_solution(data, data_name, len(ids)):
+                    # One value stands for the whole boundary (SIDS's DataGlobal).
+                    for name, arr in _read_solution(
+                        data, data_name, len(ids), uniform=True
+                    ):
                         if at_points:
                             points[name] = _scatter_points(
-                                arr, ids, n_points, points.get(name)
+                                arr, ids, index.n_points, points.get(name)
                             )
                         else:
                             _scatter_cells(
@@ -382,8 +399,8 @@ def _read_bc_data(zone, sections, block_cells, n_points, zone_pd, zone_cd):
                             )
     if dropped:
         warnings.warn(
-            f"CGNS: {dropped} BCDataSet value(s) name elements outside the zone's "
-            "fixed-size sections; dropped.",
+            f"CGNS: {dropped} BCDataSet value(s) name elements that are no cells of "
+            "the mesh; dropped.",
             stacklevel=3,
         )
 
@@ -404,17 +421,78 @@ def _read_bc_data(zone, sections, block_cells, n_points, zone_pd, zone_cd):
     return touched
 
 
-def _read_solution(sol, sol_name, expected_rows, units=None):
+def _is_data_only(node):
+    """Whether a ``ZoneSubRegion_t`` only holds the data of faces or edges."""
+    return _SUBREGION_META in node and _DATA_ONLY in node[_SUBREGION_META]
+
+
+def _read_subregion_data(zone, index, block_cells, zone_pd, zone_cd, units):
+    """The ``DataArray_t`` children of a zone's ``ZoneSubRegion_t`` nodes, which list one
+    value per point or element of the node's own point set, into ``zone_pd`` and
+    ``zone_cd`` (NaN elsewhere); returns the zone-local facet blocks they land on. An
+    array whose name a solution has already gets ``@<subregion>``, unless meshio++ wrote
+    it to go with that solution. Twin of ``cgns_read_subregion_data``."""
+    touched = set()
+    for child in sorted(zone):
+        node = zone[child]
+        # Files up to v20.2.0 have a region's tag among the node's own arrays.
+        if (
+            child.startswith(" ")
+            or _read_attr_str(node, "label") != "ZoneSubRegion_t"
+            or _SUBREGION_TAG in node
+            or _child_by_label(node, "DataArray_t") is None
+        ):
+            continue
+        location = _grid_location(node, "Vertex")
+        at_points = location == "Vertex"
+        ids = _point_set(node, index.last_number(at_points))
+        if ids is None:
+            continue
+        cells = [] if at_points else _zone_cells(index.sections, ids)
+        dropped = int(np.sum(np.asarray(cells) < 0))
+        if dropped:
+            warnings.warn(
+                f"CGNS: {dropped} of ZoneSubRegion '{child}''s values name elements that "
+                "are no cells of the mesh; dropped.",
+                stacklevel=3,
+            )
+        own = _is_data_only(node)
+        taken = set() if own else set(zone_pd if at_points else zone_cd)
+        here = set()
+        for name, arr in _read_solution(node, child, len(ids), units, uniform=True):
+            key = f"{name}@{child}" if name in taken else name
+            if at_points:
+                zone_pd[key] = _scatter_points(
+                    arr, ids, index.n_points, zone_pd.get(key)
+                )
+                continue
+            blocks = list(zone_cd.get(key, []))
+            _scatter_cells(arr, cells, block_cells, blocks, here)
+            zone_cd[key] = blocks
+        if location != "CellCenter":
+            touched |= here
+    return touched
+
+
+def _read_rind(node):
+    """``node``'s ``Rind_t``, the ``(lo, hi)`` planes per index direction, or none."""
+    if "Rind" in node and " data" in node["Rind"]:
+        return [int(v) for v in np.asarray(node["Rind"][" data"][()]).reshape(-1)]
+    return []
+
+
+def _read_solution(sol, sol_name, expected_rows, units=None, uniform=False):
     """Re-join a ``FlowSolution_t``'s ``DataArray_t`` children, undoing the
     ``_0.._k-1`` split. Returns a list of ``(name, (rows, k) array)`` pairs.
 
     Twin of ``cgns_read_solution``: a genuine multi-component array is a
     *contiguous* ``0..k-1`` run; anything else (a lone ``foo_7``, a gap) stays a
     scalar under its own literal name, since guessing would invent components.
+    With ``uniform`` an array of one value stands for ``expected_rows`` of them.
     """
     raw_names = [
         child
-        for child in sol
+        for child in sorted(sol)
         if not child.startswith(" ")
         and child != "GridLocation"
         and _read_attr_str(sol[child], "label") == "DataArray_t"
@@ -432,12 +510,12 @@ def _read_solution(sol, sol_name, expected_rows, units=None):
             components[base] = {}
         components[base][idx] = n
 
-    rind = []
-    if "Rind" in sol and " data" in sol["Rind"]:
-        rind = [int(v) for v in np.asarray(sol["Rind"][" data"][()]).reshape(-1)]
+    rind = _read_rind(sol)
 
     def _one(child):
         a = _strip_rind(np.asarray(sol[child][" data"][()], dtype=np.float64), rind)
+        if uniform and a.size == 1:
+            a = np.full(expected_rows, a[0])
         if a.size != expected_rows:
             raise ReadError(
                 f"CGNS: '{sol_name}/{child}' has {a.size} values but the zone has "
@@ -561,6 +639,12 @@ _SUBREGION_TAG = "RegionTag"
 # hold one value per entry; files up to v20.2.0 put them under the node, still read.
 _SUBREGION_META = "meshio"
 _SUBREGION_DIM = "RegionDim"
+# The ZoneSubRegion_t nodes the writer gives the cell data of a mesh's faces and edges, and
+# the entry of their `meshio` child that says they are no regions. (SIDS has no place for
+# the values in a FlowSolution_t: cgnslib opens no file with one at FaceCenter.)
+_FACE_DATA = "FaceData"
+_EDGE_DATA = "EdgeData"
+_DATA_ONLY = "DataOnly"
 
 
 def _valid_node_name(name):
@@ -669,7 +753,7 @@ def _write_field_data(zone, mesh, skip=()):
 
 def _read_field_data(zone):
     out = {}
-    for child in zone:
+    for child in sorted(zone):
         if (
             child.startswith(" ")
             or _read_attr_str(zone[child], "label") != "UserDefinedData_t"
@@ -693,10 +777,8 @@ _BC_TYPE_PREFIX = "cgns:bc_type:"
 
 
 def _bc_type(mesh, region):
-    """The BC type a point or cell region is written with (its
+    """The BC type a region is written with (its
     ``field_data["cgns:bc_type:<name>"]``), or ``""``. Twin of ``cgns_bc_type``."""
-    if region.kind == "side":
-        return ""
     value = mesh.field_data.get(_BC_TYPE_PREFIX + region.name)
     if value is None:
         return ""
@@ -705,7 +787,7 @@ def _bc_type(mesh, region):
 
 def _written_bc_types(mesh):
     """The ``cgns:bc_type:*`` field entries that ride their ``BC_t`` node."""
-    names = {r.name for r in mesh.regions if r.kind != "side"}
+    names = {r.name for r in mesh.regions}
     return {
         k
         for k in mesh.field_data
@@ -713,14 +795,57 @@ def _written_bc_types(mesh):
     }
 
 
+def _write_point_list(parent, ids, wide):
+    """Element or point numbers as a ``PointList`` child of ``parent``."""
+    itype = np.dtype("<i8") if wide else np.dtype("<i4")
+    pl = _create_group(parent, "PointList")
+    _write_node_attrs(pl, "PointList", "IndexArray_t", _type_code(itype))
+    pl.create_dataset(" data", data=np.asarray(ids).astype(itype).reshape(-1, 1))
+
+
+def _create_subregion(zone, name, dim, location, ids, wide):
+    """A ``ZoneSubRegion_t`` of the points or elements ``ids``; ``dim`` is its
+    ``RegionCellDimension``."""
+    node = _create_group(zone, name)
+    _write_node_attrs(node, name, "ZoneSubRegion_t", "I4")
+    node.create_dataset(" data", data=np.array([dim], dtype="<i4"))
+    _c1_node(node, "GridLocation", "GridLocation_t", location)
+    _write_point_list(node, ids, wide)
+    return node
+
+
+def _write_region_meta(node, values):
+    """The ``meshio`` child of a ``ZoneSubRegion_t``, holding the integers ``values``."""
+    meta = _create_group(node, _SUBREGION_META)
+    _write_node_attrs(meta, _SUBREGION_META, "UserDefinedData_t", "MT")
+    for key, value in values.items():
+        v = _create_group(meta, key)
+        _write_node_attrs(v, key, "DataArray_t", "I4")
+        v.create_dataset(" data", data=np.array([value], dtype="<i4"))
+    return meta
+
+
+def _side_points(mesh, entries):
+    """The 1-based points of the facets ``entries``, sorted. (The core writes a
+    polyhedron's facets as faces of its ``NGON_n`` pool.)"""
+    points = set()
+    for cell, facet in np.asarray(entries).tolist():
+        found = facet_nodes(mesh, cell, facet)
+        if found is not None:
+            points.update(int(n) + 1 for n in found[1])
+    return np.array(sorted(points), dtype=np.int64)
+
+
 def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
     """Point and cell regions as ``ZoneSubRegion_t`` nodes (``GridLocation`` plus a
     1-based ``PointList``; a cell region lists element ids). The node value is a valid
     ``RegionCellDimension`` (the region's own when it is one, else its cells') and the
-    ``meshio`` child holds its tag, own dimension and name. Side regions and cells of
-    face-based sections have no CGNS node here and are dropped."""
-    used = set()
+    ``meshio`` child holds its tag, own dimension and name. A region with a
+    ``cgns:bc_type:`` entry goes back as the ``BC_t`` it was; a side region is written
+    only as one, by its facets' points."""
+    used = {_FACE_DATA, _EDGE_DATA}
     skipped_sides = 0
+    as_points = []
     zone_dim = max((topological_dimension[cb.type] for cb in mesh.cells), default=0)
     zone_bc = None
 
@@ -734,40 +859,38 @@ def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
         return dim
 
     for k, region in enumerate(canonical_regions(mesh)):
-        if region.kind == "side":
+        bc_type = _bc_type(mesh, region)
+        if region.kind == "side" and not bc_type:
             skipped_sides += 1
             continue
         ids = np.asarray(region.entries, dtype=np.int64)
         if region.kind == "point":
             ids = ids + 1
             location = "Vertex"
+        elif region.kind == "side":
+            ids = _side_points(mesh, ids)
+            location = "Vertex"
+            as_points.append(region.name)
         else:
             location = "CellCenter"
             block = np.searchsorted(starts[1:], ids, side="right")
-            ok = (block < len(firsts)) & (
-                firsts[np.minimum(block, len(firsts) - 1)] >= 0
-            )
-            if not ok.all():
-                warnings.warn(
-                    f"CGNS: region '{region.name}' holds cells with no element "
-                    "section of their own (face-based blocks); they are not written.",
-                    stacklevel=3,
-                )
-            ids = firsts[block[ok]] + (ids[ok] - starts[block[ok]])
-        bc_type = _bc_type(mesh, region)
+            ids = firsts[block] + (ids - starts[block])
         # A BC named by a `/` path is a BC of a nested family (roadmap 8.5). A
         # `FamilySpecified` BC names its family too, which is the region's name.
         family_bc = bool(bc_type) and "/" in region.name
-        names_family = family_bc or bc_type == "FamilySpecified"
         wanted = region.name.rsplit("/", 1)[-1] if family_bc else region.name
-        node_name = (
-            wanted if _valid_node_name(wanted) and wanted not in used else f"Region{k}"
+        free_name = _valid_node_name(wanted) and wanted not in used
+        node_name = wanted if free_name else f"Region{k}"
+        # So does the second BC of a name (its points beside its facets, say).
+        names_family = (
+            family_bc
+            or bc_type == "FamilySpecified"
+            or (bool(bc_type) and not free_name and _valid_node_name(wanted))
         )
         used.add(node_name)
         wide = n_points > np.iinfo(np.int32).max or (
             len(ids) and ids.max() > np.iinfo(np.int32).max
         )
-        itype = np.dtype("<i8") if wide else np.dtype("<i4")
         if bc_type:
             # A boundary condition read from a BC_t goes back as one.
             if zone_bc is None:
@@ -795,63 +918,250 @@ def _write_regions(zone, mesh, starts, firsts, n_points, families=None):
                 _c1_node(bc, "FamilyName", "FamilyName_t", value)
                 if families is not None and path not in families:
                     families.append(path)
-            pl = _create_group(bc, "PointList")
-            _write_node_attrs(pl, "PointList", "IndexArray_t", _type_code(itype))
-            pl.create_dataset(" data", data=ids.astype(itype).reshape(-1, 1))
+            _write_point_list(bc, ids, wide)
             continue
-        g = _create_group(zone, node_name)
-        _write_node_attrs(g, node_name, "ZoneSubRegion_t", "I4")
         # SIDS: RegionCellDimension lies in 1 .. the zone's cell dimension.
         cell_dim = zone_dim if region.kind == "point" else region_dimension(region)
         if not 1 <= cell_dim <= zone_dim:
             cell_dim = zone_dim
-        g.create_dataset(" data", data=np.array([max(cell_dim, 1)], dtype="<i4"))
-        gl = _create_group(g, "GridLocation")
-        _write_node_attrs(gl, "GridLocation", "GridLocation_t", "C1")
-        gl.create_dataset(
-            " data", data=np.frombuffer(_padded_bytes(location, len(location)), "i1")
+        g = _create_subregion(zone, node_name, max(cell_dim, 1), location, ids, wide)
+        meta = _write_region_meta(
+            g, {_SUBREGION_TAG: region.tag, _SUBREGION_DIM: region.dim}
         )
-        pl = _create_group(g, "PointList")
-        _write_node_attrs(pl, "PointList", "IndexArray_t", _type_code(itype))
-        pl.create_dataset(" data", data=ids.astype(itype).reshape(-1, 1))
-        meta = _create_group(g, _SUBREGION_META)
-        _write_node_attrs(meta, _SUBREGION_META, "UserDefinedData_t", "MT")
-        for key, value in ((_SUBREGION_TAG, region.tag), (_SUBREGION_DIM, region.dim)):
-            v = _create_group(meta, key)
-            _write_node_attrs(v, key, "DataArray_t", "I4")
-            v.create_dataset(" data", data=np.array([value], dtype="<i4"))
         if node_name != region.name:
             _c1_node(meta, _SUBREGION_NAME, "DataArray_t", region.name)
     if skipped_sides:
         warnings.warn(
-            f"CGNS: {skipped_sides} side region(s) have no ZoneSubRegion equivalent; "
-            "not written.",
+            f"CGNS: {skipped_sides} side region(s) without a boundary condition type "
+            '(field_data["cgns:bc_type:<name>"]) not written.',
+            stacklevel=3,
+        )
+    if as_points:
+        warnings.warn(
+            f"CGNS: {len(as_points)} boundary condition(s) on facets of cells, such as "
+            f"'{as_points[0]}', are written as the facets' points, because the facets are "
+            "no elements of the mesh.",
             stacklevel=3,
         )
 
 
-def _read_regions(zone, sections, n_points, n_cells_before, point_offset=0):
-    """The ``ZoneSubRegion_t`` children as regions. ``sections`` are the zone's
-    ``(first element id, last, first cell index)`` triples."""
+class _ZoneIndex:
+    """Where a region or boundary condition of a zone may point (the core's
+    ``CgnsZoneIndex``): its ``sections`` as :func:`_zone_cells` takes them, its point
+    count, the mesh's cells and points before it, and its points per direction when it
+    is structured."""
+
+    def __init__(self, n_points, point_offset, cells_before, dims):
+        self.n_points = n_points
+        self.point_offset = point_offset
+        self.cells_before = cells_before
+        self.dims = dims
+        self.sections = []
+        self.last_element = 0
+
+    def last_number(self, at_points):
+        """The largest number an unstructured zone's point set may hold."""
+        return self.n_points if at_points else self.last_element
+
+    def axes(self):
+        """A structured zone's directions with cells."""
+        return [a for a in range(3) if self.dims[a] > 1]
+
+    def point(self, ijk):
+        """The mesh's points at the 1-based ``(n, 3)`` ``ijk``."""
+        nx, ny, _ = self.dims
+        i, j, k = ijk.T - 1
+        return self.point_offset + i + nx * (j + ny * k)
+
+    def cell(self, ijk):
+        """The mesh's cells whose lowest corners are the points ``ijk``."""
+        cell = np.full(len(ijk), self.cells_before, dtype=np.int64)
+        stride = 1
+        for a in self.axes():
+            cell += (ijk[:, a] - 1) * stride
+            stride *= self.dims[a] - 1
+        return cell
+
+    def sides(self, ijk, axis):
+        """The facets in the planes ``ijk[:, axis]`` of the cells at the other two
+        indices, as ``(cell, facet)``: of the cell above the plane, or below it on the
+        last one."""
+        high = ijk[:, axis] == self.dims[axis]
+        ijk = ijk.copy()
+        ijk[high, axis] -= 1
+        axes = self.axes()
+        if len(axes) == 3:
+            facet = 2 * axis + high
+        elif axis == axes[0]:
+            facet = np.where(high, 1, 3)
+        else:
+            facet = np.where(high, 2, 0)
+        return np.column_stack([self.cell(ijk), facet]).astype(np.int64)
+
+
+class _Placed:
+    """What a point set names, in the mesh's numbering (the core's ``CgnsPlaced``)."""
+
+    def __init__(self):
+        empty = np.empty(0, dtype=np.int64)
+        self.points, self.cells = empty, empty
+        self.sides = np.empty((0, 2), dtype=np.int64)
+        self.dropped = 0
+
+    def regions(self, name, dim=-1, tag=-1):
+        """At most one region per kind."""
+        kinds = [("point", self.points), ("side", self.sides), ("cell", self.cells)]
+        kept = [(k, e) for k, e in kinds if len(e)] or [("cell", self.cells)]
+        return [Region(name, k, e, dim=dim, tag=tag) for k, e in kept]
+
+
+_FACE_DIRECTION = {"IFaceCenter": 0, "JFaceCenter": 1, "KFaceCenter": 2}
+
+
+def _place_range(raw, zone, location, what, out, planes_as_sides):
+    """A structured zone's index range: SIDS stores ``(first i, j, k, last i, j, k)``.
+    Twin of ``cgns_place_range``."""
+    rng = np.asarray(raw, dtype=np.int64).reshape(-1)
+    if rng.size not in (2, 4, 6):
+        raise ReadError(f"CGNS: {what} has a malformed PointRange")
+    idim = rng.size // 2
+    ends = np.ones((2, 3), dtype=np.int64)
+    ends[:, :idim] = np.sort(rng.reshape(2, idim), axis=0)
+    lo, hi = ends
+    dims = np.asarray(zone.dims)
+    if (lo < 1).any() or (hi > dims).any():
+        raise ReadError(f"CGNS: {what} names a vertex the zone does not have")
+    fixed = [a for a in zone.axes() if lo[a] == hi[a]]
+
+    def indices():
+        k, j, i = np.meshgrid(
+            *(np.arange(lo[a], hi[a] + 1) for a in (2, 1, 0)), indexing="ij"
+        )
+        return np.column_stack([i.reshape(-1), j.reshape(-1), k.reshape(-1)])
+
+    at_points = location == "Vertex"
+    axis = _FACE_DIRECTION.get(location)
+    facets = planes_as_sides if at_points else location in ("FaceCenter", "EdgeCenter")
+    if axis is None and facets and len(fixed) == 1 and len(zone.axes()) > 1:
+        axis = fixed[0]
+    if at_points and axis is None:
+        out.points = zone.point(indices())
+        return
+    if location != "CellCenter" if axis is None else zone.dims[axis] < 2:
+        warnings.warn(
+            f"CGNS: {what} is at {location}, and its PointRange does not say on "
+            "which facets; not read.",
+            stacklevel=5,
+        )
+        return
+    # The cells the indices count: a range of points covers one fewer per direction.
+    for a in zone.axes():
+        if a == axis:
+            continue
+        if at_points:
+            hi[a] -= 1
+        elif hi[a] > zone.dims[a] - 1:
+            raise ReadError(f"CGNS: {what} names a cell the zone does not have")
+    if axis is None:
+        out.cells = zone.cell(indices())
+    else:
+        out.sides = zone.sides(indices(), axis)
+
+
+def _place_ijk_list(raw, zone, location, what, out):
+    """A structured zone's ``PointList``: one ``(i, j, k)`` per entry. Twin of
+    ``cgns_place_ijk_list``."""
+    raw = np.asarray(raw, dtype=np.int64)
+    idim = raw.shape[1] if raw.ndim == 2 else 1
+    if not 1 <= idim <= 3:
+        raise ReadError(f"CGNS: {what} has a malformed PointList")
+    ijk = np.ones((raw.size // idim, 3), dtype=np.int64)
+    ijk[:, :idim] = raw.reshape(-1, idim)
+    at_points = location == "Vertex"
+    axis = _FACE_DIRECTION.get(location)
+    if (
+        not at_points and location != "CellCenter"
+        if axis is None
+        else zone.dims[axis] < 2
+    ):
+        out.dropped += len(ijk)
+        return
+    last = [
+        n if at_points or a == axis or n < 2 else n - 1 for a, n in enumerate(zone.dims)
+    ]
+    if (ijk < 1).any() or (ijk > np.asarray(last)).any():
+        raise ReadError(f"CGNS: {what} names a vertex the zone does not have")
+    if at_points:
+        out.points = zone.point(ijk)
+    elif axis is None:
+        out.cells = zone.cell(ijk)
+    else:
+        out.sides = zone.sides(ijk, axis)
+
+
+def _place_point_set(node, zone, location, what, planes_as_sides=True):
+    """What ``node``'s point set names at ``location``, or ``None`` when it has none.
+    The set is a ``PointList`` or ``PointRange``, or the ``ElementList`` or
+    ``ElementRange`` CGNS had before 3.1, which count elements at any location. Twin of
+    ``cgns_place_point_set``."""
+    for kind in ("PointList", "ElementList", "PointRange", "ElementRange"):
+        if kind not in node or " data" not in node[kind]:
+            continue
+        out = _Placed()
+        raw = node[kind][" data"][()]
+        elements = kind.startswith("Element")
+        if zone.dims is not None and not elements:
+            if kind == "PointRange":
+                _place_range(raw, zone, location, what, out, planes_as_sides)
+            else:
+                _place_ijk_list(raw, zone, location, what, out)
+            return out
+        at_points = location == "Vertex" and not elements
+        ids = np.asarray(raw, dtype=np.int64).reshape(-1)
+        if kind.endswith("Range"):
+            if ids.size != 2:
+                raise ReadError(f"CGNS: {what} has a malformed {kind}")
+            # Numbers past the zone's last are counted, not made: a corrupt range is
+            # long.
+            first, last = (int(v) for v in ids)
+            known = zone.last_number(at_points)
+            if at_points and (first < 1 or last > known):
+                raise ReadError(f"CGNS: {what} names a vertex the zone does not have")
+            if last > known:
+                out.dropped += last - max(known, first - 1)
+            ids = np.arange(max(first, 1), min(last, known) + 1, dtype=np.int64)
+        if at_points:
+            if len(ids) and (ids.min() < 1 or ids.max() > zone.n_points):
+                raise ReadError(f"CGNS: {what} names a vertex the zone does not have")
+            out.points = ids - 1 + zone.point_offset
+            return out
+        cells = _zone_cells(zone.sections, ids)
+        out.dropped += int((cells < 0).sum())
+        out.cells = zone.cells_before + cells[cells >= 0]
+        return out
+    return None
+
+
+def _read_regions(zone, index):
+    """The ``ZoneSubRegion_t`` children as regions."""
     regions = []
     dropped = 0
-    for child in zone:
+    for child in sorted(zone):
         if (
             child.startswith(" ")
             or _read_attr_str(zone[child], "label") != "ZoneSubRegion_t"
         ):
             continue
         node = zone[child]
-        if "PointList" not in node or " data" not in node["PointList"]:
+        if _is_data_only(node):
+            continue
+        if "PointList" not in node and "PointRange" not in node:
             warnings.warn(
-                f"CGNS: ZoneSubRegion '{child}' has no PointList; not read.",
+                f"CGNS: ZoneSubRegion '{child}' has no PointList or PointRange; not "
+                "read.",
                 stacklevel=3,
             )
             continue
-        location = "Vertex"
-        if "GridLocation" in node and " data" in node["GridLocation"]:
-            location = _read_c1(node["GridLocation"])
-        ids = np.asarray(node["PointList"][" data"][()], dtype=np.int64).reshape(-1)
         dim = -1
         if " data" in node:
             value = np.asarray(node[" data"][()]).reshape(-1)
@@ -874,103 +1184,51 @@ def _read_regions(zone, sections, n_points, n_cells_before, point_offset=0):
         name = child
         if _SUBREGION_NAME in holder and " data" in holder[_SUBREGION_NAME]:
             name = _read_c1(holder[_SUBREGION_NAME])
-        if location == "Vertex":
-            if len(ids) and (ids.min() < 1 or ids.max() > n_points):
-                raise ReadError(
-                    f"CGNS: ZoneSubRegion '{child}' names a vertex the zone does not have"
-                )
-            regions.append(
-                Region(name, "point", ids - 1 + point_offset, dim=dim, tag=tag)
-            )
-        elif location == "CellCenter":
-            cells = []
-            for e in ids:
-                for first, last, start in sections:
-                    if first <= e <= last:
-                        cells.append(n_cells_before + start + (e - first))
-                        break
-                else:
-                    dropped += 1
-            regions.append(
-                Region(name, "cell", np.array(cells, dtype=np.int64), dim=dim, tag=tag)
-            )
-        else:
-            warnings.warn(
-                f"CGNS: ZoneSubRegion '{child}' has GridLocation '{location}'; only "
-                "Vertex and CellCenter are supported, so it was not read.",
-                stacklevel=3,
-            )
+        placed = _place_point_set(
+            node, index, _grid_location(node, "Vertex"), f"ZoneSubRegion '{child}'"
+        )
+        if placed is None:
+            placed = _Placed()
+        dropped += placed.dropped
+        regions += placed.regions(name, dim, tag)
     if dropped:
         warnings.warn(
-            f"CGNS: {dropped} region cell(s) name elements outside the zone's "
-            "fixed-size sections; dropped.",
+            f"CGNS: {dropped} region cell(s) name elements that are no cell or face "
+            "of the mesh; dropped.",
             stacklevel=3,
         )
     return regions
 
 
-def _expand_range(raw, dims):
-    """The 1-based point ids of a ``PointRange``: a one-dimensional ``(first, last)``
-    pair, or, in a structured zone of ``dims`` points, one pair per index direction
-    (``i`` fastest). ``None`` for a range this reader cannot place. Twin of
-    ``cgns_expand_range``."""
-    rng = np.asarray(raw, dtype=np.int64).reshape(-1)
-    if rng.size == 2:
-        return np.arange(rng[0], rng[1] + 1, dtype=np.int64)
-    if dims is None or rng.size % 2 or rng.size > 6:
-        return None
-    lo = [1, 1, 1]
-    hi = [1, 1, 1]
-    for a in range(rng.size // 2):
-        lo[a], hi[a] = int(rng[2 * a]), int(rng[2 * a + 1])
-    k, j, i = np.meshgrid(
-        np.arange(lo[2], hi[2] + 1),
-        np.arange(lo[1], hi[1] + 1),
-        np.arange(lo[0], hi[0] + 1),
-        indexing="ij",
-    )
-    return (i + dims[0] * ((j - 1) + dims[1] * (k - 1))).reshape(-1).astype(np.int64)
-
-
-def _read_interfaces(zone, n_points, point_offset, dims):
+def _read_interfaces(zone, index):
     """The ``GridConnectivity1to1_t`` children of a zone as point regions named
     ``cgns:interface:<name>``, and the donor zone's name as
     ``field_data["cgns:interface_donor:<name>"]`` (``uint8``). Twin of
     ``cgns_read_interfaces``."""
     regions, field_data = [], {}
-    for child in zone:
+    for child in sorted(zone):
         if (
             child.startswith(" ")
             or _read_attr_str(zone[child], "label") != "ZoneGridConnectivity_t"
         ):
             continue
-        for name in zone[child]:
+        for name in sorted(zone[child]):
             if name.startswith(" "):
                 continue
             node = zone[child][name]
             if _read_attr_str(node, "label") != "GridConnectivity1to1_t":
                 continue
-            if "PointList" in node and " data" in node["PointList"]:
-                ids = np.asarray(node["PointList"][" data"][()], dtype=np.int64)
-                ids = ids.reshape(-1)
-            elif "PointRange" in node and " data" in node["PointRange"]:
-                ids = _expand_range(node["PointRange"][" data"][()], dims)
-            else:
-                ids = None
-            if ids is None or not len(ids):
+            placed = _place_point_set(
+                node, index, "Vertex", f"interface '{name}'", planes_as_sides=False
+            )
+            if placed is None or not len(placed.points):
                 warnings.warn(
                     f"CGNS: interface '{name}' lists no points this reader can "
                     "place; not read.",
                     stacklevel=3,
                 )
                 continue
-            if ids.min() < 1 or ids.max() > n_points:
-                raise ReadError(
-                    f"CGNS: interface '{name}' names a vertex the zone does not have"
-                )
-            regions.append(
-                Region(f"cgns:interface:{name}", "point", ids - 1 + point_offset)
-            )
+            regions.append(Region(f"cgns:interface:{name}", "point", placed.points))
             if " data" in node:
                 donor = _read_c1(node)
                 if donor:
@@ -1009,7 +1267,7 @@ def _read_families(base):
     def walk(group, prefix, depth):
         if depth > 32:
             raise ReadError("CGNS: Family_t nodes nest too deeply")
-        for name in group:
+        for name in sorted(group):
             if name.startswith(" "):
                 continue
             node = group[name]
@@ -1060,98 +1318,150 @@ def _write_family_tree(base, paths):
             parent = node
 
 
-def _read_bcs(
-    zone,
-    sections,
-    n_points,
-    n_cells_before,
-    point_offset=0,
-    dims=None,
-    families=(),
-    base_name=None,
-):
+def _read_bcs(zone, index, families=(), base_name=None):
     """The ``ZoneBC_t/BC_t`` children as regions, and the BC types as
     ``field_data["cgns:bc_type:<region>"]`` (the type's characters as ``uint8``).
 
-    A BC lists its points (``PointList``) or their range (``PointRange``) at its
-    ``GridLocation``: ``Vertex`` names points, ``FaceCenter``, ``EdgeCenter`` and
-    ``CellCenter`` name elements (the boundary elements of the file's own
-    sections), so they become cell regions over those blocks. The region is named
-    after the BC's ``FamilyName`` when it has one, else after the BC, and BCs
-    sharing a name and kind are merged.
+    :func:`_place_point_set` says what a BC's entries are: points, cells (the boundary
+    elements of the file's own sections) or facets of cells (a plane of a structured
+    zone). The region is named after the BC's ``FamilyName`` when it has one, else
+    after the BC; :func:`_merge_regions` joins those sharing a name and kind.
     """
-    merged = {}  # (name, kind) -> entries
+    regions = []
     types = {}
     dropped = 0
-    for child in zone:
+    for child in sorted(zone):
         if child.startswith(" ") or _read_attr_str(zone[child], "label") != "ZoneBC_t":
             continue
-        for bc_name in zone[child]:
+        for bc_name in sorted(zone[child]):
             if bc_name.startswith(" "):
                 continue
             node = zone[child][bc_name]
             if _read_attr_str(node, "label") != "BC_t":
                 continue
-            if "PointList" in node and " data" in node["PointList"]:
-                ids = np.asarray(node["PointList"][" data"][()], dtype=np.int64)
-                ids = ids.reshape(-1)
-            elif "PointRange" in node and " data" in node["PointRange"]:
-                ids = _expand_range(node["PointRange"][" data"][()], dims)
-                if ids is None:
-                    warnings.warn(
-                        f"CGNS: BC '{bc_name}' has a PointRange this reader cannot "
-                        "place; not read.",
-                        stacklevel=3,
-                    )
-                    continue
-            else:
+            placed = _place_point_set(
+                node, index, _grid_location(node, "Vertex"), f"BC '{bc_name}'"
+            )
+            if placed is None:
                 warnings.warn(
                     f"CGNS: BC '{bc_name}' has no PointList or PointRange; not read.",
                     stacklevel=3,
                 )
                 continue
-            location = "Vertex"
-            if "GridLocation" in node and " data" in node["GridLocation"]:
-                location = _read_c1(node["GridLocation"])
+            dropped += placed.dropped
             name = _node_family(node, families, base_name) or bc_name
-            if location == "Vertex":
-                if len(ids) and (ids.min() < 1 or ids.max() > n_points):
-                    raise ReadError(
-                        f"CGNS: BC '{bc_name}' names a vertex the zone does not have"
-                    )
-                kind, entries = "point", ids - 1 + point_offset
-            else:
-                kind, cells = "cell", []
-                for e in ids:
-                    for first, last, start in sections:
-                        if first <= e <= last:
-                            cells.append(n_cells_before + start + (e - first))
-                            break
-                    else:
-                        dropped += 1
-                entries = np.array(cells, dtype=np.int64)
-            merged.setdefault((name, kind), []).append(entries)
+            regions += placed.regions(name)
             if " data" in node:
                 bc_type = _read_c1(node)
                 if bc_type:
                     types[name] = np.frombuffer(bc_type.encode("latin-1"), np.uint8)
     if dropped:
         warnings.warn(
-            f"CGNS: {dropped} BC element(s) name elements outside the zone's "
-            "fixed-size sections; dropped.",
+            f"CGNS: {dropped} BC element(s) name elements that are no cell or face of "
+            "the mesh; dropped.",
             stacklevel=3,
         )
-    regions = [
-        Region(name, kind, np.concatenate(parts))
-        for (name, kind), parts in merged.items()
-    ]
     return regions, {f"cgns:bc_type:{n}": v for n, v in types.items()}
+
+
+def _child_by_label(node, label):
+    """The first child of ``node`` with this SIDS label, or ``None``."""
+    for name in sorted(node):
+        if not name.startswith(" ") and _read_attr_str(node[name], "label") == label:
+            return name
+    return None
+
+
+def _first_step_name(zone, pointers):
+    """The name ``ZoneIterativeData_t``'s ``pointers`` gives the first time step, or
+    ``None``: a CGNS ``Character`` array of one 32-character name per row."""
+    holder = _child_by_label(zone, "ZoneIterativeData_t")
+    if holder is None or pointers not in zone[holder]:
+        return None
+    node = zone[holder][pointers]
+    if " data" not in node:
+        return None
+    raw = np.asarray(node[" data"][()]).astype("u1").reshape(-1)
+    if raw.size < 32:
+        return None
+    # A NUL ends the name whatever follows it: CFL3D leaves its buffer's rest behind.
+    return raw[:32].tobytes().split(b"\0")[0].decode("latin-1").rstrip(" ")
+
+
+def _grid_coordinates(zone, zname):
+    """The zone's ``GridCoordinates_t``: the one its iterative data names for the first
+    step, else ``GridCoordinates``, the name SIDS gives the original grid, else the
+    first one. Twin of ``cgns_grid_coordinates_name``."""
+    name = _first_step_name(zone, "GridCoordinatesPointers")
+    if name and name in zone:
+        return zone[name]
+    if "GridCoordinates" in zone:
+        return zone["GridCoordinates"]
+    name = _child_by_label(zone, "GridCoordinates_t")
+    if name is None:
+        raise ReadError(f"CGNS: zone '{zname}' has no GridCoordinates")
+    return zone[name]
+
+
+def _read_mixed_section(section, sname, count):
+    """A ``MIXED`` section, in which each element's type code precedes its nodes, as
+    ``(type, members, conn)`` per type in the order they first appear. (CGNS 4's
+    ``ElementStartOffset`` repeats what the codes say.) Twin of
+    ``cgns_read_mixed_section``."""
+    values = np.asarray(section["ElementConnectivity"][" data"][()], dtype=np.int64)
+    values = values.reshape(-1)
+    if count > values.size:
+        raise ReadError(
+            f"CGNS: section '{sname}' declares {count} elements but "
+            f"ElementConnectivity has {values.size} entries"
+        )
+    starts = {}  # type code -> (its elements, where their nodes start)
+    at = 0
+    for e in range(count):
+        code = int(values[at]) if at < values.size else -1
+        cell_type = _CODE_TO_TYPE.get(code)
+        if cell_type is None:
+            raise ReadError(
+                f"CGNS: element {e + 1} of the MIXED section '{sname}' has type code "
+                f"{code}, which meshio++ does not read"
+            )
+        nodes = num_nodes_per_cell[cell_type]
+        if nodes > values.size - at - 1:
+            raise ReadError(
+                f"CGNS: the ElementConnectivity of the MIXED section '{sname}' ends "
+                f"inside element {e + 1}"
+            )
+        members, rows = starts.setdefault(code, ([], []))
+        members.append(e)
+        rows.append(at + 1)
+        at += 1 + nodes
+    if at != values.size:
+        raise ReadError(
+            f"CGNS: the ElementConnectivity of the MIXED section '{sname}' has "
+            f"{values.size} entries, but its {count} elements take {at}"
+        )
+    out = []
+    for code, (members, rows) in starts.items():
+        cell_type = _CODE_TO_TYPE[code]
+        columns = np.arange(num_nodes_per_cell[cell_type])
+        conn = values[np.asarray(rows)[:, None] + columns]
+        conn = _permute_conn(conn, cell_type, -1)
+        out.append((cell_type, np.asarray(members, dtype=np.int64), conn))
+    return out
+
+
+def _check_compression(compression):
+    if compression not in (None, False, "gzip"):
+        raise WriteError(
+            f"CGNS: compression must be None or 'gzip', got {compression!r}"
+        )
 
 
 @_provenance.slotless_writer
 def write(filename, mesh, compression="gzip", compression_opts=4):
     import h5py
 
+    _check_compression(compression)
     gzip_kwargs = {}
     if compression not in (None, False):
         gzip_kwargs = {
@@ -1332,62 +1642,129 @@ def write(filename, mesh, compression="gzip", compression_opts=4):
                     sol, _component_name(name, k, i), flat2[:, i], gzip_kwargs, unit
                 )
 
-    if mesh.cell_data:
-        all_at_cell_dim = len(mesh.cells) > 0 and all(
-            topological_dimension.get(cb.type, -1) == cgns_cell_dim for cb in mesh.cells
+    # A zone-wide CellCenter array has one row per zone cell, and only the blocks at
+    # CellDim are zone cells (SIDS): the values of a volume mesh's boundary triangles
+    # have no place in it.
+    zone_blocks = [
+        b
+        for b, cb in enumerate(mesh.cells)
+        if topological_dimension.get(cb.type, -1) == cgns_cell_dim
+    ]
+    facet_blocks = [b for b in range(len(mesh.cells)) if b not in zone_blocks]
+
+    def any_value(blocks, which):
+        return any(
+            not np.isnan(np.asarray(blocks[b], dtype=np.float64)).all() for b in which
         )
-        if not all_at_cell_dim:
+
+    def write_array(name, which, n_rows, sol, create):
+        """Array ``name`` over the blocks ``which``, whose cells are ``n_rows`` in
+        number, in ``sol`` (made by ``create`` for the first)."""
+        blocks = mesh.cell_data[name]
+        arrs = [np.asarray(blocks[b], dtype=np.float64) for b in which]
+        k = int(np.prod(arrs[0].shape[1:])) if arrs[0].ndim > 1 else 1
+        ok = all(
+            (int(np.prod(a.shape[1:])) if a.ndim > 1 else 1) == k
+            and a.shape[0] == len(mesh.cells[b].data)
+            for a, b in zip(arrs, which)
+        )
+        merged = (
+            np.concatenate([a.reshape(a.shape[0], k) for a in arrs], axis=0)
+            if ok
+            else None
+        )
+        if not ok or merged.shape[0] != n_rows:
             warnings.warn(
-                "CGNS: this mesh mixes cell blocks of different topological dimensions, "
-                "so a zone-wide CellCenter FlowSolution cannot be distributed back "
-                f"across them; {len(mesh.cell_data)} cell_data array(s) not written.",
-                stacklevel=2,
+                f"CGNS: cell_data '{name}' does not line up with the zone's "
+                "cells; not written.",
+                stacklevel=3,
             )
-            _provenance.note(
-                "data-dropped",
-                f"{len(mesh.cell_data)} cell_data array(s) not written -- CGNS's "
-                "CellCenter FlowSolution is per-zone and this mesh mixes topological "
-                "dimensions",
+            return sol
+        if sol is None:
+            sol = create()
+        unit = field_unit(mesh, name)
+        for i in range(k):
+            _write_solution_array(
+                sol, _component_name(name, k, i), merged[:, i], gzip_kwargs, unit
             )
-        else:
-            sol = _create_solution(zone, _CELL_SOLUTION, "CellCenter")
-            for name in sorted(mesh.cell_data):
-                blocks = mesh.cell_data[name]
-                if len(blocks) != len(mesh.cells):
-                    warnings.warn(
-                        f"CGNS: cell_data '{name}' covers {len(blocks)} of "
-                        f"{len(mesh.cells)} blocks; not written.",
-                        stacklevel=2,
-                    )
-                    continue
-                arrs = [np.asarray(b, dtype=np.float64) for b in blocks]
-                k = int(np.prod(arrs[0].shape[1:])) if arrs[0].ndim > 1 else 1
-                ok = all(
-                    (int(np.prod(a.shape[1:])) if a.ndim > 1 else 1) == k
-                    and a.shape[0] == len(cb.data)
-                    for a, cb in zip(arrs, mesh.cells)
-                )
-                merged = (
-                    np.concatenate([a.reshape(a.shape[0], k) for a in arrs], axis=0)
-                    if ok
-                    else None
-                )
-                if not ok or merged.shape[0] != n_cells_at_dim:
-                    warnings.warn(
-                        f"CGNS: cell_data '{name}' does not line up with the zone's "
-                        "cells; not written.",
-                        stacklevel=2,
-                    )
-                    continue
-                unit = field_unit(mesh, name)
-                for i in range(k):
-                    _write_solution_array(
-                        sol,
-                        _component_name(name, k, i),
-                        merged[:, i],
-                        gzip_kwargs,
-                        unit,
-                    )
+        return sol
+
+    names = []  # those with an array on every block
+    for name in sorted(mesh.cell_data):
+        if len(mesh.cell_data[name]) == len(mesh.cells):
+            names.append(name)
+            continue
+        warnings.warn(
+            f"CGNS: cell_data '{name}' covers {len(mesh.cell_data[name])} of "
+            f"{len(mesh.cells)} blocks; not written.",
+            stacklevel=2,
+        )
+    sol = None
+    for name in names if zone_blocks else []:
+        blocks = mesh.cell_data[name]
+        # Data of the facets alone, such as a FaceCenter solution read earlier, has no
+        # values here.
+        if any_value(blocks, facet_blocks) and (
+            name == "meshio:side_of" or not any_value(blocks, zone_blocks)
+        ):
+            continue
+        sol = write_array(
+            name,
+            zone_blocks,
+            n_cells_at_dim,
+            sol,
+            lambda: _create_solution(zone, _CELL_SOLUTION, "CellCenter"),
+        )
+
+    # The values on a volume's faces and on edges go to a ZoneSubRegion_t of those elements.
+    dropped = 0
+    for dim in (2, 1, 0):
+        which = [
+            b
+            for b in facet_blocks
+            if topological_dimension.get(mesh.cells[b].type, -1) == dim
+            and len(mesh.cells[b].data)
+        ]
+        here = [
+            name
+            for name in names
+            if name != "meshio:side_of" and any_value(mesh.cell_data[name], which)
+        ]
+        if dim == 0:
+            dropped = len(here)
+            continue
+        ids = [
+            np.arange(region_firsts[b], region_firsts[b] + len(mesh.cells[b].data))
+            for b in which
+        ]
+        n_rows = sum(len(i) for i in ids)
+
+        def create(dim=dim, ids=ids):
+            node = _create_subregion(
+                zone,
+                _FACE_DATA if dim == 2 else _EDGE_DATA,
+                dim,
+                "FaceCenter" if dim == 2 else "EdgeCenter",
+                np.concatenate(ids),
+                next_id > 2**31 - 1,
+            )
+            _write_region_meta(node, {_DATA_ONLY: 1})
+            return node
+
+        sol = None
+        for name in here:
+            sol = write_array(name, which, n_rows, sol, create)
+    if dropped:
+        warnings.warn(
+            f"CGNS: the values of {dropped} cell_data array(s) on vertex cells were not "
+            "written: there is no GridLocation for them.",
+            stacklevel=2,
+        )
+        _provenance.note(
+            "data-dropped",
+            f"{dropped} cell_data array(s) lost their values on vertex cells -- "
+            "CGNS has no GridLocation for them",
+        )
 
     _write_field_data(zone, mesh, skip=(LENGTH_UNIT_KEY,) if units_written else ())
     families = []
@@ -1409,13 +1786,11 @@ def write(filename, mesh, compression="gzip", compression_opts=4):
 # ---- read --------------------------------------------------------------
 
 
-def read(filename, base=None):
-    import h5py
-
-    f = h5py.File(filename, "r")
+def read(filename, base=None, piece=None):
+    f = open_hdf5(filename)
 
     if _is_spec_layout(f):
-        return _read_spec(f, base)
+        return _read_spec(f, base, piece)
     return _read_legacy(f)
 
 
@@ -1463,10 +1838,10 @@ def _join_zone_fields(zone_fields):
     return point_data, cell_data
 
 
-def _read_spec(f, base=None):
+def _read_spec(f, base=None, piece=None):
     base_names = [
         name
-        for name in f
+        for name in sorted(f)
         if not name.startswith(" ") and _read_attr_str(f[name], "label") == "CGNSBase_t"
     ]
     n_bases = len(base_names)
@@ -1481,10 +1856,18 @@ def _read_spec(f, base=None):
             raise ReadError(
                 f"CGNS: the file has no base '{base}' ({n_bases} base(s) found)"
             )
+    elif piece is not None:
+        at = piece + n_bases if piece < 0 else piece
+        if not 0 <= at < n_bases:
+            raise ReadError(
+                f"piece {piece} is out of range: this file has {n_bases} piece(s)"
+            )
+        base_name = base_names[at]
     elif n_bases > 1:
         warnings.warn(
             f"CGNS: file has {n_bases} CGNSBase_t nodes; only the first "
-            f"('{base_name}') is read; pass a base to choose.",
+            f"('{base_name}') is read; select a piece (its position, from 0) to read "
+            "another.",
             stacklevel=2,
         )
     base = f[base_name]
@@ -1501,7 +1884,7 @@ def _read_spec(f, base=None):
     point_offset = 0
     point_dim_out = 3
 
-    for zname in base:
+    for zname in sorted(base):
         if zname.startswith(" "):
             continue
         zone = base[zname]
@@ -1537,17 +1920,19 @@ def _read_spec(f, base=None):
                     "Unstructured and Structured zones are supported."
                 )
 
-        coords = zone["GridCoordinates"]
+        coords = _grid_coordinates(zone, zname)
+        rind = _read_rind(coords)
         axes = [
             ax for ax in ("CoordinateX", "CoordinateY", "CoordinateZ") if ax in coords
         ]
         if not axes:
             raise ReadError(f"CGNS: zone '{zname}' has no GridCoordinates")
         point_dim_out = max(2, len(axes))
-        cols = [np.asarray(coords[ax][" data"][()], dtype=np.float64) for ax in axes]
-        if structured_dims is not None:
-            cols = [c.reshape(-1) for c in cols]
-        n_zone_points = cols[0].shape[0] if cols[0].ndim else 0
+        cols = [
+            _strip_rind(np.asarray(coords[ax][" data"][()], dtype=np.float64), rind)
+            for ax in axes
+        ]
+        n_zone_points = cols[0].size
         zpts = np.zeros((n_zone_points, point_dim_out), dtype=np.float64)
         for d in range(point_dim_out):
             if d < len(cols):
@@ -1557,8 +1942,8 @@ def _read_spec(f, base=None):
         # Cell counts of the blocks this zone contributes, in emission order --
         # what a zone-wide CellCenter FlowSolution is split back across.
         zone_block_cells = []
-        zone_sections = []  # (first element id, last, first cell index in the zone)
         cells_before = sum(len(c[1]) for c in cells)
+        index = _ZoneIndex(n_zone_points, point_offset, cells_before, structured_dims)
 
         if structured_dims is not None:
             expected = structured_dims[0] * structured_dims[1] * structured_dims[2]
@@ -1569,11 +1954,14 @@ def _read_spec(f, base=None):
                 )
             cell_type, lattice = lattice_cells(*structured_dims)
             if len(lattice):
+                field_data[f"meshio:structured:{len(cells)}"] = np.array(
+                    structured_dims, dtype=np.int64
+                )
                 cells.append((cell_type, lattice.astype(np.int64) + point_offset))
                 zone_block_cells.append(len(lattice))
 
         sects = []
-        for sname in zone:
+        for sname in sorted(zone):
             if sname.startswith(" "):
                 continue
             s = zone[sname]
@@ -1583,6 +1971,7 @@ def _read_spec(f, base=None):
             if rng.size < 2:
                 raise ReadError(f"CGNS: section '{sname}' has a malformed ElementRange")
             sects.append((int(rng.flat[0]), sname))
+            index.last_element = max(index.last_element, int(rng.flat[1]))
         sects.sort()
 
         for _first_unused, sname in sects:
@@ -1594,12 +1983,22 @@ def _read_spec(f, base=None):
                 )
             code = int(sdata[0])
 
+            rng = np.asarray(s["ElementRange"][" data"][()]).reshape(-1)
+            first, last = int(rng[0]), int(rng[1])
             if code == 20:
-                raise ReadError(
-                    f"CGNS: element section '{sname}' has ElementType "
-                    f"{_CODE_TO_CGNS_NAME.get(code, '?')} ({code}); MIXED "
-                    "sections are not supported."
-                )
+                if last < first:
+                    continue
+                start = sum(zone_block_cells)
+                cell_of = np.empty(last - first + 1, dtype=np.int64)
+                groups = _read_mixed_section(s, sname, len(cell_of))
+                for cell_type, members, conn in groups:
+                    here = sum(zone_block_cells)
+                    cell_of[members] = here + np.arange(len(members))
+                    cells.append((cell_type, conn.astype(np.int64) + point_offset))
+                    zone_block_cells.append(len(members))
+                split = None if len(groups) == 1 else cell_of
+                index.sections.append((first, last, start, split))
+                continue
             if code in (22, 23):
                 # The C++ core reads these (v9.21.0); the pure-Python twin does
                 # not, so say which path is needed rather than claiming the
@@ -1624,8 +2023,6 @@ def _read_spec(f, base=None):
                 )
             cgns_name, _code = _CGNS_TYPES[meshio_type]
 
-            rng = np.asarray(s["ElementRange"][" data"][()]).reshape(-1)
-            first, last = int(rng[0]), int(rng[1])
             if last < first:
                 raise ReadError(
                     f"CGNS: section '{sname}' has an empty/overlapping "
@@ -1645,7 +2042,7 @@ def _read_spec(f, base=None):
             conn = _permute_conn(conn, meshio_type, -1)
             if point_offset:
                 conn = conn + point_offset
-            zone_sections.append((first, last, sum(zone_block_cells)))
+            index.sections.append((first, last, sum(zone_block_cells), None))
             cells.append((meshio_type, conn.astype(np.int64)))
             zone_block_cells.append(nc)
 
@@ -1653,13 +2050,30 @@ def _read_spec(f, base=None):
         # SIDS default.
         sol_names = [
             child
-            for child in zone
+            for child in sorted(zone)
             if not child.startswith(" ")
             and _read_attr_str(zone[child], "label") == "FlowSolution_t"
         ]
+        # With iterative data, the solution it names for the first step.
+        first_solution = _first_step_name(zone, "FlowSolutionPointers")
+        if first_solution is not None:
+            if first_solution != "Null" and first_solution not in sol_names:
+                raise ReadError(
+                    "CGNS: ZoneIterativeData_t/FlowSolutionPointers names "
+                    f"'{first_solution}' for step 0, which zone '{zname}' has no "
+                    "FlowSolution_t with"
+                )
+            sol_names = [n for n in sol_names if n == first_solution]
         zone_pd, zone_cd = {}, {}
         if sol_names:
-            zone_total_cells = sum(zone_block_cells)
+            # A CellCenter array has a row for each cell of the zone's own
+            # dimension (SIDS), none for a volume zone's boundary elements.
+            here = [t for t, _ in cells[len(cells) - len(zone_block_cells) :]]
+            zone_dim = max((topological_dimension[t] for t in here), default=0)
+            cell_rows = _cells_of_dim(here, zone_block_cells, index.sections, zone_dim)
+            in_order = len(cell_rows) == sum(zone_block_cells) and all(
+                split is None for *_, split in index.sections
+            )
             for child in sol_names:
                 sol = zone[child]
                 location = "Vertex"
@@ -1673,8 +2087,15 @@ def _read_spec(f, base=None):
                         zone_pd[name] = arr
                 elif location == "CellCenter":
                     for name, arr in _read_solution(
-                        sol, child, zone_total_cells, solution_units
+                        sol, child, len(cell_rows), solution_units
                     ):
+                        if not in_order:
+                            blocks = list(zone_cd.get(name, []))
+                            _scatter_cells(
+                                arr, cell_rows, zone_block_cells, blocks, set()
+                            )
+                            zone_cd[name] = blocks
+                            continue
                         # Split the zone-wide array back across the blocks.
                         blocks, row = [], 0
                         for nb in zone_block_cells:
@@ -1688,19 +2109,24 @@ def _read_spec(f, base=None):
                     # Values on the zone's face (edge) elements: its PointList or
                     # PointRange, else every element of that dimension in section
                     # order (roadmap 8.4).
-                    zone_types = [
-                        t for t, _ in cells[len(cells) - len(zone_block_cells) :]
-                    ]
-                    zone_dim = max(topological_dimension[t] for t in zone_types)
-                    ids = _point_set(sol)
+                    ids = _point_set(sol, index.last_number(False))
                     if ids is not None:
-                        targets = [_zone_cell(zone_sections, e) for e in ids]
+                        targets = _zone_cells(index.sections, ids)
                     else:
                         targets = _cells_of_dim(
-                            zone_types,
+                            here,
                             zone_block_cells,
+                            index.sections,
                             zone_dim - 1 if location == "FaceCenter" else 1,
                         )
+                    if all(c < 0 for c in targets):
+                        warnings.warn(
+                            f"CGNS: FlowSolution '{child}' has {location} values on "
+                            "elements that are not cells of the mesh, so it was not "
+                            "read.",
+                            stacklevel=2,
+                        )
+                        continue
                     touched = set()
                     for name, arr in _read_solution(
                         sol, child, len(targets), solution_units
@@ -1718,22 +2144,8 @@ def _read_spec(f, base=None):
                         stacklevel=2,
                     )
 
-        zone_dims = structured_dims
-        regions.extend(
-            _read_regions(
-                zone, zone_sections, n_zone_points, cells_before, point_offset
-            )
-        )
-        bc_regions, bc_types = _read_bcs(
-            zone,
-            zone_sections,
-            n_zone_points,
-            cells_before,
-            point_offset,
-            zone_dims,
-            families,
-            base_name,
-        )
+        regions.extend(_read_regions(zone, index))
+        bc_regions, bc_types = _read_bcs(zone, index, families, base_name)
         regions.extend(bc_regions)
         # A zone in a family is a cell region over the zone's cells (roadmap 8.5).
         zone_family = _node_family(zone, families, base_name)
@@ -1745,16 +2157,15 @@ def _read_spec(f, base=None):
                 )
             )
         field_data.update(bc_types)
-        if_regions, if_fields = _read_interfaces(
-            zone, n_zone_points, point_offset, zone_dims
-        )
+        if_regions, if_fields = _read_interfaces(zone, index)
         regions.extend(if_regions)
         field_data.update(if_fields)
         field_data.update(_read_field_data(zone))
         if structured_dims is None:
-            touched = _read_bc_data(
-                zone, zone_sections, zone_block_cells, n_zone_points, zone_pd, zone_cd
+            touched = _read_subregion_data(
+                zone, index, zone_block_cells, zone_pd, zone_cd, solution_units
             )
+            touched |= _read_bc_data(zone, index, zone_block_cells, zone_pd, zone_cd)
             first = len(cells) - len(zone_block_cells)
             facet_blocks.update(first + b for b in touched)
         zone_fields.append((n_zone_points, list(zone_block_cells), zone_pd, zone_cd))
@@ -1848,6 +2259,7 @@ class SeriesWriter:
 
     def __init__(self, filename, compression="gzip", compression_opts=4):
         self._path = str(filename)
+        _check_compression(compression)
         self._compression = compression
         self._opts = compression_opts
         self._times = []

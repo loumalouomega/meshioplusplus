@@ -372,7 +372,7 @@ This path is built and smoke-tested in CI, but a runner has no console to drive,
 
 ## Screenshots without a viewer
 
-[`screenshot()`](./viewer.md#screenshots) needs Polyscope and EGL or a virtual framebuffer. Without Polyscope it now falls back to this rasterizer, with a warning, and the `screenshot` verbs of both CLIs do the same. The native release binaries, which exclude Polyscope, therefore write a PNG instead of reporting a build flag, and their `view` error points at `snapshot`.
+[`screenshot()`](./viewer.md#screenshots) needs Polyscope and EGL or a virtual framebuffer. Without Polyscope it now falls back to this rasterizer, with a warning, and the `screenshot` verbs of both CLIs do the same. The native release binaries without the [Polyscope plugin](./cli.md#provider-plugins) therefore write a PNG instead of reporting a missing viewer, and their `view` error points at `snapshot`.
 
 ## Determinism
 

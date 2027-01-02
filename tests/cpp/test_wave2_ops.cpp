@@ -130,6 +130,20 @@ TEST(ConvertCellsOrder, ElevateBeyondOrder2AndReduceRoundTrip) {
     auto rf = convert_cells(hex, ef);
     EXPECT_EQ(rf.mMesh.Cells(0).Type(), "hexahedron27");
     EXPECT_EQ(rf.mMesh.NumPoints(), 27u);
+    // In meshio++'s node order: the hexahedron20 nodes, then face and body centres.
+    for (const char* type : {"tetra", "hexahedron", "wedge"}) {
+        const Mesh one = box({1, 1, 1}, {1.0, 1.0, 1.0}, {0.0, 0.0, 0.0}, type);
+        ConvertCellsOptions plain;
+        plain.mMode = ConvertCellsMode::Elevate;
+        const Mesh a = convert_cells(one, plain).mMesh;
+        const Mesh b = convert_cells(one, ef).mMesh;
+        for (std::size_t k = 0; k < a.Cells(0).NodesPerCell(); ++k)
+            for (std::size_t d = 0; d < 3; ++d)
+                EXPECT_DOUBLE_EQ(
+                    a.Points().As<double>()[3 * a.Cells(0).Conn().As<std::int64_t>()[k] + d],
+                    b.Points().As<double>()[3 * b.Cells(0).Conn().As<std::int64_t>()[k] + d])
+                    << type << " node " << k;
+    }
 }
 
 TEST(RefineUndoGreen, SingleMeshUndoAndRepeatedSelectivePasses) {

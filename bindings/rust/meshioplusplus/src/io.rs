@@ -53,7 +53,7 @@ impl ReadOptions {
         self
     }
 
-    /// Select a single piece index for partitioned files.
+    /// Select a single piece of a partitioned file, or a base of a CGNS one.
     pub fn piece(mut self, piece: i64) -> Self {
         self.raw.piece = piece;
         self.raw.piece_set = 1;
@@ -120,11 +120,174 @@ impl WriteOptions {
         Ok(self)
     }
 
+    /// Store a polyhedron face shared by two cells once (`vtu` and `vtkhdf`).
+    pub fn share_faces(mut self, share: bool) -> Self {
+        self.raw.share_faces = i64::from(share);
+        self
+    }
+
     /// Raw pointer to the initialized C struct (keeps owned strings alive).
     pub fn as_raw(&self) -> &sys::mio_write_opts {
         let _ = &self.float_format_buf;
         &self.raw
     }
+}
+
+/// Which file [`write_gltf`] makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GltfContainer {
+    /// By the suffix: `.glb` is binary.
+    Auto = 0,
+    /// One binary `.glb`.
+    Glb = 1,
+    /// JSON and a `.bin` beside it.
+    Gltf = 2,
+}
+
+/// The axis of the mesh that points up in the glTF scene.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GltfUpAxis {
+    Auto = 0,
+    Z = 1,
+    Y = 2,
+    X = 3,
+}
+
+/// Builder for `mio_gltf_opts` (always initialized via `mio_gltf_opts_init`).
+#[derive(Debug)]
+pub struct GltfOptions {
+    raw: sys::mio_gltf_opts,
+    color_by: Option<CString>,
+    cmap: Option<CString>,
+    nan_color: Option<CString>,
+}
+
+impl Default for GltfOptions {
+    fn default() -> Self {
+        let mut raw = sys::mio_gltf_opts::default();
+        unsafe { sys::mio_gltf_opts_init(&mut raw) };
+        Self {
+            raw,
+            color_by: None,
+            cmap: None,
+            nan_color: None,
+        }
+    }
+}
+
+impl GltfOptions {
+    /// Create default options via `mio_gltf_opts_init`.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Choose between `.glb` and `.gltf` whatever the suffix.
+    pub fn container(mut self, container: GltfContainer) -> Self {
+        self.raw.container = container as i32;
+        self
+    }
+
+    /// The axis of the mesh that points up.
+    pub fn up_axis(mut self, axis: GltfUpAxis) -> Self {
+        self.raw.up_axis = axis as i32;
+        self
+    }
+
+    /// Write normals; faces meeting at more than `split_angle` degrees keep their edge.
+    pub fn normals(mut self, normals: bool, split_angle: f64) -> Self {
+        self.raw.normals = i32::from(normals);
+        self.raw.split_angle = split_angle;
+        self
+    }
+
+    /// Weight the faces of a normal by area rather than by angle.
+    pub fn area_weighted_normals(mut self, by_area: bool) -> Self {
+        self.raw.normal_weight = i32::from(by_area);
+        self
+    }
+
+    /// Write the point data as `_NAME` attributes.
+    pub fn fields(mut self, fields: bool) -> Self {
+        self.raw.fields = i32::from(fields);
+        self
+    }
+
+    /// Move the origin to the centre of the mesh.
+    pub fn recenter(mut self, recenter: bool) -> Self {
+        self.raw.recenter = i32::from(recenter);
+        self
+    }
+
+    /// One node per cell region.
+    pub fn by_region(mut self, by_region: bool) -> Self {
+        self.raw.by_region = i32::from(by_region);
+        self
+    }
+
+    /// Materials that no light shades.
+    pub fn unlit(mut self, unlit: bool) -> Self {
+        self.raw.unlit = i32::from(unlit);
+        self
+    }
+
+    /// Source units to metres.
+    pub fn scale(mut self, scale: f64) -> Self {
+        self.raw.scale = scale;
+        self
+    }
+
+    /// Colour by a data array: a 0-based component of it, or its magnitude.
+    pub fn color_by(mut self, name: &str, component: Option<usize>) -> Result<Self> {
+        let c = to_cstring(name)?;
+        self.raw.color_by = c.as_ptr();
+        self.color_by = Some(c);
+        self.raw.component_set = i32::from(component.is_some());
+        self.raw.component = i32::try_from(component.unwrap_or(0)).unwrap_or(i32::MAX);
+        Ok(self)
+    }
+
+    /// The colour map (default `viridis`).
+    pub fn cmap(mut self, name: &str) -> Result<Self> {
+        let c = to_cstring(name)?;
+        self.raw.cmap = c.as_ptr();
+        self.cmap = Some(c);
+        Ok(self)
+    }
+
+    /// The colour of missing values, `#rrggbb`.
+    pub fn nan_color(mut self, color: &str) -> Result<Self> {
+        let c = to_cstring(color)?;
+        self.raw.nan_color = c.as_ptr();
+        self.nan_color = Some(c);
+        Ok(self)
+    }
+
+    /// The ends of the colour range; `None` takes the data's.
+    pub fn range(mut self, vmin: Option<f64>, vmax: Option<f64>) -> Self {
+        self.raw.vmin_set = i32::from(vmin.is_some());
+        self.raw.vmin = vmin.unwrap_or(0.0);
+        self.raw.vmax_set = i32::from(vmax.is_some());
+        self.raw.vmax = vmax.unwrap_or(0.0);
+        self
+    }
+
+    /// Compress the buffers with meshopt (`EXT_meshopt_compression`, lossless).
+    pub fn meshopt(mut self, compress: bool) -> Self {
+        self.raw.compression = i64::from(compress);
+        self
+    }
+
+    /// Raw pointer to the initialized C struct (keeps owned strings alive).
+    pub fn as_raw(&self) -> &sys::mio_gltf_opts {
+        let _ = (&self.color_by, &self.cmap, &self.nan_color);
+        &self.raw
+    }
+}
+
+/// Write the skin of `mesh` as glTF with explicit [`GltfOptions`].
+pub fn write_gltf(path: impl AsRef<Path>, mesh: &Mesh, opts: &GltfOptions) -> Result<()> {
+    let cpath = path_to_cstring(path)?;
+    check_status(unsafe { sys::mio_write_gltf(cpath.as_ptr(), mesh.as_ptr(), opts.as_raw()) })
 }
 
 /// Read a mesh from `path`, inferring the format from the extension when `format` is `None`.
@@ -135,14 +298,16 @@ pub fn read(path: impl AsRef<Path>, format: Option<&str>) -> Result<Mesh> {
 }
 
 /// Read a mesh from `path` with explicit [`ReadOptions`].
-pub fn read_ex(
-    path: impl AsRef<Path>,
-    format: Option<&str>,
-    opts: &ReadOptions,
-) -> Result<Mesh> {
+pub fn read_ex(path: impl AsRef<Path>, format: Option<&str>, opts: &ReadOptions) -> Result<Mesh> {
     let cpath = path_to_cstring(path)?;
     let cfmt = opt_cstring(format)?;
-    unsafe { Mesh::from_raw(sys::mio_read_ex(cpath.as_ptr(), opt_ptr(&cfmt), opts.as_raw())) }
+    unsafe {
+        Mesh::from_raw(sys::mio_read_ex(
+            cpath.as_ptr(),
+            opt_ptr(&cfmt),
+            opts.as_raw(),
+        ))
+    }
 }
 
 /// Write `mesh` to `path`, inferring the format from the extension when `format` is `None`.
@@ -207,6 +372,35 @@ pub fn format_writable(format: &str) -> bool {
         .unwrap_or(false)
 }
 
+const EXODUS_INFO_RECORDS: i32 = sys::mio_exodus_section::MIO_EXODUS_INFO_RECORDS.0 as i32;
+const EXODUS_QA_RECORDS: i32 = sys::mio_exodus_section::MIO_EXODUS_QA_RECORDS.0 as i32;
+const EXODUS_ASSEMBLIES: i32 = sys::mio_exodus_section::MIO_EXODUS_ASSEMBLIES.0 as i32;
+
+/// A named group of an Exodus file's blocks or sets ([`ExodusInfo::assemblies`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExodusAssembly {
+    /// The assembly's name.
+    pub name: String,
+    /// Its id in the file.
+    pub id: i64,
+    /// What the members are, as Exodus codes it: 1 element blocks, 2 node sets,
+    /// 3 side sets, 16 assemblies.
+    pub kind: i64,
+    /// The members' names.
+    pub members: Vec<String>,
+}
+
+/// What an Exodus file says beside its mesh, copied by [`FormatInfo::exodus`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExodusInfo {
+    /// The free-form information records.
+    pub info_records: Vec<String>,
+    /// Name, version, date and time of every code that produced the file.
+    pub qa_records: Vec<[String; 4]>,
+    /// The assemblies (Exodus 8).
+    pub assemblies: Vec<ExodusAssembly>,
+}
+
 /// Owned format side-channel handle (`*mut mio_format_info`).
 pub struct FormatInfo {
     ptr: NonNull<sys::mio_format_info>,
@@ -226,6 +420,55 @@ impl FormatInfo {
         read_c_string(|buf, len| unsafe {
             sys::mio_format_info_format(self.ptr.as_ptr(), buf, len)
         })
+    }
+
+    /// Copy an Exodus side channel: information and QA records, assemblies.
+    ///
+    /// An error when the handle comes from another format. [`write_with_info`]
+    /// writes all of it back from the handle itself.
+    pub fn exodus(&self) -> Result<ExodusInfo> {
+        let count = |section: i32| -> Result<i64> {
+            let n = unsafe { sys::mio_exodus_info_count(self.ptr.as_ptr(), section) };
+            check_nonneg(n).map(|n| n as i64)
+        };
+        let text = |section: i32, index: i64, field: i64| {
+            read_c_string(|buf, len| unsafe {
+                sys::mio_exodus_info_string(self.ptr.as_ptr(), section, index, field, buf, len)
+            })
+        };
+        let int = |index: i64, field: i32| -> Result<i64> {
+            let mut value = 0;
+            check_status(unsafe {
+                sys::mio_exodus_info_int(
+                    self.ptr.as_ptr(),
+                    EXODUS_ASSEMBLIES,
+                    index,
+                    field,
+                    &mut value,
+                )
+            })?;
+            Ok(value)
+        };
+        let mut out = ExodusInfo::default();
+        for i in 0..count(EXODUS_INFO_RECORDS)? {
+            out.info_records.push(text(EXODUS_INFO_RECORDS, i, 0)?);
+        }
+        for i in 0..count(EXODUS_QA_RECORDS)? {
+            let part = |field| text(EXODUS_QA_RECORDS, i, field);
+            out.qa_records
+                .push([part(0)?, part(1)?, part(2)?, part(3)?]);
+        }
+        for i in 0..count(EXODUS_ASSEMBLIES)? {
+            out.assemblies.push(ExodusAssembly {
+                name: text(EXODUS_ASSEMBLIES, i, 0)?,
+                id: int(i, 0)?,
+                kind: int(i, 1)?,
+                members: (1..=int(i, 2)?)
+                    .map(|field| text(EXODUS_ASSEMBLIES, i, field))
+                    .collect::<Result<_>>()?,
+            });
+        }
+        Ok(out)
     }
 
     /// Raw pointer for interop with `meshioplusplus-sys`.
@@ -249,6 +492,76 @@ pub fn read_with_info(
             cpath.as_ptr(),
             opt_ptr(&cfmt),
             opts_ptr,
+            &mut info_ptr,
+        ))?
+    };
+    let info = NonNull::new(info_ptr).map(|ptr| FormatInfo { ptr });
+    Ok((mesh, info))
+}
+
+/// Which geometry of a STEP file [`read_cad`] takes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CadGeometry {
+    /// The B-rep when the file holds one and the build has OpenCASCADE, else the
+    /// triangles the file stores.
+    #[default]
+    Auto,
+    /// The B-rep, which needs OpenCASCADE.
+    Brep,
+    /// The triangles an AP242 file stores, which need no CAD kernel.
+    Tessellated,
+}
+
+/// How [`read_cad`] reads a STEP or IGES file.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CadReadOptions {
+    /// The chordal deflection, a length; at most 0 is automatic.
+    pub deflection: f64,
+    /// The angular deflection, in radians.
+    pub angular_deflection: f64,
+    /// Heal the shape before it is extracted.
+    pub heal: bool,
+    /// The sewing tolerance, a length; 0 is automatic when healing, and a
+    /// positive value sews without `heal`.
+    pub sew_tolerance: f64,
+    /// STEP only: the B-rep, or the triangles the file stores.
+    pub geometry: CadGeometry,
+}
+
+impl Default for CadReadOptions {
+    fn default() -> Self {
+        Self {
+            deflection: 0.0,
+            angular_deflection: 0.5,
+            heal: false,
+            sew_tolerance: 0.0,
+            geometry: CadGeometry::Auto,
+        }
+    }
+}
+
+/// [`read_with_info`] with the STEP and IGES read options.
+pub fn read_cad(
+    path: impl AsRef<Path>,
+    format: Option<&str>,
+    cad: &CadReadOptions,
+) -> Result<(Mesh, Option<FormatInfo>)> {
+    let cpath = path_to_cstring(path)?;
+    let cfmt = opt_cstring(format)?;
+    let mut info_ptr: *mut sys::mio_format_info = std::ptr::null_mut();
+    let mesh = unsafe {
+        let mut raw: sys::mio_cad_read_opts = std::mem::zeroed();
+        sys::mio_cad_read_opts_init(&mut raw);
+        raw.deflection = cad.deflection;
+        raw.angular_deflection = cad.angular_deflection;
+        raw.heal = i32::from(cad.heal);
+        raw.sew_tolerance = cad.sew_tolerance;
+        raw.geometry = cad.geometry as i32;
+        Mesh::from_raw(sys::mio_read_with_info2(
+            cpath.as_ptr(),
+            opt_ptr(&cfmt),
+            std::ptr::null(),
+            &raw,
             &mut info_ptr,
         ))?
     };
@@ -289,9 +602,8 @@ impl ReadMetadata {
     pub fn open(path: impl AsRef<Path>, format: Option<&str>) -> Result<Self> {
         let cpath = path_to_cstring(path)?;
         let cfmt = opt_cstring(format)?;
-        let ptr = check_ptr(unsafe {
-            sys::mio_read_metadata_create(cpath.as_ptr(), opt_ptr(&cfmt))
-        })?;
+        let ptr =
+            check_ptr(unsafe { sys::mio_read_metadata_create(cpath.as_ptr(), opt_ptr(&cfmt)) })?;
         Ok(Self { ptr })
     }
 
@@ -312,9 +624,7 @@ impl ReadMetadata {
     }
 
     pub fn time_values(&self) -> Result<Vec<f64>> {
-        let n = check_nonneg(unsafe {
-            sys::mio_read_metadata_num_time_values(self.ptr.as_ptr())
-        })?;
+        let n = check_nonneg(unsafe { sys::mio_read_metadata_num_time_values(self.ptr.as_ptr()) })?;
         let mut out = vec![0.0f64; n];
         if n > 0 {
             check_nonneg(unsafe {

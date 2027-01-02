@@ -123,7 +123,6 @@ std::size_t lsd_type_nodes(LsdType Type) {
         case LsdType::Triangle:
             return 3;
         case LsdType::Quad:
-            return 4;
         case LsdType::Tetra:
             return 4;
         case LsdType::Pyramid:
@@ -179,7 +178,7 @@ const char* lsd_family_name(LsdFamily Family) {
     return "";
 }
 
-std::string lsd_upper(std::string Text) {
+std::string lsd_upper(const std::string& Text) {
     return meshioplusplus::detail::TextUtils::Upper(Text);
 }
 
@@ -271,8 +270,8 @@ struct LsdElement {
 };
 
 struct LsdSet {
-    LsdFamily mFamily;
-    std::int64_t mSid;
+    LsdFamily mFamily{};
+    std::int64_t mSid{};
     std::string mTitle;
     std::vector<std::int64_t> mIds;
     std::vector<std::array<std::int64_t, 4>> mSegments;
@@ -527,7 +526,7 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
                     el.mType = LsdType::Tetra10;
                     std::copy(nodes.begin(), nodes.end(), el.mNodes.begin());
                 } else if (nodes.size() == 8) {
-                    std::array<std::int64_t, 8> n;
+                    std::array<std::int64_t, 8> n{};
                     std::copy(nodes.begin(), nodes.end(), n.begin());
                     auto [type, ordered] = lsd_collapse_solid(n);
                     el.mType = type;
@@ -540,7 +539,7 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
                                     " nodes is not supported" + where);
                 }
             } else {
-                std::array<std::int64_t, 8> n;
+                std::array<std::int64_t, 8> n{};
                 for (std::size_t k = 0; k < 8; ++k)
                     n[k] = lsd_int(f, 2 + k, where);
                 auto [type, ordered] = lsd_collapse_solid(n);
@@ -548,7 +547,7 @@ void lsd_read_elements(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
                 std::copy(ordered.begin(), ordered.end(), el.mNodes.begin());
             }
         } else if (family == LsdFamily::Shell) {
-            std::array<std::int64_t, 8> n;
+            std::array<std::int64_t, 8> n{};
             for (std::size_t k = 0; k < 8; ++k)
                 n[k] = lsd_int(f, 2 + k, where);
             if (n[4] || n[5] || n[6] || n[7])
@@ -660,7 +659,7 @@ void lsd_read_set(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlock& r
         const std::string where = lsd_where(line.mLineNo, rCtx.mLabel);
         if (*family == LsdFamily::Segment) {
             const auto f = detail::split_card_view(line.mText, lsd_layout_segment(), rCtx.mMode);
-            std::array<std::int64_t, 4> seg;
+            std::array<std::int64_t, 4> seg{};
             for (std::size_t k = 0; k < 4; ++k)
                 seg[k] = lsd_int(f, k, where);
             if (seg[3] == 0)
@@ -747,12 +746,13 @@ void lsd_read_includes(LsdDeck& rDeck, const std::string& rKeyword, const LsdBlo
         const std::string s = lsd_strip(line.mText);
         if (s.empty())
             continue;
-        cur = cur ? *cur + s : s;
-        if (!cur->empty() && cur->back() == '+') {
-            cur->pop_back();
+        std::string name = cur ? *cur + s : s;
+        if (!name.empty() && name.back() == '+') {
+            name.pop_back();
+            cur = std::move(name);
             continue;
         }
-        names.push_back(*cur);
+        names.push_back(std::move(name));
         cur.reset();
         if (rKeyword == "INCLUDE_TRANSFORM") {
             lsd_warn_once(rDeck, "transform",
@@ -812,7 +812,7 @@ void lsd_read_text(LsdDeck& rDeck, std::string_view rText, const fs::path& rBase
             Mode = lsd_keyword_mode(kw.mRest, Mode);
             continue;
         }
-        const LsdCtx ctx{rLabel, kw.mMode ? *kw.mMode : Mode};
+        const LsdCtx ctx{rLabel, kw.mMode.value_or(Mode)};
         if (name == "NODE")
             lsd_read_nodes(rDeck, block, ctx);
         else if (lsd_starts_with(name, "ELEMENT_"))
@@ -875,7 +875,7 @@ Mesh lsd_build_mesh(LsdDeck& rDeck) {
         const std::pair<int, int> key{el.mGroup, static_cast<int>(el.mType)};
         auto it = block_of.find(key);
         if (it == block_of.end()) {
-            std::size_t b;
+            std::size_t b = 0;
             if (!order.empty() && order.back() == el.mType) {
                 b = order.size() - 1;
             } else {
@@ -960,7 +960,7 @@ Mesh lsd_build_mesh(LsdDeck& rDeck) {
             if (!face_map)
                 face_map = lsd_face_map(mesh);
             for (const auto& seg : set.mSegments) {
-                std::array<std::int64_t, 4> idx;
+                std::array<std::int64_t, 4> idx{};
                 bool defined = true;
                 for (std::size_t k = 0; k < 4; ++k) {
                     const auto it = rDeck.mNodeIndex.find(seg[k]);
@@ -1171,7 +1171,7 @@ std::optional<std::array<std::int64_t, 4>> lsd_segment_nodes(const Mesh& rMesh, 
     for (const auto cb : rMesh.CellRange()) {
         const std::int64_t count = static_cast<std::int64_t>(cb.NumCells());
         if (G < base + count) {
-            const std::string type(cb.Type());
+            const std::string& type(cb.Type());
             const NDArray& conn = cb.Conn();
             const std::size_t k = cb.NodesPerCell();
             const std::size_t r = static_cast<std::size_t>(G - base);
@@ -1214,7 +1214,7 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
     std::vector<LsdFamily> cell_family;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const auto family = lsd_type_family(type);
         if (!family)
             throw WriteError("LS-DYNA writer: unsupported cell type '" + type + "'");
@@ -1262,7 +1262,7 @@ void write_lsdyna(const std::string& rPath, const Mesh& rMesh) {
         std::size_t g = 0;
         std::string out;
         for (const auto cb : rMesh.CellRange()) {
-            const std::string type(cb.Type());
+            const std::string& type(cb.Type());
             const auto fam_opt = lsd_type_family(type);
             if (!fam_opt)
                 throw WriteError("LS-DYNA writer: unsupported cell type '" + type + "'");

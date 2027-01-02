@@ -34,8 +34,7 @@
 #include "dual_graph.hpp"
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -161,5 +160,4 @@ CellComponents cell_components_by_edge(const Mesh& rMesh) {
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

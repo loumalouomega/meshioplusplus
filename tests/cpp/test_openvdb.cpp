@@ -112,4 +112,45 @@ TEST(OpenVdb, LatticeRoundTripAndNonLatticeRefusal) {
 
     std::filesystem::remove(path);
 }
+
+// A narrow band stores the distances of its own cells alone: past it a reader takes
+// the background, +width outside and -width inside, never zero (a surface).
+TEST(OpenVdb, ANarrowBandKeepsItsSidesBeyondIt) {
+    ASSERT_NE(meshioplusplus::openvdb_provider(), nullptr);
+
+    meshioplusplus::detail::LatticeSpec spec;
+    spec.mSpacing = {0.5, 0.5, 0.5};
+    spec.mDims = {11, 2, 2};
+    Mesh mesh = meshioplusplus::detail::lattice_build_mesh(spec);
+    const std::size_t ncells = 11u * 2u * 2u;
+    NDArray sdf(DType::Float32, {ncells});
+    NDArray band(DType::UInt8, {ncells});
+    // A slab from column 1 to 9: its middle, columns 3 to 7, is outside the band.
+    const auto distance = [](std::size_t Cell) {
+        return 0.5f * static_cast<float>(std::abs(static_cast<int>(Cell % 11) - 5) - 4);
+    };
+    for (std::size_t i = 0; i < ncells; ++i) {
+        sdf.As<float>()[i] = distance(i);
+        band.As<std::uint8_t>()[i] = std::abs(distance(i)) <= 0.5f ? 1 : 0;
+    }
+    mesh.AddCellData("sdf:distance", std::vector<NDArray>{std::move(sdf)});
+    mesh.AddCellData("openvdb:active", std::vector<NDArray>{std::move(band)});
+
+    const std::string path = mt::temp_path("_band.vdb");
+    meshioplusplus::write_openvdb(path, mesh);
+    const Mesh back = meshioplusplus::read_openvdb(path);
+    meshioplusplus::write_openvdb(path, back);
+    const Mesh again = meshioplusplus::read_openvdb(path);
+    std::filesystem::remove(path);
+    for (const Mesh* p_mesh : {&back, &again}) {
+        ASSERT_EQ(p_mesh->Cells(0).NumCells(), ncells);
+        const float* p_sdf = p_mesh->CellData("sdf:distance", 0).As<float>();
+        const std::uint8_t* p_active = p_mesh->CellData("openvdb:active", 0).As<std::uint8_t>();
+        for (std::size_t i = 0; i < ncells; ++i) {
+            const bool in_band = std::abs(distance(i)) <= 0.5f;
+            EXPECT_EQ(p_active[i], in_band ? 1 : 0) << i;
+            EXPECT_FLOAT_EQ(p_sdf[i], in_band ? distance(i) : -1.0f) << i;
+        }
+    }
+}
 #endif

@@ -27,8 +27,7 @@
 // Project includes
 #include "dense_lp.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -230,5 +229,4 @@ DenseLpResult dense_lp_inequality(const std::vector<double>& rC, const std::vect
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

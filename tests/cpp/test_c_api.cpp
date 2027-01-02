@@ -56,6 +56,7 @@
 #include "meshioplusplus/meshioplusplus.h"
 
 #include "meshioplusplus/formats/cad_json.hpp"
+#include "meshioplusplus/formats/exodus.hpp"
 #include "meshioplusplus/operations/primitives.hpp"
 #include "meshioplusplus/operations/tetrahedralize.hpp"
 #include "meshioplusplus/providers.hpp"
@@ -1722,6 +1723,69 @@ TEST(CApi, GmshPeriodicSideChannel) {
     EXPECT_EQ(mio_gmsh_info_count(nullptr, MIO_GMSH_PERIODIC), -1);
 }
 
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+TEST(CApi, ExodusSideChannel) {
+    meshioplusplus::Mesh source = mt::tet_mesh();
+    const std::size_t cells = source.Cells(0).NumCells();
+    meshioplusplus::NDArray entries(meshioplusplus::DType::Int64, {cells});
+    for (std::size_t c = 0; c < cells; ++c)
+        entries.As<std::int64_t>()[c] = static_cast<std::int64_t>(c);
+    source.AddRegion(meshioplusplus::Region("solid", meshioplusplus::RegionKind::Cell, 3, 10,
+                                            std::move(entries)));
+    meshioplusplus::ExodusInfo written;
+    written.mInfoRecords = {"made by a test"};
+    written.mQaRecords = {{"code", "1.0", "2026/12/31", "10:00:00"}};
+    written.mAssemblies = {{"all", 100, 1, {"solid"}}, {"top", 200, 16, {"all"}}};
+    const auto path = mt::temp_path(".exo");
+    meshioplusplus::write_exodus(path, source, written);
+    const auto text = [](const mio_format_info* pInfo, int32_t Section, int64_t Index,
+                         int64_t Field) {
+        std::string out(static_cast<std::size_t>(
+                            mio_exodus_info_string(pInfo, Section, Index, Field, nullptr, 0)),
+                        '\0');
+        mio_exodus_info_string(pInfo, Section, Index, Field, out.data(),
+                               static_cast<int64_t>(out.size()) + 1);
+        return out;
+    };
+    const auto output = mt::temp_path(".exo");
+    for (const std::string& file : {path, output}) {
+        mio_format_info* info = nullptr;
+        mio_mesh* mesh = mio_read_with_info(file.c_str(), "exodus", nullptr, &info);
+        ASSERT_NE(mesh, nullptr) << mio_last_error();
+        ASSERT_NE(info, nullptr);
+        EXPECT_EQ(mio_exodus_info_count(info, MIO_EXODUS_INFO_RECORDS), 1);
+        EXPECT_EQ(text(info, MIO_EXODUS_INFO_RECORDS, 0, 0), "made by a test");
+        ASSERT_EQ(mio_exodus_info_count(info, MIO_EXODUS_QA_RECORDS), 1);
+        EXPECT_EQ(text(info, MIO_EXODUS_QA_RECORDS, 0, 3), "10:00:00");
+        ASSERT_EQ(mio_exodus_info_count(info, MIO_EXODUS_ASSEMBLIES), 2);
+        int64_t value = 0;
+        ASSERT_EQ(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, 1, 0, &value), MIO_OK);
+        EXPECT_EQ(value, 200);
+        ASSERT_EQ(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, 1, 1, &value), MIO_OK);
+        EXPECT_EQ(value, 16);
+        ASSERT_EQ(mio_exodus_info_int(info, MIO_EXODUS_ASSEMBLIES, 0, 2, &value), MIO_OK);
+        EXPECT_EQ(value, 1);
+        EXPECT_EQ(text(info, MIO_EXODUS_ASSEMBLIES, 0, 0), "all");
+        EXPECT_EQ(text(info, MIO_EXODUS_ASSEMBLIES, 0, 1), "solid");
+        EXPECT_EQ(text(info, MIO_EXODUS_ASSEMBLIES, 1, 1), "all");
+        EXPECT_EQ(mio_exodus_info_string(info, MIO_EXODUS_ASSEMBLIES, 1, 2, nullptr, 0), -1);
+        EXPECT_EQ(mio_exodus_info_string(info, MIO_EXODUS_ASSEMBLIES, 2, 0, nullptr, 0), -1);
+        EXPECT_NE(mio_exodus_info_int(info, MIO_EXODUS_QA_RECORDS, 0, 0, &value), MIO_OK);
+        EXPECT_EQ(mio_exodus_info_count(info, 99), -1);
+        EXPECT_EQ(mio_gmsh_info_count(info, MIO_GMSH_PERIODIC), -1);  // not a gmsh handle
+        if (file == path) {
+            ASSERT_EQ(mio_write_with_info(output.c_str(), mesh, "exodus", info), MIO_OK)
+                << mio_last_error();
+        }
+        mio_mesh_free(mesh);
+        mio_format_info_free(info);
+    }
+    std::remove(path.c_str());
+    std::remove(output.c_str());
+    EXPECT_EQ(mio_exodus_info_count(nullptr, MIO_EXODUS_ASSEMBLIES), -1);
+}
+#endif
+
 TEST(CApi, NurbsSideChannel) {
     // A quarter annulus, one NURBS patch of degrees (2, 1) (MFEM global form).
     const std::string w = "0.70710678118654757";
@@ -2789,11 +2853,14 @@ TEST(CApi, WriteOptsInitMatchesPlainWrite) {
     EXPECT_EQ(opts.encoding, MIO_ENCODING_DEFAULT);
     EXPECT_EQ(opts.codec, MIO_CODEC_DEFAULT);
     EXPECT_EQ(opts.float_format, nullptr);
-    for (int i = 0; i < 5; ++i)
+    EXPECT_EQ(opts.share_faces, 0);
+    for (int i = 0; i < 4; ++i)
         EXPECT_EQ(opts.reserved[i], 0) << "reserved must stay zero for ABI growth";
     // Same discipline as mio_read_opts: the tail is the growth budget, so its
-    // width is part of the ABI and a field added later must come out of it.
-    static_assert(sizeof(mio_write_opts::reserved) == 5 * sizeof(int64_t),
+    // width is part of the ABI and a field added later must come out of it
+    // (`share_faces` did, in v24.0.0).
+    static_assert(sizeof(mio_write_opts::share_faces) + sizeof(mio_write_opts::reserved) ==
+                      5 * sizeof(int64_t),
                   "mio_write_opts.reserved width is ABI");
 }
 
@@ -2822,6 +2889,12 @@ TEST(CApi, WriteExHonoursEncodingAndCodec) {
     EXPECT_EQ(mio_mesh_num_points(b), mio_mesh_num_points(m));
     mio_mesh_free(a);
     mio_mesh_free(b);
+
+    // No polyhedra, so sharing faces changes nothing; a format without them refuses.
+    mio_write_opts_init(&opts);
+    opts.share_faces = 1;
+    ASSERT_EQ(mio_write_ex(binary_path.c_str(), m, "vtu", &opts), MIO_OK) << mio_last_error();
+    EXPECT_EQ(mio_write_ex(binary_path.c_str(), m, "stl", &opts), MIO_ERR_WRITE);
     std::remove(ascii_path.c_str());
     std::remove(binary_path.c_str());
     mio_mesh_free(m);
@@ -2878,6 +2951,15 @@ TEST(CApi, GltfOptionsExposeColourAxisAndScale) {
     opts.up_axis = 0;
     opts.scale = -1;
     EXPECT_NE(mio_write_gltf(path.c_str(), m, &opts), MIO_OK);
+    opts.scale = 1;
+    opts.compression = 2;
+    EXPECT_EQ(mio_write_gltf(path.c_str(), m, &opts), MIO_ERR_INVALID_ARG);
+    opts.compression = 1;
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+    EXPECT_EQ(mio_write_gltf(path.c_str(), m, &opts), MIO_OK) << mio_last_error();
+#else
+    EXPECT_EQ(mio_write_gltf(path.c_str(), m, &opts), MIO_ERR_UNSUPPORTED);
+#endif
     EXPECT_EQ(mio_write_gltf(path.c_str(), nullptr, nullptr), MIO_ERR_INVALID_ARG);
     mio_mesh_free(m);
     std::filesystem::remove(path);
@@ -4946,8 +5028,6 @@ TEST(CApi, XdmfTimeSeriesUnknownFormat) {
 // Settings pipeline (v9.11.0): JSON text only across the ABI.
 // ---------------------------------------------------------------------------
 
-#ifdef MESHIOPLUSPLUS_HAS_JSON
-
 TEST(CApi, PipelineRunsASettingsFile) {
     ASSERT_EQ(mio_pipeline_has_json(), 1);
     const std::string in_path = mt::temp_path("_capi_pipe.vtk");
@@ -5007,18 +5087,6 @@ TEST(CApi, SequencePipelineRunsASettingsFile) {
     EXPECT_NE(mio_sequence_pipeline_run_json(nullptr), MIO_OK);
     std::filesystem::remove_all(dir);
 }
-
-#else  // !MESHIOPLUSPLUS_HAS_JSON
-
-TEST(CApi, PipelineCompiledOutFailsNamingTheFlag) {
-    // Never a link error, never a silent no-op: the entry points exist and
-    // the error names the CMake option (fires on the WITH_JSON=OFF CI leg).
-    EXPECT_EQ(mio_pipeline_has_json(), 0);
-    EXPECT_NE(mio_pipeline_run_json("{}"), MIO_OK);
-    EXPECT_NE(std::string(mio_last_error()).find("MESHIOPLUSPLUS_WITH_JSON"), std::string::npos);
-}
-
-#endif  // MESHIOPLUSPLUS_HAS_JSON
 
 // ---------------------------------------------------------------------------
 // Sequences. The handle is a PLAN, not a cache: mio_sequence_read hands back an
@@ -7287,6 +7355,12 @@ TEST(CApi, StepReadOptionsHealAndValidate) {
     EXPECT_EQ(defaults.angular_deflection, 0.5);
     EXPECT_EQ(defaults.heal, 0);
     EXPECT_EQ(defaults.sew_tolerance, 0.0);
+    EXPECT_EQ(defaults.geometry, MIO_CAD_GEOMETRY_AUTO);
+    mio_cad_read_opts wrong = defaults;
+    wrong.geometry = static_cast<mio_cad_geometry>(7);
+    mio_format_info* none = nullptr;
+    EXPECT_EQ(mio_read_with_info2("part.step", nullptr, nullptr, &wrong, &none), nullptr);
+    EXPECT_NE(std::string(mio_last_error()).find("geometry"), std::string::npos);
     if (!mio_has_occt())
         return;
     mio_mesh* m = capi_cube_surface();
@@ -8370,6 +8444,7 @@ TEST(CApi, TileWritesATileset) {
     EXPECT_EQ(opts.fields, 1);
     EXPECT_EQ(opts.normals, 1);
     EXPECT_EQ(opts.overwrite, 0);
+    EXPECT_EQ(opts.compression, 0);
     opts.max_triangles = 4;
     opts.up_axis = 2;
     mio_tile_report report;
@@ -8396,6 +8471,15 @@ TEST(CApi, TileWritesATileset) {
     opts.up_axis = 3;
     EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
     opts.up_axis = 0;
+    opts.compression = 2;
+    EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_ERR_INVALID_ARG);
+    opts.compression = 1;
+#ifdef MESHIOPLUSPLUS_HAS_MESHOPT
+    EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK) << mio_last_error();
+#else
+    EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_ERR_UNSUPPORTED);
+#endif
+    opts.compression = 0;
     opts.reserved[0] = 1;
     EXPECT_NE(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK);
     opts.reserved[0] = 0;
@@ -8403,6 +8487,50 @@ TEST(CApi, TileWritesATileset) {
     EXPECT_NE(mio_tile(m, nullptr, &opts, nullptr), MIO_OK);
     EXPECT_EQ(mio_tile(m, dir.c_str(), &opts, nullptr), MIO_OK) << mio_last_error();
     std::filesystem::remove_all(dir);
+    mio_mesh_free(m);
+}
+
+TEST(CApi, MultiscaleGraph) {
+    mio_mesh* m = capi_cube_surface();
+    mio_multiscale_graph* g = mio_multiscale_graph_create(m, nullptr, nullptr, 1, 0.25, 1, 0.0);
+    ASSERT_NE(g, nullptr) << mio_last_error();
+    ASSERT_EQ(mio_multiscale_graph_num_levels(g), 2);
+    std::int64_t rows = 0, cols = 0;
+    ASSERT_NE(mio_multiscale_graph_reals(g, 0, "points", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, 8);
+    EXPECT_EQ(cols, 3);
+    ASSERT_NE(mio_multiscale_graph_ints(g, 0, "edge_index", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, 2);
+    EXPECT_EQ(cols, 2 * 18);
+    ASSERT_NE(mio_multiscale_graph_reals(g, 0, "edge_features", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, 2 * 18);
+    EXPECT_EQ(cols, 4);
+    const std::int64_t* start = mio_multiscale_graph_ints(g, 0, "indptr", &rows, nullptr);
+    ASSERT_NE(start, nullptr);
+    EXPECT_EQ(rows, 9);
+    ASSERT_NE(mio_multiscale_graph_ints(g, 0, "indices", &rows, nullptr), nullptr);
+    EXPECT_EQ(rows, start[8]);
+    ASSERT_NE(mio_multiscale_graph_reals(g, 0, "weights", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, start[8]);
+    EXPECT_EQ(cols, 1);
+    // Absent, and no such array.
+    EXPECT_EQ(mio_multiscale_graph_ints(g, 1, "ids", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -1);
+    EXPECT_EQ(mio_multiscale_graph_ints(g, 0, "world_edge_index", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -1);
+    for (const char* name : {"points", "nothing"}) {
+        EXPECT_EQ(mio_multiscale_graph_ints(g, 0, name, &rows, &cols), nullptr);
+        EXPECT_EQ(rows, -2);
+    }
+    EXPECT_EQ(mio_multiscale_graph_ints(g, 2, "ids", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -2);
+    EXPECT_EQ(mio_multiscale_graph_reals(nullptr, 0, "points", &rows, &cols), nullptr);
+    EXPECT_EQ(rows, -2);
+    mio_multiscale_graph_free(g);
+    mio_multiscale_graph_free(nullptr);
+    EXPECT_EQ(mio_multiscale_graph_num_levels(nullptr), 0);
+    EXPECT_EQ(mio_multiscale_graph_create(m, "random", nullptr, 1, 0.25, 1, 0.0), nullptr);
+    EXPECT_EQ(mio_multiscale_graph_create(nullptr, nullptr, nullptr, 1, 0.25, 1, 0.0), nullptr);
     mio_mesh_free(m);
 }
 
@@ -11108,4 +11236,172 @@ TEST(CApi, BlockWriterWritesTheWholeMeshWritersFile) {
     mio_block_writer_free(nullptr);
     EXPECT_EQ(mio_block_writer_create(nullptr, nullptr, 1, 3, MIO_FLOAT64), nullptr);
     std::remove(whole.c_str());
+}
+
+// Arrow exports point at the mesh's own buffers and keep them past everything
+// that can happen to the handle.
+TEST(CApi, ArrowExportsShareAndOutliveTheMesh) {
+    const double xyz[] = {0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0};
+    const std::int64_t conn[] = {0, 1, 2, 1, 3, 2};
+    const std::int64_t offsets[] = {0, 4};
+    const std::int64_t nodes[] = {0, 1, 3, 2};
+    const double temperature[] = {1, 2, 3, 4}, warmer[] = {5, 6, 7, 8};
+    const std::int64_t four[] = {4}, two[] = {2};
+    const std::int32_t ids[] = {7, 8};
+
+    mio_mesh* mesh = mio_mesh_create();
+    ASSERT_EQ(mio_mesh_set_points(mesh, MIO_FLOAT64, 4, 3, xyz), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(mesh, "triangle", 2, 3, MIO_INT64, conn), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_polygon_block(mesh, "polygon", 1, offsets, nodes, 4), MIO_OK)
+        << mio_last_error();
+    ASSERT_EQ(mio_mesh_add_point_data(mesh, "T", MIO_FLOAT64, 1, four, temperature), MIO_OK);
+    ASSERT_EQ(mio_mesh_append_cell_data(mesh, "id", MIO_INT32, 1, two, ids), MIO_OK);
+
+    ArrowSchema schemas[5] = {};
+    ArrowArray arrays[5] = {};
+    ASSERT_EQ(mio_mesh_export_points_arrow(mesh, &schemas[0], &arrays[0]), MIO_OK);
+    ASSERT_EQ(mio_mesh_export_cells_arrow(mesh, 1, &schemas[1], &arrays[1]), MIO_OK);
+    ASSERT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_POINT, "T", 0, &schemas[2], &arrays[2]),
+              MIO_OK);
+    ASSERT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_CELL, nullptr, 0, &schemas[3], &arrays[3]),
+              MIO_OK);
+    EXPECT_STREQ(schemas[3].format, "+s");
+    EXPECT_STREQ(schemas[3].children[0]->name, "id");
+
+    const void* points = nullptr;
+    const void* values = nullptr;
+    ASSERT_EQ(mio_mesh_get_points(mesh, &points, nullptr), MIO_OK);
+    ASSERT_EQ(mio_mesh_get_point_data(mesh, "T", &values, nullptr, nullptr, nullptr), MIO_OK);
+    EXPECT_EQ(arrays[0].children[0]->buffers[1], points);
+    EXPECT_EQ(arrays[2].buffers[1], values);
+
+    // Refusals leave nothing to release.
+    EXPECT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_FIELD, "T", 0, &schemas[4], &arrays[4]),
+              MIO_ERR_UNSUPPORTED);
+    EXPECT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_CELL, "id", 1, &schemas[4], &arrays[4]),
+              MIO_ERR_NOT_FOUND);
+    EXPECT_EQ(mio_mesh_export_cells_arrow(mesh, 2, &schemas[4], &arrays[4]), MIO_ERR_NOT_FOUND);
+    EXPECT_EQ(arrays[4].release, nullptr);
+
+    // Replacing an array, then freeing the mesh, leaves the exports as they were.
+    ASSERT_EQ(mio_mesh_add_point_data(mesh, "T", MIO_FLOAT64, 1, four, warmer), MIO_OK);
+    ASSERT_EQ(mio_mesh_get_point_data(mesh, "T", &values, nullptr, nullptr, nullptr), MIO_OK);
+    EXPECT_EQ(static_cast<const double*>(values)[0], 5.0);
+    ASSERT_EQ(mio_mesh_export_data_arrow(mesh, MIO_DATA_POINT, "T", 0, &schemas[4], &arrays[4]),
+              MIO_OK);
+    mio_mesh_free(mesh);
+    EXPECT_EQ(static_cast<const double*>(arrays[2].buffers[1])[3], 4.0);
+    EXPECT_EQ(static_cast<const double*>(arrays[4].buffers[1])[3], 8.0);
+    EXPECT_EQ(static_cast<const double*>(arrays[0].children[0]->buffers[1])[9], 1.0);
+    EXPECT_EQ(static_cast<const std::int64_t*>(arrays[1].children[0]->buffers[1])[2], 3);
+    EXPECT_EQ(static_cast<const std::int32_t*>(arrays[3].children[0]->buffers[1])[1], 8);
+
+    // Into another mesh: the wrong number of rows consumes nothing.
+    mio_mesh* other = mio_mesh_create();
+    ASSERT_EQ(mio_mesh_set_points(other, MIO_FLOAT64, 4, 3, xyz), MIO_OK);
+    ASSERT_EQ(mio_mesh_add_cell_block(other, "triangle", 2, 3, MIO_INT64, conn), MIO_OK);
+    EXPECT_EQ(mio_mesh_import_data_arrow(other, MIO_DATA_CELL, "T", &schemas[2], &arrays[2]),
+              MIO_ERR_INVALID_ARG);
+    ASSERT_NE(arrays[2].release, nullptr);
+    ASSERT_EQ(mio_mesh_import_data_arrow(other, MIO_DATA_POINT, "T", &schemas[2], &arrays[2]),
+              MIO_OK)
+        << mio_last_error();
+    EXPECT_EQ(arrays[2].release, nullptr);
+    ASSERT_EQ(mio_mesh_import_data_arrow(other, MIO_DATA_CELL, nullptr, &schemas[3], &arrays[3]),
+              MIO_OK)
+        << mio_last_error();
+    ASSERT_EQ(mio_mesh_get_cell_data(other, "id", 0, &values, nullptr, nullptr, nullptr), MIO_OK);
+    EXPECT_EQ(static_cast<const std::int32_t*>(values)[0], 7);
+    mio_mesh_free(other);
+    for (int i = 0; i < 5; ++i) {
+        if (schemas[i].release)
+            schemas[i].release(&schemas[i]);
+        if (arrays[i].release)
+            arrays[i].release(&arrays[i]);
+    }
+}
+
+namespace {
+
+// A host's tool: twice its `n`, a failure without one, and for "nested" the
+// reply of a call to the server it runs in.
+void capi_mcp_double(const char* arguments, void* user_data, mio_mcp_reply* reply) {
+    const std::string text = arguments;
+    const std::size_t at = text.find("\"n\":");
+    if (text.find("nested") != std::string::npos) {
+        const char* nested = nullptr;
+        ASSERT_EQ(mio_mcp_server_handle(static_cast<mio_mcp_server*>(user_data),
+                                        R"({"jsonrpc":"2.0","id":9,"method":"ping"})", -1, &nested,
+                                        nullptr),
+                  MIO_OK);
+        mio_mcp_reply_json(reply, nested);
+    } else if (text.find("silent") != std::string::npos) {
+        return;
+    } else if (at == std::string::npos) {
+        mio_mcp_reply_error(reply, "no n");
+    } else {
+        mio_mcp_reply_json(reply, std::to_string(2 * std::stoi(text.substr(at + 4))).c_str());
+    }
+}
+
+}  // namespace
+
+TEST(CApi, McpServerHandlesMessagesAndCallsTheHost) {
+    mio_mcp_opts opts;
+    mio_mcp_opts_init(&opts);
+    EXPECT_EQ(opts.cache_bytes, -1);
+    const char* tools[] = {"info", "icosa_sphere"};
+    opts.tools = tools;
+    opts.num_tools = 2;
+    const std::string root = ::testing::TempDir();
+    opts.root = root.c_str();
+    opts.name = "my-solver";
+    mio_mcp_server* server = mio_mcp_server_create(&opts);
+    ASSERT_NE(server, nullptr) << mio_last_error();
+    ASSERT_EQ(mio_mcp_server_add_tool(server, "double", "Twice n.", nullptr, nullptr, nullptr),
+              MIO_ERR_INVALID_ARG);
+    ASSERT_EQ(mio_mcp_server_add_tool(
+                  server, "double", "Twice n.",
+                  R"({"type":"object","properties":{"n":{"type":"integer"},"how":{}}})",
+                  capi_mcp_double, server),
+              MIO_OK);
+    EXPECT_NE(mio_mcp_server_add_tool(server, "info", "", "", capi_mcp_double, nullptr), MIO_OK);
+    EXPECT_NE(std::string(mio_last_error()).find("already"), std::string::npos);
+
+    const auto handle = [&](const std::string& rMessage) {
+        const char* reply = nullptr;
+        int64_t len = -1;
+        EXPECT_EQ(mio_mcp_server_handle(server, rMessage.data(),
+                                        static_cast<int64_t>(rMessage.size()), &reply, &len),
+                  MIO_OK);
+        EXPECT_EQ(static_cast<int64_t>(std::strlen(reply)), len);
+        return std::string(reply);
+    };
+    const auto call = [&](const std::string& rTool, const std::string& rArguments) {
+        return handle(R"({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":")" +
+                      rTool + R"(","arguments":)" + rArguments + "}}");
+    };
+    EXPECT_NE(handle(R"({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}})")
+                  .find(R"("name":"my-solver")"),
+              std::string::npos);
+    EXPECT_EQ(handle(R"({"jsonrpc":"2.0","method":"notifications/initialized"})"), "");
+    EXPECT_NE(handle("junk").find("-32700"), std::string::npos);
+    EXPECT_NE(call("double", R"({"n":21})").find(R"("text":"42")"), std::string::npos);
+    EXPECT_NE(call("double", "{}").find("no n"), std::string::npos);
+    EXPECT_NE(call("double", R"({"how":"silent"})").find("gave no result"), std::string::npos);
+    EXPECT_NE(call("double", R"({"how":"nested"})").find(R"("id":9)"), std::string::npos);
+    EXPECT_NE(call("icosa_sphere", R"({"output_path":"../mio_mcp_escape.vtu"})")
+                  .find("outside the configured root"),
+              std::string::npos);
+    const char* reply = nullptr;
+    EXPECT_EQ(mio_mcp_server_handle(nullptr, "x", -1, &reply, nullptr), MIO_ERR_INVALID_ARG);
+    mio_mcp_server_free(server);
+
+    opts.tools = nullptr;
+    opts.root = "/no/such/directory";
+    EXPECT_EQ(mio_mcp_server_create(&opts), nullptr);
+    server = mio_mcp_server_create(nullptr);
+    ASSERT_NE(server, nullptr);
+    mio_mcp_server_free(server);
+    mio_mcp_server_free(nullptr);
 }

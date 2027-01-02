@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -93,8 +94,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How an operation's cell map describes the input -> output correspondence.
 enum class CellMapKind {
@@ -127,6 +127,10 @@ struct RegionRemap {
 
     /// Drop every side region, by name, instead of carrying it.
     bool mDropSideRegions = false;
+
+    /// The output is one piece of several, and what it lacks is in the others: a side
+    /// region that comes out shorter is not worth a warning.
+    bool mIsPiece = false;
 
     /// Operation name, used in the "regions dropped" warning.
     std::string mOpName;
@@ -214,5 +218,4 @@ MESHIOPLUSPLUS_API void carry_regions_to_facet_mesh(const Mesh& rIn, Mesh& rOut,
  */
 MESHIOPLUSPLUS_API void warn_regions_dropped(const Mesh& rIn, const std::string& rOpName);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

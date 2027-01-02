@@ -27,8 +27,7 @@
 #include "meshioplusplus/detail/binary_stream.hpp"
 #include "meshioplusplus/exceptions.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -140,5 +139,4 @@ void fortran_append_record(std::string& rOut, const char* pPayload, std::size_t 
     fortran_put_bytes(rOut, Size, rLayout.mMarkerBytes, rLayout.mBigEndian);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

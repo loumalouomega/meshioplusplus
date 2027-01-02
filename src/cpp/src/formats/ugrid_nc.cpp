@@ -47,7 +47,6 @@
 #include "../detail/netcdf_util.hpp"
 #include "../detail/side_of_tagging.hpp"
 #include "../detail/typed_view.hpp"
-#include "library_preflight.hpp"
 
 namespace meshioplusplus {
 
@@ -68,7 +67,7 @@ bool ug_has_att(int Ncid, int Varid, const char* pName) {
 std::string ug_att(int Ncid, int Varid, const char* pName) {
     if (!ug_has_att(Ncid, Varid, pName))
         return {};
-    nc_type t;
+    nc_type t = 0;
     ug_check(nc_inq_atttype(Ncid, Varid, pName, &t), pName);
     if (t != NC_CHAR)
         return {};
@@ -78,7 +77,7 @@ std::string ug_att(int Ncid, int Varid, const char* pName) {
 std::optional<long long> ug_att_int(int Ncid, int Varid, const char* pName) {
     if (!ug_has_att(Ncid, Varid, pName))
         return std::nullopt;
-    nc_type t;
+    nc_type t = 0;
     ug_check(nc_inq_atttype(Ncid, Varid, pName, &t), pName);
     if (t == NC_CHAR) {
         const std::string text = ug_att(Ncid, Varid, pName);
@@ -244,18 +243,98 @@ struct UgFile {
     std::string mTopology;
     int mNodeDim = -1, mVolumeDim = -1, mFaceDim = -1, mEdgeDim = -1, mTimeDim = -1;
     std::vector<double> mTimes;
+
+    int LocationDim(const std::string& rLocation) const {
+        if (rLocation == "node")
+            return mNodeDim;
+        if (rLocation == "volume")
+            return mVolumeDim;
+        if (rLocation == "face")
+            return mFaceDim;
+        return rLocation == "edge" ? mEdgeDim : -1;
+    }
 };
 
+/// Whether variable @p Varid is the mesh's own coordinates (or their CF `bounds`) or
+/// connectivity, not data: Delft3D-FM and MDAL give those `mesh` and `location` attributes too.
+bool ug_is_mesh_part(int Ncid, int Topology, int Varid) {
+    if (!ug_att(Ncid, Varid, "cf_role").empty())
+        return true;
+    char name[NC_MAX_NAME + 1] = {0};
+    ug_check(nc_inq_varname(Ncid, Varid, name), "inq_varname");
+    for (const char* p_att :
+         {"node_coordinates", "edge_coordinates", "face_coordinates", "volume_coordinates"}) {
+        for (const std::string& r_coord : ug_split(ug_att(Ncid, Topology, p_att))) {
+            int coord = -1;
+            if (r_coord == name || (nc_inq_varid(Ncid, r_coord.c_str(), &coord) == NC_NOERR &&
+                                    ug_att(Ncid, coord, "bounds") == name))
+                return true;
+        }
+    }
+    return false;
+}
+
+/// The location (`node`, `volume`, `face`, `edge`) of data variable @p Varid of the topology
+/// of @p rFile, "" for any other. A variable that names no mesh, as MDAL's results do, is told
+/// by the dimension of its location being one of its first two.
+std::string ug_location(const UgFile& rFile, int Topology, int Varid) {
+    const std::string location = ug_att(rFile.mNcid, Varid, "location");
+    const std::string mesh = ug_att(rFile.mNcid, Varid, "mesh");
+    if (location.empty() || (mesh != rFile.mTopology && !mesh.empty()) ||
+        ug_is_mesh_part(rFile.mNcid, Topology, Varid))
+        return {};
+    if (mesh.empty()) {
+        const std::vector<int> dims = ug_dimids(rFile.mNcid, Varid);
+        const int dim = rFile.LocationDim(location);
+        const auto end = dims.begin() + std::min<std::ptrdiff_t>(2, std::ssize(dims));
+        if (dim < 0 || std::find(dims.begin(), end, dim) == end)
+            return {};
+    }
+    return location;
+}
+
+/// The topology to read: the one `ReadOptions::mPiece` counts to, in the file's order, else the
+/// first of the highest dimension (the 2-D mesh of a 1-D/2-D Delft3D-FM model), with a warning
+/// when there are more and @p Warn; -1 when the file has none.
+int ug_select_topology(int Ncid, int NumVars, const ReadOptions& rOptions, bool Warn) {
+    std::vector<int> topologies;
+    for (int v = 0; v < NumVars; ++v)
+        if (ug_att(Ncid, v, "cf_role") == "mesh_topology")
+            topologies.push_back(v);
+    if (topologies.empty())
+        return -1;
+    if (rOptions.mPieceSet)
+        return topologies[rOptions.ResolvePiece(topologies.size())];
+    int best = topologies[0];
+    std::string names;
+    for (const int v : topologies) {
+        const auto dimension = [&](int Var) {
+            return ug_att_int(Ncid, Var, "topology_dimension").value_or(0);
+        };
+        if (dimension(v) > dimension(best))
+            best = v;
+        char name[NC_MAX_NAME + 1] = {0};
+        ug_check(nc_inq_varname(Ncid, v, name), "inq_varname");
+        names += (names.empty() ? "'" : ", '") + std::string(name) + "'";
+    }
+    if (Warn && topologies.size() > 1) {
+        char name[NC_MAX_NAME + 1] = {0};
+        ug_check(nc_inq_varname(Ncid, best, name), "inq_varname");
+        log::warn(
+            "ugrid_nc: the file has the meshes {}; only '{}' is read; select a piece (its "
+            "position, from 0) to read another.",
+            names, std::string(name));
+    }
+    return best;
+}
+
 /// The topology variable, its dimensions, and the time axis of its data.
-UgFile ug_scan(int Ncid) {
+UgFile ug_scan(int Ncid, const ReadOptions& rOptions, bool Warn) {
     UgFile f;
     f.mNcid = Ncid;
     int nvars = 0;
     ug_check(nc_inq_nvars(Ncid, &nvars), "inq_nvars");
-    int topo = -1;
-    for (int v = 0; v < nvars && topo < 0; ++v)
-        if (ug_att(Ncid, v, "cf_role") == "mesh_topology")
-            topo = v;
+    const int topo = ug_select_topology(Ncid, nvars, rOptions, Warn);
     if (topo < 0) {
         const bool exodus = ug_dimid(Ncid, "num_nodes") >= 0 && ug_dimid(Ncid, "num_dim") >= 0;
         throw ReadError(exodus ? "meshio++: ugrid_nc: this netCDF file is an Exodus mesh; read "
@@ -288,7 +367,7 @@ UgFile ug_scan(int Ncid) {
                                       : ug_dimid(Ncid, edge_dim);
     // The time axis: the leading extra dimension of the first data variable that has one.
     for (int v = 0; v < nvars && f.mTimeDim < 0; ++v) {
-        if (ug_att(Ncid, v, "mesh") != f.mTopology || ug_att(Ncid, v, "location").empty())
+        if (ug_location(f, topo, v).empty())
             continue;
         const std::vector<int> dims = ug_dimids(Ncid, v);
         if (dims.size() >= 2 && dims[0] != f.mNodeDim && dims[0] != f.mVolumeDim &&
@@ -312,11 +391,29 @@ UgFile ug_scan(int Ncid) {
     return f;
 }
 
+/// Values of a real array equal to the variable's `_FillValue` or `missing_value` become NaN.
+void ug_blank_missing(int Ncid, int Varid, NDArray& rData) {
+    if (rData.Dtype() != DType::Float64 && rData.Dtype() != DType::Float32)
+        return;
+    for (const char* p_name : {"_FillValue", "missing_value"}) {
+        nc_type type = NC_NAT;
+        std::size_t len = 0;
+        if (nc_inq_att(Ncid, Varid, p_name, &type, &len) != NC_NOERR || type == NC_CHAR ||
+            type == NC_STRING || len != 1)
+            continue;
+        double fill = 0.0;
+        ug_check(nc_get_att_double(Ncid, Varid, p_name, &fill), p_name);
+        detail::dispatch_dtype(rData.Dtype(), [&]<class T>() {
+            if constexpr (std::is_floating_point_v<T>)
+                std::replace(rData.As<T>(), rData.As<T>() + rData.Size(), static_cast<T>(fill),
+                             static_cast<T>(std::nan("")));
+        });
+    }
+}
+
 struct UgOpen {
     int mId = -1;
-    explicit UgOpen(const std::string& rPath) {
-        ug_check(nc_open(rPath.c_str(), NC_NOWRITE, &mId), "open");
-    }
+    explicit UgOpen(const std::string& rPath) : mId(detail::nc::open_read(rPath, kUgWho)) {}
     ~UgOpen() {
         if (mId >= 0)
             nc_close(mId);
@@ -379,10 +476,9 @@ std::string ug_volume_cell_type(std::size_t NodeCount, std::optional<int> ShapeC
 
 Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     detail::LibraryLock lock;
-    detail::library_preflight_netcdf(rPath);
     const UgOpen file(rPath);
     const int ncid = file.mId;
-    const UgFile f = ug_scan(ncid);
+    const UgFile f = ug_scan(ncid, rOptions, true);
     const int topo = ug_varid(ncid, f.mTopology);
     const std::vector<std::string> coords = ug_split(ug_att(ncid, topo, "node_coordinates"));
     std::size_t nn = 0;
@@ -498,14 +594,10 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
     int nvars = 0;
     ug_check(nc_inq_nvars(ncid, &nvars), "inq_nvars");
     for (int v = 0; v < nvars; ++v) {
-        if (ug_att(ncid, v, "mesh") != f.mTopology)
+        const std::string location = ug_location(f, topo, v);
+        if (location.empty())
             continue;
-        const std::string location = ug_att(ncid, v, "location");
-        const int loc_dim = location == "node"     ? f.mNodeDim
-                            : location == "volume" ? f.mVolumeDim
-                            : location == "face"   ? f.mFaceDim
-                            : location == "edge"   ? f.mEdgeDim
-                                                   : -1;
+        const int loc_dim = f.LocationDim(location);
         char vname[NC_MAX_NAME + 1] = {0};
         ug_check(nc_inq_varname(ncid, v, vname), "inq_varname");
         std::string name = ug_att(ncid, v, kUgNameAtt);
@@ -531,6 +623,7 @@ Mesh read_ugrid_nc(const std::string& rPath, const ReadOptions& rOptions) {
             shape.push_back(count[d]);
         }
         NDArray data = detail::nc::read_var(ncid, v, start, count, kUgWho, kUgWho);
+        ug_blank_missing(ncid, v, data);
         std::size_t width = 1;
         for (std::size_t d = 1; d < shape.size(); ++d)
             width *= shape[d];
@@ -596,7 +689,7 @@ MeshMetadata read_ugrid_nc_metadata(const std::string& rPath, const ReadOptions&
     MeshMetadata meta = metadata_from_mesh(read_ugrid_nc(rPath, rOptions));
     meta.mFellBackToFullRead = true;
     const UgOpen file(rPath);
-    meta.mTimeValues = ug_scan(file.mId).mTimes;
+    meta.mTimeValues = ug_scan(file.mId, rOptions, false).mTimes;
     return meta;
 }
 
@@ -692,7 +785,7 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
     std::size_t max_face_nodes = 0, num_faces = 0, num_edges = 0;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
-        const std::string type = cb.Type();
+        const std::string& type = cb.Type();
         if (ug_volume_shape_code(type) >= 0) {
             out.mVolumeBlocks.push_back(b);
             num_volumes += cb.NumCells();
@@ -754,11 +847,12 @@ UgWriteTopo ug_write_topology(int Ncid, const Mesh& rMesh) {
             text(gm, "crs_wkt", crs);
         } else {
             text(gm, "epsg_code", crs);
-            if (crs.rfind("EPSG:", 0) == 0) {
+            if (crs.starts_with("EPSG:")) {
                 try {
                     const int code = std::stoi(crs.substr(5));
                     ug_check(nc_put_att_int(Ncid, gm, "epsg", NC_INT, 1, &code), "epsg", true);
                 } catch (const std::exception&) {
+                    // Ignored: a code that is no number stays in `epsg_code` alone.
                 }
             }
         }

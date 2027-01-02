@@ -295,10 +295,13 @@ End NodalData
     EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(t, 1), 30.5);
     EXPECT_TRUE(std::isnan(meshioplusplus::detail::read_double(t, 2)));
 
-    ASSERT_TRUE(m.HasPointData("TEMPERATURE_fixed_status"));
-    const NDArray& f = m.PointData("TEMPERATURE_fixed_status");
-    EXPECT_EQ(meshioplusplus::detail::read_int(f, 0), -1);
-    EXPECT_EQ(meshioplusplus::detail::read_int(f, 1), 0);
+    // Neither node is fixed; the third one's flag below makes the array.
+    EXPECT_FALSE(m.HasPointData("TEMPERATURE_fixed_status"));
+    ASSERT_TRUE(m.HasPointData("DISPLACEMENT_fixed_status"));
+    const NDArray& f = m.PointData("DISPLACEMENT_fixed_status");
+    EXPECT_EQ(meshioplusplus::detail::read_int(f, 0), 0);
+    EXPECT_EQ(meshioplusplus::detail::read_int(f, 1), -1);
+    EXPECT_EQ(meshioplusplus::detail::read_int(f, 2), 1);
 
     ASSERT_TRUE(m.HasPointData("DISPLACEMENT"));
     const NDArray& d = m.PointData("DISPLACEMENT");
@@ -307,6 +310,48 @@ End NodalData
     EXPECT_TRUE(std::isnan(meshioplusplus::detail::read_double(d, 3)));
     EXPECT_DOUBLE_EQ(meshioplusplus::detail::read_double(d, 8), 0.3);
     EXPECT_EQ(meshioplusplus::detail::read_int(m.PointData("DISPLACEMENT_fixed_status"), 2), 1);
+}
+
+TEST(Mdpa, KratosVectorSyntaxIsReadAndWritten) {
+    const Mesh m = mdpa_read_string(R"(Begin Nodes
+1 0 0 0
+2 1 0 0
+3 0 1 0
+End Nodes
+Begin Elements Element3D3N
+1 0 1 2 3
+End Elements
+Begin NodalData VELOCITY
+1 0 [3] (1,2,3)
+2 1 [3](4, 5, 6)
+End NodalData
+Begin NodalData TEMPERATURE
+1 0 2.5
+2 0 3.5
+End NodalData
+Begin ElementalData LOCAL_AXES_MATRIX
+1 [2,2] ((1,2),(3,4))
+End ElementalData
+)");
+    using meshioplusplus::detail::read_double;
+    using meshioplusplus::detail::read_int;
+    const NDArray& v = m.PointData("VELOCITY");
+    ASSERT_EQ(v.Size(), 9u);
+    EXPECT_DOUBLE_EQ(read_double(v, 5), 6.0);
+    EXPECT_EQ(read_int(m.PointData("VELOCITY_fixed_status"), 1), 1);
+    // Every node is free, which is what no column says.
+    EXPECT_FALSE(m.HasPointData("TEMPERATURE_fixed_status"));
+    ASSERT_EQ(m.CellData("LOCAL_AXES_MATRIX", 0).Size(), 4u);
+    EXPECT_DOUBLE_EQ(read_double(m.CellData("LOCAL_AXES_MATRIX", 0), 3), 4.0);
+
+    const std::string path = mt::temp_path("_kratos.mdpa");
+    meshioplusplus::write_mdpa(path, m);
+    std::ifstream in(path);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_NE(text.find("  1 0 [3](1,2,3)\n  2 1 [3](4,5,6)\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("  1 0 2.5\n"), std::string::npos);
+    EXPECT_NE(text.find("  1 [2,2]((1,2),(3,4))\n"), std::string::npos);
+    std::filesystem::remove(path);
 }
 
 TEST(Mdpa, ElementalAndConditionalDataBecomeCellData) {

@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -130,9 +131,10 @@ inline const std::unordered_map<int, std::string>& vtk_to_meshio_type() {
         {3, "line"},
         {5, "triangle"},
         {7, "polygon"},
-        {8, "pixel"},
+        {8, "quad"},  // VTK_PIXEL: see vtk_to_meshio_order
         {9, "quad"},
         {10, "tetra"},
+        {11, "hexahedron"},  // VTK_VOXEL: see vtk_to_meshio_order
         {12, "hexahedron"},
         {13, "wedge"},
         {14, "pyramid"},
@@ -176,13 +178,19 @@ inline const std::unordered_map<int, std::string>& vtk_to_meshio_type() {
  * @brief Inverse of `meshio_to_vtk_order`, applied when reading VTK
  * connectivity back into meshio order.
  *
- * No supported type differs (see `meshio_to_vtk_order`). Empty means no
- * permutation needed.
+ * Only the axis-aligned cells differ: `VTK_PIXEL` (8) and `VTK_VOXEL` (11),
+ * which VTK's image data becomes when it is cast to an unstructured grid, list
+ * their corners x fastest, and are read as a `"quad"` and a `"hexahedron"`.
+ * Empty means no permutation needed.
  * @param vtk_type The VTK cell type id being read.
  * @return `result[j]` = the VTK-order index to place at meshio-order
  *         position `j`; empty if the ordering is already identical.
  */
-inline std::vector<int> vtk_to_meshio_order(int /*vtk_type*/) {
+inline std::vector<int> vtk_to_meshio_order(int vtk_type) {
+    if (vtk_type == 8)
+        return {0, 1, 3, 2};
+    if (vtk_type == 11)
+        return {0, 1, 3, 2, 4, 5, 7, 6};
     return {};
 }
 
@@ -201,8 +209,8 @@ inline std::vector<int> vtk_to_meshio_order(int /*vtk_type*/) {
  * @return `true` if `meshio_type` needs offsets-based reconstruction.
  */
 inline bool is_special_cell(const std::string& rMeshioType) {
-    return rMeshioType == "polygon" || rMeshioType.rfind("VTK_LAGRANGE_", 0) == 0 ||
-           rMeshioType.rfind("VTK_BEZIER_", 0) == 0;
+    return rMeshioType == "polygon" || rMeshioType.starts_with("VTK_LAGRANGE_") ||
+           rMeshioType.starts_with("VTK_BEZIER_");
 }
 
 }  // namespace meshioplusplus

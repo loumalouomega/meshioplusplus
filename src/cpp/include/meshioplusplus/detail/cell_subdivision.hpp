@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -62,8 +63,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/cell_type.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The two local corner indices of one edge of a cell.
 using CellEdgePair = std::array<std::uint8_t, 2>;
@@ -93,5 +93,4 @@ MESHIOPLUSPLUS_API const std::vector<CellEdgePair>& cell_refine_edges(CellType T
  */
 MESHIOPLUSPLUS_API const std::vector<CellQuadFace>& cell_refine_quad_faces(CellType Type);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

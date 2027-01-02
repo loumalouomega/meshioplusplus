@@ -4,7 +4,7 @@ layout: home
 hero:
   name: meshio++
   text: I/O and operations for many mesh formats
-  tagline: One unified mesh data model, 87 file formats, 47 mesh and 6 data operations, a fast C++ core with pure-Python fallbacks, and six language surfaces over it.
+  tagline: One unified mesh data model, more than a hundred file formats, mesh and data operations, a fast C++ core with pure-Python fallbacks, and eight language surfaces over it.
   image:
     src: /logo-icon.svg
     alt: meshio++
@@ -27,8 +27,8 @@ hero:
 
 features:
   - icon: 🗂️
-    title: 88 formats
-    details: Read 81 and write 73 mesh formats — VTK, VTU, XDMF, Gmsh, MED, Exodus, CGNS, Abaqus, Nastran, UNV, OpenFOAM, GiD, COMSOL, FLUX and more — through a single API, with per-format options where the format has them.
+    title: More than 100 formats
+    details: Read and write the formats of solvers, mesh generators and viewers — VTK, VTU, XDMF, Gmsh, MED, Exodus, CGNS, Abaqus, Nastran, UNV, OpenFOAM, GiD, COMSOL, FLUX and more — through a single API, with per-format options where the format has them.
     link: /formats
   - icon: 🧩
     title: One data model
@@ -39,12 +39,12 @@ features:
     details: A C++20 core behind a pybind11 extension with zero-copy numpy at the I/O boundary, optional HDF5, netCDF and compression codecs, and a pure-Python reference implementation for every format.
     link: /architecture
   - icon: 🛠️
-    title: 45 mesh + 6 data operations
+    title: Mesh and data operations
     details: Quality, skin and surface extraction, reordering, cleaning, cropping, splitting, partitioning, refinement and coarsening, decimation, remeshing, smoothing, slicing, isosurfaces, gradients, interpolation, curvature, normals, repair, shrinkwrap, Sobolev deformation and tensor invariants, on every surface.
     link: /architecture#the-operations-layer
   - icon: 🌐
-    title: Six language surfaces
-    details: Python, a pure-C99 API with a versioned ABI, Fortran, Julia, R, Octave/MATLAB and a WebAssembly package, plus an installable C++ API and a single-header build, all over the same core and the same format registry.
+    title: Eight language surfaces
+    details: Python, a pure-C99 API with a versioned ABI, Fortran, Julia, R, Octave/MATLAB, Rust and a WebAssembly package, plus an installable C++ API and a single-header build, all over the same core and the same format registry.
     link: /c_api
   - icon: ⌨️
     title: Two CLIs and a pipeline engine
@@ -66,7 +66,7 @@ features:
 
 ## What is meshio++?
 
-meshio++ reads and writes unstructured mesh files. It supports 88 formats through one unified [data model](./mesh_data_model.md), so you can convert between any of them and run the same operations on the result, from the command line or from Python:
+meshio++ reads and writes unstructured mesh files. It supports 89 formats through one unified [data model](./mesh_data_model.md), so you can convert between any of them and run the same operations on the result, from the command line or from Python:
 
 ```python
 import meshioplusplus
@@ -80,9 +80,9 @@ meshioplusplus convert input.msh output.vtu
 meshioplusplus info input.xdmf
 ```
 
-Under the Python API sits one C++ core with six language surfaces on top of it, and the tools — CLIs, viewers, an MCP server, a Blender add-on — are built on those surfaces:
+Under the Python API sits one C++ core with the language surfaces on top of it, and the tools — CLIs, viewers, an MCP server, a Blender add-on — are built on those surfaces:
 
-![meshio++ architecture: one C++ core, six language surfaces, and the tools built on them](/diagrams/architecture.svg)
+![meshio++ architecture: one C++ core, the language surfaces over it, and the tools built on them](/diagrams/architecture.svg)
 
 See the [Quickstart](./quickstart.md) to get going, the [Architecture](./architecture.md) page for the map, the [Supported formats](./formats.md) table for the full list and per-format options, and the [CLI reference](./cli.md) for the command-line tools.
 

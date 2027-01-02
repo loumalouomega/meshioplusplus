@@ -54,7 +54,7 @@ NDArray adjgraph_array(const std::vector<std::int64_t>& rValues) {
 // so the shared node-adjacency kernel skips it under Kind::Edge (smooth pins
 // its nodes on purpose). Its rows are rings, which is their true edge set.
 bool adjgraph_uniform_polygon(const Mesh::CellView& rBlock) {
-    return !rBlock.IsRagged() && !rBlock.IsPolyhedron() && rBlock.Type().rfind("polygon", 0) == 0;
+    return !rBlock.IsRagged() && !rBlock.IsPolyhedron() && rBlock.Type().starts_with("polygon");
 }
 
 // Adds the ring edges of the uniform polygon blocks to an edge graph: a row's

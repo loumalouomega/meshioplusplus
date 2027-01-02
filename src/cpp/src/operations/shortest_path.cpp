@@ -403,8 +403,8 @@ ShortestPathResult shortest_path(const Mesh& rMesh, const ShortestPathOptions& r
                                      rings.mNodes[static_cast<std::size_t>(s + 2)]};
                 // If src is a vertex of this triangle, step directly to src.
                 bool hit_src = false;
-                for (int e = 0; e < 3; ++e) {
-                    if (v[e] == src) {
+                for (const std::int64_t e : v) {
+                    if (e == src) {
                         rev_pts.push_back(xyz[static_cast<std::size_t>(src)]);
                         rev_cells.push_back(rings.mCell[f]);
                         cur_v = src;
@@ -534,9 +534,9 @@ ShortestPathResult shortest_path(const Mesh& rMesh, const ShortestPathOptions& r
     std::vector<std::int64_t> parent(n, -1);
 
     using State = std::pair<double, std::int64_t>;
-    std::priority_queue<State, std::vector<State>, std::greater<State>> pq;
+    std::priority_queue<State, std::vector<State>, std::greater<>> pq;
     dist[static_cast<std::size_t>(src)] = 0.0;
-    pq.push({0.0, src});
+    pq.emplace(0.0, src);
 
     while (!pq.empty()) {
         const auto [du, u] = pq.top();
@@ -556,7 +556,7 @@ ShortestPathResult shortest_path(const Mesh& rMesh, const ShortestPathOptions& r
             if (nd < dist[vu] || (nd == dist[vu] && (parent[vu] < 0 || u < parent[vu]))) {
                 dist[vu] = nd;
                 parent[vu] = u;
-                pq.push({nd, v});
+                pq.emplace(nd, v);
             }
         }
     }
@@ -628,13 +628,13 @@ GeodesicVoronoiResult geodesic_voronoi(const Mesh& rMesh, const GeodesicVoronoiO
 
     // Priority tuple: (distance, seed_label, vertex_id) for strict determinism.
     using State = std::tuple<double, std::int64_t, std::int64_t>;
-    std::priority_queue<State, std::vector<State>, std::greater<State>> pq;
+    std::priority_queue<State, std::vector<State>, std::greater<>> pq;
     for (std::size_t sidx = 0; sidx < seeds.size(); ++sidx) {
         const auto v = static_cast<std::size_t>(seeds[sidx]);
         if (dist[v] > 0.0) {
             dist[v] = 0.0;
             label[v] = static_cast<std::int64_t>(sidx);
-            pq.push({0.0, static_cast<std::int64_t>(sidx), seeds[sidx]});
+            pq.emplace(0.0, static_cast<std::int64_t>(sidx), seeds[sidx]);
         }
     }
 
@@ -654,7 +654,7 @@ GeodesicVoronoiResult geodesic_voronoi(const Mesh& rMesh, const GeodesicVoronoiO
             if (nd < dist[vu] || (nd == dist[vu] && (label[vu] < 0 || su < label[vu]))) {
                 dist[vu] = nd;
                 label[vu] = su;
-                pq.push({nd, su, v});
+                pq.emplace(nd, su, v);
             }
         }
     }

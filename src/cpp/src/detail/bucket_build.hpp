@@ -37,8 +37,7 @@
 // Project includes
 #include "meshioplusplus/detail/bucket_table.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The cell key of a (z-padded, 3-component) coordinate: `SpatialGrid::KeyOf`.
 inline GridKey bucket_key(const double* pCoords, double Cell) {
@@ -53,5 +52,4 @@ inline GridKey bucket_key(const double* pCoords, double Cell) {
 BucketTable build_bucket_table(double Cell, const std::vector<GridKey>& rLo,
                                const std::vector<GridKey>& rHi);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

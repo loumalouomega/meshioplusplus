@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -59,8 +60,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace h5 {
+namespace meshioplusplus::h5 {
 
 /**
  * @brief RAII wrapper for an HDF5 `hid_t` handle, paired with the `H5*Close`
@@ -75,7 +75,7 @@ class Hid {
 public:
     using Closer = herr_t (*)(hid_t);
     Hid() = default;
-    Hid(hid_t id, Closer closer) : mId(id), mCloser(closer) {}
+    Hid(hid_t id, Closer pCloser) : mId(id), mCloser(pCloser) {}
     Hid(Hid&& o) noexcept : mId(o.mId), mCloser(o.mCloser) { o.mId = -1; }
     Hid& operator=(Hid&& o) noexcept {
         Reset();
@@ -109,6 +109,15 @@ private:
  * @throws ReadError if the file cannot be opened.
  */
 MESHIOPLUSPLUS_API Hid open_file_read(const std::string& rPath);
+
+/**
+ * @brief Refuses an HDF5 file one of whose external links leaves its directory.
+ *
+ * For a file another library is about to open (netCDF), whose own traversal asks
+ * nothing; `find_group` states the rule.
+ * @throws ReadError naming the target.
+ */
+MESHIOPLUSPLUS_API void check_external_links(const std::string& rPath);
 
 /**
  * @brief Creates a new HDF5 file, truncating any existing file at `path`.
@@ -167,6 +176,21 @@ MESHIOPLUSPLUS_API bool exists(hid_t loc, const std::string& rName);
  * @throws ReadError if the group does not exist.
  */
 MESHIOPLUSPLUS_API Hid open_group(hid_t loc, const std::string& rName);
+
+/**
+ * @brief Opens a group, a dataset or either, or returns an invalid handle when
+ * there is none.
+ *
+ * An external link on the way is followed only to a file in the directory of the
+ * file that holds it, or below; `MESHIOPLUSPLUS_ALLOW_EXTERNAL_LINKS=1` lifts that.
+ * `exists` and `open_group` keep the same rule.
+ * @throws ReadError naming the target, when such a link is refused.
+ */
+MESHIOPLUSPLUS_API Hid find_group(hid_t Loc, const std::string& rName);
+/// See `find_group`.
+MESHIOPLUSPLUS_API Hid open_dataset(hid_t Loc, const std::string& rName);
+/// See `find_group`.
+MESHIOPLUSPLUS_API Hid open_object(hid_t Loc, const std::string& rName);
 
 /**
  * @brief Creates a new HDF5 group.
@@ -569,7 +593,6 @@ struct SilenceErrors {
     void* mOldData = nullptr;
 };
 
-}  // namespace h5
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::h5
 
 #endif  // MESHIOPLUSPLUS_HAS_HDF5

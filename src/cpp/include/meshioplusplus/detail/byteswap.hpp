@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -37,8 +38,7 @@
 #include <stdlib.h>
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Reverses the byte order of a 16-bit value.
@@ -105,21 +105,21 @@ inline std::uint64_t bswap64(std::uint64_t v) {
 inline void bswap_copy(char* pDst, const char* pSrc, int n) {
     switch (n) {
         case 8: {
-            std::uint64_t v;
+            std::uint64_t v = 0;
             std::memcpy(&v, pSrc, 8);
             v = bswap64(v);
             std::memcpy(pDst, &v, 8);
             break;
         }
         case 4: {
-            std::uint32_t v;
+            std::uint32_t v = 0;
             std::memcpy(&v, pSrc, 4);
             v = bswap32(v);
             std::memcpy(pDst, &v, 4);
             break;
         }
         case 2: {
-            std::uint16_t v;
+            std::uint16_t v = 0;
             std::memcpy(&v, pSrc, 2);
             v = bswap16(v);
             std::memcpy(pDst, &v, 2);
@@ -141,5 +141,4 @@ inline void bswap_inplace(char* pP, int n) {
     bswap_copy(pP, pP, n);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

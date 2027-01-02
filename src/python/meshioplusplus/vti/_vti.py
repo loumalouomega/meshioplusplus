@@ -25,8 +25,9 @@ import numpy as np
 
 from .. import _provenance
 from .._exceptions import ReadError, WriteError
-from .._grid import _lattice_py, lattice_from_mesh
+from .._grid import _lattice_py, lattice_cells, lattice_from_mesh
 from .._mesh import Mesh
+from .._pvtk_index import quote
 from .._region_field_data import field_arrays_for_write
 from .._vtk_xml_read import field_arrays
 from .._vtk_xml_read import load as _load_xml
@@ -77,13 +78,15 @@ def _read_piece(grid, piece, reader):
     lo = np.array([origin[k] + whole[2 * k] * spacing[k] for k in range(3)])
 
     points, conn = _lattice_py(dims, lo, spacing)
+    cells = [] if conn is None else [("hexahedron", conn)]
     if conn is None:
         axes = [lo[k] + np.arange(int(dims[k]) + 1) * spacing[k] for k in range(3)]
         gz, gy, gx = np.meshgrid(axes[2], axes[1], axes[0], indexing="ij")
         points = np.stack([gx.reshape(-1), gy.reshape(-1), gz.reshape(-1)], axis=1)
-    cells = [] if conn is None else [("hexahedron", conn)]
+        if len(points):
+            cells = [lattice_cells(*(dims + 1).tolist())]
     num_points = points.shape[0]
-    num_cells = 0 if conn is None else conn.shape[0]
+    num_cells = len(cells[0][1]) if cells else 0
 
     point_data, cell_data = read_extent_data(
         piece, reader, num_points, num_cells, "VTI"
@@ -142,7 +145,7 @@ def extent_dims(grid, piece, prefix):
     if np.any(dims < 0) and not np.all(dims == -1):
         raise ReadError(f"{prefix} WholeExtent is inverted")
     num_points = int(np.prod(dims + 1))
-    num_cells = int(np.prod(dims)) if np.all(dims > 0) else 0
+    num_cells = int(np.prod(np.maximum(dims, 1))) if num_points else 0
     return dims, num_points, num_cells
 
 
@@ -190,7 +193,7 @@ def emit_data_arrays(
         data = np.asarray(data)
         data = data.astype(data.dtype.newbyteorder("="), copy=False)
         vtu_type = numpy_to_vtu_type[data.dtype]
-        head = f'<DataArray type="{vtu_type}" Name="{name}"'
+        head = f'<DataArray type="{vtu_type}" Name={quote(name)}'
         if field:
             # <FieldData> arrays carry an explicit tuple count (VTK requires it).
             head += f' NumberOfTuples="{data.shape[0] if data.ndim else 1}"'
@@ -207,26 +210,16 @@ def emit_data_arrays(
     lines.append(f"</{section}>")
 
 
-def lattice_hex_conn(dims):
-    """The hexahedron connectivity of a ``dims``-cell lattice, x fastest.
-
-    The structured formats never store it: it is ``_grid._lattice_py``'s index
-    formula, which depends on ``dims`` alone (its points are discarded).
-    """
-    _, conn = _lattice_py(dims, np.zeros(3), np.ones(3))
-    return conn
-
-
 def read_lattice_piece(grid, piece, reader, prefix, read_points):
     """One ``.vtr``/``.vts`` piece: its extent, the points ``read_points(piece,
-    reader, dims, num_points)`` returns, the implicit hexahedra and the data."""
+    reader, dims, num_points)`` returns, the implicit cells and the data."""
     dims, num_points, num_cells = extent_dims(grid, piece, prefix)
     if num_points == 0:
         return Mesh(
             np.empty((0, 3)), [], field_data=field_arrays(piece, reader, prefix)
         )
     points = read_points(piece, reader, dims, num_points)
-    cells = [] if num_cells == 0 else [("hexahedron", lattice_hex_conn(dims))]
+    cells = [lattice_cells(*(dims + 1).tolist())]
     point_data, cell_data = read_extent_data(
         piece, reader, num_points, num_cells, prefix
     )

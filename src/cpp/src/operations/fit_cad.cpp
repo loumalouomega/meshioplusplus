@@ -863,7 +863,7 @@ std::vector<std::vector<std::size_t>> fcn_resegment(const detail::ClosedFacets& 
         // Grow: (sharpest edge crossed, error, facet, proxy), smallest first,
         // so the pieces meet at the sharpest ridge between their seeds.
         using Entry = std::tuple<std::uint8_t, double, std::size_t, std::size_t>;
-        std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+        std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
         std::vector<std::size_t> grown(n, K);
         for (std::size_t p = 0; p < K; ++p)
             queue.emplace(std::uint8_t{0}, 0.0, seed[p], p);
@@ -993,6 +993,7 @@ FcnFreeform fcn_freeform(const Mesh& rSource, const detail::ClosedFacets& rFc,
         [&](const std::vector<std::pair<std::int64_t, std::vector<std::size_t>>>& rItems) {
             std::vector<std::pair<std::int64_t, std::vector<std::size_t>>> left;
             std::vector<std::vector<std::size_t>> item_facets;
+            item_facets.reserve(rItems.size());
             for (const auto& it : rItems)
                 item_facets.push_back(it.second);
             for (const FcnRegionNetwork& reg : fcn_networks(rFc, item_facets, rOptions, Tol)) {
@@ -1390,7 +1391,7 @@ FitCadResult fcn_native_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
     // The patches whose type is left out, or that a refinement found no
     // primitive for, are written as coplanar groups.
     Mesh typed;
-    const Mesh* pSource = &work;
+    const Mesh* p_source = &work;
     const bool verdicts = refined.mRan && work.HasFieldData(kRefinePatchProxyName) &&
                           work.HasFieldData(kRefinePatchIdName) &&
                           work.HasFieldData("fit:patch_id");
@@ -1419,7 +1420,7 @@ FitCadResult fcn_native_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
             kept.As<std::int64_t>()[r] = drop ? 0 : t;
         }
         typed.AddFieldData("fit:patch_type", std::move(kept));
-        pSource = &typed;
+        p_source = &typed;
     }
     // Outside the legacy mode, the patches the fit table leaves unexplained (its
     // type 0, or a refinement's freeform or facets verdict; not a type left
@@ -1442,10 +1443,10 @@ FitCadResult fcn_native_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
                 candidates.push_back(label);
         }
         if ((rOptions.mFreeform || rOptions.mKinematicSurfaces) && !candidates.empty()) {
-            const double wtol = fcn_tolerance(*pSource, fc, rOptions.mTolerance);
-            freeform = fcn_freeform(*pSource, fc, candidates, rOptions, wtol);
+            const double wtol = fcn_tolerance(*p_source, fc, rOptions.mTolerance);
+            freeform = fcn_freeform(*p_source, fc, candidates, rOptions, wtol);
             if (freeform.mSplit)
-                pSource = &freeform.mMesh;
+                p_source = &freeform.mMesh;
         }
     }
     StepWriteOptions opts;
@@ -1453,7 +1454,7 @@ FitCadResult fcn_native_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
     opts.mTolerance = rOptions.mTolerance;
     detail::StepBrepResult brep;
     detail::write_step_report(
-        rStepPath, *pSource, opts, &brep, freeform.mFaces.empty() ? nullptr : &freeform.mFaces,
+        rStepPath, *p_source, opts, &brep, freeform.mFaces.empty() ? nullptr : &freeform.mFaces,
         freeform.mEdgeCurves.empty() ? nullptr : &freeform.mEdgeCurves,
         rOptions.mFreeformMode != FitCadFreeformMode::Legacy || rOptions.mValidationReport);
 
@@ -1553,14 +1554,15 @@ FitCadResult fcn_native_fit_cad(const Mesh& rMesh, const std::string& rStepPath,
         std::unordered_map<std::int64_t, std::size_t> num_facets;
         for (std::size_t f = 0; f < fc.NumFacets(); ++f)
             ++num_facets[brep.mPatchOfFacet[f]];
-        const NDArray* pTypes = pSource->HasFieldData("fit:patch_type")
-                                    ? &pSource->FieldData("fit:patch_type")
-                                    : nullptr;
+        const NDArray* p_types = p_source->HasFieldData("fit:patch_type")
+                                     ? &p_source->FieldData("fit:patch_type")
+                                     : nullptr;
         double freeform_sq = 0.0;
         std::size_t freeform_n = 0;
         for (std::size_t r = 0; r < brep.mRowLabel.size(); ++r) {
             const std::int64_t lbl = brep.mRowLabel[r];
-            const std::int64_t t = pTypes && r < pTypes->Size() ? detail::read_int(*pTypes, r) : 0;
+            const std::int64_t t =
+                p_types && r < p_types->Size() ? detail::read_int(*p_types, r) : 0;
             if (num_facets.find(lbl) == num_facets.end())
                 continue;
             const auto ff = freeform.mRecords.find(lbl);

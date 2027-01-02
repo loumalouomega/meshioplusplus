@@ -30,6 +30,10 @@ UPSTREAM_REPOS: dict[str, str] = {
     "NETGEN_VERSION": "NGSolve/netgen",
     "MMG_VERSION": "MmgTools/mmg",
     "MANIFOLD_VERSION": "elalish/manifold",
+    "OPENVDB_VERSION": "AcademySoftwareFoundation/openvdb",
+    "BLOSC_VERSION": "Blosc/c-blosc",
+    "ONETBB_VERSION": "uxlfoundation/oneTBB",
+    "ZLIB_VERSION": "madler/zlib",
 }
 
 _ASSIGN_RE = re.compile(r'^([A-Z0-9_]+)="([^"]*)"')

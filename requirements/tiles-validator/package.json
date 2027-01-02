@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "What CI checks written files with; npm ci installs it from the lock.",
+  "dependencies": {
+    "3d-tiles-validator": "0.6.1"
+  }
+}

@@ -25,8 +25,7 @@
 // Project includes
 #include "meshioplusplus/detail/sym3_eigen.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 double sym3_mises(const double* pT) {
     const double xx = pT[0], yy = pT[1], zz = pT[2], xy = pT[3], yz = pT[4], xz = pT[5];
@@ -41,42 +40,42 @@ namespace {
 /// it (the columns of @p pV are the eigenvectors, unsorted). The matrix update
 /// does not depend on @p pV, so `sym3_principal`'s values are the same with or
 /// without it.
-void sym3_jacobi(const double* pT, double a[3][3], double (*pV)[3]) {
-    a[0][0] = pT[0];
-    a[0][1] = a[1][0] = pT[3];
-    a[0][2] = a[2][0] = pT[5];
-    a[1][1] = pT[1];
-    a[1][2] = a[2][1] = pT[4];
-    a[2][2] = pT[2];
+void sym3_jacobi(const double* pT, double pA[3][3], double (*pV)[3]) {
+    pA[0][0] = pT[0];
+    pA[0][1] = pA[1][0] = pT[3];
+    pA[0][2] = pA[2][0] = pT[5];
+    pA[1][1] = pT[1];
+    pA[1][2] = pA[2][1] = pT[4];
+    pA[2][2] = pT[2];
     if (pV != nullptr)
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
                 pV[i][j] = i == j ? 1.0 : 0.0;
     for (int sweep = 0; sweep < 60; ++sweep) {
-        const double off = std::fabs(a[0][1]) + std::fabs(a[0][2]) + std::fabs(a[1][2]);
-        const double diag = std::fabs(a[0][0]) + std::fabs(a[1][1]) + std::fabs(a[2][2]);
+        const double off = std::fabs(pA[0][1]) + std::fabs(pA[0][2]) + std::fabs(pA[1][2]);
+        const double diag = std::fabs(pA[0][0]) + std::fabs(pA[1][1]) + std::fabs(pA[2][2]);
         if (off <= 1e-17 * diag || off == 0.0)
             break;
         for (int p = 0; p < 2; ++p) {
             for (int q = p + 1; q < 3; ++q) {
-                if (a[p][q] == 0.0)
+                if (pA[p][q] == 0.0)
                     continue;
-                const double theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+                const double theta = (pA[q][q] - pA[p][p]) / (2.0 * pA[p][q]);
                 const double t = (theta >= 0.0 ? 1.0 : -1.0) /
                                  (std::fabs(theta) + std::sqrt(theta * theta + 1.0));
                 const double c = 1.0 / std::sqrt(t * t + 1.0);
                 const double s = t * c;
                 for (int k = 0; k < 3; ++k) {
-                    const double akp = a[k][p];
-                    const double akq = a[k][q];
-                    a[k][p] = c * akp - s * akq;
-                    a[k][q] = s * akp + c * akq;
+                    const double akp = pA[k][p];
+                    const double akq = pA[k][q];
+                    pA[k][p] = c * akp - s * akq;
+                    pA[k][q] = s * akp + c * akq;
                 }
                 for (int k = 0; k < 3; ++k) {
-                    const double apk = a[p][k];
-                    const double aqk = a[q][k];
-                    a[p][k] = c * apk - s * aqk;
-                    a[q][k] = s * apk + c * aqk;
+                    const double apk = pA[p][k];
+                    const double aqk = pA[q][k];
+                    pA[p][k] = c * apk - s * aqk;
+                    pA[q][k] = s * apk + c * aqk;
                 }
                 if (pV != nullptr) {
                     for (int k = 0; k < 3; ++k) {
@@ -117,11 +116,11 @@ void sym3_eigen(const double* pT, double* pValues, double* pVectors) {
         // The sign of an eigenvector is arbitrary: make its first component of
         // magnitude above 1e-8 positive, so the result does not depend on how
         // the rotations happened to land.
-        for (int i = 0; i < 3; ++i) {
-            if (std::fabs(col[i]) > 1e-8) {
-                if (col[i] < 0.0)
-                    for (int j = 0; j < 3; ++j)
-                        col[j] = -col[j];
+        for (double i : col) {
+            if (std::fabs(i) > 1e-8) {
+                if (i < 0.0)
+                    for (double& j : col)
+                        j = -j;
                 break;
             }
         }
@@ -130,5 +129,4 @@ void sym3_eigen(const double* pT, double* pValues, double* pVectors) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

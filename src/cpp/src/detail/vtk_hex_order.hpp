@@ -46,8 +46,7 @@
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Whether a VTK cell type id is a higher-order hexahedron (72 Lagrange, 79 Bezier).
 inline bool vtk_hex_order_applies(std::int64_t VtkType) {
@@ -116,5 +115,4 @@ inline void vtk_hex_swap_stream(std::int64_t* pConn, const std::vector<std::int6
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

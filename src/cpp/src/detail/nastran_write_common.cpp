@@ -30,8 +30,7 @@
 #include "nastran_write_common.hpp"
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 std::string nastran_card_name(std::int64_t Code) {
     static const std::pair<const char*, std::int64_t> kTypes[] = {
@@ -103,7 +102,7 @@ NastranPlies nastran_plies(const Mesh& rMesh, const char* pWho) {
     const std::string prefix = "nastran:PCOMP_";
     const std::string suffix = ":PLY";
     for (const std::string& name : rMesh.FieldDataNames()) {
-        if (name.size() <= prefix.size() + suffix.size() || name.rfind(prefix, 0) != 0 ||
+        if (name.size() <= prefix.size() + suffix.size() || !name.starts_with(prefix) ||
             name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
             continue;
         const std::string digits =
@@ -167,7 +166,7 @@ NastranArrays nastran_named_arrays(const Mesh& rMesh, const std::string& rCard) 
     const std::string kPrefix = "nastran:" + rCard + "_";
     NastranArrays out;
     for (const std::string& name : rMesh.FieldDataNames()) {
-        if (name.rfind(kPrefix, 0) != 0)
+        if (!name.starts_with(kPrefix))
             continue;
         const std::size_t colon = name.find(':', kPrefix.size());
         if (colon == std::string::npos || colon == kPrefix.size())
@@ -304,5 +303,4 @@ std::vector<std::vector<NastranWriteRow>> nastran_rows_by_card(
     return rows;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

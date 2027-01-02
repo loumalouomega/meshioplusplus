@@ -8,7 +8,7 @@ cells are representable: ``vertex`` (Verts), ``line`` (Lines) and
 ``triangle``/``quad``/``polygon`` (Polys). Cell data follows VTK's canonical
 PolyData cell order — Verts, Lines, Polys, Strips — in both directions.
 Multiple pieces concatenate in document order without welding. Triangle
-strips and poly-vertex/poly-line rows are not supported.
+strips and poly-vertex/poly-line rows are read as the cells they are made of.
 """
 
 import base64
@@ -18,9 +18,10 @@ import zlib
 import numpy as np
 
 from .. import _ghosts, _provenance
-from .._common import warn
+from .._common import flat_rows, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import Mesh
+from .._pvtk_index import quote
 from .._region_field_data import (
     FILE_INDEX_KEY,
     file_to_global_from,
@@ -28,7 +29,7 @@ from .._region_field_data import (
     regions_from_field_arrays,
     regions_to_field_arrays,
 )
-from .._vtk_common import vtk_cells_from_data
+from .._vtk_common import poly_cell_types, vtk_cells_from_data
 from ..vtu._vtu import numpy_to_vtu_type, vtu_to_numpy_type
 
 _SECTION_TAGS = ("Verts", "Lines", "Polys", "Strips")
@@ -90,9 +91,6 @@ def _read_piece(grid, piece, reader):
                 np.asarray(arrays.get("offsets", []), dtype=np.int64),
             )
 
-    if "Strips" in sections and sections["Strips"][1].size > 0:
-        raise ReadError("triangle-strip VTP cells are not supported")
-
     def count(name):
         text = piece.get(name, "")
         if not text or any(ch not in "0123456789" for ch in text):
@@ -114,13 +112,13 @@ def _read_piece(grid, piece, reader):
         raise ReadError("VTP PointData length differs from NumberOfPoints")
 
     # Concatenate sections in VTK's canonical PolyData cell order (Verts,
-    # Lines, Polys), synthesizing a VTK type id per row so the shared VTK
+    # Lines, Polys, Strips), synthesizing a VTK type id per row so the shared VTK
     # reconstruction can build the blocks and split cell_data.
     conn_parts = []
     offset_parts = []
     type_parts = []
     conn_base = 0
-    for tag, kind in (("Verts", 0), ("Lines", 1), ("Polys", 2)):
+    for tag, kind in (("Verts", 0), ("Lines", 1), ("Polys", 2), ("Strips", 3)):
         if tag not in sections:
             continue
         conn, offsets = sections[tag]
@@ -136,18 +134,9 @@ def _read_piece(grid, piece, reader):
                 raise ReadError("VTP: offsets do not span connectivity")
             continue
         sizes = np.diff(np.concatenate([[0], offsets]))
-        if kind == 0:
-            if not np.all(sizes == 1):
-                raise ReadError("poly-vertex VTP cells are not supported")
-            types = np.full(sizes.shape, 1, dtype=np.int64)  # VTK_VERTEX
-        elif kind == 1:
-            if not np.all(sizes == 2):
-                raise ReadError("poly-line VTP cells are not supported")
-            types = np.full(sizes.shape, 3, dtype=np.int64)  # VTK_LINE
-        else:
-            if np.any(sizes < 3):
-                raise ReadError("VTP: polygon has fewer than three points")
-            types = np.where(sizes == 3, 5, np.where(sizes == 4, 9, 7))
+        if kind == 2 and np.any(sizes < 3):
+            raise ReadError("VTP: polygon has fewer than three points")
+        types = poly_cell_types(kind, sizes)
         conn_parts.append(conn)
         offset_parts.append(offsets + conn_base)
         type_parts.append(types)
@@ -251,7 +240,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
             # VTK's reserved ghost-flag name: always UInt8 on disk (see the VTU writer).
             data = data.astype(np.uint8)
         vtu_type = numpy_to_vtu_type[data.dtype.newbyteorder("=")]
-        out = [f'<DataArray type="{vtu_type}" Name="{name}"']
+        out = [f'<DataArray type="{vtu_type}" Name={quote(name)}']
         if ntuples is not None:
             # <FieldData> arrays carry an explicit tuple count (VTK requires it).
             out.append(f' NumberOfTuples="{ntuples}"')
@@ -330,7 +319,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
         if arr is None or arr.dtype not in numpy_to_vtu_type:
             warn(f"VTP: field_data '{name}' is not a numeric array; not written")
             continue
-        field_arrays[name] = arr.reshape(arr.shape[0], -1) if arr.ndim > 2 else arr
+        field_arrays[name] = flat_rows(arr)
     # Named regions, their cells numbered in the file's (Verts, Lines, Polys) order.
     if getattr(mesh, "regions", None):
         sizes = [len(cb.data) for cb in mesh.cells]
@@ -369,7 +358,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
     if mesh.point_data:
         out.append("<PointData>\n")
         for name in sorted(mesh.point_data):
-            data = np.asarray(mesh.point_data[name])
+            data = flat_rows(mesh.point_data[name])
             ncomp = data.shape[1] if data.ndim == 2 else 0
             out.append(data_array_str(name, data, ncomp))
         out.append("</PointData>\n")
@@ -379,7 +368,7 @@ def write(filename, mesh, binary=True, compression="zlib", header_type=None):
         out.append("<CellData>\n")
         for name in sorted(mesh.cell_data):
             blocks = mesh.cell_data[name]
-            data = np.concatenate([np.asarray(blocks[bi]) for bi in block_order])
+            data = np.concatenate([flat_rows(blocks[bi]) for bi in block_order])
             ncomp = data.shape[1] if data.ndim == 2 else 0
             out.append(data_array_str(name, data, ncomp))
         out.append("</CellData>\n")

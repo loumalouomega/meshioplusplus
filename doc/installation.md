@@ -10,9 +10,11 @@ The base install requires NumPy and Rich (the CLI's output library). Most text-b
 
 ## Supported Python versions
 
-The minimum supported version is Python 3.10 (`requires-python = ">=3.10"`), with wheels built for 3.10 through 3.15. Python 3.10 reached its CPython end of life on 1 October 2026 and is still supported for now: ParaView 5.13 runs it.
+The wheels cover Linux with glibc 2.34 or later (`manylinux_2_34`) and, for the base package, Linux with musl such as Alpine 3.13 or later (`musllinux_1_2`), both on x86-64 and arm64; macOS 13.3 or later; and Windows on x86-64. The musl wheel has the same formats and operations as the glibc one, but the add-ons (`[occt]`, `[netgen]`, `[mmg]`, `[manifold]`) have no musl wheels and must be built from source there.
 
-Free-threaded CPython wheels (`cp314t`, `cp315t` for the base package; `cp314t` for the add-ons) declare `py::mod_gil_not_used()`, so importing `meshioplusplus` leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process.
+A Python version is supported until its CPython end of life ([PEP 602](https://peps.python.org/pep-0602/): five years after its first release), and the first release after that date drops it. The minimum is Python 3.11 (`requires-python = ">=3.11"`) since v24.0.0, with wheels built for 3.11 through 3.15. On Python 3.10, `pip install meshioplusplus` gives v23.1.1, the last release that supports it.
+
+Free-threaded CPython wheels (`cp314t`, `cp315t`) declare that they do not need the GIL, so importing `meshioplusplus` or an add-on leaves `sys._is_gil_enabled() == False` under `PYTHON_GIL=0`. Importing any third-party extension that does not declare free-threading support (including `h5py` or `netCDF4` wheels without free-threaded builds) turns the GIL back on for the entire process. Every wheel runs `tests/wheel_threads_smoke.py` before it is published: eight threads read, write and operate at once, must agree with a serial run bit for bit, and must leave the GIL off on a free-threaded build.
 
 ## The `[all]` extra
 
@@ -27,8 +29,9 @@ This pulls in:
 | `h5py` | CGNS, H5M, HMF, MED, XDMF (HDF data format) |
 | `netCDF4` | Exodus |
 | `polyscope` | the desktop viewer backend of `view()` and `screenshot()` |
+| `anywidget` | the [Jupyter widget](viewer.md#jupyter-widget) (`pip install meshioplusplus[widget]`) |
 
-The PyPI wheels are built without HDF5 and netCDF, so these two extras are how the HDF5 and netCDF formats work there. Features that only the native HDF5 build has, such as polyhedral CGNS sections, need a source build with HDF5 (see [CGNS](formats/cgns.md)).
+The Linux and macOS wheels carry native HDF5 and netCDF, and need these two extras only where a file goes to the Python reference reader or writer. The Windows wheels are built without either library, so the two extras are how the HDF5 and netCDF formats work there; features that only the native HDF5 build has, such as polyhedral CGNS sections, need a source build with HDF5 on Windows (see [CGNS](formats/cgns.md)).
 
 ## What the PyPI wheels contain
 
@@ -39,9 +42,9 @@ The base wheel, `meshioplusplus`, is MIT and carries no copyleft code. The core 
 | zlib 1.3.1 (vendored; VTU compression and the GiD writer) | Zlib |
 | gidpost 2.14 (vendored; the GiD writer) | BSD-2-Clause-Views |
 | pugixml 1.14 (vendored; XML parsing) | MIT |
-| nlohmann/json 3.12.0 (the JSON pipeline parser) | MIT |
 | HDF5 1.14.6, netCDF-C 4.9.3, cgnslib 4.5.2 (Linux and macOS; the native HDF5, netCDF and CGNS formats) | BSD-3-Clause, BSD-3-Clause, Zlib |
 | zstd 1.5.7, LZ4 1.10.0, bzip2 1.0.8 (Linux and macOS; the VTK XML codecs and libMesh `.bz2`) | BSD-3-Clause, BSD-2-Clause, BSD-style |
+| meshoptimizer 1.3, Draco 1.5.9 (Linux and macOS; [compressed glTF](formats/gltf.md#compression)) | MIT, Apache-2.0 |
 | KaHIP 3.25 (Linux and macOS; the `kahip` partition method) | MIT |
 | CutCells 0.5.0 (Linux, macOS and Windows; `cut_level_set` and `cut_quadrature`) | MIT |
 | Eigen (Linux and macOS; header-only, MED) | MPL-2.0 |
@@ -54,7 +57,7 @@ On Linux and macOS (v18.0.0) the libraries above are static archives with hidden
 | `[netgen]` | `meshioplusplus-netgen` | `tetrahedralize`'s Netgen backend (the native octree backend is the fallback) | MIT AND LGPL-2.1-only |
 | `[mmg]` | `meshioplusplus-mmg` | `adapt`, `discretize_levelset`, `mesh_domain` (built without ELAS, so `move` raises naming it) | MIT AND LGPL-3.0-or-later |
 
-`[addons]` installs all three at once. They are not part of `[all]`, which stays h5py, netCDF4 and polyscope: the add-ons are pinned to the exact release, so `pip install -e ".[all]"` from a source checkout could not resolve them until they are on PyPI at that version, and `[all]` would otherwise add LGPL code to an everything-install. Without an add-on, each operation raises `NotImplementedError` naming it (or, for `fit_cad` and `tetrahedralize`, uses its native backend). Upgrading `meshioplusplus` alone leaves an older add-on behind; the version check refuses it by name, and `pip install -U "meshioplusplus[addons]"` upgrades them together. v18.0.0 breaks pip installs that used these backends without installing the extras.
+A fourth add-on, `[manifold]` (`meshioplusplus-manifold`, Apache-2.0), is the exact provider of `mesh_boolean`. `[addons]` installs all four at once. (Up to v23.1.1 `[addons]` also asked for `meshioplusplus-openvdb`, which is not on PyPI, so the whole install failed; name the add-ons one by one there. `[openvdb]` (`meshioplusplus-openvdb`, `MIT AND Apache-2.0` with Blosc, LZ4, zstd and zlib linked in) reads and writes `.vdb`; the release after v23.1.1 is the first to build its wheels, and `[addons]` will include it once they are on PyPI.) They are not part of `[all]`, which stays h5py, netCDF4 and polyscope: the add-ons are pinned to the exact release, so `pip install -e ".[all]"` from a source checkout could not resolve them until they are on PyPI at that version, and `[all]` would otherwise add LGPL code to an everything-install. Without an add-on, each operation raises `NotImplementedError` naming it (or, for `fit_cad` and `tetrahedralize`, uses its native backend). Upgrading `meshioplusplus` alone leaves an older add-on behind; the version check refuses it by name, and `pip install -U "meshioplusplus[addons]"` upgrades them together. v18.0.0 breaks pip installs that used these backends without installing the extras.
 
 Linux wheels are built with the THREADS parallel backend, a pool of `std::thread` workers inside the core that needs no runtime library (gcc-toolset's libgomp cannot be linked statically, which kept them SEQ before), and so are the macOS wheels from v24.0.0. The macOS wheels up to then were meant to use Homebrew's libomp, but their listing shows none and no call into it: CMake does not find the keg-only library, so they were built SEQ. Windows wheels use MSVC's OpenMP. Each wheel's test asserts the backend it was built with. `MESHIOPLUSPLUS_NUM_THREADS` (else `OMP_NUM_THREADS`) sets the THREADS pool's size.
 
@@ -64,11 +67,37 @@ The base wheel is licensed `MIT AND MPL-2.0` (Eigen); the add-on wheels are as t
 
 ### Verifying release provenance and SBOMs
 
-Release wheels, sdists, CLI archives and WebAssembly tarballs publish GitHub build-provenance attestations (`actions/attest-build-provenance`) and CycloneDX 1.5 SBOMs (`tools/gen_sbom.py`). Verify any downloaded artifact with the GitHub CLI:
+Release wheels, sdists, CLI archives and WebAssembly tarballs publish GitHub build-provenance attestations (`actions/attest-build-provenance`) and CycloneDX 1.5 SBOMs (`tools/gen_sbom.py`, checked against the CycloneDX schema). From v24.0.0 `SHA256SUMS.txt`, itself attested, lists the digest of every command-line, desktop and Octave package of a release: `sha256sum --check --ignore-missing SHA256SUMS.txt`. Verify any downloaded artifact with the GitHub CLI:
 
 ```
 gh attestation verify <downloaded-artifact> --repo loumalouomega/meshioplusplus
 ```
+
+The wheels and the sdist on PyPI also carry [PEP 740](https://peps.python.org/pep-0740/) attestations, which PyPI makes and serves for every file published through Trusted Publishing. [`pypi-attestations`](https://pypi.org/project/pypi-attestations/) checks that a file came from this repository's release workflow:
+
+```
+pip install pypi-attestations
+pypi-attestations verify pypi --repository https://github.com/loumalouomega/meshioplusplus \
+    pypi:meshioplusplus-<version>.tar.gz
+```
+
+Name any file of the release after `pypi:`, as PyPI lists it, or give its full `https://files.pythonhosted.org/...` address. The tool's authors do not promise a stable command line, so check `pypi-attestations verify pypi --help` if the command is refused.
+
+## Container images
+
+From v24.0.0 each release publishes two images to the GitHub container registry, for x86-64 and arm64, with build provenance attested:
+
+| Image | Holds |
+|---|---|
+| `ghcr.io/loumalouomega/meshioplusplus` | the command line and the Python package with `[all]` and the four add-ons, for pipelines and clusters |
+| `ghcr.io/loumalouomega/meshioplusplus-mcp` | the [MCP server](./mcp.md#in-a-container) |
+
+```bash
+docker run --rm -v "$PWD:/data" ghcr.io/loumalouomega/meshioplusplus:latest convert part.msh part.vtu
+apptainer run docker://ghcr.io/loumalouomega/meshioplusplus:latest info part.vtu
+```
+
+The working directory is `/data` and the user is unprivileged (uid 1000); add `--user "$(id -u):$(id -g)"` so that what it writes is yours. `--entrypoint python` gives the interpreter. The first image contains the LGPL libraries of the add-ons, under the terms their wheels state. Both are targets of one [`Dockerfile`](https://github.com/loumalouomega/meshioplusplus/blob/master/Dockerfile), which also builds them from wheels of your own.
 
 ## Spack
 
@@ -79,6 +108,14 @@ spack install py-meshioplusplus +hdf5 +netcdf +zlib
 ```
 
 This is `py-meshioplusplus` (a `PythonPackage`), the Python bindings — the Spack counterpart of `pip install meshioplusplus[all]`, built via scikit-build-core against a Spack-provided `hdf5`/`netcdf-c`/`zlib-api`, with the matching `py-h5py`/`py-netcdf4`/`py-zstandard`/`py-lz4` fallbacks pulled in per variant. A separate `meshioplusplus` package (`CMakePackage`) builds the standalone C API / Fortran module instead, for HPC codes with no Python involved — see [C API → Package managers](c_api.md#package-managers-conan-vcpkg-spack). Both take the same `+hdf5`/`+netcdf`/`+zlib`/`+zstd`/`+lz4`/`+bzip2`/`+kahip`/`+cgnslib`/`+adios2` variants (all named identically to the Conan options / vcpkg features), and both `conflicts` below GCC 10 (meshio++ needs a C++20 toolchain). The recipes live upstream rather than in this repo, so a new meshio++ release is spack-installable only once someone bumps them: that bump is part of the release checklist in [AGENTS.md](https://github.com/loumalouomega/meshioplusplus/blob/master/AGENTS.md#version-bumps) (after the tag, `spack checksum` and one `version(...)` line per recipe). Until it lands, pin the last version the recipes carry — they trail the tags by design, not by accident.
+
+## Nix
+
+```
+nix run github:loumalouomega/meshioplusplus -- info mesh.vtu
+```
+
+The flake's two packages and the development shell are described in [Packaging](./packaging.md#nix), with the files written for the other package managers.
 
 ## Development install
 
@@ -94,7 +131,7 @@ Run the test suite with:
 pytest tests/python/
 ```
 
-or via tox (tests against Python 3.10 and 3.14):
+or via tox (tests against Python 3.11 and 3.15):
 
 ```
 tox
@@ -133,6 +170,8 @@ build\configure.bat --backend STL --tests --build         # Windows
 ```
 
 They create a CMake tree under `build/cpp-<build-type>` and print the follow-up build/ctest commands.
+
+`CMakePresets.json` names the usual configurations, and the CI jobs use the same ones: `cmake --list-presets` lists them, `cmake --preset tests-seq && cmake --build --preset tests-seq` builds one, and `./build/configure.sh --preset NAME` does the same. `tests-minimal` is the build with no optional library, `sanitize`, `tsan` and `msan` the checked ones, and `kahip`, `providers`, `mmg`, `occt` and the like add one library each. A library outside the system prefix still needs its path, e.g. `cmake --preset kahip -DKAHIP_ROOT=<prefix>`.
 
 ### Mesh backends
 
@@ -188,8 +227,8 @@ The same C++ core also compiles to WebAssembly for use in the browser or Node.js
 node tests/wasm/smoke.mjs
 ```
 
-See [WebAssembly / JavaScript](./wasm.md) for the full usage guide, the supported-format list (79 readable and 74 writable formats, the HDF5- and netCDF-backed ones included since v8.0.0), and known limitations.
+See [WebAssembly / JavaScript](./wasm.md) for the full usage guide, the supported-format list (the HDF5- and netCDF-backed formats included since v8.0.0), and known limitations.
 
 ## Plugins for the native CLI and the C API
 
-The release CLI binaries and the C API library can load the same providers as shared libraries (v18.0.0, not on Windows). `-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` builds `meshioplusplus_plugin_occt`, `_netgen` and `_mmg` for whichever of the three libraries is found, and `MESHIOPLUSPLUS_PLUGIN_PATH` (`:`-separated libraries and directories) names where a run loads them from; it is read once, when the first backend is asked for, and `mio_load_plugins` loads explicitly. A plugin never replaces a backend the build already has, must come from the same release (its ABI version is checked) and uses the host's compiler and C++ runtime. `meshioplusplus --version` lists which backends the run has. Details are in [the C++ API](cpp_api.md#providers-and-plugins).
+The release CLI binaries, the C API library and Python can load the same providers as shared libraries, on every platform. Each release has Netgen, MMG and the Polyscope viewer ready for the CLI in `meshioplusplus-cli-plugins-<version>-<platform>` ([provider plugins](./cli.md#provider-plugins)), and `-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` builds `meshioplusplus_plugin_<name>` for each of OpenCASCADE, Netgen, MMG, METIS, Scotch, PROJ, Manifold, OpenVDB and Polyscope that is found. `MESHIOPLUSPLUS_PLUGIN_PATH` (libraries and directories, separated by `:`, or `;` on Windows) names where a run loads them from; it is read once, when the first backend is asked for, and `mio_load_plugins` loads explicitly. A plugin never replaces a backend the build already has. All but OpenCASCADE's speak a [C contract](./c_plugins.md), so they work with a host of any compiler and release; that one must match its host's. `meshioplusplus --version` lists which backends the run has.

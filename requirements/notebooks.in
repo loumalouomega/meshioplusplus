@@ -1,0 +1,13 @@
+# extras: all widget
+-r build.in
+adios2
+ipykernel
+jupyter
+matplotlib
+nbconvert
+pandas
+pyarrow
+pytest-codeblocks
+pyvista
+scipy
+trimesh

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 from xml.etree import ElementTree as ET
 
@@ -30,6 +31,11 @@ num_nodes_per_cell = {
     "wedge18": 18,
     "pyramid13": 13,
     "pyramid14": 14,
+    # VTK's own: a quad and a wedge quadratic along one direction, and prisms.
+    "quad6": 6,
+    "wedge12": 12,
+    "penta_prism": 10,
+    "hexa_prism": 12,
     #
     "line4": 4,
     "triangle10": 10,
@@ -91,6 +97,17 @@ num_nodes_per_cell = {
 def cell_data_from_raw(cells, cell_data_raw):
     cs = np.cumsum([len(c) for c in cells])[:-1]
     return {name: np.split(d, cs) for name, d in cell_data_raw.items()}
+
+
+def flat_rows(data):
+    """``data`` as an array with one dimension (a scalar per row) or two: the rows of a
+    tensor array ``(n, 3, 3)`` become flat ones, ``(n, 9)``."""
+    data = np.asarray(data)
+    return (
+        data
+        if data.ndim <= 2
+        else data.reshape(len(data), int(np.prod(data.shape[1:])))
+    )
 
 
 def raw_from_cell_data(cell_data):
@@ -186,6 +203,50 @@ def fortran_exponent(text: str, lower: str = "e") -> str:
     either. The C++ twin is ``detail::fortran_exponent_to_e``.
     """
     return text.replace("D", "E").replace("d", lower)
+
+
+def fortran_real(text: str) -> float:
+    """The number a Fortran program wrote: ``1.5D+03``, and ``1.5-103``, whose
+    three-digit exponent took the place of its letter. ``ValueError`` when
+    *text* is not one. The C++ twin is ``detail::card_to_real_view``.
+
+    :param text: the number's text, with or without blanks around it.
+    """
+    spelled = fortran_exponent(text.strip())
+    try:
+        return float(spelled)
+    except ValueError:
+        at = max(spelled.rfind("+"), spelled.rfind("-"))
+        if at <= 0 or spelled[at - 1] in "eE":
+            raise
+        return float(spelled[:at] + "E" + spelled[at:])
+
+
+def shallow_copy(mesh):
+    """A mesh that shares every array with ``mesh`` but has its own lists and dicts, for a
+    writer to change what it holds without the caller's mesh changing."""
+    out = copy.copy(mesh)
+    out.cells = list(mesh.cells)
+    out.point_data = dict(mesh.point_data)
+    out.cell_data = {name: list(blocks) for name, blocks in mesh.cell_data.items()}
+    out.field_data = dict(mesh.field_data)
+    out.regions = list(mesh.regions)
+    out._extra_cell_sets = dict(mesh._extra_cell_sets)
+    return out
+
+
+def short_number(value, width: int = 0) -> str:
+    """The shortest of ``%.15g``, ``%.16g`` and ``%.17g`` that reads back as ``value``, or
+    fewer digits when that has more than ``width`` (0: any) characters. Twin of
+    ``detail::short_number``."""
+    for digits in (15, 16, 17):
+        text = f"{value:.{digits}g}"
+        if float(text) == value:
+            break
+    while width and len(text) > width and digits > 1:
+        digits -= 1
+        text = f"{value:.{digits}g}"
+    return text
 
 
 def unit_vector(v, zero: str = "keep") -> list:

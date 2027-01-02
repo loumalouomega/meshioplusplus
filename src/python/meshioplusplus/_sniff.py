@@ -244,12 +244,30 @@ def _has_polymesh(poly: Path) -> bool:
     return (poly / "owner").is_file() and (poly / "faces").is_file()
 
 
+def _is_amrex_header(path: Path) -> bool:
+    """Whether ``path`` is the header of an AMReX plotfile: its first line is the
+    version (``HyperCLaw-V1.1``, or a code's own name before the ``-V1.1``)."""
+    if path.name != "Header":
+        return False
+    try:
+        with open(path, "rb") as f:
+            return b"-V1.1" in f.read(128).split(b"\n")[0]
+    except OSError:
+        return False
+
+
 def _sniff_directory(path: Path) -> str:
-    """A DOLFINx VTX ``.bp`` (an ADIOS2 index and data file), an Elmer mesh
-    directory or an OpenFOAM case, by the files the readers look for; a
+    """A DOLFINx VTX ``.bp`` (an ADIOS2 index and data file), an AMReX plotfile, a Zarr
+    store, PhysicsNeMo's ``.pmsh``, an Elmer mesh directory or an OpenFOAM case, by the files the readers look for; a
     directory that looks like both of the last two, or like none, is ``""``."""
     if (path / "md.idx").is_file() and (path / "data.0").is_file():
         return "vtx"
+    if _is_amrex_header(path / "Header"):
+        return "amrex"
+    if (path / "zarr.json").is_file() or (path / ".zgroup").is_file():
+        return "zarr"
+    if (path / "meta.json").is_file() and (path / "_tensordict").is_dir():
+        return "pmsh"
 
     def is_partitioning(p):
         return p.name.startswith("partitioning.") and (p / "part.1.header").is_file()
@@ -279,6 +297,8 @@ def _sniff_format_py(path) -> str:
     # The header of an Elmer mesh directory stands for the directory.
     if path.name == "mesh.header" and path.is_file():
         return "elmer"
+    if _is_amrex_header(path):
+        return "amrex"
     # Z88's input and output files have fixed names.
     if is_z88_filename(path) and path.is_file():
         return "z88"
@@ -297,6 +317,9 @@ def _sniff_format_py(path) -> str:
     # Tecplot binary (.plt): "#!TDV" and a three-character version.
     if head[:5] == b"#!TDV":
         return "tecplot"
+    # Nek5000: a field file (#std) or a binary mesh.
+    if head[:5] in (b"#std ", b"#v002", b"#v004"):
+        return "nek5000"
     # Tecplot SZL (.szplt): "#!SZPLT", read through TecIO.
     if head[:7] == b"#!SZPLT":
         return "szplt"
@@ -362,6 +385,11 @@ def _sniff_format_py(path) -> str:
             return "vts"
         if b"RectilinearGrid" in head:
             return "vtr"
+        # The longer name first: it contains the other.
+        if b"vtkPartitionedDataSetCollection" in head:
+            return "vtpc"
+        if b"vtkPartitionedDataSet" in head:
+            return "vtpd"
         if b"MultiBlockDataSet" in head:
             return "vtm"
     if b"<Xdmf" in head:
@@ -479,6 +507,16 @@ def sniff_format(path) -> str:
 
 #: The confidence levels of a detection report, best first.
 DETECT_CONFIDENCES = ("certain", "likely", "guess")
+
+
+def is_netcdf(path) -> bool:
+    """Whether ``path`` is a netCDF container, classic or HDF5-based. The magic
+    numbers of the core's ``registry_is_netcdf``."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(4) in (b"CDF\x01", b"CDF\x02", b"CDF\x05", b"\x89HDF")
+    except OSError:
+        return False
 
 
 def detect(path) -> list:

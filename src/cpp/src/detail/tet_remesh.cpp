@@ -33,8 +33,7 @@
 #include "predicates.hpp"
 #include "surface_classify.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -494,8 +493,7 @@ bool TetRemeshStore::CheckInvariants(std::string& rWhy,
     std::vector<FaceRec> recs;
     for (std::size_t t = 0; t < mTets.size(); ++t)
         if (mTetAlive[t])
-            for (int k = 0; k < 4; ++k) {
-                const auto& f = kTetrmOppositeFace[k];
+            for (const auto& f : kTetrmOppositeFace) {
                 recs.push_back({tri_key(mTets[t][static_cast<std::size_t>(f[0])],
                                         mTets[t][static_cast<std::size_t>(f[1])],
                                         mTets[t][static_cast<std::size_t>(f[2])]),
@@ -548,5 +546,4 @@ bool TetRemeshStore::CheckInvariants(std::string& rWhy,
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

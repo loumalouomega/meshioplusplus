@@ -28,8 +28,7 @@
 // Project includes
 #include "meshioplusplus/detail/node_order.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -255,6 +254,10 @@ const std::vector<NodeOrderSource>& node_order_sources() {
                                                  9,  10, 11, 16, 17, 18, 19, 12, 13,
                                                  14, 15, 23, 24, 25, 26, 21, 22, 20}},
         {"exodus", "wedge15", D::ToMeshio, {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11}},
+        {"exodus",
+         "wedge18",
+         D::ToMeshio,
+         {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 14, 9, 10, 11, 15, 16, 17}},
         // MOAB `.h5m`: MOAB's canonical numbering (CN, `MBCNArrays.hpp`) lists the
         // corners, then a node per edge in its edge order, then per face, then the
         // body: the vertical edges of a prism or hexahedron before the top ring, and
@@ -314,5 +317,4 @@ std::vector<std::pair<std::string_view, std::string_view>> node_order_keys() {
     return keys;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

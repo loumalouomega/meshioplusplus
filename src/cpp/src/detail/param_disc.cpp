@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <set>
 #include <utility>
 #include <vector>
@@ -34,12 +35,11 @@
 #include "sparse_solve.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
-constexpr double kPdPi = 3.14159265358979323846;
+constexpr double kPdPi = std::numbers::pi;
 
 // The vertices the triangles use, ascending.
 std::vector<std::size_t> pd_used(const std::vector<PatchTri>& rTris) {
@@ -642,5 +642,4 @@ DiscParam param_ladder(const std::vector<PatchVec>& rPts, const std::vector<Patc
     return out;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

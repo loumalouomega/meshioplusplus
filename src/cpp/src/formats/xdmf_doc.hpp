@@ -55,8 +55,7 @@
 #include "meshioplusplus/exceptions.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 
-namespace meshioplusplus {
-namespace xdmfdetail {
+namespace meshioplusplus::xdmfdetail {
 
 // Helpers here are `xdmf_`-prefixed because the single-header amalgamation
 // concatenates every src/cpp/src/**.cpp into one translation unit.
@@ -69,7 +68,7 @@ namespace xdmfdetail {
 inline std::vector<std::size_t> xdmf_parse_dims(const std::string& rS) {
     std::vector<std::size_t> dims;
     auto iss = detail::make_classic_istringstream(rS);
-    std::int64_t v;
+    std::int64_t v = 0;
     while (iss >> v) {
         // A negative extent cast to size_t wraps to a huge count, and the product
         // of the extents would then wrap or ask for an allocation no allocator
@@ -91,6 +90,7 @@ struct XdmfDoc {
     pugi::xml_node mMeshGrid;            ///< Grid holding `<Topology>`/`<Geometry>`.
     pugi::xml_node mCollection;          ///< The temporal collection, if the file has one.
     std::vector<pugi::xml_node> mSteps;  ///< Temporal-collection children, in file order.
+    std::vector<pugi::xml_node> mGrids;  ///< Every `<Grid>` of the domain, in file order.
 };
 
 /**
@@ -109,8 +109,7 @@ struct XdmfDoc {
  *
  * @param rDoc The parsed document.
  * @return The resolved grids.
- * @throws ReadError if the document is not an XDMF 2/3 document with a `<Grid>`,
- *         or if a temporal collection carries no mesh grid at all.
+ * @throws ReadError if the document is not an XDMF 2/3 document with a `<Grid>`.
  */
 inline XdmfDoc xdmf_resolve(const pugi::xml_document& rDoc) {
     pugi::xml_node root = rDoc.child("Xdmf");
@@ -122,7 +121,9 @@ inline XdmfDoc xdmf_resolve(const pugi::xml_document& rDoc) {
 
     pugi::xml_node domain = root.child("Domain");
     pugi::xml_node first, uniform, collection;
+    XdmfDoc out;
     for (pugi::xml_node g : domain.children("Grid")) {
+        out.mGrids.push_back(g);
         if (!first)
             first = g;
         const std::string gtype = g.attribute("GridType").value();
@@ -130,14 +131,13 @@ inline XdmfDoc xdmf_resolve(const pugi::xml_document& rDoc) {
             std::string(g.attribute("CollectionType").value()) == "Temporal") {
             if (!collection)
                 collection = g;
-        } else if (gtype == "Uniform" && !uniform) {
+        } else if ((gtype == "Uniform" || (gtype.empty() && !g.child("Grid"))) && !uniform) {
             uniform = g;
         }
     }
     if (!first)
         throw ReadError("XDMF: missing <Grid>");
 
-    XdmfDoc out;
     out.mCollection = collection;
     if (!collection) {
         out.mMeshGrid = first;
@@ -149,16 +149,15 @@ inline XdmfDoc xdmf_resolve(const pugi::xml_document& rDoc) {
     if (!out.mMeshGrid) {
         // No sibling mesh grid: take the first uniform grid inside the
         // collection, which is where a writer that repeats the geometry per
-        // step puts it.
+        // step puts it. Steps that are collections themselves have none.
         for (pugi::xml_node s : out.mSteps) {
-            if (std::string(s.attribute("GridType").value()) == "Uniform") {
+            const std::string gtype = s.attribute("GridType").value();
+            if (gtype == "Uniform" || (gtype.empty() && !s.child("Grid"))) {
                 out.mMeshGrid = s;
                 break;
             }
         }
     }
-    if (!out.mMeshGrid)
-        throw ReadError("XDMF: temporal collection carries no mesh grid");
     return out;
 }
 
@@ -220,5 +219,4 @@ inline XdmfGridCounts xdmf_grid_counts(const pugi::xml_node& rMeshGrid) {
     return out;
 }
 
-}  // namespace xdmfdetail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::xdmfdetail

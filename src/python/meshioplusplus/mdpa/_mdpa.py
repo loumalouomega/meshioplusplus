@@ -66,6 +66,7 @@ See: <https://github.com/KratosMultiphysics/Kratos/issues/5365>.
 """
 
 import io
+import math
 
 import numpy as np
 
@@ -349,6 +350,39 @@ for k in _kratos_conditions_to_meshio_type:
     local_dimension_types[k] = 2 if "2D" in k else 3
 
 
+def _split_data_line(line):
+    """The tokens of a data line, Kratos' ``[3](x,y,z)`` (or ``[m,n]((..),(..))``) as
+    its numbers, and whether they start right after the id, with no ``fixed`` column."""
+    head, bracket, rest = line.partition("[")
+    if not bracket or "]" not in rest:
+        return line.split(), False
+    values = rest.partition("]")[2]
+    for c in "(),":
+        values = values.replace(c, " ")
+    ids = head.split()
+    return ids + values.split(), len(ids) == 1
+
+
+def _value_text(values, name):
+    """One value, or several the way Kratos reads a vector: ``[3](x,y,z)``.
+
+    A square number of them under a name ending in _MATRIX or _TENSOR, as those
+    of Kratos' matrix variables do, is a matrix: ``[2,2]((a,b),(c,d))``.
+    """
+    values = np.asarray(values).reshape(-1)
+    if values.size == 1:
+        return str(values[0])
+    side = math.isqrt(values.size)
+    if name.endswith(("_MATRIX", "_TENSOR")) and side * side == values.size:
+        rows = values.reshape(side, side)
+        return f"[{side},{side}]({','.join(_tuple_text(row) for row in rows)})"
+    return f"[{values.size}]{_tuple_text(values)}"
+
+
+def _tuple_text(values):
+    return f"({','.join(map(str, values))})"
+
+
 def _parse_generic_data_block(
     f,
     block_end_str,
@@ -391,7 +425,7 @@ def _parse_generic_data_block(
     Notes
     -----
     - Data lines are parsed based on the number of components inferred from the first valid data line.
-    - For NodalData, if a "fixed" status is detected, an additional array
+    - For NodalData, if some node is fixed, an additional array
       `{variable_name}_fixed_status` is populated.
     - Malformed lines or lines with incorrect Kratos IDs are skipped with a warning.
     - Arrays are initialized with NaNs (for float data) or zeros (for integer/flag data)
@@ -417,9 +451,10 @@ def _parse_generic_data_block(
         line_content = stripped_line.split("//", 1)[0].strip()
         if not line_content:
             continue
-        data_parts_str = line_content.split()
+        data_parts_str, direct = _split_data_line(line_content)
         if not data_parts_str:
             continue
+        may_be_fixed = is_nodal_data and not direct
         try:
             entity_id_1_based = int(data_parts_str[0])
         except ValueError:
@@ -463,24 +498,24 @@ def _parse_generic_data_block(
                 except ValueError:
                     pass
                 if (
-                    is_nodal_data
+                    may_be_fixed
                     and (is_fixed_candidate == 0 or is_fixed_candidate == 1)
                     and len(values_and_maybe_fixed_str) > 1
                 ):
                     current_is_fixed_val = is_fixed_candidate
-                    fixed_status_present_overall = True
+                    fixed_status_present_overall |= is_fixed_candidate == 1
                     actual_values_str = values_and_maybe_fixed_str[1:]
                 else:
                     actual_values_str = values_and_maybe_fixed_str
                 num_components = len(actual_values_str)
             first_data_line_processed = True
         else:
-            if is_nodal_data and len(values_and_maybe_fixed_str) == num_components + 1:
+            if may_be_fixed and len(values_and_maybe_fixed_str) == num_components + 1:
                 try:
                     is_fixed_candidate = int(values_and_maybe_fixed_str[0])
                     if is_fixed_candidate == 0 or is_fixed_candidate == 1:
                         current_is_fixed_val = is_fixed_candidate
-                        fixed_status_present_overall = True
+                        fixed_status_present_overall |= is_fixed_candidate == 1
                         actual_values_str = values_and_maybe_fixed_str[1:]
                     else:
                         actual_values_str = values_and_maybe_fixed_str
@@ -2003,6 +2038,24 @@ def _compute_blocks_name(mesh, cells_to_iterate):
     return bname
 
 
+def _block_cell_data(mesh, cells):
+    """The cell data of each block, ``{name: array}``.
+
+    ``cell_data`` may be the library's ``{name: [array per block]}`` or this
+    reader's ``{cell type: {name: array}}``, whose arrays belong to the one block
+    of the type.
+    """
+    data = getattr(mesh, "cell_data", None) or {}
+    named = {k: v for k, v in data.items() if not isinstance(v, dict)}
+    return [
+        {
+            **(data[cb.type] if isinstance(data.get(cb.type), dict) else {}),
+            **{k: np.asarray(v[ib]) for k, v in named.items() if ib < len(v)},
+        }
+        for ib, cb in enumerate(cells)
+    ]
+
+
 def _write_elements_and_conditions(fh, mesh, cells_to_write, written_node_ids=None):
     """
     Writes "Elements" and "Conditions" blocks to an MDPA file stream.
@@ -2049,13 +2102,10 @@ def _write_elements_and_conditions(fh, mesh, cells_to_write, written_node_ids=No
         {}
     )  # Map (meshio_type, local_idx_in_block) to written MDPA ID
     bname = _compute_blocks_name(mesh, cells_to_write)
-    cell_data = (
-        mesh.cell_data if (hasattr(mesh, "cell_data") and mesh.cell_data) else {}
-    )
+    block_data = _block_cell_data(mesh, cells_to_write)
     preserve_entity_ids = all(
-        "mdpa:id" in cell_data.get(cb.type, {})
-        and len(cell_data[cb.type]["mdpa:id"]) == len(cb.data)
-        for cb in cells_to_write
+        "mdpa:id" in data and len(data["mdpa:id"]) == len(cb.data)
+        for data, cb in zip(block_data, cells_to_write)
     )
     global_element_id_counter = 1
     global_condition_id_counter = 1
@@ -2078,7 +2128,7 @@ def _write_elements_and_conditions(fh, mesh, cells_to_write, written_node_ids=No
         fh.write(line.encode())
         for ie, node_indices_for_cell in enumerate(cell_block.data):
             if preserve_entity_ids:
-                eid = int(cell_data[cell_block.type]["mdpa:id"][ie])
+                eid = int(block_data[ib]["mdpa:id"][ie])
             elif entity_block_type == "Elements":
                 eid = global_element_id_counter
                 global_element_id_counter += 1
@@ -2097,15 +2147,11 @@ def _write_elements_and_conditions(fh, mesh, cells_to_write, written_node_ids=No
                 )
             seen_ids.add(eid)
             mdpa_written_entity_ids[(cell_block.type, ie)] = eid
+            mdpa_written_entity_ids[(ib, ie)] = eid
             property_id_to_write = 0  # Default property ID
 
-            if (
-                mesh.cell_data
-                and cell_block.type in mesh.cell_data
-                and "gmsh:physical" in mesh.cell_data[cell_block.type]
-                and ie < len(mesh.cell_data[cell_block.type]["gmsh:physical"])
-            ):
-                gmsh_tag = mesh.cell_data[cell_block.type]["gmsh:physical"][ie]
+            if ie < len(block_data[ib].get("gmsh:physical", ())):
+                gmsh_tag = block_data[ib]["gmsh:physical"][ie]
                 # Check if a corresponding Properties block exists for this gmsh_tag
                 if mesh.field_data and f"properties_{gmsh_tag}" in mesh.field_data:
                     property_id_to_write = gmsh_tag
@@ -2427,12 +2473,12 @@ def _write_data_generic(
         Name of the variable being written (e.g., "DISPLACEMENT", "PRESSURE").
     data_array_dict : dict
         For NodalData: `{"_node_": data_array}`.
-        For Elemental/ConditionalData: `{meshio_cell_type: data_array, ...}`.
+        For Elemental/ConditionalData: `{block index: data_array, ...}`.
     fixed_status_dict : dict or None
         For NodalData, contains `{"{variable_name}_fixed_status": array_of_bools}`
         if fixed statuses are present. Otherwise None.
     entity_id_map : dict or list
-        For Elemental/ConditionalData: a `{(meshio_cell_type, local_idx_in_block): id}`
+        For Elemental/ConditionalData: a `{(block index, local_idx_in_block): id}`
         dict (from `_write_elements_and_conditions`).
         For NodalData: the per-row written node ids (from `_write_nodes`), or
         `None` to fall back to `row + 1`.
@@ -2460,17 +2506,13 @@ def _write_data_generic(
             mdpa_id = (
                 entity_id_map[local_idx] if entity_id_map is not None else local_idx + 1
             )
-            line = f"  {mdpa_id}"
-            if (
+            # Kratos reads the fixed column of every node, whether it says so or not.
+            fixed = (
                 fixed_status_array is not None
                 and local_idx < len(fixed_status_array)
-                and fixed_status_array[local_idx] != -1
-            ):
-                line += f" {fixed_status_array[local_idx]}"
-            if is_scalar:
-                line += f" {values}"
-            else:
-                line += " " + " ".join(map(str, values))
+                and fixed_status_array[local_idx] > 0
+            )
+            line = f"  {mdpa_id} {int(fixed)} {_value_text(values, variable_name)}"
             fh.write(line.encode())
             fh.write(b"\n")
     else:
@@ -2486,15 +2528,10 @@ def _write_data_generic(
                 mdpa_id = entity_id_map.get((cell_type, local_idx))
                 if mdpa_id is None:
                     warn(
-                        f"Could not find MDPA ID for {cell_type} index {local_idx} for {variable_name}. Skipping."
+                        f"Could not find MDPA ID for block {cell_type} index {local_idx} for {variable_name}. Skipping."
                     )
                     continue
-                line = f"  {mdpa_id}"
-                if is_scalar:
-                    line += f" {values}"
-                else:
-                    line += " " + " ".join(map(str, values))
-                fh.write(line.encode())
+                fh.write(f"  {mdpa_id} {_value_text(values, variable_name)}".encode())
                 fh.write(b"\n")
     fh.write(f"End {block_name_prefix}\n\n".encode())
 
@@ -2667,33 +2704,25 @@ def write(filename, mesh, float_fmt=".16e", binary=False):
                     written_node_ids,
                     True,
                 )
-        if hasattr(mesh, "cell_data") and mesh.cell_data:
-            bname_map = _compute_blocks_name(mesh, cells_to_write)
-            for ib, cell_block in enumerate(cells_to_write):
-                cell_type_str = cell_block.type
-                if cell_type_str in mesh.cell_data:
-                    for var_name, data_array in mesh.cell_data[cell_type_str].items():
-                        if (
-                            var_name.startswith("gmsh:")
-                            or var_name.endswith("_tag")
-                            or var_name == "mdpa:id"
-                        ):
-                            continue
-                        block_kind_name = bname_map[ib].get("entity", "Elements")
-                        data_block_name = (
-                            "ElementalData"
-                            if block_kind_name == "Elements"
-                            else "ConditionalData"
-                        )
-                        _write_data_generic(
-                            fh,
-                            data_block_name,
-                            var_name,
-                            {cell_type_str: data_array},
-                            None,
-                            mdpa_written_entity_ids,
-                            False,
-                        )
+        bname_map = _compute_blocks_name(mesh, cells_to_write)
+        for ib, data in enumerate(_block_cell_data(mesh, cells_to_write)):
+            elements = bname_map[ib].get("entity", "Elements") == "Elements"
+            for var_name, data_array in data.items():
+                if (
+                    var_name.startswith("gmsh:")
+                    or var_name.endswith("_tag")
+                    or var_name == "mdpa:id"
+                ):
+                    continue
+                _write_data_generic(
+                    fh,
+                    "ElementalData" if elements else "ConditionalData",
+                    var_name,
+                    {ib: data_array},
+                    None,
+                    mdpa_written_entity_ids,
+                    False,
+                )
         _write_submodelparts(
             fh, mesh, cells_to_write, mdpa_written_entity_ids, written_node_ids
         )

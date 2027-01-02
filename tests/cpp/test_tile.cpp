@@ -37,6 +37,7 @@
 #include <gtest/gtest.h>
 
 // Project includes
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "../../src/cpp/src/detail/json_value.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
@@ -151,7 +152,9 @@ std::vector<float> floats(const Tile& rTile, const std::string& rAttribute) {
     const JsonValue& view = at(rTile.mGltf, "bufferViews")
                                 .mItems[static_cast<std::size_t>(at(acc, "bufferView").mInteger)];
     std::vector<float> out(static_cast<std::size_t>(at(view, "byteLength").mInteger) / 4);
-    std::memcpy(out.data(), rTile.mBin.data() + at(view, "byteOffset").mInteger, out.size() * 4);
+    const char* p = rTile.mBin.data() + at(view, "byteOffset").mInteger;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = meshioplusplus::detail::load_le<float>(p + 4 * i);
     return out;
 }
 
@@ -164,13 +167,9 @@ std::vector<std::uint32_t> indices(const Tile& rTile) {
     std::vector<std::uint32_t> out(static_cast<std::size_t>(at(acc, "count").mInteger));
     const char* p = rTile.mBin.data() + at(view, "byteOffset").mInteger;
     for (std::size_t i = 0; i < out.size(); ++i)
-        if (at(acc, "componentType").mInteger == 5123) {
-            std::uint16_t v = 0;
-            std::memcpy(&v, p + 2 * i, 2);
-            out[i] = v;
-        } else {
-            std::memcpy(&out[i], p + 4 * i, 4);
-        }
+        out[i] = at(acc, "componentType").mInteger == 5123
+                     ? meshioplusplus::detail::load_le<std::uint16_t>(p + 2 * i)
+                     : meshioplusplus::detail::load_le<std::uint32_t>(p + 4 * i);
     return out;
 }
 
@@ -526,6 +525,35 @@ TEST_F(TileDirectory, OverwritingRemovesOnlyAnEarlierTileset) {
                                            "tiles/1/readme.glb"}));
     EXPECT_THROW(tile(sheet(4), (dir / "notes.txt").string(), over), std::invalid_argument);
     EXPECT_THROW(tile(sheet(4), ""), std::invalid_argument);
+}
+
+TEST_F(TileDirectory, MeshoptTilesReadLikePlainOnes) {
+    const Mesh mesh = sheet(40);
+    TileOptions packed = options(400);
+    packed.mCompression = GltfCompression::Meshopt;
+    TileFiles files;
+    try {
+        files = tile_files(mesh, packed);
+    } catch (const Unsupported&) {
+        GTEST_SKIP() << "build has no meshoptimizer";
+    }
+    const TileFiles plain = tile_files(mesh, options(400));
+    ASSERT_EQ(files.mFiles.size(), plain.mFiles.size());
+    EXPECT_LT(files.mReport.mNumBytes, plain.mReport.mNumBytes);
+    fs::create_directories(mDir);
+    for (std::size_t i = 0; i < files.mFiles.size(); ++i) {
+        ASSERT_EQ(files.mFiles[i].mPath, plain.mFiles[i].mPath);
+        if (!files.mFiles[i].mPath.ends_with(".glb"))
+            continue;
+        std::vector<Mesh> read;
+        for (const TileFiles* p_set : {&std::as_const(files), &plain}) {
+            const std::string path = (fs::path(mDir) / "tile.glb").string();
+            std::ofstream(path, std::ios::binary) << p_set->mFiles[i].mBytes;
+            read.push_back(read_gltf(path));
+        }
+        EXPECT_TRUE(mt::same_bytes(read[0].Points(), read[1].Points()));
+        EXPECT_EQ(read[0].Cells(0).NumCells(), read[1].Cells(0).NumCells());
+    }
 }
 
 TEST(Tile, VolumesAreTiledByTheirSkin) {

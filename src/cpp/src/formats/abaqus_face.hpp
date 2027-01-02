@@ -54,7 +54,9 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
         return 0;
     if (rFace == "SNEG")
         return 1;
-    if (rFace.size() < 2 || rFace[0] != 'S')
+    // Shells name their edges E1, E2, ...; plane elements theirs S1, S2, ...
+    const bool edge = !rFace.empty() && rFace[0] == 'E';
+    if (rFace.size() < 2 || (rFace[0] != 'S' && !edge))
         return -1;
     int n = 0;
     for (std::size_t k = 1; k < rFace.size(); ++k) {
@@ -77,6 +79,9 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
     // wedge: Abaqus S1=1-2-3, S2=4-5-6, S3=1-2-5-4, S4=2-3-6-5, S5=3-1-4-6
     //        meshio++ 0={0,2,1} 1={3,4,5} 2={0,1,4,3} 3={1,2,5,4} 4={2,0,3,5}
     static const int wedge[5] = {0, 1, 2, 3, 4};
+    // pyramid: Abaqus S1=1-2-3-4, S2=1-5-2, S3=2-5-3, S4=3-5-4, S5=4-5-1
+    //          meshio++ 0={0,3,2,1} 1={0,1,4} 2={1,2,4} 3={2,3,4} 4={3,0,4}
+    static const int pyramid[5] = {0, 1, 2, 3, 4};
     // 2-D elements: Abaqus numbers the edges 1-2, 2-3, ... in the same order
     // detail/cell_edges.hpp does.
     static const int identity[9] = {0, 1, 2, 3, 4, 5, 6, 7, 8};
@@ -92,6 +97,9 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
     } else if (rCellType == "wedge" || rCellType == "wedge15") {
         table = wedge;
         count = 5;
+    } else if (rCellType == "pyramid" || rCellType == "pyramid13") {
+        table = pyramid;
+        count = 5;
     } else if (rCellType == "triangle" || rCellType == "triangle6") {
         table = identity;
         count = 3;
@@ -99,13 +107,18 @@ inline int abaqus_face_index(const std::string& rCellType, const std::string& rF
         table = identity;
         count = 4;
     }
-    if (table == nullptr || s >= count)
+    if (table == nullptr || s >= count || (edge && table != identity))
         return -1;
     return table[s];
 }
 
-/// The inverse of `abaqus_face_index`, for the writer.
-inline std::string abaqus_face_name(const std::string& rCellType, std::int64_t Facet) {
+/// The inverse of `abaqus_face_index`, for the writers; @p Shell names the edges of a shell.
+inline std::string abaqus_face_name(const std::string& rCellType, std::int64_t Facet,
+                                    bool Shell = false) {
+    if (Shell) {
+        const std::string edge = "E" + std::to_string(Facet + 1);
+        return abaqus_face_index(rCellType, edge) == static_cast<int>(Facet) ? edge : std::string();
+    }
     for (int n = 1; n <= 6; ++n) {
         const std::string face = "S" + std::to_string(n);
         if (abaqus_face_index(rCellType, face) == static_cast<int>(Facet))

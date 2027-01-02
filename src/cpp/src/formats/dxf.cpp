@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <map>
+#include <numbers>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -47,7 +48,7 @@ namespace meshioplusplus {
 namespace {
 
 using DxfV3 = detail::Vec3;
-constexpr double kDxfPi = 3.14159265358979323846;
+constexpr double kDxfPi = std::numbers::pi;
 constexpr int kDxfCircleSegments = 64;
 constexpr std::array<std::pair<int, double>, 11> kDxfUnits{{{1, 0.0254},
                                                             {2, 0.3048},
@@ -95,7 +96,7 @@ public:
     explicit DxfOut(int Handle) : mHandle(Handle) {}
     void Pair(int Code, const std::string& rValue) {
         char buf[16];
-        std::snprintf(buf, sizeof(buf), "%3d", Code);
+        (void)std::snprintf(buf, sizeof(buf), "%3d", Code);
         mText += buf;
         mText += '\n';
         mText += rValue;
@@ -104,7 +105,7 @@ public:
     void Pair(int Code, long long Value) { Pair(Code, std::to_string(Value)); }
     std::string Next() {
         char buf[24];
-        std::snprintf(buf, sizeof(buf), "%X", static_cast<unsigned>(mHandle));
+        (void)std::snprintf(buf, sizeof(buf), "%X", static_cast<unsigned>(mHandle));
         ++mHandle;
         return buf;
     }
@@ -226,7 +227,7 @@ std::string dxf_document(const Mesh& rMesh) {
     out.Pair(9, "$HANDSEED");
     {
         char buf[24];
-        std::snprintf(buf, sizeof(buf), "%X", static_cast<unsigned>(body.Handle()));
+        (void)std::snprintf(buf, sizeof(buf), "%X", static_cast<unsigned>(body.Handle()));
         out.Pair(5, buf);
     }
     out.Pair(9, "$INSUNITS");
@@ -427,6 +428,7 @@ struct DxfReader {
     }
     void Polyline(const std::vector<DxfV3>& rPts, bool Closed, std::int64_t Entity, int Kind) {
         std::vector<std::int64_t> ids;
+        ids.reserve(rPts.size());
         for (const DxfV3& r_p : rPts)
             ids.push_back(Point(r_p));
         if (Closed && !ids.empty())

@@ -384,8 +384,8 @@ CutInput cut_prepare(const Mesh& rMesh, const CutOptions& rOptions) {
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
         const std::string type = cells.Type();
-        const bool polyhedron = cells.IsPolyhedron() || type.rfind("polyhedron", 0) == 0;
-        const bool polygon = !polyhedron && type.rfind("polygon", 0) == 0;
+        const bool polyhedron = cells.IsPolyhedron() || type.starts_with("polyhedron");
+        const bool polygon = !polyhedron && type.starts_with("polygon");
         if (cells.NumCells() > 0 && (polyhedron || (polygon && in.mTdim <= 2)))
             throw Unsupported(std::string(kCutPrefix) +
                               "polygon and polyhedron cells are not cut ('" + type +

@@ -11,7 +11,7 @@ function m = read(path, varargin)
 %     'mmap'          'auto', 'on' or 'off'
 %     'time_step'     0-based time step of a transient file (0)
 %     'lenient'       accept recoverable format violations (false)
-%     'piece'         keep one 0-based piece of a partitioned file ([] merges)
+%     'piece'         keep one 0-based piece of a partitioned file, or base of a CGNS one ([] merges)
 %     'drop_ghosts'   drop ghost (halo) cells of .pvtu/.pvtp/.pvd (false)
 
     o = mio.internal.opts(varargin, {'format', [], 'points_only', false, ...

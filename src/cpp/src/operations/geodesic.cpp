@@ -78,7 +78,7 @@ std::vector<std::int64_t> geo_region_points(const Mesh& rMesh, const Region& rR)
             out.insert(out.end(), ids.begin(), ids.end());
         }
     } else {
-        CellType type;
+        CellType type{};
         for (std::size_t i = 0; i < count; ++i)
             if (detail::facet_nodes(rMesh, detail::read_int(rR.mEntries, i * 2),
                                     detail::read_int(rR.mEntries, i * 2 + 1), type, ids))

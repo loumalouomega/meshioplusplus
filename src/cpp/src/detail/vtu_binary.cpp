@@ -19,6 +19,7 @@
 // System includes
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include <limits>
 #include <ostream>
@@ -44,10 +45,10 @@
 #include "meshioplusplus/parallel.hpp"
 
 // Project includes (private, not installed)
+#include "read_limits.hpp"
 #include "vtu_decode.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 const char* b64_table() {
     return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -106,7 +107,7 @@ const std::array<int8_t, 256>& vtub_b64_inverse() {
     // hand-rolled "static bool init" it replaces was a data race when two
     // threads decoded at once (C, Fortran, Julia or R callers).
     static const std::array<int8_t, 256> inv = [] {
-        std::array<int8_t, 256> t;
+        std::array<int8_t, 256> t{};
         t.fill(-1);
         const char* tbl = b64_table();
         for (int i = 0; i < 64; ++i)
@@ -272,11 +273,11 @@ const char* vtk_codec_name(VtkCodec codec) {
 std::vector<unsigned char> zlib_compress_block(const unsigned char* pSrc, std::size_t n) {
     uLongf bound = compressBound(static_cast<uLong>(n));
     std::vector<unsigned char> out(bound);
-    uLongf destLen = bound;
-    int r = compress(out.data(), &destLen, pSrc, static_cast<uLong>(n));
+    uLongf dest_len = bound;
+    int r = compress(out.data(), &dest_len, pSrc, static_cast<uLong>(n));
     if (r != Z_OK)
         throw WriteError("zlib compression failed");
-    out.resize(destLen);
+    out.resize(dest_len);
     return out;
 }
 
@@ -288,11 +289,11 @@ std::vector<unsigned char> zlib_compress_block(const unsigned char* pSrc, std::s
 std::vector<unsigned char> zlib_decompress(const unsigned char* pSrc, std::size_t n,
                                            std::size_t expected) {
     std::vector<unsigned char> out(expected);
-    uLongf destLen = static_cast<uLongf>(expected);
-    int r = uncompress(out.data(), &destLen, pSrc, static_cast<uLong>(n));
+    uLongf dest_len = static_cast<uLongf>(expected);
+    int r = uncompress(out.data(), &dest_len, pSrc, static_cast<uLong>(n));
     if (r != Z_OK)
         throw ReadError("zlib decompression failed");
-    out.resize(destLen);
+    out.resize(dest_len);
     return out;
 }
 #endif  // MESHIOPLUSPLUS_HAS_ZLIB
@@ -415,6 +416,7 @@ std::vector<unsigned char> lzma_decompress(const unsigned char* pSrc, std::size_
 
 bool vtk_codec_available(VtkCodec codec) {
     switch (codec) {
+        // NOLINTNEXTLINE(bugprone-branch-clone): one build option each
         case VtkCodec::None:
             return true;
         case VtkCodec::Zlib:
@@ -423,6 +425,7 @@ bool vtk_codec_available(VtkCodec codec) {
 #else
             return false;
 #endif
+        // NOLINTNEXTLINE(bugprone-branch-clone): one build option each
         case VtkCodec::LZ4:
 #ifdef MESHIOPLUSPLUS_HAS_LZ4
             return true;
@@ -539,12 +542,35 @@ std::vector<unsigned char> vtk_codec_decompress_block(VtkCodec codec, const unsi
     throw ReadError(vtk_codec_missing_message(codec, /*for_write=*/false));
 }
 
+/// The size of the last block a compressed array's header gives. VTK writes 0 when the
+/// data fill it, its "no partial block" (so an array of exactly 32768 bytes does).
+std::uint64_t vtub_last_block(std::uint64_t Declared, std::uint64_t MaxBlock) {
+    return Declared == 0 ? MaxBlock : Declared;
+}
+
 std::uint64_t read_uint_le(const unsigned char* pP, std::size_t isz) {
     std::uint64_t v = 0;
     for (std::size_t i = 0; i < isz; ++i)
         v |= static_cast<std::uint64_t>(pP[i]) << (8 * i);
     return v;
 }
+
+namespace {
+
+/// A block-header item of `Hsz` bytes in this machine's byte order, which is also the
+/// payload's: a file of the other order is decoded by `vtu_read_data_array`.
+std::uint64_t vtub_get(const unsigned char* pP, std::size_t Hsz) {
+    if constexpr (std::endian::native == std::endian::little) {
+        return read_uint_le(pP, Hsz);
+    } else {
+        std::uint64_t v = 0;
+        for (std::size_t i = 0; i < Hsz; ++i)
+            v = (v << 8) | pP[i];
+        return v;
+    }
+}
+
+}  // namespace
 
 std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_t len,
                                                    std::size_t hsz) {
@@ -555,7 +581,7 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
         const std::vector<unsigned char> head = b64decode(pText, head_chars);
         if (head.size() < hsz)
             throw ReadError("VTU binary data too short");
-        const std::uint64_t total = read_uint_le(head.data(), hsz);
+        const std::uint64_t total = vtub_get(head.data(), hsz);
         std::vector<unsigned char> body = b64decode(pText + head_chars, len - head_chars);
         if (body.size() < total)
             throw ReadError("VTU binary data truncated");
@@ -565,7 +591,7 @@ std::vector<unsigned char> vtu_decode_uncompressed(const char* pText, std::size_
     std::vector<unsigned char> all = b64decode(pText, len);
     if (all.size() < hsz)
         throw ReadError("VTU binary data too short");
-    std::uint64_t total = read_uint_le(all.data(), hsz);
+    std::uint64_t total = vtub_get(all.data(), hsz);
     if (all.size() < hsz + total)
         throw ReadError("VTU binary data truncated");
     // the type names the byte element
@@ -614,7 +640,7 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
     std::vector<unsigned char> hb = b64decode(pText, first_chars);
     if (hb.size() < hsz)
         throw ReadError("VTU compressed-block header too short");
-    std::uint64_t num_blocks = read_uint_le(hb.data(), hsz);
+    std::uint64_t num_blocks = vtub_get(hb.data(), hsz);
     // Every block has an hsz-byte size in the header, so the count is bounded
     // by the text (and the header size below cannot wrap).
     if (num_blocks > len / hsz)
@@ -628,11 +654,11 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
     if (header.size() < num_header_bytes)
         throw ReadError("VTU compressed-block header truncated");
 
-    std::uint64_t max_block = read_uint_le(header.data() + hsz, hsz);
-    std::uint64_t last_block = read_uint_le(header.data() + 2 * hsz, hsz);
+    std::uint64_t max_block = vtub_get(header.data() + hsz, hsz);
+    std::uint64_t last_block = vtub_last_block(vtub_get(header.data() + 2 * hsz, hsz), max_block);
     std::vector<std::uint64_t> comp_sizes(num_blocks);
     for (std::uint64_t k = 0; k < num_blocks; ++k)
-        comp_sizes[k] = read_uint_le(header.data() + (3 + k) * hsz, hsz);
+        comp_sizes[k] = vtub_get(header.data() + (3 + k) * hsz, hsz);
 
     std::vector<unsigned char> blockdata =
         vtub_block_data(pText, len, num_header_bytes, num_header_chars);
@@ -660,6 +686,7 @@ std::vector<unsigned char> vtu_decode_blocks(const char* pText, std::size_t len,
                                          : 0;
     if (total > ceiling)
         throw ReadError("VTU compressed-block header declares an implausible size");
+    check_expansion(total, blockdata.size(), "a VTK compressed array");
     std::vector<unsigned char> out(total);
     parallel_for(
         static_cast<std::size_t>(num_blocks),
@@ -693,7 +720,7 @@ std::string vtub_b64encode_pair(const unsigned char* pHead, std::size_t nHead,
     std::string out(((len + 2) / 3) * 4, '\0');
     parallel_for(ngroups, [&](std::size_t g) {
         const std::size_t i = g * 3;
-        unsigned v;
+        unsigned v = 0;
         if (i >= nHead) {
             const unsigned char* d = pData + (i - nHead);
             v = (unsigned(d[0]) << 16) | (unsigned(d[1]) << 8) | unsigned(d[2]);
@@ -733,14 +760,16 @@ std::size_t vtu_header_bytes_for(std::uint64_t maxArrayBytes) {
 
 namespace {
 
-// One little-endian header item of `Hsz` bytes. A size that does not fit is
+// One header item of `Hsz` bytes, in the byte order of the payload. A size that does not fit is
 // refused: a UInt32 header silently truncated a 4 GiB array's byte count.
 void vtub_put(std::vector<unsigned char>& rOut, std::uint64_t Value, std::size_t Hsz) {
     if (Hsz == 4 && Value > std::numeric_limits<std::uint32_t>::max())
         throw WriteError("VTK XML: a size of " + std::to_string(Value) +
                          " does not fit a UInt32 header_type (the writer must choose UInt64)");
-    for (std::size_t b = 0; b < Hsz; ++b)
-        rOut.push_back(static_cast<unsigned char>((Value >> (8 * b)) & 0xFF));
+    for (std::size_t b = 0; b < Hsz; ++b) {
+        const std::size_t place = std::endian::native == std::endian::little ? b : Hsz - 1 - b;
+        rOut.push_back(static_cast<unsigned char>((Value >> (8 * place)) & 0xFF));
+    }
 }
 
 // The VTK block scheme: `pData` cut into 32 KiB blocks, each compressed with
@@ -1050,7 +1079,7 @@ NDArray vtub_uncompressed_ndarray(const char* pText, std::size_t len, std::size_
         throw ReadError("VTU binary data too short");
     unsigned char head[8] = {0};
     head_stream.Decode(0, hsz, head);
-    const std::uint64_t total = read_uint_le(head, hsz);
+    const std::uint64_t total = vtub_get(head, hsz);
     const std::size_t skip = separate ? 0 : hsz;
     const VtubB64 body = separate ? VtubB64(pText + head_chars, len - head_chars) : head_stream;
     if (total > body.Size() - skip)
@@ -1080,7 +1109,7 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
     const std::vector<unsigned char> hb = b64decode(pText, first_chars);
     if (hb.size() < hsz)
         throw ReadError("VTU compressed-block header too short");
-    const std::uint64_t num_blocks = read_uint_le(hb.data(), hsz);
+    const std::uint64_t num_blocks = vtub_get(hb.data(), hsz);
     if (num_blocks > len / hsz)
         throw ReadError("VTU compressed-block header declares more blocks than it holds");
     const std::size_t num_header_bytes = hsz * (3 + static_cast<std::size_t>(num_blocks));
@@ -1090,11 +1119,12 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
     const std::vector<unsigned char> header = b64decode(pText, num_header_chars);
     if (header.size() < num_header_bytes)
         throw ReadError("VTU compressed-block header truncated");
-    const std::uint64_t max_block = read_uint_le(header.data() + hsz, hsz);
-    const std::uint64_t last_block = read_uint_le(header.data() + 2 * hsz, hsz);
+    const std::uint64_t max_block = vtub_get(header.data() + hsz, hsz);
+    const std::uint64_t last_block =
+        vtub_last_block(vtub_get(header.data() + 2 * hsz, hsz), max_block);
     std::vector<std::uint64_t> comp_sizes(num_blocks);
     for (std::uint64_t k = 0; k < num_blocks; ++k)
-        comp_sizes[k] = read_uint_le(header.data() + (3 + k) * hsz, hsz);
+        comp_sizes[k] = vtub_get(header.data() + (3 + k) * hsz, hsz);
     const std::vector<unsigned char> blockdata =
         vtub_block_data(pText, len, num_header_bytes, num_header_chars);
     std::vector<std::size_t> in_off(static_cast<std::size_t>(num_blocks) + 1, 0);
@@ -1114,6 +1144,7 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
                                          : 0;
     if (total > ceiling)
         throw ReadError("VTU compressed-block header declares an implausible size");
+    check_expansion(total, blockdata.size(), "a VTK compressed array");
     const std::size_t isz = dtype_size(dt);
     const std::size_t n = isz ? total / isz : 0;
     // A payload that is not a whole number of elements (a malformed file) keeps
@@ -1148,5 +1179,4 @@ NDArray vtu_decode_ndarray(const char* pText, std::size_t len, std::size_t hsz, 
 #endif
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

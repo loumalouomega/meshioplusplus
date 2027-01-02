@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -139,14 +140,14 @@ public:
         ResetModelPartOnly();
         mStage.AddCellBlock(std::move(type), std::move(conn));
     }
-    void AddPolygonBlock(std::string type, std::vector<std::vector<std::int64_t>> rows) {
+    void AddPolygonBlock(std::string type, const std::vector<std::vector<std::int64_t>>& rRows) {
         ResetModelPartOnly();
-        mStage.AddPolygonBlock(std::move(type), std::move(rows));
+        mStage.AddPolygonBlock(std::move(type), rRows);
     }
     void AddPolyhedronBlock(std::string type,
-                            std::vector<std::vector<std::vector<std::int64_t>>> cells) {
+                            const std::vector<std::vector<std::vector<std::int64_t>>>& rCells) {
         ResetModelPartOnly();
-        mStage.AddPolyhedronBlock(std::move(type), std::move(cells));
+        mStage.AddPolyhedronBlock(std::move(type), rCells);
     }
     void AddPolygonBlock(std::string type, std::vector<std::int64_t> flat,
                          std::vector<std::int64_t> rowOffsets) {
@@ -889,14 +890,14 @@ private:
                     cells[c][f].assign(p_face, p_face + len);
                 }
             }
-            rOut.AddPolyhedronBlock(r_type, std::move(cells));
+            rOut.AddPolyhedronBlock(r_type, cells);
         } else {
             std::vector<std::vector<std::int64_t>> rows(nc);
             for (std::size_t c = 0; c < nc; ++c) {
                 const std::int64_t* p_row = rView.Row(c);
                 rows[c].assign(p_row, p_row + rView.RowSize(c));
             }
-            rOut.AddPolygonBlock(r_type, std::move(rows));
+            rOut.AddPolygonBlock(r_type, rows);
         }
     }
 
@@ -1013,7 +1014,7 @@ private:
             for (const auto& r_region : mStage.Regions().All())
                 if (r_region.mName == rName && r_region.mKind == kind) {
                     rDim = r_region.mDim;
-                    rTag = r_region.mTag;
+                    rTag = static_cast<int>(r_region.mTag);
                     return;
                 }
             rDim = -1;

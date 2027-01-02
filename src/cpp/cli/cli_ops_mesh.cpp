@@ -433,6 +433,8 @@ int cmd_measure(const std::vector<std::string>& rArgs) {
                 std::cout << (c.mPass ? "  PASS" : "  FAIL");
             std::cout << "\n";
         }
+    for (const auto& [name, reason] : r.mSkipped)
+        std::cout << "skipped: " << name << ": " << reason << "\n";
     for (const std::string& w : r.mWarnings)
         std::cout << "warning: " << w << "\n";
     return r.mNumFail > 0 ? 1 : 0;
@@ -488,6 +490,7 @@ int cmd_tile(const std::vector<std::string>& rArgs) {
                                           {"scale", {}, true},
                                           {"up-axis", {}, true},
                                           {"array", {}, true},
+                                          {"compression", {}, true},
                                           {"no-fields", {}, false},
                                           {"no-normals", {}, false},
                                           {"overwrite", {}, false},
@@ -501,6 +504,8 @@ int cmd_tile(const std::vector<std::string>& rArgs) {
     cli_opt_double(p, "scale", o.mScale);
     if (has_opt(p, "up-axis"))
         o.mUpAxis = meshioplusplus::tile_up_axis_from_name(opt_value(p, "up-axis"));
+    if (has_opt(p, "compression"))
+        o.mCompression = meshioplusplus::gltf_compression_from_name(opt_value(p, "compression"));
     o.mArrays = opt_values(p, "array");
     o.mFields = !has_flag(p, "no-fields");
     o.mNormals = !has_flag(p, "no-normals");

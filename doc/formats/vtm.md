@@ -54,7 +54,7 @@ Each piece is a standalone, independently readable `.vtu` file — open `assembl
 ## The mesh side of the deal
 
 - **`write`** carves the mesh into one piece per `CellBlock`: the piece carries that block's cells and cell_data, and the mesh's full point_data, then is pruned with `clean(remove_orphans=true)` so it only keeps the points that block actually references. A point shared by two blocks is therefore **duplicated** across their two pieces — each piece is a standalone `.vtu` by design, not a fragment that depends on its siblings. `field_data` is not carried onto pieces: it describes the whole mesh, not one block, and `.vtm` has no per-block place to put it.
-- **`read`** parses the index, reads every piece with the best available reader for its own extension (`.vtu` or `.vtp`), and combines them with [`merge()`](/merge) using `weld=false` — multiblock pieces are pre-separated by construction, not coincident-point fragments to weld back together. Cell blocks of the same meshio++ type from *different* pieces consolidate into one output block, exactly as `merge()` always does. Each piece becomes one `RegionKind::Cell` region in the merged mesh, named from the index's `name=` attribute — correct even when same-typed pieces consolidate, since it comes from `merge()`'s own per-input cell index map rather than a naive block-count assumption.
+- **`read`** parses the index, reads every piece with the best available reader for its own extension (`.vtu`, `.vtp`, or a structured `.vti`, `.vtr` or `.vts`, whose lattice is read as cells), and combines them with [`merge()`](/merge) using `weld=false` — multiblock pieces are pre-separated by construction, not coincident-point fragments to weld back together. Cell blocks of the same meshio++ type from *different* pieces consolidate into one output block, exactly as `merge()` always does. Each piece becomes one `RegionKind::Cell` region in the merged mesh, named from the index's `name=` attribute — correct even when same-typed pieces consolidate, since it comes from `merge()`'s own per-input cell index map rather than a naive block-count assumption.
 
 ```python
 back = meshioplusplus.vtm.read("assembly.vtm")
@@ -62,7 +62,7 @@ for region in back.regions:
     print(region.name, region.kind, len(region.entries))  # one "cell" region per piece
 ```
 
-Nested `<Block>` elements are read structurally (every `<DataSet>` anywhere under `<vtkMultiBlockDataSet>` is collected, in document order) but the nesting itself is not reproduced — there is nothing in the uniform mesh API to hold a block hierarchy, only the flat list of named regions above. A hand-written `.vtm` mixing `.vtu` and `.vtp` pieces reads correctly even though this writer always emits `.vtu`.
+Nested `<Block>` elements are read structurally (every `<DataSet>` anywhere under `<vtkMultiBlockDataSet>` is collected, in document order) and the names of the blocks above a piece are its region's path, `Vehicle/Wing/Skin` ([nested groups](../regions.md#nested-groups)); a named block with nothing below it is an entry of `field_data["meshio:tree"]`. The writer nests blocks by the same paths, natively. A cell in two groups is written once only by [`.vtpc`](./vtpc.md), VTK's newer container. A hand-written `.vtm` mixing `.vtu` and `.vtp` pieces reads correctly even though this writer always emits `.vtu`.
 
 ## Data mapping
 
@@ -76,7 +76,7 @@ Nested `<Block>` elements are read structurally (every `<DataSet>` anywhere unde
 
 ## Quirks & limitations
 
-Only `.vtu`/`.vtp` pieces are read; any other `file=` extension raises `ReadError` by name. A piece containing polyhedron cells is declined by the underlying `.vtu` writer, the same restriction [`.vtu`'s own page](./vtu.md#quirks-limitations) documents — a mesh with a polyhedron block cannot be written as `.vtm` either.
+Only serial VTK XML pieces (`.vtu`, `.vtp`, `.vti`, `.vtr`, `.vts`) are read; any other `file=` extension raises `ReadError` by name. A piece containing polyhedron cells is declined by the underlying `.vtu` writer, the same restriction [`.vtu`'s own page](./vtu.md#quirks-limitations) documents — a mesh with a polyhedron block cannot be written as `.vtm` either.
 
 Regions round-trip: `write` names a piece after the cell region that is exactly that block's cells (every other piece is `"block_<i>"`), and `read` attaches one region per piece, so a read file writes back under its own names. A region that is not a whole block has no piece to name and is not written (a `.vtm` holds blocks, not sets).
 

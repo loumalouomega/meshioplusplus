@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -68,8 +69,7 @@
 #include "meshioplusplus/detail/format_compat.hpp"
 #include "meshioplusplus/detail/source_location_compat.hpp"
 
-namespace meshioplusplus {
-namespace log {
+namespace meshioplusplus::log {
 
 /**
  * @brief Severity levels, ordered so a numerically larger value is louder.
@@ -276,5 +276,4 @@ void error(FormatWithLocation<std::type_identity_t<Args>...> f, Args&&... args) 
     write(Level::Error, detail::format_compat(f.mFmt, std::forward<Args>(args)...), f.mLoc);
 }
 
-}  // namespace log
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::log

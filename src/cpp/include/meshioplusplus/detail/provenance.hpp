@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -78,8 +79,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/version.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The canonical one-line provenance tag every writer emits, wrapped in each
 /// format's own comment syntax at each writer's existing header position.
@@ -329,6 +329,7 @@ struct ProvenanceSlotlessWrite {
         try {
             provenance_begin_write();
         } catch (...) {
+            // Ignored: a destructor must not throw, and only notes are lost.
         }
     }
 };
@@ -391,5 +392,4 @@ MESHIOPLUSPLUS_API ProvenanceReadResult read_provenance_lines(const std::string&
  */
 MESHIOPLUSPLUS_API ProvenanceReadResult scan_provenance_text(std::string_view text);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

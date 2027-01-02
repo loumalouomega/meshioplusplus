@@ -21,6 +21,7 @@
 // compiles under every mesh backend. See operations/diff.hpp for the contract.
 
 // System includes
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -338,13 +339,13 @@ std::vector<std::int64_t> diff_match_points(const Mesh& rA, const Mesh& rB, doub
             cell = (mx > mn) ? (mx - mn) : 1.0;
         h[d] = cell;
     }
-    auto bucket_of = [&](const detail::DoubleView& p, std::size_t i, std::int64_t out[3]) {
+    auto bucket_of = [&](const detail::DoubleView& p, std::size_t i, std::int64_t pOut[3]) {
         for (std::size_t d = 0; d < 3; ++d) {
             if (d < gdim) {
                 const double c = p[i * pdim + d];
-                out[d] = static_cast<std::int64_t>(std::floor((c - lo[d]) / h[d]));
+                pOut[d] = static_cast<std::int64_t>(std::floor((c - lo[d]) / h[d]));
             } else {
-                out[d] = 0;
+                pOut[d] = 0;
             }
         }
     };
@@ -387,7 +388,7 @@ std::vector<std::int64_t> diff_match_points(const Mesh& rA, const Mesh& rB, doub
                     for (std::int64_t ai : it->second) {
                         if (used[static_cast<std::size_t>(ai)])
                             continue;
-                        double err;
+                        double err = NAN;
                         if (within_tol(static_cast<std::size_t>(ai), j, err) && err < best_err) {
                             best_err = err;
                             best = ai;

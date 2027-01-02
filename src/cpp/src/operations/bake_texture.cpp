@@ -186,7 +186,7 @@ BakeTextureResult bake_texture(const Mesh& rMesh, const BakeTextureOptions& rOpt
     std::memcpy(bytes.Data(), png.data(), png.size());
     out.mMesh.AddFieldData("texture:png", std::move(bytes));
     if (out.mCoveredPixels == 0)
-        out.mWarnings.push_back("bake_texture: no 2-D cell covers a pixel of the texture");
+        out.mWarnings.emplace_back("bake_texture: no 2-D cell covers a pixel of the texture");
     return out;
 }
 

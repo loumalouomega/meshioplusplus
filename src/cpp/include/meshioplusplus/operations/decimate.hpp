@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -158,7 +159,7 @@ struct DecimateOptions {
     std::int64_t mTargetFaces = -1;
 
     /// Collapse only while the cheapest candidate's quadric error is at most
-    /// this (squared mesh units). Negative means unset.
+    /// this (squared distance times area). Negative means unset.
     double mMaxError = -1.0;
 
     /// Where the surviving vertex goes. Overridden to the pinned endpoint's own

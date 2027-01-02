@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -53,6 +54,13 @@
  * later step introducing a new name, dropping one, or changing an array's shape
  * is a `WriteError` naming it: VTK indexes `PointDataOffsets/<name>` by step, so a
  * short table would be a silent truncation.
+ *
+ * ### Composites
+ *
+ * With `VtkhdfType::PartitionedDataSetCollection` or `MultiBlockDataSet` (since
+ * v24.0.0) the grid is one block per cell region, or per cell block, as
+ * `write_vtkhdf` carves it. Each block is laid out as above, with its own `Steps`
+ * group and its own rows of every array; field data is repeated on each.
  */
 
 #ifdef MESHIOPLUSPLUS_HAS_HDF5
@@ -66,6 +74,7 @@
 // Project includes
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/formats/time_series_common.hpp"
+#include "meshioplusplus/formats/vtkhdf.hpp"
 #include "meshioplusplus/mesh.hpp"
 
 namespace meshioplusplus {
@@ -75,8 +84,8 @@ namespace meshioplusplus {
 using VtkhdfSeriesMode = SeriesMode;
 
 /**
- * @brief Writes a transient VTKHDF `UnstructuredGrid`: one static grid, then one
- * step at a time.
+ * @brief Writes a transient VTKHDF `UnstructuredGrid`, or a composite of them: one
+ * static grid, then one step at a time.
  *
  * @code
  * meshioplusplus::VtkhdfTimeSeriesWriter w("out.vtkhdf");
@@ -105,12 +114,15 @@ public:
      *        for none. Appended datasets are always chunked; the level only adds the
      *        filter.
      * @param Mode `Truncate` starts a fresh series; `Append` continues the one at
-     *        `rPath` if there is one.
-     * @throws WriteError if `Append` was asked for and the existing file is not a
-     *         transient VTKHDF `UnstructuredGrid` this writer can continue.
+     *        `rPath` if there is one, which keeps the type it has.
+     * @param Type `UnstructuredGrid`, `PartitionedDataSetCollection` or
+     *        `MultiBlockDataSet` (see the file comment).
+     * @throws WriteError for another `Type`, or if `Append` was asked for and the
+     *         existing file is not a transient series this writer can continue.
      */
     explicit VtkhdfTimeSeriesWriter(const std::string& rPath, int GzipLevel = -1,
-                                    VtkhdfSeriesMode Mode = VtkhdfSeriesMode::Truncate);
+                                    VtkhdfSeriesMode Mode = VtkhdfSeriesMode::Truncate,
+                                    VtkhdfType Type = VtkhdfType::UnstructuredGrid);
 
     // The destructor finalizes the series if it has not been finalized already.
     // It closes the file: delete the output only after the writer is gone (or
@@ -120,10 +132,12 @@ public:
     /**
      * @brief Write the static grid: the points and cells every step shares.
      *
-     * Only geometry and connectivity are consumed. Call exactly once, before the
-     * first `WriteData`. When continuing an existing series (`Append`) the grid is
-     * already on disk: this call then only checks that `rMesh` has the same point
-     * and cell counts, and writes nothing, so a driver can call it unconditionally.
+     * Only geometry and connectivity are consumed, and the cell regions that name a
+     * composite's blocks. Call exactly once, before the first `WriteData`. When
+     * continuing an existing series (`Append`) the grid is already on disk: this call
+     * then only checks that `rMesh` has the same point and cell counts (block by block
+     * for a composite), and writes nothing, so a driver can call it unconditionally. A
+     * composite needs it: its blocks do not say which of the mesh's points they hold.
      * @throws WriteError if called twice or after `Finalize()`, if the points exceed
      *         dimension 3, if a cell type has no VTK id, or if the counts of an
      *         appended series differ.

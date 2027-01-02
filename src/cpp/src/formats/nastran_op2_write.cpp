@@ -473,9 +473,7 @@ std::size_t op2w_section_header(const char* pCard, std::int64_t Pid,
     const auto text_word = [](const std::string& rText, std::size_t K) {
         std::string t = rText.substr(0, 8);
         t.resize(8, ' ');
-        std::uint32_t w = 0;
-        std::memcpy(&w, t.data() + 4 * K, 4);
-        return w;
+        return detail::load_le<std::uint32_t>(t.data() + 4 * K);
     };
     rW.mWords[2] = text_word(group, 0);
     rW.mWords[3] = text_word(group, 1);

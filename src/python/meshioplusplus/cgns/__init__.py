@@ -8,13 +8,9 @@ from ._cgns import read as _py_read
 from ._cgns import write as _py_write
 
 _HAS_HDF5 = getattr(_core, "__has_hdf5__", False)
-# The optional cgnslib backend. When present the C++ read path additionally
-# handles ADF-container files and the CGNS 3.x NGON_n/NFACE_n layout (the
-# 4.x layout is the raw HDF5 path's own, in the core without cgnslib); the
-# Python reference below is h5py-based and can read neither, which is why a
-# failure on a non-HDF5 file is re-raised rather than falling back into a
-# confusing h5py error (see `read`). ADF itself stays out of scope: it is a
-# bespoke binary container, and cgnslib is the route.
+# Whether the core has cgnslib, and so reads files in the ADF container (through an HDF5
+# copy). The Python reference below is h5py-based and reads HDF5 only, which is why a
+# failure on another file is re-raised rather than falling back into a confusing h5py error.
 _HAS_CGNSLIB = getattr(_core, "__has_cgnslib__", False)
 
 
@@ -32,7 +28,7 @@ def _is_hdf5(filename):
         return True  # not our problem to diagnose here; let the reader report
 
 
-def read(filename, time_step: int = 0, base=None):
+def read(filename, time_step: int = 0, base=None, piece=None):
     """Read a CGNS file (C++ core when built with HDF5, Python/h5py fallback).
 
     ``time_step`` selects one step of a transient (`BaseIterativeData_t`/
@@ -44,14 +40,15 @@ def read(filename, time_step: int = 0, base=None):
 
     ``base`` selects one base of a multi-base file, by name or by position
     (0 is the first); by default the first is read, with a warning when there
-    are more. Reading every base into one mesh is not offered: bases may differ
-    in dimension.
+    are more. ``piece``, the option every binding and both CLIs have, is the same
+    choice by position, negative counting from the end. Reading every base into one
+    mesh is not offered: bases may differ in dimension.
     """
     if _HAS_HDF5 and not is_buffer(filename, "r"):
         try:
             if base is not None:
                 return _core.cgns_read_base(str(filename), str(base), time_step)
-            return _core.cgns_read(str(filename), time_step)
+            return _core.cgns_read(str(filename), time_step, piece)
         except Exception as exc:
             # Falling back is only sound when the fallback answers the same
             # question. It cannot for an ADF-container file: the reference
@@ -62,10 +59,11 @@ def read(filename, time_step: int = 0, base=None):
             if (
                 time_step
                 or base is not None
+                or piece is not None
                 or not core_declined(exc, "cgns", "read", filename)
             ):
                 raise
-    return _py_read(filename, base=base)
+    return _py_read(filename, base=base, piece=piece)
 
 
 class SeriesWriter(CoreSeriesWriter):

@@ -323,8 +323,8 @@ std::vector<int> partition_provider_parts(const Mesh& rMesh, const PartitionOpti
         const double scale = max_w > 0.0 ? (1.0e6 / max_w) : 1.0;
         scaled_w.resize(total);
         for (std::size_t i = 0; i < total; ++i)
-            scaled_w[i] =
-                std::max<std::int64_t>(1, static_cast<std::int64_t>(rWeights[i] * scale + 0.5));
+            scaled_w[i] = std::max<std::int64_t>(
+                1, static_cast<std::int64_t>(std::floor(rWeights[i] * scale + 0.5)));
     }
     GraphPartitionerRequest req;
     req.mpXadj = graph.mXadj.data();
@@ -641,7 +641,7 @@ PartitionResult partition(const Mesh& rMesh, const PartitionOptions& rOptions) {
         detail::SubsetResult sub = detail::build_cell_subset(
             rMesh, kept[p], rOptions.mRecordIds ? "partition:original_point_id" : "",
             rOptions.mRecordIds ? "partition:original_cell_id" : "",
-            /*drop_empty_blocks=*/false, "partition");
+            /*drop_empty_blocks=*/false, "partition", /*is_piece=*/true);
         PartitionPiece piece;
         piece.mPartId = static_cast<int>(p);
         piece.mMesh = std::move(sub.mMesh);

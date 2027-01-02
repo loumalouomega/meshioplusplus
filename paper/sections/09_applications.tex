@@ -1,0 +1,28 @@
+\section{Applications}\label{sec:applications}
+
+\begin{figure}
+\centering
+\includegraphics[width=\textwidth]{gallery}
+\caption{Four meshes made and drawn with meshio++ alone: a tetrahedral mesh cut open, a surface coloured by curvature, a field on a cut, and a surface decimated to a fraction of its triangles.}
+\label{fig:gallery}
+\end{figure}
+
+\subsection{A conversion that keeps its names}
+
+The script below reads a Gmsh mesh, extracts its boundary for a flow solver, checks it, and writes both. The physical groups of the input are patches in the output.
+
+\begin{lstlisting}[language=Python]
+import meshioplusplus as mio
+
+mesh = mio.read("part.msh")
+report = mio.diagnose(mesh)
+skin = mio.extract_surface(mesh)
+mio.write("case", mesh, file_format="openfoam")
+mio.write("skin.stl", skin)
+\end{lstlisting}
+
+The same chain can be written as a settings file and run by either command line, which makes it a record of how a mesh was prepared. A file can carry this record: its source, the steps applied, and what had to be assumed.
+
+\subsection{Preparing data for learning}
+
+Models trained on simulation results need thousands of cases in one layout. meshio++ reads the results of many solvers, brings the fields to a common mesh, computes features such as distances, normals and curvature, and hands the arrays to the learning framework without a copy where possible. Datasets are described by a manifest of digests, so that a trained model can be tied to the files it saw. \cref{fig:gallery} shows some of the quantities involved.

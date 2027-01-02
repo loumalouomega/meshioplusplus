@@ -85,7 +85,7 @@ using CqMatrix = std::array<std::array<double, kCqMaxDegree + 1>, kCqMaxDegree +
 // points 0, 1/Degree, ..., 1: the coefficients from the values, row by row.
 CqMatrix cq_make_bernstein_inverse(int Degree) {
     const int n = Degree + 1;
-    std::array<std::array<double, 2 * (kCqMaxDegree + 1)>, kCqMaxDegree + 1> m{};
+    std::array<std::array<double, std::size_t{2} * (kCqMaxDegree + 1)>, kCqMaxDegree + 1> m{};
     for (int i = 0; i < n; ++i) {
         const double t = double(i) / double(Degree);
         double binom = 1.0;

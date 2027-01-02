@@ -410,7 +410,7 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
             }
             for (std::size_t k = 0; k < npc; ++k) {
                 ++cell_node_deg[static_cast<std::size_t>(v[k])];
-                node_cell_pairs.push_back({v[k], id});
+                node_cell_pairs.emplace_back(v[k], id);
             }
             if (rOptions.mFixBoundary) {
                 for (const auto& f : faces) {
@@ -622,6 +622,7 @@ UntangleResult untangle(const Mesh& rMesh, const UntangleOptions& rOptions) {
             const Vec3 keep = x[V];
             double step_len = max_step;
             bool moved = false;
+            // NOLINTNEXTLINE(cert-flp30-c): tries counts; halving is exact
             for (int tries = 0; tries < 30; ++tries, step_len *= 0.5) {
                 const double alpha = step_len / gn;
                 for (std::size_t k = 0; k < 3; ++k)

@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -80,7 +81,7 @@ enum class GhostPolicy : std::uint8_t {
 };
 
 /** @brief File size at or above which `MmapMode::Auto` maps instead of copying. */
-inline constexpr std::size_t mmap_auto_threshold_bytes = 16u * 1024u * 1024u;
+inline constexpr std::size_t mmap_auto_threshold_bytes = std::size_t{16} * 1024 * 1024;
 
 /**
  * @brief Per-call options narrowing what a reader materializes.
@@ -158,8 +159,8 @@ struct ReadOptions {
      * still throw, because continuing past those would hand back a mesh that is
      * quietly wrong rather than merely incomplete.
      *
-     * Currently honoured by `mdpa`, `vtkhdf` (which skips cells with no
-     * meshio++ type -- poly-vertex, poly-line, triangle strips -- with a warning)
+     * Currently honoured by `mdpa`, `vtkhdf` (which skips cells of a VTK type
+     * meshio++ has none for, with a warning)
      * and `svg`/`tikz` (where it is `strict=False`: a drawing that lacks the meshio++
      * marker comment is read as a plain drawing, with a warning, instead of refused);
      * every other reader ignores it.
@@ -170,7 +171,7 @@ struct ReadOptions {
      * @brief Which piece of a partitioned file to materialize; meaningful only
      * when @ref mPieceSet is true.
      *
-     * A partitioned file (VTKHDF partitions or composite blocks, and `.pvtu`/`.vtm`
+     * A partitioned file (CGNS bases, VTKHDF partitions or composite blocks, and `.pvtu`/`.vtm`
      * pieces) holds several pieces that the historical read merges into one mesh.
      * `0` is the first piece, negative values count from the end (`-1` = last).
      * Out of range is an error naming the piece count, never a clamp.

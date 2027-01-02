@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -60,8 +61,7 @@
 #include "meshioplusplus/detail/surface_distance.hpp"
 #include "meshioplusplus/operations/sdf.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief The angle triangle (a, b, c) subtends at corner @p rA, in radians.
@@ -119,5 +119,4 @@ MESHIOPLUSPLUS_API VertexNormalGroups vertex_normal_groups(const TriangleSoup& r
                                                            SdfPseudonormalWeight Weight,
                                                            double SplitAngleDeg);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

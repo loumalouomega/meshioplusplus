@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -71,6 +72,10 @@ inline const std::unordered_map<std::string, int>& num_nodes_per_cell() {
         {"wedge18", 18},
         {"pyramid13", 13},
         {"pyramid14", 14},
+        {"quad6", 6},
+        {"wedge12", 12},
+        {"penta_prism", 10},
+        {"hexa_prism", 12},
         //
         {"line4", 4},
         {"triangle10", 10},
@@ -161,6 +166,12 @@ inline const std::unordered_map<std::string, int>& topological_dimension() {
         {"hexahedron27", 3},
         {"wedge18", 3},
         {"pyramid14", 3},
+        {"quad6", 2},
+        {"wedge12", 3},
+        {"penta_prism", 3},
+        {"hexa_prism", 3},
+        {"hexahedron24", 3},
+        {"hexahedron1331", 3},
         {"vertex", 0},
         {"quad8", 2},
         {"hexahedron20", 3},

@@ -62,8 +62,8 @@ meshio_to_nastran_type = {
     "quad9": "CQUAD9",
     "tetra": "CTETRA",
     "tetra10": "CTETRA",
-    "pyramid": "CPYRA",
-    "pyramid13": "CPYRA",
+    "pyramid": "CPYRAM",
+    "pyramid13": "CPYRAM",
     "wedge": "CPENTA",
     "wedge15": "CPENTA",
     "hexahedron": "CHEXA",
@@ -329,12 +329,20 @@ def read_buffer(f):
     # is skipped; comment lines feed the HyperMesh parser; ENDDATA ends it.
     hm = _HyperMesh()
     lines = []
-    bulk = False
-    for line in f:
+    text = list(f)
+    start = next(
+        (k + 1 for k, x in enumerate(text) if x.strip(" \t").startswith("BEGIN BULK")),
+        None,
+    )
+    if start is None:
+        # An include or punch file, what Gmsh writes: bulk data from its first line
+        if not any(x.startswith("GRID") for x in text):
+            raise ReadError(
+                'Nastran: "BEGIN BULK" statement not found, nor a GRID card'
+            )
+        start = 0
+    for line in text[start:]:
         line = line.rstrip("\n").rstrip("\r")
-        if not bulk:
-            bulk = line.strip(" \t").startswith("BEGIN BULK")
-            continue
         if line.startswith("ENDDATA"):
             break
         if line.startswith("$"):
@@ -343,8 +351,6 @@ def read_buffer(f):
             hm.active = None
         if not _is_comment(line):
             lines.append(line)
-    if not bulk:
-        raise ReadError('Nastran: "BEGIN BULK" statement not found')
 
     points = []
     points_id = []
@@ -638,6 +644,14 @@ def write(filename, mesh, point_format="fixed-large", cell_format="fixed-small")
     else:
         points = mesh.points
 
+    def orientation(cell):
+        """The X1, X2, X3 fields of a ``CBAR``, which has no default orientation: the
+        axis the bar is furthest from, never parallel to it."""
+        dx, dy, dz = np.abs(points[cell[1]] - points[cell[0]])
+        axis = 2 if dz <= dx and dz <= dy else 1 if dy <= dx else 0
+        text = ["1.0" if k == axis else "0.0" for k in range(3)]
+        return [t if cell_format == "free" else t.ljust(width) for t in text]
+
     def ref_text(value):
         value = int(value)
         return str(value) if value != 0 else ""
@@ -657,6 +671,7 @@ def write(filename, mesh, point_format="fixed-large", cell_format="fixed-small")
         # CellBlock
         cell_id = 0
         cell_refs = mesh.cell_data.get("nastran:ref", None)
+        width = 16 if cell_format == "fixed-large" else 8
         for ict, cell_block in enumerate(mesh.cells):
             cell_type = cell_block.type
             cells = cell_block.data
@@ -665,13 +680,19 @@ def write(filename, mesh, point_format="fixed-large", cell_format="fixed-small")
                 nastran_type += "*"
             perm = _WRITE_PERM.get(cell_type)
             for ic, cell in enumerate(cells):
-                cell_ref = ref_text(cell_refs[ict][ic]) if cell_refs is not None else ""
+                # Solids have no default property: without references, all cells get 1
+                cell_ref = (
+                    ref_text(cell_refs[ict][ic]) if cell_refs is not None else "1"
+                )
                 cell_id += 1
                 cell_info = cell_info_fmt.format(nastran_type, cell_id, cell_ref)
                 cell1 = cell + 1
                 if perm is not None:
                     cell1 = cell1[perm]
-                conn = sjoin.join(int_fmt.format(nid) for nid in cell1[:nipl1])
+                cell1 = [int_fmt.format(nid) for nid in cell1]
+                if cell_type == "line":
+                    cell1 += orientation(cell)
+                conn = sjoin.join(cell1[:nipl1])
 
                 if len(cell1) > nipl1:
                     if cell_format == "free":
@@ -681,10 +702,10 @@ def write(filename, mesh, point_format="fixed-large", cell_format="fixed-small")
                         cflag1 = cflag2 = f"{cchar}1{cell_id:<6x}"
                         cflag3 = cflag4 = f"{cchar}2{cell_id:<6x}"
                     f.write(cell_info + conn + cflag1 + "\n")
-                    conn = sjoin.join(int_fmt.format(nid) for nid in cell1[nipl1:nipl2])
+                    conn = sjoin.join(cell1[nipl1:nipl2])
                     if len(cell1) > nipl2:
                         f.write(cflag2 + conn + cflag3 + "\n")
-                        conn = sjoin.join(int_fmt.format(nid) for nid in cell1[nipl2:])
+                        conn = sjoin.join(cell1[nipl2:])
                         f.write(cflag4 + conn + "\n")
                     else:
                         f.write(cflag2 + conn + "\n")

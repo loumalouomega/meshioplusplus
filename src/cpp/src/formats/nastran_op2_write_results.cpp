@@ -349,7 +349,7 @@ Op2wWide op2w_wide_gather(const Mesh& rMesh, const Op2wModel& rModel, const std:
             continue;
         const NDArray& a = rMesh.CellData(rName, rModel.Blocks()[bi].mIndex);
         const auto& shape = a.Shape();
-        const std::size_t width = shape.size() == 2 ? shape[1] : (a.Size() ? 1 : 0);
+        const std::size_t width = shape.size() >= 2 ? detail::cols(a) : (a.Size() ? 1 : 0);
         out.mWidth = std::max(out.mWidth, width);
     }
     if (out.mWidth == 0)
@@ -628,9 +628,7 @@ constexpr const char* kOp2wGpfMembers[6] = {"F1", "F2", "F3", "M1", "M2", "M3"};
 std::uint32_t op2w_text_word(const std::string& rText, std::size_t K) {
     std::string t = rText.substr(0, 8);
     t.resize(8, ' ');
-    std::uint32_t w = 0;
-    std::memcpy(&w, t.data() + 4 * K, 4);
-    return w;
+    return detail::load_le<std::uint32_t>(t.data() + 4 * K);
 }
 
 /// Grid point forces, one `OGPFB1` record: a row per node of each element with

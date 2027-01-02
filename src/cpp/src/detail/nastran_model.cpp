@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <set>
 #include <string>
 #include <string_view>
@@ -39,8 +40,7 @@
 #include "meshioplusplus/region.hpp"
 #include "math_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -465,7 +465,7 @@ NastranCellsFlat nastran_add_cells_flat(Mesh& rMesh, const std::vector<NastranCa
 namespace {
 
 // Degrees to radians; one constant so both engines round the same way.
-constexpr double kNmDegree = 3.14159265358979323846 / 180.0;
+constexpr double kNmDegree = std::numbers::pi / 180.0;
 
 void nm_local_to_cartesian(int Type, const double* pLocal, double* pOut) {
     if (Type == 2) {
@@ -535,7 +535,7 @@ void NastranCoordSystems::VectorToBasic(std::int64_t Cid, const double* pBasicPo
         const double d[3] = {pBasicPoint[0] - s.mOrigin[0], pBasicPoint[1] - s.mOrigin[1],
                              pBasicPoint[2] - s.mOrigin[2]};
         double l[3];
-        for (int j = 0; j < 3; ++j)
+        for (std::size_t j = 0; j < 3; ++j)
             l[j] = s.mAxes[3 * j] * d[0] + s.mAxes[3 * j + 1] * d[1] + s.mAxes[3 * j + 2] * d[2];
         const double ph = std::atan2(l[1], l[0]);
         const double cp = std::cos(ph);
@@ -702,5 +702,4 @@ bool nastran_rotate_to_basic(const NastranCoordSystems& rSystems, std::int64_t C
     return true;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

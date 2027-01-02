@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -88,7 +89,7 @@ inline std::vector<double> gll_points(int P) {
     // Chebyshev-Gauss-Lobatto guesses; computed for the lower half and
     // mirrored, so the set is exactly symmetric.
     for (int k = 1; 2 * k <= P; ++k) {
-        long double t = -std::cos(3.14159265358979323846264338327950288L * k / P);
+        long double t = -std::cos(std::numbers::pi_v<long double> * k / P);
         for (int it = 0; it < 100; ++it) {
             // Legendre P_P(t), P'_P(t) by recurrence.
             long double p0 = 1.0L, p1 = t;
@@ -194,8 +195,8 @@ inline int vtk_tetra_index(int* pB, int Ref) {
     static const int kEdgeCount[6] = {0, 1, 3, 2, 2, 2};
     static const int kFaceMin[4] = {1, 3, 0, 2};
     static const int kFaceB[4][3] = {{0, 2, 3}, {2, 0, 1}, {2, 1, 3}, {1, 0, 3}};
-    for (int v = 0; v < 4; ++v) {
-        if (pB[kVertexMax[v]] == max)
+    for (int v : kVertexMax) {
+        if (pB[v] == max)
             return idx;
         ++idx;
     }
@@ -447,6 +448,7 @@ inline std::vector<LatticeNode> lattice_inset(const std::vector<LatticeNode>& rC
 /// The two neighbours of each corner of an `N`-gon.
 inline std::vector<std::vector<int>> lattice_ring(int N) {
     std::vector<std::vector<int>> out;
+    out.reserve(static_cast<std::size_t>(N));
     for (int k = 0; k < N; ++k)
         out.push_back({(k + 1) % N, (k + N - 1) % N});
     return out;
@@ -467,6 +469,7 @@ inline void gmsh_nodes(Shape S, const std::vector<LatticeNode>& rC, int P,
     }
     for (const auto& face : gmsh_faces(S)) {
         std::vector<LatticeNode> v;
+        v.reserve(face.size());
         for (const int i : face)
             v.push_back(rC[static_cast<std::size_t>(i)]);
         const int n = static_cast<int>(face.size());
@@ -737,29 +740,11 @@ inline std::vector<double> basis(Shape S, int P, const std::array<double, 3>& rX
     return out;
 }
 
-/// The matrix (row-major, targets x nodes) mapping values at `rNodes` -- a
-/// unisolvent node set of the order-`P` space -- to values at `rTargets`.
-inline std::vector<double> interpolation_matrix(
-    Shape S, int P, const std::vector<std::array<double, 3>>& rNodes,
-    const std::vector<std::array<double, 3>>& rTargets) {
-    const std::size_t n = rNodes.size();
-    if (n != num_nodes(S, P))
-        throw std::runtime_error("lagrange: node count does not match the space");
-    // A = V^T (n x n): A[b][m] = basis_b(node_m); solve A X = Phi^T for X
-    // (n x targets); the matrix is X^T.
-    std::vector<double> a(n * n);
-    for (std::size_t m = 0; m < n; ++m) {
-        const auto v = basis(S, P, rNodes[m]);
-        for (std::size_t b = 0; b < n; ++b)
-            a[b * n + m] = v[b];
-    }
-    const std::size_t nt = rTargets.size();
-    std::vector<double> x(n * nt);
-    for (std::size_t t = 0; t < nt; ++t) {
-        const auto v = basis(S, P, rTargets[t]);
-        for (std::size_t b = 0; b < n; ++b)
-            x[b * nt + t] = v[b];
-    }
+/// Solve `A X = B`, both row-major, `A` being `N x N` with entry `(b, m)` the
+/// basis function `b` at node `m` and `B` being `N x Nt`; returns `X^T`
+/// (targets x nodes), what a value at each node counts for at each target.
+inline std::vector<double> interpolation_solve(std::vector<double> a, std::vector<double> x,
+                                               std::size_t n, std::size_t nt) {
     // LU with partial pivoting, applied to every right-hand side at once.
     for (std::size_t c = 0; c < n; ++c) {
         std::size_t piv = c;
@@ -803,6 +788,32 @@ inline std::vector<double> interpolation_matrix(
         else if (std::fabs(v - 1.0) < 1e-14)
             v = 1.0;
     return out;
+}
+
+/// The matrix (row-major, targets x nodes) mapping values at `rNodes` -- a
+/// unisolvent node set of the order-`P` space -- to values at `rTargets`.
+inline std::vector<double> interpolation_matrix(
+    Shape S, int P, const std::vector<std::array<double, 3>>& rNodes,
+    const std::vector<std::array<double, 3>>& rTargets) {
+    const std::size_t n = rNodes.size();
+    if (n != num_nodes(S, P))
+        throw std::runtime_error("lagrange: node count does not match the space");
+    // A = V^T (n x n): A[b][m] = basis_b(node_m); solve A X = Phi^T for X
+    // (n x targets); the matrix is X^T.
+    std::vector<double> a(n * n);
+    for (std::size_t m = 0; m < n; ++m) {
+        const auto v = basis(S, P, rNodes[m]);
+        for (std::size_t b = 0; b < n; ++b)
+            a[b * n + m] = v[b];
+    }
+    const std::size_t nt = rTargets.size();
+    std::vector<double> x(n * nt);
+    for (std::size_t t = 0; t < nt; ++t) {
+        const auto v = basis(S, P, rTargets[t]);
+        for (std::size_t b = 0; b < n; ++b)
+            x[b * nt + t] = v[b];
+    }
+    return interpolation_solve(std::move(a), std::move(x), n, nt);
 }
 
 // --- Bernstein basis & Lagrange <-> Bezier change of basis (roadmap 15.3) ---

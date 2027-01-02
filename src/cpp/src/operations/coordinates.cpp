@@ -135,6 +135,7 @@ NDArray coord_convert_array(const NDArray& rIn, const std::string& rName,
     double* po = out.As<double>();
     parallel_for(rows, [&](std::size_t i) {
         Vec3 coords;
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
         std::array<Vec3, 3> basis;
         coord_local(rF, rOptions.mSystem, rPositions[i], coords, basis);
         double in[9];
@@ -222,7 +223,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
     if (rOptions.mSystem == CoordinateSystem::Crs || !rOptions.mTargetCrs.empty())
         return coord_convert_crs(rMesh, rOptions);
 
-    CoordFrame frame;
+    CoordFrame frame{};
     const double axis_len = std::sqrt(detail::vec3_dot(rOptions.mAxis, rOptions.mAxis));
     if (!(axis_len > 0.0) || !std::isfinite(axis_len))
         throw std::invalid_argument("convert_coordinates: the axis must be a nonzero vector");
@@ -268,6 +269,7 @@ CoordinateResult convert_coordinates(const Mesh& rMesh, const CoordinateOptions&
         std::int64_t singular = 0;
         for (std::size_t i = 0; i < n; ++i) {
             Vec3 c;
+            // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init): filled below, on a hot path
             std::array<Vec3, 3> basis;
             if (coord_local(frame, rOptions.mSystem, points[i], c, basis))
                 ++singular;

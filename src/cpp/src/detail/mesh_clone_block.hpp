@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "meshioplusplus/detail/data_ops.hpp"
+#include "meshioplusplus/detail/subset.hpp"
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/region.hpp"
 
@@ -44,6 +46,39 @@ inline void append_cell_block_copy(Mesh& rOut, const TBlockView& rBlock) {
     } else {
         rOut.AddCellBlock(rBlock.Type(), data_owned_copy(rBlock.Conn()));
     }
+}
+
+/// Append the cells @p rRows of one cell block (dense, ragged polygon, or ragged polyhedron) to
+/// ``rOut`` as a block of its own, in that order.
+template <typename TBlockView>
+inline void append_cell_block_rows(Mesh& rOut, const TBlockView& rBlock,
+                                   const std::vector<std::int64_t>& rRows) {
+    if (!rBlock.IsRagged()) {
+        rOut.AddCellBlock(rBlock.Type(), subset_gather_rows(rBlock.Conn(), rRows));
+        return;
+    }
+    std::vector<std::int64_t> flat, row_offsets{0}, face_offsets{0};
+    const auto append = [&](const std::int64_t* pNodes, std::size_t Count) {
+        flat.insert(flat.end(), pNodes, pNodes + Count);
+        row_offsets.push_back(static_cast<std::int64_t>(flat.size()));
+    };
+    for (const std::int64_t r : rRows) {
+        const auto cell = static_cast<std::size_t>(r);
+        if (!rBlock.IsPolyhedron()) {
+            append(rBlock.Row(cell), rBlock.RowSize(cell));
+            continue;
+        }
+        for (std::size_t f = 0; f < rBlock.NumFaces(cell); ++f) {
+            const auto [p_nodes, count] = rBlock.Face(cell, f);
+            append(p_nodes, count);
+        }
+        face_offsets.push_back(static_cast<std::int64_t>(row_offsets.size()) - 1);
+    }
+    if (rBlock.IsPolyhedron())
+        rOut.AddPolyhedronBlock(rBlock.Type(), std::move(flat), std::move(row_offsets),
+                                std::move(face_offsets));
+    else
+        rOut.AddPolygonBlock(rBlock.Type(), std::move(flat), std::move(row_offsets));
 }
 
 /// Remap a ``RegionKind::Point`` region through ``rInverse`` (old point index

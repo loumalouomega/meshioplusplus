@@ -28,8 +28,7 @@
 #include "nurbs_eval.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -472,5 +471,4 @@ CurveFitResult bspline_curve_fit(const std::vector<PatchVec>& rPts,
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

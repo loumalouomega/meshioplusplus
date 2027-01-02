@@ -339,7 +339,7 @@ HoleFillPatch hole_fill(const HoleFillInput& rIn, std::int64_t Base) {
             Vec3 known{0.0, 0.0, 0.0};
             const auto term = [&](std::size_t L, double C) {
                 if (L >= n && L < np)
-                    coef.push_back({L - n, C});
+                    coef.emplace_back(L - n, C);
                 else
                     known = vec3_add(known, vec3_scale(pos(L), C));
             };

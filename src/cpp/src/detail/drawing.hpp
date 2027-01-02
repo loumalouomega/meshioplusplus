@@ -78,8 +78,7 @@
 #include "text_cursor.hpp"
 #include "typed_view.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The prefix of the marker line, shared by both drawings.
 inline constexpr const char* kDrawingMarkerPrefix = "Drawing: ";
@@ -223,9 +222,9 @@ DrawingMarker parse_drawing_marker(const TLines& rCommentLines, const char* pFor
     bool have_drawing = false;
     for (const auto& raw : rCommentLines) {
         const std::string_view line = drawing_detail::trim(std::string_view(raw));
-        if (line.rfind("Written by meshio++ v", 0) == 0)
+        if (line.starts_with("Written by meshio++ v"))
             tag = true;
-        else if (!have_drawing && line.rfind(kDrawingMarkerPrefix, 0) == 0) {
+        else if (!have_drawing && line.starts_with(kDrawingMarkerPrefix)) {
             drawing = line;
             have_drawing = true;
         }
@@ -332,7 +331,7 @@ inline std::optional<std::array<int, 3>> drawing_hex_color(std::string_view Text
     };
     std::array<int, 3> rgb{};
     for (std::size_t k = 0; k < 3; ++k) {
-        int hi, lo;
+        int hi = 0, lo = 0;
         if (Text.size() == 4) {
             hi = lo = hex(Text[1 + k]);
         } else {
@@ -638,5 +637,4 @@ void drawing_write(const Mesh& rMesh, const DrawingView& rView, const ColorSpec&
             pFormat, drawing_join_types(skipped));
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

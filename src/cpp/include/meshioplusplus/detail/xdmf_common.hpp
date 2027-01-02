@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -59,8 +60,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace xdmfcommon {
+namespace meshioplusplus::xdmfcommon {
 
 /**
  * @brief Maps a meshio cell-type name to its XDMF topology type name.
@@ -240,5 +240,4 @@ private:
     std::unique_ptr<Impl> mImpl;
 };
 
-}  // namespace xdmfcommon
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::xdmfcommon

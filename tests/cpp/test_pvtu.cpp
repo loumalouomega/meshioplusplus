@@ -259,7 +259,8 @@ TEST(Pvtu, PartitionThenPvtuThenReadMergeIsTheOriginalUpToPointOrdering) {
         ptrs.push_back(&piece.mMesh);
 
     const std::string path = mt::temp_path(".pvtu");
-    write_pvtu_pieces_codec(path, ptrs, /*binary=*/true, VtkCodec::Zlib);
+    write_pvtu_pieces_codec(path, ptrs, /*binary=*/true,
+                            mt::kHasZlib ? VtkCodec::Zlib : VtkCodec::None);
     const Mesh welded = pvtu_weld(read_pvtu(path));
 
     EXPECT_EQ(pvtu_num_cells(welded), pvtu_num_cells(m));
@@ -514,7 +515,7 @@ TEST(Pvtu, GhostsAreKeptByDefaultAndDroppedOnRequest) {
         total += pvtu_num_cells(piece.mMesh);
     }
     const std::string path = mt::temp_path(".pvtu");
-    write_pvtu_pieces_codec(path, ptrs, true, VtkCodec::Zlib);
+    write_pvtu_pieces_codec(path, ptrs, true, mt::kHasZlib ? VtkCodec::Zlib : VtkCodec::None);
 
     const Mesh kept = read_pvtu(path);
     EXPECT_EQ(pvtu_num_cells(kept), total);
@@ -708,7 +709,7 @@ TEST(Pvtu, EmptyIndexReadsAsAnEmptyMeshAndWrongRootIsRefused) {
 TEST(Pvtu, MetadataAgreesWithARealRead) {
     const Mesh m = pvtu_labelled(6, 3);
     const std::string path = mt::temp_path(".pvtu");
-    write_pvtu(path, m, true, true);
+    write_pvtu(path, m, true, mt::kHasZlib);
     const Mesh back = read_pvtu(path);
     const meshioplusplus::MeshMetadata meta = read_pvtu_metadata(path);
 

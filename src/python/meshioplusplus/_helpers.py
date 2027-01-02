@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -189,12 +190,15 @@ _MULTIFILE_FORMATS = (
     "pmsh",
     "zarr",
     "elmer",
+    "amrex",
     "usd",
     # An index whose piece paths resolve against its own directory, which a
     # buffer does not have.
     "pvd",
     "pvtu",
     "pvtp",
+    "vtpd",
+    "vtpc",
     # A DOLFINx VTX `.bp` is a directory ADIOS2 opens itself.
     "vtx",
 )
@@ -229,6 +233,7 @@ def formats() -> dict[str, Any]:
 _EXTENSION_PRIORITY: dict[str, tuple[str, ...]] = {
     ".dat": ("marc", "tecplot"),
     ".ele": ("tetgen", "triangle"),
+    ".g": ("exodus", "plot3d"),
     ".inp": ("abaqus", "ansysInp"),
     ".mesh": ("medit", "mfem"),
     ".msh": ("ansys", "gmsh", "freefem"),
@@ -263,9 +268,11 @@ def register_format(
 
 def deregister_format(format_name: str) -> None:
     with _REGISTRY_LOCK:
-        for value in extension_to_filetypes.values():
+        for extension, value in list(extension_to_filetypes.items()):
             if format_name in value:
                 value.remove(format_name)
+                if not value:
+                    del extension_to_filetypes[extension]
 
         if format_name in reader_map:
             reader_map.pop(format_name)
@@ -419,6 +426,8 @@ def read(
     time_step: int = 0,
     piece: Union[int, None] = None,
     ghosts: str = "keep",
+    cache: Union[str, os.PathLike[str], None] = None,
+    sha256: Union[str, Mapping[str, str], None] = None,
 ) -> Mesh:
     """Reads an unstructured mesh with added data.
 
@@ -440,6 +449,13 @@ def read(
         partitioned file in the mesh; ``"drop"`` removes every cell with a
         ``vtkGhostType`` bit set and the points only they used. Honoured by
         ``pvtu``, ``pvtp`` and ``pvd``; every other reader ignores it.
+    :param cache: A directory that keeps the files read from URLs, named by the
+        SHA-256 of their bytes. Every read asks the server whether the file
+        changed (a conditional request, so an unchanged one is not transferred)
+        and checks the copy before using it. Local files are not copied.
+    :param sha256: The SHA-256 the file's bytes must have, in hexadecimal, or a
+        mapping of file names to them; a mismatch is a ``ReadError``. With
+        ``cache``, a copy of those bytes is read without any request.
 
     :returns mesh{2,3}d: The mesh data.
     """
@@ -447,11 +463,13 @@ def read(
         raise ValueError(f"meshio++: ghosts must be 'keep' or 'drop', got {ghosts!r}")
     from ._remote import is_url
 
+    if sha256 is not None:
+        sha256 = _expected_sha256(filename, sha256)
     if is_url(filename):
         # A URL is fetched to a local copy under its own name (`_remote.py`).
         from ._remote import fetched
 
-        with fetched(filename, file_format) as local:
+        with fetched(filename, file_format, cache, sha256) as local:
             mesh = _read_file(
                 Path(local), file_format, points_only, arrays, time_step, piece, ghosts
             )
@@ -472,8 +490,24 @@ def read(
     return _apply_read_filter(mesh, points_only, arrays)
 
 
+def _expected_sha256(filename: Any, sha256: Any) -> Union[str, None]:
+    """The digest ``filename`` must have; checked here for a local file, and
+    after the download for a URL."""
+    from ._remote import check_sha256, expected_sha256, file_sha256, is_url
+
+    if is_buffer(filename, "r"):
+        raise ValueError("meshio++: sha256 needs a path or a URL, not an open file")
+    expected = expected_sha256(sha256, str(filename))
+    if expected is not None and not is_url(filename):
+        check_sha256(str(filename), file_sha256(filename), expected)
+    return expected
+
+
 def read_metadata(
-    filename: Any, file_format: Union[str, None] = None
+    filename: Any,
+    file_format: Union[str, None] = None,
+    cache: Union[str, os.PathLike[str], None] = None,
+    sha256: Union[str, Mapping[str, str], None] = None,
 ) -> dict[str, Any]:
     """Summarize a mesh file without loading its heavy arrays.
 
@@ -500,13 +534,17 @@ def read_metadata(
     ``fell_back_to_full_read`` is the honest part: formats without a native
     metadata path are read in full and summarized. The answer is always
     correct; this says whether it was cheap.
+
+    ``cache`` and ``sha256`` are :func:`read`'s.
     """
     from ._remote import is_url
 
+    if sha256 is not None:
+        sha256 = _expected_sha256(filename, sha256)
     if is_url(filename):
         from ._remote import fetched
 
-        with fetched(filename, file_format) as local:
+        with fetched(filename, file_format, cache, sha256) as local:
             return read_metadata(local, file_format)
     if not is_buffer(filename, "r"):
         try:
@@ -641,6 +679,32 @@ def _read_buffer(
     )
 
 
+def _by_content(path: Path, candidates: list[str]) -> list[str]:
+    """``candidates`` with the format the file's content shows first.
+
+    An ambiguous extension (.msh, .dat, .inp, .mesh, .ele/.node) tries first
+    the candidate the content sniff recognises -- 512 bytes -- so a Gmsh
+    file is not read whole by the ansys reader before gmsh gets it. Every
+    candidate is still tried; the order only decides who goes first.
+    """
+    attempts = list(candidates)
+    if len(attempts) > 1:
+        from ._sniff import is_netcdf, sniff_format
+
+        try:
+            sniffed = sniff_format(path)
+        except (ReadError, OSError):
+            sniffed = ""  # advisory only: keep the extension's order
+        if sniffed in attempts:
+            attempts.remove(sniffed)
+            attempts.insert(0, sniffed)
+        # ``.g``: PLOT3D's, and an Exodus file's when it is netCDF.
+        if "exodus" in attempts and not is_netcdf(path):
+            attempts.remove("exodus")
+            attempts.append("exodus")
+    return attempts
+
+
 def _read_file(
     path: Path,
     file_format: Union[str, None],
@@ -676,22 +740,7 @@ def _read_file(
                 raise
             possible_file_formats = [sniffed]
 
-    # An ambiguous extension (.msh, .dat, .inp, .mesh, .ele/.node) tries first
-    # the candidate the content sniff recognises -- 512 bytes -- so a Gmsh
-    # file is not read whole by the ansys reader before gmsh gets it. Every
-    # candidate is still tried; the order only decides who goes first.
-    attempts = list(possible_file_formats)
-    if len(attempts) > 1:
-        from ._sniff import sniff_format
-
-        try:
-            sniffed = sniff_format(path)
-        except (ReadError, OSError):
-            sniffed = ""  # advisory only: keep the extension's order
-        if sniffed in attempts:
-            attempts.remove(sniffed)
-            attempts.insert(0, sniffed)
-
+    attempts = _by_content(path, possible_file_formats)
     failures: list[tuple[str, ReadError]] = []
     for file_format in attempts:
         reader = _get_reader(file_format)
@@ -708,7 +757,9 @@ def _read_file(
                 piece,
                 ghosts,
             )
-        except ReadError as e:
+        except (ReadError, UnicodeDecodeError) as e:
+            if isinstance(e, UnicodeDecodeError):
+                e = ReadError(f"not a text file ({e.reason} at byte {e.start})")
             _LOG.debug("meshio++: %s: '%s' declined: %s", path, file_format, e)
             failures.append((file_format, e))
 
@@ -806,9 +857,9 @@ def _pick_best_format(file_formats: Sequence[str], mesh: Mesh) -> str:
 
 # Extensions shared by several writable formats, and the one a write picks
 # (the native registry_extension_defaults agrees): a write never lets an
-# existing file's content choose, so ".dat" is Tecplot's even over a Marc deck,
-# which is written by name.
-_WRITE_DEFAULTS = {".dat": "tecplot"}
+# existing file's content choose, so ".dat" is Tecplot's even over a Marc deck and
+# ".g" PLOT3D's even over an Exodus file, which are written by name.
+_WRITE_DEFAULTS = {".dat": "tecplot", ".g": "plot3d"}
 
 
 def _write_format_for_path(
@@ -932,4 +983,13 @@ def write(
 
     _warn_integer_precision(file_format, mesh)
     begin_write()
-    return writer(filename, mesh, **kwargs)
+    try:
+        return writer(filename, mesh, **kwargs)
+    except KeyError as exc:
+        # A writer looks a block's type up in its format's own table.
+        cell_type = exc.args[0] if exc.args else None
+        if cell_type not in {c.type for c in mesh.cells}:
+            raise
+        raise WriteError(
+            f"Format '{file_format}' has no cell type for '{cell_type}' cells"
+        ) from exc

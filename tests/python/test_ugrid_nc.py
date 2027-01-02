@@ -92,6 +92,33 @@ def test_mixed_faces_edges_and_steps(tmp_path, reader, transposed, start):
         reader(path, time_step=5)
 
 
+@pytest.mark.parametrize("transposed", [False, True])
+def test_the_meshs_own_variables_are_not_data(tmp_path, reader, transposed):
+    """Delft3D-FM and MDAL put `mesh` and `location` on the coordinates and tables too."""
+    path = tmp_path / "m.nc"
+    _mixed_file(path, transposed)
+    plain = reader(path, time_step=1)
+    with netCDF4.Dataset(path, "a") as nc:
+        nc["Mesh2"].face_coordinates = "Mesh2_face_x"
+        nc.createVariable("Mesh2_face_x", "f8", ("nFaces",))[:] = [0.5, 1.5, 1.5]
+        for name, location in [
+            ("Mesh2_node_x", "node"),
+            ("Mesh2_node_y", "node"),
+            ("Mesh2_face_nodes", "face"),
+            ("Mesh2_face_x", "face"),
+            ("Mesh2_edge_nodes", "edge"),
+        ]:
+            nc[name].mesh = "Mesh2"
+            nc[name].location = location
+    mesh = reader(path, time_step=1)
+    assert set(mesh.point_data) == set(plain.point_data) == {"waterlevel"}
+    assert set(mesh.cell_data) == set(plain.cell_data)
+    assert mesh.field_data["meshio:time"].tolist() == [20.0]
+    np.testing.assert_array_equal(
+        mesh.point_data["waterlevel"], plain.point_data["waterlevel"]
+    )
+
+
 def test_edge_data_of_a_face_topology_carries_side_of(tmp_path, reader):
     # roadmap 8.4: edge (0, 3) is the quad's edge 3, (2, 5) edge 1 of the
     # triangle (1, 2, 5); global cells number the triangles first.
@@ -137,6 +164,70 @@ def test_time_values(tmp_path):
     _mixed_file(path)
     assert mio.ugrid_nc.time_values(path) == [10.0, 20.0]
     assert _ugrid_nc.time_values(path) == [10.0, 20.0]
+
+
+def _two_meshes(path):
+    """The layout of a Delft3D-FM 1-D/2-D model: a network, then a flood plain."""
+    with netCDF4.Dataset(path, "w") as nc:
+        for name, size in (("n1", 3), ("e1", 2), ("n2", 4), ("f2", 1), ("m", 4)):
+            nc.createDimension(name, size)
+        nc.createDimension("two", 2)
+        nc.createDimension("time", 2)
+        nc.createVariable("time", "f8", ("time",))[:] = [0.0, 60.0]
+
+        def var(name, kind, dims, values, fill=None, **atts):
+            v = nc.createVariable(name, kind, dims, fill_value=fill)
+            v.set_auto_mask(False)
+            v[...] = values
+            v.setncatts(atts)
+
+        for name, dim, role in (("net", 1, "edge"), ("plain", 2, "face")):
+            var(
+                name,
+                "i4",
+                (),
+                0,
+                cf_role="mesh_topology",
+                topology_dimension=np.int32(dim),
+                node_coordinates=f"{name}_x {name}_y",
+                **{f"{role}_node_connectivity": f"{name}_cells"},
+            )
+        var("net_x", "f8", ("n1",), [0, 1, 2])
+        var("net_y", "f8", ("n1",), [0, 0, 0])
+        var("plain_x", "f8", ("n2",), [0, 1, 1, 0], bounds="plain_x_bnd")
+        corners = {"mesh": "plain", "location": "node"}
+        var("plain_x_bnd", "f8", ("n2", "two"), np.zeros((4, 2)), **corners)
+        var("plain_y", "f8", ("n2",), [5, 5, 6, 6])
+        var("net_cells", "i4", ("e1", "two"), [[1, 2], [2, 3]], start_index=np.int32(1))
+        var("plain_cells", "i4", ("f2", "m"), [[1, 2, 3, 4]], start_index=np.int32(1))
+        level = [[1, -999, 3], [4, 5, 6]]
+        var("s1", "f4", ("time", "n1"), level, -999.0, mesh="net", location="node")
+        depth = [[7, 8, -1, 10], [11, 12, 13, 14]]
+        # MDAL names no mesh in its results.
+        var("depth", "f8", ("time", "n2"), depth, location="node", missing_value=-1.0)
+        var("kind", "i4", ("f2",), [-999], -999, mesh="plain", location="face")
+
+
+def test_a_file_with_two_meshes(tmp_path, reader):
+    path = tmp_path / "dfm_map.nc"
+    _two_meshes(path)
+    mesh = reader(path)
+    assert [(c.type, c.data.tolist()) for c in mesh.cells] == [("quad", [[0, 1, 2, 3]])]
+    assert list(mesh.point_data) == ["depth"]
+    np.testing.assert_array_equal(mesh.point_data["depth"], [7, 8, np.nan, 10])
+    assert mesh.cell_data["kind"][0].tolist() == [-999]  # integers have no NaN
+    later = reader(path, time_step=-1, piece=1)
+    assert later.point_data["depth"].tolist() == [11, 12, 13, 14]
+    for piece in (0, -2):
+        net = reader(path, piece=piece)
+        assert [(c.type, c.data.tolist()) for c in net.cells] == [
+            ("line", [[0, 1], [1, 2]])
+        ]
+        assert net.point_data["s1"].dtype == np.float32
+        np.testing.assert_array_equal(net.point_data["s1"], [1, np.nan, 3])
+    with pytest.raises(mio.ReadError, match="2 pieces"):
+        reader(path, piece=2)
+    assert mio.read(path, piece=0).cells[0].type == "line"
 
 
 def test_an_exodus_file_is_named(tmp_path, reader):

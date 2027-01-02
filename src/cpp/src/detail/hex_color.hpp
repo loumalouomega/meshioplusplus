@@ -34,8 +34,7 @@
 // Project includes
 #include "meshioplusplus/detail/colormap.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Parse `#rrggbb` (either case).
@@ -64,5 +63,4 @@ inline Rgb parse_hex_color(const std::string& rText, const std::string& rPrefix)
     return Rgb{byte(1), byte(3), byte(5)};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -32,8 +32,7 @@ def read(
     ``piece=None`` merges every piece of a partitioned file or composite into one
     mesh with one cell region per piece; an int keeps only that piece (negative
     counts from the end). ``time_step`` picks a step of a transient file.
-    ``lenient`` skips cells with no meshio++ type (poly-vertex, poly-line,
-    triangle strips) with a warning instead of raising.
+    ``lenient`` skips cells of a VTK type meshio++ has none for with a warning instead of raising.
     """
     if _HAS_HDF5 and not is_buffer(filename, "r"):
         try:
@@ -53,13 +52,18 @@ def write(
     compression_opts=4,
     dataset_type="UnstructuredGrid",
     version=None,
+    share_faces=False,
 ):
     """Write a static VTKHDF file (C++ core when built with HDF5, h5py fallback).
 
     ``dataset_type`` is ``"UnstructuredGrid"`` (default), ``"PolyData"``,
-    ``"ImageData"`` (a mesh that is a lattice), ``"PartitionedDataSetCollection"``
-    or ``"MultiBlockDataSet"``; ``version`` is
+    ``"ImageData"`` (a mesh that is a lattice), ``"RectilinearGrid"`` or
+    ``"StructuredGrid"`` (since v24.0.0, a mesh that is a dense grid),
+    ``"OverlappingAMR"`` (since v24.0.0, one block of boxes per level),
+    ``"PartitionedDataSetCollection"`` or ``"MultiBlockDataSet"``; ``version`` is
     ``None`` (the oldest version covering the content) or ``(major, minor)``.
+    ``share_faces=True`` (since v24.0.0) stores a face of two polyhedra once,
+    which declares version 2.9; older VTK readers do not know it.
     """
     if _HAS_HDF5 and compression in (None, "gzip") and not is_buffer(filename, "w"):
         if compression is None:
@@ -73,13 +77,20 @@ def write(
                 gzip_level,
                 dataset_type,
                 None if version is None else tuple(int(v) for v in version),
+                share_faces,
             )
             return
         except Exception as exc:
             if not core_declined(exc, "vtkhdf", "write", filename):
                 raise
     return _py_write(
-        filename, mesh, compression, compression_opts, dataset_type, version
+        filename,
+        mesh,
+        compression,
+        compression_opts,
+        dataset_type,
+        version,
+        share_faces,
     )
 
 

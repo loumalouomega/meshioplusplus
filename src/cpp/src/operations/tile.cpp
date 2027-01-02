@@ -38,6 +38,7 @@
 // Project includes
 #include "meshioplusplus/operations/tile.hpp"
 #include "tile_content.hpp"
+#include "../formats/gltf_meshopt.hpp"
 #include "meshioplusplus/detail/cell_index.hpp"
 #include "meshioplusplus/detail/classic_stream.hpp"
 #include "meshioplusplus/detail/geometry.hpp"
@@ -677,6 +678,10 @@ void tile_check_options(const Mesh& rMesh, const TileOptions& rOptions) {
                                     "feature_angle must be between 0 and 180 degrees");
     if (!(std::isfinite(rOptions.mScale) && rOptions.mScale > 0.0))
         throw std::invalid_argument(std::string(kTilePrefix) + "scale must be positive and finite");
+    if (rOptions.mCompression == GltfCompression::Meshopt && !detail::has_meshopt())
+        throw Unsupported(std::string(kTilePrefix) +
+                          "meshopt compression needs a build with meshoptimizer "
+                          "(MESHIOPLUSPLUS_WITH_MESHOPT)");
     const std::vector<std::string> point_names = rMesh.PointDataNames();
     const std::vector<std::string> cell_names = rMesh.CellDataNames();
     for (const std::string& r_name : rOptions.mArrays)

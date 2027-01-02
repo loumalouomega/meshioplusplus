@@ -96,6 +96,7 @@ the COOP/COEP service worker would otherwise answer the fetch first.
 | --- | --- | --- |
 | `npm run build:web` | `dist-web/` | the public demo, deployed to `/meshioplusplus/viewer/` by `docs.yml` |
 | `npm run build:embed` | `dist-embed/index.html` | a single self-contained file shipped in the Python wheel |
+| `npm run build:widget` | `dist-widget/widget.js` | the Jupyter widget of `meshioplusplus.mesh_widget`, shipped in the wheel |
 
 The embedded build backs `meshioplusplus.view(backend="browser")`. There Python
 already has the C++ core and has written the VTP itself, so the page only has to
@@ -103,12 +104,20 @@ render: the WASM client is aliased to a stub, and the worker and the ~2 MB
 `.wasm` never enter the bundle. Being a single file is also what lets it open
 over `file://` with no local HTTP server.
 
-Regenerate the committed wheel asset with:
+The widget (`src/widget.ts`, `vite.widget.config.mjs`) is an ES module exporting
+`render({ model, el })` for [anywidget](https://anywidget.dev). It shares the
+scene, the picker and the selection overlay with the page but not the interface,
+which is one document of fixed ids while a notebook can hold several widgets.
+
+Regenerate the committed wheel assets with:
 
 ```sh
-npm run build:embed
+npm run build:embed && npm run build:widget
 cp dist-embed/index.html ../python/meshioplusplus/_viewer_assets/viewer.html
+cp dist-widget/widget.js ../python/meshioplusplus/_viewer_assets/widget.js
 ```
+
+Each build writes into its file the SHA-256 of every source and the version of every npm package it holds (`tools/stamp-sources.mjs`). CI's `lint` job compares that list with the tree (`python tools/check_viewer_page.py`, which needs no npm), so a change to a source of either fails until it is built again.
 
 ## Tests
 

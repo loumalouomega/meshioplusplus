@@ -1,0 +1,113 @@
+# Kept in meshio++'s repository and written out for conda-forge by
+# tools/gen_registry_manifests.py, which fills the version and the checksum in.
+schema_version: 1
+
+context:
+  version: "@VERSION@"
+  options: -DMESHIOPLUSPLUS_PREFER_STATIC_DEPS=OFF -DMESHIOPLUSPLUS_WITH_EIGEN=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DMESHIOPLUSPLUS_WITH_ZSTD=ON -DMESHIOPLUSPLUS_WITH_LZ4=ON -DMESHIOPLUSPLUS_WITH_LZMA=ON -DMESHIOPLUSPLUS_WITH_BZIP2=ON
+  library: -G Ninja -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF -DMESHIOPLUSPLUS_BUILD_C_API=ON -DMESHIOPLUSPLUS_INSTALL_CPP=ON -DMESHIOPLUSPLUS_INSTALL_CPP_BACKENDS=MESHIO
+
+recipe:
+  name: meshioplusplus-split
+  version: ${{ version }}
+
+source:
+  url: https://files.pythonhosted.org/packages/source/m/meshioplusplus/meshioplusplus-${{ version }}.tar.gz
+  sha256: @SHA256@
+
+build:
+  number: 0
+
+outputs:
+  - package:
+      name: libmeshioplusplus
+    build:
+      script:
+        - if: unix
+          then: cmake -S . -B build-lib $CMAKE_ARGS ${{ library }} ${{ options }}
+          else: cmake -S . -B build-lib %CMAKE_ARGS% ${{ library }} ${{ options }}
+        - cmake --build build-lib
+        - cmake --install build-lib
+    requirements:
+      build:
+        - ${{ compiler("cxx") }}
+        - ${{ compiler("c") }}
+        - ${{ stdlib("c") }}
+        - cmake
+        - ninja
+      host:
+        - bzip2
+        - hdf5
+        - liblzma-devel
+        - libnetcdf
+        - lz4-c
+        - zlib
+        - zstd
+      run_exports:
+        - ${{ pin_subpackage("libmeshioplusplus", upper_bound="x.x") }}
+    tests:
+      - package_contents:
+          include:
+            - meshioplusplus/meshioplusplus.h
+          lib:
+            - meshioplusplus
+    about:
+      homepage: https://loumalouomega.github.io/meshioplusplus/
+      repository: https://github.com/loumalouomega/meshioplusplus
+      license: MIT
+      license_file:
+        - LICENSE
+        - THIRD_PARTY_NOTICES.md
+      summary: The C and C++ libraries of meshio++
+
+  - package:
+      name: meshioplusplus
+    build:
+      script:
+        - if: unix
+          then: export CMAKE_ARGS="$CMAKE_ARGS ${{ options }}"
+          else: set "CMAKE_ARGS=%CMAKE_ARGS% ${{ options }}"
+        - ${{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
+    requirements:
+      build:
+        - ${{ compiler("cxx") }}
+        - ${{ compiler("c") }}
+        - ${{ stdlib("c") }}
+        - cmake
+        - ninja
+      host:
+        - python
+        - pip
+        - pybind11
+        - scikit-build-core
+        - bzip2
+        - hdf5
+        - liblzma-devel
+        - libnetcdf
+        - lz4-c
+        - zlib
+        - zstd
+      run:
+        - python
+        - numpy >=1.20
+        - rich
+    tests:
+      - python:
+          imports:
+            - meshioplusplus
+            - meshioplusplus._core
+          pip_check: true
+      - script:
+          - meshioplusplus --version
+    about:
+      homepage: https://loumalouomega.github.io/meshioplusplus/
+      repository: https://github.com/loumalouomega/meshioplusplus
+      license: MIT
+      license_file:
+        - LICENSE
+        - THIRD_PARTY_NOTICES.md
+      summary: Read, write and operate on scientific meshes
+
+extra:
+  recipe-maintainers:
+    - loumalouomega

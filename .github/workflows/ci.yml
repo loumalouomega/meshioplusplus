@@ -44,6 +44,20 @@ jobs:
       # The rules of doc/roadmap.md's "How this file works" (tools/check_roadmap.py).
       - name: Roadmap follows its own rules
         run: python tools/check_roadmap.py
+      # Every work the documentation names by author and year is in doc/references.md.
+      - name: References are listed
+        run: python tools/check_bib.py --offline doc/references.md
+      # Every installed header names its licence, and so does every other file
+      # through REUSE.toml and LICENSES/ (roadmap 3.14).
+      - name: Licences are declared
+        run: |
+          python tools/add_spdx_headers.py --check
+          python -m pip install --require-hashes -r requirements/lint.txt
+          reuse lint --quiet
+      # The page `view()` opens is src/viewer built into one committed file; the
+      # build writes the hash of its sources into it (roadmap 7.3).
+      - name: The committed viewer page is current
+        run: python tools/check_viewer_page.py
       # Keeps MESHIOPLUSPLUS_ABI_VERSION honest: an installed header changed
       # since the last release tag, the ABI version did not, and doc/abi_reviews.md
       # records no additive review => red. Needs no build, hence the lint job.
@@ -75,9 +89,10 @@ jobs:
             "no modified files to format"*|"clang-format did not modify any files"*|"") echo "formatting is clean" ;;
             *) echo "$out"; echo "::error::run git clang-format on your changes"; exit 1 ;;
           esac
+      - name: The locked requirements are up to date (roadmap 3.14.8)
+        run: python tools/lock_requirements.py --check
       - name: Python typecheck (mypy --strict, roadmap 3.7.3)
         run: |
-          pip install --quiet mypy numpy
           mypy --follow-imports=silent --strict \
             src/python/meshioplusplus/__about__.py \
             src/python/meshioplusplus/__init__.py \
@@ -99,18 +114,15 @@ jobs:
         # The two historical parallel-backend legs (MESHIO mesh + Python
         # extension) plus one leg per non-default mesh backend (standalone,
         # no pybind11 -- the CMake FATAL_ERROR forbids Python with them).
-        # The STL leg builds with the nlohmann/json submodule compiled OUT
-        # (-DMESHIOPLUSPLUS_WITH_JSON=OFF) so the pipeline throws-by-name gtest
-        # actually fires in CI (the KaHIP "named not-built error" precedent).
         include:
-          - { mesh: MESHIO, parallel: STL,    python: ON,  json: OFF }
+          - { mesh: MESHIO, parallel: STL,    python: ON }
           # The -Werror leg (roadmap 3.6.3): GCC with the warnings option on, so a new
           # warning in the core, the tests or the bindings fails the pull request.
-          - { mesh: MESHIO, parallel: OPENMP, python: ON,  json: ON, werror: ON }
+          - { mesh: MESHIO, parallel: OPENMP, python: ON, werror: ON }
           # The std::thread pool the Linux wheels build (roadmap 5.2).
-          - { mesh: MESHIO, parallel: THREADS, python: ON, json: ON }
-          - { mesh: NATIVE, parallel: OPENMP, python: OFF, json: ON }
-          - { mesh: KRATOS, parallel: OPENMP, python: OFF, json: ON }
+          - { mesh: MESHIO, parallel: THREADS, python: ON }
+          - { mesh: NATIVE, parallel: OPENMP, python: OFF }
+          - { mesh: KRATOS, parallel: OPENMP, python: OFF }
     # ccache (roadmap 3.17.2): CMake reads the launcher from the environment.
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
@@ -161,7 +173,7 @@ jobs:
           # instead of skipping.
           sudo locale-gen de_DE.UTF-8
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
       # Every leg also builds the C API + Fortran module, so the gtest C-API
       # suite and the fortran_api ctest run once per mesh backend.
       - name: Configure
@@ -172,7 +184,6 @@ jobs:
           -DMESHIOPLUSPLUS_MESH_BACKEND=${{ matrix.mesh }}
           -DMESHIOPLUSPLUS_PARALLEL_BACKEND=${{ matrix.parallel }}
           -DMESHIOPLUSPLUS_BUILD_PYTHON=${{ matrix.python }}
-          -DMESHIOPLUSPLUS_WITH_JSON=${{ matrix.json }}
           -DMESHIOPLUSPLUS_WITH_BZIP2=ON
           -DMESHIOPLUSPLUS_WARNINGS=${{ matrix.werror || 'OFF' }}
           -DMESHIOPLUSPLUS_WARNINGS_AS_ERRORS=${{ matrix.werror || 'OFF' }}
@@ -444,16 +455,13 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: >-
-          cmake -S . -B build -G Ninja
+          cmake --preset tests-seq -B build
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
           "-DCMAKE_CXX_FLAGS=${{ matrix.flags }}"
           "-DCMAKE_EXE_LINKER_FLAGS=${{ matrix.flags }}"
           "-DCMAKE_SHARED_LINKER_FLAGS=${{ matrix.flags }}"
           -DMESHIOPLUSPLUS_HARDENED_STL=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
           -DMESHIOPLUSPLUS_WITH_HDF5=OFF
           -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
           -DMESHIOPLUSPLUS_WITH_BZIP2=ON
@@ -519,15 +527,7 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
-          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
+          cmake --preset tests-minimal -B build
       # Compiling is the question; the tests need LFS fixtures and add nothing
       # to it, so the leg stops at the build.
       - name: Build
@@ -573,13 +573,9 @@ jobs:
           CC: ${{ matrix.cc }}
           CXX: ${{ matrix.cxx }}
         run: >-
-          cmake -S . -B build -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
+          cmake --preset tests-seq -B build
           -DMESHIOPLUSPLUS_WARNINGS=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ
           -DMESHIOPLUSPLUS_WITH_HDF5=OFF
           -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
       - name: Build, keeping the compiler's output
@@ -691,8 +687,7 @@ jobs:
           CXX: clang++
           CMAKE_ARGS: "-DMESHIOPLUSPLUS_SANITIZE=address -DMESHIOPLUSPLUS_SANITIZE_PYTHON=ON -DMESHIOPLUSPLUS_PARALLEL_BACKEND=SEQ -DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF"
         run: |
-          python -m pip install --upgrade pip
-          pip install pytest numpy rich scikit-build-core pybind11
+          python -m pip install --require-hashes -r requirements/build.txt
           pip install --no-build-isolation --no-deps -e .
       - name: Run fast Python tests targeting np_conversions under ASan
         if: steps.lfs.outputs.available != 'false'
@@ -905,11 +900,9 @@ jobs:
       # install does not disturb (or get disturbed by) it.
       - name: Configure
         run: >-
-          cmake -S . -B build -G Ninja
+          cmake --preset install-cpp -B build
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
           -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_INSTALL_CPP=ON
           "-DMESHIOPLUSPLUS_INSTALL_CPP_BACKENDS=${{ matrix.backends }}"
           -DMESHIOPLUSPLUS_BUILD_CLI=${{ matrix.cli }}
           -DBUILD_SHARED_LIBS=${{ matrix.shared }}
@@ -945,6 +938,14 @@ jobs:
           # test scaffolding may leak into the prefix.
           ! find inst \( -iname '*polyscope*' -o -iname '*gtest*' \
                          -o -iname 'pugixml*' -o -iname 'Eigen' \) | grep .
+      # The embedded MCP server (doc/mcp.md) as a client starts it, with no
+      # Python package installed: the probe speaks the protocol by itself.
+      - name: MCP session with the native command line
+        if: matrix.cli == 'ON'
+        run: |
+          mkdir -p mcp-root
+          LD_LIBRARY_PATH="$PWD/inst/lib" python3 tests/mcp_stdio_probe.py --meshes -- \
+            inst/bin/meshioplusplus mcp --root mcp-root
       - name: pkg-config
         run: |
           set -eux
@@ -956,6 +957,22 @@ jobs:
           LD_LIBRARY_PATH="$PWD/inst/lib" /tmp/ex_c
           pkg-config --cflags meshioplusplus-cxx | grep -q -- -std=c++20
           pkg-config --cflags meshioplusplus-cxx | grep -q -- -DMESHIOPLUSPLUS_MESH_BACKEND_
+          # ...and its libraries are enough to link against a static core too.
+          if [ "${{ matrix.shared }}" = "ON" ]; then static=""; else static="--static"; fi
+          cat > /tmp/ex.cpp <<'CPP'
+          #include "meshioplusplus/operations/primitives.hpp"
+          #include "meshioplusplus/registry.hpp"
+          #include "meshioplusplus/write_options.hpp"
+          int main() {
+              const auto ball = meshioplusplus::icosa_sphere(1.0, 2);
+              meshioplusplus::registry_write_ex("/tmp/ball.med", ball, "med", {});
+              const auto back = meshioplusplus::registry_read("/tmp/ball.med", "med", {});
+              return back.NumPoints() == ball.NumPoints() ? 0 : 1;
+          }
+          CPP
+          g++ /tmp/ex.cpp \
+            $(pkg-config --cflags --libs $static meshioplusplus-cxx) -o /tmp/ex_cxx
+          LD_LIBRARY_PATH="$PWD/inst/lib" /tmp/ex_cxx
       - name: Consume from a separate project
         run: |
           set -eux
@@ -1199,6 +1216,62 @@ jobs:
           fi
           echo "COMPONENTS gating OK"
 
+  # `import meshioplusplus;` from an install, one leg per compiler family. The library is
+  # built without optimization: what is under test is the interface, the exported CMake
+  # package and the consumer's scan.
+  cpp-module:
+    name: C++20 module (${{ matrix.name }})
+    needs: [lint]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # cl flags with a dash: Git Bash rewrites "/Od" into a Windows path.
+          - { name: "GCC 14", os: ubuntu-24.04, cc: gcc-14, cxx: g++-14, packages: "g++-14", flags: "-O0" }
+          - { name: "Clang 18", os: ubuntu-24.04, cc: clang-18, cxx: clang++-18, packages: "clang-18 clang-tools-18", flags: "-O0" }
+          - { name: "MSVC", os: windows-latest, cc: cl, cxx: cl, packages: "", flags: "-Od -EHsc" }
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev ninja-build ${{ matrix.packages }}
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      # Ninja, not Visual Studio's generator, which cannot build the module of an
+      # imported target; so the compiler's environment is set by hand.
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          for %%v in (INCLUDE LIB LIBPATH PATH) do call echo %%v=%%%%v%%>>"%GITHUB_ENV%"
+      - name: Configure, build and install
+        run: |
+          cmake --preset cpp-module -B build -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_CXX_FLAGS_RELEASE=${{ matrix.flags }}"
+          cmake --build build --target meshioplusplus_core_meshio meshioplusplus_core_native
+          cmake --install build --prefix "$PWD/inst"
+          test -f inst/include/meshioplusplus/modules/meshioplusplus.cppm
+      - name: Import it from a separate project
+        run: |
+          for backend in meshio native ""; do
+            cmake -G Ninja -S tests/consumer_module -B "consumer-$backend" \
+              -DCMAKE_BUILD_TYPE=Release \
+              "-Dmeshioplusplus_DIR=$PWD/inst/lib/cmake/meshioplusplus" \
+              "-DMESHIOPLUSPLUS_CONSUMER_BACKEND=$backend"
+            cmake --build "consumer-$backend"
+            ctest --test-dir "consumer-$backend" --output-on-failure
+          done
+
   # The KaHIP partition backend. Its own dedicated job (not a matrix column)
   # so the provisioning stays out of the shared legs: no libkahip-dev package
   # exists in Ubuntu, so KaHIP v3.25 is source-built (pinned tag, PARHIP off --
@@ -1245,7 +1318,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja pytest
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Cache the KaHIP install
         id: kahip-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1269,12 +1342,7 @@ jobs:
       # cpp-tests matrix covers the netCDF formats.
       - name: Configure C++ tests with KaHIP
         run: >-
-          cmake -S . -B build-kahip -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_KAHIP=ON
+          cmake --preset kahip -B build-kahip
           -DKAHIP_ROOT=$HOME/kahip-install
       - name: Build
         run: cmake --build build-kahip
@@ -1284,7 +1352,7 @@ jobs:
       - name: Install meshioplusplus with KaHIP
         run: >-
           CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_KAHIP=ON -DKAHIP_ROOT=$HOME/kahip-install"
-          pip install . -v
+          pip install --no-build-isolation --no-deps . -v
       # KaHIP is a shared, bring-your-own library, and scikit-build-core strips
       # the RPATH from the installed `_core.so` so the wheel stays relocatable
       # ("Set non-toolchain portion of runtime path ... to ''" in the build
@@ -1305,9 +1373,9 @@ jobs:
         if: steps.lfs.outputs.available != 'false'
         run: |
           pip uninstall -y meshioplusplus
-          pip install .
+          pip install --no-build-isolation --no-deps .
           # <3.27: later wheels need AVX-512 (SIGILL on import elsewhere); roadmap 3.22.
-          pip install "kahip<3.27"
+          python -m pip install --require-hashes -r requirements/kahip.txt
           python -c "from meshioplusplus import _core; assert not _core.__has_kahip__"
           python -m pytest tests/python/test_partition.py -v
 
@@ -1315,11 +1383,12 @@ jobs:
   # methods 'metis'/'scotch'), PROJ (convert_coordinates system='crs') and
   # Manifold (mesh_boolean). METIS, Scotch and PROJ come from apt; Manifold is
   # source-built from its pin (build/deps-pins.sh) by build/build-manifold.sh and
-  # cached. The default legs build without them and exercise the named refusals.
+  # cached, and so is OpenVDB (.vdb files). The default legs build without them and
+  # exercise the named refusals.
   # The glTF Draco and meshopt decoders (roadmap 2.3.9.8) ride along, from apt,
   # with DracoPy and meshoptimizer for the Python twin.
   providers:
-    name: METIS, Scotch, PROJ and Manifold providers
+    name: METIS, Scotch, PROJ, Manifold and OpenVDB providers
     needs: [lint]
     runs-on: ubuntu-24.04
     steps:
@@ -1338,7 +1407,7 @@ jobs:
           sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config \
             libmetis-dev libscotch-dev libproj-dev proj-data libdraco-dev libmeshoptimizer-dev
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja pytest pyproj h5py netCDF4 DracoPy meshoptimizer
+        run: python -m pip install --require-hashes -r requirements/providers.txt
       - name: Cache the Manifold install
         id: manifold-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1348,24 +1417,26 @@ jobs:
       - name: Build Manifold from its pin
         if: steps.manifold-cache.outputs.cache-hit != 'true'
         run: sh build/build-manifold.sh "$HOME/manifold-install" --jobs "$(nproc)"
+      - name: Cache the OpenVDB install
+        id: openvdb-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/openvdb-install
+          key: openvdb-${{ hashFiles('build/build-openvdb.sh', 'build/deps-pins.sh') }}-${{ runner.os }}
+      - name: Build OpenVDB from its pin
+        if: steps.openvdb-cache.outputs.cache-hit != 'true'
+        run: |
+          sh build/build-openvdb.sh "$HOME/openvdb-install" --jobs "$(nproc)"
+          rm -rf "$HOME/openvdb-install/_work"
       - name: Configure C++ tests with every provider
         run: >-
-          cmake -S . -B build-providers -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_METIS=ON
-          -DMESHIOPLUSPLUS_WITH_SCOTCH=ON
-          -DMESHIOPLUSPLUS_WITH_PROJ=ON
-          -DMESHIOPLUSPLUS_WITH_MANIFOLD=ON
+          cmake --preset providers -B build-providers
           -DMANIFOLD_ROOT=$HOME/manifold-install
-          -DMESHIOPLUSPLUS_WITH_DRACO=ON
-          -DMESHIOPLUSPLUS_WITH_MESHOPT=ON
+          -DMESHIOPLUSPLUS_WITH_OPENVDB=ON -DOPENVDB_ROOT=$HOME/openvdb-install
       - name: Build
         run: cmake --build build-providers
       - name: Run the provider suites
-        run: ctest --test-dir build-providers -R "Tier9|Partition|MeshBoolean|Wave3|Providers|CApi|GltfRead" --output-on-failure
+        run: ctest --test-dir build-providers -R "Tier9|Partition|MeshBoolean|Wave3|Providers|CApi|GltfRead|OpenVdb" --output-on-failure
       - name: Synthetic boolean corpus through Manifold (roadmap 9.1.1)
         run: |
           cmake --build build-providers --target meshioplusplus_boolean_spike
@@ -1378,12 +1449,69 @@ jobs:
           -DMESHIOPLUSPLUS_WITH_PROJ=ON -DMESHIOPLUSPLUS_WITH_MANIFOLD=ON
           -DMANIFOLD_ROOT=$HOME/manifold-install
           -DMESHIOPLUSPLUS_WITH_DRACO=ON -DMESHIOPLUSPLUS_WITH_MESHOPT=ON"
-          pip install . -v
+          pip install --no-build-isolation --no-deps . -v
       - name: Run the Python provider suites
         run: |
           python -c "import meshioplusplus as m; assert m.has_crs_provider() and m.has_boolean_provider(); assert {'metis', 'scotch'} <= set(m.graph_partitioner_names())"
           python -c "from meshioplusplus import _core; assert _core.__has_draco__ and _core.__has_meshopt__"
           python -m pytest tests/python/test_tier9_completion.py tests/python/test_partition.py tests/python/test_wave3_ops.py tests/python/test_gltf_read.py -v
+
+  # Every provider as a plugin of the C contract (doc/c_plugins.md), in a CLI with a
+  # static C++ runtime like the released one: the suites of the backends run against
+  # the plugins, in a build that has none of those backends itself. MMG has ELAS here,
+  # so this build is tested and never distributed.
+  plugins:
+    name: Provider plugins
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install native libraries
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y zlib1g-dev libnglib-dev libmetis-dev libscotch-dev libproj-dev proj-data
+      - name: Install build tools
+        run: python -m pip install --require-hashes -r requirements/build.txt
+      - name: Cache MMG
+        id: mmg-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/mmg-install
+          key: mmg-${{ runner.os }}-${{ hashFiles('build/build-mmg.sh') }}
+      - name: Build MMG 5.8 with ELAS
+        if: steps.mmg-cache.outputs.cache-hit != 'true'
+        run: build/build-mmg.sh "$HOME/mmg-install" --with-elas
+      - name: Put MMG on the library path
+        run: echo "LD_LIBRARY_PATH=$HOME/mmg-install/lib:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >-
+          cmake --preset plugins -B build-plugins
+          -Dmmg_DIR=$HOME/mmg-install/lib/cmake/mmg
+      - name: Build
+        run: cmake --build build-plugins
+      - name: Only the entry point is exported
+        run: |
+          for plugin in build-plugins/plugins/*.so; do
+            test "$(nm -D --defined-only "$plugin" | awk '{print $3}')" = mio_plugin_init_v1
+          done
+      - name: The CLI lists them, and takes a C99 plugin
+        run: |
+          ! ldd build-plugins/meshioplusplus | grep -q 'libstdc++'
+          MESHIOPLUSPLUS_PLUGIN_PATH=build-plugins/plugins build-plugins/meshioplusplus --version \
+            | grep 'Netgen yes, MMG yes'
+          sh tests/cli_c_plugin_smoke.sh build-plugins/meshioplusplus
+      - name: The suites of the backends, over the plugins
+        env:
+          MESHIOPLUSPLUS_PLUGIN_PATH: ${{ github.workspace }}/build-plugins/plugins
+        run: ctest --test-dir build-plugins -R "Mmg|Tetrahedralize|Partition|Tier9|Plugin|Providers" --output-on-failure
 
   # The CutCells backend of cut_level_set and cut_quadrature (doc/cut.md). Its
   # own job, like KaHIP's: CutCells is bring-your-own (no distribution packages
@@ -1422,7 +1550,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja pytest numpy
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Read the CutCells pin
         id: ccpin
         run: |
@@ -1439,13 +1567,7 @@ jobs:
         run: build/build-cutcells.sh "$HOME/cutcells-install" --work /tmp/cutcells-work
       - name: Configure C++ tests with CutCells
         run: >-
-          cmake -S . -B build-cutcells -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
-          -DMESHIOPLUSPLUS_WITH_CUTCELLS=ON
+          cmake --preset cutcells -B build-cutcells
           -DCUTCELLS_ROOT=$HOME/cutcells-install
       - name: Build
         run: cmake --build build-cutcells
@@ -1455,12 +1577,12 @@ jobs:
         run: >-
           CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_CUTCELLS=ON -DCUTCELLS_ROOT=$HOME/cutcells-install
           -DMESHIOPLUSPLUS_WITH_OCCT=OFF"
-          pip install . -v
+          pip install --no-build-isolation --no-deps . -v
       - name: Run the Python cut suite
         if: steps.lfs.outputs.available != 'false'
         run: |
           python -c "from meshioplusplus import _core; assert _core.__has_cutcells__"
-          python -m pytest tests/python/test_cut.py tests/python/test_mcp.py -k "cut" -v
+          python -m pytest tests/python/test_cut.py tests/python/test_mcp.py tests/python/test_metamorphic_ops.py -k "cut" -v
 
   # The Netgen backend of tetrahedralize (roadmap 6.7). Its own job, like
   # KaHIP's: nglib is LGPL-2.1, bring-your-own and linked dynamically, so no
@@ -1504,7 +1626,7 @@ jobs:
           sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config libnglib-dev \
             tetgen gmsh libeigen3-dev libboost-dev
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja pytest
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Read the QuadriFlow pin
         id: qfpin
         run: |
@@ -1546,7 +1668,7 @@ jobs:
           # this one build uses a CMake 3.28 (what it is built with locally) in
           # its own venv.
           python -m venv /tmp/cmake3
-          /tmp/cmake3/bin/pip install --quiet "cmake>=3.28,<3.29"
+          /tmp/cmake3/bin/pip install --quiet --require-hashes -r requirements/cmake328.txt
           /tmp/cmake3/bin/cmake -S /tmp/ftw-src -B /tmp/ftw-build -G Ninja -DCMAKE_BUILD_TYPE=Release
           /tmp/cmake3/bin/cmake --build /tmp/ftw-build --target FloatTetwild_bin
           mkdir -p ~/ftetwild-bin
@@ -1555,13 +1677,7 @@ jobs:
         run: echo "MESHIOPLUSPLUS_FTETWILD=$HOME/ftetwild-bin/FloatTetwild_bin" >> "$GITHUB_ENV"
       - name: Configure C++ tests with Netgen
         run: >-
-          cmake -S . -B build-netgen -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
-          -DMESHIOPLUSPLUS_WITH_NETGEN=ON
+          cmake --preset netgen -B build-netgen
       - name: Build
         run: cmake --build build-netgen
       - name: Run the tetrahedralize suite (Netgen, tetgen, gmsh and ftetwild live)
@@ -1569,7 +1685,7 @@ jobs:
       - name: Install meshioplusplus with Netgen
         run: >-
           CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_NETGEN=ON -DMESHIOPLUSPLUS_WITH_OCCT=OFF"
-          pip install . -v
+          pip install --no-build-isolation --no-deps . -v
       - name: Run the Python tetrahedralize suite
         if: steps.lfs.outputs.available != 'false'
         run: |
@@ -1579,10 +1695,10 @@ jobs:
           python -m pytest tests/python/test_tetrahedralize.py tests/python/test_tetgen.py tests/python/test_remesh_quads.py -v
 
   # The optional cgnslib backend of the CGNS format (roadmap 7.1.4): ADF
-  # containers, NGON_n/NFACE_n and the cgnslib round trips of test_cgns.cpp's
-  # CgnsMll suite, which no other leg compiles. Ubuntu 24.04 packages CGNS
-  # 3.4, which lacks the 4.x API the backend uses, so CGNS is built from the
-  # pinned tag (build/deps-pins.sh) against Ubuntu's HDF5 and cached.
+  # containers and the files test_cgns.cpp's CgnsMll suite writes through
+  # cgnslib, which no other leg compiles. Ubuntu 24.04 packages CGNS 3.4,
+  # which lacks the 4.x API the suite uses, so CGNS is built from the pinned
+  # tag (build/deps-pins.sh) against Ubuntu's HDF5 and cached.
   cgnslib:
     name: cgnslib CGNS backend
     needs: [lint]
@@ -1612,7 +1728,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev zlib1g-dev libtbb-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Read the CGNS pin
         id: pin
         run: |
@@ -1640,14 +1756,7 @@ jobs:
           cmake --install /tmp/cgns-build
       - name: Configure C++ tests with cgnslib
         run: |
-          cmake -S . -B build-cgns -G Ninja \
-            -DMESHIOPLUSPLUS_BUILD_TESTS=ON \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_WITH_HDF5=ON \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
-            -DMESHIOPLUSPLUS_WITH_OCCT=OFF \
-            -DMESHIOPLUSPLUS_WITH_CGNSLIB=ON \
+          cmake --preset cgnslib -B build-cgns \
             -DCGNS_ROOT="$HOME/cgns-install" \
             -DCMAKE_PREFIX_PATH="$HOME/cgns-install" | tee configure.log
           # A cgnslib the configure did not find compiles the CgnsMll suite
@@ -1701,7 +1810,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev zlib1g-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja pytest
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Cache MMG
         id: mmg-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1716,14 +1825,7 @@ jobs:
         run: echo "LD_LIBRARY_PATH=$HOME/mmg-install/lib:$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
       - name: Configure C++ tests with MMG
         run: >-
-          cmake -S . -B build-mmg -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=OFF
-          -DMESHIOPLUSPLUS_WITH_MMG=ON
+          cmake --preset mmg -B build-mmg
           -Dmmg_DIR=$HOME/mmg-install/lib/cmake/mmg
       - name: Build
         run: cmake --build build-mmg
@@ -1733,12 +1835,12 @@ jobs:
         run: >-
           CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_MMG=ON -DMESHIOPLUSPLUS_WITH_OCCT=OFF
           -Dmmg_DIR=$HOME/mmg-install/lib/cmake/mmg"
-          pip install . -v
+          pip install --no-build-isolation --no-deps . -v
       - name: Run the Python MMG suite
         run: |
           # The test extras the Python test job installs too. h5py is what the
           # MCP tests need to read VTKHDF pieces through the Python fallback.
-          python -m pip install h5py netCDF4 foamlib
+          python -m pip install --require-hashes -r requirements/test.txt
           python -c "from meshioplusplus import _core; assert _core.__has_mmg__ and _core.__has_mmg_elas__"
           python -m pytest tests/python/test_mmg.py tests/python/test_pipeline.py tests/python/test_mcp.py -v
 
@@ -1773,17 +1875,10 @@ jobs:
             libocct-foundation-dev libocct-modeling-data-dev \
             libocct-modeling-algorithms-dev libocct-data-exchange-dev
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja pytest
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Configure C++ tests with OpenCASCADE
         run: >-
-          cmake -S . -B build-occt -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_OCCT=ON
+          cmake --preset occt -B build-occt
       - name: Build
         run: cmake --build build-occt
       - name: Run the CAD suites (fit_cad, mesh_cad; OpenCASCADE cases live)
@@ -1805,7 +1900,7 @@ jobs:
           build-occt/meshioplusplus convert cube.step copy.cad.json
           grep -q '"boundary_loops"' copy.cad.json
       - name: Install meshioplusplus with OpenCASCADE
-        run: CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OCCT=ON" pip install . -v
+        run: CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OCCT=ON" pip install --no-build-isolation --no-deps . -v
       - name: Run the Python fit_cad suite
         env:
           MESHIOPLUSPLUS_FIT_CAD_GOLDENS: "1"
@@ -1838,7 +1933,7 @@ jobs:
           # From 7.8 the STEP and IGES toolkits sit on XCAF, whose closure
           # reaches TKService, which includes X11 headers on Linux.
           sudo apt-get install -y zlib1g-dev pkg-config libx11-dev
-          python -m pip install --upgrade pip pybind11 cmake ninja pytest
+          python -m pip install --require-hashes -r requirements/build.txt
       - name: Cache OpenCASCADE 7.9
         id: occt79-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1852,13 +1947,7 @@ jobs:
         run: sh build/build-occt.sh "$PWD/occt79"
       - name: Configure C++ tests with OpenCASCADE 7.9
         run: >-
-          cmake -S . -B build-occt -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_HDF5=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset occt -B build-occt
           -DMESHIOPLUSPLUS_REQUIRE_OCCT=ON
           -DOpenCASCADE_DIR=$PWD/occt79/lib/cmake/opencascade
       - name: Build
@@ -1866,7 +1955,7 @@ jobs:
       - name: Run the CAD suites (fit_cad, mesh_cad; OpenCASCADE 7.9)
         run: ctest --test-dir build-occt -R "FitCad|CApi.FitCad|CApi.StepAndIges|CApi.Brep|Step|CadRead|CadJson|AbiLayout|Pipeline|Registry|SparseSolve|BsplineLsq|MeshCad|Cdt2d|EdgeSampler|Predicates|TriangulatePolygon2d" --output-on-failure
       - name: Install meshioplusplus with OpenCASCADE 7.9
-        run: CMAKE_ARGS="-DMESHIOPLUSPLUS_REQUIRE_OCCT=ON -DOpenCASCADE_DIR=$PWD/occt79/lib/cmake/opencascade" pip install . -v
+        run: CMAKE_ARGS="-DMESHIOPLUSPLUS_REQUIRE_OCCT=ON -DOpenCASCADE_DIR=$PWD/occt79/lib/cmake/opencascade" pip install --no-build-isolation --no-deps . -v
       - name: Run the Python fit_cad suite
         env:
           MESHIOPLUSPLUS_FIT_CAD_GOLDENS: "1"
@@ -1945,7 +2034,7 @@ jobs:
           # subdirectory find_package does not search by itself.
           echo "ADIOS2_DIR=$(dirname "$(dpkg -L libadios2-serial-c++11-dev libadios2-serial-core-dev | grep -m1 'adios2-config.cmake$')")" >> "$GITHUB_ENV"
       - name: Install build tools
-        run: python -m pip install --upgrade pip pybind11 cmake ninja pytest
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Cache the TecIO build
         id: tecio-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2010,14 +2099,7 @@ jobs:
           cmake --install /tmp/e57format-build
       - name: Configure C++ tests with ADIOS2, TecIO, lazperf and libE57Format
         run: >-
-          cmake -S . -B build-optional -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_ADIOS2=ON
-          -DMESHIOPLUSPLUS_WITH_TECIO=ON
-          -DMESHIOPLUSPLUS_WITH_LAZ=ON
-          -DMESHIOPLUSPLUS_WITH_E57=ON
+          cmake --preset optional-readers -B build-optional
           -DTECIO_ROOT=$HOME/tecio
           -DCMAKE_PREFIX_PATH="$HOME/lazperf;$HOME/e57format"
       - name: Build
@@ -2028,20 +2110,21 @@ jobs:
         run: >-
           CMAKE_PREFIX_PATH="$HOME/lazperf:$HOME/e57format"
           CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_ADIOS2=ON -DMESHIOPLUSPLUS_WITH_TECIO=ON -DMESHIOPLUSPLUS_WITH_LAZ=ON -DMESHIOPLUSPLUS_WITH_E57=ON -DTECIO_ROOT=$HOME/tecio"
-          pip install . -v
+          pip install --no-build-isolation --no-deps . -v
       - name: Run the Python suites (native readers)
         run: |
           # The wheel's runtime path is empty, and lazperf installs a shared library.
           export LD_LIBRARY_PATH="$HOME/lazperf/lib:$LD_LIBRARY_PATH"
           python -c "from meshioplusplus import _core; assert _core.__has_adios2__ and _core.__has_tecio__ and _core.__has_laz__ and _core.__has_e57__"
-          pip install h5py pyvista
+          python -m pip install --require-hashes -r requirements/coverage.txt
           python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_las.py tests/python/test_e57.py tests/python/test_contrib_routes.py -v
       # A plain wheel: the adios2 package, a shared TecIO through ctypes, and
       # laspy[lazrs] for LAZ.
       - name: Run them again through the Python twins
         run: |
           pip uninstall -y meshioplusplus
-          pip install . adios2 "laspy[lazrs]"
+          python -m pip install --require-hashes -r requirements/readers.txt
+          pip install --no-build-isolation --no-deps .
           python -c "from meshioplusplus import _core; assert not _core.__has_adios2__ and not _core.__has_laz__ and not _core.__has_e57__"
           MESHIOPLUSPLUS_TECIO_LIBRARY=$HOME/tecio/shared/libtecio.so \
             python -m pytest tests/python/test_vtx.py tests/python/test_szplt.py tests/python/test_las.py tests/python/test_e57.py -v
@@ -2091,7 +2174,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev zlib1g-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Cache the Kokkos install
         id: kokkos-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -2119,12 +2202,7 @@ jobs:
       # cpp-tests matrix covers the netCDF formats.
       - name: Configure C++ tests with the KOKKOS backend
         run: >-
-          cmake -S . -B build-kokkos -G Ninja
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_BUILD_C_API=ON
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_PARALLEL_BACKEND=KOKKOS
+          cmake --preset kokkos -B build-kokkos
           -DKokkos_DIR=$HOME/kokkos-install/lib/cmake/Kokkos
       - name: Build
         run: cmake --build build-kokkos
@@ -2162,13 +2240,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-tidy libhdf5-dev libnetcdf-dev zlib1g-dev
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Check includes
         run: ./tools/include-cleanup.sh --check
 
   # Clang-Tidy on the changed lines of a pull request (roadmap 3.5.5): every check of
-  # .clang-tidy, findings only where the diff touches. The existing debt is recorded in
-  # tools/tidy/ and never blocks a change; tools/tidy-diff.sh reproduces the job locally.
+  # .clang-tidy, findings only where the diff touches; tools/tidy-diff.sh reproduces the job locally.
   tidy-diff:
     name: Clang-Tidy (changed lines)
     if: github.event_name == 'pull_request'
@@ -2187,17 +2264,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang clang-tidy libhdf5-dev libnetcdf-dev zlib1g-dev
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Check the changed lines
         run: ./tools/tidy-diff.sh --base "origin/${{ github.base_ref }}"
 
-  # The whole tree against the per-family baselines of tools/tidy/ (roadmap 3.5.5):
-  # a finding that is in no baseline is listed (advisory), a fixed one is reported as resolved.
+  # The whole tree against the per-family baselines of tools/tidy/ (roadmap 3.5.5), which
+  # are empty: any finding is listed, and fails the job.
   tidy-report:
-    name: Clang-Tidy (full report)
+    name: Clang-Tidy (full report, ${{ matrix.mesh-backend }})
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     needs: [lint]
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # Code under #ifdef MESHIOPLUSPLUS_MESH_BACKEND_* is only read in its own tree.
+        mesh-backend: [MESHIO, NATIVE, KRATOS]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -2209,16 +2291,17 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang clang-tidy libhdf5-dev libnetcdf-dev zlib1g-dev
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Compare with the baselines
         run: >-
           python tools/tidy_report.py --checks=config --jobs 4
+          --mesh-backend ${{ matrix.mesh-backend }}
           --out "$RUNNER_TEMP/tidy-report.json"
           $(for f in tools/tidy/*.json; do printf -- '--baseline %s ' "$f"; done)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: tidy-report
+          name: tidy-report-${{ matrix.mesh-backend }}
           path: ${{ runner.temp }}/tidy-report.json
 
   # Regenerate the committed single-header amalgamation and fail if it is stale,
@@ -2246,6 +2329,8 @@ jobs:
         run: |
           python tools/check_headers.py --cxx g++
           python tools/check_headers.py --cxx clang++
+      - name: Fail if the umbrella header or the C++20 module is stale
+        run: python tools/gen_cpp_module.py --check
       - name: Fail if the committed single header is stale
         run: |
           git diff --exit-code src/single_include/ \
@@ -2264,7 +2349,7 @@ jobs:
       matrix:
         # Set repository variable SKIP_MACOS=true to exclude macos-latest during outages.
         os: ${{ fromJSON(vars.SKIP_MACOS == 'true' && '["ubuntu-24.04","windows-latest"]' || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         include:
           - os: ubuntu-24.04
             python-version: "3.14t"
@@ -2348,15 +2433,6 @@ jobs:
           echo "SCCACHE_GHA_ENABLED=true" >> $env:GITHUB_ENV
           echo "CMAKE_ARGS=-DMESHIOPLUSPLUS_WITH_HDF5=OFF -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_ZLIB=OFF -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache" >> $env:GITHUB_ENV
 
-      # Windows only: pin the adios2 build the VTX tests last passed with, so a
-      # newer adios2 cannot change what the Windows job runs. The pin installs
-      # first; the step below's plain `pip install adios2` then keeps it.
-      - name: Pin the ADIOS2 build the VTX tests last passed with (Windows)
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          pip install "adios2==2.12.1.1001" || echo "no adios2 wheel: the vtx tests skip"
-
       # h5py publishes no CPython 3.15 wheel yet and Windows has no system
       # HDF5, so build it against conda-forge's and bundle the DLLs into the
       # wheel. Drop this step once h5py ships cp315 wheels.
@@ -2365,15 +2441,14 @@ jobs:
         shell: bash
         run: |
           "$CONDA/Scripts/conda.exe" create -y -p "$RUNNER_TEMP/hdf5" -c conda-forge "hdf5=1.14"
-          python -m pip install --upgrade pip
-          pip install delvewheel
+          python -m pip install --require-hashes -r requirements/delvewheel.txt
           # hdf5.dll loads zlib and friends from its own folder: the build finds
           # them through PATH.
           export PATH="$(cygpath -u "$RUNNER_TEMP/hdf5/Library/bin"):$PATH"
           # h5py's object paths repeat the source folder, which overruns MAX_PATH
           # (link.exe LNK1104) under the default temp directory.
           mkdir -p /d/t
-          TMPDIR='D:\t' TEMP='D:\t' TMP='D:\t' HDF5_DIR="$RUNNER_TEMP/hdf5/Library" pip wheel --no-deps --no-binary h5py -w "$RUNNER_TEMP/h5py-built" h5py
+          TMPDIR='D:\t' TEMP='D:\t' TMP='D:\t' HDF5_DIR="$RUNNER_TEMP/hdf5/Library" pip wheel --no-deps --no-binary h5py -w "$RUNNER_TEMP/h5py-built" "$(grep -o '^h5py==[^ ]*' requirements/test.txt)"
           delvewheel repair --add-path "$RUNNER_TEMP/hdf5/Library/bin" -w "$RUNNER_TEMP/h5py-bundled" "$RUNNER_TEMP"/h5py-built/h5py-*.whl
           pip install "$RUNNER_TEMP"/h5py-bundled/h5py-*.whl
           python -c "import h5py; print(h5py.version.info)"
@@ -2381,21 +2456,20 @@ jobs:
       - name: Install meshio++ and test deps
         shell: bash
         run: |
-          python -m pip install --upgrade pip
           # hypothesis runs test_properties.py (its "ci" profile is derandomized,
           # so a failure reproduces); without it the module skips (roadmap 3.11.2).
           if [[ "${{ matrix.python-version }}" == *t ]]; then
-            pip install pytest pytest-codeblocks hypothesis
-            pip install h5py netCDF4 foamlib || echo "some optional wheels unavailable on free-threaded Python"
+            python -m pip install --require-hashes -r requirements/build.txt
+            python -m pip install --require-hashes -r requirements/test.txt || echo "some optional wheels unavailable on free-threaded Python"
           else
-            pip install pytest pytest-codeblocks h5py netCDF4 foamlib hypothesis
+            python -m pip install --require-hashes -r requirements/test.txt
           fi
           # The DOLFINx VTX reader's Python twin; best effort, since the
           # adios2 wheels do not cover every platform and Python here.
-          pip install adios2 || echo "no adios2 wheel: the vtx tests skip"
-          pip install . --verbose
+          python -m pip install --require-hashes -r requirements/adios2.txt || echo "no adios2 wheel: the vtx tests skip"
+          pip install --no-build-isolation --no-deps . --verbose
           if [[ "${{ matrix.python-version }}" == *t ]]; then
-            python -c "import sys, meshioplusplus._core; assert not sys._is_gil_enabled(), 'GIL unexpectedly re-enabled by _core'"
+            python tests/wheel_threads_smoke.py
           fi
 
       # Coverage is not collected here -- the dedicated `coverage` job below
@@ -2414,13 +2488,14 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
         run: |
           sudo apt-get install -y libegl1 libegl-mesa0 libgl1-mesa-dri libxkbcommon0
-          pip install pytest-qt openpyxl './packages/python/meshioplusplus-gui[assistant]'
+          python -m pip install --require-hashes -r requirements/gui.txt
+          pip install --no-build-isolation --no-deps ./packages/python/meshioplusplus-gui
           env -u DISPLAY python -m pytest -ra tests/python/test_gui*.py
 
       - name: Verify installed package typing (mypy --strict, roadmap 3.7)
         if: runner.os == 'Linux' && matrix.python-version == '3.12'
         run: |
-          pip install --quiet mypy
+          python -m pip install --require-hashes -r requirements/lint.txt
           mypy --config-file /dev/null --strict tests/python/typing/usage.py
 
   # --------------------------------------------------------------------------
@@ -2511,14 +2586,7 @@ jobs:
       # VTK renders the GUI presentation tests under Xvfb with Mesa.
       - name: Install build and test deps
         run: |
-          python -m pip install --upgrade pip
-          # `mcp<3` must match pyproject's [mcp] extra: this list installs the
-          # SDK directly rather than through the extra, so the bound there does
-          # NOT apply here. Keep the two in step. `hypothesis` runs
-          # test_properties.py, which is also installed in the `test` job.
-          pip install pytest pytest-codeblocks pytest-cov h5py netCDF4 pybind11 scikit-build-core cmake ninja \
-            pyvista trimesh pyarrow pandas polars zarr usd-core "mcp<3" starlette uvicorn httpx foamlib \
-            hypothesis
+          python -m pip install --require-hashes -r requirements/coverage.txt
 
       # Cache the two Debug -O0 core builds (build-cpp-cov + the editable _core)
       # so re-runs reuse objects. compiler-check=content keeps hits valid across
@@ -2588,7 +2656,7 @@ jobs:
           SKBUILD_CMAKE_BUILD_TYPE: Debug
           SKBUILD_EDITABLE_REBUILD: "false"
         run: |
-          pip install --no-build-isolation -e . --verbose
+          pip install --no-build-isolation --no-deps -e . --verbose
           xvfb-run -a pytest tests/python/ --codeblocks --cov meshioplusplus --cov-report xml --cov-report term
 
       # lcov 2.x (ubuntu-24.04) is strict about gcov edge cases that are not
@@ -2715,14 +2783,17 @@ jobs:
 
       - name: Install meshio++ with the viewer extra
         run: |
-          python -m pip install --upgrade pip
-          pip install ".[viewer]" pytest
+          python -m pip install --require-hashes -r requirements/viewer.txt
+          pip install --no-build-isolation --no-deps .
 
       - name: Render tests
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           GALLIUM_DRIVER: llvmpipe
         run: xvfb-run -a -s "-screen 0 1280x960x24" python -m pytest tests/python/test_viewer.py tests/python/test_cli.py -m viewer -v
+
+      - name: The Jupyter widget without a browser
+        run: python -m pytest tests/python/test_widget.py -v
 
   # --------------------------------------------------------------------------
   # In-memory interoperability (src/python/meshioplusplus/_interop.py).
@@ -2772,8 +2843,8 @@ jobs:
 
       - name: Install meshio++ with the interop and zarr extras
         run: |
-          python -m pip install --upgrade pip
-          pip install ".[interop,zarr,usd]" pytest
+          python -m pip install --require-hashes -r requirements/interop.txt
+          pip install --no-build-isolation --no-deps .
 
       - name: Interop and ML tests
         run: python -m pytest tests/python/test_interop.py tests/python/test_gpu.py tests/python/test_ml.py -v
@@ -2784,6 +2855,44 @@ jobs:
         run: python -m pytest tests/python/test_pmsh.py tests/python/test_zarr.py tests/python/test_cae.py tests/python/test_usd.py -v
 
   # --------------------------------------------------------------------------
+  # The manim bridge and the scene library of example/manim (doc/manim.md): the
+  # last frame of every shot against its reference, and one episode end to end.
+  # Cairo draws on the CPU, so no display is needed. videos.yml renders the rest.
+  # --------------------------------------------------------------------------
+  manim:
+    name: Manim bridge and scenes
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # ManimPango has no Linux wheel, so it is built against Pango here.
+      - name: Install FFmpeg, Cairo, Pango and the font of the scenes
+        run: |
+          sudo grep -rl 'packages.microsoft.com' /etc/apt/sources.list.d/ 2>/dev/null | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg libcairo2-dev \
+            libpango1.0-dev pkg-config fonts-dejavu-core
+      - name: Install meshio++ and manim
+        run: |
+          python -m pip install --require-hashes -r requirements/manim.txt
+          pip install --no-build-isolation --no-deps .
+      - name: Bridge, scene library and reference frames
+        run: |
+          python -c "import meshioplusplus as m; assert m.has_manim()"
+          python -m pytest tests/python/test_manim.py example/manim/tests -v
+      - name: One episode end to end
+        run: python example/manim/render_all.py 01
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manim-pilot-episode
+          path: example/manim/out/480p15/
+
+  # --------------------------------------------------------------------------
   # The ParaView plugin (tools/paraview-meshioplusplus-plugin.py) under a real
   # pvpython: conda-forge ParaView, with meshio++ built into the same
   # environment so the compiled core matches pvpython's Python. The test skips
@@ -2791,7 +2900,9 @@ jobs:
   # here, so the job cannot pass by skipping. HDF5 and netCDF are on, so XDMF,
   # Exodus and CGNS go through the plugin too (roadmap 6.10.1), and the
   # ParaView-side checks of the files meshio++ writes (test_pvd_paraview.py)
-  # run here, the one job with a pvpython.
+  # run here, the one job with a pvpython. It is also the one with VTK beside a
+  # core that has HDF5, so every check of a written file against VTK's own
+  # readers runs here (test_written_files_open_in_vtk.py covers each kind).
   # --------------------------------------------------------------------------
   paraview-plugin:
     name: ParaView plugin (pvpython)
@@ -2804,8 +2915,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: false
-      # Submodules: vendored Eigen (MED transpose) and nlohmann/json (the
-      # pipeline the Pipeline filter runs).
+      # Submodule: vendored Eigen (MED transpose).
       - name: Initialise submodules
         uses: ./.github/actions/init-submodules
       - name: Compute the Git LFS cache key
@@ -2842,17 +2952,170 @@ jobs:
           # libnetcdf: the Exodus reader's library; the solver picks the build
           # that matches the pinned hdf5.
           create-args: >-
-            -c conda-forge python=3.12 paraview hdf5=1.14 libnetcdf vtk-base=9.7.0=py312h3887a20_1 libabseil=20260526 cxx-compiler cmake ninja pybind11 scikit-build-core numpy pytest
+            -c conda-forge python=3.12 paraview hdf5=1.14 libnetcdf vtk-base=9.7.0=py312h3887a20_1 libabseil=20260526 cxx-compiler cmake ninja pybind11 scikit-build-core numpy pytest h5py
       - name: Build meshio++ into ParaView's environment
         env:
           CMAKE_ARGS: -DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON
           CMAKE_BUILD_PARALLEL_LEVEL: "4"
-        run: python -m pip install --no-build-isolation .
+        run: python -m pip install --no-build-isolation --no-deps .
       - name: Plugin tests under pvpython
         env:
           MESHIOPLUSPLUS_REQUIRE_PVPYTHON: "1"
         # The source tree is src/-laid-out, so this imports the installed package.
         run: xvfb-run -a python -m pytest tests/python/test_paraview_plugin.py tests/python/test_pvd_paraview.py tests/python/test_paraview_payload.py tests/python/test_paraview_plugin_algorithms.py tests/python/test_lagrange_gmsh_order.py -v
+      # Every other job skips these for want of VTK; the variable makes its
+      # absence a failure here.
+      - name: Files meshio++ writes, opened by VTK
+        env:
+          MESHIOPLUSPLUS_REQUIRE_VTK: "1"
+        run: >-
+          python -m pytest -v
+          tests/python/test_written_files_open_in_vtk.py
+          tests/python/test_pvtu_vtk.py
+          tests/python/test_pvt_structured.py
+          tests/python/test_vtk_pieces_structured.py
+          tests/python/test_vtk_xml_appended.py
+          tests/python/test_vtk_wedge_orientation.py
+          tests/python/test_shared_polyhedron_faces.py
+          tests/python/test_vtpc.py
+          tests/python/test_vtkhdf.py
+          tests/python/test_vtkhdf_vtk.py
+          tests/python/test_vtk.py
+          tests/python/test_vtu.py
+          tests/python/test_codecs.py
+          tests/python/test_ensight.py
+          tests/python/test_exodus.py
+          tests/python/test_iga.py
+          tests/python/test_amrex.py
+          tests/python/test_nek5000.py
+          tests/python/test_fluent_h5.py
+
+  # --------------------------------------------------------------------------
+  # The DOLFINx and Open3D bridges (roadmap 4.3). DOLFINx is not on PyPI, so the
+  # environment is conda-forge's; Open3D's CPU wheel goes on top of it. Both
+  # modules are pure Python, but their tests run operations that need the core.
+  # The REQUIRE step fails the job if either library is missing, which the tests
+  # would skip on.
+  # --------------------------------------------------------------------------
+  dolfinx-open3d:
+    name: DOLFINx and Open3D bridges
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: fem
+          create-args: >-
+            -c conda-forge python=3.12 fenics-dolfinx cxx-compiler cmake ninja pybind11 scikit-build-core numpy rich pytest pip
+      - name: Build meshio++ and install Open3D
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+        run: |
+          python -m pip install --no-build-isolation --no-deps .
+          python -m pip install --require-hashes -r requirements/open3d.txt
+      - name: Both libraries are here
+        run: python -c "import dolfinx, open3d; print(dolfinx.__version__, open3d.__version__)"
+      - name: Bridge tests, on one rank and two
+        run: python -m pytest tests/python/test_dolfinx.py tests/python/test_open3d.py -v
+
+  # --------------------------------------------------------------------------
+  # The solver adapters (roadmap 4.16), each solving a reference problem: PETSc
+  # and preCICE are conda-forge's, MFEM and Kratos go on top as wheels. The
+  # REQUIRE step fails the job if one is missing, which the tests would skip on.
+  # --------------------------------------------------------------------------
+  solver-adapters:
+    name: PETSc, MFEM, Kratos and preCICE adapters
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: solvers
+          create-args: >-
+            -c conda-forge python=3.12 petsc4py pyprecice mpi4py cxx-compiler cmake ninja pybind11 scikit-build-core numpy scipy rich pytest pip
+      - name: Build meshio++ and install the solvers' wheels
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+        run: |
+          python -m pip install --no-build-isolation --no-deps .
+          python -m pip install --require-hashes -r requirements/solvers.txt
+      - name: Every solver is here
+        run: |
+          cd "$RUNNER_TEMP"
+          python -c "import meshioplusplus as m; assert m.has_petsc() and m.has_mfem() and m.has_kratos() and m.has_precice()"
+          python -c "import KratosMultiphysics.ConvectionDiffusionApplication"
+      - name: Adapter tests
+        run: |
+          for solver in petsc pymfem kratos precice; do
+            python -m pytest "tests/python/test_$solver.py" -v
+          done
+
+  # --------------------------------------------------------------------------
+  # Two libraries only conda-forge packages, on files the core writes and reads:
+  # MDAL, QGIS's mesh library (Selafin and UGRID both ways, roadmap 2.4.3.4), and
+  # cgnscheck, CGNS's own checker (polyhedra included, roadmap 2.3.1.3).
+  # --------------------------------------------------------------------------
+  mdal-cgnscheck:
+    name: MDAL and cgnscheck
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: false
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Compute the Git LFS cache key
+        run: git lfs ls-files -l | cut -d' ' -f1 | sort > .lfs-assets-id
+      - name: Restore the Git LFS object cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-assets-id') }}
+      # test_cgns.py's own fixtures are in Git LFS; see tools/fetch-lfs.sh.
+      - name: Fetch Git LFS content
+        id: lfs
+        run: bash tools/fetch-lfs.sh
+      - uses: mamba-org/setup-micromamba@f457c30a868e4760d3a6fcea5f25dc655b8edf39 # v3.2.1
+        with:
+          environment-name: oracles
+          create-args: >-
+            -c conda-forge python=3.12 mdal cgns hdf5 libnetcdf h5py netcdf4 cxx-compiler cmake ninja pybind11 scikit-build-core numpy rich pytest pip
+      - name: Build meshio++
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: "4"
+        run: python -m pip install --no-build-isolation --no-deps .
+      # The tests skip where one of these is missing.
+      - name: Everything is here
+        run: |
+          command -v cgnscheck
+          test -e "$CONDA_PREFIX/lib/libmdal.so"
+          cd "$RUNNER_TEMP"
+          python -c "from meshioplusplus import _core; assert _core.__has_hdf5__ and _core.__has_netcdf__"
+      - name: Selafin and UGRID against MDAL
+        run: MESHIOPLUSPLUS_MDAL_LIB="$CONDA_PREFIX/lib/libmdal.so" python -m pytest tests/python/test_mdal.py -v
+      - name: cgnscheck on written files
+        if: steps.lfs.outputs.available != 'false'
+        run: python -m pytest tests/python/test_cgns.py -k "cgnscheck or face_numbers or paraview" -v
 
   # --------------------------------------------------------------------------
   # The Conduit Mesh Blueprint adapter (roadmap 10.1) against LLNL Conduit
@@ -2888,10 +3151,7 @@ jobs:
       # The configure fails the job if CMake does not find Conduit.
       - name: Configure the C++ adapter test
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_TESTS=ON -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_MESH_BACKEND=NATIVE -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF -DMESHIOPLUSPLUS_WITH_OCCT=OFF \
+          cmake --preset conduit -B build \
             -DCMAKE_PREFIX_PATH="$CONDA_PREFIX"
           grep -q meshioplusplus_conduit_tests build/build.ninja
       - name: C++ adapter tests against a real Conduit
@@ -2925,26 +3185,26 @@ jobs:
           node-version: "20"
 
       - name: Install the glTF-Validator
-        run: npm install --prefix "$RUNNER_TEMP/gltf-validator" gltf-validator@2.0.0-dev.3.10
+        run: npm ci --prefix requirements/gltf-validator
 
       - name: Install meshio++ and trimesh
         run: |
-          python -m pip install --upgrade pip
-          pip install ".[interop]" trimesh pytest
+          python -m pip install --require-hashes -r requirements/interop.txt
+          pip install --no-build-isolation --no-deps .
 
       - name: glTF tests, validator required
         env:
-          MESHIOPLUSPLUS_GLTF_VALIDATOR: ${{ runner.temp }}/gltf-validator
+          MESHIOPLUSPLUS_GLTF_VALIDATOR: ${{ github.workspace }}/requirements/gltf-validator
           MESHIOPLUSPLUS_REQUIRE_GLTF_VALIDATOR: "1"
         run: python -m pytest tests/python/test_gltf.py -v
 
       # A 10^6-triangle pyramid, and small ones with every feature (roadmap 4.22).
       - name: Install the 3D Tiles validator
-        run: npm install --prefix "$RUNNER_TEMP/tiles-validator" 3d-tiles-validator@0.6.1
+        run: npm ci --prefix requirements/tiles-validator
 
       - name: 3D Tiles tests, validator required
         env:
-          MESHIOPLUSPLUS_TILES_VALIDATOR: ${{ runner.temp }}/tiles-validator
+          MESHIOPLUSPLUS_TILES_VALIDATOR: ${{ github.workspace }}/requirements/tiles-validator
           MESHIOPLUSPLUS_REQUIRE_TILES_VALIDATOR: "1"
         run: python -m pytest tests/python/test_tile.py -v
 
@@ -2956,7 +3216,7 @@ jobs:
   # re-checked before it becomes the reference.
   # --------------------------------------------------------------------------
   frd-validator:
-    name: CalculiX FRD (ccx2paraview)
+    name: CalculiX FRD (ccx2paraview, cgx)
     needs: [lint]
     runs-on: ubuntu-24.04
     steps:
@@ -2968,15 +3228,75 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install meshio++ and the validator
+      - name: Install meshio++ and the validators
         run: |
-          python -m pip install --upgrade pip
-          pip install . ccx2paraview==3.2.0 vtk pytest
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends calculix-cgx
+          python -m pip install --require-hashes -r requirements/frd.txt
+          pip install --no-build-isolation --no-deps .
 
       - name: FRD tests, validator required
         env:
           MESHIOPLUSPLUS_REQUIRE_FRD_VALIDATOR: "1"
         run: python -m pytest tests/python/test_frd.py -v
+
+  # --------------------------------------------------------------------------
+  # Files read and written by the programs they are for: CalculiX runs the
+  # Abaqus decks, FreeFEM integrates over its meshes, pyNastran reads the decks
+  # and .op2 results, Gmsh its own formats, ezdxf audits the drawings, pypcd4
+  # reads the clouds, and nibabel, pyuff, pye57, pybaqus, lasso-python,
+  # pymapdl-reader, lib3mf, xugrid, scikit-fem, prov and roc-validator take the
+  # formats they are for. The tests skip where a program is missing; the variable
+  # below fails every skip, so this job cannot go green without them. Pinned in
+  # requirements/crosscheck.in: a new release is checked before it is taken.
+  # --------------------------------------------------------------------------
+  crosscheck:
+    name: Formats in other programs
+    needs: [lint]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Initialise submodules
+        uses: ./.github/actions/init-submodules
+      - name: Fetch Git LFS content
+        id: lfs
+        run: bash tools/fetch-lfs.sh
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The X and GL libraries are what Gmsh's wheel links.
+      - name: Install meshio++ and the programs
+        env:
+          CMAKE_ARGS: -DMESHIOPLUSPLUS_WITH_HDF5=ON -DMESHIOPLUSPLUS_WITH_NETCDF=ON -DMESHIOPLUSPLUS_WITH_ZLIB=ON
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libhdf5-dev libnetcdf-dev zlib1g-dev pkg-config \
+            calculix-ccx freefem++ libfreefem++ \
+            libglu1-mesa libxcursor1 libxft2 libxinerama1
+          python -m pip install --require-hashes -r requirements/crosscheck.txt
+          pip install --no-build-isolation --no-deps .
+
+      - name: Tests, a skip fails
+        if: steps.lfs.outputs.available != 'false'
+        env:
+          MESHIOPLUSPLUS_FAIL_ON_SKIP: "1"
+        run: >-
+          python -m pytest -n 4 tests/python/test_abaqus.py
+          tests/python/test_abaqus_fil_write.py tests/python/test_ansys_rst.py
+          tests/python/test_dxf.py tests/python/test_e57.py
+          tests/python/test_freefem.py tests/python/test_freesurfer.py
+          tests/python/test_gifti.py tests/python/test_gmsh.py
+          tests/python/test_interop_phase3.py
+          tests/python/test_lagrange_gmsh_order.py
+          tests/python/test_lsdyna_binout_write.py
+          tests/python/test_lsdyna_d3plot.py tests/python/test_nastran.py
+          tests/python/test_nastran_op2_write.py tests/python/test_pcd.py
+          tests/python/test_prov_export.py tests/python/test_remote_input.py
+          tests/python/test_threemf.py tests/python/test_threemf_corpus.py
+          tests/python/test_ugrid_nc.py tests/python/test_unv.py
 
   # --------------------------------------------------------------------------
   # The MCP server with its extra installed. The default `test` matrix keeps
@@ -2992,7 +3312,11 @@ jobs:
       fail-fast: false
       matrix:
         # The server supports both SDK majors (FastMCP in 1.x, MCPServer in 2.x).
-        sdk: ["mcp>=1.2,<2", "mcp>=2,<3"]
+        include:
+          - sdk: "mcp>=1.2,<2"
+            lock: mcp1
+          - sdk: "mcp>=2,<3"
+            lock: mcp2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3023,13 +3347,55 @@ jobs:
       - name: Install meshio++ with the mcp and dashboard extras
         timeout-minutes: 20
         run: |
-          python -m pip install --upgrade pip
-          # httpx is Starlette's TestClient transport, used by test_mcp_http.py
-          pip install ".[mcp,dashboard]" "${{ matrix.sdk }}" pytest httpx
+          python -m pip install --require-hashes -r requirements/${{ matrix.lock }}.txt
+          # The wheel is kept: the image and uvx below install the same one.
+          pip wheel . --no-build-isolation --no-deps -w dist
+          pip install --no-deps dist/*.whl
 
       - name: MCP and HTTP front-end tests
         if: steps.lfs.outputs.available != 'false'
-        run: python -m pytest tests/python/test_mcp.py tests/python/test_mcp_http.py -v
+        run: python -m pytest tests/python/test_mcp.py tests/python/test_mcp_http.py tests/python/test_mcp_hosted.py -v
+
+      # What an agent's client runs: uv with nothing installed, by the console
+      # script and by the verb the registry entry (server.json) uses, then the
+      # container with no variables and an empty /data.
+      - name: The server through uvx
+        if: matrix.sdk == 'mcp>=2,<3'
+        run: |
+          tools="$(python -c 'from meshioplusplus.mcp import TOOL_REGISTRY; print(len(TOOL_REGISTRY))')"
+          wheel="$(ls "$PWD"/dist/*.whl)"
+          cd "$RUNNER_TEMP"
+          probe="$GITHUB_WORKSPACE/tests/mcp_stdio_probe.py"
+          python "$probe" --tools "$tools" -- uvx --from "$wheel[mcp]" meshioplusplus-mcp --root .
+          python "$probe" --tools "$tools" -- uvx --with 'mcp>=1.2,<3' --from "$wheel" meshioplusplus mcp --root .
+
+      - name: The server's container
+        if: matrix.sdk == 'mcp>=2,<3'
+        run: |
+          tools="$(python -c 'from meshioplusplus.mcp import TOOL_REGISTRY; print(len(TOOL_REGISTRY))')"
+          version="$(python -c 'import importlib.metadata as m; print(m.version("meshioplusplus"))')"
+          docker buildx build --load --build-context wheels=dist --build-arg VERSION="$version" -t mcp-image .
+          python tests/mcp_stdio_probe.py --tools "$tools" -- docker run --rm -i mcp-image
+          token="$(openssl rand -hex 16)"
+          id="$(docker run -d -e MESHIOPLUSPLUS_MCP_TOKEN="$token" mcp-image --http --host 0.0.0.0)"
+          for _ in $(seq 30); do
+            state="$(docker inspect -f '{{.State.Health.Status}}' "$id")"
+            [ "$state" = starting ] || break
+            sleep 2
+          done
+          test "$state" = healthy
+          if docker logs "$id" 2>&1 | grep -F "$token"; then
+            echo "::error::the server printed a token it was given"; exit 1
+          fi
+          # Hosted, each workspace's process confines itself, which the runtime's
+          # seccomp profile has to allow.
+          docker run -d --name hosted -p 127.0.0.1:8766:8765 mcp-image \
+            --http --hosted --no-token --host 0.0.0.0 --public-url http://127.0.0.1:8766
+          for _ in $(seq 30); do
+            curl -fs http://127.0.0.1:8766/health && break
+            sleep 2
+          done
+          python tests/mcp_hosted_probe.py http://127.0.0.1:8766
 
   # --------------------------------------------------------------------------
   # The Blender bridge with `bpy` installed. The default `test` matrix already
@@ -3074,14 +3440,32 @@ jobs:
             libgl1 libglx-mesa0 libegl1 libxi6 libxxf86vm1 libxfixes3 \
             libxrender1 libxkbcommon0 libsm6 libice6
 
+      - name: Cache the OpenVDB install
+        id: openvdb-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/openvdb-install
+          key: openvdb-${{ hashFiles('build/build-openvdb.sh', 'build/deps-pins.sh') }}-${{ runner.os }}
+      - name: Build OpenVDB from its pin
+        if: steps.openvdb-cache.outputs.cache-hit != 'true'
+        run: |
+          sh build/build-openvdb.sh "$HOME/openvdb-install" --jobs "$(nproc)"
+          rm -rf "$HOME/openvdb-install/_work"
+
       - name: Install meshio++ and bpy
         run: |
-          python -m pip install --upgrade pip
-          pip install . pytest
-          pip install "bpy==4.2.*"
+          python -m pip install --require-hashes -r requirements/blender.txt
+          CMAKE_ARGS="-DMESHIOPLUSPLUS_WITH_OPENVDB=ON -DOPENVDB_ROOT=$HOME/openvdb-install" \
+            pip install --no-build-isolation --no-deps .
 
       - name: Blender bridge tests
-        run: python -m pytest tests/python/test_blender.py -v
+        run: python -m pytest tests/python/test_blender.py tests/python/test_blender_import.py -v
+
+      # Our .vdb files in Blender's own loader (roadmap 2.4.7).
+      - name: Blender opens the OpenVDB volumes
+        env:
+          MESHIOPLUSPLUS_REQUIRE_OPENVDB: "1"
+        run: python -m pytest tests/python/test_openvdb_blender.py -v
 
   # --------------------------------------------------------------------------
   # The browser viewer. Lives here rather than in wasm.yml because that
@@ -3147,6 +3531,7 @@ jobs:
         run: |
           npm run build:web
           npm run build:embed
+          npm run build:widget
 
       - name: The web build ships both pages
         run: |
@@ -3176,35 +3561,19 @@ jobs:
           import pathlib, sys
           caps = {
               "src/viewer/dist-embed/index.html": 2_000_000,
-              "src/viewer/dist-web/assets": 4_000_000,
+              "src/viewer/dist-widget/widget.js": 2_000_000,
           }
-          embed = pathlib.Path("src/viewer/dist-embed/index.html").stat().st_size
-          if embed > caps["src/viewer/dist-embed/index.html"]:
-              sys.exit(f"dist-embed/index.html is {embed} bytes, over the 2 MB budget")
-          print(f"ok: dist-embed/index.html {embed} bytes")
+          for name, cap in caps.items():
+              size = pathlib.Path(name).stat().st_size
+              if size > cap:
+                  sys.exit(f"{name} is {size} bytes, over the {cap} byte budget")
+              print(f"ok: {name} {size} bytes")
           PY
 
-      # Structural, not a byte comparison: Rollup output is not reproducible
-      # across npm patch releases, so a `git diff --exit-code` here would be a
-      # recurring red build unrelated to any change of ours. A 10% size drift
-      # still catches "added a feature and forgot to re-copy".
-      - name: The committed wheel asset is current
-        run: |
-          python - <<'PY'
-          import pathlib, sys
-          fresh = pathlib.Path("src/viewer/dist-embed/index.html").stat().st_size
-          committed = pathlib.Path(
-              "src/python/meshioplusplus/_viewer_assets/viewer.html"
-          ).stat().st_size
-          drift = abs(fresh - committed) / max(fresh, committed)
-          if drift > 0.10:
-              sys.exit(
-                  f"the committed viewer asset looks stale: {committed} bytes vs "
-                  f"{fresh} freshly built ({drift:.0%} drift). Regenerate it:\n"
-                  "  cd src/viewer && npm run build:embed\n"
-                  "  cp dist-embed/index.html ../python/meshioplusplus/_viewer_assets/viewer.html"
-              )
-          PY
+      # The lint job holds the committed builds to the sources they say they
+      # were built from; here the ones just built must say the same.
+      - name: The builds name their sources
+        run: python tools/check_viewer_page.py src/viewer/dist-embed/index.html src/viewer/dist-widget/widget.js
 
       - name: Install Playwright
         working-directory: src/viewer
@@ -3218,8 +3587,8 @@ jobs:
       # checks that the committed asset works rather than merely existing.
       - name: The wheel-bundled offline page renders
         run: |
-          python -m pip install --upgrade pip
-          pip install .
+          python -m pip install --require-hashes -r requirements/build.txt
+          pip install --no-build-isolation --no-deps .
           python -c "
           import pathlib, meshioplusplus as m
           from meshioplusplus._viewer_browser import build_page
@@ -3255,16 +3624,17 @@ jobs:
           python-version: "3.12"
       - name: Build a wheel and check its contents
         run: |
-          python -m pip install --upgrade pip build
-          python -m build --wheel --outdir dist
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m build --no-isolation --wheel --outdir dist
           python - <<'PY'
           import glob, sys, zipfile
           wheel = sorted(glob.glob("dist/*.whl"))[-1]
           names = zipfile.ZipFile(wheel).namelist()
-          asset = "meshioplusplus/_viewer_assets/viewer.html"
-          if asset not in names:
-              sys.exit(f"{asset} is missing from {wheel}")
-          print(f"ok: {asset} ships in {wheel}")
+          for asset in ("viewer.html", "widget.js"):
+              asset = f"meshioplusplus/_viewer_assets/{asset}"
+              if asset not in names:
+                  sys.exit(f"{asset} is missing from {wheel}")
+              print(f"ok: {asset} ships in {wheel}")
           PY
 
   # --------------------------------------------------------------------------
@@ -3295,8 +3665,8 @@ jobs:
 
       - name: Build the wheel and the extension zip
         run: |
-          python -m pip install --upgrade pip build
-          python -m build --wheel --outdir dist
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m build --no-isolation --wheel --outdir dist
           python src/blender/build_extension.py --platform linux-x64 \
                  --local-wheel 'dist/*.whl' --outdir dist
 
@@ -3346,7 +3716,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        series: ["5.13", "6.0"]
+        series: ["6.0", "6.1", "6.2"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Initialise submodules
@@ -3382,14 +3752,14 @@ jobs:
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: "4"
         run: |
-          python -m pip install --upgrade pip build
-          python -m build --wheel --outdir dist
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m build --no-isolation --wheel --outdir dist
           python src/paraview/build_bundle.py --platform linux-x64 \
                  --python-tag ${{ steps.pv.outputs.tag }} \
                  --local-wheel 'dist/meshioplusplus-*.whl' --outdir dist
       - name: Load the bundle in pvpython
         run: |
-          python -m pip install dist/meshioplusplus-*.whl pytest
+          python -m pip install --no-deps dist/meshioplusplus-*.whl
           export MESHIOPLUSPLUS_PARAVIEW_BUNDLE=$(ls dist/meshioplusplus-paraview-*.zip)
           export MESHIOPLUSPLUS_BUNDLE_PVPYTHON="$PVPYTHON"
           xvfb-run -a python -m pytest tests/python/test_paraview_bundle.py -v
@@ -3445,19 +3815,13 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             xorg-dev libglu1-mesa-dev libgl1-mesa-dev libegl1 libgl1-mesa-dri xvfb
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
 
       # netCDF stays off (the standalone-executable link quirk); the cpp-tests
       # matrix covers those formats.
       - name: Configure with the viewer
         run: >-
-          cmake -S . -B build-view -G Ninja
-          -DCMAKE_BUILD_TYPE=Release
-          -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF
-          -DMESHIOPLUSPLUS_BUILD_CLI=ON
-          -DMESHIOPLUSPLUS_BUILD_TESTS=ON
-          -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
-          -DMESHIOPLUSPLUS_WITH_POLYSCOPE=ON
+          cmake --preset cli-polyscope -B build-view
       - name: Build
         run: cmake --build build-view
 
@@ -3493,6 +3857,25 @@ jobs:
               sys.exit(f"expected 320x240, got {width}x{height}")
           print(f"ok: {len(data)} byte PNG at {width}x{height}")
           PY
+
+      # Another tree: a CLI without Polyscope, as the released one, that finds it in
+      # the plugin.
+      - name: The viewer as a plugin
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          cmake --preset cli-polyscope -B build-plugin -DMESHIOPLUSPLUS_BUILD_TESTS=OFF \
+            -DMESHIOPLUSPLUS_WITH_POLYSCOPE=OFF -DMESHIOPLUSPLUS_BUILD_PLUGINS=ON \
+            -DMESHIOPLUSPLUS_STATIC_RUNTIME=ON
+          cmake --build build-plugin --target meshioplusplus_cli meshioplusplus_plugin_polyscope
+          build-plugin/meshioplusplus --version | grep -q '^viewers: none'
+          export MESHIOPLUSPLUS_PLUGIN_PATH=build-plugin/plugins
+          build-plugin/meshioplusplus --version | grep -q '^viewers: polyscope'
+          xvfb-run -a -s "-screen 0 1280x960x24" \
+            build-plugin/meshioplusplus screenshot src/viewer/public/samples/block.vtu \
+            /tmp/plugin.png --size 320x240
+          cmp /tmp/cli.png /tmp/plugin.png
 
   # The Julia binding (bindings/julia/), which consumes the INSTALLED C API
   # exactly as an external user would -- the same shape as the "Install +
@@ -3545,7 +3928,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y zlib1g-dev
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
 
       # HDF5 and netCDF are both off, not just netCDF: Debian/Ubuntu's
       # libhdf5-dev pulls in libhdf5_openmpi, which links the system libcurl.
@@ -3557,12 +3940,8 @@ jobs:
       # needed to test the binding itself.
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset bindings-c-api -B build-capi \
+            -DMESHIOPLUSPLUS_WITH_HDF5=OFF
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"
 
@@ -3631,12 +4010,13 @@ jobs:
       - uses: r-lib/actions/setup-r@1e03434f9fdf4224c0fdecbfa86c12cc9505979a # v2
         with:
           use-public-rspm: true
-      # testthat is the package's only dependency (no Imports at all), so it is
+      # testthat is the package's only dependency (no Imports at all; nanoarrow is
+      # there for the tests of the Arrow exchange, which skip without it), so it is
       # installed directly rather than through setup-r-dependencies, which would
       # resolve a DESCRIPTION whose configure step needs a C library that does
       # not exist yet at this point in the job.
-      - name: Install testthat
-        run: install.packages("testthat")
+      - name: Install testthat and nanoarrow
+        run: install.packages(c("testthat", "nanoarrow"))
         shell: Rscript {0}
       - name: Install native libraries
         run: |
@@ -3651,15 +4031,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev zlib1g-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
 
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset bindings-c-api -B build-capi
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"
 
@@ -3740,18 +4116,14 @@ jobs:
           sudo apt-get install -y --no-install-recommends octave octave-dev \
             libhdf5-dev zlib1g-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja pytest
+        run: python -m pip install --require-hashes -r requirements/build.txt
 
       - name: Binding parity with R (static)
         run: python -m pytest -q tests/python/test_octave_binding_parity.py
 
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF
+          cmake --preset bindings-c-api -B build-capi
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"
 
@@ -3816,15 +4188,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y zlib1g-dev libclang-dev pkg-config
       - name: Install build tools
-        run: python -m pip install --upgrade pip cmake ninja
+        run: python -m pip install --require-hashes -r requirements/build.txt
       - name: Build and install the C API
         run: |
-          cmake -S . -B build-capi -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
-            -DMESHIOPLUSPLUS_BUILD_C_API=ON \
+          cmake --preset bindings-c-api -B build-capi \
             -DMESHIOPLUSPLUS_WITH_HDF5=OFF \
-            -DMESHIOPLUSPLUS_WITH_NETCDF=OFF \
             -DMESHIOPLUSPLUS_WITH_OCCT=OFF
           cmake --build build-capi
           cmake --install build-capi --prefix "$PWD/inst"
@@ -3834,7 +4202,7 @@ jobs:
           LD_LIBRARY_PATH: ${{ github.workspace }}/inst/lib
         run: |
           cargo test --manifest-path bindings/rust/Cargo.toml
-          cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray
+          cargo test --manifest-path bindings/rust/Cargo.toml --features ndarray,arrow
       - name: Run the doc example
         env:
           MESHIOPLUSPLUS_DIR: ${{ github.workspace }}/inst

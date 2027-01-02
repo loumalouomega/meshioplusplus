@@ -36,8 +36,7 @@
 
 #include "always_inline.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /**
  * @brief Throws `std::invalid_argument`, prefixed by @p pPrefix, unless
@@ -67,5 +66,4 @@ MIO_ALWAYS_INLINE void require_point_field(const Mesh& rMesh, const std::string&
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

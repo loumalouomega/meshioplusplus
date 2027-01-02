@@ -35,8 +35,7 @@
 #include "vertex_cell_csr.hpp"
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -512,5 +511,4 @@ std::array<std::int64_t, 2> stuff_repair_bound(
     return {found, static_cast<std::int64_t>(flat.size())};
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

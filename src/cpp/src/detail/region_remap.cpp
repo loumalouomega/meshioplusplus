@@ -41,8 +41,7 @@
 #include "meshioplusplus/log.hpp"
 #include "meshioplusplus/detail/provenance.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -530,7 +529,7 @@ bool remap_region(const Mesh& rIn, const Mesh& rOut, const Region& rRegion,
             if (out.size() == before)
                 ++lost;
         }
-        if (lost > 0)
+        if (lost > 0 && !rMaps.mIsPiece)
             log::warn(
                 "{}: side region '{}' lost {} of its {} facet(s) — they have no "
                 "counterpart in the output",
@@ -634,5 +633,4 @@ void warn_regions_dropped(const Mesh& rIn, const std::string& rOpName) {
                         "newly created and have no correspondence with the input's");
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

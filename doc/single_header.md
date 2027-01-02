@@ -1,6 +1,6 @@
 # Single-header C++ (header-only)
 
-The whole meshio++ C++ core is also available as **one self-contained header**, [`src/single_include/meshioplusplus/meshioplusplus.hpp`](https://github.com/loumalouomega/meshioplusplus/blob/main/src/single_include/meshioplusplus/meshioplusplus.hpp). Drop it into any project — no CMake, no submodules, nothing to link (unless you opt into the optional formats below). It follows the well-known [STB](https://github.com/nothings/stb) single-file-library convention:
+The whole meshio++ C++ core is also available as **one self-contained header**, [`src/single_include/meshioplusplus/meshioplusplus.hpp`](https://github.com/loumalouomega/meshioplusplus/blob/master/src/single_include/meshioplusplus/meshioplusplus.hpp). Drop it into any project — no CMake, no submodules, nothing to link (unless you opt into the optional formats below). It follows the well-known [STB](https://github.com/nothings/stb) single-file-library convention:
 
 ```cpp
 // in exactly ONE .cpp of your project — pulls in all the implementations:
@@ -43,7 +43,7 @@ int main() {
 g++ -std=c++20 -I src/single_include main.cpp -o main
 ```
 
-The public surface is the same uniform mesh API and format [registry](https://github.com/loumalouomega/meshioplusplus/blob/main/src/cpp/include/meshioplusplus/registry.hpp) the rest of the C++ core uses: `registry_readers()` / `registry_writers()` (`name -> function`), `resolve_format(path, "")` for reads (content-aware for a handful of extensions) and `resolve_write_format(path, "")` for writes (name/extension only, since v16.17.0), plus the `Mesh` type and the `ReadError` / `WriteError` exceptions.
+The public surface is the same uniform mesh API and format [registry](https://github.com/loumalouomega/meshioplusplus/blob/master/src/cpp/include/meshioplusplus/registry.hpp) the rest of the C++ core uses: `registry_readers()` / `registry_writers()` (`name -> function`), `resolve_format(path, "")` for reads (content-aware for a handful of extensions) and `resolve_write_format(path, "")` for writes (name/extension only, since v16.17.0), plus the `Mesh` type and the `ReadError` / `WriteError` exceptions.
 
 ## Configuration macros
 
@@ -63,7 +63,7 @@ Optional-dependency code stays behind its `MESHIOPLUSPLUS_HAS_*` guard, so the d
 
 ## How it is generated
 
-The single header is **generated** from the sources under `src/cpp/` by [`tools/amalgamate.sh`](https://github.com/loumalouomega/meshioplusplus/blob/main/tools/amalgamate.sh) (which drives `tools/amalgamate/amalgamate.py`) and **committed** to the repo. CI regenerates it on every push and fails if the committed copy is stale, then smoke-compiles it (declarations-only, `MESHIOPLUSPLUS_IMPLEMENTATION`, and a two-TU link). **Do not edit the generated file by hand** — edit the sources under `src/cpp/` and run:
+The single header is **generated** from the sources under `src/cpp/` by [`tools/amalgamate.sh`](https://github.com/loumalouomega/meshioplusplus/blob/master/tools/amalgamate.sh) (which drives `tools/amalgamate/amalgamate.py`) and **committed** to the repo. CI regenerates it on every push and fails if the committed copy is stale, then smoke-compiles it (declarations-only, `MESHIOPLUSPLUS_IMPLEMENTATION`, and a two-TU link). **Do not edit the generated file by hand** — edit the sources under `src/cpp/` and run:
 
 ```sh
 ./tools/amalgamate.sh          # regenerate src/single_include/…/meshioplusplus.hpp
@@ -74,4 +74,4 @@ The generator emits every header once, at file scope, in dependency order (so a 
 
 ## Example notebooks
 
-[`example/cpp/`](https://github.com/loumalouomega/meshioplusplus/tree/main/example/cpp) is a set of Jupyter notebooks against this header — the C++ counterpart of [`example/python/`](https://github.com/loumalouomega/meshioplusplus/tree/main/example/python), read/render/convert/operations tours called directly against the C++ core instead of the Python bindings. They run on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) `clang-repl`-based Jupyter kernel; since there is no PyVista in C++, renders go through meshio++'s own [SVG writer](formats/svg.md#data-driven-colouring) instead. See [`example/cpp/README.md`](https://github.com/loumalouomega/meshioplusplus/blob/main/example/cpp/README.md) for kernel setup and a list of xeus-cpp/amalgamation quirks worth knowing before editing them (shared global namespace across cells, no auto-print of a trailing expression, capture-default lambdas rejected at cell top level, only 3 built-in colormaps).
+[`example/cpp/`](https://github.com/loumalouomega/meshioplusplus/tree/master/example/cpp) is a set of Jupyter notebooks against this header — the C++ counterpart of [`example/python/`](https://github.com/loumalouomega/meshioplusplus/tree/master/example/python), read/render/convert/operations tours called directly against the C++ core instead of the Python bindings. They run on the [xeus-cpp](https://github.com/compiler-research/xeus-cpp) `clang-repl`-based Jupyter kernel; since there is no PyVista in C++, renders go through meshio++'s own [SVG writer](formats/svg.md#data-driven-colouring) instead. See [`example/cpp/README.md`](https://github.com/loumalouomega/meshioplusplus/blob/master/example/cpp/README.md) for kernel setup and a list of xeus-cpp/amalgamation quirks worth knowing before editing them (shared global namespace across cells, no auto-print of a trailing expression, capture-default lambdas rejected at cell top level, only 3 built-in colormaps).

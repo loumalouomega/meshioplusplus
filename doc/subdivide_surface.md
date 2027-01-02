@@ -14,12 +14,12 @@ quads = mp.subdivide_surface(mp.box_surface(), "catmull_clark", levels=2)
 
 | scheme | input | output | weights |
 | --- | --- | --- | --- |
-| `"loop"` (Loop 1987) | triangles | triangles, 4 per triangle per level | Warren's β for interior vertices, 3/8–1/8 edge points |
-| `"catmull_clark"` (Catmull and Clark 1978) | triangles, quads, polygons | quads, one per face corner per level | face points, edge points and the (n−3)/n vertex rule |
+| `"loop"` ([Loop 1987](./references.md#loop-1987)) | triangles | triangles, 4 per triangle per level | Warren's β for interior vertices, 3/8–1/8 edge points |
+| `"catmull_clark"` ([Catmull and Clark 1978](./references.md#catmull-and-clark-1978)) | triangles, quads, polygons | quads, one per face corner per level | face points, edge points and the (n−3)/n vertex rule |
 
 ## Creases and boundaries
 
-Hoppe et al. (1994) crease rules keep sharp features sharp. An edge whose dihedral angle exceeds `crease_angle` (degrees, default 60; 0 or less disables) is a crease, and with `preserve_boundary=True` (the default) every open boundary edge is one too: a crease edge point is the edge's midpoint, a vertex on exactly two crease edges moves along them with the 1/8–3/4–1/8 curve rule, and a corner (three or more crease edges, or a boundary vertex with two non-collinear neighbours) is pinned. The report counts `num_crease_edges` and `num_boundary_edges`.
+[Hoppe et al. (1994)](./references.md#hoppe-et-al-1994) crease rules keep sharp features sharp. An edge whose dihedral angle exceeds `crease_angle` (degrees, default 60; 0 or less disables) is a crease, and with `preserve_boundary=True` (the default) every open boundary edge is one too: a crease edge point is the edge's midpoint, a vertex on exactly two crease edges moves along them with the 1/8–3/4–1/8 curve rule, and a corner (three or more crease edges, or a boundary vertex with two non-collinear neighbours) is pinned. The report counts `num_crease_edges` and `num_boundary_edges`.
 
 ## Data
 

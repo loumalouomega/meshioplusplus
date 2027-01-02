@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <queue>
 #include <stdexcept>
 #include <string>
@@ -52,7 +53,7 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kRpPrefix = "meshio++: refine_patches: ";
-constexpr double kRpPi = 3.14159265358979323846;
+constexpr double kRpPi = std::numbers::pi;
 // RANSAC hypotheses per freeform patch and iteration, and the cells a
 // hypothesis is fitted to.
 constexpr int kRpHypotheses = 24;
@@ -194,8 +195,8 @@ bool rp_fit_primitive(const RpSurface& rS, const std::vector<double>& rPts,
                                          kRpMinInlierFraction, 50);
     if (rFit.mType <= 0)
         return false;
-    for (int k = 0; k < detail::kPrimitiveParams; ++k)
-        if (!std::isfinite(rFit.mParams[k]))
+    for (const double param : rFit.mParams)
+        if (!std::isfinite(param))
             return false;
     if (rFit.mType == 4)
         return rFit.mParams[8] < 85.0;
@@ -425,7 +426,7 @@ std::vector<std::vector<std::int64_t>> rp_components(const RpSurface& rS,
 bool rp_lloyd(const RpSurface& rS, RpState& rState) {
     const std::size_t np = rState.mFaces.size();
     using Entry = std::tuple<double, std::int64_t, std::int64_t>;  // (cost, patch, face)
-    std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> queue;
     std::vector<std::int64_t> next(rState.mOf.size(), -1);
     std::vector<std::uint8_t> fixed(np, 0);
     for (std::size_t r = 0; r < np; ++r) {

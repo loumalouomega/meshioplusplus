@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -48,8 +49,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "bounding_box_utils.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -477,6 +477,7 @@ bool mb_ray_crosses(const Vec3& rP, const Vec3& rQ, const Vec3& rA, const Vec3& 
 bool mb_inside(const Vec3& rP, const MbSurface& rS, const Vec3& rLo, const Vec3& rHi,
                std::int64_t& rRetries) {
     static const double kDirs[8][3] = {
+        // NOLINTNEXTLINE(modernize-use-std-numbers): std::numbers::inv_sqrt3 is one ulp off
         {0.5773502691896258, 0.6123724356957945, 0.5400617248673217},
         {-0.4472135954999579, 0.7745966692414834, 0.4472135954999579},
         {0.8017837257372732, -0.2672612419124244, 0.5345224838248488},
@@ -579,7 +580,7 @@ double closed_surface_volume(const Mesh& rSurface) {
         vol = GeometryUtils::ClosedSurfaceVolume(
             cells.NumCells(),
             [&](std::size_t T) {
-                std::array<Vec3, 3> q;
+                std::array<Vec3, 3> q{};
                 for (std::size_t j = 0; j < 3; ++j) {
                     const auto v = static_cast<std::size_t>(read_int(cells.Conn(), 3 * T + j));
                     for (std::size_t k = 0; k < 3; ++k)
@@ -802,10 +803,10 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
                 const std::array<std::int64_t, 3> corners{rIds[static_cast<std::size_t>(tri[0])],
                                                           rIds[static_cast<std::size_t>(tri[1])],
                                                           rIds[static_cast<std::size_t>(tri[2])]};
-                const Vec3& pa_ = rS.mP[static_cast<std::size_t>(tri[0])];
-                const Vec3& pb_ = rS.mP[static_cast<std::size_t>(tri[1])];
-                const Vec3& pc_ = rS.mP[static_cast<std::size_t>(tri[2])];
-                const Vec3 nrm = GeometryUtils::TriangleNormal(pa_, pb_, pc_);
+                const Vec3& pa = rS.mP[static_cast<std::size_t>(tri[0])];
+                const Vec3& pb = rS.mP[static_cast<std::size_t>(tri[1])];
+                const Vec3& pc = rS.mP[static_cast<std::size_t>(tri[2])];
+                const Vec3 nrm = GeometryUtils::TriangleNormal(pa, pb, pc);
                 if (rCut[t].mPoints.empty()) {
                     out.mT.push_back(corners);
                     out.mNormal.push_back(nrm);
@@ -823,8 +824,10 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
                 r_pts.erase(std::unique(r_pts.begin(), r_pts.end()), r_pts.end());
                 for (const std::int64_t q : r_pts)
                     tr.Insert(q);
-                for (const auto& [u, v] : rCut[t].mSegments)
-                    tr.Constrain(tr.Insert(u), tr.Insert(v));
+                for (const auto& [u, v] : rCut[t].mSegments) {
+                    const auto from = tr.Insert(u);  // one after the other on every compiler
+                    tr.Constrain(from, tr.Insert(v));
+                }
                 tr.Check("retriangulation");
                 curves.insert(tr.Constrained().begin(), tr.Constrained().end());
                 for (const MbTri& r_sub : tr.Triangles()) {
@@ -953,12 +956,11 @@ BooleanResult mesh_boolean_spike(const Mesh& rA, const Mesh& rB, BooleanOp Op) {
                 ++r_rep.mNumRoundingInverted;
         }
         result.mOk = true;
-    } catch (const MbFailure& rF) {
+    } catch (const MbFailure& r_f) {
         result.mOk = false;
-        result.mFailure = rF.mWhy;
+        result.mFailure = r_f.mWhy;
     }
     return result;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

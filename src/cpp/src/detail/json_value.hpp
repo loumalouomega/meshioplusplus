@@ -19,16 +19,14 @@
 
 /**
  * @file detail/json_value.hpp
- * @brief A small JSON document model, parser and writer for the readers and
- * writers of JSON formats (Kratos CAD JSON today).
+ * @brief A small JSON document model, parser and writer: the readers and
+ * writers of JSON formats, the pipeline's settings documents and the MCP
+ * server use it.
  *
- * The core's other JSON user, the pipeline parser, links the vendored
- * nlohmann/json behind `MESHIOPLUSPLUS_WITH_JSON`; a format reader cannot
- * depend on an optional submodule (the single header, WASM and every build
- * must read the file), so this one is dependency-free:
+ * It is dependency-free, so the single header, WASM and every build have it:
  *
- *  - **Parsing** is strict RFC 8259 plus line and block comments, which
- *    Kratos's own `Parameters` accept. Nesting is bounded, numbers go through
+ *  - **Parsing** is strict RFC 8259, by default plus line and block comments,
+ *    which Kratos's own `Parameters` accept. Nesting is bounded, numbers go through
  *    `detail::parse_double` (locale-independent), `\u` escapes (surrogate
  *    pairs included) become UTF-8, and every malformed input throws
  *    `ReadError` naming the format and the byte offset.
@@ -119,10 +117,11 @@ bool json_equal(const JsonValue& rA, const JsonValue& rB) noexcept;
  * @brief Parse a whole JSON text.
  * @param Text the bytes (a UTF-8 BOM is skipped).
  * @param pFormat the format name for error messages.
+ * @param Comments whether line and block comments are accepted.
  * @throws ReadError on malformed input, nesting deeper than 256, or trailing
  * content.
  */
-JsonValue parse_json(std::string_view Text, const char* pFormat);
+JsonValue parse_json(std::string_view Text, const char* pFormat, bool Comments = true);
 
 /// The text of @p rValue, `dump(4)`-style when @p Indent > 0, else compact.
 std::string write_json(const JsonValue& rValue, int Indent = 4);

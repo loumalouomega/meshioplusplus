@@ -26,7 +26,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `avsucd` | double | dropped |
 | `cad_json` | dropped | dropped |
 | `cae` | dropped | rounded |
-| `cgns` | double | dropped |
+| `cgns` | double | double |
 | `code_aster` | dropped | dropped |
 | `dex` | double | dropped |
 | `dolfin-xml` | exact int64 | exact int64 |
@@ -38,6 +38,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `febio` | double | double |
 | `femap` | double | double |
 | `flac3d` | dropped | dropped |
+| `fluent_h5` | dropped | double |
 | `flux` | dropped | dropped |
 | `frd` | rounded | dropped |
 | `freefem` | dropped | dropped |
@@ -108,6 +109,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `vtkhdf` | exact int64 | exact int64 |
 | `vtm` | exact int64 | exact int64 |
 | `vtp` | exact int64 | exact int64 |
+| `vtpc` | exact int64 | exact int64 |
 | `vtpd` | exact int64 | exact int64 |
 | `vtu` | exact int64 | exact int64 |
 | `vtx` | not observed | not observed |
@@ -116,7 +118,7 @@ A value that comes back as a *different integer* is a silent narrowing and is a 
 | `xplt` | rounded | rounded |
 | `xyz` | double | dropped |
 | `z88` | dropped | dropped |
-| `zarr` | not observed | not observed |
+| `zarr` | exact int64 | exact int64 |
 
 ## Node and element ids
 

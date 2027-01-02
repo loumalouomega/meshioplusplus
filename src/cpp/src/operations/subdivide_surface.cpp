@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -45,7 +46,7 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kSubdPrefix = "meshio++: subdivide_surface: ";
-constexpr double kSubdPi = 3.141592653589793238462643383279502884;
+constexpr double kSubdPi = std::numbers::pi;
 
 std::uint64_t subd_edge_key(std::int64_t a, std::int64_t b) {
     const std::uint64_t lo = static_cast<std::uint64_t>(std::min(a, b));

@@ -856,7 +856,7 @@ mio_split_result* mio_split(const mio_mesh* mesh, const char* by, const char* ta
         out->mMeshes.reserve(r.mPieces.size());
         out->mKeys.reserve(r.mPieces.size());
         for (meshioplusplus::SplitPiece& p : r.mPieces) {
-            out->mMeshes.push_back(mio_mesh{std::move(p.mMesh)});
+            out->mMeshes.emplace_back(std::move(p.mMesh));
             out->mKeys.push_back(std::move(p.mKey));
         }
         return out;
@@ -1733,8 +1733,7 @@ mio_mesh* mio_partition_result_take_mesh(mio_partition_result* result, int64_t i
         capi_require(result, "meshio++: result is NULL");
         if (index < 0 || static_cast<std::size_t>(index) >= result->mPieces.size())
             throw meshioplusplus::ReadError("meshio++: piece index out of range");
-        return new mio_mesh{
-            std::move(result->mPieces[static_cast<std::size_t>(index)].mMesh.mMesh)};
+        return new mio_mesh{std::move(result->mPieces[static_cast<std::size_t>(index)].mMesh)};
     });
 }
 

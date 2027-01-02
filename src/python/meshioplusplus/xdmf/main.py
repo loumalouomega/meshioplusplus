@@ -10,57 +10,32 @@ from xml.etree import ElementTree as ET
 
 import numpy as np
 
-from .._common import cell_data_from_raw, raw_from_cell_data, warn, write_xml
-from .._exceptions import ReadError, WriteError
-from .._mesh import CellBlock, Mesh, topological_dimension
-from .._regions import Region, block_bases
+from .._common import raw_from_cell_data, warn, write_xml
+from .._exceptions import WriteError
+from .._mesh import topological_dimension
+from .._regions import block_bases
+from ._grid import read_mesh
 from .common import (
     attribute_type,
     dtype_to_format_string,
     meshio_to_xdmf_type,
     meshio_type_to_xdmf_index,
     numpy_to_xdmf_dtype,
-    translate_mixed_cells,
-    xdmf_to_meshio_type,
-    xdmf_to_numpy_type,
 )
 
 
-def read(filename):
-    return XdmfReader(filename).read()
+def read(filename, time_step=0):
+    """Read a document: one mesh, whatever grids it has. ``time_step`` counts in its
+    time series (negative from the end)."""
+    return read_mesh(filename, time_step)
 
 
-def _reshape_item(data, dims):
-    # A count the payload cannot fill is a ReadError, as the C++ reader reports
-    # it, not the numpy ValueError the reshape raises.
-    try:
-        return data.reshape(dims)
-    except ValueError as exc:
-        raise ReadError(
-            f"XDMF: DataItem holds {data.size} values, not the {dims} its Dimensions declare"
-        ) from exc
+class XdmfReader:
+    def __init__(self, filename):
+        self.filename = filename
 
-
-def _check_unfiltered_chunks(dset, name):
-    """The C++ reader's check, for the same datasets: libhdf5 reads an unfiltered
-    chunk from its stored bytes, so a chunk the file stores in fewer bytes than its
-    elements take is refused before the read."""
-    from h5py import h5d
-
-    if not hasattr(dset.id, "get_num_chunks"):
-        return  # libhdf5 before 1.10.5 cannot list the chunks
-    dcpl = dset.id.get_create_plist()
-    if dcpl.get_layout() != h5d.CHUNKED or dcpl.get_nfilters() != 0:
-        return
-    chunk = dcpl.get_chunk()
-    expected = dset.id.get_type().get_size() * int(np.prod(chunk, dtype=object))
-    for i in range(dset.id.get_num_chunks(dset.id.get_space())):
-        size = dset.id.get_chunk_info(i).size
-        if size != expected:
-            raise ReadError(
-                f"HDF5: chunk {i} of dataset '{name}' is stored in {size} bytes, "
-                f"not {expected}"
-            )
+    def read(self):
+        return read_mesh(self.filename)
 
 
 def _block_dim(block):
@@ -72,404 +47,9 @@ def _block_dim(block):
     return topological_dimension.get(block.type, 3)
 
 
-_SET_KIND = {"Node": "point", "Cell": "cell", "Face": "side", "Edge": "side"}
-
-
-def _read_set(reader, c, regions):
-    """One ``<Set>`` into ``regions`` (name -> Region), the twin of the core's
-    ``xdmf_read_set``: Node/Cell/Face/Edge -> point/cell/side, the cell ids
-    first and the cell-local face/edge ids second."""
-    name = c.attrib.get("Name", "")
-    set_type = c.attrib.get("SetType", "")
-    kind = _SET_KIND.get(set_type)
-    if kind is None:
-        warn(f"xdmf: skipping set '{name}' of SetType '{set_type}'")
-        return
-    dim, tag = -1, -1
-    for info in c.findall("Information"):
-        if info.attrib.get("Name") == "meshio++:dim":
-            dim = int(info.attrib["Value"])
-        elif info.attrib.get("Name") == "meshio++:tag":
-            tag = int(info.attrib["Value"])
-    if c.find("Attribute") is not None:
-        warn(f"xdmf: set '{name}' carries attributes, which are not read")
-    items = c.findall("DataItem")
-    need = 2 if kind == "side" else 1
-    if len(items) < need:
-        raise ReadError(
-            f"XDMF: set '{name}' of SetType '{set_type}' needs {need} DataItem(s)"
-        )
-
-    def ids(item):
-        if item.attrib.get("Dimensions") == "0":
-            return np.empty(0, dtype=np.int64)
-        return np.asarray(reader._read_data_item(item), dtype=np.int64).reshape(-1)
-
-    first = ids(items[0])
-    if kind == "side":
-        local = ids(items[1]) if len(first) else np.empty(0, dtype=np.int64)
-        if len(local) != len(first):
-            raise ReadError(
-                f"XDMF: set '{name}' has {len(first)} cells but {len(local)} "
-                "local face/edge indices"
-            )
-        entries = np.stack([first, local], axis=1)
-    else:
-        entries = first
-    key = (name, kind)
-    if key in regions:
-        prev = regions[key]
-        entries = np.concatenate([np.asarray(prev.entries), entries])
-        dim, tag = prev.dim, prev.tag
-    regions[key] = Region(name, kind, entries, dim, tag)
-
-
-class XdmfReader:
-    def __init__(self, filename):
-        self.filename = filename
-
-    def read(self):
-        parser = ET.XMLParser()
-        tree = ET.parse(self.filename, parser)
-        root = tree.getroot()
-        self._root = root
-
-        if root.tag != "Xdmf":
-            raise ReadError()
-
-        version = root.attrib["Version"]
-
-        if version.split(".")[0] == "2":
-            return self.read_xdmf2(root)
-
-        if version.split(".")[0] != "3":
-            raise ReadError(f"Unknown XDMF version {version}.")
-
-        return self.read_xdmf3(root)
-
-    def _read_data_item(self, data_item, root=None):
-        import h5py
-
-        root = root if root is not None else getattr(self, "_root", None)
-        visited = set()
-        while data_item is not None and "Reference" in data_item.attrib:
-            if id(data_item) in visited:
-                raise ReadError("XDMF: cyclic DataItem reference")
-            visited.add(id(data_item))
-            reference = data_item.attrib["Reference"]
-            xpath = (
-                (data_item.text or "") if reference == "XML" else reference
-            ).strip()
-            if not xpath.startswith("/") or root is None:
-                raise ReadError("XDMF: DataItem reference must be an absolute XPath")
-            try:
-                targets = root.findall("/".join(xpath.split("/")[2:]))
-            except (SyntaxError, KeyError) as exc:
-                raise ReadError(f"XDMF: invalid reference XPath {xpath!r}") from exc
-            if len(targets) != 1 or targets[0].tag != "DataItem":
-                raise ReadError("XDMF: reference must select exactly one DataItem")
-            data_item = targets[0]
-
-        if data_item is None:
-            raise ReadError("XDMF: missing DataItem")
-
-        dims = [int(d) for d in data_item.get("Dimensions").split()]
-        if any(d < 0 for d in dims):
-            # reshape would read a negative extent as "infer this one", where the
-            # C++ reader refuses it; both engines must refuse.
-            raise ReadError("XDMF: negative Dimensions")
-
-        # Actually, `NumberType` is XDMF2 and `DataType` XDMF3, but many files
-        # out there use both keys interchangeably.
-        if "DataType" in data_item.attrib and "NumberType" in data_item.attrib:
-            raise ReadError()
-        elif "DataType" in data_item.attrib:
-            data_type = data_item.attrib["DataType"]
-        elif "NumberType" in data_item.attrib:
-            data_type = data_item.attrib["NumberType"]
-        else:
-            # Default, see
-            # <https://xdmf.org/index.php/XDMF_Model_and_Format#XML_Element_.28Xdmf_ClassName.29_and_Default_XML_Attributes>
-            data_type = "Float"
-
-        precision = data_item.get("Precision", default="4")
-        fmt = data_item.attrib["Format"]
-
-        if fmt == "XML":
-            dtype = xdmf_to_numpy_type[(data_type, precision)]
-            if data_item.text.strip() == "":
-                # https://github.com/numpy/numpy/issues/18435
-                data = np.empty((0,), dtype=dtype)
-            else:
-                data = np.fromstring(data_item.text, dtype=dtype, sep=" ")
-            return _reshape_item(data, dims)
-
-        elif fmt == "Binary":
-            return _reshape_item(
-                np.fromfile(
-                    data_item.text.strip(),
-                    dtype=xdmf_to_numpy_type[(data_type, precision)],
-                ),
-                dims,
-            )
-
-        if fmt != "HDF":
-            raise ReadError(f"Unknown XDMF Format '{fmt}'.")
-
-        info = data_item.text.strip()
-        filename, h5path = info.split(":")
-
-        # The HDF5 file path is given with respect to the XDMF (XML) file.
-        dirname = pathlib.Path(self.filename).resolve().parent
-        full_hdf5_path = dirname / filename
-
-        f = h5py.File(full_hdf5_path, "r")
-
-        # Some files don't contain the leading slash /.
-        if h5path[0] == "/":
-            h5path = h5path[1:]
-
-        for key in h5path.split("/"):
-            f = f[key]
-        # The file's own extent is not bounded by the XML: refuse a dataset
-        # larger than its DataItem declares before reading it (the C++ core
-        # does the same), rather than allocate whatever a corrupt file claims.
-        if dims and int(np.prod(f.shape, dtype=object)) > int(
-            np.prod(dims, dtype=object)
-        ):
-            raise ReadError(
-                f"XDMF: HDF dataset '{h5path}' is larger than the Dimensions "
-                "its DataItem declares"
-            )
-        _check_unfiltered_chunks(f, h5path)
-        # `[()]` gives a np.ndarray
-        return f[()]
-
-    def read_information(self, c_data):
-        field_data = {}
-        root = ET.fromstring(c_data)
-        for child in root:
-            str_tag = child.attrib["key"]
-            dim = int(child.attrib["dim"])
-            if child.text is None:
-                raise ReadError()
-            num_tag = int(child.text)
-            field_data[str_tag] = np.array([num_tag, dim])
-        return field_data
-
-    def read_xdmf2(self, root):  # noqa: C901
-        domains = list(root)
-        if len(domains) != 1:
-            raise ReadError()
-        domain = domains[0]
-        if domain.tag != "Domain":
-            raise ReadError()
-
-        grids = list(domain)
-        if len(grids) != 1:
-            raise ReadError("XDMF reader: Only supports one grid right now.")
-        grid = grids[0]
-        if grid.tag != "Grid":
-            raise ReadError()
-
-        if "GridType" in grid.attrib and grid.attrib["GridType"] != "Uniform":
-            raise ReadError()
-
-        points = None
-        cells = []
-        point_data = {}
-        cell_data_raw = {}
-        field_data = {}
-        regions = {}
-
-        for c in grid:
-            if c.tag == "Topology":
-                data_items = list(c)
-                if len(data_items) != 1:
-                    message = (
-                        "Need exactly 1 data item in <Topology>, "
-                        f"found {len(data_items)}."
-                    )
-                    if len(data_items) == 0:
-                        message += (
-                            "\nStructured meshes are not supported, see "
-                            "<https://github.com/nschloe/meshio/issues/404>."
-                        )
-                    raise ReadError(message)
-
-                topology_type = c.attrib["TopologyType"]
-                if topology_type == "Mixed":
-                    cells = translate_mixed_cells(
-                        np.fromstring(
-                            data_items[0].text,
-                            int,
-                            int(data_items[0].get("Dimensions")),
-                            " ",
-                        )
-                    )
-                else:
-                    data = self._read_data_item(data_items[0], root)
-                    cells.append(CellBlock(xdmf_to_meshio_type[topology_type], data))
-
-            elif c.tag == "Geometry":
-                if "GeometryType" in c.attrib:
-                    geo_type = c.attrib["GeometryType"]
-                    if geo_type != "XYZ":
-                        raise ReadError(f'Expected GeometryType "XYZ", not {geo_type}.')
-                data_items = list(c)
-                if len(data_items) != 1:
-                    raise ReadError()
-                points = self._read_data_item(data_items[0], root)
-
-            elif c.tag == "Information":
-                c_data = c.text
-                if not c_data:
-                    raise ReadError()
-                field_data = self.read_information(c_data)
-
-            elif c.tag == "Attribute":
-                # assert c.attrib['Active'] == '1'
-                # assert c.attrib['AttributeType'] == 'None'
-
-                data_items = list(c)
-                if len(data_items) != 1:
-                    raise ReadError()
-
-                data = self._read_data_item(data_items[0], root)
-
-                name = c.attrib["Name"]
-                if c.attrib["Center"] == "Node":
-                    point_data[name] = data
-                elif c.attrib["Center"] == "Cell":
-                    cell_data_raw[name] = data
-                else:
-                    # TODO field data?
-                    if c.attrib["Center"] != "Grid":
-                        raise ReadError()
-            elif c.tag == "Set":
-                _read_set(self, c, regions)
-            else:
-                raise ReadError(f"Unknown section '{c.tag}'.")
-
-        cell_data = cell_data_from_raw(cells, cell_data_raw)
-
-        mesh = Mesh(
-            points,
-            cells,
-            point_data=point_data,
-            cell_data=cell_data,
-            field_data=field_data,
-        )
-        if regions:
-            mesh.regions = list(regions.values())
-        return mesh
-
-    def read_xdmf3(self, root):  # noqa: C901
-        domains = list(root)
-        if len(domains) != 1:
-            raise ReadError()
-        domain = domains[0]
-        if domain.tag != "Domain":
-            raise ReadError()
-
-        grids = list(domain)
-        if len(grids) != 1:
-            raise ReadError("XDMF reader: Only supports one grid right now.")
-        grid = grids[0]
-        if grid.tag != "Grid":
-            raise ReadError()
-
-        points = None
-        cells = []
-        point_data = {}
-        cell_data_raw = {}
-        field_data = {}
-        regions = {}
-
-        for c in grid:
-            if c.tag == "Topology":
-                data_items = list(c)
-                if len(data_items) != 1:
-                    raise ReadError()
-                data_item = data_items[0]
-
-                data = self._read_data_item(data_item)
-
-                # The XDMF2 key is `TopologyType`, just `Type` for XDMF3. Allow either
-                # one.
-                if "Type" in c.attrib and "TopologyType" in c.attrib:
-                    raise ReadError()
-                elif "Type" in c.attrib:
-                    cell_type = c.attrib["Type"]
-                else:
-                    cell_type = c.attrib["TopologyType"]
-
-                if cell_type == "Mixed":
-                    cells = translate_mixed_cells(data)
-                else:
-                    cells.append(CellBlock(xdmf_to_meshio_type[cell_type], data))
-
-            elif c.tag == "Geometry":
-                if "Type" in c.attrib and "GeometryType" in c.attrib:
-                    raise ReadError()
-                elif "Type" in c.attrib:
-                    geometry_type = c.attrib["Type"]
-                else:
-                    geometry_type = c.attrib["GeometryType"]
-
-                if geometry_type not in ["XY", "XYZ"]:
-                    raise ReadError(f'Illegal geometry type "{geometry_type}".')
-
-                data_items = list(c)
-                if len(data_items) != 1:
-                    raise ReadError()
-                data_item = data_items[0]
-                points = self._read_data_item(data_item)
-
-            elif c.tag == "Information":
-                c_data = c.text
-                if not c_data:
-                    raise ReadError()
-                field_data = self.read_information(c_data)
-
-            elif c.tag == "Attribute":
-                # Don't be too strict here: FEniCS, for example, calls this
-                # 'AttributeType'.
-                # assert c.attrib['Type'] == 'None'
-
-                data_items = list(c)
-                if len(data_items) != 1:
-                    raise ReadError()
-                data_item = data_items[0]
-
-                data = self._read_data_item(data_item)
-
-                if c.attrib["Center"] not in ["Node", "Cell"]:
-                    raise ReadError(f"Unknown center '{c.attrib['Center']}'.")
-
-                name = c.attrib["Name"]
-                if c.attrib["Center"] == "Node":
-                    point_data[name] = data
-                else:
-                    cell_data_raw[name] = data
-
-            elif c.tag == "Set":
-                _read_set(self, c, regions)
-            else:
-                raise ReadError(f"Unknown section '{c.tag}'.")
-
-        cell_data = cell_data_from_raw(cells, cell_data_raw)
-
-        mesh = Mesh(
-            points,
-            cells,
-            point_data=point_data,
-            cell_data=cell_data,
-            field_data=field_data,
-        )
-        if regions:
-            mesh.regions = list(regions.values())
-        return mesh
+def _is_tag_dim(data):
+    """Whether a field array is the integer pair of a gmsh-style group."""
+    return data.dtype.kind in "iu" and data.shape == (2,)
 
 
 class XdmfWriter:
@@ -503,6 +83,7 @@ class XdmfWriter:
         self.write_cells(mesh.cells, grid)
         self.write_point_data(mesh.point_data, grid)
         self.write_cell_data(mesh.cell_data, grid)
+        self.write_grid_data(mesh.field_data, grid)
         self.write_sets(mesh, grid)
 
         ET.register_namespace("xi", "https://www.w3.org/2001/XInclude/")
@@ -687,35 +268,33 @@ class XdmfWriter:
             data_item.text = self.numpy_to_xml_string(cd)
 
     def write_point_data(self, point_data, grid):
-        for name, data in point_data.items():
-            att = ET.SubElement(
-                grid,
-                "Attribute",
-                Name=name,
-                AttributeType=attribute_type(data),
-                Center="Node",
-            )
-            dt, prec = numpy_to_xdmf_dtype[data.dtype.name]
-            dim = " ".join([str(s) for s in data.shape])
-            data_item = ET.SubElement(
-                att,
-                "DataItem",
-                DataType=dt,
-                Dimensions=dim,
-                Format=self.data_format,
-                Precision=prec,
-            )
-            data_item.text = self.numpy_to_xml_string(data)
+        self._write_attributes(point_data, "Node", grid)
 
     def write_cell_data(self, cell_data, grid):
-        raw = raw_from_cell_data(cell_data)
-        for name, data in raw.items():
+        self._write_attributes(raw_from_cell_data(cell_data), "Cell", grid)
+
+    def write_grid_data(self, field_data, grid):
+        """The ``field_data`` that are no ``[tag, dim]`` pairs, as attributes of the
+        grid."""
+        arrays = {}
+        for name in sorted(field_data):
+            data = np.asarray(field_data[name])
+            if _is_tag_dim(data):
+                continue
+            if data.size == 0 or data.dtype.name not in numpy_to_xdmf_dtype:
+                warn(f"XDMF: field_data '{name}' is empty or no numbers; not written")
+                continue
+            arrays[name] = np.atleast_1d(data)
+        self._write_attributes(arrays, "Grid", grid)
+
+    def _write_attributes(self, arrays, center, grid):
+        for name, data in arrays.items():
             att = ET.SubElement(
                 grid,
                 "Attribute",
                 Name=name,
                 AttributeType=attribute_type(data),
-                Center="Cell",
+                Center=center,
             )
             dt, prec = numpy_to_xdmf_dtype[data.dtype.name]
             dim = " ".join([str(s) for s in data.shape])
@@ -734,15 +313,11 @@ class XdmfWriter:
         ``<main><map key=".." dim="..">tag</map></main>``, which the readers take
         back. The payload is escaped text rather than CDATA (ElementTree has no
         CDATA); an XML parser hands both back identically. Only ``[tag, dim]``
-        integer pairs have this form; anything else is skipped with a warning."""
+        integer pairs have this form; :meth:`write_grid_data` writes the rest."""
         main = ET.Element("main")
         for name in sorted(field_data):
             data = np.asarray(field_data[name])
-            if data.dtype.kind not in "iu" or data.size != 2:
-                warn(
-                    f"XDMF: field_data '{name}' is not a (tag, dim) integer pair, the "
-                    "only form an Information element holds; not written"
-                )
+            if not _is_tag_dim(data):
                 continue
             entry = ET.SubElement(main, "map", key=name, dim=str(int(data.flat[1])))
             entry.text = str(int(data.flat[0]))

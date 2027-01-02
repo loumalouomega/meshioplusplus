@@ -470,8 +470,8 @@ TEST(Tecplot, AZeroDimensionDoesNotHideAWrappingOrderedProduct) {
 }
 
 TEST(Nastran, ReadRejectsForeignFile) {
-    // The C++ reader is sentinel-gated to meshio++-written files.
-    std::string path = write_temp(".bdf", "$ some other tool's bulk data\nGRID,1,,0.,0.,0.\n");
+    // Neither BEGIN BULK nor a GRID card.
+    std::string path = write_temp(".bdf", "$ some other tool's file\n1,,0.,0.,0.\n");
     EXPECT_THROW(meshioplusplus::read_nastran(path), meshioplusplus::ReadError);
     std::error_code ec;
     std::filesystem::remove(path, ec);

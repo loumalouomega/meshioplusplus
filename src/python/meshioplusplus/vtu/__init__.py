@@ -29,7 +29,13 @@ def read(filename, points_only=False, arrays=None):
 
 
 def write(
-    filename, mesh, binary=True, compression="zlib", header_type=None, appended=False
+    filename,
+    mesh,
+    binary=True,
+    compression="zlib",
+    header_type=None,
+    appended=False,
+    share_faces=False,
 ):
     """Write a VTU file.
 
@@ -42,6 +48,10 @@ def write(
     ``appended=True`` (since v16.21.0) writes every piece array into one raw
     ``<AppendedData>`` section -- binary, with no base64 -- compressed with
     ``compression`` as usual. It needs ``binary=True``.
+
+    ``share_faces=True`` (since v24.0.0) stores a face of two polyhedra once, in
+    the four-array layout of VTK XML 2.5. The file is smaller, but older VTK
+    readers do not know the layout. A mesh without polyhedra is written as usual.
     """
     if appended and not binary:
         raise WriteError(
@@ -53,10 +63,12 @@ def write(
     if cpp_codec_ok(compression, header_type) and not is_buffer(filename, "w"):
         try:
             if appended:
-                _core.vtu_write_appended(str(filename), mesh, CPP_CODECS[compression])
+                _core.vtu_write_appended(
+                    str(filename), mesh, CPP_CODECS[compression], share_faces
+                )
             else:
                 _core.vtu_write_codec(
-                    str(filename), mesh, binary, CPP_CODECS[compression]
+                    str(filename), mesh, binary, CPP_CODECS[compression], share_faces
                 )
             return
         except Exception as exc:
@@ -69,6 +81,7 @@ def write(
         compression=compression,
         header_type=header_type,
         appended=appended,
+        share_faces=share_faces,
     )
 
 

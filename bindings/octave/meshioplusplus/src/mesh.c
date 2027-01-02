@@ -124,7 +124,7 @@ static mxArray *O_mio_read(const mxArray **a) {
     return mio_o_wrap_mesh(m);
 }
 
-/* write(mesh, path, format, encoding, codec, float_format) */
+/* write(mesh, path, format, encoding, codec, float_format, share_faces) */
 static mxArray *O_mio_write(const mxArray **a) {
     mio_write_opts opts;
     mio_write_opts_init(&opts);
@@ -137,6 +137,7 @@ static mxArray *O_mio_write(const mxArray **a) {
     opts.encoding = kEncodings[enc];
     opts.codec = mio_o_int(a[4], "codec");
     opts.float_format = mio_o_opt_string(a[5]);
+    opts.share_faces = mio_o_bool(a[6], "share_faces");
     mio_o_check(mio_write_ex(mio_o_string(a[1], "path"), mio_o_mesh(a[0]),
                              mio_o_opt_string(a[2]), &opts),
                 "write");
@@ -150,11 +151,11 @@ static mxArray *O_mio_convert(const mxArray **a) {
     return NULL;
 }
 
-/* write_gltf(mesh, path, options) -- `options` is a 1x19 cell in the R
+/* write_gltf(mesh, path, options) -- `options` is a 1x20 cell in the R
  * binding's list order. */
 static mxArray *O_mio_write_gltf(const mxArray **a) {
     const mxArray *o = a[2];
-    if (!mxIsCell(o) || mxGetNumberOfElements(o) != 19) {
+    if (!mxIsCell(o) || mxGetNumberOfElements(o) != 20) {
         mio_o_error("write_gltf", "invalid glTF option list");
     }
 #define OPT(i) mxGetCell(o, (mwIndex)(i))
@@ -179,6 +180,7 @@ static mxArray *O_mio_write_gltf(const mxArray **a) {
     opts.color_by = mio_o_opt_string(OPT(16));
     opts.cmap = mio_o_opt_string(OPT(17));
     opts.nan_color = mio_o_opt_string(OPT(18));
+    opts.compression = (int64_t)mio_o_double(OPT(19), "compression");
 #undef OPT
     mio_o_check(mio_write_gltf(mio_o_string(a[1], "path"), mio_o_mesh(a[0]), &opts),
                 "write_gltf");
@@ -980,6 +982,54 @@ static mxArray *O_mio_adjacency(const mxArray **a) {
     return mio_o_struct(2, names, values);
 }
 
+/* One array of a level, rows x cols (integers 1-based), or [] when absent. The
+ * (2, e) edge index becomes e x 2, which is the C buffer as it lies. */
+static mxArray* O_multiscale_array(const mio_multiscale_graph* g, int64_t level, const char* name,
+                                   int ints, int edges) {
+    int64_t rows = -1, cols = 0;
+    const void* data = NULL;
+    if (ints)
+        data = mio_multiscale_graph_ints(g, level, name, &rows, &cols);
+    else
+        data = mio_multiscale_graph_reals(g, level, name, &rows, &cols);
+    if (rows < 0)
+        return mio_o_empty();
+    if (edges) {
+        mxArray* out = mio_o_matrix(cols, rows);
+        if (rows * cols > 0)
+            mio_o_fill_real(mxGetPr(out), data, MIO_INT64, (size_t)(rows * cols), 1.0);
+        return out;
+    }
+    return mio_o_rows_from_c(data, ints ? MIO_INT64 : MIO_FLOAT64, rows, cols, ints ? 1.0 : 0.0);
+}
+
+/* multiscale_graph(mesh, num_levels, coarsening, kind, ratio, edge_features, world_radius) */
+static mxArray* O_mio_multiscale_graph(const mxArray** a) {
+    mio_multiscale_graph* g = mio_multiscale_graph_create(
+        mio_o_mesh(a[0]), mio_o_string(a[2], "coarsening"), mio_o_string(a[3], "kind"),
+        (int64_t)mxGetScalar(a[1]), mxGetScalar(a[4]), mxGetScalar(a[5]) != 0.0, mxGetScalar(a[6]));
+    if (g == NULL)
+        mio_o_fail("multiscale_graph");
+    static const char* kNames[] = {"points", "edge_index", "edge_features", "ids",
+                                   "indptr", "indices",    "weights"};
+    static const int kInts[] = {0, 1, 0, 1, 1, 1, 0};
+    const int64_t count = mio_multiscale_graph_num_levels(g);
+    const char* names[7];
+    for (int k = 0; k < 7; ++k)
+        names[k] = kNames[k];
+    mxArray* levels = mio_o_struct_array(count, 7, names);
+    for (int64_t l = 0; l < count; ++l)
+        for (int k = 0; k < 7; ++k)
+            mxSetField(levels, (mwIndex)l, kNames[k],
+                       O_multiscale_array(g, l, kNames[k], kInts[k], k == 1));
+    mxArray* we = O_multiscale_array(g, 0, "world_edge_index", 1, 1);
+    mxArray* wf = O_multiscale_array(g, 0, "world_edge_features", 0, 0);
+    mio_multiscale_graph_free(g);
+    const char* fields[] = {"levels", "world_edge_index", "world_edge_features"};
+    mxArray* values[] = {levels, we, wf};
+    return mio_o_struct(3, fields, values);
+}
+
 /* write_graph(mesh, path, kind, format) */
 static mxArray *O_mio_write_graph(const mxArray **a) {
     int64_t nv = 0, ne = 0, md = 0;
@@ -1010,7 +1060,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_mesh_release, 1),
     MIO_O_ENTRY(mio_mesh_is_open, 1),
     MIO_O_ENTRY(mio_read, 10),
-    MIO_O_ENTRY(mio_write, 6),
+    MIO_O_ENTRY(mio_write, 7),
     MIO_O_ENTRY(mio_convert, 4),
     MIO_O_ENTRY(mio_write_gltf, 3),
     MIO_O_ENTRY(mio_med_mesh_names, 1),
@@ -1048,6 +1098,7 @@ static const mio_o_entry kEntries[] = {
     MIO_O_ENTRY(mio_remove_region, 2),
     MIO_O_ENTRY(mio_match_periodic_nodes, 6),
     MIO_O_ENTRY(mio_adjacency, 2),
+    MIO_O_ENTRY(mio_multiscale_graph, 7),
     MIO_O_ENTRY(mio_write_graph, 4),
 };
 

@@ -19,6 +19,6 @@ MeshMetadata vtk_xml_pieces_metadata(const std::string& rPath, const char* pType
 // Point dimensions, x-fastest. Legacy structured datasets also use lines/quads.
 void vtk_structured_cells(const std::array<std::int64_t, 3>& rDims,
                           std::vector<std::int64_t>& rConn, std::vector<std::int64_t>& rOffsets,
-                          std::vector<std::int64_t>& rTypes, bool VolumeOnly = false);
+                          std::vector<std::int64_t>& rTypes);
 
 }  // namespace meshioplusplus::detail

@@ -33,8 +33,7 @@
 // Project includes
 #include "meshioplusplus/parallel.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How many `ParallelOneWorker` there are on this thread.
 inline thread_local int tParallelOneWorker = 0;
@@ -71,5 +70,4 @@ inline std::size_t parallel_workers() {
 #endif
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

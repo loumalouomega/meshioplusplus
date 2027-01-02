@@ -70,6 +70,37 @@ The two components are independent, and one `find_package` serves both:
 
 Asking for a component the install does not carry fails at `find_package` time rather than at the link, so a misconfigured prefix is caught immediately.
 
+`meshioplusplus/meshioplusplus_all.hpp` includes every public header at once, for a quick program.
+
+## `import meshioplusplus;`
+
+Since v24.0.0 the package can carry a C++20 named module beside the headers:
+
+```sh
+cmake -G Ninja -S . -B build -DMESHIOPLUSPLUS_BUILD_PYTHON=OFF \
+  -DMESHIOPLUSPLUS_INSTALL_CPP=ON -DMESHIOPLUSPLUS_BUILD_MODULE=ON
+cmake --build build && cmake --install build --prefix /opt/meshioplusplus
+```
+
+```cpp
+#include <string>   // the standard library's headers first
+import meshioplusplus;
+
+int main() {
+    namespace mio = meshioplusplus;
+    const mio::Mesh mesh = mio::registry_read("bracket.vtu", "", {});
+    mio::registry_write_ex("bracket.msh", mio::clean(mesh).mMesh, "gmsh", {});
+}
+```
+
+Nothing changes in the consumer's `CMakeLists.txt` but `cmake_minimum_required(VERSION 3.28)` and the dialect (below): linking `meshioplusplus::core` brings the module, and the package says `MESHIOPLUSPLUS_WITH_MODULE`. The preset `cpp-module` configures such a build.
+
+* **It needs** CMake 3.28, Ninja 1.11, and a compiler that scans for modules: GCC 14, Clang 16 (with `clang-scan-deps`, which Debian and Ubuntu put in `clang-tools-<N>`) or MSVC 19.34. Visual Studio's own generator cannot build the module of an installed package, so use Ninja there too.
+* **It is the same library.** The module wraps the headers: their declarations stay in the global module and are exported by name, so the symbols and the [ABI](/abi) are the headers', one translation unit can import what another includes, and the library needs no separate build. Your build compiles the interface, `include/meshioplusplus/modules/meshioplusplus.cppm`, with your compiler and flags; it need not be the compiler that built the library, as long as both use the same standard library.
+* **What it exports:** every public name outside `detail::`. Macros do not cross an import, so include `version.hpp` or `abi_version.hpp` for theirs, and a name of `detail::` needs its header. `tools/gen_cpp_module.py` writes the module and `meshioplusplus_all.hpp` from the headers, and CI fails when either is out of date.
+* **What it gains:** every public name for the price of a few headers. Compiling the [example consumer](https://github.com/loumalouomega/meshioplusplus/tree/master/tests/consumer_module) without optimization took 1.2 s with GCC 14 and 0.7 s with Clang 18 with the import, 2.5 s with either with `meshioplusplus_all.hpp`, and 1.0 to 1.1 s with only the five headers it needs; the interface itself is compiled once per build tree, in 4.7 s and 3.1 s. A unit that includes only what it uses gains little with GCC.
+* **The same dialect on both sides.** The interface is compiled as standard C++20, so set `CMAKE_CXX_EXTENSIONS OFF` (and `CMAKE_CXX_STANDARD 20`): CMake's default, `gnu++20`, cannot import it, and the compilers say so in terms of the standard library (`conflicting global module declaration`) or of a precompiled file.
+
 ## Errors as values
 
 `meshioplusplus/result.hpp` adds non-throwing twins of the registry's entry points, for a caller who branches on failure (above all on "this file is not this format") and would otherwise catch an exception per probe. The throwing functions are unchanged.
@@ -115,6 +146,8 @@ for (const auto block : view.Blocks()) {
 `MeshLike` is the concept an application's own mesh class meets to be written without being converted to a `Mesh` first: `NumPoints()`, `PointDim()`, `PointsData()` (a row-major `const double*`), `NumCellBlocks()`, and per block `CellBlockType(i)` (a meshio cell type name), `NumCells(i)`, `NodesPerCell(i)` and `ConnectivityData(i)` (a row-major `const std::int64_t*`). `meshioplusplus::write(path, userMesh, format = "", options = {})` then writes it through `registry_write_ex`, so no format code knows about the type; `MeshView` is `MeshLike` too, and `mesh_from_mesh_like(userMesh)` gives the `Mesh` the write uses. On the MESHIO backend that mesh's arrays are views of the user's buffers, so nothing is copied; NATIVE and KRATOS canonicalize their storage and copy once. A `Mesh` itself is deliberately not `MeshLike`: it is written with `registry_write_ex`. Fixed-size cells only: ragged blocks need a `Mesh`.
 
 `meshioplusplus/conduit_blueprint.hpp`, also header-only, is built on these views: `to_blueprint(mesh, node)` and `from_blueprint(node)` convert to and from a Conduit Mesh Blueprint `conduit::Node` for an application that links Conduit itself (see [interop](/interop#in-c)).
+
+`meshioplusplus/arrow_c_data.hpp` exports points, connectivity and data arrays through the [Arrow C Data Interface](/interop#arrow-c-data) without linking Arrow. The `ArrowOwner` given to an export, a `std::shared_ptr<const void>`, keeps the buffers alive until the consumer releases the array: `export_ndarray_to_arrow(p_mesh->Points(), p_mesh, &schema, &array)` for a mesh held by a `std::shared_ptr`.
 
 ## Mesh backends in one prefix
 
@@ -211,9 +244,16 @@ See the [C API's package-manager notes](/c_api#package-managers-conan-vcpkg-spac
 
 ## Providers and plugins
 
-The copyleft backends (OpenCASCADE for STEP, IGES and `fit_cad`; Netgen for `tetrahedralize`; MMG for `adapt`, `discretize_levelset`, `mesh_domain` and `move`) are reached through a run-time registry, `meshioplusplus/providers.hpp`, not a compile-time switch. `CadKernelProvider`, `TetMesherProvider` and `RemesherProvider` each hold a name, a version and `std::function`s; `register_cad_kernel`, `register_tet_mesher` and `register_remesher` install one (replacing any earlier), `cad_kernel()`, `tet_mesher()` and `remesher()` return it (null when none, valid for as long as the caller holds it) and `unregister_*` removes it. A source build compiles its libraries' providers into the core, from `src/cpp/providers/{occt,netgen,mmg}`, and registers them the first time any is asked for; the capability queries (`cad_read_has_occt`, `fit_cad_has_occt`, `tetrahedralize_has_netgen`, `mmg_available`, `mmg_has_elas`, `mmg_index_bits`) ask the registry, and an operation without its provider throws `Unsupported` naming the add-on to install. The Python add-on wheels register theirs on import; a provider and the core must come from the same release. Tetrahedral meshers are also registered by name besides the default (`add_tet_mesher`, `tet_mesher(name)`, `tet_mesher_names()`) and chosen with `TetrahedralizeBackend::Named` and `TetrahedralizeOptions::mProvider`; every native build adds `tetgen`, `gmsh` and `ftetwild` when those programs are installed, run as separate processes (`ftetwild` with `mKeepsBoundary` false: it fits its boundary instead of keeping it) ([external meshers](tetrahedralize.md#external-meshers)). Quad remeshers (`QuadRemesherProvider`) are registered by name only (`add_quad_remesher`, `quad_remesher(name)`, `quad_remesher_names()`), `quadriflow` and `instant_meshes` when installed, for [`remesh_quads`](remesh_quads.md).
+The copyleft backends (OpenCASCADE for STEP, IGES and `fit_cad`; Netgen for `tetrahedralize`; MMG for `adapt`, `discretize_levelset`, `mesh_domain` and `move`) are reached through a run-time registry, `meshioplusplus/providers.hpp`, not a compile-time switch. `CadKernelProvider`, `TetMesherProvider` and `RemesherProvider` each hold a name, a version and `std::function`s; `register_cad_kernel`, `register_tet_mesher` and `register_remesher` install one (replacing any earlier), `cad_kernel()`, `tet_mesher()` and `remesher()` return it (null when none, valid for as long as the caller holds it) and `unregister_*` removes it. A source build compiles its libraries' providers into the core, from `src/cpp/providers/{occt,netgen,mmg}`, and registers them the first time any is asked for; the capability queries (`cad_read_has_occt`, `fit_cad_has_occt`, `tetrahedralize_has_netgen`, `mmg_available`, `mmg_has_elas`, `mmg_index_bits`) ask the registry, and an operation without its provider throws `Unsupported` naming the add-on to install. The Python add-on wheels register theirs on import; a provider and the core must come from the same release. Tetrahedral meshers are also registered by name besides the default (`add_tet_mesher`, `tet_mesher(name)`, `tet_mesher_names()`) and chosen with `TetrahedralizeBackend::Named` and `TetrahedralizeOptions::mProvider`; every native build adds `tetgen`, `gmsh` and `ftetwild` when those programs are installed, run as separate processes (`ftetwild` with `mKeepsBoundary` false: it fits its boundary instead of keeping it) ([external meshers](tetrahedralize.md#external-meshers)). Viewers (`ViewerProvider`: `add_viewer`, `viewer(name)`, `viewer_names()`) are what the native CLI's `view` and `screenshot` draw with; the core has none. Quad remeshers (`QuadRemesherProvider`) are registered by name only (`add_quad_remesher`, `quad_remesher(name)`, `quad_remesher_names()`), `quadriflow` and `instant_meshes` when installed, for [`remesh_quads`](remesh_quads.md).
 
-A native host can load providers from shared libraries instead. A plugin exports `extern "C" int meshioplusplus_plugin_abi_version(void)`, which must return `MESHIOPLUSPLUS_ABI_VERSION`, and `extern "C" void meshioplusplus_register_plugin(void)`, which calls the `register_*` functions; `-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` builds `meshioplusplus_plugin_occt`, `_netgen` and `_mmg` for whichever library is found. `load_plugin(path, &error)` loads one and `load_plugins("a:b")` a `:`-separated (`;` on Windows) list of libraries and directories, which it searches for `meshioplusplus_plugin_*` files; the environment variable `MESHIOPLUSPLUS_PLUGIN_PATH` names the same list and is read once, when the first provider is asked for. A plugin is built without linking the core: its calls resolve from the host, so the native CLI is linked `-rdynamic` and the C API library promotes its symbols to global scope when it loads one. Because the host supplies the core, a plugin needs the host's compiler, C++ runtime and release; a plugin that reports another ABI version, or cannot be opened, is skipped with a warning, and one never replaces a provider that is already registered. Plugins are not supported on Windows, where a DLL binds its imports at link time: use the Python add-ons there.
+A host can load providers from shared libraries instead, of two kinds. `load_plugin(path, &error)` loads one library and `load_plugins("a:b")` a `:`-separated (`;` on Windows) list of libraries and directories, which it searches for `meshioplusplus_plugin_*` files; the environment variable `MESHIOPLUSPLUS_PLUGIN_PATH` names the same list and is read once, when the first provider is asked for. A library that cannot be opened or reports an error is skipped with a warning, and one never replaces a provider that is already registered. `-DMESHIOPLUSPLUS_BUILD_PLUGINS=ON` builds a plugin for each library that is found.
+
+- **The C contract** ([`plugin_api.h`](./c_plugins.md)), for every provider but the CAD kernel, on every platform. The plugin exports `mio_plugin_init_v1` and registers structs of C functions; it links nothing of meshio++ and shares no C++ type, exception or runtime with its host, so it also works with a statically linked CLI, another compiler and later releases. This is the one to write a plugin for, and what the Netgen, MMG, METIS, Scotch, PROJ, Manifold, OpenVDB and Polyscope plugins use.
+- **The C++ contract**, for the CAD kernel (`meshioplusplus_plugin_occt`), on Linux and macOS. The plugin exports `extern "C" int meshioplusplus_plugin_abi_version(void)`, which must return `MESHIOPLUSPLUS_ABI_VERSION`, and `extern "C" void meshioplusplus_register_plugin(void)`, which calls the `register_*` functions above. It is built without linking the core: its calls resolve from the host, so the native CLI is linked `-rdynamic` and the C API library promotes its symbols to global scope when it loads one. It therefore needs the host's compiler, C++ runtime and release; another ABI version is refused. The release CLI for Linux, whose C++ runtime is static, exports nothing and takes plugins of the C contract only (it has OpenCASCADE built in).
+
+## Embedded MCP server
+
+`meshioplusplus/mcp.hpp` declares `McpServer`, which offers the mesh operations, and functions of your own, as tools an AI agent calls. `HandleMessage` takes one JSON-RPC message and returns the reply, so the transport is yours. See [embedding the server](mcp.md#embedding-the-server).
 
 ## Limitations
 

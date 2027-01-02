@@ -41,7 +41,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libhdf5-dev libnetcdf-dev zlib1g-dev
       - name: Install meshio++
-        run: python -m pip install ".[all]"
+        run: |
+          python -m pip install --require-hashes -r requirements/all.txt
+          python -m pip install --no-build-isolation --no-deps .
       - name: Time every format
         env:
           BENCH_SIZES: ${{ inputs.sizes || 'M' }}

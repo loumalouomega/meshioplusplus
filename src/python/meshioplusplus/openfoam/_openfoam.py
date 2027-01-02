@@ -29,6 +29,7 @@ from .._face_cells import node_adjacency as _node_adjacency  # noqa: F401
 from .._face_cells import reconstruct_cell as _reconstruct_cell  # noqa: F401
 from .._face_cells import triple as _triple  # noqa: F401
 from .._mesh import CellBlock, Mesh
+from .._regions import Region
 
 logger = logging.getLogger(__name__)
 
@@ -171,11 +172,28 @@ def _data_start(raw: bytes) -> tuple[int, int]:
     return int(nums[-1]), lp + 1
 
 
+def _number_width(
+    raw: bytes, start: int, count: int, per_entry: int, declared: int, first: int
+) -> int:
+    """The width of a binary list's numbers. A header with an ``arch`` entry names it
+    (``declared``); the OpenFOAM Foundation's files have none, and then it is the
+    width, ``first`` or the other of 4 and 8, that puts the list's closing ``)`` where
+    one is, with a space or ``;`` after it."""
+    if count <= 0 or re.search(rb"^\s*arch\s", raw[: raw.find(b"}")], flags=re.M):
+        return declared
+    for width in (first, 12 - first):
+        end = start + count * per_entry * width
+        if raw[end : end + 1] == b")" and raw[end + 1 : end + 2].strip() in (b"", b";"):
+            return width
+    return declared
+
+
 def _read_binary_points(path: Path, scalar_bytes: int = 8) -> np.ndarray:
     """Binary vectorField:  N ( <N*3*scalar bytes binary> )."""
     raw = _case_bytes(path)
     n, start = _data_start(raw)
 
+    scalar_bytes = _number_width(raw, start, n, 3, scalar_bytes, 8)
     dtype = "<f4" if scalar_bytes == 4 else "<f8"
     expected = n * 3 * scalar_bytes
     if len(raw) - start < expected:
@@ -193,8 +211,11 @@ def _read_binary_points(path: Path, scalar_bytes: int = 8) -> np.ndarray:
 def _read_binary_labels(path: Path, label_bytes: int = 4) -> np.ndarray:
     """Binary labelList (owner/neighbour):  N ( <N*label bytes binary> )."""
     raw = _case_bytes(path)
+    if re.search(rb"\}[^{}(]*?\n\s*0\s*(?:\(\s*\))?\s*(?://[^\n]*\s*)?$", raw):
+        return np.empty(0, dtype=np.int64)  # no entries, so no brackets
     n, start = _data_start(raw)
 
+    label_bytes = _number_width(raw, start, n, 1, label_bytes, 4)
     dtype = "<i4" if label_bytes == 4 else "<i8"
     expected = n * label_bytes
     if len(raw) - start < expected:
@@ -230,7 +251,22 @@ def _read_binary_faces(path: Path, label_bytes: int = 4) -> _RaggedArray:
        ``view`` to the label dtype.
     """
     raw = _case_bytes(path)
+    if _header_class(raw) == "faceCompactList":
+        return _read_binary_compact_faces(raw, label_bytes)
     nfaces, pos = _data_start(raw)
+
+    def closes(width):
+        p = pos
+        for _ in range(nfaces):
+            m = re.compile(rb"\s*(\d+)\(").match(raw, p)
+            p = m.end() + int(m.group(1)) * width if m else len(raw)
+            if raw[p : p + 1] != b")":
+                return False
+            p += 1
+        return True
+
+    if label_bytes == 8 and not closes(8) and closes(4):
+        label_bytes = 4
 
     counts = np.empty(nfaces, dtype=np.int32)
     offsets = np.empty(nfaces, dtype=np.int64)  # byte offset of each blob
@@ -260,6 +296,52 @@ def _read_binary_faces(path: Path, label_bytes: int = 4) -> _RaggedArray:
     return _RaggedArray(conn, off)
 
 
+def _header_class(raw: bytes) -> str:
+    """The ``class`` word of a file's ``FoamFile`` header (``""`` without one)."""
+    head = raw[: raw.find(b"}")]
+    m = re.search(rb"^\s*class\s+([^;\s]+)", head, flags=re.MULTILINE)
+    return m.group(1).decode("ascii", errors="replace") if m else ""
+
+
+def _read_binary_compact_faces(raw: bytes, label_bytes: int) -> _RaggedArray:
+    """Binary ``faceCompactList``, the form OpenFOAM gives a binary ``faces`` file:
+    where each face starts in the second list (one more entry than there are
+    faces), then every face's points back to back."""
+    count, start = _data_start(raw)
+    label_bytes = _number_width(raw, start, count, 1, label_bytes, 4)
+    dtype = "<i4" if label_bytes == 4 else "<i8"
+
+    def read_list(offset: int) -> tuple[np.ndarray, int]:
+        m = re.compile(rb"\s*(\d+)\s*(\()?").match(raw, offset)
+        if m is None or (int(m.group(1)) > 0 and m.group(2) is None):
+            raise ValueError("faces: the compact face list is truncated")
+        n = int(m.group(1))
+        if n == 0:
+            return np.empty(0, dtype=np.int64), m.end()
+        if len(raw) - m.end() < n * label_bytes:
+            raise ValueError("faces: the compact face list is truncated")
+        data = np.frombuffer(raw, dtype=dtype, count=n, offset=m.end())
+        return data.astype(np.int64), m.end() + n * label_bytes + 1
+
+    off, pos = read_list(raw.rfind(str(count).encode(), 0, start))
+    conn, _ = read_list(pos)
+    if off[0] != 0 or np.any(np.diff(off) < 0) or off[-1] != len(conn):
+        raise ValueError("faces: the compact face list's starts and points disagree")
+    return _RaggedArray(conn, off)
+
+
+def _short_list(lines: list[str]) -> tuple[int, str, bool] | None:
+    """``(count, inside, uniform)`` of a list whose bracket follows its count on one
+    line, as OpenFOAM writes lists of up to ten entries (``4(0 1 2 3)``) and lists of
+    one repeated value (``6{0}``); None for the one-entry-per-line form."""
+    text = "\n".join(lines)
+    m = re.match(r"\s*(\d+)[ \t]*(?:\((.*)\)|\{([^}]*)\})\s*$", text, flags=re.DOTALL)
+    if m is None:
+        return None
+    uniform = m.group(3) is not None
+    return int(m.group(1)), m.group(3) if uniform else m.group(2), uniform
+
+
 def _strip_comments(text: str) -> str:
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
     text = re.sub(r"//.*", "", text)
@@ -269,6 +351,7 @@ def _strip_comments(text: str) -> str:
 def _skip_header(lines: list[str]) -> list[str]:
     """Remove the FoamFile { ... } block."""
     in_header = False
+    opened = False  # its "{" is usually on the line after "FoamFile"
     depth = 0
     result = []
     for line in lines:
@@ -276,8 +359,9 @@ def _skip_header(lines: list[str]) -> list[str]:
         if "FoamFile" in s:
             in_header = True
         if in_header:
+            opened = opened or "{" in s
             depth += s.count("{") - s.count("}")
-            if depth <= 0:
+            if opened and depth <= 0:
                 in_header = False
             continue
         result.append(line)
@@ -291,6 +375,12 @@ def _read_foam_lines(path: Path) -> list[str]:
 
 
 def _parse_points_ascii(lines: list[str]) -> np.ndarray:
+    short = _short_list(lines)
+    if short is not None and not short[2]:
+        flat = short[1].replace("(", " ").replace(")", " ").split()
+        if len(flat) != 3 * short[0]:
+            raise ValueError("points: a point does not have three coordinates")
+        return np.array(flat, dtype=float).reshape(-1, 3)
     coords = []
     in_block = False
     n = None
@@ -345,6 +435,10 @@ def _parse_faces_ascii(lines: list[str]) -> list[list[int]]:
 
 
 def _parse_int_list_ascii(lines: list[str]) -> np.ndarray:
+    short = _short_list(lines)
+    if short is not None:
+        values = np.array(short[1].split(), dtype=int)
+        return np.repeat(values, short[0]) if short[2] else values
     tokens = []
     in_block = False
     n = None
@@ -564,6 +658,17 @@ def _build_boundary_cells(boundary, faces):
     return cells, tags, patch_tags
 
 
+def _patch_regions(boundary, tags):
+    """Each patch as a ``cell`` region of its boundary cells, empty ones included;
+    ``defaultFaces`` is OpenFOAM's name for the faces no patch was given."""
+    family = np.concatenate(tags) if tags else np.zeros(0, dtype=int)
+    return [
+        Region(name, "cell", np.flatnonzero(family == -(k + 1)), dim=2)
+        for k, name in enumerate(boundary)
+        if name != "defaultFaces"
+    ]
+
+
 # ---------------------------------------------------------------------------
 # polyMesh path resolution
 # ---------------------------------------------------------------------------
@@ -636,6 +741,7 @@ def read(filename) -> Mesh:
         cells=cells,
         cell_data={"cell_tags": cell_data_tags} if cell_data_tags else {},
     )
+    mesh.regions = _patch_regions(boundary, cell_data_tags)
     mesh.cell_tags = patch_tags
     mesh.point_tags = {}
     return mesh

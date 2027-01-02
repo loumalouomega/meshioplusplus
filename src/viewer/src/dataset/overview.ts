@@ -15,6 +15,7 @@
 import type { ServerManifest } from './api';
 import { healthBadges } from './health';
 import { parseManifest, splitCounts, type Manifest } from './manifest';
+import { thumbnailImage } from './thumbs';
 import type { ManifestCard, SplitBalance } from './types';
 
 /** Categorical slots 1-8 (dark surface). */
@@ -64,6 +65,8 @@ export function cardFromManifest(
         parseError: null,
         health: null,
         thumbnail: null,
+        storedThumbnail: manifest.entries.find((e) => e.thumbnail)?.thumbnail ?? null,
+        storedUrl: null,
         sha256: null,
         dirty: false,
         serverPath: null,
@@ -87,6 +90,8 @@ export function cardFromServerManifest(m: ServerManifest): ManifestCard {
         parseError: null,
         health: null,
         thumbnail: null,
+        storedThumbnail: null,
+        storedUrl: null,
         sha256: m.sha256,
         dirty: false,
         serverPath: m.path,
@@ -113,6 +118,8 @@ export function buildCard(path: string, text: string, lastModified: number | nul
             parseError: e instanceof Error ? e.message : String(e),
             health: null,
             thumbnail: null,
+            storedThumbnail: null,
+            storedUrl: null,
             sha256: null,
             dirty: false,
             serverPath: null,
@@ -226,24 +233,20 @@ export function renderCards(
         if (card.serverOnly) node.classList.add('server-only');
 
         const thumb = el('div', 'card-thumb');
-        if (card.thumbnail) {
-            const img = document.createElement('img');
-            img.src = card.thumbnail;
-            img.alt = '';
-            thumb.append(img);
-        } else {
-            thumb.append(
-                el(
-                    'span',
-                    '',
-                    card.parseError
-                        ? 'unreadable'
-                        : card.serverOnly
-                          ? 'on the companion process only'
-                          : 'no preview yet',
-                ),
-            );
-        }
+        const showCaptured = (): void => {
+            if (card.thumbnail) {
+                thumb.replaceChildren(thumbnailImage(card.thumbnail));
+                return;
+            }
+            const why = card.parseError
+                ? 'unreadable'
+                : card.serverOnly
+                  ? 'on the companion process only'
+                  : 'no preview yet';
+            thumb.replaceChildren(el('span', '', why));
+        };
+        if (card.storedUrl) thumb.append(thumbnailImage(card.storedUrl, showCaptured));
+        else showCaptured();
         node.append(thumb);
 
         const body = el('div', 'card-body');

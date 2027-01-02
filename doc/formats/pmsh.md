@@ -9,7 +9,7 @@ A reader and writer for NVIDIA [PhysicsNeMo](https://developer.nvidia.com/physic
 | **Read / Write** | ✓ / ✓ |
 | **Extra dependencies** | — |
 
-Written in pure numpy rather than through `physicsnemo.mesh.Mesh.save`, and that is the point: a solver box with no torch, no CUDA and no NVIDIA stack installed can still write the training set the framework reads. Parity with upstream is pinned in both directions by tests that gate on an installed physicsnemo.
+Read and written by the core (the C, Fortran, Julia, R, Octave and Rust libraries, WebAssembly and both command lines have it) rather than through `physicsnemo.mesh.Mesh.save`, and that is the point: a solver box with no torch, no CUDA and no NVIDIA stack installed can still write the training set the framework reads. Parity with upstream is pinned in both directions by tests that gate on an installed physicsnemo.
 
 ## Reading & writing
 
@@ -54,7 +54,11 @@ One simplex kind per file — `vertex`, `line`, `triangle` or `tetra` — named 
 
 `point_data` and `cell_data` map onto the groups of the same name; `field_data` becomes `global_data`. Named regions, `point_sets`/`cell_sets` and non-numeric arrays have no counterpart and are dropped with a warning.
 
-Arrays come back memory-mapped copy-on-write, so they are writeable (meshio++'s standing contract) and paged in only as they are touched — which is what makes this format load faster than an equivalent VTU. Writing to one never reaches the file.
+An array's name is its file name, so a name that cannot be one is changed when written, with a warning: a separator or a control character becomes `_`, and `.`, `..`, the three names a group's manifest uses itself (`shape`, `device`, `_type`) and a name that is taken get a `_` at the end.
+
+The dtypes are torch's: reals of 32 and 64 bits, signed integers, `uint8` and `bool`; wider unsigned integers are refused. `float16` is read, not written. Outside Python a `bool` array is unsigned bytes with a [marker](../mesh_data_model.md) in the field data, and a `float16` one is read as 32-bit reals.
+
+In Python, arrays come back memory-mapped copy-on-write, so they are writeable (meshio++'s standing contract) and paged in only as they are touched — which is what makes this format load faster than an equivalent VTU. Writing to one never reaches the file. For that, `meshioplusplus.pmsh.read` is the Python reader even where the core is installed; the core's (`_core.pmsh_read`, what every other language uses) copies, and the tests hold the two to the same meshes.
 
 ## Quirks & limitations
 

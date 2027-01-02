@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -38,8 +39,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How an existing `refine:cell_id`/`refine:parent_id` pair on a mesh relates to
 /// what a caller should do with it: `Absent` (no array at all), `Valid` (usable,
@@ -72,5 +72,4 @@ MESHIOPLUSPLUS_API RefineHierarchyState
 refine_read_hierarchy(const Mesh& rMesh, const std::vector<std::int64_t>& rBases,
                       std::vector<std::int64_t>& rIds, std::int64_t& rIdBase);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

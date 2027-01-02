@@ -20,8 +20,7 @@
 #include "meshioplusplus/detail/cell_subdivision.hpp"
 #include "meshioplusplus/detail/cell_edges.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -112,5 +111,4 @@ const std::vector<CellQuadFace>& cell_refine_quad_faces(CellType Type) {
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

@@ -15,6 +15,7 @@ as integers, any other float as the shortest of ``%.15g``, ``%.16g`` and
 import json
 import math
 
+from ._common import short_number
 from ._exceptions import ReadError
 
 _MAX_DEPTH = 256
@@ -128,11 +129,7 @@ def format_number(value):
         and not (value == 0.0 and math.copysign(1.0, value) < 0)
     ):
         return str(int(value))
-    for fmt in ("%.15g", "%.16g", "%.17g"):
-        s = fmt % value
-        if float(s) == value:
-            break
-    return s
+    return short_number(value)
 
 
 _ESCAPES = {
@@ -177,6 +174,8 @@ def _write(out, value, indent, level):
         out.append(format_number(value))
     elif isinstance(value, str):
         out.append(_string(value))
+    elif isinstance(value, dict):
+        _write(out, JsonObject(value.items()), indent, level)
     elif isinstance(value, JsonObject):
         if not value:
             out.append("{}")

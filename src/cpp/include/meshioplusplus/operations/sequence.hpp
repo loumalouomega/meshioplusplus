@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -64,10 +65,7 @@
  *
  * `parse_sequence_json`/`_file` and `run_sequence_json`/`_file` extend the
  * `settings.json` schema with `Mode` and `Input.Pattern`/`Paths`/`Times`/
- * `TimeFrom`. They live behind the same guard as the pipeline's own parser:
- * with `-DMESHIOPLUSPLUS_WITH_JSON=OFF` they exist and throw naming the option,
- * never a link error and never a silent no-op. No installed header names an
- * nlohmann type -- the parser is confined to `pipeline.cpp` (the pugixml rule).
+ * `TimeFrom`.
  */
 
 // System includes
@@ -576,8 +574,7 @@ MESHIOPLUSPLUS_API SequenceTimeFrom sequence_time_from_name(const std::string& r
 MESHIOPLUSPLUS_API const char* sequence_time_source_name(SequenceTimeSource Source);
 
 // --------------------------------------------------------------------------
-// The JSON front-end. Same guard as the pipeline's own parser: these exist in
-// every build and throw naming -DMESHIOPLUSPLUS_WITH_JSON=ON when compiled out.
+// The JSON front-end.
 // --------------------------------------------------------------------------
 
 /**
@@ -594,8 +591,7 @@ MESHIOPLUSPLUS_API const char* sequence_time_source_name(SequenceTimeSource Sour
  * them would oversubscribe. `run_sequence_pipeline` records a warning when a
  * document asks for them.
  *
- * @throws std::runtime_error naming `-DMESHIOPLUSPLUS_WITH_JSON=ON` when the
- *         parser is compiled out; std::invalid_argument on any schema error.
+ * @throws std::invalid_argument on malformed JSON or any schema error.
  */
 MESHIOPLUSPLUS_API SequencePipeline parse_sequence_json(const std::string& rText);
 

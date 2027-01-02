@@ -49,8 +49,7 @@
 #define MESHIOPLUSPLUS_PRED_NO_CONTRACT
 #endif
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 namespace {
 
@@ -338,7 +337,7 @@ int pred_fmul(const double* pE, int nE, const double* pF, int nF, double* pH, do
     }
     if (p_cur != pH)
         for (int c = 0; c < nacc; ++c)
-            pH[c] = p_cur[c];
+            pH[c] = p_cur[c];  // NOSONAR(cpp:S836): pred_fsum wrote the first nacc
     return nacc;
 }
 
@@ -1041,8 +1040,7 @@ int insphere_pairs(const PairPoint& rA, const PairPoint& rB, const PairPoint& rC
     return det > bound ? 1 : (det < -bound ? -1 : 0);
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
 
 #if defined(__GNUC__) && !defined(__clang__)
 #pragma GCC pop_options

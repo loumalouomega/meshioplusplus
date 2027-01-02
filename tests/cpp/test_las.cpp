@@ -22,6 +22,7 @@
 
 #include <gtest/gtest.h>
 
+#include "../../src/cpp/src/detail/little_endian.hpp"
 #include "mesh_fixtures.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 #include "meshioplusplus/exceptions.hpp"
@@ -58,8 +59,8 @@ TEST(Las, ExtendedVlrsRoundTrip) {
     user.resize(16, '\0');
     evlr += user;
     const std::uint16_t rec_id = 2112;
-    evlr.append(reinterpret_cast<const char*>(&rec_id), 2);
-    evlr.append(reinterpret_cast<const char*>(&body_len), 8);
+    meshioplusplus::detail::append_le(evlr, rec_id);
+    meshioplusplus::detail::append_le(evlr, body_len);
     std::string desc = "OGC WKT EVLR";
     desc.resize(32, '\0');
     evlr += desc;

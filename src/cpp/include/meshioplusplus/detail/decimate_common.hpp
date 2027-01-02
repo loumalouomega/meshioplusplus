@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -63,8 +64,7 @@
 #include "meshioplusplus/export.hpp"
 #include "meshioplusplus/operations/decimate.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A flat triangle mesh's connectivity: 3 corners per face, block-major, plus
 /// each "block"'s first global face id (a single-entry `{0}` when the caller
@@ -110,7 +110,7 @@ MESHIOPLUSPLUS_API std::vector<double> decim_accumulate_quadrics(const DecimCsr&
 /// x^T Q x for the homogeneous point (x, y, z, 1), `q` the 10-entry
 /// `[aa,ab,ac,ad,bb,bc,bd,cc,cd,dd]` quadric. The literal parenthesization is
 /// the parity contract with the numpy twins.
-MESHIOPLUSPLUS_API double decim_quadric_error(const double* q, double x, double y, double z);
+MESHIOPLUSPLUS_API double decim_quadric_error(const double* pQ, double x, double y, double z);
 
 /**
  * @brief Solves for the point minimizing `x^T Q x` (a symmetric 4x4 quadric
@@ -135,7 +135,7 @@ MESHIOPLUSPLUS_API double decim_quadric_error(const double* q, double x, double 
  * @param pOut Filled with the solved point, or a copy of `pFallback`.
  * @return `true` if the direct solve was used, `false` if `pFallback` was.
  */
-MESHIOPLUSPLUS_API bool decim_quadric_optimal_point(const double q[10], const double pFallback[3],
+MESHIOPLUSPLUS_API bool decim_quadric_optimal_point(const double pQ[10], const double pFallback[3],
                                                     double pOut[3]);
 
 /// A placement result: the surviving vertex's position and quadric error.
@@ -195,5 +195,4 @@ MESHIOPLUSPLUS_API void decim_sorted_erase(std::vector<std::int64_t>& rVec, std:
 /// Insert one value into a sorted vector, keeping it sorted.
 MESHIOPLUSPLUS_API void decim_sorted_insert(std::vector<std::int64_t>& rVec, std::int64_t Value);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

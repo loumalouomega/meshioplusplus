@@ -24,7 +24,7 @@ import numpy as np
 from . import _ghosts, _provenance
 from ._clean import clean
 from ._exceptions import ReadError, WriteError
-from ._merge import _merge_py, _merge_sets
+from ._merge import _merge_py
 from ._mesh import Mesh
 from ._regions import Region
 
@@ -51,7 +51,14 @@ KINDS = {
 # parallel index (a `.pvtu` names `.vtu`/`.vtp` only), so the only nesting is a
 # `.pvd` over the wider set: no cycle is expressible.
 PIECE_EXTENSIONS = (".vtu", ".vtp")
-COLLECTION_EXTENSIONS = (".vtu", ".vtp", ".vtm", ".pvtu", ".pvtp")
+SERIAL_EXTENSIONS = (".vtu", ".vtp", ".vti", ".vtr", ".vts")
+COLLECTION_EXTENSIONS = SERIAL_EXTENSIONS + (
+    ".vtm",
+    ".vtpd",
+    ".vtpc",
+    ".pvtu",
+    ".pvtp",
+)
 
 GHOST_POLICIES = ("keep", "drop")
 
@@ -145,17 +152,10 @@ def read_child(path, ghosts="keep", extensions=PIECE_EXTENSIONS):
             f"meshio++: unsupported piece '{path}': only "
             f"{'/'.join(extensions)} pieces are read"
         )
-    from . import pvtp, pvtu, vtm, vtp, vtu
+    from importlib import import_module
 
-    if ext == ".vtu":
-        return vtu.read(path)
-    if ext == ".vtp":
-        return vtp.read(path)
-    if ext == ".vtm":
-        return vtm.read(path)
-    if ext == ".pvtu":
-        return pvtu.read(path, ghosts=ghosts)
-    return pvtp.read(path, ghosts=ghosts)
+    read = import_module(f".{ext[1:]}", __package__).read
+    return read(path, ghosts=ghosts) if ext in (".pvtu", ".pvtp") else read(path)
 
 
 def empty_mesh():
@@ -181,8 +181,7 @@ def _vtu_type(name, arr):
 
 
 def _ncomp(arr):
-    arr = np.asarray(arr)
-    return int(arr.shape[1]) if arr.ndim == 2 else 1
+    return int(np.prod(np.shape(arr)[1:]))
 
 
 def declarations(mesh):
@@ -618,6 +617,52 @@ def share_field_data(out, meshes):
             out.field_data.setdefault(key, value)
 
 
+def tag_partitions(meshes, parts):
+    """Give the cells of each piece its partition number as ``partition:part``, unless
+    a piece brings the array."""
+    if any(PARTITION_PART in mesh.cell_data for mesh in meshes):
+        return
+    for mesh, part in zip(meshes, parts):
+        if mesh.cells:
+            mesh.cell_data[PARTITION_PART] = [
+                np.full(len(cb.data), part, dtype=np.int64) for cb in mesh.cells
+            ]
+
+
+def merge_shared(meshes, block_groups=None):
+    """``(mesh, cell_maps)``: the pieces of one dataset merged without welding, a
+    region several of them have being one and a block holding the cells of one of the
+    ``block_groups`` (one per piece; default: any)."""
+    out, point_maps, cell_maps = _merge_py(
+        meshes,
+        weld=False,
+        atol=1e-8,
+        source_tag=False,
+        data_policy="fill",
+        drop_duplicate_cells=False,
+        block_groups=block_groups,
+    )
+    unions: dict = {}
+    for mesh, points, cells in zip(meshes, point_maps, cell_maps):
+        for region in mesh.regions:
+            entries = np.array(region.entries, dtype=np.int64)
+            if region.kind == "side":
+                entries = entries.reshape(-1, 2)
+                entries[:, 0] = np.asarray(cells)[entries[:, 0]]
+            else:
+                entries = np.asarray(points if region.kind == "point" else cells)[
+                    entries
+                ]
+            key = (region.kind, region.name, region.dim, region.tag)
+            unions.setdefault(key, []).append(entries)
+    out.regions = [
+        Region(name, kind, np.concatenate(parts), dim=dim, tag=tag)
+        for (kind, name, dim, tag), parts in sorted(unions.items())
+    ]
+    share_field_data(out, meshes)
+    return out, cell_maps
+
+
 def merge_pieces(meshes, names, add_partition_part=False):
     """Merge without welding and add one ``cell`` region per input, named ``names[i]``.
 
@@ -626,16 +671,7 @@ def merge_pieces(meshes, names, add_partition_part=False):
     """
     if len(meshes) == 1:
         return meshes[0]
-    out, point_maps, cell_maps = _merge_py(
-        meshes,
-        weld=False,
-        atol=1e-8,
-        source_tag=False,
-        data_policy="fill",
-        drop_duplicate_cells=False,
-    )
-    _merge_sets(meshes, out, point_maps, cell_maps)
-    share_field_data(out, meshes)
+    out, cell_maps = merge_shared(meshes)
     if add_partition_part and "partition:part" not in out.cell_data and out.cells:
         bases = [0]
         parts = []

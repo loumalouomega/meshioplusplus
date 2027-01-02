@@ -196,6 +196,7 @@ FaceSupportResult face_support(const Mesh& rSolid, const Mesh& rScan,
     for (const auto& r_v : scan_soup.mVertices)
         scan_pts.insert(r_v.begin(), r_v.end());
     std::vector<Vec3> qs;
+    qs.reserve(scan_pts.size());
     for (const std::int64_t v : scan_pts)
         qs.push_back(scan_soup.mPoints[static_cast<std::size_t>(v)]);
     const std::vector<detail::ClosestPointHit> back =
@@ -318,8 +319,7 @@ FitCadIterateResult fit_cad_iterate(const Mesh& rScan, const std::string& rStepP
         }
         // The worst faces: their deviation beyond the tolerance first, then
         // the largest faceted faces.
-        // NOLINTNEXTLINE(bugprone-use-after-move): fit is read only when result.mFit was not
-        // assigned from it
+        // NOLINTNEXTLINE(bugprone-use-after-move): moved from only when `better`
         const FitCadResult& cur = better ? result.mFit : fit;
         const std::vector<std::int64_t> face = fcl_cell_ints(cur.mMesh, kFitCadFaceName);
         const std::vector<std::int64_t> type = fcl_cell_ints(cur.mMesh, kFitCadTypeName);
@@ -350,12 +350,12 @@ FitCadIterateResult fit_cad_iterate(const Mesh& rScan, const std::string& rStepP
                 const double d =
                     std::max(detail::read_double(h, 2 * f), detail::read_double(h, 2 * f + 1));
                 if (std::isfinite(d) && d > cur.mTolerance)
-                    ranked.push_back({-(1e300 + d), static_cast<std::int64_t>(f)});
+                    ranked.emplace_back(-(1e300 + d), static_cast<std::int64_t>(f));
             }
         }
         for (const auto& [f, area] : face_area)
             if (face_type[f] == 0)
-                ranked.push_back({-area, f});
+                ranked.emplace_back(-area, f);
         std::sort(ranked.begin(), ranked.end());
         std::set<std::int64_t> worst;
         std::set<std::int64_t> seen_faces;

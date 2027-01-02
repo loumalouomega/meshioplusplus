@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -304,14 +305,14 @@ void reg_point_to_point(const RegPairs& rPairs, RegMat& rR, Vec3& rT,
                                    sxx - syy - szz,  sxy + syx, szx + sxz, szx - sxz, sxy + syx,
                                    -sxx + syy - szz, syz + szy, sxy - syx, szx + sxz, syz + szy,
                                    -sxx - syy + szz};
-    std::array<double, 4> w;
-    std::array<double, 16> v;
+    std::array<double, 4> w{};
+    std::array<double, 16> v{};
     reg_jacobi<4>(n, w, v);
     std::size_t best = 0;
     for (std::size_t j = 1; j < 4; ++j)
         if (w[j] > w[best])
             best = j;
-    double qw = v[0 * 4 + best], qx = v[1 * 4 + best], qy = v[2 * 4 + best], qz = v[3 * 4 + best];
+    double qw = v[best], qx = v[4 + best], qy = v[8 + best], qz = v[12 + best];
     const double len = std::sqrt(qw * qw + qx * qx + qy * qy + qz * qz);
     qw /= len;
     qx /= len;
@@ -359,8 +360,8 @@ void reg_point_to_plane(const RegPairs& rPairs, RegMat& rR, Vec3& rT) {
     }
     // A pseudo-inverse: directions the planes do not constrain (sliding along
     // a flat or a cylindrical target) are left still.
-    std::array<double, 6> w;
-    std::array<double, 36> v;
+    std::array<double, 6> w{};
+    std::array<double, 36> v{};
     reg_jacobi<6>(a, w, v);
     const double wmax = *std::max_element(w.begin(), w.end());
     std::array<double, 6> x{};
@@ -707,14 +708,14 @@ RegistrationResult register_rigid(const Mesh& rSource, const Mesh& rTarget,
                 if (k == best)
                     continue;
                 const double apart = reg_angle(reg_mul(rots[k], reg_transpose(rots[best])));
-                if (apart > 5.0 * 3.14159265358979323846 / 180.0 &&
+                if (apart > 5.0 * std::numbers::pi / 180.0 &&
                     result.mCandidateRms[k] <= (1.0 + rOptions.mSymmetricTolerance) * rb + floor) {
                     result.mWarnings.push_back(
                         "candidate " + std::to_string(k) +
                         " fits within symmetric_tolerance of "
                         "the chosen candidate " +
                         std::to_string(best) + " at a pose " +
-                        std::to_string(apart * 180.0 / 3.14159265358979323846) +
+                        std::to_string(apart * 180.0 / std::numbers::pi) +
                         " degrees away: the part may be symmetric, and its pose undecided");
                     break;
                 }
@@ -888,7 +889,7 @@ SymmetryPlaneResult find_symmetry_plane(const Mesh& rMesh, const SymmetryPlaneOp
         Vec3 nn{vec[0], vec[1], vec[2]};  // smallest eigenvalue, signed positive
         const double d = 0.5 * detail::vec3_dot(b, nn);
         const double off = detail::vec3_dot(frame.mCentre, nn) - d;
-        Plane out;
+        Plane out{};
         out.mN = nn;
         out.mO = {frame.mCentre[0] - off * nn[0], frame.mCentre[1] - off * nn[1],
                   frame.mCentre[2] - off * nn[2]};

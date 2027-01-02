@@ -1603,7 +1603,7 @@
         "Path": {
           "type": "string",
           "default": "",
-          "description": "Path parameter."
+          "description": "The STEP file to write."
         },
         "Tolerance": {
           "type": "number",
@@ -2260,7 +2260,7 @@
         "Other": {
           "type": "string",
           "default": "",
-          "description": "Other parameter."
+          "description": "Mesh file of the second surface."
         },
         "Region": {
           "type": "string",
@@ -2303,7 +2303,7 @@
         "Other": {
           "type": "string",
           "default": "",
-          "description": "Other parameter."
+          "description": "Mesh file of the second surface."
         },
         "Direction": {
           "type": "string",
@@ -2497,12 +2497,12 @@
         "Step": {
           "type": "string",
           "default": "",
-          "description": "Step parameter."
+          "description": "The STEP file to write."
         },
         "Scan": {
           "type": "string",
           "default": "",
-          "description": "Scan parameter."
+          "description": "Mesh file of the scan to compare with."
         },
         "Provider": {
           "type": "string",
@@ -2584,7 +2584,7 @@
         "Scan": {
           "type": "string",
           "default": "",
-          "description": "Scan parameter."
+          "description": "Mesh file of the scan."
         },
         "Tolerance": {
           "type": "number",
@@ -2668,7 +2668,7 @@
         "Step": {
           "type": "string",
           "default": "",
-          "description": "Step parameter."
+          "description": "The STEP file to write."
         },
         "PartClass": {
           "type": "string",
@@ -2825,7 +2825,7 @@
         "Spec": {
           "type": "string",
           "default": "",
-          "description": "Spec parameter."
+          "description": "The elements, dimensions and tolerances: JSON text, or the path of a JSON file; its pmi member can name a model file."
         },
         "Require": {
           "type": "boolean",
@@ -2887,7 +2887,7 @@
         "Reference": {
           "type": "string",
           "default": "",
-          "description": "Reference parameter."
+          "description": "Mesh file of the reference surface."
         },
         "Patch": {
           "type": "number",
@@ -3148,7 +3148,7 @@
         "Path": {
           "type": "string",
           "default": "",
-          "description": "Path parameter."
+          "description": "The image to write."
         },
         "Width": {
           "description": "Width parameter."
@@ -5051,7 +5051,7 @@
         "Target": {
           "type": "string",
           "default": "",
-          "description": "Target parameter."
+          "description": "Mesh file of the target surface."
         },
         "Method": {
           "type": "string",
@@ -7875,7 +7875,7 @@
         "Background": {
           "type": "string",
           "default": "",
-          "description": "Background parameter."
+          "description": "Mesh file whose point data gives the sizes."
         },
         "BackgroundArray": {
           "type": "string",
@@ -7913,7 +7913,7 @@
         "MetricBackground": {
           "type": "string",
           "default": "",
-          "description": "Metric Background parameter."
+          "description": "Mesh file whose point data gives the metric."
         },
         "MetricArray": {
           "type": "string",
@@ -8028,7 +8028,7 @@
         "Model": {
           "type": "string",
           "default": "",
-          "description": "Model parameter."
+          "description": "CAD file of the model; the Input when empty."
         },
         "FaceArray": {
           "description": "Face Array parameter."
@@ -8487,7 +8487,7 @@
           "const": "Merge"
         },
         "Inputs": {
-          "description": "Inputs parameter."
+          "description": "Paths of the further meshes."
         },
         "Weld": {
           "type": "boolean",
@@ -8535,7 +8535,7 @@
           "const": "Interpolate"
         },
         "Inputs": {
-          "description": "Inputs parameter."
+          "description": "Path of the mesh whose data is sampled."
         },
         "Method": {
           "type": "string",
@@ -8580,7 +8580,7 @@
           "const": "UndoGreen"
         },
         "Inputs": {
-          "description": "Inputs parameter."
+          "description": "Path of the coarse mesh."
         }
       },
       "description": "counters NumGroupsUndone, NumCellsRemoved",
@@ -8601,7 +8601,7 @@
           "const": "MeshBoolean"
         },
         "Inputs": {
-          "description": "Inputs parameter."
+          "description": "Path of the second solid."
         },
         "Operation": {
           "type": "string",

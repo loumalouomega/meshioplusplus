@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -21,7 +22,8 @@
  * @brief UGRID-conventions NetCDF meshes (roadmap 2.4.3.2): what Delft3D-FM, D-Flow,
  * SCHISM, FVCOM and xugrid write.
  *
- * The reader takes the first variable with `cf_role = "mesh_topology"`: its
+ * The reader takes one variable with `cf_role = "mesh_topology"`, the one
+ * `ReadOptions::mPiece` counts to or the first of the highest dimension: its
  * `node_coordinates` (x, y and an optional third), its `face_node_connectivity`
  * (`start_index` honoured, `_FillValue` padding of mixed polygons dropped, the face
  * dimension from `face_dimension` when the array is stored transposed) and its
@@ -29,8 +31,8 @@
  * per larger node count, in that order (each keeping the file's face order); edges a
  * trailing `line` block. Data variables naming the mesh (`mesh`) with `location`
  * `node`, `face` or `edge` become point and cell data (a face array is NaN or 0 on
- * the line block and the reverse); a leading time dimension is a step, chosen with
- * `ReadOptions::mTimeStep`, its time in `field_data["meshio:time"]`, and the
+ * the line block and the reverse), real values equal to `_FillValue` NaN; a leading time dimension
+ * is a step, chosen with `ReadOptions::mTimeStep`, its time in `field_data["meshio:time"]`, and the
  * metadata reader lists every step's time. Volume topologies are refused by name.
  *
  * The writer emits a netCDF-4 file with one 2-D topology `mesh` (1-D when the mesh

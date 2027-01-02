@@ -35,8 +35,7 @@
 #include "meshioplusplus/detail/planar_skin.hpp"
 #include "meshioplusplus/detail/value_io.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 PlanarPlane planar_plane_from_name(const std::string& rName) {
     if (rName == "auto" || rName.empty())
@@ -133,7 +132,7 @@ PlanarSkin collect_planar_skin(const Mesh& rMesh, const char* pPrefix, const Pla
         boundary;
     std::vector<std::array<std::int64_t, 2>> order;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         const bool line = type == "line";
         const bool surf = type == "triangle" || type == "quad";
         if (!line && !surf)
@@ -181,7 +180,7 @@ PlanarSkin collect_planar_skin(const Mesh& rMesh, const char* pPrefix, const Pla
 bool mesh_is_polyline_only(const Mesh& rMesh) {
     bool any_line = false;
     for (const auto cb : rMesh.CellRange()) {
-        const std::string type(cb.Type());
+        const std::string& type(cb.Type());
         if (type == "line")
             any_line = true;
         else if (type != "vertex")
@@ -275,5 +274,4 @@ double polyline_signed_distance_2d(const PlanarSkin& rSkin, const Vec3& rP, bool
     return inside ? -best : best;
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

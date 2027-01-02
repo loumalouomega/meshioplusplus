@@ -41,8 +41,7 @@
 #include <cstddef>
 #include <vector>
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The entries every chunk of a deterministic dot product sums.
 inline constexpr std::size_t kSparseChunk = 4096;
@@ -216,5 +215,4 @@ private:
 SparseSolveReport csr_bicgstab(const SparseCsr& rA, const double* pB, double* pX,
                                double RelativeTolerance = 1e-12, std::size_t MaxIterations = 0);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

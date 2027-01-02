@@ -131,8 +131,8 @@ Mesh read_flux(const std::string& rPath) {
             break;
         }
         long long ref = detail::strtoll_token(etok[pos + 3]);
-        int desc3 = std::atoi(std::string(etok[pos + 6]).c_str());
-        int lnn = std::atoi(std::string(etok[pos + 7]).c_str());
+        int desc3 = static_cast<int>(detail::strtoll_token(etok[pos + 6]));
+        int lnn = static_cast<int>(detail::strtoll_token(etok[pos + 7]));
         pos += 12;
         if (lnn < 0 || pos + static_cast<std::size_t>(lnn) > etok.size())
             throw ReadError("pf3: truncated element connectivity");
@@ -208,10 +208,10 @@ Mesh read_flux(const std::string& rPath) {
         if (order && order->mToMeshio.size() != k)
             order = nullptr;
         NDArray data(DType::Int64, {ne, k});
-        std::int64_t* pData = data.As<std::int64_t>();
+        std::int64_t* p_data = data.As<std::int64_t>();
         for (std::size_t r = 0; r < ne; ++r)
             for (std::size_t j = 0; j < k; ++j)
-                pData[r * k + j] =
+                p_data[r * k + j] =
                     to_row(g.mRows[r][order ? static_cast<std::size_t>(order->mToMeshio[j]) : j]);
         mesh.AddCellBlock(g.mType, std::move(data));
         NDArray rf(DType::Int64, {ne});
@@ -234,7 +234,7 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
     std::vector<std::size_t> blocks;
     for (std::size_t k = 0; k < rMesh.NumCellBlocks(); ++k) {
         const auto cb = rMesh.Cells(k);
-        std::array<int, 3> d;
+        std::array<int, 3> d{};
         if (!meshio_to_desc(cb.Type(), d))
             throw WriteError("pf3: unsupported cell type " + cb.Type());
         auto it = topological_dimension().find(cb.Type());
@@ -250,8 +250,8 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
 
     char buf[128];
     f << detail::provenance_render_lines(detail::SlotTier::Block, " ");
-    auto hdr = [&](long long v, const char* label) {
-        std::snprintf(buf, sizeof(buf), "%8lld           %s\n", v, label);
+    auto hdr = [&](long long v, const char* pLabel) {
+        (void)std::snprintf(buf, sizeof(buf), "%8lld           %s\n", v, pLabel);
         f << buf;
     };
     hdr(dim, "NOMBRE DE DIMENSIONS DU DECOUPAGE");
@@ -276,7 +276,7 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
     long long eid = 0;
     for (auto k : blocks) {
         const auto cb = rMesh.Cells(k);
-        std::array<int, 3> d;
+        std::array<int, 3> d{};
         meshio_to_desc(cb.Type(), d);
         const NDArray& conn = cb.Conn();
         const detail::Int64View indices(conn);
@@ -293,8 +293,8 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
             ++eid;
             long long rv = ref ? (*ref_values)[r] : 0;
-            std::snprintf(buf, sizeof(buf), "%8lld%8d%8d%8lld%8d%8d%8d%8d%8d%8d%8d%8d\n", eid, d[0],
-                          d[1], rv, lnn, 0, d[2], lnn, 0, 0, 0, 0);
+            (void)std::snprintf(buf, sizeof(buf), "%8lld%8d%8d%8lld%8d%8d%8d%8d%8d%8d%8d%8d\n", eid,
+                                d[0], d[1], rv, lnn, 0, d[2], lnn, 0, 0, 0, 0);
             f << buf;
             for (int j = 0; j < lnn; ++j) {
                 const std::size_t src =
@@ -303,7 +303,7 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
                         : std::size_t(j);
                 // the buffer fits the format
                 // NOLINTNEXTLINE(cert-err33-c)
-                std::snprintf(
+                (void)std::snprintf(
                     buf, sizeof(buf), "%8lld",
                     static_cast<long long>(indices[r * static_cast<std::size_t>(lnn) + src] + 1));
                 f << buf;
@@ -316,7 +316,7 @@ void write_flux(const std::string& rPath, const Mesh& rMesh) {
     const NDArray& points = rMesh.Points();
     const detail::DoubleView point_values(points);
     for (std::size_t i = 0; i < rMesh.NumPoints(); ++i) {
-        std::snprintf(buf, sizeof(buf), "%8zu", i + 1);
+        (void)std::snprintf(buf, sizeof(buf), "%8zu", i + 1);
         f << buf;
         for (int j = 0; j < dim; ++j) {
             detail::snprintf_c(

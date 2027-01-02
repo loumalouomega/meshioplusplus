@@ -121,7 +121,7 @@ MtrMat mtr_mul(const MtrMat& rA, const MtrMat& rB, int D) {
 
 /// The intersection A cap B by simultaneous reduction.
 MtrMat mtr_intersect(const MtrMat& rA, const MtrMat& rB, int D) {
-    std::array<double, 3> w;
+    std::array<double, 3> w{};
     MtrMat v;
     mtr_eigen(rA, D, w, v);
     double top = 0.0;
@@ -138,7 +138,7 @@ MtrMat mtr_intersect(const MtrMat& rA, const MtrMat& rB, int D) {
     const MtrMat half = mtr_compose(v, root, D);
     const MtrMat inv_half = mtr_compose(v, inv_root, D);
     const MtrMat c = mtr_mul(mtr_mul(inv_half, rB, D), inv_half, D);
-    std::array<double, 3> mu;
+    std::array<double, 3> mu{};
     MtrMat q;
     mtr_eigen(c, D, mu, q);
     for (int k = 0; k < D; ++k)
@@ -155,7 +155,7 @@ double mtr_det(const MtrMat& rM, int D) {
 
 /// Clamp the eigenvalues to [Lo, Hi] (either 0: that side open).
 MtrMat mtr_clamp(const MtrMat& rM, int D, double Lo, double Hi) {
-    std::array<double, 3> w;
+    std::array<double, 3> w{};
     MtrMat v;
     mtr_eigen(rM, D, w, v);
     for (int k = 0; k < D; ++k) {

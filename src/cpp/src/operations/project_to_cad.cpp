@@ -52,11 +52,11 @@ constexpr const char* kPtcPrefix = "meshio++: project_to_cad: ";
 }
 
 bool ptc_is_line(const std::string& rType) {
-    return rType.rfind("line", 0) == 0;
+    return rType.starts_with("line");
 }
 
 bool ptc_is_face(const std::string& rType) {
-    return rType.rfind("triangle", 0) == 0 || rType.rfind("quad", 0) == 0 || rType == "polygon";
+    return rType.starts_with("triangle") || rType.starts_with("quad") || rType == "polygon";
 }
 
 // What a point lies on: the lowest face and edge its cells name, and
@@ -206,7 +206,7 @@ ProjectToCadResult project_to_cad(const Mesh& rMesh, const BrepInfo& rBrep,
     std::vector<PtcOn> on(np);
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cells = rMesh.Cells(b);
-        const std::string type(cells.Type());
+        const std::string& type(cells.Type());
         const bool line = ptc_is_line(type);
         if (!(line || ptc_is_face(type)) || (line && !has_edges))
             continue;
@@ -300,6 +300,7 @@ ProjectToCadResult project_to_cad(const Mesh& rMesh, const BrepInfo& rBrep,
                 trace[e].emplace(p_s, detail::BrepCurveEval(p_t->mCurve), true);
                 break;
             } catch (const std::invalid_argument&) {
+                // Ignored: the edge's next trim may do; none is warned of below.
             }
         }
         if (!trace[e])

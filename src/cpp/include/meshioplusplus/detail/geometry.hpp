@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -48,15 +49,14 @@
 #include "meshioplusplus/cell_type.hpp"
 #include "meshioplusplus/ndarray.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A point/vector in 3D. 2D meshes are padded with z = 0 on read.
 using Vec3 = std::array<double, 3>;
 
 /** @brief Component-wise difference `a - b`. */
 inline Vec3 vec3_sub(const Vec3& a, const Vec3& b) {
-    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};  // NOSONAR(cpp:S836): the caller's values
 }
 
 /** @brief Component-wise sum `a + b`. */
@@ -147,5 +147,4 @@ MESHIOPLUSPLUS_API void read_corner_coords(const NDArray& rPoints, std::size_t p
  */
 MESHIOPLUSPLUS_API int cell_corner_count(CellType type);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

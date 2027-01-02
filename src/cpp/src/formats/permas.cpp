@@ -74,8 +74,8 @@ const std::unordered_map<std::string, std::string>& meshio_to_permas() {
     return m;
 }
 
-// write-side meshio -> permas node reorders for second-order elements
-const std::vector<int>* write_reorder(const std::string& rType) {
+// The place in meshio++'s order of each node of a PERMAS element, where they differ.
+const std::vector<int>* permas_node_order(const std::string& rType) {
     static const std::vector<int> tria6 = {0, 3, 1, 4, 2, 5};
     static const std::vector<int> tet10 = {0, 4, 1, 5, 2, 6, 7, 8, 9, 3};
     static const std::vector<int> quad9 = {0, 4, 1, 7, 8, 5, 3, 6, 2};
@@ -95,7 +95,7 @@ std::vector<std::string_view> permas_split_ws(std::string_view rS) {
     return detail::split_blanks(rS);
 }
 
-std::string permas_upper(std::string s) {
+std::string permas_upper(const std::string& s) {
     return meshioplusplus::detail::TextUtils::Upper(s);
 }
 
@@ -131,11 +131,15 @@ Mesh read_permas(const std::string& rPath) {
         }
         std::string kw = keyword_of(cur);
         ++pos;
-        if (kw.rfind("COOR", 0) == 0) {
+        if (kw.starts_with("COOR")) {
             while (pos < n) {
                 const std::string_view l = lines[pos];
-                if (!l.empty() && (l[0] == '!' || l[0] == '$'))
+                if (!l.empty() && l[0] == '$')
                     break;
+                if (!l.empty() && l[0] == '!') {  // a comment between the rows
+                    ++pos;
+                    continue;
+                }
                 const auto e = permas_split_ws(l);
                 if (e.empty()) {
                     ++pos;
@@ -151,7 +155,7 @@ Mesh read_permas(const std::string& rPath) {
                     points.push_back(detail::parse_double_prefix(e[j]));
                 ++pos;
             }
-        } else if (kw.rfind("ELEMENT", 0) == 0) {
+        } else if (kw.starts_with("ELEMENT")) {
             // parse TYPE=<etype>
             std::size_t eq = kw.find('=');
             if (eq == std::string::npos)
@@ -171,16 +175,19 @@ Mesh read_permas(const std::string& rPath) {
                 if (!l.empty() && l[0] == '$')
                     break;
                 const auto e = permas_split_ws(l);
-                if (e.empty()) {
+                if (e.empty() || l[0] == '!') {
                     ++pos;
                     continue;
                 }
-                // A trailing "!" marks a continuation; the standalone "!"
-                // separator line between blocks just yields no nodes.
+                // A trailing "!" marks a continuation.
                 bool continued = (e.back() == "!");
                 std::size_t last = continued ? e.size() - 1 : e.size();
-                for (std::size_t j = 1; j < last; ++j)
-                    acc.push_back(point_gids.at(detail::strtoll_token(e[j])));
+                for (std::size_t j = 1; j < last; ++j) {
+                    const auto node = point_gids.find(detail::strtoll_token(e[j]));
+                    if (node == point_gids.end())
+                        throw ReadError("PERMAS: unknown node " + std::string(e[j]));
+                    acc.push_back(node->second);
+                }
                 if (!continued) {
                     rows.push_back(std::move(acc));
                     acc.clear();
@@ -191,11 +198,16 @@ Mesh read_permas(const std::string& rPath) {
             for (const auto& row : rows)
                 if (row.size() != k)
                     throw ReadError("PERMAS: elements of one block with different node counts");
+            const std::vector<int>* order = permas_node_order(cell_type);
+            if (order != nullptr && !rows.empty() && k != order->size())
+                throw ReadError("PERMAS: a " + etype + " element does not have " +
+                                std::to_string(order->size()) + " nodes");
             NDArray data(DType::Int64, {rows.size(), k});
             std::int64_t* dp = data.As<std::int64_t>();
             for (std::size_t r = 0; r < rows.size(); ++r)
                 for (std::size_t j = 0; j < k; ++j)
-                    dp[r * k + j] = rows[r][j];  // NOSONAR(cpp:S3519)
+                    dp[r * k + (order ? static_cast<std::size_t>((*order)[j]) : j)] =
+                        rows[r][j];  // NOSONAR(cpp:S3519)
             mesh.AddCellBlock(cell_type, std::move(data));
         }
         // all other keywords (NSET/ESET/...) are ignored
@@ -247,7 +259,7 @@ void write_permas(const std::string& rPath, const Mesh& rMesh) {
             throw WriteError("PERMAS: unsupported cell type " + cb.Type());
         f << "!\n";
         f << "$ELEMENT TYPE=" << tit->second << "\n";
-        const std::vector<int>* reorder = write_reorder(cb.Type());
+        const std::vector<int>* reorder = permas_node_order(cb.Type());
         const NDArray& conn = cb.Conn();
         const detail::Int64View indices(conn);
         const std::size_t ncols = detail::cols(conn);

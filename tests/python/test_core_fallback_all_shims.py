@@ -129,6 +129,10 @@ def _arm(monkeypatch, pkg, fn, exc):
     monkeypatch.setattr(
         mod, _TWIN.get((pkg, fn), f"_py_{fn}"), lambda *a, **k: twin_calls.append(1)
     )
+    # The twin is the recorder above, so the shim may not ask whether the library
+    # the real one needs is installed (zarr's does).
+    if hasattr(mod, "_has_twin"):
+        monkeypatch.setattr(mod, "_has_twin", lambda: True)
     for name in dir(mod):
         if name.startswith("_HAS_"):  # optional-library gates decided at import time
             monkeypatch.setattr(mod, name, True)
@@ -191,7 +195,6 @@ _NO_TWIN_FOR = [
     ("cgns", {"time_step": 1}),
     ("gmsh", {"time_step": 1}),
     ("med", {"time_step": 1}),
-    ("xdmf", {"time_step": 1}),
     ("openfoam", {"region": "fluid"}),
     ("openfoam", {"time_step": 1}),
 ]

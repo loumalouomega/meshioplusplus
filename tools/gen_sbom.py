@@ -11,6 +11,10 @@ Usage::
     python3 tools/gen_sbom.py --artifact wheel --out wheel.cdx.json
     python3 tools/gen_sbom.py --artifact cli --out cli.cdx.json
     python3 tools/gen_sbom.py --artifact all --cmake-cache build/CMakeCache.txt
+    python3 tools/gen_sbom.py --validate cli.cdx.json
+
+``--validate`` checks a file against the CycloneDX JSON schema, strictly (an unknown
+field is an error), and needs ``cyclonedx-python-lib[json-validation]``.
 """
 
 from __future__ import annotations
@@ -71,6 +75,11 @@ def parse_cmake_cache(cache_path: pathlib.Path) -> dict[str, str]:
     return values
 
 
+#: The commit of the submodule src/cpp/third_party/polyscope, which has no releases to
+#: name; tests/python/test_sbom.py compares it with the tree's.
+POLYSCOPE_COMMIT = "0c3dd68b9851417e6b2b976d347adc3250026122"
+
+
 def collect_pins(
     repo: pathlib.Path = REPO, occt_pin: str = "7.6"
 ) -> dict[str, dict[str, str]]:
@@ -86,7 +95,7 @@ def collect_pins(
             "license": "LGPL-2.1-only WITH OCCT-exception-1.0",
             "commit": occt["OCCT_COMMIT"],
             "url": "https://github.com/Open-Cascade-SAS/OCCT",
-            "artifacts": "cli,occt-wheel,wasm-full",
+            "artifacts": "cli,c,occt-wheel,wasm-full",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_OCCT",
         },
         "zlib": {
@@ -95,7 +104,7 @@ def collect_pins(
             "license": "Zlib",
             "sha256": zlib_sha,
             "url": "https://zlib.net/",
-            "artifacts": "wheel,cli,wasm",
+            "artifacts": "wheel,cli,c,wasm",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_ZLIB",
         },
         "hdf5": {
@@ -175,13 +184,22 @@ def collect_pins(
             "artifacts": "wheel",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_CUTCELLS",
         },
+        "polyscope": {
+            "name": "Polyscope",
+            "version": POLYSCOPE_COMMIT[:12],
+            "license": "MIT",
+            "commit": POLYSCOPE_COMMIT,
+            "url": "https://polyscope.run/",
+            "artifacts": "cli-plugins",
+            "cmake_flag": "MESHIOPLUSPLUS_WITH_POLYSCOPE",
+        },
         "netgen": {
             "name": "Netgen",
             "version": deps["NETGEN_VERSION"],
             "license": "LGPL-2.1-only",
             "commit": deps["NETGEN_COMMIT"],
             "url": "https://ngsolve.org/",
-            "artifacts": "netgen-wheel,wasm-full",
+            "artifacts": "netgen-wheel,cli-plugins,wasm-full",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_NETGEN",
         },
         "mmg": {
@@ -190,7 +208,7 @@ def collect_pins(
             "license": "LGPL-3.0-or-later",
             "commit": deps["MMG_COMMIT"],
             "url": "https://www.mmgtools.org/",
-            "artifacts": "mmg-wheel,wasm-full",
+            "artifacts": "mmg-wheel,cli-plugins,wasm-full",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_MMG",
         },
         "pugixml": {
@@ -198,22 +216,15 @@ def collect_pins(
             "version": "1.14",
             "license": "MIT",
             "url": "https://pugixml.org/",
-            "artifacts": "wheel,cli,wasm",
+            "artifacts": "wheel,cli,c,wasm",
         },
         "gidpost": {
             "name": "gidpost",
             "version": "2.14",
             "license": "BSD-2-Clause-Views",
             "url": "https://www.gidsimulation.com/",
-            "artifacts": "wheel,cli,wasm",
+            "artifacts": "wheel,cli,c,wasm",
             "cmake_flag": "MESHIOPLUSPLUS_WITH_GIDPOST",
-        },
-        "nlohmann-json": {
-            "name": "nlohmann/json",
-            "version": "3.12.0",
-            "license": "MIT",
-            "url": "https://github.com/nlohmann/json",
-            "artifacts": "wheel,cli,wasm",
         },
     }
 
@@ -269,6 +280,16 @@ def build_sbom(
     }
 
 
+def validate_sbom(path: pathlib.Path) -> str | None:
+    """What the CycloneDX 1.5 schema rejects in ``path``, or ``None``."""
+    from cyclonedx.schema import SchemaVersion
+    from cyclonedx.validation.json import JsonStrictValidator
+
+    text = path.read_text(encoding="utf-8")
+    error = JsonStrictValidator(SchemaVersion.V1_5).validate_str(text)
+    return None if error is None else str(error)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -276,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
         choices=(
             "wheel",
             "cli",
+            "c",
+            "cli-plugins",
             "wasm",
             "wasm-full",
             "occt-wheel",
@@ -288,7 +311,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--occt-pin", default="7.6", choices=("7.6", "7.9"))
     parser.add_argument("--cmake-cache", type=pathlib.Path)
     parser.add_argument("--out", type=pathlib.Path)
+    parser.add_argument(
+        "--validate", type=pathlib.Path, metavar="SBOM", help="check a file and stop"
+    )
     args = parser.parse_args(argv)
+
+    if args.validate:
+        error = validate_sbom(args.validate)
+        print(f"{args.validate}: {error or 'valid CycloneDX 1.5'}")
+        return 0 if error is None else 1
 
     bom = build_sbom(
         artifact=args.artifact,

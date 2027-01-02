@@ -104,8 +104,7 @@
 #include "bspline_lsq.hpp"
 #include "quad_layout.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// What `patch_network_fit` aims for and may spend.
 struct PatchNetworkOptions {
@@ -183,5 +182,4 @@ PatchNetwork patch_network_fit(const std::vector<PatchVec>& rPts,
                                const std::vector<PatchTri>& rTris, const QuadLayout& rLayout,
                                const PatchNetworkOptions& rOptions);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

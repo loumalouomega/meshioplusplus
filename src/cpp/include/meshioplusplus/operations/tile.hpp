@@ -62,6 +62,7 @@
 
 // Project includes
 #include "meshioplusplus/export.hpp"
+#include "meshioplusplus/formats/gltf.hpp"
 #include "meshioplusplus/mesh.hpp"
 
 namespace meshioplusplus {
@@ -95,6 +96,8 @@ struct TileOptions {
     bool mOverwrite = false;
     /// The point and cell data arrays to export; empty exports all.
     std::vector<std::string> mArrays;
+    /// How each tile's vertex and index data is stored.
+    GltfCompression mCompression = GltfCompression::None;
 };
 
 /// What `tile` wrote.
@@ -135,6 +138,7 @@ struct TileFiles {
  *         directory that is not empty (without `mOverwrite`, which removes the
  *         files of an earlier tileset and nothing else).
  * @throws WriteError on a non-finite coordinate or a file that cannot be written.
+ * @throws Unsupported for `GltfCompression::Meshopt` in a build without meshoptimizer.
  */
 MESHIOPLUSPLUS_API TileReport tile(const Mesh& rMesh, const std::string& rDirectory,
                                    const TileOptions& rOptions = {});

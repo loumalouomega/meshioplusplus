@@ -123,7 +123,9 @@ TEST(CommaLocaleWriters, EveryWriterIgnoresTheProcessLocale) {
     std::setlocale(LC_NUMERIC, "C");
     const mio::Mesh mesh = clw_mesh();
     std::vector<std::pair<std::string, ClwWrite>> writers;
-    for (const auto& [name, fn] : mio::registry_writers()) {
+    for (const auto& entry : mio::registry_writers()) {
+        const std::string name = entry.first;
+        const auto fn = entry.second;
         const std::string ext = clw_extension(name);
         writers.emplace_back(name,
                              [&mesh, fn, ext](const std::string& rPath) { fn(rPath + ext, mesh); });

@@ -1,0 +1,10 @@
+# Tier S rows whose digest may differ between x86-64 and aarch64 Linux with glibc
+# (doc/benchmarks.md, "Across architectures"; .github/workflows/weekly_quality.yml).
+# They reach hypot, cbrt or a complex division, which glibc and libgcc round
+# differently on the two. A row that starts to differ is a finding, not a line to add.
+diagnose_volume
+parameterize_slim
+quality
+sequence_dmd
+sequence_pod
+vector_field_topology

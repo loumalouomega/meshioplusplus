@@ -469,9 +469,11 @@ mio_status mio_write_gltf(const char* path, const mio_mesh* mesh, const mio_gltf
         meshioplusplus::GltfWriteOptions out;
         if (opts) {
             if (opts->container < 0 || opts->container > 2 || opts->up_axis < 0 ||
-                opts->up_axis > 3 || opts->normal_weight < 0 || opts->normal_weight > 1)
+                opts->up_axis > 3 || opts->normal_weight < 0 || opts->normal_weight > 1 ||
+                opts->compression < 0 || opts->compression > 1)
                 return fail(MIO_ERR_INVALID_ARG,
-                            "meshio++: invalid glTF container, axis or weight");
+                            "meshio++: invalid glTF container, axis, weight or compression");
+            out.mCompression = static_cast<meshioplusplus::GltfCompression>(opts->compression);
             out.mContainer = static_cast<meshioplusplus::GltfContainer>(opts->container);
             out.mUpAxis = static_cast<meshioplusplus::GltfUpAxis>(opts->up_axis);
             out.mNormalWeight =
@@ -555,6 +557,7 @@ mio_status write_opts_to_cxx(const mio_write_opts& rOpts, meshioplusplus::WriteO
     }
     if (rOpts.float_format)
         rOut.mFloatFormat = rOpts.float_format;
+    rOut.mShareFaces = rOpts.share_faces != 0;
     return MIO_OK;
 }
 
@@ -624,6 +627,7 @@ extern "C" {
 
 static_assert(sizeof(mio_cad_read_opts) == 64, "mio_cad_read_opts layout");
 static_assert(offsetof(mio_cad_read_opts, heal) == 16, "mio_cad_read_opts layout");
+static_assert(offsetof(mio_cad_read_opts, geometry) == 20, "mio_cad_read_opts layout");
 static_assert(offsetof(mio_cad_read_opts, sew_tolerance) == 24, "mio_cad_read_opts layout");
 static_assert(offsetof(mio_cad_read_opts, reserved) == 32, "mio_cad_read_opts layout");
 
@@ -656,7 +660,7 @@ mio_mesh* mio_read_with_info2(const char* path, const char* format, const mio_re
             meshioplusplus::detail::compression_from_suffix(path);
         if (kind != meshioplusplus::detail::Compression::None &&
             (fmt == "gmsh" || fmt == "mfem" || fmt == "cad_json" || fmt == "step" ||
-             fmt == "iges" || fmt == "mdpa")) {
+             fmt == "iges" || fmt == "mdpa" || fmt == "exodus")) {
             plain = std::make_unique<meshioplusplus::detail::DecompressedFile>(path, kind);
             path = plain->Path().c_str();
         }
@@ -690,6 +694,11 @@ mio_mesh* mio_read_with_info2(const char* path, const char* format, const mio_re
                 cad.mAngularDeflection = cad_opts->angular_deflection;
                 cad.mHeal = cad_opts->heal != 0;
                 cad.mSewTolerance = cad_opts->sew_tolerance;
+                if (cad_opts->geometry < MIO_CAD_GEOMETRY_AUTO ||
+                    cad_opts->geometry > MIO_CAD_GEOMETRY_TESSELLATED)
+                    throw std::invalid_argument(
+                        "meshio++: mio_cad_read_opts.geometry is no mio_cad_geometry");
+                cad.mGeometry = static_cast<meshioplusplus::CadGeometry>(cad_opts->geometry);
             }
             meshioplusplus::OpenScadReadOptions scad_opts;
             scad_opts.mCad = cad;
@@ -703,6 +712,18 @@ mio_mesh* mio_read_with_info2(const char* path, const char* format, const mio_re
             *info = handle.release();
             return mesh.release();
         }
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+        if (fmt == "exodus") {
+            auto handle = std::make_unique<mio_format_info>();
+            handle->mFormat = fmt;
+            meshioplusplus::ExodusInfo exodus;
+            auto mesh = std::make_unique<mio_mesh>(
+                mio_mesh{meshioplusplus::read_exodus(path, exodus, capi_read_options(opts))});
+            handle->mInfo = std::move(exodus);
+            *info = handle.release();
+            return mesh.release();
+        }
+#endif
         if (fmt == "mdpa") {
             auto handle = std::make_unique<mio_format_info>();
             handle->mFormat = fmt;
@@ -750,6 +771,12 @@ mio_status mio_write_with_info(const char* path, const mio_mesh* mesh, const cha
             meshioplusplus::write_mfem(path, mesh->mMesh, false, *p_nurbs);
             return MIO_OK;
         }
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+        if (const auto* p_exodus = std::get_if<meshioplusplus::ExodusInfo>(&info->mInfo)) {
+            meshioplusplus::write_exodus(path, mesh->mMesh, *p_exodus);
+            return MIO_OK;
+        }
+#endif
         if (const auto* p_brep = std::get_if<meshioplusplus::BrepInfo>(&info->mInfo)) {
             if (fmt == "cad_json") {
                 meshioplusplus::write_cad_json(path, mesh->mMesh, *p_brep);
@@ -833,6 +860,88 @@ mio_status mio_gmsh_info_array(const mio_format_info* info, int32_t section, int
                 return array_out(link.mNodePairs, data, dtype, ndim, shape);
         }
         return fail(MIO_ERR_INVALID_ARG, "meshio++: unknown gmsh side-channel array field");
+    });
+}
+
+}  // extern "C"
+
+namespace {
+
+/// The ExodusInfo behind a handle, or a throw naming what it is instead.
+const meshioplusplus::ExodusInfo& capi_exodus(const mio_format_info* pInfo) {
+    if (!pInfo)
+        throw std::invalid_argument("meshio++: format info handle is NULL");
+    const auto* info = std::get_if<meshioplusplus::ExodusInfo>(&pInfo->mInfo);
+    if (!info)
+        throw std::invalid_argument("meshio++: not an exodus side channel");
+    return *info;
+}
+
+std::size_t capi_exodus_count(const meshioplusplus::ExodusInfo& rInfo, int Section) {
+    switch (Section) {
+        case MIO_EXODUS_INFO_RECORDS:
+            return rInfo.mInfoRecords.size();
+        case MIO_EXODUS_QA_RECORDS:
+            return rInfo.mQaRecords.size();
+        case MIO_EXODUS_ASSEMBLIES:
+            return rInfo.mAssemblies.size();
+        default:
+            throw std::invalid_argument("meshio++: unknown exodus side-channel section");
+    }
+}
+
+/// Item @p Index of @p Section, checked.
+std::size_t capi_exodus_item(const meshioplusplus::ExodusInfo& rInfo, int Section,
+                             std::int64_t Index) {
+    if (Index < 0 || static_cast<std::size_t>(Index) >= capi_exodus_count(rInfo, Section))
+        throw std::invalid_argument("meshio++: exodus side-channel index out of range");
+    return static_cast<std::size_t>(Index);
+}
+
+}  // namespace
+
+extern "C" {
+
+int64_t mio_exodus_info_count(const mio_format_info* info, int32_t section) {
+    return capi_guarded_count([&]() -> std::int64_t {
+        return static_cast<std::int64_t>(capi_exodus_count(capi_exodus(info), section));
+    });
+}
+
+mio_status mio_exodus_info_int(const mio_format_info* info, int32_t section, int64_t index,
+                               int32_t field, int64_t* value) {
+    return guarded([&]() -> mio_status {
+        const auto& exodus = capi_exodus(info);
+        const std::size_t i = capi_exodus_item(exodus, section, index);
+        capi_require_arg(value, "value");
+        if (section != MIO_EXODUS_ASSEMBLIES || field < 0 || field > 2)
+            return fail(MIO_ERR_INVALID_ARG, "meshio++: unknown exodus side-channel integer field");
+        const auto& assembly = exodus.mAssemblies[i];
+        *value = field == 0   ? assembly.mId
+                 : field == 1 ? static_cast<std::int64_t>(assembly.mType)
+                              : static_cast<std::int64_t>(assembly.mMembers.size());
+        return MIO_OK;
+    });
+}
+
+int64_t mio_exodus_info_string(const mio_format_info* info, int32_t section, int64_t index,
+                               int64_t field, char* buf, int64_t buflen) {
+    return capi_guarded_count([&]() -> std::int64_t {
+        const auto& exodus = capi_exodus(info);
+        const std::size_t i = capi_exodus_item(exodus, section, index);
+        const auto f = static_cast<std::size_t>(field);
+        if (section == MIO_EXODUS_INFO_RECORDS && field == 0)
+            return copy_string(exodus.mInfoRecords[i], buf, buflen);
+        if (section == MIO_EXODUS_QA_RECORDS && field >= 0 && f < 4)
+            return copy_string(exodus.mQaRecords[i][f], buf, buflen);
+        if (section == MIO_EXODUS_ASSEMBLIES) {
+            const auto& assembly = exodus.mAssemblies[i];
+            if (field == 0)
+                return copy_string(assembly.mName, buf, buflen);
+            if (field > 0 && f <= assembly.mMembers.size())
+                return copy_string(assembly.mMembers[f - 1], buf, buflen);
+        }
+        throw std::invalid_argument("meshio++: unknown exodus side-channel string field");
     });
 }
 

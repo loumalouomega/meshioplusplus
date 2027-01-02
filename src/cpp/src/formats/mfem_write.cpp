@@ -619,14 +619,24 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
     // --- classify cells --------------------------------------------------------
     int dim = -1;
     std::vector<int> block_geom(rMesh.NumCellBlocks(), -1);
+    // `triangle10`, `tetra20`, ... are Lagrange cells in Gmsh's node order.
+    std::vector<lagrange::FixedLagrange> fixed(rMesh.NumCellBlocks());
     std::set<std::string> dropped;
     for (std::size_t b = 0; b < rMesh.NumCellBlocks(); ++b) {
         const auto cb = rMesh.Cells(b);
         const std::string& type = cb.Type();
-        const int g = cb.IsRagged() ? -1 : mf_geom_of_type(type);
+        const bool is_fixed = !cb.IsRagged() && lagrange::fixed_lagrange(type, fixed[b]);
+        int g = -1;
+        if (is_fixed)
+            g = fixed[b].mVtkType - 67;
+        else if (!cb.IsRagged())
+            g = mf_geom_of_type(type);
+        // A pyramid has no quadratic type here.
+        const char* const quadratic_type =
+            g >= 0 ? geoms[static_cast<std::size_t>(g)].mQuadratic : nullptr;
         const bool known =
-            g >= 0 && (type == geoms[static_cast<std::size_t>(g)].mLinear ||
-                       type == geoms[static_cast<std::size_t>(g)].mQuadratic || type == "quad8" ||
+            g >= 0 && (is_fixed || type == geoms[static_cast<std::size_t>(g)].mLinear ||
+                       (quadratic_type && type == quadratic_type) || type == "quad8" ||
                        type == "hexahedron20" || type == "wedge15" || type == "pyramid13" ||
                        type == "pyramid14" || type.starts_with("VTK_LAGRANGE_"));
         block_geom[b] = known ? g : -1;
@@ -755,11 +765,52 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
                 named[1].push_back({reg.mName, bd});
         }
     }
+    // Cells outside every region: 1, or a number no region has.
+    std::int64_t rest[2] = {has_attr ? 1 : 0, has_attr ? 1 : 0};
     for (std::size_t g = 0; g < ncells; ++g)
         if (cell_dim[g] >= 0 && attr[g] <= 0) {
-            attr[g] = 1;
-            used_attr[cell_dim[g] == dim ? 0 : 1].insert(1);
+            const int which = cell_dim[g] == dim ? 0 : 1;
+            if (rest[which] == 0)
+                rest[which] = fresh_attr(which);
+            attr[g] = rest[which];
         }
+    // A set holds whole attributes: where a region cuts one, its part gets another.
+    for (int which = 0; which < 2; ++which) {
+        std::unordered_map<std::int64_t, std::size_t> total;
+        for (std::size_t g = 0; g < ncells; ++g)
+            if (cell_dim[g] == (which == 0 ? dim : dim - 1))
+                ++total[attr[g]];
+        for (const NamedSet& r_set : named[which]) {
+            std::unordered_map<std::int64_t, std::size_t> held;
+            for (const std::int64_t c : r_set.mCells)
+                ++held[attr[static_cast<std::size_t>(c)]];
+            std::unordered_map<std::int64_t, std::int64_t> cut;
+            bool warned = false;
+            for (const std::int64_t c : r_set.mCells) {
+                std::int64_t& r_attr = attr[static_cast<std::size_t>(c)];
+                const auto it = held.find(r_attr);
+                if (it == held.end() || it->second == total[r_attr])
+                    continue;
+                if (has_attr) {
+                    if (!warned)
+                        log::warn(
+                            "MFEM mesh writer: region '{}' cuts the cells of an mfem:attribute; "
+                            "its attribute set holds them all",
+                            r_set.mName);
+                    warned = true;
+                    continue;
+                }
+                auto [entry, first] = cut.try_emplace(r_attr, 0);
+                if (first)
+                    entry->second = fresh_attr(which);
+                r_attr = entry->second;
+            }
+            for (const auto& [from, to] : cut) {
+                total[to] = held[from];
+                total[from] -= held[from];
+            }
+        }
+    }
 
     // --- output cells -------------------------------------------------------------
     std::vector<MfOutCell> elements, boundary;
@@ -769,7 +820,12 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
         if (g < 0)
             continue;
         const auto cb = rMesh.Cells(b);
-        const std::string& type = cb.Type();
+        std::string type = cb.Type();
+        std::vector<int> order;
+        if (fixed[b].mOrder > 0) {
+            type = "VTK_LAGRANGE_" + type;
+            order = lagrange::gmsh_to_vtk_order(fixed[b].mShape, fixed[b].mOrder);
+        }
         const detail::Int64View conn(cb.Conn());
         const std::size_t k = cb.NodesPerCell();
         quadratic = quadratic || k > geoms[static_cast<std::size_t>(g)].mNumVertices;
@@ -777,7 +833,8 @@ void write_mfem(const std::string& rPath, const Mesh& rMesh, bool GridFunctions)
         for (std::size_t r = 0; r < cb.NumCells(); ++r) {
             MfOutCell c{g, attr[block_start[b] + r], block_start[b] + r, {}, type};
             for (std::size_t j = 0; j < k; ++j)
-                c.mNodes.push_back(conn[r * k + j]);
+                c.mNodes.push_back(
+                    conn[r * k + (order.empty() ? j : static_cast<std::size_t>(order[j]))]);
             (geoms[static_cast<std::size_t>(g)].mDim == dim ? elements : boundary)
                 .push_back(std::move(c));
         }

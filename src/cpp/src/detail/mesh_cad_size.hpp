@@ -55,8 +55,7 @@
 #include "meshioplusplus/detail/geometry.hpp"
 #include "meshioplusplus/mesh.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How much longer than the local size an edge may come out: refinement
 /// splits a triangle whose circumradius exceeds this times an equilateral
@@ -184,5 +183,4 @@ private:
     std::unique_ptr<Impl> mpImpl;
 };
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

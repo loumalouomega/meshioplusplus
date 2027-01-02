@@ -1,7 +1,7 @@
 """The pure payload layer of the MCP server: one function per tool.
 
 Everything an MCP tool does lives here, and nothing here imports the ``mcp``
-SDK — this module runs on every Python the package supports (>= 3.10) and is
+SDK — this module runs on every Python the package supports and is
 tested in the default CI matrix with the ``[mcp]`` extra absent, exactly the
 way :mod:`meshioplusplus._interop`'s payload layer is tested without PyVista.
 The FastMCP registration in :mod:`meshioplusplus.mcp._server` is a thin,
@@ -433,13 +433,17 @@ _CACHE_UNSAFE_FORMATS = frozenset(
         "pvtp",
         "pvd",
         "vtm",
+        "vtpd",
+        "vtpc",
         "ensight",
         "gid",
         "gltf",
         "tetgen",
         "triangle",
         "dolfin",
+        "egrid",
         "elmer",
+        "amrex",
         "febio",
         "libmesh",
         "marc",
@@ -452,6 +456,7 @@ _CACHE_UNSAFE_FORMATS = frozenset(
         "physicsnemo",
         # decks that follow include files
         "abaqus",
+        "grdecl",
         "lsdyna",
         "nastran",
         # directory formats
@@ -547,13 +552,15 @@ def _cache_invalidate(path=None):
             _CACHE_BYTES[0] -= _CACHE.pop(key)[1]
 
 
-def _heal_kwargs(heal, sew_tolerance):
-    """The STEP/IGES healing options for `_load`, only when asked for."""
+def _heal_kwargs(heal, sew_tolerance, cad_geometry="auto"):
+    """The STEP/IGES read options for `_load`, only when asked for."""
     out = {}
     if heal:
         out["heal"] = True
     if sew_tolerance:
         out["sew_tolerance"] = float(sew_tolerance)
+    if cad_geometry != "auto":
+        out["cad_geometry"] = str(cad_geometry)
     return out
 
 
@@ -613,7 +620,8 @@ def _load(input_path, input_format=None, *, readonly=False, **read_kwargs):
                 return _hand_out(hit[0], readonly)
     heal = bool(read_kwargs.pop("heal", False))
     sew_tolerance = float(read_kwargs.pop("sew_tolerance", 0.0) or 0.0)
-    if heal or sew_tolerance > 0.0:
+    cad_geometry = read_kwargs.pop("cad_geometry", "auto")
+    if heal or sew_tolerance > 0.0 or cad_geometry != "auto":
         # STEP and IGES healing (roadmap 7.7.1) goes through the CAD reader.
         from ..step import _read_healed
 
@@ -628,10 +636,10 @@ def _load(input_path, input_format=None, *, readonly=False, **read_kwargs):
         chosen += sorted(k for k in read_kwargs if k not in defaults)
         if chosen:
             raise ValueError(
-                "meshio++: heal/sew_tolerance cannot be combined with "
+                "meshio++: heal/sew_tolerance/cad_geometry cannot be combined with "
                 f"{', '.join(chosen)}"
             )
-        mesh = _read_healed(resolved, input_format, heal, sew_tolerance)
+        mesh = _read_healed(resolved, input_format, heal, sew_tolerance, cad_geometry)
     else:
         mesh = read(resolved, file_format=input_format, **read_kwargs)
     if key is not None:
@@ -1509,6 +1517,8 @@ def _variant_kwargs(out_fmt, mode, compression):
             "vts",
             "vtr",
             "vtm",
+            "vtpd",
+            "vtpc",
             "vtu",
             "vtp",
             "pvd",
@@ -1517,7 +1527,7 @@ def _variant_kwargs(out_fmt, mode, compression):
         ):
             raise ValueError(
                 f"meshio++: mcp: compression '{compression}' selects the VTK XML "
-                "block codec and only vti/vts/vtr/vtm/vtu/vtp/pvd/pvtu/pvtp have one"
+                "block codec and only vti/vts/vtr/vtm/vtpd/vtpc/vtu/vtp/pvd/pvtu/pvtp have one"
             )
         kwargs.update({"binary": True, "compression": compression})
     elif compression == "lzf":
@@ -1619,6 +1629,8 @@ def tool_convert(
     write_nurbs=None,
     heal=False,
     sew_tolerance=0.0,
+    share_faces=False,
+    cad_geometry="auto",
 ):
     """Convert between mesh formats, optionally selecting variant/compression.
 
@@ -1626,7 +1638,7 @@ def tool_convert(
 
     MDPA-to-MDPA conversion preserves nested geometry/constraint membership
     as raw file ids; constraints remain opaque and other formats may drop it.
-    Gmsh input versions 2.2/4.0/4.1, including periodic links, use the native
+    Gmsh input versions 2.2/4.0/4.1/4.2, including periodic links, use the native
     reader. Gmsh output is 4.1, or 2.2 via gmsh22; both preserve periodic links.
     Serial VTK XML inputs (VTU/VTP/VTS/VTR/VTI) accept appended raw/base64
     arrays and multiple pieces natively, without welding; VTP/VTS/VTR/VTI
@@ -1644,7 +1656,12 @@ def tool_convert(
 
     ``heal`` (STEP and IGES) heals the shape before it is read
     (``ShapeFix_Shape``, then sewing at ``sew_tolerance``, at most 0 automatic;
-    a positive ``sew_tolerance`` sews without ``heal``)."""
+    a positive ``sew_tolerance`` sews without ``heal``). ``cad_geometry`` (STEP)
+    is ``"brep"``, ``"tessellated"`` (the triangles an AP242 file stores, which
+    need no CAD kernel) or ``"auto"``.
+
+    ``share_faces`` (VTU and VTKHDF output) stores a polyhedron face shared by
+    two cells once."""
     if grid_functions and patran_results:
         raise ValueError(
             "meshio++: mcp: grid_functions (MFEM) and patran_results (Patran) "
@@ -1680,7 +1697,7 @@ def tool_convert(
             time_step=time_step,
             piece=piece,
             ghosts=ghosts,
-            **_heal_kwargs(heal, sew_tolerance),
+            **_heal_kwargs(heal, sew_tolerance, cad_geometry),
         )
     out_fmt = output_format
     if out_fmt is None:
@@ -1717,6 +1734,10 @@ def tool_convert(
         if out_fmt != "mfem":
             raise ValueError("meshio++: mcp: write_nurbs needs MFEM (.mesh) output")
         write_kwargs["nurbs"] = bool(write_nurbs)
+    if share_faces:
+        if out_fmt not in ("vtu", "vtkhdf"):
+            raise ValueError("meshio++: mcp: share_faces needs VTU or VTKHDF output")
+        write_kwargs["share_faces"] = True
     resolved = _store(mesh, output_path, output_format, **write_kwargs)
     return _result(resolved, mesh, output_format=out_fmt)
 
@@ -1741,6 +1762,7 @@ def tool_export_gltf(
     scale=1.0,
     by_region=True,
     container="auto",
+    compression=None,
 ):
     """Export a mesh's surface as glTF 2.0 (.glb, or .gltf plus a .bin beside
     it), for the web, three.js, Blender and dashboards. `convert` writes the
@@ -1766,6 +1788,7 @@ def tool_export_gltf(
         scale=scale,
         by_region=by_region,
         container=container,
+        compression=compression,
     )
     return _result(resolved, mesh, colored=bool(color_by))
 
@@ -1956,6 +1979,58 @@ def tool_blend_steps(
     return _result(_store(out, output_path, output_format), out)
 
 
+def _resolve_measure_spec(spec):
+    """A ``measure`` spec (a dict, JSON text or the path of a JSON file) as JSON
+    text, the file it is in and the model its ``pmi`` member names held to the
+    sandbox."""
+    if isinstance(spec, str):
+        text = spec
+        if not text.lstrip().startswith("{"):
+            with open(_resolve(text, must_exist=True), encoding="utf-8") as f:
+                text = f.read()
+        try:
+            spec = json.loads(text)
+        except ValueError as exc:
+            raise ValueError(f"meshio++: measure: the spec is not JSON: {exc}") from exc
+    if isinstance(spec, dict):
+        spec = dict(spec)
+        pmi = spec.get("pmi")
+        if isinstance(pmi, str) and pmi:
+            spec["pmi"] = _resolve(pmi, must_exist=True)
+        elif isinstance(pmi, dict) and isinstance(pmi.get("reference"), str):
+            if pmi["reference"]:
+                reference = _resolve(pmi["reference"], must_exist=True)
+                spec["pmi"] = dict(pmi, reference=reference)
+    return json.dumps(spec)
+
+
+def _resolve_step_paths(steps):
+    """Resolve, in place, every file a pipeline's steps name (the keys marked
+    ``path`` in ``tools/pipeline_steps.json``); a missing key is left alone and
+    a malformed one left to the engine's own error."""
+    from .._pipeline_table import PATH_KEYS
+
+    def resolved(path, mode):
+        if not isinstance(path, str) or not path:
+            return path
+        if mode == "measure_spec":
+            return _resolve_measure_spec(path)
+        return _resolve(path, must_exist=mode == "read", for_write=mode == "write")
+
+    for step in steps if isinstance(steps, list) else []:
+        if not isinstance(step, dict):
+            continue
+        for (op, key), mode in PATH_KEYS.items():
+            if step.get("Op") != op or key not in step:
+                continue
+            value = step[key]
+            step[key] = (
+                [resolved(path, mode) for path in value]
+                if isinstance(value, list)
+                else resolved(value, mode)
+            )
+
+
 def tool_pipeline(settings_path, input_path=None, output_path=None):
     """Run a v1/v2 pipeline, sandboxing auxiliary Inputs and fan-out patterns."""
     with open(_resolve(settings_path, must_exist=True), "r", encoding="utf-8") as f:
@@ -1978,18 +2053,17 @@ def tool_pipeline(settings_path, input_path=None, output_path=None):
     resolved_in = _resolve(raw_in, must_exist=True)
     fanout = any(token in str(raw_out) for token in ("{key}", "{part}"))
     resolved_out = _resolve(raw_out, for_write=not fanout)
-    for step in doc.get("Operations", []):
-        if isinstance(step, dict) and step.get("Op") in (
-            "Merge",
-            "Interpolate",
-            "UndoGreen",
-        ):
-            paths = step.get("Inputs", [])
-            if not isinstance(paths, list) or any(
-                not isinstance(p, str) for p in paths
-            ):
-                raise ValueError("meshio++: pipeline: Inputs must be an array of paths")
-            step["Inputs"] = [_resolve(path, must_exist=True) for path in paths]
+    _resolve_step_paths(doc.get("Operations", []))
+    resample = doc.get("Resample")
+    if isinstance(resample, dict) and resample.get("TimesFrom"):
+        source = resample["TimesFrom"]
+        if isinstance(source, str) and ("*" in source or "?" in source):
+            source = _resolve_pattern(source)
+        elif isinstance(source, str):
+            source = _resolve(source, must_exist=True)
+        elif isinstance(source, list):
+            source = [_resolve(path, must_exist=True) for path in source]
+        doc["Resample"] = dict(resample, TimesFrom=source)
     from .._pipeline import _OUTPUT_PATH_GUARD
 
     token = _OUTPUT_PATH_GUARD.set(lambda path: _resolve(path, for_write=True))
@@ -2470,9 +2544,9 @@ def tool_measure(
     input_path, spec, output_path=None, input_format=None, output_format=None
 ):
     """Elements, dimensions and GD&T tolerances of a scan by a spec."""
-    if isinstance(spec, str) and not spec.lstrip().startswith("{"):
-        spec = str(_resolve(spec, must_exist=True))
-    out, report = _measure_op(_load(input_path, input_format), spec)
+    out, report = _measure_op(
+        _load(input_path, input_format), _resolve_measure_spec(spec)
+    )
     if output_path:
         report["output_path"] = _store(out, output_path, output_format)
     return _json_safe(report)
@@ -2532,6 +2606,7 @@ def tool_tile(
     normals=True,
     arrays=None,
     overwrite=False,
+    compression=None,
 ):
     """A surface as an OGC 3D Tiles 1.1 tileset, in a directory."""
     out = _resolve(output_path, for_write=True)
@@ -2547,6 +2622,7 @@ def tool_tile(
         normals=bool(normals),
         arrays=arrays,
         overwrite=bool(overwrite),
+        compression=compression,
     )
     report["output_path"] = str(out)
     return _json_safe(report)
@@ -9430,12 +9506,15 @@ def tool_export_dataset(
     location="point",
     dataset_format="parquet",
     mesh_id="stem",
+    multiscale=None,
 ):
     """Export a set of meshes as one dataset keyed by mesh_id.
 
     Hive-partitioned Parquet (needs the [arrow] extra), or chunked zarr/hdf5
     groups (the [zarr] extra / h5py). Same input shape as the `sequence`
     tool: exactly one of input_pattern (a sandboxed glob) or input_paths.
+    ``multiscale``, a dictionary of ``multiscale_graph`` options, stores each mesh's
+    graph hierarchy as well (zarr/hdf5).
     """
     from .._ml import write_dataset
 
@@ -9458,6 +9537,7 @@ def tool_export_dataset(
         format=dataset_format,
         mesh_id=mesh_id,
         file_format=input_format,
+        multiscale=multiscale,
     )
     _cache_invalidate()  # a dataset is a directory of files
     return _json_safe({"output_path": resolved_out, **manifest})

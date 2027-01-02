@@ -10,18 +10,18 @@ def architecture():
     c = Canvas(
         960,
         640,
-        "meshio++ architecture: one C++ core, six language surfaces, and the tools built on them",
+        "meshio++ architecture: one C++ core, the language surfaces over it, and the tools built on them",
     )
     # consumers
     consumers = [
         (["Python CLI", "meshioplusplus"], P.PYTHON, 0),
         (["native CLI", "(no Python)"], P.CORE, 3),
-        (["MCP server", "87 tools"], P.PYTHON, 0),
+        (["MCP servers", "Python · native"], P.PYTHON, 0),
         (["browser viewer +", "dataset manager"], P.WASM, 2),
         (["Polyscope", "viewer"], P.PYTHON, 0),
         (["Blender add-on", "ParaView plugin"], P.PYTHON, 0),
         (["interop · GPU", "ML · PhysicsNeMo"], P.PYTHON, 0),
-        (["Fortran · Julia", "· R programs"], P.CABI, 1),
+        (["Fortran · Julia · R", "Octave · Rust"], P.CABI, 1),
     ]
     xs = spread(24, 936, len(consumers), 104)
     c.text(
@@ -52,7 +52,7 @@ def architecture():
         158,
         sw[0],
         78,
-        ["Python", "_core (pybind11) + pure-Python fallback"],
+        ["Python", "_core (pybind11) + Python twins"],
         color=P.PYTHON,
         sub="zero-copy numpy at the I/O boundary",
         size=P.SIZE_LABEL,
@@ -64,7 +64,7 @@ def architecture():
         78,
         ["C API — libmeshioplusplus", "pure C99 header, SOVERSION 0"],
         color=P.CABI,
-        sub="Fortran module · Julia · R ride on it",
+        sub="Fortran · Julia · R · Octave · Rust on top",
         size=P.SIZE_LABEL,
     )
     c.box(
@@ -82,9 +82,9 @@ def architecture():
         158,
         sw[3],
         78,
-        ["C++ API", "find_package(meshioplusplus)"],
+        ["C++ API", "headers and library"],
         color=P.CORE,
-        sub="or the single-header amalgamation",
+        sub="or one header, or a module",
         size=P.SIZE_LABEL,
     )
     # consumer -> surface arrows
@@ -97,7 +97,7 @@ def architecture():
         262,
         912,
         36,
-        "settings pipeline · sequence driver · provenance scope — one typed layer (run_pipeline_steps) that every surface drives, so a settings.json and the viewer's op chain cannot drift",
+        "settings pipeline · sequence driver · provenance scope: one typed layer (run_pipeline_steps) that every surface drives",
         color=P.FORMATS,
         size=P.SIZE_SMALL,
         weight="600",
@@ -123,9 +123,9 @@ def architecture():
         358,
         280,
         66,
-        ["format registry: 78 readable,", "68 writable formats"],
+        ["format registry", "one row per format"],
         color=P.FORMATS,
-        sub="registry.cpp: name → reader/writer, extension → default",
+        sub="name → reader, writer and their options",
         size=P.SIZE_SMALL,
     )
     c.box(
@@ -133,7 +133,7 @@ def architecture():
         358,
         280,
         66,
-        ["operations layer: 45 mesh", "+ 6 data operations"],
+        ["operations layer", "mesh and data operations"],
         color=P.CORE,
         sub="uniform-mesh-API only; parallel_for hot loops",
         size=P.SIZE_SMALL,
@@ -146,7 +146,7 @@ def architecture():
         ["detail/ kernels"],
         color=P.CORE,
         sub=[
-            "cell_faces · region_remap · marching · spatial_hash",
+            "cell_faces · region_remap · spatial_hash",
             "polyhedron · refine_templates · provenance",
         ],
         size=P.SIZE_SMALL,
@@ -187,7 +187,7 @@ def architecture():
         44,
         "NATIVE",
         color=P.WASM,
-        sub="canonical Float64/Int64, CSR ragged; the WASM build",
+        sub="Float64/Int64, CSR ragged; the WASM build",
         size=P.SIZE_SMALL,
     )
     c.box(
@@ -205,7 +205,7 @@ def architecture():
         550,
         872,
         40,
-        "optional dependencies: HDF5 · netCDF · zlib / zstd / lz4 · KaHIP · Kokkos · Eigen (submodule) · nlohmann/json (submodule) · gidpost (vendored) · Polyscope (CLI only)",
+        "optional dependencies: HDF5 · netCDF · zlib / zstd / lz4 · KaHIP · Kokkos · Eigen (submodule) · gidpost (vendored) · Polyscope (CLI only)",
         color=P.MUTED,
         size=P.SIZE_SMALL,
         fill_opacity=0.08,
@@ -234,8 +234,8 @@ def mesh_backends():
     )
     # left: the callers
     callers = [
-        (["format readers / writers", "79 formats, src/cpp/src/formats/"], P.FORMATS),
-        (["operations", "45 mesh + 6 data, operations/"], P.CORE),
+        (["format readers / writers", "src/cpp/src/formats/"], P.FORMATS),
+        (["operations", "src/cpp/src/operations/"], P.CORE),
         (["bindings", "pybind11 · C API · embind"], P.PYTHON),
     ]
     for k, (label, colour) in enumerate(callers):
@@ -540,27 +540,23 @@ def regions():
         ("Abaqus", "*NSET · *ELSET · *SURFACE"),
         ("MED", "family + GRO group names"),
         ("UNV", "permanent group (2467)"),
-        ("Ansys", "component (Phase 2)"),
-        ("OpenFOAM", "boundary patch (Phase 2)"),
+        ("Ansys", "component"),
+        ("OpenFOAM", "boundary patch"),
         ("Kratos", "SubModelPart"),
     ]
     for k, (fmt, what) in enumerate(sources):
         y = 44 + k * 44
-        phase2 = "Phase 2" in what
         c.box(
             24,
             y,
             230,
             34,
-            [f"{fmt}: {what.replace(' (Phase 2)', '')}"],
-            color=P.FORMATS if not phase2 else P.MUTED,
+            [f"{fmt}: {what}"],
+            color=P.FORMATS,
             size=P.SIZE_SMALL,
             weight="600",
-            dash="4 3" if phase2 else None,
         )
-        c.arrow(
-            254, y + 17, 318, 210, stroke=P.FORMATS if not phase2 else P.MUTED, sw=1.2
-        )
+        c.arrow(254, y + 17, 318, 210, stroke=P.FORMATS, sw=1.2)
     # the Region struct
     c.rrect(
         320,
@@ -588,8 +584,8 @@ def regions():
     # the three kinds
     kinds = [
         ("point", "entries are point indices, shape (n,)", P.INK),
-        ("cell", "entries are GLOBAL block-major cell indices, (n,)", P.CORE),
-        ("side", "entries are (global cell, local facet) pairs, (n, 2)", P.CABI),
+        ("cell", "entries are global cell indices, (n,)", P.CORE),
+        ("side", "entries are (cell, local facet) pairs, (n, 2)", P.CABI),
     ]
     for k, (name, what, colour) in enumerate(kinds):
         y = 100 + k * 76
@@ -662,8 +658,7 @@ def regions():
         24,
         510,
         [
-            (P.FORMATS, "maps regions today"),
-            (P.MUTED, "Phase 2: not yet mapped"),
+            (P.FORMATS, "a format's own name for a group"),
             (P.REGIONS, "the one model"),
         ],
     )

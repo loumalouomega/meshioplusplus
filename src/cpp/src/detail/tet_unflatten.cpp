@@ -1406,7 +1406,8 @@ private:
     double mLeastSine2 = 0.0;  // and the square of the least sine
     double mLeaning =
         Raised(SquaredSineOf(kTufRaiseLastDeg));  // from then on `TryAbove` tries it all
-    mutable Eye mEye;                             // the work of all else is counted there too
+    // The work of all else is counted there too. A patch is one thread's.
+    mutable Eye mEye;  // NOSONAR(cpp:S8379): no thread shares a patch
     std::uint64_t mSeed = 0;
     std::uint32_t mRound = 0;
     std::int64_t mFilled = 0;
@@ -1515,11 +1516,16 @@ bool tuf_clear(TetPlc::Result& rCells, std::size_t NumKept, const std::vector<st
         }
     }
     std::size_t kept = 0, at = 0;
-    for (std::size_t t = 0; t < n; ++t)
-        if (in[t] == 0 || patch.mAlive[at++] != 0) {
-            rCells.mTets[kept] = rCells.mTets[t];
-            rCells.mComponent[kept++] = rCells.mComponent[t];
+    for (std::size_t t = 0; t < n; ++t) {
+        if (in[t] != 0) {
+            const bool alive_still = patch.mAlive[at] != 0;
+            ++at;
+            if (!alive_still)
+                continue;
         }
+        rCells.mTets[kept] = rCells.mTets[t];
+        rCells.mComponent[kept++] = rCells.mComponent[t];
+    }
     rCells.mTets.resize(kept);
     rCells.mComponent.resize(kept);
     for (std::size_t t = at; t < patch.mTets.size(); ++t) {

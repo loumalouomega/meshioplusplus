@@ -412,6 +412,32 @@ MdpaRawBlock mdpa_capture_raw_block(MdpaCursor& rCur, std::string_view Header,
 }
 
 /**
+ * @brief Splits a data line, Kratos' `[3](x,y,z)` (or `[m,n]((..),(..))`) into its numbers.
+ *
+ * @param rStorage holds the rewritten line the tokens point into
+ * @return whether the values start right after the id, with no `fixed` column
+ */
+bool mdpa_split_data_line(std::string_view Line, std::string& rStorage,
+                          std::vector<std::string_view>& rToks) {
+    const std::size_t open = Line.find('[');
+    const std::size_t close = Line.find(']', open == std::string_view::npos ? 0 : open);
+    if (open == std::string_view::npos || close == std::string_view::npos) {
+        detail::split_blanks(Line, rToks);
+        return false;
+    }
+    rStorage.assign(Line);
+    std::fill(rStorage.begin() + static_cast<std::ptrdiff_t>(open),
+              rStorage.begin() + static_cast<std::ptrdiff_t>(close) + 1, ' ');
+    for (char& r_c : rStorage)
+        if (r_c == '(' || r_c == ')' || r_c == ',')
+            r_c = ' ';
+    detail::split_blanks(std::string_view(rStorage).substr(0, open), rToks);
+    const bool direct = rToks.size() == 1;
+    detail::split_blanks(rStorage, rToks);
+    return direct;
+}
+
+/**
  * @brief Parse a `*Data` block body, mirroring `_parse_generic_data_block`.
  *
  * @param rCur cursor positioned just after the `Begin ...` header
@@ -420,7 +446,7 @@ MdpaRawBlock mdpa_capture_raw_block(MdpaCursor& rCur, std::string_view Header,
  * @param rResolve maps a 1-based entity id to `(block, row)`; returns false to
  *        skip the line (unknown id)
  * @param rRows out: the parsed rows
- * @param rHasFixed out: whether any row carried a `fixed` column
+ * @param rHasFixed out: whether any row is fixed (a column of zeros says nothing)
  * @return the number of value components (0 for a membership flag), or -1 when
  *         the block held no usable line
  */
@@ -431,6 +457,7 @@ int mdpa_parse_data_block(
     int nc = -1;
     bool terminated = false;
     std::vector<std::string_view> toks;  // reused: one allocation per block, not per row
+    std::string storage;
     while (!rCur.Done()) {
         const std::string_view raw = mdpa_strip(rCur.Next());
         if (raw == rEnd) {
@@ -444,7 +471,7 @@ int mdpa_parse_data_block(
             terminated = true;
             break;
         }
-        detail::split_blanks(line, toks);
+        const bool direct = mdpa_split_data_line(line, storage, toks);
         std::int64_t id = 0;
         if (toks.empty())
             continue;
@@ -463,8 +490,8 @@ int mdpa_parse_data_block(
         int fixed = -1;
         std::size_t first_value = 1;
         std::int64_t flag = 0;
-        const bool flag_like =
-            nodal && rest > 0 && mdpa_parse_int(toks[1], flag) && (flag == 0 || flag == 1);
+        const bool flag_like = nodal && !direct && rest > 0 && mdpa_parse_int(toks[1], flag) &&
+                               (flag == 0 || flag == 1);
         if (nc < 0) {  // first usable line defines the layout
             if (flag_like && rest > 1) {
                 fixed = static_cast<int>(flag);
@@ -482,7 +509,7 @@ int mdpa_parse_data_block(
                 continue;
             }
         }
-        if (fixed >= 0)
+        if (fixed > 0)
             rHasFixed = true;
 
         MdpaDataRow r;
@@ -1336,8 +1363,8 @@ bool mdpa_is_int_dtype(DType dt) {
 std::string mdpa_format_value(const NDArray& rArray, std::size_t index) {
     char buf[64];
     if (mdpa_is_int_dtype(rArray.Dtype())) {
-        std::snprintf(buf, sizeof(buf), "%lld",
-                      static_cast<long long>(detail::read_int(rArray, index)));
+        (void)std::snprintf(buf, sizeof(buf), "%lld",
+                            static_cast<long long>(detail::read_int(rArray, index)));
     } else {
         detail::snprintf_c(buf, sizeof(buf), "%.16g", detail::read_double(rArray, index));
     }
@@ -1361,8 +1388,9 @@ public:
     std::string Format(std::size_t index) const {
         char buf[64];
         if (mInts)
-            std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>((*mInts)[index]));
+            (void)std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>((*mInts)[index]));
         else
+            // NOLINTNEXTLINE(bugprone-unchecked-optional-access): one of the two views is set
             detail::snprintf_c(buf, sizeof(buf), "%.16g", (*mDoubles)[index]);
         return buf;
     }
@@ -1371,6 +1399,42 @@ private:
     std::optional<detail::Int64View> mInts;
     std::optional<detail::DoubleView> mDoubles;
 };
+
+/// One value, or several the way Kratos reads a vector: `[3](x,y,z)`.
+void mdpa_write_values(std::ostream& rOs, const MdpaValues& rValues, std::size_t First,
+                       std::size_t Count, std::size_t Side) {
+    if (Count == 1) {
+        rOs << rValues.Format(First) << "\n";
+        return;
+    }
+    if (Side != 0) {
+        rOs << "[" << Side << "," << Side << "](";
+        for (std::size_t j = 0; j < Count; ++j)
+            rOs << (j == 0 ? "(" : j % Side == 0 ? "),(" : ",") << rValues.Format(First + j);
+        rOs << "))\n";
+        return;
+    }
+    rOs << "[" << Count << "]";
+    for (std::size_t j = 0; j < Count; ++j)
+        rOs << (j == 0 ? "(" : ",") << rValues.Format(First + j);
+    rOs << ")\n";
+}
+
+/// Rows of the square matrix that Kratos holds under @p rName (its matrix
+/// variables end in _MATRIX or _TENSOR), or 0 for a vector.
+std::size_t mdpa_matrix_side(const std::string& rName, std::size_t count) {
+    const auto ends = [&](const char* pSuffix) {
+        const std::string suffix(pSuffix);
+        return rName.size() >= suffix.size() &&
+               rName.compare(rName.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    if (!ends("_MATRIX") && !ends("_TENSOR"))
+        return 0;
+    std::size_t side = 2;
+    while (side * side < count)
+        ++side;
+    return side * side == count ? side : 0;
+}
 
 /// Number of trailing components of a data array (1 for a 1-D array).
 std::size_t mdpa_components(const NDArray& rArray, std::size_t rows) {
@@ -1741,15 +1805,9 @@ void write_mdpa(const std::string& rPath, const Mesh& rMesh, const MdpaInfo& rIn
                     all_nan = false;
             if (all_nan)
                 continue;
-            os << "  " << written_node_ids[i];
-            if (fixed) {
-                const std::int64_t f = (*fixed)[i];
-                if (f >= 0)
-                    os << " " << f;
-            }
-            for (std::size_t j = 0; j < nc; ++j)
-                os << " " << values.Format(i * nc + j);
-            os << "\n";
+            // Kratos reads the fixed column of every node, whether it says so or not.
+            os << "  " << written_node_ids[i] << (fixed && (*fixed)[i] > 0 ? " 1 " : " 0 ");
+            mdpa_write_values(os, values, i * nc, nc, mdpa_matrix_side(name, nc));
         }
         os << "End NodalData\n\n";
     }
@@ -1777,10 +1835,8 @@ void write_mdpa(const std::string& rPath, const Mesh& rMesh, const MdpaInfo& rIn
                             all_nan = false;
                     if (all_nan)
                         continue;
-                    body << "  " << written_ids[b][r];
-                    for (std::size_t j = 0; j < nc; ++j)
-                        body << " " << values.Format(r * nc + j);
-                    body << "\n";
+                    body << "  " << written_ids[b][r] << " ";
+                    mdpa_write_values(body, values, r * nc, nc, mdpa_matrix_side(name, nc));
                 }
             }
             if (body.str().empty())

@@ -2,9 +2,9 @@
 
 Kitware's HDF5-based VTK format: one file holds geometry, fields, partitions and
 time. This module reads and writes ``Type`` ``UnstructuredGrid``, ``PolyData``,
-``PartitionedDataSetCollection`` and ``MultiBlockDataSet``; ``ImageData``,
-``OverlappingAMR``, ``HyperTreeGrid``, ``Table``, ``RectilinearGrid`` and
-``StructuredGrid`` are refused by name.
+``ImageData``, ``RectilinearGrid``, ``StructuredGrid``, ``OverlappingAMR``,
+``PartitionedDataSetCollection`` and ``MultiBlockDataSet``, and reads ``Table``;
+``HyperTreeGrid`` is refused by name.
 
 Layout facts this code depends on were measured against VTK 9.7's own
 ``vtkHDFWriter`` / ``vtkHDFReader`` rather than taken from the prose spec:
@@ -29,17 +29,25 @@ so the minor only produces a good error message.
 
 from __future__ import annotations
 
+import copy
+from typing import NamedTuple
+
 import numpy as np
 
 from .. import _provenance
+from .._amr import AMR_BLANKED, AMR_LEVEL, build, recover
 from .._common import num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._files import is_buffer
 from .._mesh import CellBlock, Mesh
+from .._read_limits import open_hdf5
 from .._regions import Region
 from .._vtk_common import (
+    FaceTable,
     meshio_to_vtk_order,
     meshio_to_vtk_type,
+    poly_cell_types,
+    split_cells,
     vtk_cells_from_data,
     vtk_to_meshio_type,
 )
@@ -67,19 +75,10 @@ STRUCTURED_GRID = "StructuredGrid"
 RECTILINEAR_GRID = "RectilinearGrid"
 _LATTICE_TYPES = (IMAGE_DATA, STRUCTURED_GRID, RECTILINEAR_GRID)
 OVERLAPPING_AMR = "OverlappingAMR"
-AMR_LEVEL = "vtkhdf:amr:level"
-AMR_BLANKED = "vtkhdf:amr:blanked"
+TABLE = "Table"
 _COMPOSITE_TYPES = (PDC, MULTIBLOCK)
 _CATEGORIES = ("Vertices", "Lines", "Polygons", "Strips")
 
-# VTK cell ids with no meshio++ type, named so the refusal says what it is.
-_UNREADABLE_VTK_TYPES = {
-    0: "empty cell",
-    2: "poly-vertex",
-    4: "poly-line",
-    6: "triangle-strip",
-    11: "voxel",
-}
 _VTK_POLYHEDRON = 42
 
 
@@ -131,11 +130,6 @@ def _check_version(grp):
         )
 
 
-def _friendly_type(vtk_type):
-    name = _UNREADABLE_VTK_TYPES.get(vtk_type)
-    return f"{name} (VTK type {vtk_type})" if name else f"VTK type {vtk_type}"
-
-
 # --------------------------------------------------------------------------- #
 # Steps                                                                        #
 # --------------------------------------------------------------------------- #
@@ -165,6 +159,17 @@ class _Steps:
                     "meshio++: vtkhdf: NSteps is zero; the file has no data"
                 )
 
+    def level(self, lv):
+        """The offset tables of one level of a transient ``OverlappingAMR``, which sit in
+        ``Steps/Level<lv>``."""
+        out = copy.copy(self)
+        name = f"Level{lv}"
+        if self.transient:
+            if name not in self.group:
+                raise ReadError(f"meshio++: vtkhdf: Steps has no {name} group")
+            out.group = self.group[name]
+        return out
+
     def resolve(self, time_step):
         """Step index for ``time_step`` (negative counts from the end)."""
         k = time_step + self.count if time_step < 0 else time_step
@@ -192,11 +197,13 @@ class _Steps:
         """Start row of array ``name`` for step ``k`` (``None`` = static array)."""
         if not self.transient:
             return None
-        table = f"{kind}DataOffsets"
-        if table not in self.group or name not in self.group[table]:
-            return None
-        ds = self.group[table][name]
-        return int(ds[k]) if k < ds.shape[0] else None
+        # The specification spells the table one "RowDataOffets" in places, and
+        # vtkHDFReader asks for a singular one in an OverlappingAMR.
+        for table in (f"{kind}DataOffsets", f"{kind}DataOffset", f"{kind}DataOffets"):
+            if table in self.group and name in self.group[table]:
+                ds = self.group[table][name]
+                return int(ds[k]) if k < ds.shape[0] else None
+        return None
 
     def parts(self, k, total):
         """``(first piece, piece count)`` of step ``k`` among ``total`` pieces."""
@@ -335,15 +342,15 @@ def _build_cells(conn, ends, types, poly, raw, lenient, piece_of_cell=None):
                 )
             continue
         meshio_type = vtk_to_meshio_type.get(vtk_type)
-        if meshio_type is None or vtk_type == 0:
+        if meshio_type is None:
             if not lenient:
                 raise ReadError(
-                    f"meshio++: vtkhdf: {_friendly_type(vtk_type)} has no meshio++ "
+                    f"meshio++: vtkhdf: VTK type {vtk_type} has no meshio++ "
                     "cell type; pass lenient=True to skip such cells"
                 )
             warn(
                 f"meshio++: vtkhdf: skipping {b - a} cell(s) of "
-                f"{_friendly_type(vtk_type)}."
+                f"VTK type {vtk_type}."
             )
             perm[a:b] = -1
             continue
@@ -537,18 +544,11 @@ def _read_dataset(g, kind, k, steps, only, points_only, arrays, lenient):
                 sub, steps, k, col, part0, first, cnt, pt_starts
             )
             sizes = np.diff(np.concatenate(([0], ends_c)))
-            if cat == "Vertices":
-                t = np.where(sizes == 1, 1, 2)
-            elif cat == "Lines":
-                t = np.where(sizes == 2, 3, 4)
-            elif cat == "Polygons":
-                t = np.where(sizes == 3, 5, np.where(sizes == 4, 9, 7))
-            else:
-                t = np.full(sizes.shape, 6)
+            t = poly_cell_types(col, sizes)
             sizes_l.append(sizes)
             starts_l.append(ends_c - sizes + base)
             conn_l.append(conn_c)
-            types_l.append(t.astype(np.int64))
+            types_l.append(t)
             piece_l.append(np.repeat(np.arange(cnt), ncells_c))
             cat_l.append(np.full(sizes.shape, col))
             base += conn_c.size
@@ -587,6 +587,13 @@ def _read_dataset(g, kind, k, steps, only, points_only, arrays, lenient):
                     g, "Point", name, steps, k, in_step_pts, n_pts
                 )
 
+    split = split_cells(conn, ends, types)
+    if split is not None:
+        conn, ends, types, parent = split
+        piece_of_cell = piece_of_cell[parent]
+        cell_raw = {name: arr[parent] for name, arr in cell_raw.items()}
+        if poly is not None:
+            poly = (*poly[:3], poly[3][parent])
     blocks, cell_data, perm = _build_cells(
         conn, ends, types, poly, cell_raw, lenient, piece_of_cell
     )
@@ -695,6 +702,29 @@ def _crt_keys(node):
     return list(node.keys())
 
 
+def _name_attr(obj):
+    """The optional ``Name`` attribute (version 2.10) of a block or an assembly
+    group, which overrides its HDF5 name; ``None`` when absent or empty."""
+    if "Name" not in obj.attrs:
+        return None
+    value = obj.attrs["Name"]
+    if isinstance(value, np.ndarray):
+        value = value.ravel()[0] if value.size else b""
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", "replace")
+    return str(value) or None
+
+
+def _node_name(name):
+    """``name`` as VTK turns it into a ``vtkDataAssembly`` node name
+    (``MakeValidNodeName``): other characters than letters, digits, ``_``, ``-`` and
+    ``.`` go, and a first one that is no letter or ``_`` gets a ``_`` before it."""
+    kept = "".join(c for c in name if c.isascii() and (c.isalnum() or c in "_-."))
+    if kept and not (kept[0].isalpha() or kept[0] == "_"):
+        kept = "_" + kept
+    return kept
+
+
 def _composite_blocks(g, kind):
     """``[(name, block group)]`` in read order for a composite ``VTKHDF`` group."""
     import h5py
@@ -702,7 +732,9 @@ def _composite_blocks(g, kind):
     entries = []
     if "Assembly" in g:
 
-        def walk(node, prefix):
+        def walk(node, prefix, shown, depth, group_name=None):
+            # ``prefix`` is the path of HDF5 names, ``shown`` the one of ``Name``
+            # attributes (version 2.10), which override them.
             for name in _crt_keys(node):
                 link = node.get(name, getlink=True)
                 if isinstance(link, h5py.SoftLink):
@@ -713,11 +745,29 @@ def _composite_blocks(g, kind):
                             f"meshio++: vtkhdf: Assembly link '{prefix}{name}' points "
                             f"at '{link.path}', which does not exist"
                         ) from exc
-                    entries.append((name, prefix + name, target))
+                    own = _name_attr(target)
+                    wrapper = (
+                        kind == PDC and depth == 1 and prefix[:-1] == _node_name(name)
+                    )
+                    if wrapper or (kind == PDC and prefix == name + "/"):
+                        # The group a PartitionedDataSetCollection puts around
+                        # each block carries the block's own name.
+                        shown_name = own or group_name or name
+                    else:
+                        shown_name = shown + (own or name)
+                    entries.append((shown_name, prefix + name, target))
                 else:
-                    walk(node[name], prefix + name + "/")
+                    child = node[name]
+                    own = _name_attr(child)
+                    walk(
+                        child,
+                        prefix + name + "/",
+                        shown + (own or name) + "/",
+                        depth + 1,
+                        own,
+                    )
 
-        walk(g["Assembly"], "")
+        walk(g["Assembly"], "", "", 0)
     else:
         for name in _crt_keys(g):
             obj = g[name]
@@ -726,7 +776,7 @@ def _composite_blocks(g, kind):
                 and isinstance(obj, h5py.Group)
                 and "Type" in obj.attrs
             ):
-                entries.append((name, name, obj))
+                entries.append((_name_attr(obj) or name, name, obj))
     if len({e[0] for e in entries}) != len(entries):
         entries = [(path, path, grp) for _n, path, grp in entries]
     if kind == PDC and entries and all("Index" in e[2].attrs for e in entries):
@@ -765,6 +815,17 @@ def _composite_step_count(blocks):
     return count, values
 
 
+def _read_block(g, kind, k, steps, only, points_only, arrays, lenient):
+    """A composite's block, as :func:`_read_dataset` gives one. A lattice's annotation
+    goes: the blocks of the merged mesh are no longer the file's."""
+    if kind in _LEAF_TYPES:
+        return _read_dataset(g, kind, k, steps, only, points_only, arrays, lenient)
+    mesh = _read_image_data(g, k, points_only, arrays, kind)
+    mesh.field_data.pop("meshio:structured:0", None)
+    rows = np.arange(sum(len(cb) for cb in mesh.cells), dtype=np.int64)
+    return mesh, np.zeros_like(rows), rows
+
+
 def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
     blocks = _composite_blocks(g, kind)
     root_steps = _check_no_time(g, ROOT)
@@ -780,23 +841,19 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
     plan = []
     for name, bg in blocks:
         btype = _text_attr(bg, "Type")
-        if btype not in _LEAF_TYPES:
+        if btype not in _LEAF_TYPES + _LATTICE_TYPES:
             raise ReadError(
-                f"meshio++: vtkhdf: composite block '{name}' has Type "
-                f"'{btype}'; only UnstructuredGrid and PolyData blocks are supported"
+                f"meshio++: vtkhdf: composite block '{name}' has Type '{btype}'; only "
+                f"{', '.join(_LEAF_TYPES + _LATTICE_TYPES)} blocks are supported"
             )
         steps = _Steps(bg)
         k = step if steps.count > 1 else 0
-        plan.append(
-            (
-                name,
-                bg,
-                btype,
-                steps,
-                steps.parts(k, _ints(bg, "NumberOfPoints").size)[1],
-                k,
-            )
+        nparts = (
+            steps.parts(k, _ints(bg, "NumberOfPoints").size)[1]
+            if btype in _LEAF_TYPES
+            else 1
         )
+        plan.append((name, bg, btype, steps, nparts, k))
 
     fd = {}
     if "FieldData" in g:
@@ -812,7 +869,7 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
             )
         for name, bg, btype, steps, nparts, k in plan:
             if flat < nparts:
-                mesh, _, _ = _read_dataset(
+                mesh, _, _ = _read_block(
                     bg, btype, k, steps, flat, points_only, arrays, lenient
                 )
                 mesh.field_data.update(fd)
@@ -821,7 +878,7 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
 
     read = []
     for name, bg, btype, steps, nparts, k in plan:
-        mesh, piece_of_cell, perm = _read_dataset(
+        mesh, piece_of_cell, perm = _read_block(
             bg, btype, k, steps, None, points_only, arrays, lenient
         )
         read.append((name, mesh, piece_of_cell, perm, nparts))
@@ -856,6 +913,7 @@ def _read_composite(g, kind, time_step, piece, points_only, arrays, lenient):
         cell_start += n
     if values is not None:
         out.time_values = [float(v) for v in values]
+        out.field_data[TIME_KEY] = np.array([out.time_values[step]])
     return out
 
 
@@ -866,22 +924,19 @@ def _read_amr(g, time_step, points_only, arrays):
     the level's ``PointData``/``CellData`` arrays concatenated box after box (x
     fastest within a box), as vtkHDFReader reads them. One block per level;
     ``vtkhdf:amr:level`` names each cell's level and ``vtkhdf:amr:blanked`` (uint8)
-    flags a cell a finer level's box covers. Twin of ``vtkhdf_read_amr``."""
-    from .._grid import lattice_cells
-
-    if "Steps" in g:
-        raise ReadError("meshio++: vtkhdf: a transient OverlappingAMR file is not read")
-    if time_step not in (0, -1):
-        raise ReadError(
-            f"meshio++: vtkhdf: time_step {time_step} is out of range; the file has "
-            "1 step(s)"
-        )
+    flags a cell a finer level's box covers. A transient file names each step's boxes
+    and rows in ``Steps/Level<k>``, and may have fewer levels at one step than at
+    another. Twin of ``vtkhdf_read_amr``."""
+    steps = _Steps(g)
+    step = steps.resolve(time_step)
     if "Origin" not in g.attrs:
         raise ReadError("meshio++: vtkhdf: OverlappingAMR has no Origin attribute")
     origin = np.asarray(g.attrs["Origin"], dtype=np.float64).reshape(-1)
     levels = []
+    offsets = []
     while f"Level{len(levels)}" in g:
         lg = g[f"Level{len(levels)}"]
+        tables = steps.level(len(levels))
         if "Spacing" not in lg.attrs or "AMRBox" not in lg:
             raise ReadError(
                 f"meshio++: vtkhdf: Level{len(levels)} needs a Spacing attribute and an "
@@ -892,74 +947,63 @@ def _read_amr(g, time_step, points_only, arrays):
             raise ReadError(
                 f"meshio++: vtkhdf: Level{len(levels)}/AMRBox is not a multiple of 6"
             )
+        boxes = boxes.reshape(-1, 6)
+        if steps.transient:
+            # The specification's prose has the plural names, vtkHDFReader the others.
+            first, count = (
+                next((v for v in found if v is not None), None)
+                for found in (
+                    [tables.scalar(name, step) for name in names]
+                    for names in (
+                        ("AMRBoxOffset", "AMRBoxOffsets"),
+                        ("NumberOfAMRBox", "NumberOfAMRBoxes"),
+                    )
+                )
+            )
+            if first is None or count is None or not 0 <= first <= len(boxes) - count:
+                raise ReadError(
+                    f"meshio++: vtkhdf: Steps/Level{len(levels)} does not name the "
+                    f"boxes of step {step}"
+                )
+            if count <= 0:
+                break
+            boxes = boxes[first : first + count]
         spacing = np.asarray(lg.attrs["Spacing"], dtype=np.float64).reshape(-1)
-        levels.append((lg, boxes.reshape(-1, 6), spacing))
+        levels.append((lg, boxes, spacing))
+        offsets.append(tables)
     if not levels or origin.size != 3:
         raise ReadError("meshio++: vtkhdf: OverlappingAMR has no Level0 or no Origin")
 
-    all_points, blocks, level_of, blanked = [], [], [], []
-    point_arrays, cell_arrays, offset = {}, {}, 0
-    for lv, (lg, boxes, spacing) in enumerate(levels):
-        conns, cell_type, covered = [], None, []
-        finer = levels[lv + 1] if lv + 1 < len(levels) else None
-        if finer is not None:
-            ratio = np.maximum(np.rint(spacing / finer[2]).astype(np.int64), 1)
-            coarse = [
-                (b[0::2] // ratio, b[1::2] // ratio) for b in finer[1]
-            ]  # finer boxes in this level's cell indices
-        for box in boxes:
-            lo, hi = box[0::2], box[1::2]
-            cells = np.maximum(hi - lo + 1, 0)
-            nodes = cells + 1
-            k, j, i = np.meshgrid(*(np.arange(n) for n in nodes[::-1]), indexing="ij")
-            index = np.stack([i.ravel(), j.ravel(), k.ravel()], 1) + lo
-            all_points.append(origin + index * spacing)
-            ctype, conn = lattice_cells(*nodes)
-            cell_type = cell_type or ctype
-            if ctype != cell_type:
-                raise ReadError(
-                    f"meshio++: vtkhdf: Level{lv} mixes boxes of different dimensions"
-                )
-            conns.append(conn + offset)
-            offset += int(np.prod(nodes))
-            ck, cj, ci = np.meshgrid(
-                *(np.arange(n) for n in np.maximum(cells, 1)[::-1]), indexing="ij"
-            )
-            cidx = np.stack([ci.ravel(), cj.ravel(), ck.ravel()], 1) + lo
-            mask = np.zeros(len(cidx), dtype=bool)
-            if finer is not None:
-                for clo, chi in coarse:
-                    mask |= np.all((cidx >= clo) & (cidx <= chi), axis=1)
-            covered.append(mask)
-        conn = np.concatenate(conns) if conns else np.zeros((0, 8), np.int64)
-        blocks.append((cell_type or "hexahedron", conn))
-        level_of.append(np.full(len(conn), lv, dtype=np.int64))
-        blanked.append(
-            np.concatenate(covered).astype(np.uint8) if covered else conn[:0, 0]
+    tables = [
+        ([(b[0::2], b[1::2]) for b in boxes], spacing) for _, boxes, spacing in levels
+    ]
+    points, blocks, blanked, num_nodes = build(origin, tables)
+    if len(blocks) < len(levels):
+        raise ReadError(
+            f"meshio++: vtkhdf: Level{len(blocks)} mixes boxes of different dimensions"
         )
-        nodes_here = sum(
-            int(np.prod(np.maximum(b[1::2] - b[0::2] + 1, 0) + 1)) for b in boxes
-        )
+    level_of = [np.full(len(c), lv, dtype=np.int64) for lv, (_, c) in enumerate(blocks)]
+    point_arrays, cell_arrays = {}, {}
+    for lv, (lg, _, _) in enumerate(levels):
         for group, store, rows in (
-            ("PointData", point_arrays, nodes_here),
-            ("CellData", cell_arrays, len(conn)),
+            ("PointData", point_arrays, num_nodes[lv]),
+            ("CellData", cell_arrays, len(blocks[lv][1])),
         ):
             if group not in lg:
                 continue
             for name in _wanted(list(lg[group]), arrays, points_only):
-                data = np.asarray(lg[group][name][()])
+                data = lg[group][name]
+                start = offsets[lv].data_start(group[: -len("Data")], name, step)
+                if start is None:
+                    data = np.asarray(data[()])
+                else:
+                    data = np.asarray(data[start : start + rows] if start >= 0 else [])
                 if len(data) != rows:
                     raise ReadError(
                         f"meshio++: vtkhdf: Level{lv}/{group}/{name} holds {len(data)} "
                         f"values, not the {rows} of its boxes"
                     )
                 store.setdefault(name, {})[lv] = data
-    points = np.concatenate(all_points) if all_points else np.zeros((0, 3))
-    nodes_per_level = []
-    for _lg, boxes, _sp in levels:
-        nodes_per_level.append(
-            sum(int(np.prod(np.maximum(b[1::2] - b[0::2] + 1, 0) + 1)) for b in boxes)
-        )
 
     def fill(per_level, lv, rows):
         if lv in per_level:
@@ -968,7 +1012,7 @@ def _read_amr(g, time_step, points_only, arrays):
         return np.zeros((rows,) + like.shape[1:], like.dtype)
 
     point_data = {
-        name: np.concatenate([fill(per, lv, n) for lv, n in enumerate(nodes_per_level)])
+        name: np.concatenate([fill(per, lv, n) for lv, n in enumerate(num_nodes)])
         for name, per in point_arrays.items()
     }
     cell_data = {
@@ -979,14 +1023,30 @@ def _read_amr(g, time_step, points_only, arrays):
         cell_data[AMR_LEVEL] = level_of
     if not points_only and _wanted([AMR_BLANKED], arrays, points_only):
         cell_data[AMR_BLANKED] = blanked
-    return Mesh(points, blocks, point_data=point_data, cell_data=cell_data)
+    mesh = Mesh(points, blocks, point_data=point_data, cell_data=cell_data)
+    if steps.values is not None:
+        mesh.field_data[TIME_KEY] = np.array([steps.time(step)])
+        mesh.time_values = [float(v) for v in steps.values]
+    return mesh
 
 
-def _structured_points(g, kind):
+def _structured_rows(ds, start, count, name):
+    """``count`` leading rows of ``ds`` from ``start`` on."""
+    if start < 0 or start + count > ds.shape[0]:
+        raise ReadError(
+            f"meshio++: vtkhdf: {name} holds {ds.shape[0]} rows; this step needs "
+            f"rows [{start}, {start + count})"
+        )
+    return np.asarray(ds[start : start + count], dtype=np.float64)
+
+
+def _structured_points(g, kind, steps, k):
     """``(points, (ni, nj, nk))`` of a ``StructuredGrid`` (``Points`` shaped
     ``(nk, nj, ni, 3)``) or ``RectilinearGrid`` (``X/Y/ZCoordinates``) group, whose
     ``Dimensions`` attribute holds the point counts, as VTK's ``vtkHDFWriter``
-    writes them."""
+    writes them. In a transient file ``Steps/<X|Y|Z>CoordinatesOffsets`` names step
+    ``k``'s first value and ``Steps/PointOffsets`` its entry of the leading axis
+    ``Points`` then has; without them the geometry is static."""
     if "Dimensions" not in g.attrs:
         raise ReadError(f"meshio++: vtkhdf: {kind} has no Dimensions attribute")
     dims = np.asarray(g.attrs["Dimensions"], dtype=np.int64).reshape(-1)
@@ -996,7 +1056,12 @@ def _structured_points(g, kind):
     if kind == STRUCTURED_GRID:
         if "Points" not in g:
             raise ReadError("meshio++: vtkhdf: StructuredGrid has no Points dataset")
-        points = np.asarray(g["Points"][()], dtype=np.float64).reshape(-1, 3)
+        ds = g["Points"]
+        if ds.ndim == 5:
+            at = steps.scalar("PointOffsets", k) or 0
+            points = _structured_rows(ds, at, 1, "Points").reshape(-1, 3)
+        else:
+            points = np.asarray(ds[()], dtype=np.float64).reshape(-1, 3)
         if len(points) != ni * nj * nk:
             raise ReadError(
                 f"meshio++: vtkhdf: Points holds {len(points)} points, not the "
@@ -1007,7 +1072,12 @@ def _structured_points(g, kind):
     for name, n in (("XCoordinates", ni), ("YCoordinates", nj), ("ZCoordinates", nk)):
         if name not in g:
             raise ReadError(f"meshio++: vtkhdf: RectilinearGrid has no {name} dataset")
-        values = np.asarray(g[name][()], dtype=np.float64).reshape(-1)
+        ds = g[name]
+        at = steps.scalar(f"{name}Offsets", k)
+        if at is not None and ds.ndim == 1:
+            values = _structured_rows(ds, at, n, name)
+        else:
+            values = np.asarray(ds[()], dtype=np.float64).reshape(-1)
         if values.size != n:
             raise ReadError(
                 f"meshio++: vtkhdf: {name} holds {values.size} values, not {n}"
@@ -1025,18 +1095,14 @@ def _read_image_data(g, time_step, points_only, arrays, kind="ImageData"):
     point). A transient file (a ``Steps`` group, as VTK's ``vtkHDFWriter`` writes
     one) stacks the images of a temporal array on a leading axis, with
     ``Steps/<Point|Cell>DataOffsets/<name>`` naming each step's image; an array
-    without offsets is static. ``StructuredGrid`` and ``RectilinearGrid`` (static)
-    take their points from ``Points`` or the three coordinate arrays instead. Twin of
+    without offsets is static. ``StructuredGrid`` and ``RectilinearGrid`` take
+    their points from ``Points`` or the three coordinate arrays instead. Twin of
     ``vtkhdf_read_image_data``."""
 
     steps = _Steps(g)
     k = steps.resolve(time_step)
     if kind != IMAGE_DATA:
-        if steps.transient:
-            raise ReadError(
-                f"meshio++: vtkhdf: a transient {kind} file is not read yet"
-            )
-        points, (ni, nj, nk) = _structured_points(g, kind)
+        points, (ni, nj, nk) = _structured_points(g, kind, steps, k)
         return _lattice_with_data(g, points, ni, nj, nk, steps, k, points_only, arrays)
     for need in ("WholeExtent", "Origin", "Spacing"):
         if need not in g.attrs:
@@ -1101,7 +1167,12 @@ def _lattice_with_data(g, points, ni, nj, nk, steps, k, points_only, arrays):
         [(cell_type, conn)] if num_cells else [],
         point_data=groups("PointData", num_points),
         cell_data={key: [v] for key, v in groups("CellData", num_cells).items()},
+        field_data=_read_field_data(g, steps, k, arrays, points_only),
     )
+    if num_cells:
+        mesh.field_data["meshio:structured:0"] = np.array([ni, nj, nk], dtype=np.int64)
+    if steps.values is not None:
+        mesh.field_data[TIME_KEY] = np.array([steps.time(k)])
     if steps.transient and steps.values is not None:
         mesh.time_values = [float(v) for v in steps.values]
     return mesh
@@ -1126,13 +1197,10 @@ def read(
         the end). ``None`` (default) merges every piece into one mesh and attaches
         one cell region per piece, named ``piece_<i>`` (``<block>`` for a
         composite's blocks).
-    :param lenient: skip cells with no meshio++ type (poly-vertex, poly-line,
-        triangle strips, ...) with a warning instead of raising.
+    :param lenient: skip cells of a VTK type meshio++ has none for, with a warning, instead of raising.
     """
-    import h5py
-
     try:
-        f = h5py.File(filename if is_buffer(filename, "r") else str(filename), "r")
+        f = open_hdf5(filename if is_buffer(filename, "r") else str(filename))
     except OSError as exc:
         raise ReadError(
             f"meshio++: vtkhdf: cannot open '{filename}' as an HDF5 file ({exc})"
@@ -1152,6 +1220,8 @@ def read(
             )
         if kind in _LATTICE_TYPES:
             return _read_image_data(g, time_step, points_only, arrays, kind)
+        if kind == TABLE:
+            return _read_table(g, time_step, points_only, arrays)
         if kind == OVERLAPPING_AMR:
             return _read_amr(g, time_step, points_only, arrays)
         if kind not in _LEAF_TYPES:
@@ -1193,10 +1263,16 @@ def _has_polyhedra(mesh):
     return any(cb.type.startswith("polyhedron") for cb in mesh.cells)
 
 
-def _needed_version(kind, has_poly):
+def _needed_version(kind, has_poly, share_faces=False):
     """The oldest VTKHDF version that can express the file being written."""
+    if has_poly and share_faces:
+        return (2, 9)  # the first with -(n + 1) ids for a shared face
     if has_poly:
         return (2, 5)
+    if kind in (STRUCTURED_GRID, RECTILINEAR_GRID):
+        return (2, 7)
+    if kind == OVERLAPPING_AMR:
+        return (2, 2)
     if kind in _COMPOSITE_TYPES:
         return (2, 1)
     if kind == POLY_DATA:
@@ -1204,9 +1280,9 @@ def _needed_version(kind, has_poly):
     return (1, 0)
 
 
-def _resolve_version(version, kind, has_poly):
+def _resolve_version(version, kind, has_poly, share_faces=False):
     """``(major, minor)`` to write: the feature-derived minimum unless pinned."""
-    needed = _needed_version(kind, has_poly)
+    needed = _needed_version(kind, has_poly, share_faces)
     if version is None:
         # Never a fixed maximum: the widest reader compatibility is the oldest
         # version that covers the features used. UnstructuredGrid is written as
@@ -1229,6 +1305,8 @@ def _resolve_version(version, kind, has_poly):
         )
     if v < needed:
         feature = "polyhedral cells" if has_poly else f"Type '{kind}'"
+        if has_poly and share_faces:
+            feature = "a shared polyhedron face"
         raise WriteError(
             f"meshio++: vtkhdf: {feature} needs VTKHDF {needed[0]}.{needed[1]} or "
             f"newer; version {v[0]}.{v[1]} cannot express it"
@@ -1286,6 +1364,42 @@ def _data_array(name, arr, what):
     return a
 
 
+def _read_table(g, time_step, points_only, arrays):
+    """A ``Table`` (version 2.8): the columns of ``RowData`` as ``field_data`` of a
+    mesh with no points and no cells, ``NumberOfRows`` rows of the asked step each
+    (``Steps/RowDataOffsets/<column>`` names its first row; a column without one is
+    static). A column that is not numeric is skipped with a warning. Twin of
+    ``vtkhdf_read_table``."""
+    steps = _Steps(g)
+    k = steps.resolve(time_step)
+    rows = _ints(g, "NumberOfRows")
+    if rows.size == 0:
+        raise ReadError("meshio++: vtkhdf: NumberOfRows is empty")
+    count = int(rows[min(k, rows.size - 1)])
+    if count < 0:
+        raise ReadError("meshio++: vtkhdf: negative NumberOfRows")
+    out = {}
+    if "RowData" in g:
+        for name in _wanted(list(g["RowData"]), arrays, points_only):
+            ds = g["RowData"][name]
+            if ds.dtype.kind not in "iuf":
+                warn(f"meshio++: vtkhdf: skipping column '{name}': it is not numeric")
+                continue
+            start = steps.data_start("Row", name, k) or 0
+            if start < 0 or start + count > ds.shape[0]:
+                raise ReadError(
+                    f"meshio++: vtkhdf: RowData/{name} has {ds.shape[0]} rows; step "
+                    f"{k} needs rows [{start}, {start + count})"
+                )
+            out[name] = np.asarray(ds[start : start + count])
+    if steps.values is not None:
+        out[TIME_KEY] = np.array([steps.time(k)])
+    mesh = Mesh(np.zeros((0, 3), dtype=np.float64), [], field_data=out)
+    if steps.values is not None:
+        mesh.time_values = [float(v) for v in steps.values]
+    return mesh
+
+
 def _raw_cell_data(mesh, order=None):
     """``cell_data`` concatenated over blocks (in ``order`` if given)."""
     out = {}
@@ -1338,10 +1452,10 @@ def _points3(mesh):
     return pts
 
 
-def _ug_arrays(mesh):
+def _ug_arrays(mesh, share_faces=False):
     """Flat VTK arrays for an UnstructuredGrid: conn, sizes, types, polyhedron data."""
     conn, sizes, types = [], [], []
-    face_rows, face_sizes, faces_per_cell = [], [], []
+    table, faces_per_cell = FaceTable(share_faces), []
     has_poly = False
     for cb in mesh.cells:
         n = len(cb)
@@ -1357,8 +1471,8 @@ def _ug_arrays(mesh):
                 )
                 conn.append(nodes)
                 sizes.append(np.array([nodes.size]))
-                face_rows.extend(faces)
-                face_sizes.extend(f.size for f in faces)
+                for face in faces:
+                    table.add(face)
                 faces_per_cell.append(len(faces))
             types.append(np.full(n, _VTK_POLYHEDRON, dtype=np.uint8))
             continue
@@ -1388,19 +1502,17 @@ def _ug_arrays(mesh):
     }
     out["Offsets"] = _int64(np.concatenate(([0], np.cumsum(out["sizes"]))))
     if has_poly:
-        out["FaceConnectivity"] = (
-            _int64(np.concatenate(face_rows)) if face_rows else _int64([])
+        out["FaceConnectivity"], out["FaceOffsets"], out["PolyhedronToFaces"] = (
+            _int64(a) for a in table.arrays()
         )
-        out["FaceOffsets"] = _int64(np.concatenate(([0], np.cumsum(face_sizes))))
-        out["PolyhedronToFaces"] = _int64(np.arange(len(face_rows)))
         out["PolyhedronOffsets"] = _int64(
             np.concatenate(([0], np.cumsum(faces_per_cell)))
         )
     return out
 
 
-def _write_unstructured(grp, mesh, gzip):
-    a = _ug_arrays(mesh)
+def _write_unstructured(grp, mesh, gzip, share_faces=False):
+    a = _ug_arrays(mesh, share_faces)
     pts = _points3(mesh)
     _ds(grp, "NumberOfPoints", _int64([len(pts)]), None)
     _ds(grp, "NumberOfCells", _int64([a["Types"].size]), None)
@@ -1498,6 +1610,41 @@ def _write_image(grp, mesh, gzip, version):
     grp.attrs.create("Origin", np.asarray(origin, dtype="<f8"))
     grp.attrs.create("Spacing", np.asarray(spacing, dtype="<f8"))
     grp.attrs.create("Direction", np.eye(3, dtype="<f8").reshape(-1))
+    _write_lattice_data(grp, mesh, dims, gzip)
+
+
+def _write_amr(grp, mesh, gzip, version):
+    """An ``OverlappingAMR`` group from the mesh :func:`_read_amr` makes: one block of
+    hexahedra per level, finer level after coarser one, each made of boxes that keep
+    their own nodes. The blanking is not stored, a reader derives it from the boxes.
+    Twin of ``vtkhdf_write_amr_group``."""
+    origin, levels, first_node = recover(
+        mesh,
+        False,
+        "meshio++: vtkhdf: OverlappingAMR",
+        "; write the mesh as an UnstructuredGrid instead",
+    )
+    grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
+    _write_type_attr(grp, OVERLAPPING_AMR)
+    grp.attrs.create("Origin", np.asarray(origin, dtype="<f8"))
+    for lv, (boxes, spacing) in enumerate(levels):
+        table = np.array([np.stack(box, 1).ravel() for box in boxes], dtype=np.int32)
+        lg = grp.create_group(f"Level{lv}")
+        lg.attrs.create("Spacing", np.asarray(spacing, dtype="<f8"))
+        _ds(lg, "AMRBox", table, gzip)
+        pd = lg.create_group("PointData")
+        for name, arr in mesh.point_data.items():
+            part = np.asarray(arr)[first_node[lv] : first_node[lv + 1]]
+            _ds(pd, name, _data_array(name, part, "point_data"), gzip)
+        cd = lg.create_group("CellData")
+        for name, arrs in mesh.cell_data.items():
+            if name not in (AMR_LEVEL, AMR_BLANKED):
+                _ds(cd, name, _data_array(name, arrs[lv], "cell_data"), gzip)
+        lg.create_group("FieldData")
+
+
+def _write_lattice_data(grp, mesh, dims, gzip):
+    """The arrays of a lattice of ``dims`` cells, shaped ``(nz, ny, nx[, c])``."""
 
     def image(arr, n, what, name):
         a = _data_array(name, arr, what)
@@ -1513,6 +1660,8 @@ def _write_image(grp, mesh, gzip, version):
             _ds(cd, name, image(arrs[0], dims, "cell_data", name), gzip)
     fd = grp.create_group("FieldData")
     for name, arr in mesh.field_data.items():
+        if name.startswith("meshio:structured:"):
+            continue  # the reader derives it from the dimensions
         try:
             a = _data_array(name, arr, "field_data")
         except WriteError as exc:
@@ -1521,15 +1670,60 @@ def _write_image(grp, mesh, gzip, version):
         _ds(fd, name, a, gzip)
 
 
-def _write_leaf(grp, mesh, kind, gzip, version):
+def _write_structured(grp, mesh, kind, gzip, version):
+    """A ``RectilinearGrid`` or ``StructuredGrid`` group, the layout of VTK's
+    ``vtkHDFWriter``: ``Dimensions`` (point counts), ``X/Y/ZCoordinates`` or
+    ``Points`` shaped ``(nz, ny, nx, 3)``, and the arrays of an ``ImageData``. Twin
+    of ``vtkhdf_write_structured_group``."""
+    from .._grid import curvilinear_from_mesh, rectilinear_from_mesh
+
+    if kind == RECTILINEAR_GRID:
+        rec = rectilinear_from_mesh(mesh)
+        dims = None if rec is None else rec[0]
+        need = "whose points lie on strictly increasing axis-aligned planes"
+    else:
+        dims = curvilinear_from_mesh(mesh)
+        need = "annotated with field_data['meshio:structured:0'] or uniform"
+    if dims is None:
+        raise WriteError(
+            f"meshio++: vtkhdf: {kind} needs a dense structured grid: one hexahedron "
+            f"block {need}; write this mesh as an UnstructuredGrid instead"
+        )
+    dims = [int(v) for v in dims]
+    grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
+    _write_type_attr(grp, kind)
+    grp.attrs.create("Dimensions", np.asarray([d + 1 for d in dims], dtype="<i8"))
+    if kind == RECTILINEAR_GRID:
+        for name, values in zip(
+            ("XCoordinates", "YCoordinates", "ZCoordinates"), rec[1:]
+        ):
+            _ds(grp, name, np.asarray(values, dtype=np.float64), gzip)
+    else:
+        points = _points3(mesh)
+        _ds(
+            grp,
+            "Points",
+            points.reshape(dims[2] + 1, dims[1] + 1, dims[0] + 1, 3),
+            gzip,
+        )
+    _write_lattice_data(grp, mesh, dims, gzip)
+
+
+def _write_leaf(grp, mesh, kind, gzip, version, share_faces=False, data=True):
+    """One leaf dataset; ``data=False`` leaves its three data groups empty, for a
+    series that fills them a step at a time."""
     grp.attrs.create("Version", np.asarray(version, dtype="<i8"))
     _write_type_attr(grp, kind)
     raw = (
         _write_polydata(grp, mesh, gzip)
         if kind == POLY_DATA
-        else _write_unstructured(grp, mesh, gzip)
+        else _write_unstructured(grp, mesh, gzip, share_faces)
     )
-    _write_data_groups(grp, mesh, raw, gzip)
+    if data:
+        _write_data_groups(grp, mesh, raw, gzip)
+    else:
+        for name in ("PointData", "CellData", "FieldData"):
+            grp.create_group(name, track_order=True)
 
 
 # ---- composite: carve the mesh into blocks -------------------------------- #
@@ -1557,11 +1751,21 @@ def _remap(data, used):
     return out
 
 
-def _extract(mesh, idx):
-    """The sub-mesh of cells ``idx`` (sorted, block-major), pruned to its own points."""
+class _Piece(NamedTuple):
+    """One block of a composite: its name, the mesh's cells (sorted, block-major) and
+    points it holds, and the two as a mesh."""
+
+    name: str
+    cells: np.ndarray
+    points: np.ndarray
+    mesh: Mesh
+
+
+def _extract(name, mesh, idx):
+    """The cells ``idx`` (sorted, block-major), pruned to their own points."""
     idx = np.asarray(idx, dtype=np.int64)
     bounds = np.cumsum([0] + [len(cb) for cb in mesh.cells])
-    blocks, cell_data = [], {name: [] for name in mesh.cell_data}
+    blocks, cell_data = [], {key: [] for key in mesh.cell_data}
     for bi, cb in enumerate(mesh.cells):
         local = idx[(idx >= bounds[bi]) & (idx < bounds[bi + 1])] - bounds[bi]
         if local.size == 0:
@@ -1571,25 +1775,26 @@ def _extract(mesh, idx):
         else:
             data = [cb.data[i] for i in local]
         blocks.append((cb.type, data))
-        for name, lst in mesh.cell_data.items():
+        for key, lst in mesh.cell_data.items():
             if lst[bi] is None:
                 raise WriteError(
-                    f"meshio++: vtkhdf: cell_data '{name}' has no data for cell "
+                    f"meshio++: vtkhdf: cell_data '{key}' has no data for cell "
                     f"block {bi} ('{cb.type}')"
                 )
-            cell_data[name].append(np.asarray(lst[bi])[local])
+            cell_data[key].append(np.asarray(lst[bi])[local])
     ids = [_node_ids(d) for _t, d in blocks]
     used = np.unique(np.concatenate(ids)) if ids else np.zeros(0, dtype=np.int64)
-    return Mesh(
+    sub = Mesh(
         np.asarray(mesh.points)[used],
         [(t, _remap(d, used)) for t, d in blocks],
         point_data={n: np.asarray(v)[used] for n, v in mesh.point_data.items()},
         cell_data=cell_data,
     )
+    return _Piece(name, idx, used, sub)
 
 
 def _carve(mesh):
-    """``[(block name, sub-mesh)]`` for a composite write."""
+    """The ``_Piece`` of each block of a composite write."""
     total = sum(len(cb) for cb in mesh.cells)
     if total == 0:
         raise WriteError(
@@ -1613,7 +1818,7 @@ def _carve(mesh):
                     "'/' to name composite blocks"
                 )
             return [
-                (name, _extract(mesh, np.sort(np.asarray(r.entries, dtype=np.int64))))
+                _extract(name, mesh, np.sort(np.asarray(r.entries, dtype=np.int64)))
                 for name, r in zip(names, regions)
             ]
         warn(
@@ -1622,17 +1827,21 @@ def _carve(mesh):
         )
     bounds = np.cumsum([0] + [len(cb) for cb in mesh.cells])
     return [
-        (f"block_{i}", _extract(mesh, np.arange(bounds[i], bounds[i + 1])))
+        _extract(f"block_{i}", mesh, np.arange(bounds[i], bounds[i + 1]))
         for i in range(len(mesh.cells))
         if len(mesh.cells[i])
     ]
 
 
-def _write_composite(root, mesh, kind, gzip, version):
+def _write_composite(
+    root, mesh, kind, gzip, version, share_faces=False, data=True
+) -> list[_Piece]:
+    """The blocks and the ``Assembly`` that names them; returns what each block holds.
+    ``data`` as in :func:`_write_leaf`."""
     import h5py
 
     pieces = _carve(mesh)
-    for i, (name, sub) in enumerate(pieces):
+    for i, (name, _cells, _points, sub) in enumerate(pieces):
         # A composite's root group may hold only blocks and the Assembly (vtkHDFReader
         # reads every other root group as a block and then fails), so the mesh-wide
         # field_data rides on each block's own FieldData group instead.
@@ -1640,15 +1849,16 @@ def _write_composite(root, mesh, kind, gzip, version):
         bg = root.create_group(name, track_order=True)
         if kind == PDC:
             bg.attrs.create("Index", np.int64(i))
-        _write_leaf(bg, sub, UNSTRUCTURED_GRID, gzip, version)
+        _write_leaf(bg, sub, UNSTRUCTURED_GRID, gzip, version, share_faces, data)
     asm = root.create_group("Assembly", track_order=True)
-    for name, _sub in pieces:
+    for name, *_rest in pieces:
         target = f"/{ROOT}/{name}"
         if kind == PDC:
             node = asm.create_group(name, track_order=True)
             node[name] = h5py.SoftLink(target)
         else:
             asm[name] = h5py.SoftLink(target)
+    return pieces
 
 
 def write(
@@ -1658,6 +1868,7 @@ def write(
     compression_opts=4,
     dataset_type=UNSTRUCTURED_GRID,
     version=None,
+    share_faces=False,
 ):
     """Write a static VTKHDF file.
 
@@ -1665,18 +1876,24 @@ def write(
     :param compression_opts: gzip level 0-9.
     :param dataset_type: ``"UnstructuredGrid"`` (default), ``"PolyData"``,
         ``"ImageData"`` (a mesh that is a lattice only, as VTK writes one),
+        ``"RectilinearGrid"`` or ``"StructuredGrid"`` (one block of hexahedra that
+        is a dense grid, annotated with ``meshio:structured:0`` or uniform),
+        ``"OverlappingAMR"`` (one block of hexahedra per level, made of boxes, as a
+        read one is),
         ``"PartitionedDataSetCollection"`` or ``"MultiBlockDataSet"``. PolyData is
         never chosen automatically and refuses any cell that is not a vertex,
         line, triangle, quad or polygon. The composite types write one block per
         cell region (when the regions partition the cells) or per cell block.
     :param version: ``(major, minor)`` to declare; ``None`` writes the oldest
         version that covers the features used (2.0 for a plain mesh, 2.1 for a
-        composite, 2.5 with polyhedra). A pinned version too old for the content
+        composite, 2.2 for an AMR, 2.5 with polyhedra, 2.7 for a structured grid). A pinned version too old for the content
         raises.
+    :param share_faces: store a face of two polyhedra once (version 2.9, which
+        older VTK readers do not know).
     """
     import h5py
 
-    writable = _LEAF_TYPES + (IMAGE_DATA,) + _COMPOSITE_TYPES
+    writable = _LEAF_TYPES + _LATTICE_TYPES + (OVERLAPPING_AMR,) + _COMPOSITE_TYPES
     if dataset_type not in writable:
         raise WriteError(
             f"meshio++: vtkhdf: unknown dataset_type '{dataset_type}'; expected one "
@@ -1691,7 +1908,7 @@ def write(
         gzip = 4 if compression_opts is None else int(compression_opts)
         if not 0 <= gzip <= 9:
             raise WriteError("meshio++: vtkhdf: gzip level must be 0-9")
-    ver = _resolve_version(version, dataset_type, _has_polyhedra(mesh))
+    ver = _resolve_version(version, dataset_type, _has_polyhedra(mesh), share_faces)
 
     with h5py.File(filename if is_buffer(filename, "w") else str(filename), "w") as f:
         root = f.create_group(ROOT, track_order=True)
@@ -1699,10 +1916,14 @@ def write(
         if dataset_type in _COMPOSITE_TYPES:
             root.attrs.create("Version", np.asarray(ver, dtype="<i8"))
             _write_type_attr(root, dataset_type)
-            _write_composite(root, mesh, dataset_type, gzip, ver)
+            _write_composite(root, mesh, dataset_type, gzip, ver, share_faces)
         elif dataset_type == IMAGE_DATA:
             _write_image(root, mesh, gzip, ver)
+        elif dataset_type == OVERLAPPING_AMR:
+            _write_amr(root, mesh, gzip, ver)
+        elif dataset_type in _LATTICE_TYPES:
+            _write_structured(root, mesh, dataset_type, gzip, ver)
         else:
-            _write_leaf(root, mesh, dataset_type, gzip, ver)
+            _write_leaf(root, mesh, dataset_type, gzip, ver, share_faces)
         if provenance:
             root.attrs[PROVENANCE_ATTR] = provenance

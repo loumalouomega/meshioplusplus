@@ -36,8 +36,7 @@
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/operations/convert_cells.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// How `simplexify_ex` treated the polyhedra it met.
 struct SimplexifyCounts {
@@ -53,5 +52,4 @@ struct SimplexifyCounts {
 ConvertCellsResult simplexify_ex(const Mesh& rMesh, bool RecordParentIds, bool ExactTets,
                                  SimplexifyCounts* pCounts);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

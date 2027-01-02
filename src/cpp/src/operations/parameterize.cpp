@@ -552,7 +552,7 @@ ParameterizeResult parameterize(const Mesh& rMesh, const ParameterizeOptions& rO
             throw std::invalid_argument(op + ": '" + type +
                                         "' cells make a volume; take its surface with "
                                         "extract_surface first");
-        } else if (d == 2 || type.rfind("polygon", 0) == 0) {
+        } else if (d == 2 || type.starts_with("polygon")) {
             throw std::invalid_argument(
                 op + ": '" + type +
                 "' cells are not linear triangles; triangulate them with "

@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -475,8 +476,7 @@ private:
      * buffer before one exists.
      */
     static std::size_t ShapeCount(const std::vector<std::size_t>& rShape) {
-        return std::accumulate(rShape.begin(), rShape.end(), std::size_t{1},
-                               std::multiplies<std::size_t>());
+        return std::accumulate(rShape.begin(), rShape.end(), std::size_t{1}, std::multiplies<>());
     }
 
     // The byte size to allocate for a shape, refusing one whose product wraps

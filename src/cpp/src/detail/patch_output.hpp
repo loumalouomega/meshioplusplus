@@ -41,8 +41,7 @@
 #include "meshioplusplus/operations/segment.hpp"
 #include "meshioplusplus/region.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// Write the patch labels onto `rOut` (a clone of `rMesh`): `rCellPatch` the
 /// global block-major patch of each cell (-1 off the surface), `rBases` the
@@ -104,5 +103,4 @@ inline void patch_output_write(
     }
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

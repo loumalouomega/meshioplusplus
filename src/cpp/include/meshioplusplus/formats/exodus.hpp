@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -33,8 +34,6 @@
  * `netCDF4` fallback handles this format. See doc/formats/exodus.md.
  */
 
-#ifdef MESHIOPLUSPLUS_HAS_NETCDF
-
 // System includes
 #include <array>
 #include <cstdint>
@@ -50,22 +49,6 @@
 
 namespace meshioplusplus {
 
-/**
- * @brief Exodus provenance strings, which the conversion layer cannot carry.
- *
- * `qa_records` (who wrote the file, with what version, when) and `info_records`
- * (free-form notes) are text, and `NDArray` has no string dtype -- so unlike
- * every other thing a reader produces, these cannot ride on the `Mesh`. They
- * travel in this side-channel struct instead, the same shape `MedInfo` and
- * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
- * Python `Mesh` as `info`, and the flat bindings (C, Fortran, WASM) construct a
- * local and drop it, exactly as `registry.cpp` already does for `MedInfo`.
- *
- * This is why reading no longer throws on these variables. Every file SEACAS,
- * Cubit or Sierra writes carries `qa_records`, so treating them as an
- * unsupported construct made the format unreadable wherever there is no Python
- * fallback to defer to -- which is to say, all of WASM.
- */
 /**
  * @brief One Exodus assembly (`assembly_entity<id>`): a named group of element
  *        blocks, node sets, side sets or other assemblies.
@@ -83,6 +66,22 @@ struct ExodusAssembly {
     std::vector<std::string> mMembers;
 };
 
+/**
+ * @brief Exodus provenance strings, which the conversion layer cannot carry.
+ *
+ * `qa_records` (who wrote the file, with what version, when) and `info_records`
+ * (free-form notes) are text, and `NDArray` has no string dtype -- so unlike
+ * every other thing a reader produces, these cannot ride on the `Mesh`. They
+ * travel in this side-channel struct instead, the same shape `MedInfo` and
+ * `OpenFoamInfo` already use: the pybind binding `setattr`s the result onto the
+ * Python `Mesh` as `info`, and the flat bindings keep it in their format-info
+ * handle (`mio_read_with_info`); a plain read drops it.
+ *
+ * This is why reading no longer throws on these variables. Every file SEACAS,
+ * Cubit or Sierra writes carries `qa_records`, so treating them as an
+ * unsupported construct made the format unreadable wherever there is no Python
+ * fallback to defer to -- which is to say, all of WASM.
+ */
 struct ExodusInfo {
     /**
      * @brief `info_records`: one free-form line each (80 characters in a file).
@@ -106,6 +105,9 @@ struct ExodusInfo {
     std::vector<ExodusAssembly> mAssemblies;
 };
 
+// The side channel above is plain data, which the C API's handle holds in every build.
+#ifdef MESHIOPLUSPLUS_HAS_NETCDF
+
 /**
  * @brief `cell_data` name prefix that marks an Exodus per-element attribute.
  *
@@ -126,7 +128,7 @@ struct ExodusInfo {
 inline constexpr const char* kExodusAttributePrefix = "exodus:attr:";
 
 /**
- * @brief Write `mesh` as an Exodus II (netCDF classic) file.
+ * @brief Write `mesh` as an Exodus II (netCDF-4) file.
  *
  * Writes global attrs (`title`, `version=5.1f`, `api_version=5.1f`,
  * `floating_point_word_size=8`), a dummy single `0.0` `time_whole` step, one
@@ -134,12 +136,18 @@ inline constexpr const char* kExodusAttributePrefix = "exodus:attr:";
  * canonical meshio++ -> Exodus reverse table, e.g. `hexahedron -> HEX8`,
  * `tetra -> TETRA`, `tetra4 -> TET4` as a distinct entry from plain
  * `tetra`), and point_data/cell_data as `vals_nod_var`/`vals_elem_var`
- * variables.
+ * variables, one scalar variable per component.
+ *
+ * The name of a Nemesis member (`mesh.e.4.0`) with a mesh whose integer cell data
+ * `partition:part` holds the parts 0 to 3 writes the whole family, `mesh.e.4.0` to
+ * `mesh.e.4.3`, as SEACAS's `decomp` lays one out; without that array it writes the
+ * one file.
  *
  * @param rPath filesystem path to write
  * @param rMesh the mesh to write
  * @throws WriteError if a cell block's type has no entry in the meshio++ ->
- *         Exodus type table, or if the connectivity dtype is unsupported
+ *         Exodus type table, if the connectivity dtype is unsupported, or if the
+ *         parts are not those the family's name says
  * Point and Side regions are written as node and side sets, preserving names,
  * explicit ids and empty groups. Invalid memberships and duplicate ids throw.
  */
@@ -266,6 +274,6 @@ MESHIOPLUSPLUS_API MeshMetadata read_exodus_metadata(const std::string& rPath,
  */
 MESHIOPLUSPLUS_API int exo_face_index(const std::string& rCellType, int ExodusSide);
 
-}  // namespace meshioplusplus
-
 #endif  // MESHIOPLUSPLUS_HAS_NETCDF
+
+}  // namespace meshioplusplus

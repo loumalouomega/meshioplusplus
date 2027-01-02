@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -54,7 +55,7 @@ namespace meshioplusplus {
 namespace {
 
 constexpr const char* kDevPrefix = "meshio++: deviation: ";
-constexpr double kDevPi = 3.14159265358979323846;
+constexpr double kDevPi = std::numbers::pi;
 
 void dev_check_options(const DeviationOptions& rOptions) {
     if (!(rOptions.mTolerance >= 0.0) || !std::isfinite(rOptions.mTolerance))
@@ -101,7 +102,7 @@ std::vector<detail::Vec3> dev_point_normals(const Mesh& rScan) {
     bool has_surface = false;
     for (std::size_t b = 0; b < rScan.NumCellBlocks(); ++b) {
         const std::string t = rScan.Cells(b).Type();
-        has_surface = has_surface || t == "triangle" || t == "quad" || t.rfind("polygon", 0) == 0;
+        has_surface = has_surface || t == "triangle" || t == "quad" || t.starts_with("polygon");
     }
     if (!has_surface)
         return out;
@@ -375,7 +376,8 @@ DeviationRegionsResult deviation_regions(const Mesh& rMesh,
         }
         const double v = finite ? sum / static_cast<double>(finite) : 0.0;
         cval[c] = v;
-        cls[c] = !finite ? 0 : (v > rOptions.mTolerance ? 1 : (v < -rOptions.mTolerance ? -1 : 0));
+        cls[c] = static_cast<std::int8_t>(
+            !finite ? 0 : (v > rOptions.mTolerance ? 1 : (v < -rOptions.mTolerance ? -1 : 0)));
         double area = 0.0;
         detail::Vec3 cen{0.0, 0.0, 0.0};
         const double* a = &xyz[static_cast<std::size_t>(ring[0]) * 3];
@@ -429,6 +431,7 @@ DeviationRegionsResult deviation_regions(const Mesh& rMesh,
     std::vector<DevComp> comps;
     for (std::size_t k = 0; k < members.size(); ++k) {
         DeviationRegionRecord r;
+        // NOLINTNEXTLINE(bugprone-signed-char-misuse,cert-str34-c): a sign
         r.mSign = cls[static_cast<std::size_t>(members[k][0])];
         r.mNumCells = static_cast<std::int64_t>(members[k].size());
         double lo[3] = {std::numeric_limits<double>::infinity(),

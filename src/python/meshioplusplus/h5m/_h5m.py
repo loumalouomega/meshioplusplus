@@ -3,14 +3,17 @@ I/O for h5m, cf.
 <https://www.mcs.anl.gov/~fathom/moab-docs/html/h5mmain.html>.
 """
 
+import re
+from collections import Counter
 from datetime import datetime
 
 import numpy as np
 
 from .. import __about__, _node_order
-from .._common import num_nodes_per_cell, warn
+from .._common import flat_rows, num_nodes_per_cell, warn
 from .._exceptions import ReadError, WriteError
 from .._mesh import CellBlock, Mesh
+from .._read_limits import open_hdf5
 from .._regions import Region
 
 # Element group (MOAB names it after its entity type and node count, WriteHDF5's
@@ -42,6 +45,7 @@ def _write_tag(tags, tstt_tags, key, data, compression, compression_opts):
     """A dense tag dataset under ``tags`` and, once per name, its registry entry
     ``tstt/tags/<key>``: the committed datatype and ``class = 2``
     (mhdf_DENSE_TYPE)."""
+    data = flat_rows(data)
     if data.ndim == 1:
         dtype = data.dtype
         tags.create_dataset(
@@ -76,9 +80,7 @@ def _write_tag(tags, tstt_tags, key, data, compression, compression_opts):
 
 
 def read(filename):
-    import h5py
-
-    f = h5py.File(filename, "r")
+    f = open_hdf5(filename)
     dset = f["tstt"]
 
     points = dset["nodes"]["coordinates"][()]
@@ -155,7 +157,7 @@ def read(filename):
 
     field_data = {}
     node_start = int(dset["nodes"]["coordinates"].attrs.get("start_id", 1))
-    regions = _set_regions(dset, node_start, len(points), block_ranges)
+    regions = _set_regions(dset, node_start, len(points), block_ranges, field_data)
     return Mesh(
         points,
         cells,
@@ -170,6 +172,13 @@ def read(filename):
 # Cubit-style set by its MATERIAL_SET, NEUMANN_SET or DIRICHLET_SET value.
 _GEOM_DIM = {"Vertex": 0, "Curve": 1, "Surface": 2, "Volume": 3}
 _RANGE_BIT = 0x8  # mhdf_SET_RANGE_BIT: contents are (start, count) handle pairs
+# Field data of a DAGMC model: a row (surface id, forward volume id, reverse volume
+# id) per surface (GEOM_SENSE_2; -1 for no volume), and a row (group id, dimension,
+# id) per geometry set a group names.
+_SENSE_KEY = "dagmc:surface_sense"
+_MEMBERS_KEY = "dagmc:group_members"
+# The whole name of a set whose name does not fit MOAB's 32-byte NAME.
+_FULL_NAME = "MESHIO_NAME"
 _CUBIT_SETS = (
     ("MATERIAL_SET", "material_set"),
     ("NEUMANN_SET", "neumann_set"),
@@ -177,30 +186,36 @@ _CUBIT_SETS = (
 )
 
 
-def _sparse_tag(tags, name):
-    """``{set handle: value}`` of a sparse tag (``id_list`` and ``values``)."""
-    if name not in tags or "id_list" not in tags[name] or "values" not in tags[name]:
-        return {}
-    ids = np.asarray(tags[name]["id_list"][()]).astype(np.int64)
-    values = tags[name]["values"][()]
+def _plain(value):
+    """One tag value: text for an opaque or string type, else its first number."""
+    if isinstance(value, np.void) or getattr(value, "dtype", np.dtype(int)).kind == "V":
+        value = bytes(value)
+    if isinstance(value, bytes):
+        return value.split(b"\0", 1)[0].decode("utf-8", "replace")
+    return np.asarray(value).ravel()[0].item()
+
+
+def _set_tag(tstt, name, set_start, num_sets):
+    """``{set handle: value}`` of a tag of the sets: the sparse rows (``id_list``
+    and ``values``), and the dense column (``sets/tags/<name>``, a row per set, as
+    Cubit's exporter writes them), whose blanks and -1 are sets without the tag."""
     out = {}
-    for handle, value in zip(ids.tolist(), values):
-        if (
-            isinstance(value, np.void)
-            or getattr(value, "dtype", None) is not None
-            and (value.dtype.kind == "V")
-        ):
-            value = bytes(value).split(b"\0", 1)[0].decode("utf-8", "replace")
-        elif isinstance(value, bytes):
-            value = value.split(b"\0", 1)[0].decode("utf-8", "replace")
-        else:
-            value = np.asarray(value).ravel()[0].item()
-        out[handle] = value
+    if f"sets/tags/{name}" in tstt:
+        column = tstt[f"sets/tags/{name}"][()]
+        if len(column) == num_sets:
+            for k, value in enumerate(map(_plain, column)):
+                if value not in ("", -1):
+                    out[set_start + k] = value
+    if f"tags/{name}/id_list" in tstt and f"tags/{name}/values" in tstt:
+        ids = np.asarray(tstt[f"tags/{name}/id_list"][()]).astype(np.int64)
+        values = tstt[f"tags/{name}/values"][()]
+        out.update(zip(ids.tolist(), map(_plain, values)))
     return out
 
 
-def _set_regions(dset, node_start, num_points, block_ranges):
-    """The ``tstt/sets`` of a MOAB file as regions. Twin of ``h5m_set_regions``."""
+def _set_regions(dset, node_start, num_points, block_ranges, field_data):
+    """The ``tstt/sets`` of a MOAB file as regions, with what a region cannot hold
+    in ``field_data``. Twin of ``h5m_set_regions``."""
     if "sets" not in dset or "list" not in dset["sets"]:
         return []
     sets = dset["sets"]
@@ -238,14 +253,18 @@ def _set_regions(dset, node_start, num_points, block_ranges):
         subs = hs[(hs >= set_start) & (hs < set_start + len(table))] - set_start
         return pts, cells, subs
 
-    tags = dset["tags"] if "tags" in dset else {}
-    category = _sparse_tag(tags, "CATEGORY")
-    name = _sparse_tag(tags, "NAME")
-    gid = {}
-    if "tags" in sets and "GLOBAL_ID" in sets["tags"]:
-        ids = np.asarray(sets["tags"]["GLOBAL_ID"][()]).ravel()
-        gid = {set_start + k: int(v) for k, v in enumerate(ids[: len(table)])}
-    cubit = [(label, _sparse_tag(tags, tag)) for tag, label in _CUBIT_SETS]
+    def tag_of(name):
+        return _set_tag(dset, name, set_start, len(table))
+
+    category = tag_of("CATEGORY")
+    name = {**tag_of("NAME"), **tag_of(_FULL_NAME)}
+    # A mesher that writes no CATEGORY still gives the dimension; 4 is a group.
+    of_dimension = [*_GEOM_DIM, "Group"]
+    for handle, dim in tag_of("GEOM_DIMENSION").items():
+        if 0 <= dim < 5:
+            category.setdefault(handle, of_dimension[dim])
+    gid = tag_of("GLOBAL_ID")
+    cubit = [(label, tag_of(tag)) for tag, label in _CUBIT_SETS]
     direct = [classify(handles(k)) for k in range(len(table))]
 
     def child_sets(k):
@@ -270,6 +289,7 @@ def _set_regions(dset, node_start, num_points, block_ranges):
         return np.unique(np.concatenate(pts))
 
     regions = []
+    members = []
     for k in range(len(table)):
         handle = set_start + k
         tag = gid.get(handle, -1)
@@ -285,7 +305,18 @@ def _set_regions(dset, node_start, num_points, block_ranges):
                 )
         elif cat == "Group" or (cat is None and handle in name):
             label = name.get(handle, f"group:{tag}")
-            regions.append(Region(label, "cell", cells_of(k, set()), tag=tag))
+            cells = cells_of(k, set())
+            # A plain named set of vertices alone is a point set.
+            if cat is None and not len(cells) and len(direct[k][0]):
+                regions.append(Region(label, "point", points_of(k), tag=tag))
+            else:
+                regions.append(Region(label, "cell", cells, tag=tag))
+            if cat == "Group":
+                for c in direct[k][2]:
+                    member = set_start + int(c)
+                    if category.get(member) in _GEOM_DIM:
+                        dim = _GEOM_DIM[category[member]]
+                        members.append((tag, dim, gid.get(member, -1)))
         for prefix, values in cubit:
             if handle in values:
                 label = f"{prefix}:{values[handle]}"
@@ -297,7 +328,322 @@ def _set_regions(dset, node_start, num_points, block_ranges):
                     regions.append(
                         Region(label, "cell", cells_of(k, set()), tag=values[handle])
                     )
+    senses = []
+    sense = dset["tags/GEOM_SENSE_2"] if "tags/GEOM_SENSE_2" in dset else {}
+    if "id_list" in sense and "values" in sense:
+        volumes = np.asarray(sense["values"][()]).reshape(-1, 2).astype(np.int64)
+        for handle, pair in zip(sense["id_list"][()].tolist(), volumes.tolist()):
+            senses.append([gid.get(int(h), -1) for h in (handle, *pair)])
+    for key, rows in ((_SENSE_KEY, senses), (_MEMBERS_KEY, members)):
+        if rows:
+            field_data[key] = np.asarray(sorted(map(tuple, rows)), dtype=np.int64)
     return regions
+
+
+# --- regions as sets ----------------------------------------------------------
+
+
+class _Set:
+    """A mesh set to write: its contents (handles), its links and its tags."""
+
+    def __init__(self, tag):
+        self.contents = []
+        self.children = []
+        self.parents = []
+        self.category = ""
+        self.name = ""
+        self.dim = -1
+        self.id = tag
+        self.cubit = None
+        self.region = None
+
+
+def _rows3(mesh, key):
+    """An (N, 3) integer field, or no rows; another shape is warned about."""
+    if key not in mesh.field_data:
+        return []
+    a = np.asarray(mesh.field_data[key])
+    if a.ndim != 2 or a.shape[1] != 3:
+        warn(f"H5M: the field data '{key}' is not an (N, 3) array; ignored")
+        return []
+    return a.astype(np.int64).tolist()
+
+
+def _edges(mesh, entries, dim, block_start):
+    """The edges of the cells ``entries`` whose type has dimension ``dim``: a line
+    is its own edge, a triangle or quadrilateral has those between its corners."""
+    out = []
+    first = 0
+    for block, start in zip(mesh.cells, block_start):
+        count = len(block.data)
+        inside = entries[(entries >= first) & (entries < first + count)] - first
+        first += count
+        if not len(inside) or not start or block.dim != dim:
+            continue
+        conn = np.asarray(block.data)[inside]
+        corners = 2 if dim == 1 else 3 if block.type.startswith("triangle") else 4
+        for i in range(1 if dim == 1 else corners):
+            pair = np.sort(conn[:, [i, (i + 1) % corners]], axis=1)
+            out += map(tuple, pair.tolist())
+    return out
+
+
+def _region_sets(mesh, node_start, set_start, block_start):
+    """The regions of ``mesh`` as MOAB mesh sets. Twin of ``h5m_region_sets``."""
+    handles = [
+        np.arange(len(b.data), dtype=np.int64) + start if start else [0] * len(b.data)
+        for b, start in zip(mesh.cells, block_start)
+    ]
+    cell_handle = np.concatenate([np.zeros(0, np.int64), *handles]).astype(np.int64)
+    sets, named = [], {}
+    by_id = [{} for _ in range(4)]
+    of_dim = [[] for _ in range(4)]
+    # The core's region order.
+    kinds = ("point", "cell", "side")
+    order = sorted(
+        mesh.regions, key=lambda r: (kinds.index(r.kind), r.name, r.dim, r.tag)
+    )
+    for region in order:
+        if region.kind == "side":
+            warn(
+                f"H5M: side region '{region.name}' dropped: a MOAB set holds whole "
+                "elements"
+            )
+            continue
+        s = _Set(int(region.tag))
+        geometry = re.fullmatch(
+            r"dagmc:(vertex|curve|surface|volume):(-?\d+)", region.name
+        )
+        cubit = re.fullmatch(
+            r"(material_set|neumann_set|dirichlet_set):(-?\d+)", region.name
+        )
+        is_point = region.kind == "point"
+        if geometry and is_point == (geometry[1] == "vertex"):
+            s.category = geometry[1].capitalize()
+            s.dim, s.id = _GEOM_DIM[s.category], int(geometry[2])
+        elif cubit and is_point == (cubit[1] == "dirichlet_set"):
+            s.cubit, s.id = cubit[1].upper(), int(cubit[2])
+        else:
+            s.name = region.name
+        s.region = region
+        sets.append(s)
+    # Geometry first, by dimension, then the rest, both by id: DAGMC numbers the
+    # surfaces and volumes, and looks through the groups, in this order.
+    sets.sort(key=lambda s: (s.dim < 0, s.dim, s.id))
+    regions = [s.region for s in sets]
+    for k, s in enumerate(sets):
+        if s.dim >= 0:
+            of_dim[s.dim].append(k)
+            by_id[s.dim].setdefault(s.id, k)
+        elif s.name:
+            named.setdefault(s.name, k)
+    items = [np.asarray(r.entries, dtype=np.int64).ravel() for r in regions]
+    members_of = [set(e.tolist()) for e in items]
+
+    def link(parent, child):
+        if set_start + child not in sets[parent].children:
+            sets[parent].children.append(set_start + child)
+            sets[child].parents.append(set_start + parent)
+
+    def holders(candidates, content):
+        out = {}
+        for k in candidates:
+            for item in content(k):
+                out.setdefault(item, []).append(k)
+        return out
+
+    def within(some, owners, size):
+        """The candidates whose every item is among ``some``."""
+        hits = Counter(k for item in some for k in owners.get(item, ()))
+        return sorted(k for k, n in hits.items() if n == size(k))
+
+    held = [holders(of_dim[d], lambda k: members_of[k]) for d in range(4)]
+
+    def size(k):
+        return len(members_of[k])
+
+    # A volume's surfaces: those the sense names, and those made of its cells.
+    senses = _rows3(mesh, _SENSE_KEY)
+    for surface, *volumes in senses:
+        for volume in volumes:
+            if surface in by_id[2] and volume in by_id[3]:
+                link(by_id[3][volume], by_id[2][surface])
+    for v in of_dim[3]:
+        for s in within(members_of[v], held[2], size):
+            link(v, s)
+    # A surface's curves: those whose every segment is an edge of its cells; a
+    # curve's vertices: those on it.
+    along = {c: _edges(mesh, items[c], 1, block_start) for c in of_dim[1]}
+    for c in of_dim[1]:
+        nodes = {p for edge in along[c] for p in edge}
+        for v in within(nodes, held[0], size):
+            link(c, v)
+    curves_at = holders(of_dim[1], along.get)
+    if curves_at:
+        for s in of_dim[2]:
+            around = set(_edges(mesh, items[s], 2, block_start))
+            for c in within(around, curves_at, lambda k: len(along[k])):
+                link(s, c)
+    # Groups.
+    given = {}
+    for group, dim, member in _rows3(mesh, _MEMBERS_KEY):
+        if 0 <= dim <= 3 and member in by_id[dim]:
+            given.setdefault(group, []).append(by_id[dim][member])
+    for k, s in enumerate(sets):
+        if not s.name or regions[k].kind != "cell":
+            continue
+        cells = members_of[k]
+
+        def made_of(chosen):
+            return cells == set().union(
+                *(members_of[m] for m in chosen if sets[m].dim > 0)
+            )
+
+        chosen = given.get(s.id, [])
+        if s.id not in given or not made_of(chosen):
+            chosen = []
+            for d in (3, 2):
+                if chosen or not cells:
+                    break
+                chosen = within(cells, held[d], size)
+                if not made_of(chosen):
+                    chosen = []
+                    continue
+                # What a volume encloses shares its surfaces, so a volume inside
+                # another's boundary is not evidence of membership.
+                kept = [
+                    m
+                    for m in chosen
+                    if not any(members_of[m] < members_of[o] for o in chosen)
+                ]
+                if len(kept) != len(chosen):
+                    warn(
+                        f"H5M: group '{s.name}' is written without the volumes its "
+                        "other volumes enclose; name its members in the field data "
+                        f"'{_MEMBERS_KEY}'"
+                    )
+                chosen = kept
+        if chosen:
+            s.category = "Group"
+            s.contents = [set_start + m for m in sorted(chosen)]
+    # The `/` of a name nests it under the closest region above.
+    for name, k in named.items():
+        parts = [p for p in name.split("/") if p]
+        for n in range(len(parts) - 1, 0, -1):
+            up = named.get("/".join(parts[:n]), k)
+            if up != k:
+                link(up, k)
+                break
+    # Contents: a geometry set holds what its children do not.
+    for k, s in enumerate(sets):
+        if s.category == "Group":
+            continue
+        if regions[k].kind == "point":
+            s.contents = (items[k] + node_start).tolist()
+            continue
+        own = items[k]
+        if s.dim == 3 and s.children:
+            own = np.setdiff1d(
+                own, np.concatenate([items[c - set_start] for c in s.children])
+            )
+        own = cell_handle[own]
+        s.contents = own[own != 0].tolist()
+    if of_dim[3] and not senses:
+        warn(
+            "H5M: the volumes are written without surface senses, which DAGMC needs; "
+            f"give them as the field data '{_SENSE_KEY}'"
+        )
+    return sets
+
+
+def _ranges(handles):
+    """Handles as (start, count) pairs, flattened."""
+    out = []
+    for h in handles:
+        if out and out[-2] + out[-1] == h:
+            out[-1] += 1
+        else:
+            out += [h, 1]
+    return out
+
+
+def _write_sets(tstt, tstt_tags, mesh, sets, set_start, compression, compression_opts):
+    """``tstt/sets`` and the tags of the sets. Twin of ``h5m_write_sets``."""
+    group = tstt.create_group("sets")
+    set_tags = group.create_group("tags")
+    if not sets:
+        return
+    zipped = dict(compression=compression, compression_opts=compression_opts)
+    table = []
+    columns = {"contents": [], "children": [], "parents": []}
+    for s in sets:
+        ranges = _ranges(s.contents)
+        compact = 0 < len(ranges) < len(s.contents)
+        columns["contents"] += ranges if compact else s.contents
+        columns["children"] += s.children
+        columns["parents"] += s.parents
+        # 2: MESHSET_SET
+        flags = 0x2 | (_RANGE_BIT if compact else 0)
+        table.append([len(c) - 1 for c in columns.values()] + [flags])
+    lst = group.create_dataset("list", data=np.asarray(table, dtype=np.int64), **zipped)
+    lst.attrs.create("start_id", set_start)
+    for name, values in columns.items():
+        if values:
+            group.create_dataset(name, data=np.asarray(values, np.int64), **zipped)
+    gids = np.asarray([s.id for s in sets], dtype=np.int32)
+    _write_tag(set_tags, tstt_tags, "GLOBAL_ID", gids, compression, compression_opts)
+
+    def sparse(name, picked, dtype, is_handle=False):
+        """``picked``: (set index, value) pairs."""
+        if not picked:
+            return
+        if name in tstt_tags:
+            warn(
+                f"H5M: the set tag '{name}' is not written: point or cell data has "
+                "its name"
+            )
+            return
+        g = tstt_tags.create_group(name)
+        g["type"] = dtype
+        g.attrs["class"] = 1  # mhdf_SPARSE_TYPE
+        if is_handle:
+            g.attrs["is_handle"] = 1
+        g.create_dataset(
+            "id_list", data=np.asarray([set_start + k for k, _ in picked], np.int64)
+        )
+        values = g.create_dataset("values", (len(picked),), dtype=dtype)
+        values[...] = np.asarray([v for _, v in picked], dtype=dtype.base)
+
+    def text(name, picked, width):
+        def fit(value):
+            raw = value.encode()
+            if len(raw) >= width:  # never half a UTF-8 character
+                raw = raw[: width - 1].decode(errors="ignore").encode()
+            return raw.ljust(width, b"\0")
+
+        opaque = np.dtype(f"V{width}")
+        sparse(name, [(k, fit(v)) for k, v in picked], opaque)
+
+    called = [(k, s.name) for k, s in enumerate(sets) if s.name]
+    full = [(k, n) for k, n in called if len(n.encode()) > 31]
+    text("CATEGORY", [(k, s.category) for k, s in enumerate(sets) if s.category], 32)
+    text("NAME", called, 32)
+    text(_FULL_NAME, full, max((len(n.encode()) + 1 for _, n in full), default=1))
+    int32 = np.dtype(np.int32)
+    dims = [(k, s.dim) for k, s in enumerate(sets) if s.dim >= 0]
+    sparse("GEOM_DIMENSION", dims, int32)
+    for tag, _ in _CUBIT_SETS:
+        sparse(tag, [(k, s.id) for k, s in enumerate(sets) if s.cubit == tag], int32)
+    index = [{}, {}]  # surfaces, volumes
+    for k, s in enumerate(sets):
+        if s.dim >= 2:
+            index[s.dim - 2].setdefault(s.id, k)
+    senses = []
+    for surface, *volumes in _rows3(mesh, _SENSE_KEY):
+        if surface in index[0]:
+            pair = [index[1][v] + set_start if v in index[1] else 0 for v in volumes]
+            senses.append((index[0][surface], pair))
+    sparse("GEOM_SENSE_2", senses, np.dtype((np.uint64, (2,))), is_handle=True)
 
 
 def write(filename, mesh, add_global_ids=True, compression="gzip", compression_opts=4):
@@ -374,8 +720,10 @@ def write(filename, mesh, add_global_ids=True, compression="gzip", compression_o
         compression_opts=compression_opts,
     )
 
+    block_start = []  # first handle of each block, 0 for one left out
     for block_index, cell_block in enumerate(mesh.cells):
         key = cell_block.type
+        block_start.append(0)
         data = cell_block.data
         if key not in _GROUP_OF:
             warn(f"Unsupported H5M element type '{key}'. Skipping.")
@@ -396,6 +744,7 @@ def write(filename, mesh, add_global_ids=True, compression="gzip", compression_o
             compression_opts=compression_opts,
         )
         conn.attrs.create("start_id", global_id)
+        block_start[-1] = global_id
         global_id += len(data)
 
         # cell data: `cell_data` is {name: one array per block}, so this
@@ -415,9 +764,10 @@ def write(filename, mesh, add_global_ids=True, compression="gzip", compression_o
                     compression_opts,
                 )
 
-    # add empty set -- MOAB wants this
-    sets = tstt.create_group("sets")
-    sets.create_group("tags")
+    # the regions as sets (MOAB wants the group even when it is empty)
+    sets = _region_sets(mesh, 1, global_id, block_start)
+    _write_sets(tstt, tstt_tags, mesh, sets, global_id, compression, compression_opts)
+    global_id += len(sets)
 
     # set max_id
-    tstt.attrs.create("max_id", global_id, dtype="u8")
+    tstt.attrs.create("max_id", global_id - 1, dtype="u8")

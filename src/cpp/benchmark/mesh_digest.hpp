@@ -28,12 +28,14 @@
 
 // System includes
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
 // Project includes
 #include "meshioplusplus/mesh.hpp"
 #include "meshioplusplus/mesh_api.hpp"
+#include "meshioplusplus/detail/value_io.hpp"
 
 namespace meshioplusplus::bench {
 
@@ -50,19 +52,32 @@ namespace meshioplusplus::bench {
  */
 class MeshDigest {
 public:
-    void Bytes(const void* pData, std::size_t n) {
-        const auto* b = static_cast<const unsigned char*>(pData);
-        for (std::size_t i = 0; i < n; ++i) {
-            mH ^= b[i];
-            mH *= 1099511628211ull;
-        }
-    }
+    /**
+     * @param Canonical Hash every number as `double` or `int64_t`, whatever width
+     * holds it. The `NATIVE` and `KRATOS` mesh backends store no other, so results
+     * are compared across mesh backends this way; a change of width goes unseen, so
+     * everything else hashes the array as it is.
+     */
+    explicit MeshDigest(bool Canonical = false) : mCanonical(Canonical) {}
+
+    /**
+     * Also write what is hashed to @p pFile, for `tools/compare_digests.py` to say how
+     * far apart two platforms' results are: records of a kind byte (0 anything else, 1
+     * the doubles of a floating array with `Canonical`), a 64-bit size and the bytes.
+     */
+    void DumpTo(std::FILE* pFile) { mpDump = pFile; }
+
+    void Bytes(const void* pData, std::size_t n) { Record(0, pData, n); }
     void U64(std::uint64_t v) { Bytes(&v, sizeof v); }
     void Str(const std::string& rS) {
         U64(rS.size());
         Bytes(rS.data(), rS.size());
     }
     void Array(const meshioplusplus::NDArray& rA) {
+        if (mCanonical) {
+            Widened(rA);
+            return;
+        }
         U64(static_cast<std::uint64_t>(rA.Dtype()));
         U64(rA.Shape().size());
         for (std::size_t d : rA.Shape())
@@ -125,6 +140,45 @@ public:
     std::uint64_t Value() const { return mH; }
 
 private:
+    void Hash(const void* pData, std::size_t n) {
+        const auto* b = static_cast<const unsigned char*>(pData);
+        for (std::size_t i = 0; i < n; ++i) {
+            mH ^= b[i];
+            mH *= 1099511628211ull;
+        }
+    }
+    void Record(unsigned char Kind, const void* pData, std::size_t n) {
+        Hash(pData, n);
+        if (mpDump != nullptr) {
+            const std::uint64_t size = n;
+            std::fwrite(&Kind, 1, 1, mpDump);
+            std::fwrite(&size, sizeof size, 1, mpDump);
+            if (n > 0)
+                std::fwrite(pData, 1, n, mpDump);
+        }
+    }
+    void Widened(const meshioplusplus::NDArray& rA) {
+        const bool floating = rA.Dtype() == meshioplusplus::DType::Float32 ||
+                              rA.Dtype() == meshioplusplus::DType::Float64;
+        U64(floating ? 1 : 0);
+        U64(rA.Shape().size());
+        for (std::size_t d : rA.Shape())
+            U64(d);
+        if (floating) {
+            std::vector<double> values(rA.Size());
+            for (std::size_t i = 0; i < values.size(); ++i)
+                values[i] = meshioplusplus::detail::read_double(rA, i);
+            Record(1, values.data(), values.size() * sizeof(double));
+        } else {
+            std::vector<std::int64_t> values(rA.Size());
+            for (std::size_t i = 0; i < values.size(); ++i)
+                values[i] = meshioplusplus::detail::read_int(rA, i);
+            Record(0, values.data(), values.size() * sizeof(std::int64_t));
+        }
+    }
+
+    bool mCanonical;
+    std::FILE* mpDump = nullptr;
     std::uint64_t mH = 14695981039346656037ull;
 };
 

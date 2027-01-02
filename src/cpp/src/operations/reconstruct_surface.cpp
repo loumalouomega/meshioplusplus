@@ -23,6 +23,7 @@
 // See operations/reconstruct_surface.hpp.
 
 // System includes
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -211,7 +212,7 @@ RcsSamples rcs_samples(const Mesh& rMesh, const ReconstructSurfaceOptions& rOpti
 
     // The nearest-sample index: buckets of about four samples over the
     // cloud's surface (half its box's area); a speed choice, never the answer.
-    double bucket;
+    double bucket = NAN;
     {
         const double area = ext[0] * ext[1] + ext[1] * ext[2] + ext[2] * ext[0];
         bucket = area > 0.0 ? std::sqrt(4.0 * area / static_cast<double>(m)) : extent;

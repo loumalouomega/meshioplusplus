@@ -29,6 +29,7 @@
  */
 
 // System includes
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -48,10 +49,10 @@
 #include "meshioplusplus/mesh.hpp"
 #include "region_field_data.hpp"
 #include "row_writer.hpp"
+#include "text_utils.hpp"
 #include "vtu_decode.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// The binary size-header width: UInt64 size headers only where an
 /// uncompressed array could pass 4 GiB (compressed ones count 32 KiB
@@ -64,8 +65,8 @@ inline std::size_t vtk_xml_size_header_bytes(const Mesh& rMesh, bool Binary, Vtk
 inline void vtk_xml_prolog(std::ostream& rOs, const char* pType, const char* pVersion, bool Binary,
                            VtkCodec Codec, std::size_t HeaderBytes) {
     rOs << "<?xml version=\"1.0\"?>\n";
-    rOs << "<VTKFile type=\"" << pType << "\" version=\"" << pVersion
-        << "\" byte_order=\"LittleEndian\"";
+    rOs << "<VTKFile type=\"" << pType << "\" version=\"" << pVersion << "\" byte_order=\""
+        << (std::endian::native == std::endian::little ? "LittleEndian" : "BigEndian") << '"';
     if (Binary && Codec != VtkCodec::None)
         rOs << " compressor=\"" << vtk_codec_compressor(Codec) << "\"";
     if (HeaderBytes == 8)
@@ -103,7 +104,7 @@ struct VtkXmlEmitter {
 
     /// A `<DataArray>` start tag; @p Ncomp 0 leaves NumberOfComponents out.
     void Header(const char* pType, const std::string& rName, int Ncomp) const {
-        mOs << "<DataArray type=\"" << pType << "\" Name=\"" << rName << "\"";
+        mOs << "<DataArray type=\"" << pType << "\" Name=\"" << TextUtils::XmlEscape(rName) << "\"";
         if (Ncomp > 0)
             mOs << " NumberOfComponents=\"" << Ncomp << "\"";
         mOs << " format=\"" << (mBinary ? "binary" : "ascii") << "\">\n";
@@ -182,7 +183,7 @@ inline void vtk_xml_lattice_data(const VtkXmlEmitter& rEmit, const Mesh& rMesh) 
         os << "<PointData>\n";
         for (const auto& name : rMesh.PointDataNames()) {
             const NDArray& d = rMesh.PointData(name);
-            const int ncomp = (d.Shape().size() == 2) ? static_cast<int>(cols(d)) : 0;
+            const int ncomp = (d.Shape().size() >= 2) ? static_cast<int>(cols(d)) : 0;
             rEmit.Header(vtu_type_str(d.Dtype()), name, ncomp);
             if (rEmit.mBinary)
                 rEmit.Bin(reinterpret_cast<const unsigned char*>(d.Data()), d.Nbytes());
@@ -204,7 +205,7 @@ inline void vtk_xml_lattice_data(const VtkXmlEmitter& rEmit, const Mesh& rMesh) 
             // array that does not cover the block is a caller error worth not
             // writing silently truncated.
             const NDArray& first = rMesh.CellData(name, 0);
-            const int ncomp = (first.Shape().size() == 2) ? static_cast<int>(cols(first)) : 0;
+            const int ncomp = (first.Shape().size() >= 2) ? static_cast<int>(cols(first)) : 0;
             rEmit.Header(vtu_type_str(first.Dtype()), name, ncomp);
             if (rEmit.mBinary) {
                 std::vector<unsigned char> buf;
@@ -264,5 +265,4 @@ void vtk_xml_write_structured_dims(const std::string& rPath, const Mesh& rMesh,
     os << "</Piece>\n</" << pGrid << ">\n</VTKFile>\n";
 }
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail

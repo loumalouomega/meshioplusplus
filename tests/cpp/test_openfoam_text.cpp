@@ -295,8 +295,9 @@ TEST(OpenFoamText, OwnerEntriesMaySharePhysicalLines) {
     EXPECT_EQ(outcome(c.File()), ref);
 }
 
-TEST(OpenFoamText, APointsListOnOneLineReadsNoPoints) {
+TEST(OpenFoamText, APointsListOnOneLineIsRead) {
     const FoamCase c;
+    const std::string ref = outcome(c.File());
     std::string t = c.Get("points");
     const std::size_t open = t.find("\n12\n");
     ASSERT_NE(open, std::string::npos);
@@ -305,7 +306,7 @@ TEST(OpenFoamText, APointsListOnOneLineReadsNoPoints) {
         if (ch == '\n')
             ch = ' ';
     c.Put("points", t.substr(0, open + 1) + flat);
-    EXPECT_EQ(outcome(c.File()), "ReadError: OpenFOAM: face 0 names point 1, but the mesh has 0 points");
+    EXPECT_EQ(outcome(c.File()), ref);
 }
 
 TEST(OpenFoamText, AMissingPointsFileIsAnOpenError) {

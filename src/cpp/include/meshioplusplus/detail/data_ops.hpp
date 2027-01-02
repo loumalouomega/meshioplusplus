@@ -9,6 +9,7 @@
 //
 //
 //  License:         MIT License
+//                   SPDX-License-Identifier: MIT
 //                   meshio++ default license: LICENSE
 //
 //  Main authors:    Vicente Mataix Ferrandiz
@@ -57,8 +58,7 @@
 #include "meshioplusplus/ndarray.hpp"
 #include "meshioplusplus/operations/data_common.hpp"
 
-namespace meshioplusplus {
-namespace detail {
+namespace meshioplusplus::detail {
 
 /// A deep copy of an `NDArray` that always owns its buffer (safe even when the
 /// source is a view over foreign memory, as it is on the Python boundary).
@@ -298,5 +298,4 @@ struct WeightedSum {
 MESHIOPLUSPLUS_API void accumulate_weighted(const NDArray& rArray, std::size_t NumComponents,
                         const std::vector<double>& rWeights, std::vector<WeightedSum>& rStats);
 
-}  // namespace detail
-}  // namespace meshioplusplus
+}  // namespace meshioplusplus::detail
