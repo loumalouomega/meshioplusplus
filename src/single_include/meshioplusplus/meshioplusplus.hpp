@@ -193042,12 +193042,14 @@ namespace {
 /// A block-header item of `Hsz` bytes in this machine's byte order, which is also the
 /// payload's: a file of the other order is decoded by `vtu_read_data_array`.
 std::uint64_t vtub_get(const unsigned char* pP, std::size_t Hsz) {
-    if constexpr (std::endian::native == std::endian::little)
+    if constexpr (std::endian::native == std::endian::little) {
         return read_uint_le(pP, Hsz);
-    std::uint64_t v = 0;
-    for (std::size_t i = 0; i < Hsz; ++i)
-        v = (v << 8) | pP[i];
-    return v;
+    } else {
+        std::uint64_t v = 0;
+        for (std::size_t i = 0; i < Hsz; ++i)
+            v = (v << 8) | pP[i];
+        return v;
+    }
 }
 
 }  // namespace
