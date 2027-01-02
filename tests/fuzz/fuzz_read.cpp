@@ -303,7 +303,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* pData, std::size_t siz
         // A .scad input needs an external openscad process, which the fuzz
         // machine lacks, so OpenSCAD declines it by name; the .csg parser stays
         // fuzzed whenever a kernel is present.
-        if (gFormat != "las" && gFormat != "openvdb" && gFormat != "openscad" && !gCrashOnly) {
+        // Without one, STEP declines a file that stores no triangles of its own.
+        const bool step_without_kernel = gFormat == "step" && !meshioplusplus::cad_read_has_occt();
+        if (gFormat != "las" && gFormat != "openvdb" && gFormat != "openscad" &&
+            !step_without_kernel && !gCrashOnly) {
             std::fprintf(stderr, "meshioplusplus_fuzz_read: %s reader declined an input\n",
                          gFormat.c_str());
             std::abort();

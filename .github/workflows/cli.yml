@@ -774,8 +774,13 @@ jobs:
             mkdir -p dmg-root
             cp -R "$app" dmg-root/
             ln -s /Applications dmg-root/Applications
-            hdiutil create -volname "meshio++" -srcfolder dmg-root \
-              -ov -format UDZO "${base}.dmg"
+            # The runner's disk image service can answer "Resource busy" for a while.
+            for attempt in 1 2 3 4 5; do
+              hdiutil create -volname "meshio++" -srcfolder dmg-root \
+                -ov -format UDZO "${base}.dmg" && break
+              [[ "$attempt" == 5 ]] && exit 1
+              sleep $((attempt * 10))
+            done
             if [[ -n "${MACOS_CERT_P12:-}" ]]; then
               codesign --timestamp --sign "$MACOS_SIGN_IDENTITY" "${base}.dmg"
               xcrun notarytool submit "${base}.dmg" --wait \

@@ -3269,8 +3269,8 @@ step('parameterized glTF writes colour and preserves the written-paths contract'
     const mesh = {points: new Float64Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), dim: 3,
         cells: [{type: 'triangle', data: new Int32Array([0, 1, 2]), nodesPerCell: 3}],
         point_data: {temperature: new Float64Array([0, 1, 2])}};
-    const paths = m.writeGltf('/colored.gltf', mesh,
-        {colorBy: 'temperature', cmap: 'turbo', vmin: 0, vmax: 2, upAxis: 'x', scale: 0.001});
+    const options = {colorBy: 'temperature', cmap: 'turbo', vmin: 0, vmax: 2, upAxis: 'x', scale: 0.001};
+    const paths = m.writeGltf('/colored.gltf', mesh, options);
     assert.ok(paths.includes('/colored.gltf'));
     assert.ok(paths.includes('/colored.bin'));
     const json = JSON.parse(m.FS.readFile('/colored.gltf', {encoding: 'utf8'}));
@@ -3278,7 +3278,7 @@ step('parameterized glTF writes colour and preserves the written-paths contract'
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {scale: -1}));
     assert.throws(() => m.writeGltf('/bad.gltf', mesh, {compression: 'draco'}), /compression/);
     if (m.hasMeshopt()) {
-        m.writeGltf('/packed.glb', mesh, {compression: 'meshopt'});
+        m.writeGltf('/packed.glb', mesh, {...options, compression: 'meshopt'});
         assert.equal(m.meshesEqual(m.readMesh('/packed.glb'), m.readMesh('/colored.gltf'), 0, 0, false), true);
     } else {
         assert.throws(() => m.writeGltf('/packed.glb', mesh, {compression: 'meshopt'}), /MESHOPT/);

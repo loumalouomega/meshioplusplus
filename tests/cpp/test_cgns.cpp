@@ -1465,8 +1465,9 @@ TEST(CgnsPoly, AHexahedronAndAPolyhedronCoexistInOneFile) {
     std::filesystem::remove(p, ec);
 }
 
-// The CGNS 3.x inline-length layout must be refused BY NAME, pointing at the
-// cgnslib backend, rather than misread as the 4.0 one. With that backend built
+// A section without ElementStartOffset is read as the CGNS 3.x layout, where each
+// row begins with its length. A 4.0 connectivity with the offsets deleted does not,
+// and must be refused BY NAME rather than misread. With the cgnslib backend built
 // in the file goes to it, whose empty offsets for the section are refused too
 // (roadmap 7.1.4: the first run with cgnslib live read it as an empty mesh).
 TEST(CgnsPoly, A3xLayoutSectionIsRefusedByName) {
@@ -1481,12 +1482,12 @@ TEST(CgnsPoly, A3xLayoutSectionIsRefusedByName) {
     }
     try {
         meshioplusplus::read_cgns(p);
-        ADD_FAILURE() << "a 3.x-layout section was read rather than refused";
+        ADD_FAILURE() << "a section without its offsets was read rather than refused";
     } catch (const meshioplusplus::ReadError& e) {
         const std::string msg = e.what();
         EXPECT_NE(msg.find("ElementStartOffset"), std::string::npos) << msg;
 #ifndef MESHIOPLUSPLUS_HAS_CGNSLIB
-        EXPECT_NE(msg.find("CGNSLIB"), std::string::npos) << msg;
+        EXPECT_NE(msg.find("begin with their length"), std::string::npos) << msg;
 #endif
     }
     std::error_code ec;
