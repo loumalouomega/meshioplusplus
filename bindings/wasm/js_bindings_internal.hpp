@@ -429,7 +429,14 @@ auto with_js_errors(F&& f) -> decltype(f()) {
     try {
         return f();
     } catch (const std::exception& e) {
-        throw_js_error(e.what());
+        std::string message = e.what();
+        // The core names a CMake flag; in WASM the kernel is in the full artifact.
+        if (!meshioplusplus::cad_read_has_occt() &&
+            message.find("needs a CAD kernel (OpenCASCADE)") != std::string::npos)
+            message +=
+                " (this artifact has no OpenCASCADE; the full one reads it: "
+                "loadMeshioPlusPlus({}, {full: true}))";
+        throw_js_error(message);
     } catch (...) {
         throw_js_error("meshio++ (wasm): unknown error");
     }
