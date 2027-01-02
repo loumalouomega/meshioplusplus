@@ -691,9 +691,9 @@ Mesh read_radioss_anim(const std::string& rPath) {
     for (const auto& [name, by_family] : scalars)
         mesh.AddCellData(
             name, per_block(0, nan, DType::Float64,
-                            [&by_family = by_family](std::size_t f, std::size_t e, double* p) {
-                                const auto it = by_family.find(f);
-                                if (it != by_family.end())
+                            [&r_families = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = r_families.find(f);
+                                if (it != r_families.end())
                                     *p = (*it->second)[e];
                             }));
     for (const auto& [name, by_family] : tensors) {
@@ -706,9 +706,9 @@ Mesh read_radioss_anim(const std::string& rPath) {
         const std::size_t width = nine ? 9 : 6;
         mesh.AddCellData(
             name, per_block(width, nan, DType::Float64,
-                            [&by_family = by_family](std::size_t f, std::size_t e, double* p) {
-                                const auto it = by_family.find(f);
-                                if (it == by_family.end())
+                            [&r_families = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = r_families.find(f);
+                                if (it == r_families.end())
                                     return;
                                 const std::size_t w = it->second.first;
                                 const double* v = it->second.second->data() + e * w;

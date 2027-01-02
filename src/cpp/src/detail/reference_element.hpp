@@ -448,7 +448,7 @@ inline std::vector<LatticeNode> lattice_inset(const std::vector<LatticeNode>& rC
 /// The two neighbours of each corner of an `N`-gon.
 inline std::vector<std::vector<int>> lattice_ring(int N) {
     std::vector<std::vector<int>> out;
-    out.reserve(N);
+    out.reserve(static_cast<std::size_t>(N));
     for (int k = 0; k < N; ++k)
         out.push_back({(k + 1) % N, (k + N - 1) % N});
     return out;

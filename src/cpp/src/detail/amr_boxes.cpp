@@ -82,9 +82,10 @@ bool amr_lattice(const double* pPoints, const std::array<std::int64_t, 3>& rN, A
     for (std::size_t a = 0; a < 3; ++a) {
         rOut.mCells[a] = rN[a] - 1;
         rOut.mCorner[a] = pPoints[a];
-        rOut.mSpacing[a] = rN[a] < 2 ? 0.0
-                                     : (pPoints[((num_nodes - 1) * 3) + a] - pPoints[a]) /
-                                           static_cast<double>(rN[a] - 1);
+        rOut.mSpacing[a] =
+            rN[a] < 2 ? 0.0
+                      : (pPoints[(static_cast<std::size_t>(num_nodes - 1) * 3) + a] - pPoints[a]) /
+                            static_cast<double>(rN[a] - 1);
         if (rN[a] > 1 && !(rOut.mSpacing[a] > 0))
             return false;
     }
@@ -95,7 +96,7 @@ bool amr_lattice(const double* pPoints, const std::array<std::int64_t, 3>& rN, A
         for (std::size_t a = 0; a < 3; ++a) {
             const double want = pPoints[a] + (static_cast<double>(index[a]) * rOut.mSpacing[a]);
             const double size = rN[a] > 1 ? rOut.mSpacing[a] : flat;
-            if (!(std::abs(pPoints[(n * 3) + a] - want) <= 1e-6 * size))
+            if (!(std::abs(pPoints[(static_cast<std::size_t>(n) * 3) + a] - want) <= 1e-6 * size))
                 return false;
         }
     }

@@ -55,12 +55,20 @@ void plugin_need(const void* pArray, std::size_t Count, const char* pWhat) {
         plugin_mesh_bad(std::string("no ") + pWhat);
 }
 
+/// MIO_PLUGIN_AT for C++: the header's macro is written with C casts.
+template <class T>
+T* plugin_at(T* pFirst, std::int64_t Index) {
+    using Byte = std::conditional_t<std::is_const_v<T>, const char, char>;
+    return reinterpret_cast<T*>(reinterpret_cast<Byte*>(pFirst) +
+                                static_cast<std::size_t>(Index) * pFirst->struct_size);
+}
+
 /// Element @p Index of an array of structs whose size is the plugin's.
 template <class T>
 const T& plugin_item(const T* pFirst, std::int64_t Index) {
     if (pFirst->struct_size < sizeof(T) || pFirst->struct_size % alignof(T) != 0)
         plugin_mesh_bad("a struct without its struct_size");
-    return *MIO_PLUGIN_AT(const T, pFirst, Index);
+    return *plugin_at(pFirst, Index);
 }
 
 std::string plugin_text(const char* pText) {
@@ -367,7 +375,7 @@ void free_plugin_mesh(mio_plugin_mesh& rMesh, PluginFreeFn pFree) noexcept {
         if (!pFirst || pFirst->struct_size < sizeof(T))
             return;
         for (std::int64_t i = 0; i < Count; ++i)
-            rFree(*MIO_PLUGIN_AT(T, pFirst, i));
+            rFree(*plugin_at(pFirst, i));
     };
     each(rMesh.blocks, rMesh.num_blocks, [&](const mio_plugin_cell_block& rBlock) {
         release(rBlock.type);

@@ -665,7 +665,7 @@ private:
             const auto cells = mrMesh.Cells(b);
             const NDArray& conn = cells.Conn();
             const std::size_t k = detail::cols(conn);
-            const std::int64_t* nodes = conn.As<std::int64_t>() + row * k;
+            const std::int64_t* nodes = conn.As<std::int64_t>() + static_cast<std::size_t>(row) * k;
             rOut.insert(rOut.end(), nodes, nodes + k);
         }
     }

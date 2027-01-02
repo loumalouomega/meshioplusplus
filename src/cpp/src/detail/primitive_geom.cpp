@@ -253,8 +253,8 @@ PrimitiveFormMetrics primitive_form_metrics(std::int64_t Type, const double* pPa
         for (std::size_t i = 0; i < N; ++i)
             for (int k = 0; k < 3; ++k)
                 mean[k] += pPts[3 * i + static_cast<std::size_t>(k)];
-        for (double& x : mean)
-            x /= static_cast<double>(N);
+        for (double& r_mean : mean)
+            r_mean /= static_cast<double>(N);
         double cov[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
         for (std::size_t i = 0; i < N; ++i) {
             const double q[3] = {pPts[3 * i] - mean[0], pPts[3 * i + 1] - mean[1],

@@ -656,20 +656,20 @@ int cmd_regions(const std::vector<std::string>& rArgs) {
         })) {
         if (p.positionals.size() != 2)
             throw std::runtime_error("regions: edits need exactly INFILE and OUTFILE");
-        std::vector<meshioplusplus::RegionEdit> edits;
+        std::vector<meshioplusplus::RegionEdit> requested;
         for (const auto& [name, value] : p.ordered)
             if (name != "input-format" && name != "output-format")
-                edits.push_back(cli_region_edit(name, value, !has_flag(p, "drop-inputs")));
+                requested.push_back(cli_region_edit(name, value, !has_flag(p, "drop-inputs")));
         Mesh mesh = read_mesh_cli(p.positionals[0], opt_value(p, "input-format"));
-        Mesh out = meshioplusplus::edit_regions(mesh, edits);
+        Mesh out = meshioplusplus::edit_regions(mesh, requested);
         write_mesh_cli(p.positionals[1], out, opt_value(p, "output-format"));
         if (has_flag(p, "json")) {
             meshioplusplus::cli::JsonOut json(std::cout);
             cli_print_regions_json(json, out);
             return 0;
         }
-        std::cout << "<meshio++ mesh regions> (" << out.NumRegions() << ") after " << edits.size()
-                  << " edit(s)\n";
+        std::cout << "<meshio++ mesh regions> (" << out.NumRegions() << ") after "
+                  << requested.size() << " edit(s)\n";
         for (std::size_t i = 0; i < out.NumRegions(); ++i) {
             const meshioplusplus::Region& r = out.Region(i);
             std::cout << "  " << r.mName << " (" << meshioplusplus::region_kind_name(r.mKind)
@@ -858,12 +858,12 @@ std::string quality_value(double v) {
 std::string right(const std::string& rS, int w) {
     if (static_cast<int>(rS.size()) >= w)
         return rS;
-    return std::string(w - rS.size(), ' ') + rS;
+    return std::string(static_cast<std::size_t>(w) - rS.size(), ' ') + rS;
 }
 std::string left(const std::string& rS, int w) {
     if (static_cast<int>(rS.size()) >= w)
         return rS;
-    return rS + std::string(w - rS.size(), ' ');
+    return rS + std::string(static_cast<std::size_t>(w) - rS.size(), ' ');
 }
 
 int cmd_quality(const std::vector<std::string>& rArgs) {

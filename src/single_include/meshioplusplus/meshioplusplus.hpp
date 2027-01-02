@@ -70362,7 +70362,7 @@ inline std::vector<LatticeNode> lattice_inset(const std::vector<LatticeNode>& rC
 /// The two neighbours of each corner of an `N`-gon.
 inline std::vector<std::vector<int>> lattice_ring(int N) {
     std::vector<std::vector<int>> out;
-    out.reserve(N);
+    out.reserve(static_cast<std::size_t>(N));
     for (int k = 0; k < N; ++k)
         out.push_back({(k + 1) % N, (k + N - 1) % N});
     return out;
@@ -110471,9 +110471,10 @@ bool amr_lattice(const double* pPoints, const std::array<std::int64_t, 3>& rN, A
     for (std::size_t a = 0; a < 3; ++a) {
         rOut.mCells[a] = rN[a] - 1;
         rOut.mCorner[a] = pPoints[a];
-        rOut.mSpacing[a] = rN[a] < 2 ? 0.0
-                                     : (pPoints[((num_nodes - 1) * 3) + a] - pPoints[a]) /
-                                           static_cast<double>(rN[a] - 1);
+        rOut.mSpacing[a] =
+            rN[a] < 2 ? 0.0
+                      : (pPoints[(static_cast<std::size_t>(num_nodes - 1) * 3) + a] - pPoints[a]) /
+                            static_cast<double>(rN[a] - 1);
         if (rN[a] > 1 && !(rOut.mSpacing[a] > 0))
             return false;
     }
@@ -110484,7 +110485,7 @@ bool amr_lattice(const double* pPoints, const std::array<std::int64_t, 3>& rN, A
         for (std::size_t a = 0; a < 3; ++a) {
             const double want = pPoints[a] + (static_cast<double>(index[a]) * rOut.mSpacing[a]);
             const double size = rN[a] > 1 ? rOut.mSpacing[a] : flat;
-            if (!(std::abs(pPoints[(n * 3) + a] - want) <= 1e-6 * size))
+            if (!(std::abs(pPoints[(static_cast<std::size_t>(n) * 3) + a] - want) <= 1e-6 * size))
                 return false;
         }
     }
@@ -154907,12 +154908,20 @@ void plugin_need(const void* pArray, std::size_t Count, const char* pWhat) {
         plugin_mesh_bad(std::string("no ") + pWhat);
 }
 
+/// MIO_PLUGIN_AT for C++: the header's macro is written with C casts.
+template <class T>
+T* plugin_at(T* pFirst, std::int64_t Index) {
+    using Byte = std::conditional_t<std::is_const_v<T>, const char, char>;
+    return reinterpret_cast<T*>(reinterpret_cast<Byte*>(pFirst) +
+                                static_cast<std::size_t>(Index) * pFirst->struct_size);
+}
+
 /// Element @p Index of an array of structs whose size is the plugin's.
 template <class T>
 const T& plugin_item(const T* pFirst, std::int64_t Index) {
     if (pFirst->struct_size < sizeof(T) || pFirst->struct_size % alignof(T) != 0)
         plugin_mesh_bad("a struct without its struct_size");
-    return *MIO_PLUGIN_AT(const T, pFirst, Index);
+    return *plugin_at(pFirst, Index);
 }
 
 std::string plugin_text(const char* pText) {
@@ -155219,7 +155228,7 @@ void free_plugin_mesh(mio_plugin_mesh& rMesh, PluginFreeFn pFree) noexcept {
         if (!pFirst || pFirst->struct_size < sizeof(T))
             return;
         for (std::int64_t i = 0; i < Count; ++i)
-            rFree(*MIO_PLUGIN_AT(T, pFirst, i));
+            rFree(*plugin_at(pFirst, i));
     };
     each(rMesh.blocks, rMesh.num_blocks, [&](const mio_plugin_cell_block& rBlock) {
         release(rBlock.type);
@@ -158513,8 +158522,8 @@ PrimitiveFormMetrics primitive_form_metrics(std::int64_t Type, const double* pPa
         for (std::size_t i = 0; i < N; ++i)
             for (int k = 0; k < 3; ++k)
                 mean[k] += pPts[3 * i + static_cast<std::size_t>(k)];
-        for (double& x : mean)
-            x /= static_cast<double>(N);
+        for (double& r_mean : mean)
+            r_mean /= static_cast<double>(N);
         double cov[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};
         for (std::size_t i = 0; i < N; ++i) {
             const double q[3] = {pPts[3 * i] - mean[0], pPts[3 * i + 1] - mean[1],
@@ -185184,7 +185193,7 @@ bool TetPlc::MoveIn(Vertex S, double Least, double& rBest) {
         std::vector<Vertex> path;
         for (const auto& [a, b] : fan)
             if (std::none_of(fan.begin(), fan.end(),
-                             [a = a](const auto& rE) { return rE.second == a; }))
+                             [first = a](const auto& rE) { return rE.second == first; }))
                 path.push_back(a);
         if (within != path.empty() || path.size() > 1)
             return false;
@@ -185225,8 +185234,8 @@ bool TetPlc::MoveIn(Vertex S, double Least, double& rBest) {
         bool fine = true;
         for (const auto& [t, path] : paths) {
             const Vertex apex =
-                std::find_if(groups.begin(), groups.end(), [t = t](const Group& rG) {
-                    return rG.mApex.count(t) != 0;
+                std::find_if(groups.begin(), groups.end(), [key = t](const Group& rG) {
+                    return rG.mApex.count(key) != 0;
                 })->mApex.at(t);
             const Tri& r_t = mTriangles[static_cast<std::size_t>(t)];
             const int up = Orient(r_t[0], r_t[1], r_t[2], apex);
@@ -196848,7 +196857,7 @@ private:
             const auto cells = mrMesh.Cells(b);
             const NDArray& conn = cells.Conn();
             const std::size_t k = detail::cols(conn);
-            const std::int64_t* nodes = conn.As<std::int64_t>() + row * k;
+            const std::int64_t* nodes = conn.As<std::int64_t>() + static_cast<std::size_t>(row) * k;
             rOut.insert(rOut.end(), nodes, nodes + k);
         }
     }
@@ -230588,8 +230597,8 @@ void gid_apply_results(Mesh& rMesh, const GidStaged& rStaged,
         auto slot = pending.find(res.mName);
         if (slot == pending.end()) {
             std::vector<NDArray> blocks;
-            for (const auto& block : rStaged.mBlocks) {
-                const std::size_t n = block.mElemIds.size();
+            for (const auto& r_block : rStaged.mBlocks) {
+                const std::size_t n = r_block.mElemIds.size();
                 blocks.emplace_back(DType::Float64, width == 1
                                                         ? std::vector<std::size_t>{n}
                                                         : std::vector<std::size_t>{n, width});
@@ -264056,9 +264065,9 @@ MfFile mf_parse_nc(MfLexer& rLex, const std::string& rPath, bool Scaled) {
             continue;
         }
         std::vector<std::pair<std::size_t, int>> kids;
-        const auto child = [&el, e = e](std::size_t I) {
+        const auto child = [&el, element = e](std::size_t I) {
             if (I >= el.mIds.size())
-                throw ReadError("MFEM mesh: element " + std::to_string(e) +
+                throw ReadError("MFEM mesh: element " + std::to_string(element) +
                                 " lacks a child (line " + std::to_string(el.mLine) + ")");
             return static_cast<std::size_t>(el.mIds[I]);
         };
@@ -280568,9 +280577,9 @@ FoamCloudEntries foam_read_cloud_entries(const fs::path& rPath) {
         const bool read =
             n == 0 ||
             std::any_of(widths.begin(), widths.end(),
-                        [&, start = start](const FoamFormat& rFormat) {
-                            return foam_scan_binary_cloud(raw, start, n, rFormat, 3, 1, out) ||
-                                   foam_scan_binary_cloud(raw, start, n, rFormat, 4, 3, out);
+                        [&, offset = start](const FoamFormat& rFormat) {
+                            return foam_scan_binary_cloud(raw, offset, n, rFormat, 3, 1, out) ||
+                                   foam_scan_binary_cloud(raw, offset, n, rFormat, 4, 3, out);
                         });
         if (!read)
             throw ReadError("OpenFOAM: the binary particle list " + where +
@@ -287708,7 +287717,8 @@ Mesh read_permas(const std::string& rPath) {
             std::int64_t* dp = data.As<std::int64_t>();
             for (std::size_t r = 0; r < rows.size(); ++r)
                 for (std::size_t j = 0; j < k; ++j)
-                    dp[r * k + (order ? (*order)[j] : j)] = rows[r][j];  // NOSONAR(cpp:S3519)
+                    dp[r * k + (order ? static_cast<std::size_t>((*order)[j]) : j)] =
+                        rows[r][j];  // NOSONAR(cpp:S3519)
             mesh.AddCellBlock(cell_type, std::move(data));
         }
         // all other keywords (NSET/ESET/...) are ignored
@@ -295339,9 +295349,9 @@ Mesh read_radioss_anim(const std::string& rPath) {
     for (const auto& [name, by_family] : scalars)
         mesh.AddCellData(
             name, per_block(0, nan, DType::Float64,
-                            [&by_family = by_family](std::size_t f, std::size_t e, double* p) {
-                                const auto it = by_family.find(f);
-                                if (it != by_family.end())
+                            [&r_families = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = r_families.find(f);
+                                if (it != r_families.end())
                                     *p = (*it->second)[e];
                             }));
     for (const auto& [name, by_family] : tensors) {
@@ -295354,9 +295364,9 @@ Mesh read_radioss_anim(const std::string& rPath) {
         const std::size_t width = nine ? 9 : 6;
         mesh.AddCellData(
             name, per_block(width, nan, DType::Float64,
-                            [&by_family = by_family](std::size_t f, std::size_t e, double* p) {
-                                const auto it = by_family.find(f);
-                                if (it == by_family.end())
+                            [&r_families = by_family](std::size_t f, std::size_t e, double* p) {
+                                const auto it = r_families.find(f);
+                                if (it == r_families.end())
                                     return;
                                 const std::size_t w = it->second.first;
                                 const double* v = it->second.second->data() + e * w;
@@ -377368,8 +377378,8 @@ void McadSurfaceRun::RefineBoundary() {
                     const std::int64_t inner_corner_id =
                         mUses[r_e.mMaster].mIds[p_lop->mEnd == 1 ? piece : piece + 1];
                     const Vec3 corner = mBoundary[static_cast<std::size_t>(inner_corner_id)];
-                    const auto at_fraction = [&, piece = piece](double A) {
-                        const double f = (1.0 - A) * r_fr[piece] + A * r_fr[piece + 1];
+                    const auto at_fraction = [&, index = piece](double A) {
+                        const double f = (1.0 - A) * r_fr[index] + A * r_fr[index + 1];
                         return r_tr.Point(r_tr.ParamAtLength(f * r_e.mSamples.mLength));
                     };
                     const auto from_corner = [&](double A) {
@@ -420518,8 +420528,9 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
         std::vector<std::size_t> order(pairs.size());
         for (std::size_t i = 0; i < order.size(); ++i)
             order[i] = i;
-        std::sort(order.begin(), order.end(),
-                  [&pairs = pairs](std::size_t a, std::size_t b) { return pairs[a] < pairs[b]; });
+        std::sort(order.begin(), order.end(), [&r_pairs = pairs](std::size_t a, std::size_t b) {
+            return r_pairs[a] < r_pairs[b];
+        });
         NDArray arr(DType::Int64, {order.size(), 2});
         auto* p = arr.As<std::int64_t>();
         for (std::size_t i = 0; i < order.size(); ++i) {

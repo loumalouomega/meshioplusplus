@@ -989,8 +989,8 @@ void gid_apply_results(Mesh& rMesh, const GidStaged& rStaged,
         auto slot = pending.find(res.mName);
         if (slot == pending.end()) {
             std::vector<NDArray> blocks;
-            for (const auto& block : rStaged.mBlocks) {
-                const std::size_t n = block.mElemIds.size();
+            for (const auto& r_block : rStaged.mBlocks) {
+                const std::size_t n = r_block.mElemIds.size();
                 blocks.emplace_back(DType::Float64, width == 1
                                                         ? std::vector<std::size_t>{n}
                                                         : std::vector<std::size_t>{n, width});

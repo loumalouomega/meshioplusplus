@@ -447,8 +447,9 @@ CellsToSidesResult cells_to_sides(const Mesh& rMesh, const CellsToSidesOptions& 
         std::vector<std::size_t> order(pairs.size());
         for (std::size_t i = 0; i < order.size(); ++i)
             order[i] = i;
-        std::sort(order.begin(), order.end(),
-                  [&pairs = pairs](std::size_t a, std::size_t b) { return pairs[a] < pairs[b]; });
+        std::sort(order.begin(), order.end(), [&r_pairs = pairs](std::size_t a, std::size_t b) {
+            return r_pairs[a] < r_pairs[b];
+        });
         NDArray arr(DType::Int64, {order.size(), 2});
         auto* p = arr.As<std::int64_t>();
         for (std::size_t i = 0; i < order.size(); ++i) {

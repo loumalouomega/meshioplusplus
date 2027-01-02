@@ -885,8 +885,8 @@ void McadSurfaceRun::RefineBoundary() {
                     const std::int64_t inner_corner_id =
                         mUses[r_e.mMaster].mIds[p_lop->mEnd == 1 ? piece : piece + 1];
                     const Vec3 corner = mBoundary[static_cast<std::size_t>(inner_corner_id)];
-                    const auto at_fraction = [&, piece = piece](double A) {
-                        const double f = (1.0 - A) * r_fr[piece] + A * r_fr[piece + 1];
+                    const auto at_fraction = [&, index = piece](double A) {
+                        const double f = (1.0 - A) * r_fr[index] + A * r_fr[index + 1];
                         return r_tr.Point(r_tr.ParamAtLength(f * r_e.mSamples.mLength));
                     };
                     const auto from_corner = [&](double A) {

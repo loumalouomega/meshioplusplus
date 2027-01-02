@@ -317,7 +317,7 @@ void cli_opt_double(const CliParsed& rP, const char* pName, T& rOut) {
 template <class T>
 void cli_opt_int64(const CliParsed& rP, const char* pName, T& rOut) {
     if (has_opt(rP, pName))
-        rOut = std::stoll(opt_value(rP, pName));
+        rOut = static_cast<T>(std::stoll(opt_value(rP, pName)));
 }
 template <class T>
 void cli_opt_int(const CliParsed& rP, const char* pName, T& rOut) {

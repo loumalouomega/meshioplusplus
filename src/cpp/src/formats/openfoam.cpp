@@ -1120,9 +1120,9 @@ FoamCloudEntries foam_read_cloud_entries(const fs::path& rPath) {
         const bool read =
             n == 0 ||
             std::any_of(widths.begin(), widths.end(),
-                        [&, start = start](const FoamFormat& rFormat) {
-                            return foam_scan_binary_cloud(raw, start, n, rFormat, 3, 1, out) ||
-                                   foam_scan_binary_cloud(raw, start, n, rFormat, 4, 3, out);
+                        [&, offset = start](const FoamFormat& rFormat) {
+                            return foam_scan_binary_cloud(raw, offset, n, rFormat, 3, 1, out) ||
+                                   foam_scan_binary_cloud(raw, offset, n, rFormat, 4, 3, out);
                         });
         if (!read)
             throw ReadError("OpenFOAM: the binary particle list " + where +

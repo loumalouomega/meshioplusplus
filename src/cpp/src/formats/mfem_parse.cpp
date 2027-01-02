@@ -644,9 +644,9 @@ MfFile mf_parse_nc(MfLexer& rLex, const std::string& rPath, bool Scaled) {
             continue;
         }
         std::vector<std::pair<std::size_t, int>> kids;
-        const auto child = [&el, e = e](std::size_t I) {
+        const auto child = [&el, element = e](std::size_t I) {
             if (I >= el.mIds.size())
-                throw ReadError("MFEM mesh: element " + std::to_string(e) +
+                throw ReadError("MFEM mesh: element " + std::to_string(element) +
                                 " lacks a child (line " + std::to_string(el.mLine) + ")");
             return static_cast<std::size_t>(el.mIds[I]);
         };

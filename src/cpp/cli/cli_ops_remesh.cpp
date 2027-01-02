@@ -1698,7 +1698,8 @@ int cmd_tui(const std::vector<std::string>& rArgs) {
     if (has_opt(p, "music-out")) {
         meshioplusplus::cli::tui::music_write_wav(opt_value(p, "music-out"), synth);
         std::cerr << "wrote " << opt_value(p, "music-out") << " (a generated loop, "
-                  << meshioplusplus::detail::synth_length(synth) / synth.mSampleRate
+                  << meshioplusplus::detail::synth_length(synth) /
+                         static_cast<std::size_t>(synth.mSampleRate)
                   << " s; play it with your own player)\n";
     }
     const bool reduced_motion =
