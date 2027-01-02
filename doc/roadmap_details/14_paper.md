@@ -2,7 +2,7 @@
 
 # 14. The paper {#paper}
 
-*Admission: the written, citable account of what exists, in the form a journal and arXiv take. Nothing here adds a feature; an item that finds the library cannot support a sentence removes the sentence or names the item elsewhere in this file that would make it true. Added in November 2026. Every policy, limit and address of a third party below is quoted from memory and marked †, as in the [specification index](#specification-index): open it before relying on it, since submission rules change more often than file formats.*
+*Admission: the written, citable account of what exists, in the form a journal and arXiv take. Nothing here adds a feature; an item that finds the library cannot support a sentence removes the sentence or names the item elsewhere in this file that would make it true. Added in November 2026. Every policy, limit and address of a third party below is quoted from memory and marked †, as in the [specification index](./spec_index.md): open it before relying on it, since submission rules change more often than file formats.*
 
 **State today, for the whole section.** `paper/` holds a complete draft that builds (`make -C paper`), its generated numbers, tables and figures, the claims table, the measured share inherited from meshio and meshlane, the protocol and results of the experiments, and the checks of the text; [`paper/README.md`](https://github.com/loumalouomega/meshioplusplus/blob/master/paper/README.md) is the map. What is left needs the authors: the decisions, the runs on their machine at the version they choose, and the review and submission.
 
@@ -26,7 +26,7 @@ The authors' decisions, not an agent's: an agent prepares the options below in `
 
 - **State today.** The comparison is `paper/tools.csv` (a source for each cell), the bibliography `paper/references.bib` with 18 entries, nine with a DOI. `tools/check_bib.py` compares them with doi.org and runs in the `paper` workflow; it has not run with network access yet, and the DOIs, titles and years were confirmed from search results only.
 - **14.3.2 The bibliography.** Run `tools/check_bib.py` where doi.org can be reached (the `paper` workflow does, for `paper/references.bib` and for [References](../references.md), the 171 works the documentation cites) and correct what it finds; open the entries without an identifier. The DOIs of both lists come from search results, none from doi.org itself.
-- **14.3.3 Format specifications** are cited as specifications (title, organisation, version, URL, date read), from the [specification index](#specification-index) once its entries have been opened and their † removed.
+- **14.3.3 Format specifications** are cited as specifications (title, organisation, version, URL, date read), from the [specification index](./spec_index.md) once its entries have been opened and their † removed.
 - **Done when.** `tools/check_bib.py` passes with every DOI resolved.
 
 ### 14.4 Experiments {#paper-experiments}

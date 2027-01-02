@@ -391,6 +391,8 @@ export default defineConfig({
               { text: "5. Performance", link: "/roadmap_details/05_performance" },
               { text: "7. SonarCloud", link: "/roadmap_details/07_sonarcloud" },
               { text: "14. Paper", link: "/roadmap_details/14_paper" },
+              { text: "24. Desktop GUI", link: "/roadmap_details/24_desktop_gui" },
+              { text: "25. Mesh workflows", link: "/roadmap_details/25_mesh_workflows" },
             ],
           },
           { text: "Long-run spikes: findings", link: "/spikes" },

@@ -2,7 +2,7 @@
 
 # 2. Format reach {#format-reach}
 
-*Admission: a format a simulation or physics-ML workflow actually exchanges; a shipped format's missing half is not a roadmap item, because every registered format reads and writes ([decisions](#non-goals-and-decisions-taken)). "Exchanges" means a file that crosses a tool boundary in a real pipeline (mesher → solver, solver → post-processor, solver → training set), not a format that merely exists. Every item names the consumer on the other side of the file.*
+*Admission: a format a simulation or physics-ML workflow actually exchanges; a shipped format's missing half is not a roadmap item, because every registered format reads and writes ([decisions](./non_goals.md)). "Exchanges" means a file that crosses a tool boundary in a real pipeline (mesher → solver, solver → post-processor, solver → training set), not a format that merely exists. Every item names the consumer on the other side of the file.*
 
 Sizes: **S** ≈ days, **M** ≈ two weeks, **L** ≈ a month or more, including tests, docs page and CLI wiring. They assume a new format reuses the shared components rather than growing its own: the card tokenizer (`detail/keyword_card.hpp`), the [node-ordering registry](../node_ordering.md), the Fortran record reader (`detail/fortran_records.hpp`) and the directory sniffing that sequence globs share.
 
@@ -30,13 +30,13 @@ Revisit any of them when a consumer asks with a file in hand — a real deck or 
 
 ### 2.1 Open verification items before coding
 
-#### 2.1.1 Every link and call marked † or taken from a reference
+#### 2.1.1 Every link and call marked † or taken from a reference {#links-to-check}
 
 - **State today.** The bibliographic entries of the specification index were re-checked by search on 10 December 2026 (see its legend). Still marked †: the vendor and project documentation portals (docs.vtk.org class pages, gmsh.info, cgns.github.io, SEACAS, openfoam.com, MOAB and DAGMC, nek5000, cax-if.org, opm-project.org, AMReX, Khronos, OpenUSD, Conduit/Catalyst/Ascent, ADIOS2/Fides, Zarr, Arrow, W3C, cppreference, ManimCommunity and ManimGL, arXiv and journal policies, CFF, MSC, ACM CCS, Creative Commons), none of which the CI sandbox can reach, and the two vendor calls named below.
-- **Where they are.** Verified earlier: all twelve DOIs in [mesh generation's further reading](../references.md), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the §2 upstream licence claims (VTK, SEACAS, PyFR and Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB and NanoVDB `Apache-2.0` since v12.0.0). Marked † inside items today: 2.3.6.3, 4.20, §13 (ManimCommunity API claims), §14 (arXiv, JOSS and journal policies), 15 (the *Math on Meshes* post), and the specification index.
+- **Where they are.** Verified earlier: all twelve DOIs in [mesh generation's further reading](../references.md), WCAG 2.2 SC 2.3.1 in `doc/tui.md`, and the §2 upstream licence claims (VTK, SEACAS, PyFR and Nek5000 `BSD-3-Clause`, PyFluent `MIT`, OpenVDB and NanoVDB `Apache-2.0` since v12.0.0). Marked † today: this section, §14 (arXiv, JOSS and journal policies) and the specification index.
 - **Blocker.** The two vendor calls require licensed Femap 2301+ on Windows (2.2.4) and Tecplot 360 2023+ (2.2.5); the §14 arXiv/JOSS items are submission-time checks.
 - **Steps.**
-  - **2.1.1.1 Open the portal links in a browser.** For each † row of the [specification index](#specification-index), open the link, remove the † if the page says what the row claims, correct the link if it moved, and keep the † otherwise. Close the row-by-row list in the same commit that edits the table. **S**
+  - **2.1.1.1 Open the portal links in a browser.** For each † row of the [specification index](./spec_index.md), open the link, remove the † if the page says what the row claims, correct the link if it moved, and keep the † otherwise. Close the row-by-row list in the same commit that edits the table. **S**
   - **2.1.1.2 Re-check the policy rows at submission time.** The arXiv, JOSS and journal rows of §14 change; they are checked when 14.7 starts, not before.
   - **2.1.1.3 Close the two vendor calls with 2.2.4 and 2.2.5.** `femap.feFileWriteNeutral(` in `contrib/femap/export_neutral.py` and `$!READDATASET` in `contrib/tecplot/szplt_to_plt.mcr` are confirmed by those licensed runs.
 - **Done when.** `grep -rn "†" doc` returns only the legends. **S**
@@ -51,7 +51,7 @@ Checks that need the vendor tool itself, or a file it wrote that no public sourc
 2. If the run produces a file worth keeping and its licence allows redistribution: put it under `tests/python/meshes/<format>/` with a `README.md` in the form of `tests/python/meshes/szplt/README.md` (a `<!--pytest-codeblocks:skipfile-->` first line, who wrote the file with which tool and version, a table of files, the licence), add the directory's rule to `.gitattributes` (`filter=lfs` for large binaries as for `nastran_op2/*.op2`, or `binary -filter` to keep small ones out of LFS as for `frd` and `szplt`), and add a paragraph to the comment block at the top of `CITATION.cff` (source, copyright, licence, "redistributed unmodified") and a line to `CHANGELOG.md`. A file that cannot be redistributed is described on the page, with its hash, and a reference `.npz` of what the vendor tool reads from it is frozen by a `tools/gen_<format>_reference.py` in the pattern of `tools/gen_vtx_reference.py`.
 3. Turn the stand-in test into a real one beside it (the table names both), skipped when the fixture is absent, never deleted: the stand-in still guards the script's calls.
 4. Write the vendor version and the date into the page section the table names; where the table says *add*, create a `## Checked against` section as [Abaqus `.odb`](../routes/abaqus_odb.md) has.
-5. Fix what the run finds in both engines, with the minimized input as a fuzz regression if it was a crash, then remove the item here and its clause in the [non-goals](#non-goals-and-decisions-taken)' *facts of the format* if the run turned a fact into a feature.
+5. Fix what the run finds in both engines, with the minimized input as a fuzz regression if it was a crash, then remove the item here and its clause in the [non-goals](./non_goals.md)' *facts of the format* if the run turned a fact into a feature.
 
 The [vendor-runtime routes](../vendor_routes.md) of v16.13.0 are tested against stand-ins of the vendor APIs only (`tests/python/test_contrib_routes.py`, run by the `optional-readers` job of `ci.yml`). Each needs one recorded run; what to install for it:
 
@@ -102,9 +102,9 @@ Where each run lands (sources are under `src/cpp/src/formats/` with a twin under
 
 ### 2.3 Depth in formats already read {#format-depth}
 
-Constructs a registered format's reader refuses, skips or flattens. Each was located in the code (November 2026), not in a file: **verify each first** against a file the named tool wrote, and add the fixture with the fix. They are neither a missing direction nor an unwritten feature of something read (the [parity decision](#non-goals-and-decisions-taken) covers both), except where an item says so; they are parts of the format nothing in meshio++ reads yet. Each lands in both engines by [checklist F](#landing-checklists), with its *Reading* and *Writing* sections and its conformance declaration; sources are `src/cpp/src/formats/<format>.cpp` and `src/python/meshioplusplus/<format>/`.
+Constructs a registered format's reader refuses, skips or flattens. Each was located in the code (November 2026), not in a file: **verify each first** against a file the named tool wrote, and add the fixture with the fix. They are neither a missing direction nor an unwritten feature of something read (the [parity decision](./non_goals.md) covers both), except where an item says so; they are parts of the format nothing in meshio++ reads yet. Each lands in both engines by [checklist F](./guide_and_checklists.md#landing-checklists), with its *Reading* and *Writing* sections and its conformance declaration; sources are `src/cpp/src/formats/<format>.cpp` and `src/python/meshioplusplus/<format>/`.
 
-#### 2.3.3 EnSight Gold
+#### 2.3.3 EnSight Gold {#ensight-gold}
 
 The layout of measured binary particles. Consumers: EnSight and ParaView reading what Fluent, STAR-CCM+, CONVERGE and OpenFOAM's `foamToEnsight` export. **XS**
 
@@ -117,11 +117,11 @@ The layout of measured binary particles. Consumers: EnSight and ParaView reading
 
 ### 2.4 New formats {#new-formats}
 
-Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](#landing-checklists).
+Each names its consumer, as the admission asks. None was estimated from a file: **verify first** with one in hand, and with the licence of whatever reader the layout is taken from. Each lands by [checklist F](./guide_and_checklists.md#landing-checklists).
 
-Items 2.4.3–2.4.7 are implemented in the tree and await upstream solver fixture cross-checks or a first release; 2.4.9 waits for one file.
+The code of all three is in the tree: 2.4.3 waits for files of the solvers, 2.4.7 for its first release and 2.4.9 for one file.
 
-#### 2.4.3 Coastal and ocean meshes
+#### 2.4.3 Coastal and ocean meshes {#coastal-and-ocean-meshes}
 
 - **State today.** `formats/adcirc.cpp`, `formats/ugrid_nc.cpp` and `formats/selafin.cpp` with their Python twins read and write meshes, nodal and elemental fields and time series, tested on inline-built files (`tests/python/test_adcirc.py`, `test_ugrid_nc.py`, `test_selafin.py`). Files of D-Flow FM and of TELEMAC-3D were read and compared value by value ([UGRID](../formats/ugrid_nc.md#verification), [Selafin](../formats/selafin.md#verification)); none of ADCIRC was.
 - **Why.** Triangles and mixed polygons with nodal/elemental shallow-water fields and a timeline. Consumer: Delft3D-FM / ADCIRC / TELEMAC → ParaView, QGIS (`MDAL`), `xugrid`, or flood-surrogate training sets.
@@ -131,19 +131,17 @@ Items 2.4.3–2.4.7 are implemented in the tree and await upstream solver fixtur
   - **2.4.3.4 TELEMAC-3D Selafin: elevations.** Read a 3-D file that holds `ELEVATION Z`, as a TELEMAC-3D run writes by default. The one real 3-D file checked (four planes, six steps) holds the two velocities only, so the elevations are checked on inline-built files; `MDAL` refuses 3-D ones. **XS**
 - **Done when.** ADCIRC's quarter-annular files read in both engines (`test_adcirc.py`, `MESHIOPLUSPLUS_STRICT_CORE=1`), and a TELEMAC-3D `selafin` file reads with its prisms at the elevations of the chosen step. **S**
 
-#### 2.4.7 OpenVDB (`.vdb`): first release of the wheels
+#### 2.4.7 OpenVDB (`.vdb`): first release of the wheels {#openvdb-first-release}
 
 - **State today.** `build/build-openvdb.sh` builds OpenVDB, oneTBB, Blosc and zlib from hash-pinned sources as static libraries, `wheels.yml`'s `build_openvdb_addon` builds and tests the `meshioplusplus-openvdb` wheels on Linux, macOS and Windows with them, and `publish_openvdb` uploads them on a tag. The Linux wheel was built and tested locally; the job has not run. Written level sets and fog volumes open in Blender 4.2 and 5.3 with the right transform, surface and active-voxel count (`tests/python/test_openvdb_blender.py`, [OpenVDB](../formats/openvdb.md#checks)).
 - **Steps & blocker.** (1) Run `wheels.yml` by hand and fix what macOS (universal libraries) and Windows (MSVC) turn up; (2) register the PyPI trusted publisher of `meshioplusplus-openvdb` for the environment `pypi-openvdb`, a repository owner's step; (3) after the first release, name it in the `addons` extra and the `Dockerfile`. **XS**
 - **Done when.** `pip install "meshioplusplus[addons]"` installs `meshioplusplus-openvdb` from PyPI on Linux, macOS and Windows.
 
-#### 2.4.9 Nek5000 `.re2` files of version `#v004`
+#### 2.4.9 Nek5000 `.re2` files of version `#v004` {#nek5000-re2-v004}
 
 - **State today.** Both engines read `.re2` meshes that begin with `#v002` or `#v004` and write `#v002`, whose values are already in double precision. PyFR and the rest of Nek5000 are checked against the solvers' own files and exporters ([PyFR](../formats/pyfr.md#checks), [Nek5000](../formats/nek5000.md)). No public file or specification with `#v004` was found: its reader follows what was described of it.
 - **Steps & blocker.** Get a `.re2` with `#v004` from a Nek5000 or NekRS user, or read the layout from the solver's source; correct `_read_re2` and its C++ twin; write it too if a solver needs it. **S**
 - **Done when.** A `#v004` file from Nek5000 reads in both engines to the mesh of its `#v002` twin.
-
----
 
 ---
 

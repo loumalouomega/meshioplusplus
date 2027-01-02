@@ -4,7 +4,7 @@
 
 *Admission: getting what exists to the people who would use it.*
 
-### 4.1 Registration and distribution
+### 4.1 Registration and distribution {#registration-and-distribution}
 
 Mostly logistics, and all blocking real adoption; the effort is small per target but the calendar time is set by each registry's review, so start early. Two rows are not logistics, and say so. **S each, calendar-bound**, except 4.1.2 and 4.1.3.
 
@@ -31,7 +31,7 @@ Spack is upstream already (`meshioplusplus` and `py-meshioplusplus` in `spack/sp
 - **4.1.7 Homebrew, nixpkgs, winget, Scoop.** The formula, the Scoop and the winget manifests are in [the release's manifests](../packaging.md#registry-manifests); none has been tried with its own tool (`brew audit --new` and `brew install`, `winget validate`, `scoop install`). Left: create the tap (`loumalouomega/homebrew-meshioplusplus`) and the Scoop bucket, a `winget-pkgs` pull request, homebrew-core once it has users, and nixpkgs from `packages/nix/`.
 - **4.1.9 Octave and MATLAB.** Each release carries `meshioplusplus-octave-<version>.tar.gz` for `pkg install` (`cli.yml`, from the first tag after v23.1.1). Left: a pull request to `gnu-octave/packages` with the YAML of [the release's manifests](../packaging.md#registry-manifests), and MATLAB itself, which has never been run in CI: add a `matlab-actions/setup-matlab` leg to the `octave` job running the same test directory before listing on File Exchange.
 
-### 4.7 Split Python packages: Windows
+### 4.7 Split Python packages: Windows {#split-packages-windows}
 
 The provider registry, the add-on wheels and [provider plugins](../c_plugins.md) exist on every platform ([plan](../python_packages_plan.md)); what is left is the permissive libraries in the Windows wheel. **M**
 

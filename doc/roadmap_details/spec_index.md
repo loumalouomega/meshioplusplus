@@ -4,7 +4,7 @@
 
 ### Specification index
 
-Entries unmarked below were checked against a search result for the title, authors and venue on 10 December 2026; entries marked † could not be opened or matched and must be checked before relying on them (the legend of [format reach](#format-reach)). Most hosts behind the † links are not reachable from the CI sandbox, so a reader with a browser closes the rest.
+Entries unmarked below were checked against a search result for the title, authors and venue on 10 December 2026; entries marked † could not be opened or matched and must be checked before relying on them (the legend of [format reach](./02_format_reach.md)). Most hosts behind the † links are not reachable from the CI sandbox, so a reader with a browser closes the rest.
 
 | Topic | Where to read |
 | --- | --- |
