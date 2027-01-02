@@ -275,6 +275,8 @@ jobs:
           NSHARDS: "4"
           ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=0
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          # Only leaks inside the system's HDF5 and netCDF (the file says which).
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tools/fuzz/lsan_libraries.supp:print_suppressions=0
         run: |
           tools/fuzz/run_campaign.sh build seeds findings "$FUZZ_SECONDS"
       - name: Keep the corpus for the next run

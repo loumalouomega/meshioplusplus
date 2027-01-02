@@ -344,7 +344,8 @@ void Ap242Reader::Place(const Ap242Link& rLink, std::int64_t Component) {
     std::int64_t transform = 0, from = 0, to = 0;
     std::optional<Ap242Frame> first, second;
     auto with = mrFile.Args(rLink.mId, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION");
-    if (with->Item() && with->Ref(transform)) {
+    // An id written twice is found at its first instance, which need not be this link.
+    if (with && with->Item() && with->Ref(transform)) {
         auto items = mrFile.Args(transform, "ITEM_DEFINED_TRANSFORMATION");
         if (items && items->SkipItems(2) && items->Item() && items->Ref(from) && items->Item() &&
             items->Ref(to)) {

@@ -334,7 +334,9 @@ std::vector<std::int64_t> foam_short_labels(const FoamShortList& rList) {
         constexpr std::int64_t k_max_repeat = 1 << 20;
         if (out.size() != 1 || rList.mCount > k_max_repeat)
             throw ReadError("OpenFOAM: malformed list of one repeated label");
-        out.assign(static_cast<std::size_t>(rList.mCount), out.front());
+        // A copy: `assign` may not be given an element of the vector it fills.
+        const std::int64_t value = out.front();
+        out.assign(static_cast<std::size_t>(rList.mCount), value);
     }
     return out;
 }
