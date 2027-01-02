@@ -71,7 +71,7 @@ struct OffHeader {
     bool mNormal = false;
 
     /// Values of a row without its color.
-    std::size_t Base() const { return 3 + (mNormal ? 3 : 0) + (mTexture ? 2 : 0); }
+    std::size_t Base() const { return 3U + (mNormal ? 3U : 0U) + (mTexture ? 2U : 0U); }
 };
 
 /// A row of up to four color values; those the file leaves out are NaN.

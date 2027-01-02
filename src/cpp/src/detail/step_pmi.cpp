@@ -316,7 +316,7 @@ void PmiReader::Datums() {
                 letters.emplace(letter, r_instance.mId);
     for (const auto& [letter, id] : letters) {
         const std::string region = RegionOf(id, letter);
-        mNumUnplaced += region.empty() ? 1 : 0;
+        mNumUnplaced += region.empty() ? 1U : 0U;
         JsonValue datum = JsonValue::Object();
         datum.Add("name", JsonValue::String(letter));
         datum.Add("region", JsonValue::String(region));
@@ -366,7 +366,7 @@ void PmiReader::Tolerance(const PmiInstance& rInstance, const char* pType) {
             list->Skip();
         }
     const std::string region = RegionOf(aspect, "");
-    mNumUnplaced += region.empty() ? 1 : 0;
+    mNumUnplaced += region.empty() ? 1U : 0U;
     JsonValue out = JsonValue::Object();
     out.Add("name", JsonValue::String(Unique(name, pType)));
     out.Add("type", JsonValue::String(pType));
@@ -442,7 +442,7 @@ void PmiReader::Dimension(const PmiInstance& rInstance, std::string_view Keyword
     std::vector<std::string> regions;
     for (const std::int64_t aspect : aspects) {
         regions.push_back(RegionOf(aspect, ""));
-        mNumUnplaced += regions.back().empty() ? 1 : 0;
+        mNumUnplaced += regions.back().empty() ? 1U : 0U;
     }
     auto number = [](const std::optional<double>& rValue) {
         return rValue ? JsonValue::Number(*rValue) : JsonValue::Null();

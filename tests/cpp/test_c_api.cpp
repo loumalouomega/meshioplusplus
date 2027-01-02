@@ -1773,9 +1773,10 @@ TEST(CApi, ExodusSideChannel) {
         EXPECT_NE(mio_exodus_info_int(info, MIO_EXODUS_QA_RECORDS, 0, 0, &value), MIO_OK);
         EXPECT_EQ(mio_exodus_info_count(info, 99), -1);
         EXPECT_EQ(mio_gmsh_info_count(info, MIO_GMSH_PERIODIC), -1);  // not a gmsh handle
-        if (file == path)
+        if (file == path) {
             ASSERT_EQ(mio_write_with_info(output.c_str(), mesh, "exodus", info), MIO_OK)
                 << mio_last_error();
+        }
         mio_mesh_free(mesh);
         mio_format_info_free(info);
     }

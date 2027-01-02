@@ -189,7 +189,7 @@ std::vector<std::int64_t> msg_survivors(const MsgGraph& rGraph, const std::vecto
         depth[static_cast<std::size_t>(seed)] = 0;
         while (head < tail) {
             const auto node = static_cast<std::size_t>(queue[head++]);
-            even += depth[node] % 2 == 0 ? 1 : 0;
+            even += depth[node] % 2 == 0 ? 1U : 0U;
             const std::int64_t* p_row = rGraph.Row(node);
             for (std::size_t a = 0; a < rGraph.Degree(node); ++a) {
                 const auto to = static_cast<std::size_t>(p_row[a]);

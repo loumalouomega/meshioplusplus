@@ -150,7 +150,7 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
         closed[piece_of[t]] = 0;
     std::size_t flipped = 0;
     for (std::size_t p = 0; p < npieces; ++p)
-        flipped += closed[p] != 0 && volume[p] < 0.0 ? 1 : 0;
+        flipped += closed[p] != 0 && volume[p] < 0.0 ? 1U : 0U;
     if (flipped > 0)
         log::warn("step: {} piece(s) of the surface are wound inwards; written reversed", flipped);
 

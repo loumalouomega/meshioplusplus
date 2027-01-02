@@ -122292,7 +122292,8 @@ CpDepths cp_depths(const CornerPointGrid& rGrid, double Tolerance) {
     for (std::size_t p = 0; p < pillars; ++p) {
         const std::size_t i = p % (nx + 1), j = p / (nx + 1);
         out.mSlot[p] = at;
-        at += 2 * nz * ((i > 0 ? 1 : 0) + (i < nx ? 1 : 0)) * ((j > 0 ? 1 : 0) + (j < ny ? 1 : 0));
+        at += 2 * nz * ((i > 0 ? 1U : 0U) + (i < nx ? 1U : 0U)) *
+              ((j > 0 ? 1U : 0U) + (j < ny ? 1U : 0U));
     }
     out.mSlot[pillars] = at;
     out.mZ.resize(at);
@@ -170400,7 +170401,7 @@ void PmiReader::Datums() {
                 letters.emplace(letter, r_instance.mId);
     for (const auto& [letter, id] : letters) {
         const std::string region = RegionOf(id, letter);
-        mNumUnplaced += region.empty() ? 1 : 0;
+        mNumUnplaced += region.empty() ? 1U : 0U;
         JsonValue datum = JsonValue::Object();
         datum.Add("name", JsonValue::String(letter));
         datum.Add("region", JsonValue::String(region));
@@ -170450,7 +170451,7 @@ void PmiReader::Tolerance(const PmiInstance& rInstance, const char* pType) {
             list->Skip();
         }
     const std::string region = RegionOf(aspect, "");
-    mNumUnplaced += region.empty() ? 1 : 0;
+    mNumUnplaced += region.empty() ? 1U : 0U;
     JsonValue out = JsonValue::Object();
     out.Add("name", JsonValue::String(Unique(name, pType)));
     out.Add("type", JsonValue::String(pType));
@@ -170526,7 +170527,7 @@ void PmiReader::Dimension(const PmiInstance& rInstance, std::string_view Keyword
     std::vector<std::string> regions;
     for (const std::int64_t aspect : aspects) {
         regions.push_back(RegionOf(aspect, ""));
-        mNumUnplaced += regions.back().empty() ? 1 : 0;
+        mNumUnplaced += regions.back().empty() ? 1U : 0U;
     }
     auto number = [](const std::optional<double>& rValue) {
         return rValue ? JsonValue::Number(*rValue) : JsonValue::Null();
@@ -170910,7 +170911,7 @@ void write_step_tessellation(const std::string& rPath, const Mesh& rSurface, dou
         closed[piece_of[t]] = 0;
     std::size_t flipped = 0;
     for (std::size_t p = 0; p < npieces; ++p)
-        flipped += closed[p] != 0 && volume[p] < 0.0 ? 1 : 0;
+        flipped += closed[p] != 0 && volume[p] < 0.0 ? 1U : 0U;
     if (flipped > 0)
         log::warn("step: {} piece(s) of the surface are wound inwards; written reversed", flipped);
 
@@ -279060,7 +279061,7 @@ struct OffHeader {
     bool mNormal = false;
 
     /// Values of a row without its color.
-    std::size_t Base() const { return 3 + (mNormal ? 3 : 0) + (mTexture ? 2 : 0); }
+    std::size_t Base() const { return 3U + (mNormal ? 3U : 0U) + (mTexture ? 2U : 0U); }
 };
 
 /// A row of up to four color values; those the file leaves out are NaN.
@@ -380535,7 +380536,7 @@ std::vector<std::int64_t> msg_survivors(const MsgGraph& rGraph, const std::vecto
         depth[static_cast<std::size_t>(seed)] = 0;
         while (head < tail) {
             const auto node = static_cast<std::size_t>(queue[head++]);
-            even += depth[node] % 2 == 0 ? 1 : 0;
+            even += depth[node] % 2 == 0 ? 1U : 0U;
             const std::int64_t* p_row = rGraph.Row(node);
             for (std::size_t a = 0; a < rGraph.Degree(node); ++a) {
                 const auto to = static_cast<std::size_t>(p_row[a]);

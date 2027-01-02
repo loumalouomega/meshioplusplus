@@ -200,9 +200,10 @@ TEST_F(McpServerTest, NoPathLeavesTheRoot) {
     McpServer server = Make();
     const auto reads = [&](const std::string& rPath) {
         const JsonValue result = Call(server, "info", R"({"input_path":)" + rPath + "}");
-        if (Failed(result))
+        if (Failed(result)) {
             EXPECT_NE(Text(result).find("outside the configured root"), std::string::npos)
                 << Text(result);
+        }
         return !Failed(result);
     };
     EXPECT_TRUE(reads(Quoted("s.vtu")));

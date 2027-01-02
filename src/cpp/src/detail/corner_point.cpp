@@ -110,7 +110,8 @@ CpDepths cp_depths(const CornerPointGrid& rGrid, double Tolerance) {
     for (std::size_t p = 0; p < pillars; ++p) {
         const std::size_t i = p % (nx + 1), j = p / (nx + 1);
         out.mSlot[p] = at;
-        at += 2 * nz * ((i > 0 ? 1 : 0) + (i < nx ? 1 : 0)) * ((j > 0 ? 1 : 0) + (j < ny ? 1 : 0));
+        at += 2 * nz * ((i > 0 ? 1U : 0U) + (i < nx ? 1U : 0U)) *
+              ((j > 0 ? 1U : 0U) + (j < ny ? 1U : 0U));
     }
     out.mSlot[pillars] = at;
     out.mZ.resize(at);
