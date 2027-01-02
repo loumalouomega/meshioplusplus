@@ -97,7 +97,7 @@ cmake -S "$(native "$WORK/src")" -B "$(native "$WORK")/b" \
 cmake --build "$(native "$WORK")/b" --config Release >> "$WORK/log"
 case "$(uname -s)" in
     Linux | Darwin) "$WORK/b/consumer" ;;
-    *) mkdir -p /tmp && PATH="$WORK/moved/bin:$PATH" "$WORK/b/Release/consumer.exe" ;;
+    *) PATH="$WORK/moved/bin:$PATH" "$WORK/b/Release/consumer.exe" ;;
 esac
 if command -v pkg-config > /dev/null 2>&1 && command -v cc > /dev/null 2>&1; then
     export PKG_CONFIG_PATH="$WORK/moved/lib/pkgconfig"
