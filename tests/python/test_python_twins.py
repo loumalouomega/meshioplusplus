@@ -100,6 +100,8 @@ def _same_data(name, ours, theirs):
 @pytest.mark.parametrize("writer", ["core", "python"])
 @pytest.mark.parametrize("name", FORMATS)
 def test_both_engines_read_what_either_wrote(name, writer, tmp_path):
+    if name == "zarr":  # its twin is written over zarr-python, an optional extra
+        pytest.importorskip("zarr")
     package = importlib.import_module(f"meshioplusplus.{name}")
     write = package.write if writer == "core" else package._py_write
     path = _written(name, write, tmp_path / writer)
